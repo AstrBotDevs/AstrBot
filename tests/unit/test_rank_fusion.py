@@ -283,6 +283,8 @@ async def test_rank_fusion_dense_weight_override_and_validation():
             await fusion.fuse(
                 dense_results=dense, sparse_results=sparse, dense_weight=invalid
             )
+
+    for invalid in (-0.1, 1.1, True, "0.5", None):
         with pytest.raises(ValueError, match="kb_weights"):
             await fusion.fuse(dense, sparse, kb_weights={"kb": invalid})
 

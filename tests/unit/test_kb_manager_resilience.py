@@ -232,6 +232,7 @@ async def test_update_kb_switches_instance_only_after_new_reinit_success(
     mock_session = MagicMock()
     mock_session.add = MagicMock()
     mock_session.flush = AsyncMock()
+    mock_session.connection = AsyncMock()
     mock_session.commit = AsyncMock()
     mock_session.refresh = AsyncMock()
 

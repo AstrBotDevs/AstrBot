@@ -1,7 +1,9 @@
 import asyncio
 import hashlib
 import json
+import sqlite3
 import zipfile
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -10,11 +12,17 @@ import pytest
 import pytest_asyncio
 from fastapi import Request
 from pydantic import ValidationError
-from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import event, text
+from sqlalchemy.exc import DatabaseError, IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from astrbot.core.backup import BACKUP_MANIFEST_VERSION, AstrBotImporter
+from astrbot.core.backup import (
+    BACKUP_MANIFEST_VERSION,
+    AstrBotExporter,
+    AstrBotImporter,
+)
 from astrbot.core.config.default import VERSION
+from astrbot.core.knowledge_base.models import KnowledgeBase
 from astrbot.core.provider.provider import EmbeddingProvider
 from astrbot.dashboard.api.knowledge_bases import (
     list_knowledge_bases,
@@ -196,9 +204,8 @@ async def test_update_kb_preserves_omitted_fields(kb_service):
 
 
 @pytest.mark.asyncio
-async def test_overlapping_partial_updates_keep_both_changes(kb_service):
-    manager = kb_service.get_kb_manager()
-    helper = await manager.create_kb("Docs", embedding_provider_id="embedding-1")
+async def test_overlapping_partial_updates_keep_both_changes(docs_kb, kb_service):
+    manager, helper = docs_kb
     kb_id = helper.kb.kb_id
     await asyncio.gather(
         kb_service.update_kb({"kb_id": kb_id, "dense_weight": 0.0}),
@@ -279,6 +286,12 @@ async def kb_service(tmp_path, monkeypatch):
         await manager.terminate()
 
 
+@pytest_asyncio.fixture
+async def docs_kb(kb_service):
+    manager = kb_service.get_kb_manager()
+    return manager, await manager.create_kb("Docs", embedding_provider_id="embedding-1")
+
+
 @pytest.mark.asyncio
 async def test_dense_weight_preserves_zero_and_can_revert_to_inheritance(kb_service):
     kb, _ = await kb_service.create_kb(
@@ -301,10 +314,9 @@ async def test_dense_weight_preserves_zero_and_can_revert_to_inheritance(kb_serv
 
 @pytest.mark.asyncio
 async def test_save_during_import_keeps_the_index_after_another_write_and_restart(
-    kb_service,
+    docs_kb, kb_service
 ):
-    manager = kb_service.get_kb_manager()
-    helper = await manager.create_kb("Docs", embedding_provider_id="embedding-1")
+    manager, helper = docs_kb
     kb_id = helper.kb.kb_id
 
     async def save_during_upload(stage, current, total):
@@ -335,10 +347,9 @@ async def test_save_during_import_keeps_the_index_after_another_write_and_restar
 
 @pytest.mark.asyncio
 async def test_same_provider_id_recovers_after_reload_and_unavailable_startup(
-    kb_service,
+    docs_kb, kb_service
 ):
-    manager = kb_service.get_kb_manager()
-    helper = await manager.create_kb("Docs", embedding_provider_id="embedding-1")
+    manager, helper = docs_kb
     kb_id = helper.kb.kb_id
     await helper.upload_document("a.txt", None, "txt", pre_chunked_text=["orchid"])
     provider = manager.provider_manager.get_provider_by_id
@@ -347,32 +358,328 @@ async def test_same_provider_id_recovers_after_reload_and_unavailable_startup(
     assert helper.vec_db is store
 
     provider.return_value = FakeEmbeddingProvider()
+    provider.reset_mock()
+    await kb_service.update_kb({"kb_id": kb_id, "dense_weight": 0})
+    provider.assert_not_awaited()
+    await manager.retrieve("orchid", ["Docs"])
+    assert helper.vec_db is store
     await kb_service.update_kb({"kb_id": kb_id, "chunk_size": 640})
     assert (
         await manager.get_kb(kb_id)
     ).vec_db.embedding_provider is provider.return_value
 
     provider.return_value = None
-    result = await manager.retrieve("orchid", ["Docs"])
-    assert [r["content"] for r in result["results"]] == ["orchid"]
-    assert await manager.retrieve("unrelated", ["Docs"]) is None
+    # The store still holds the old provider. Its failure must leave FTS available.
+    with patch.object(
+        helper.vec_db.embedding_provider,
+        "get_embedding",
+        side_effect=RuntimeError("provider offline"),
+    ):
+        result = await manager.retrieve("orchid", ["Docs"])
+        assert [r["content"] for r in result["results"]] == ["orchid"]
+        assert await manager.retrieve("unrelated", ["Docs"]) is None
 
     await manager.terminate()
     await manager.initialize()
     assert (await manager.get_kb(kb_id)).init_error
     provider.return_value = FakeEmbeddingProvider()
+    provider.reset_mock()
+    await kb_service.update_kb({"kb_id": kb_id, "dense_weight": None})
+    provider.assert_not_awaited()
+    assert (await manager.get_kb(kb_id)).init_error
+    with pytest.raises(ValueError, match="所有请求的知识库均不可用"):
+        await manager.retrieve("unrelated", ["Docs"])
+    await kb_service.update_kb({"kb_id": kb_id, "embedding_provider_id": "embedding-1"})
     result = await manager.retrieve("unrelated", ["Docs"])
     assert [r["content"] for r in result["results"]] == ["orchid"]
     assert (await manager.get_kb(kb_id)).init_error is None
 
 
 @pytest.mark.asyncio
-async def test_delete_serializes_with_provider_switch_and_retires_helper(
-    kb_service, monkeypatch
+@pytest.mark.parametrize("failed_invalidation", [False, True])
+async def test_retry_after_rejected_commit_persists_the_requested_value(
+    docs_kb, kb_service, failed_invalidation, monkeypatch
 ):
-    manager = kb_service.get_kb_manager()
-    helper = await manager.create_kb("Docs", embedding_provider_id="embedding-1")
+    manager, helper = docs_kb
     kb_id = helper.kb.kb_id
+    rejected = False
+
+    def reject_once(action, statement, *_):
+        nonlocal rejected
+        if (
+            not rejected
+            and action == sqlite3.SQLITE_TRANSACTION
+            and statement == "COMMIT"
+        ):
+            rejected = True
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    @event.listens_for(manager.kb_db.engine.sync_engine, "checkout")
+    def authorize(connection, *_):
+        if not rejected:
+            connection.run_async(lambda db: db.set_authorizer(reject_once))
+
+    if failed_invalidation:
+        monkeypatch.setattr(
+            AsyncSession, "invalidate", AsyncMock(side_effect=OSError("cleanup failed"))
+        )
+    with pytest.raises(DatabaseError, match="not authorized"):
+        await kb_service.update_kb({"kb_id": kb_id, "top_m_final": 16})
+
+    with closing(sqlite3.connect(manager.kb_db.db_path, timeout=0)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.rollback()
+
+    # Saving the original value must not turn a retry into a false no-op.
+    await kb_service.update_kb({"kb_id": kb_id, "top_m_final": 5})
+    result, _ = await kb_service.update_kb({"kb_id": kb_id, "top_m_final": 16})
+    with closing(sqlite3.connect(manager.kb_db.db_path)) as db:
+        stored = db.execute(
+            "SELECT top_m_final FROM knowledge_bases WHERE kb_id = ?", (kb_id,)
+        ).fetchone()
+    assert result["top_m_final"] == helper.kb.top_m_final == stored[0] == 16
+
+
+@pytest.mark.asyncio
+async def test_repeated_uncertain_renames_resolve_by_persisted_name(docs_kb):
+    manager, helper = docs_kb
+    kb_id = helper.kb.kb_id
+    commit = AsyncSession.commit
+    read = manager.kb_db.get_kb_by_id
+
+    async def lose_acknowledgement(session):
+        nonlocal verifying
+        if name == "Blue":
+            await commit(session)
+        verifying = True
+        raise OSError("confirmation lost")
+
+    async def read_before_save(key):
+        if verifying:
+            raise OSError("metadata unavailable")
+        return await read(key)
+
+    with (
+        patch.object(AsyncSession, "commit", lose_acknowledgement),
+        patch.object(manager.kb_db, "get_kb_by_id", read_before_save),
+    ):
+        for name, weight in (("Blue", 0.41), ("Copper", 0.72)):
+            verifying = False
+            with pytest.raises(ValueError, match="status unknown"):
+                await manager.update_kb(kb_id, kb_name=name, dense_weight=weight)
+
+    assert await manager.get_kb_by_name("Blue") is helper
+    assert helper.kb.dense_weight == (await read(kb_id)).dense_weight == 0.41
+    assert await manager.get_kb_by_name("Docs") is None
+    assert await manager.get_kb_by_name("Copper") is None
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_provider_switch_blocks_writes_until_resave(docs_kb):
+    manager, old = docs_kb
+    kb_id = old.kb.kb_id
+    commit = AsyncSession.commit
+    read = manager.kb_db.get_kb_by_id
+    committed = False
+
+    async def lose_acknowledgement(session):
+        nonlocal committed
+        await commit(session)
+        committed = True
+        raise OSError("confirmation lost")
+
+    async def unavailable_after_commit(key):
+        if committed:
+            raise OSError("metadata unavailable")
+        return await read(key)
+
+    provider = FakeEmbeddingProvider()
+    manager.provider_manager.get_provider_by_id.return_value = provider
+    with (
+        patch.object(AsyncSession, "commit", lose_acknowledgement),
+        patch.object(manager.kb_db, "get_kb_by_id", unavailable_after_commit),
+        pytest.raises(ValueError, match="status unknown"),
+    ):
+        await manager.update_kb(
+            kb_id, kb_name="Moved", embedding_provider_id="embedding-2"
+        )
+
+    assert (await read(kb_id)).embedding_provider_id == "embedding-2"
+    assert await manager.get_kb_by_name("Moved") is old
+    assert await manager.get_kb_by_name("Docs") is None
+    with pytest.raises(ValueError, match="retry"):
+        await old.upload_document("late.txt", None, "txt", pre_chunked_text=["late"])
+    restored = await manager.update_kb(kb_id, embedding_provider_id=None)
+    assert restored.kb.embedding_provider_id == "embedding-2"
+    assert restored.vec_db.embedding_provider is provider
+    assert not old.storage_open
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("switch", [False, True])
+async def test_cancelled_save_publishes_committed_settings(
+    docs_kb, monkeypatch, switch
+):
+    manager, original = docs_kb
+    kb_id = original.kb.kb_id
+    updates = {"dense_weight": 0.25}
+    if switch:
+        updates["embedding_provider_id"] = "embedding-2"
+
+    # Hold the acknowledgement after SQLite has already committed the update.
+    committed, resume = asyncio.Event(), asyncio.Event()
+    commit = AsyncSession.commit
+
+    async def delayed_commit(session):
+        await commit(session)
+        committed.set()
+        await resume.wait()
+
+    monkeypatch.setattr(AsyncSession, "commit", delayed_commit)
+    async with asyncio.timeout(10):
+        saving = asyncio.create_task(manager.update_kb(kb_id, **updates))
+        try:
+            await committed.wait()
+            for _ in range(2):
+                saving.cancel()
+                await asyncio.sleep(0)
+                assert not saving.done()
+        finally:
+            resume.set()
+        with pytest.raises(asyncio.CancelledError):
+            await saving
+
+    active = await manager.get_kb(kb_id)
+    stored = await manager.kb_db.get_kb_by_id(kb_id)
+    assert (active is not original) == switch
+    assert active.kb.dense_weight == stored.dense_weight == 0.25
+    expected_provider = "embedding-2" if switch else "embedding-1"
+    assert (
+        active.kb.embedding_provider_id
+        == stored.embedding_provider_id
+        == expected_provider
+    )
+    assert active.storage_open and not active.storage_blocked
+
+
+@pytest.mark.asyncio
+async def test_failed_main_restore_keeps_the_original_kb_usable(
+    docs_kb, kb_service, temp_db, tmp_path
+):
+    manager, helper = docs_kb
+    await helper.upload_document("a.txt", None, "txt", pre_chunked_text=["orchid"])
+    archive = tmp_path / "invalid-main.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("manifest.json", json.dumps({"astrbot_version": VERSION}))
+        zf.writestr("databases/main_db.json", "{}")
+        zf.writestr("databases/kb_metadata.json", '{"knowledge_bases":[]}')
+
+    # A failed main import must not depend on another read of untouched KB rows.
+    rejected = False
+
+    def deny_read(action, table, *_):
+        nonlocal rejected
+        if (
+            not rejected
+            and action == sqlite3.SQLITE_READ
+            and table == "knowledge_bases"
+        ):
+            rejected = True
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    def authorize(connection, *_):
+        connection.run_async(lambda db: db.set_authorizer(deny_read))
+
+    engine = manager.kb_db.engine.sync_engine
+    event.listen(engine, "checkout", authorize)
+    try:
+        result = await AstrBotImporter(temp_db, manager).import_all(str(archive))
+    finally:
+        event.remove(engine, "checkout", authorize)
+
+    assert not result.success and "no recognized tables" in result.errors[0]
+    await kb_service.update_kb(
+        {"kb_id": helper.kb.kb_id, "embedding_provider_id": None}
+    )
+    hits = await manager.retrieve("orchid", ["Docs"])
+    assert [hit["content"] for hit in hits["results"]] == ["orchid"]
+
+
+@pytest.mark.asyncio
+async def test_delete_can_retry_after_storage_removal_fails(docs_kb):
+    manager, helper = docs_kb
+    kb_id = helper.kb.kb_id
+    await helper.upload_document("a.txt", None, "txt", pre_chunked_text=["orchid"])
+
+    with patch("shutil.rmtree", side_effect=PermissionError("file in use")):
+        with pytest.raises(PermissionError, match="file in use"):
+            await manager.delete_kb(kb_id)
+
+    assert (await manager.kb_db.get_kb_by_id(kb_id)).kb_name == "Docs"
+    hits = await manager.retrieve("orchid", ["Docs"])
+    assert hits["results"][0]["content"] == "orchid"
+    assert await manager.delete_kb(kb_id)
+    assert await manager.kb_db.get_kb_by_id(kb_id) is None
+    assert not helper.kb_dir.exists()
+
+
+@pytest.mark.asyncio
+async def test_unregistered_kb_requests_cannot_target_a_later_load(kb_service):
+    manager = kb_service.get_kb_manager()
+    kb = KnowledgeBase(kb_name="Archived", embedding_provider_id="embedding-1")
+    async with manager.kb_db.get_db() as session, session.begin():
+        session.add(kb)
+
+    async with manager.kb_db.metadata_locks.acquire_lock(kb.kb_id):
+        requests = asyncio.gather(
+            manager.update_kb(kb.kb_id, kb_name="Stale"),
+            manager.delete_kb(kb.kb_id),
+        )
+        await asyncio.sleep(0)
+        await manager.load_kbs()
+
+    updated, deleted = await requests
+    assert updated is None and deleted is False
+    assert (await manager.get_kb(kb.kb_id)).kb.kb_name == "Archived"
+    assert (await manager.kb_db.get_kb_by_id(kb.kb_id)).kb_name == "Archived"
+
+
+@pytest.mark.asyncio
+async def test_queued_delete_cannot_remove_restored_kb(docs_kb, temp_db, tmp_path):
+    manager, original = docs_kb
+    kb_id = original.kb.kb_id
+    await original.upload_document("a.txt", None, "txt", pre_chunked_text=["orchid"])
+    archive = await AstrBotExporter(temp_db, manager).export_all(str(tmp_path))
+    deletion = None
+
+    async def queue_delete(stage, current, total, message):
+        nonlocal deletion
+        if stage == "kb" and current == 0:
+            deletion = asyncio.create_task(manager.delete_kb(kb_id))
+            await asyncio.sleep(0)
+            assert not deletion.done()
+
+    result = await AstrBotImporter(temp_db, manager).import_all(
+        archive, progress_callback=queue_delete
+    )
+    assert result.success and deletion is not None
+    with pytest.raises(ValueError, match="retry"):
+        await deletion
+    hits = await manager.retrieve("orchid", [kb_id])
+    assert hits["results"][0]["content"] == "orchid"
+    assert await manager.delete_kb(kb_id)
+
+
+@pytest.mark.asyncio
+async def test_delete_serializes_with_provider_switch_and_retires_helper(
+    docs_kb, monkeypatch
+):
+    manager, helper = docs_kb
+    kb_id = helper.kb.kb_id
+    healthy = await manager.create_kb("Other", embedding_provider_id="embedding-1")
+    await healthy.upload_document("a.txt", None, "txt", pre_chunked_text=["orchid"])
     closing, resume = asyncio.Event(), asyncio.Event()
     close = helper.vec_db.close
 
@@ -385,6 +692,10 @@ async def test_delete_serializes_with_provider_switch_and_retires_helper(
     async with asyncio.timeout(10):
         deletion = asyncio.create_task(manager.delete_kb(kb_id))
         await closing.wait()
+        with pytest.raises(ValueError, match="Docs.*重试"):
+            await manager.retrieve("orchid", ["Docs"])
+        result = await manager.retrieve("orchid", ["Docs", "Other"])
+        assert [r["kb_name"] for r in result["results"]] == ["Other"]
         switch = asyncio.create_task(
             manager.update_kb(kb_id, embedding_provider_id="new")
         )
@@ -402,10 +713,9 @@ async def test_delete_serializes_with_provider_switch_and_retires_helper(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("same_id", [False, True], ids=["switch", "reload"])
 async def test_replace_retries_pending_close_before_changing_either_database(
-    kb_service, temp_db, tmp_path, same_id
+    docs_kb, temp_db, tmp_path, same_id
 ):
-    manager = kb_service.get_kb_manager()
-    old = await manager.create_kb("Docs", embedding_provider_id="embedding-1")
+    manager, old = docs_kb
     await old.upload_document("a.txt", None, "txt", pre_chunked_text=["orchid"])
     await temp_db.upsert_umo_sender("qq:GroupMessage:1", "123", "Alice")
     archive = tmp_path / "replace.zip"
@@ -419,6 +729,7 @@ async def test_replace_retries_pending_close_before_changing_either_database(
         if same_id:
             provider = manager.provider_manager.get_provider_by_id
             provider.return_value = FakeEmbeddingProvider()
+            await manager.update_kb(old.kb.kb_id, embedding_provider_id="embedding-1")
             hits = await manager.retrieve("unrelated", ["Docs"])
             assert hits["results"][0]["content"] == "orchid"
         else:
@@ -438,10 +749,9 @@ async def test_replace_retries_pending_close_before_changing_either_database(
 
 @pytest.mark.asyncio
 async def test_provider_switch_survives_old_storage_close_failure(
-    kb_service, monkeypatch
+    docs_kb, kb_service, monkeypatch
 ):
-    manager = kb_service.get_kb_manager()
-    old = await manager.create_kb("Docs", embedding_provider_id="embedding-1")
+    manager, old = docs_kb
     kb_id = old.kb.kb_id
     close = old.vec_db.close
     attempts = 0
@@ -506,6 +816,63 @@ async def test_retrieval_keeps_kb_overrides_and_request_defaults_isolated(kb_ser
     await damaged.refresh_kb()
     assert await scores(0.4) == pytest.approx({"a": 0.4, "b": 0.4, "c": 0.0})
     assert damaged.kb.dense_weight == 1.25
+
+
+@pytest.mark.asyncio
+async def test_invalid_stored_weight_requires_explicit_repair(
+    docs_kb, kb_service, temp_db, tmp_path
+):
+    manager, helper = docs_kb
+    kb_id = helper.kb.kb_id
+    async with manager.kb_db.get_db() as session, session.begin():
+        await session.execute(
+            text("UPDATE knowledge_bases SET dense_weight = :weight WHERE kb_id = :id"),
+            {"weight": float("inf"), "id": kb_id},
+        )
+    await helper.refresh_kb()
+
+    page = await kb_service.list_kbs(page=1, page_size=1)
+    detail = await kb_service.get_kb(kb_id)
+    updated, _ = await kb_service.update_kb({"kb_id": kb_id, "chunk_size": 768})
+    for item in (page["items"][0], detail, updated):
+        assert item["dense_weight"] is None and item["dense_weight_invalid"] is True
+    assert helper.kb.dense_weight == float("inf")
+    assert (await manager.kb_db.get_kb_by_id(kb_id)).dense_weight == float("inf")
+
+    with pytest.raises(ValueError, match=kb_id):
+        await AstrBotExporter(temp_db, manager).export_all(str(tmp_path / "backups"))
+
+    repaired, _ = await kb_service.update_kb({"kb_id": kb_id, "dense_weight": None})
+    assert repaired["dense_weight"] is None and "dense_weight_invalid" not in repaired
+    assert (await manager.kb_db.get_kb_by_id(kb_id)).dense_weight is None
+
+
+@pytest.mark.asyncio
+async def test_weight_repair_for_an_unloaded_kb_unblocks_backup(
+    kb_service, temp_db, tmp_path
+):
+    manager = kb_service.get_kb_manager()
+    kb = KnowledgeBase(kb_name="Archived", dense_weight=float("inf"))
+    async with manager.kb_db.get_db() as session, session.begin():
+        session.add(kb)
+
+    exporter = AstrBotExporter(temp_db, manager)
+    destination = str(tmp_path / "backups")
+    with pytest.raises(ValueError, match=kb.kb_id):
+        await exporter.export_all(destination)
+    repair = {"kb_id": kb.kb_id, "dense_weight": None}
+    with pytest.raises(KnowledgeBaseServiceError):
+        await kb_service.update_kb({**repair, "chunk_size": 768})
+    stored = await manager.kb_db.get_kb_by_id(kb.kb_id)
+    assert stored.dense_weight == float("inf")
+
+    updated, _ = await kb_service.update_kb(repair)
+    assert updated == {**stored.model_dump(), "dense_weight": None}
+    assert await manager.get_kb(kb.kb_id) is None
+    manager.provider_manager.get_provider_by_id.assert_not_awaited()
+    with zipfile.ZipFile(await exporter.export_all(destination)) as archive:
+        metadata = json.loads(archive.read("databases/kb_metadata.json"))
+        assert metadata["knowledge_bases"][0]["dense_weight"] is None
 
 
 @pytest.mark.asyncio

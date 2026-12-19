@@ -134,7 +134,10 @@ async def update_knowledge_base(
     service: KnowledgeBaseService = Depends(get_service),
 ):
     return await _run(
-        lambda: service.update_kb({**payload.canonical_payload(), "kb_id": kb_id}),
+        # Preserve extra fields so a mixed request cannot look like a weight-only repair.
+        lambda: service.update_kb(
+            {**payload.model_dump(exclude_unset=True), "kb_id": kb_id}
+        ),
         prefix="更新知识库失败",
     )
 

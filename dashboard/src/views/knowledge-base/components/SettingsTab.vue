@@ -4,7 +4,7 @@
       <v-card-title class="pa-4 text-wrap">{{ t('settings.title') }}</v-card-title>
 
       <v-card-text class="pa-4 pa-sm-6">
-        <v-form ref="formRef">
+        <v-form ref="formRef" :disabled="saving">
           <!-- 基本设置 -->
           <h3 class="text-h6 mb-4">{{ t('settings.basic') }}</h3>
 
@@ -37,7 +37,7 @@
               <v-text-field
                 v-model.number="formData.top_k_dense"
                 :label="t('settings.topKDense')"
-                :rules="[validRetrievalCount]"
+                :rules="[validRetrievalCount('top_k_dense')]"
                 min="1"
                 type="number"
                 variant="outlined"
@@ -48,7 +48,7 @@
               <v-text-field
                 v-model.number="formData.top_k_sparse"
                 :label="t('settings.topKSparse')"
-                :rules="[validRetrievalCount]"
+                :rules="[validRetrievalCount('top_k_sparse')]"
                 min="1"
                 type="number"
                 variant="outlined"
@@ -92,6 +92,26 @@
             </v-btn-toggle>
           </div>
 
+          <v-alert
+            v-if="invalidWeight && weightMode === 'global' && !clearInvalidWeight"
+            type="warning"
+            variant="tonal"
+            class="weight-warning mb-4"
+          >
+            {{ t('settings.invalidWeight') }}
+            <div class="mt-2">
+              <v-btn
+                variant="outlined"
+                class="text-none"
+                size="small"
+                :disabled="saving"
+                @click="clearInvalidWeight = true"
+              >
+                {{ t('settings.restoreInheritance') }}
+              </v-btn>
+            </div>
+          </v-alert>
+
           <div class="weight-panel rounded-lg pa-3 pa-sm-4">
             <div v-if="weightMode === 'global'" class="d-flex align-center ga-2 text-body-2">
               <v-icon color="primary" size="20">mdi-information-outline</v-icon>
@@ -99,19 +119,17 @@
             </div>
             <template v-else>
               <div class="d-flex justify-space-between ga-2" aria-live="polite">
-                <div class="weight-dense">
+                <div
+                  v-for="channel in channels"
+                  :key="channel.name"
+                  class="d-flex flex-column"
+                  :class="channel.name"
+                >
                   <div class="text-body-2">
                     <v-icon color="var(--weight-color)" size="10">mdi-circle</v-icon>
-                    {{ t('settings.semantic') }}
+                    {{ channel.label }}
                   </div>
-                  <div class="weight-value">{{ percent.format(denseWeight) }}</div>
-                </div>
-                <div class="weight-sparse text-end">
-                  <div class="text-body-2">
-                    <v-icon color="var(--weight-color)" size="10">mdi-circle</v-icon>
-                    {{ t('settings.keyword') }}
-                  </div>
-                  <div class="weight-value">{{ percent.format(1 - denseWeight) }}</div>
+                  <div class="weight-value">{{ percent.format(channel.weight) }}</div>
                 </div>
               </div>
               <v-slider
@@ -187,7 +205,7 @@
           prepend-icon="mdi-content-save"
           @click="saveSettings"
           :loading="saving"
-          :disabled="!hasChanges"
+          :disabled="saving"
         >
           {{ t('settings.save') }}
         </v-btn>
@@ -195,8 +213,8 @@
     </v-card>
 
     <!-- 消息提示 -->
-    <v-snackbar v-model="snackbar.show" :color="snackbar.color">
-      {{ snackbar.text }}
+    <v-snackbar :model-value="!!saveError" color="error" @update:model-value="saveError = ''">
+      {{ saveError }}
     </v-snackbar>
 
     <!-- Embedding Provider修改确认对话框 -->
@@ -248,15 +266,25 @@ const props = defineProps<{
 
 const emit = defineEmits(['updated'])
 
-const validRetrievalCount = (value: number | string) =>
-  (Number.isInteger(Number(value)) && Number(value) > 0) || t('settings.positiveCount')
+const validRetrievalCount = (field: 'top_k_dense' | 'top_k_sparse') => (value: number | string) =>
+  !(field in changes.value) || (Number.isInteger(Number(value)) && Number(value) > 0) || t('settings.positiveCount')
+
+const invalidWeight = computed(() => {
+  const value = props.kb?.dense_weight
+  return props.kb?.dense_weight_invalid === true ||
+    (value != null && (!Number.isFinite(value) || value < 0 || value > 1))
+})
+const clearInvalidWeight = ref(false)
 
 // Keep the draft separate from inheritance so switching modes preserves zero.
 const initialCustomWeight = 0.8
 const weightMode = ref<'global' | 'custom'>('global')
 const denseWeight = ref(initialCustomWeight)
 const densePercent = computed(() => Number((denseWeight.value * 100).toFixed(4)))
-const selectedWeight = computed(() => weightMode.value === 'custom' ? denseWeight.value : null)
+const channels = computed(() => [
+  { name: 'weight-dense', label: t('settings.semantic'), weight: denseWeight.value },
+  { name: 'weight-sparse', label: t('settings.keyword'), weight: 1 - denseWeight.value }
+])
 const percent = computed(() => new Intl.NumberFormat(locale.value, {
   style: 'percent', maximumFractionDigits: 4
 }))
@@ -282,17 +310,7 @@ const showEmbeddingWarning = ref(false)
 const embeddingChangeDialog = ref(false)
 const pendingEmbeddingProvider = ref('')
 
-const snackbar = ref({
-  show: false,
-  text: '',
-  color: 'success'
-})
-
-const showSnackbar = (text: string, color: string = 'success') => {
-  snackbar.value.text = text
-  snackbar.value.color = color
-  snackbar.value.show = true
-}
+const saveError = ref('')
 
 // 表单数据
 const formData = ref({
@@ -310,20 +328,23 @@ const editableSettings = computed(() => ({
   chunk_overlap: formData.value.chunk_overlap,
   top_k_dense: formData.value.top_k_dense,
   top_k_sparse: formData.value.top_k_sparse,
-  dense_weight: selectedWeight.value,
+  dense_weight: weightMode.value === 'custom' ? denseWeight.value : null,
   rerank_provider_id: formData.value.rerank_provider_id || null
 }))
 const initialSettings = ref<Record<string, number | string | null>>({})
 const changes = computed(() => Object.fromEntries(
-  Object.entries(editableSettings.value).filter(([key, value]) => value !== initialSettings.value[key])
+  Object.entries(editableSettings.value).filter(([key, value]) =>
+    value !== initialSettings.value[key] || (key === 'dense_weight' && clearInvalidWeight.value)
+  )
 ))
-const hasChanges = computed(() => Object.keys(changes.value).length > 0)
 
 // 监听 kb 变化,更新表单
 watch(() => props.kb, (kb) => {
   if (kb) {
-    weightMode.value = kb.dense_weight == null ? 'global' : 'custom'
-    denseWeight.value = kb.dense_weight ?? initialCustomWeight
+    clearInvalidWeight.value = false
+    const weight = invalidWeight.value ? null : kb.dense_weight
+    weightMode.value = weight == null ? 'global' : 'custom'
+    denseWeight.value = weight ?? initialCustomWeight
     formData.value = {
       chunk_size: kb.chunk_size ?? 512,
       chunk_overlap: kb.chunk_overlap ?? 50,
@@ -384,22 +405,27 @@ const cancelEmbeddingChange = () => {
 
 // 保存设置
 const saveSettings = async () => {
-  if (saving.value || !hasChanges.value) return
-  const { valid } = await formRef.value.validate()
-  if (!valid || saving.value || !hasChanges.value) return
-
+  if (saving.value) return
   saving.value = true
   try {
-    const response = await knowledgeApi.update(props.kb.kb_id, changes.value)
+    const { valid } = await formRef.value.validate()
+    if (!valid) return
+
+    // An explicit resave refreshes the server's current binding. Never send a
+    // stale provider ID from this page or add a field to a weight-only edit.
+    const payload = Object.keys(changes.value).length
+      ? changes.value
+      : { embedding_provider_id: null }
+    const response = await knowledgeApi.update(props.kb.kb_id, payload)
 
     if (response.data.status === 'ok') {
       emit('updated')
     } else {
-      showSnackbar(response.data.message || t('settings.saveFailed'), 'error')
+      saveError.value = response.data.message || t('settings.saveFailed')
     }
   } catch (error) {
     console.error('Failed to save settings:', error)
-    showSnackbar(t('settings.saveFailed'), 'error')
+    saveError.value = t('settings.saveFailed')
   } finally {
     saving.value = false
   }
@@ -415,6 +441,23 @@ onMounted(() => {
   animation: fadeIn 0.3s ease;
 }
 
+.weight-warning :deep(.v-alert__content) {
+  color: rgb(var(--v-theme-on-surface));
+  overflow-wrap: anywhere;
+}
+
+.weight-warning .v-btn {
+  max-width: 100%;
+  min-height: 36px;
+  height: auto;
+  padding-block: 6px;
+}
+
+.weight-warning :deep(.v-btn__content) {
+  white-space: normal;
+  line-height: 1.35;
+}
+
 .weight-panel {
   --sparse-color: #149b89;
   background: rgba(var(--v-theme-primary), 0.06);
@@ -426,8 +469,6 @@ onMounted(() => {
 }
 
 .weight-dense, .weight-sparse {
-  display: flex;
-  flex-direction: column;
   text-wrap: balance;
 }
 
@@ -437,6 +478,7 @@ onMounted(() => {
 
 .weight-sparse {
   --weight-color: var(--sparse-color);
+  text-align: end;
 }
 
 .weight-value {

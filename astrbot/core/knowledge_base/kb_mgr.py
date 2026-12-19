@@ -1,10 +1,12 @@
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from pathlib import Path
 from types import EllipsisType
 
+from sqlalchemy import delete, text
 from sqlalchemy.exc import IntegrityError  # type: ignore
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from astrbot.core import astrbot_config, logger
 from astrbot.core.i18n import get_config_locale, translate
@@ -29,6 +31,7 @@ CHUNKER = RecursiveCharacterChunker()
 class KnowledgeBaseManager:
     kb_db: KBSQLiteDatabase
     retrieval_manager: RetrievalManager
+    _restore_generation: int = 0
 
     def __init__(
         self,
@@ -71,17 +74,20 @@ class KnowledgeBaseManager:
         await self.kb_db.migrate_to_v2()
         logger.info(f"KnowledgeBase database initialized: {DB_PATH}")
 
+    def _new_helper(self, kb: KnowledgeBase) -> KBHelper:
+        return KBHelper(
+            kb_db=self.kb_db,
+            kb=kb,
+            provider_manager=self.provider_manager,
+            kb_root_dir=FILES_PATH,
+            chunker=CHUNKER,
+        )
+
     async def load_kbs(self) -> None:
         """加载所有知识库实例"""
         kb_records = await self.kb_db.list_kbs()
         for record in kb_records:
-            kb_helper = KBHelper(
-                kb_db=self.kb_db,
-                kb=record,
-                provider_manager=self.provider_manager,
-                kb_root_dir=FILES_PATH,
-                chunker=CHUNKER,
-            )
+            kb_helper = self._new_helper(record)
             try:
                 await kb_helper.initialize()
             except Exception as e:
@@ -132,13 +138,7 @@ class KnowledgeBaseManager:
                 session.add(kb)
                 await session.flush()
 
-                kb_helper = KBHelper(
-                    kb_db=self.kb_db,
-                    kb=kb,
-                    provider_manager=self.provider_manager,
-                    kb_root_dir=FILES_PATH,
-                    chunker=CHUNKER,
-                )
+                kb_helper = self._new_helper(kb)
                 try:
                     await kb_helper.initialize()
                     await session.commit()
@@ -156,8 +156,20 @@ class KnowledgeBaseManager:
 
     async def get_kb(self, kb_id: str) -> KBHelper | None:
         """获取知识库实例"""
-        if kb_id in self.kb_insts:
-            return self.kb_insts[kb_id]
+        helper = self.kb_insts.get(kb_id)
+        if helper is not None and getattr(helper, "unconfirmed_name", None) is not None:
+            try:
+                await helper.refresh_kb()
+            except Exception as exc:
+                raise ValueError(
+                    "Knowledge base commit status unknown. Please retry."
+                ) from exc
+            if (
+                helper.unconfirmed_name is not None
+                or self.kb_insts.get(kb_id) is not helper
+            ):
+                raise ValueError("Knowledge base changed. Please retry.")
+        return helper
 
     async def get_kb_by_name(self, kb_name: str) -> KBHelper | None:
         """通过名称获取知识库实例
@@ -168,29 +180,41 @@ class KnowledgeBaseManager:
         Returns:
             KBHelper | None: 知识库实例，未找到返回 None
         """
-        # 首先按名称匹配
-        for kb_helper in self.kb_insts.values():
-            if kb_helper.kb.kb_name == kb_name:
-                return kb_helper
+        # A lost acknowledgement may have changed the name as well as the weight.
+        # Finish iterating the registry before awaiting any verification reads.
+        pending = []
+        for kb_id, helper in self.kb_insts.items():
+            pending_name = getattr(helper, "unconfirmed_name", None)
+            if pending_name is not None:
+                if kb_name in (helper.kb.kb_name, pending_name):
+                    pending.append(kb_id)
+            elif helper.kb.kb_name == kb_name:
+                return helper
+        for kb_id in pending:
+            helper = await self.get_kb(kb_id)
+            if helper is not None and helper.kb.kb_name == kb_name:
+                return helper
 
-        # 如果没找到，尝试按 UUID 匹配（兼容旧配置）
-        if kb_name in self.kb_insts:
-            return self.kb_insts[kb_name]
-
-        return None
+        # Keep the existing UUID fallback after the name lookup.
+        return await self.get_kb(kb_name)
 
     @asynccontextmanager
     async def prepare_storage_removal(
         self, kb_id: str | None = None
-    ) -> AsyncIterator[None]:
+    ) -> AsyncIterator[set[str]]:
         """Close stores before removing a KB or replacing all KB data.
 
         Args:
             kb_id: The KB to delete, or None for a replace restore.
 
+        Yields:
+            IDs to verify on abort. The importer adds the affected IDs when
+            it reaches the metadata clear, while the registry is still locked.
+
         Raises:
-            ValueError: If a selected store is busy.
+            ValueError: If a store is busy or a restore overtook a deletion.
         """
+        generation = self._restore_generation
         async with AsyncExitStack() as locks:
             if kb_id is None:
                 # Keep the registry stable while acquiring each KB's update lock.
@@ -202,58 +226,181 @@ class KnowledgeBaseManager:
                 await locks.enter_async_context(
                     self.kb_db.metadata_locks.acquire_lock(key)
                 )
+            if kb_id is not None and generation != self._restore_generation:
+                raise ValueError("Knowledge base changed. Please retry.")
 
+            # Do not wait for an uploader that may need the metadata lock.
             blocked = []
-            try:
-                # Fail fast: an uploader may need the metadata lock to finish.
-                for key in ids:
-                    if helper := self.kb_insts.get(key):
+            verify_on_abort = set()
+            for key in ids:
+                if helper := self.kb_insts.get(key):
+                    # Only removal can retry a store left unavailable by a
+                    # previous failure. A live user must still prevent removal.
+                    if (
+                        helper.storage_blocked
+                        and helper.init_error
+                        and not helper.active_operations
+                    ):
+                        verify_on_abort.add(key)
+                    else:
                         helper.block_storage()
-                        blocked.append(helper)
+                    locks.push_async_callback(
+                        self._resume_storage, key, helper, verify_on_abort
+                    )
+                    # Reopening after an aborted removal would replace the
+                    # lock held by an exporter copying this store's index.
+                    if helper.storage_open and helper.vec_db.io_lock.locked():
+                        raise ValueError(
+                            "Knowledge base storage is busy. Please retry."
+                        )
+                    blocked.append(helper)
 
-                # Retired helpers may still hold Windows file handles. A failed
-                # retry must abort before either database is changed.
-                for old in tuple(self._pending_close):
-                    if kb_id is None or old.kb.kb_id == kb_id:
-                        await old.terminate()
-                        self._pending_close.discard(old)
-                for helper in blocked:
-                    await helper.terminate()
-                yield
+            # Retry failed closes before changing either database.
+            for old in tuple(self._pending_close):
+                if kb_id is None or old.kb.kb_id == kb_id:
+                    await old.terminate()
+                    self._pending_close.discard(old)
+            for helper in blocked:
+                await helper.terminate()
+            try:
+                yield verify_on_abort
             finally:
-                # On abort, release every surviving helper before awaiting I/O.
-                remaining = [
-                    helper
-                    for helper in blocked
-                    if self.kb_insts.get(helper.kb.kb_id) is helper
-                ]
-                for helper in remaining:
-                    helper.storage_blocked = False
-                for helper in remaining:
-                    if not helper.storage_open and not helper.init_error:
-                        try:
-                            await helper.initialize()
-                        except Exception as exc:
-                            helper.init_error = str(exc)
-                            logger.exception("Failed to reopen KB %s", helper.kb.kb_id)
+                # A replacement can reuse both the KB ID and the SQLite row ID.
+                if kb_id is None:
+                    self._restore_generation += 1
+
+    def _owns_storage(
+        self, kb_id: str, helper: KBHelper, row: KnowledgeBase | None
+    ) -> bool:
+        """Check the registered owner and its files under the KB metadata lock."""
+        if self.kb_insts.get(kb_id) is not helper:
+            return False
+        if row is None or row.kb_id != kb_id or row.id != helper.kb.id:
+            self.kb_insts.pop(kb_id)
+            return False
+        if not helper.kb_dir.is_dir() or (
+            row.chunk_count
+            and not all(
+                (helper.kb_dir / name).is_file() for name in ("doc.db", "index.faiss")
+            )
+        ):
+            helper.init_error = "Incomplete knowledge base storage. Retry removal."
+            return False
+        return True
+
+    async def _resume_storage(
+        self, kb_id: str, helper: KBHelper, verify_on_abort: set[str]
+    ) -> None:
+        """Recover one surviving helper. The exit stack unwinds the rest independently."""
+        if self.kb_insts.get(kb_id) is not helper:
+            return
+        if helper.storage_open:
+            helper.storage_blocked = helper.binding_unverified
+            return
+
+        # Before a KB write, the locked registry still owns the original row.
+        row = helper.kb
+        if kb_id in verify_on_abort:
+            try:
+                row = await self.kb_db.get_kb_by_id(kb_id)
+            except (Exception, asyncio.CancelledError):
+                helper.init_error = "Cannot verify knowledge base metadata."
+                raise
+        if not self._owns_storage(kb_id, helper, row) or helper.binding_unverified:
+            return
+        try:
+            if not helper.init_error:
+                await helper.reopen_storage()
+        finally:
+            if self.kb_insts.get(kb_id) is helper:
+                helper.storage_blocked = False
+            else:
+                await self._close_helper(helper)
 
     async def delete_kb(self, kb_id: str) -> bool:
-        """删除知识库实例"""
-        async with self.prepare_storage_removal(kb_id):
-            kb_helper = await self.get_kb(kb_id)
-            if not kb_helper:
+        """Remove a KB while keeping a failed directory removal retryable.
+
+        Args:
+            kb_id: Stable ID of the knowledge base.
+
+        Returns:
+            Whether a registered knowledge base was removed.
+        """
+        # A restore can register an absent ID before its generation changes.
+        if kb_id not in self.kb_insts:
+            return False
+        async with self.prepare_storage_removal(kb_id) as verify_on_abort:
+            helper = self.kb_insts.get(kb_id)
+            if helper is None:
                 return False
             async with self.kb_db.get_db() as session:
-                await session.delete(kb_helper.kb)
-                await session.commit()
+                # Check DELETE constraints before touching files. Rollback must
+                # not expire the live helper's ORM object.
+                verify_on_abort.add(kb_id)
+                deleted = await session.execute(
+                    delete(KnowledgeBase).where(KnowledgeBase.kb_id == kb_id)
+                )
+                if not deleted.rowcount:
+                    raise ValueError("Knowledge base deletion was not applied.")
+                await helper.delete_vec_db()
+                _, cancelled = await self._commit_kb_change(session, helper.kb)
                 self.kb_insts.pop(kb_id)
-            await kb_helper.delete_vec_db()
+                if cancelled is not None:
+                    raise cancelled
             return True
 
     async def list_kbs(self) -> list[KnowledgeBase]:
         """列出所有知识库实例"""
-        kbs = [kb_helper.kb for kb_helper in self.kb_insts.values()]
-        return kbs
+        return [
+            helper.kb
+            for key in tuple(self.kb_insts)
+            if (helper := await self.get_kb(key)) is not None
+        ]
+
+    async def update_unloaded_weight(
+        self, kb_id: str, dense_weight: float | None
+    ) -> KnowledgeBase | None:
+        """Repair the override of a persisted KB outside the startup page.
+
+        Args:
+            kb_id: Stable ID of the unloaded knowledge base.
+            dense_weight: Numeric override or None to restore inheritance.
+
+        Returns:
+            Committed metadata, or None if the row does not exist.
+
+        Raises:
+            ValueError: If the weight is invalid or the KB changed while waiting.
+        """
+        weight = validate_dense_weight(dense_weight)
+        generation = self._restore_generation
+        # Replace locks the registry before locking loaded KBs. An unloaded
+        # row has no helper in that set, so it needs the registry lock too.
+        async with self._creation_lock, self.kb_db.metadata_locks.acquire_lock(kb_id):
+            if generation != self._restore_generation or kb_id in self.kb_insts:
+                raise ValueError("Knowledge base changed. Please retry.")
+            kb = await self.kb_db.get_kb_by_id(kb_id)
+            if kb is None or kb.dense_weight == weight:
+                return kb
+
+            async with self.kb_db.get_db() as session:
+                # Keep all other fields, including the ORM's on-update timestamp.
+                result = await session.execute(
+                    text(
+                        "UPDATE knowledge_bases SET dense_weight = :weight "
+                        "WHERE kb_id = :kb_id AND id = :id"
+                    ),
+                    {"weight": weight, "kb_id": kb_id, "id": kb.id},
+                )
+                if result.rowcount != 1 or kb_id in self.kb_insts:
+                    raise ValueError("Knowledge base changed. Please retry.")
+                kb.dense_weight = weight
+                kb, cancelled = await self._commit_kb_change(
+                    session, kb, {"dense_weight": weight}
+                )
+                if cancelled is not None:
+                    raise cancelled
+                return kb
 
     async def update_kb(
         self,
@@ -272,59 +419,113 @@ class KnowledgeBaseManager:
     ) -> KBHelper | None:
         """Apply a partial update against the latest committed settings.
 
+        Args:
+            kb_id: Stable ID of the knowledge base.
+            kb_name: New display name.
+            description: New description.
+            emoji: New icon.
+            embedding_provider_id: Embedding provider ID, or None to keep it.
+            rerank_provider_id: Reranker ID. Pass None to clear it.
+            chunk_size: Target chunk length.
+            chunk_overlap: Overlap between adjacent chunks.
+            top_k_dense: Dense retrieval limit.
+            top_k_sparse: Sparse retrieval limit.
+            top_m_final: Final result limit.
+            dense_weight: Dense weight in [0, 1]. None restores inheritance.
+                Omit to preserve the current override.
+
         Returns:
             The active helper, including the original helper on provider
-            initialization failure, or None if the KB no longer exists.
+            initialization failure, or None if no helper is registered.
+
+        Raises:
+            ValueError: If the weight is invalid or a store cannot be switched.
+            asyncio.CancelledError: If cancelled, after resolving any pending commit.
         """
+        fields = {
+            "kb_name": kb_name,
+            "description": description,
+            "emoji": emoji,
+            "embedding_provider_id": embedding_provider_id,
+            "chunk_size": chunk_size,
+            "chunk_overlap": chunk_overlap,
+            "top_k_dense": top_k_dense,
+            "top_k_sparse": top_k_sparse,
+            "top_m_final": top_m_final,
+        }
+        updates: dict[str, str | int | float | None] = {
+            key: value for key, value in fields.items() if value is not None
+        }
+        if rerank_provider_id is not ...:
+            updates["rerank_provider_id"] = rerank_provider_id
+        if dense_weight is not ...:
+            updates["dense_weight"] = validate_dense_weight(dense_weight)
+
+        if kb_id not in self.kb_insts:
+            return None
+        generation = self._restore_generation
         async with self.kb_db.metadata_locks.acquire_lock(kb_id):
-            current = await self.get_kb(kb_id)
+            if generation != self._restore_generation:
+                raise ValueError("Knowledge base changed. Please retry.")
+            current = self.kb_insts.get(kb_id)
             if current is None:
                 return None
-            # Keep uncommitted settings off the live helper.
             kb = await self.kb_db.get_kb_by_id(kb_id)
-            if kb is None:
+            weight_only = updates.keys() == {"dense_weight"}
+            # A resave can retry an interrupted ownership check using this
+            # locked read. A weight-only update must not reopen storage.
+            if current.storage_blocked and current.init_error and not weight_only:
+                if current.active_operations or not self._owns_storage(
+                    kb_id, current, kb
+                ):
+                    if (
+                        current.binding_unverified
+                        and self.kb_insts.get(kb_id) is not current
+                    ):
+                        await self._close_helper(current)
+                    raise ValueError("Knowledge base storage is unavailable.")
+                if not current.binding_unverified:
+                    current.storage_blocked = False
+            if (
+                kb is None
+                or kb.id != current.kb.id
+                or self.kb_insts.get(kb_id) is not current
+            ):
                 return None
 
-            if kb_name is not None:
-                kb.kb_name = kb_name
-            if description is not None:
-                kb.description = description
-            if emoji is not None:
-                kb.emoji = emoji
-            if embedding_provider_id is not None:
-                kb.embedding_provider_id = embedding_provider_id
-            if rerank_provider_id is not ...:
-                kb.rerank_provider_id = rerank_provider_id
-            if chunk_size is not None:
-                kb.chunk_size = chunk_size
-            if chunk_overlap is not None:
-                kb.chunk_overlap = chunk_overlap
-            if top_k_dense is not None:
-                kb.top_k_dense = top_k_dense
-            if top_k_sparse is not None:
-                kb.top_k_sparse = top_k_sparse
-            if top_m_final is not None:
-                kb.top_m_final = top_m_final
-            if dense_weight is not ...:
-                kb.dense_weight = validate_dense_weight(dense_weight)
+            # This locked read resolved the previous save. Keep that snapshot
+            # separate in case the next rename also loses its acknowledgement.
+            if current.unconfirmed_name is not None:
+                current.kb = kb.model_copy(deep=True)
+                current.unconfirmed_name = None
+
+            # A resave may need to recover a provider without writing any fields.
+            changes = {
+                key: value
+                for key, value in updates.items()
+                if getattr(kb, key) != value
+            }
+            for key, value in changes.items():
+                setattr(kb, key, value)
 
             replacement = None
-            changing_provider = (
-                kb.embedding_provider_id != current.kb.embedding_provider_id
-                or kb.rerank_provider_id != current.kb.rerank_provider_id
-            )
-            if changing_provider:
-                replacement = KBHelper(
-                    kb_db=self.kb_db,
-                    kb=kb,
-                    provider_manager=self.provider_manager,
-                    kb_root_dir=FILES_PATH,
-                    chunker=CHUNKER,
-                )
-                current.block_storage()
-            else:
-                await current.refresh_embedding_provider()
+            refresh = nullcontext()
+            # After an ambiguous switch, even an unchanged resave must bind
+            # the providers from the fresh row, never from the blocked helper.
+            recovering = current.binding_unverified and not weight_only
+            if (
+                recovering
+                or "embedding_provider_id" in changes
+                or "rerank_provider_id" in changes
+            ):
+                # A failed flush expires ORM attributes. Cleanup still needs the KB ID.
+                replacement = self._new_helper(kb.model_copy(deep=True))
+                if not recovering:
+                    current.block_storage()
+            elif not weight_only:
+                refresh = current.prepare_embedding_refresh()
 
+            cancelled = None
             published = False
             try:
                 if replacement is not None:
@@ -334,37 +535,163 @@ class KnowledgeBaseManager:
                         logger.exception(
                             "Failed to initialize providers for KB %s", kb_id
                         )
+                        if recovering:
+                            raise ValueError(
+                                "Could not restore the knowledge base binding. Please retry."
+                            ) from None
                         return current
 
-                async with self.kb_db.get_db() as session:
-                    session.add(kb)
-                    await session.flush()
-                    await session.refresh(kb)
-                    await session.commit()
-                    if replacement is None:
-                        current.kb = kb
-                        return current
-                    self.kb_insts[kb_id] = replacement
+                async with self.kb_db.get_db() as session, refresh:
+                    if changes:
+                        session.add(kb)
+                        await session.flush()
+                        await session.refresh(kb)
+                        session.expunge(kb)
+
+                        kb, cancelled = await self._commit_kb_change(
+                            session, kb, changes, current
+                        )
+
+                    if self.kb_insts.get(kb_id) is not current:
+                        raise ValueError("Knowledge base changed. Please retry.")
+                    active = replacement or current
+                    active.kb = kb
+                    active.unconfirmed_name = None
+                    if replacement is not None:
+                        self.kb_insts[kb_id] = replacement
                     published = True
+                return active
             finally:
-                if replacement is not None and not published:
-                    current.storage_blocked = False
-                    await self._close_helper(replacement)
+                if replacement is not None:
+                    if not published and self.kb_insts.get(kb_id) is current:
+                        current.storage_blocked = current.binding_unverified
+                    await self._close_helper(current if published else replacement)
+                if cancelled is not None:
+                    raise cancelled
 
-            # Record failed cleanup before a delete or restore can take the lock.
-            await self._close_helper(current)
-            return replacement
+    async def _commit_kb_change(
+        self,
+        session: AsyncSession,
+        kb: KnowledgeBase,
+        changes: dict[str, str | int | float | None] | None = None,
+        owner: KBHelper | None = None,
+    ) -> tuple[KnowledgeBase, asyncio.CancelledError | None]:
+        """Finish a settings update or deletion before propagating cancellation."""
+        cancelled = None
 
-    async def _close_helper(self, helper: KBHelper) -> None:
+        def unconfirmed() -> ValueError:
+            message = (
+                "Knowledge base deletion status unknown. Check before retrying."
+                if changes is None
+                else "Knowledge base commit status unknown. Retry saving settings."
+            )
+            if owner is not None:
+                owner.unconfirmed_name = kb.kb_name
+                if owner.storage_blocked and not owner.active_operations:
+                    owner.binding_unverified = True
+                    owner.init_error = message
+            logger.error("Cannot confirm commit for KB %s", kb.kb_id)
+            return ValueError(message)
+
+        async def commit() -> KnowledgeBase:
+            nonlocal cancelled
+            # Retain the existing connection before COMMIT. A failed session
+            # may no longer allow looking it up, even while it holds a write lock.
+            connection = await session.connection()
+            try:
+                await session.commit()
+            except (Exception, asyncio.CancelledError) as exc:
+                if isinstance(exc, asyncio.CancelledError):
+                    cancelled = exc
+                # A rejected COMMIT can leave SQLite's transaction open. Discard
+                # the connection before another session can reuse it.
+                for invalidate in (session.invalidate, connection.invalidate):
+                    try:
+                        await invalidate()
+                    except (Exception, asyncio.CancelledError) as error:
+                        if isinstance(error, asyncio.CancelledError):
+                            cancelled = error
+                        logger.warning(
+                            "Invalidation failed for KB %s: %s",
+                            kb.kb_id,
+                            type(error).__name__,
+                        )
+                        if not connection.closed and not connection.invalidated:
+                            continue
+                    break
+                else:
+                    # Detach before closing so even a rejected SQLite transaction
+                    # cannot return to the pool if both invalidations failed.
+                    try:
+                        await connection.run_sync(lambda conn: conn.detach())
+                        await connection.close()
+                    except (Exception, asyncio.CancelledError) as error:
+                        if isinstance(error, asyncio.CancelledError):
+                            cancelled = error
+                        raise unconfirmed() from error
+
+                # Each read uses a new session. Retry verification once, never
+                # replay the write or infer a rollback from a failed SELECT.
+                for _ in range(2):
+                    try:
+                        stored = await self.kb_db.get_kb_by_id(kb.kb_id)
+                    except (Exception, asyncio.CancelledError) as read_error:
+                        if isinstance(read_error, asyncio.CancelledError):
+                            cancelled = read_error
+                        continue
+                    if changes is None or (
+                        stored is not None
+                        and stored.kb_id == kb.kb_id
+                        and stored.id == kb.id
+                    ):
+                        break
+                else:
+                    raise unconfirmed() from exc
+                if changes is None:
+                    if stored is not None:
+                        raise
+                elif any(
+                    getattr(stored, key) != value for key, value in changes.items()
+                ):
+                    raise
+                logger.warning(
+                    "Confirmed %s commit for KB %s after %s",
+                    "deletion" if changes is None else "settings",
+                    kb.kb_id,
+                    type(exc).__name__,
+                )
+                return stored if stored is not None else kb
+            return kb
+
+        # The caller still owns the metadata lock and any candidate store.
+        task = asyncio.create_task(commit())
+        while True:
+            try:
+                result = await asyncio.shield(task)
+                return result, cancelled
+            except asyncio.CancelledError as exc:
+                if task.cancelled():
+                    raise
+                cancelled = exc
+            except Exception:
+                if cancelled is not None:
+                    raise cancelled
+                raise
+
+    async def _close_helper(self, helper: KBHelper) -> bool:
         """Retry incomplete cleanup at shutdown without masking the update result."""
+        # Even an unpublished candidate may stay reachable after a failed close.
+        helper.storage_blocked = True
         try:
             await helper.terminate()
         except asyncio.CancelledError:
             self._pending_close.add(helper)
             raise
         except Exception:
-            logger.warning("Failed to close KB %s", helper.kb.kb_id, exc_info=True)
             self._pending_close.add(helper)
+            logger.warning("Failed to close KB %s", helper.kb.kb_id, exc_info=True)
+            return False
+        return True
 
     async def retrieve(
         self,
@@ -378,10 +705,20 @@ class KnowledgeBaseManager:
         """从指定知识库中检索相关内容"""
         kb_ids = []
         kb_id_helper_map = {}
+        unavailable_kbs = []
         for kb_name in kb_names:
             if kb_helper := await self.get_kb_by_name(kb_name):
+                if kb_helper.init_error:
+                    unavailable_kbs.append((kb_name, kb_helper.init_error))
+                    logger.warning(f"知识库 {kb_name} 不可用: {kb_helper.init_error}")
+                    continue
                 kb_ids.append(kb_helper.kb.kb_id)
                 kb_id_helper_map[kb_helper.kb.kb_id] = kb_helper
+
+        # all requested KBs are unavailable
+        if not kb_ids and unavailable_kbs:
+            errors = "; ".join(f"{n}: {e}" for n, e in unavailable_kbs)
+            raise ValueError(f"所有请求的知识库均不可用: {errors}")
 
         if not kb_ids:
             return {}
@@ -457,15 +794,9 @@ class KnowledgeBaseManager:
     async def terminate(self) -> None:
         """终止所有知识库实例,关闭数据库连接"""
         for kb_helper in (*self.kb_insts.values(), *self._pending_close):
-            try:
-                await kb_helper.terminate()
-            except Exception:
-                logger.exception(
-                    "Failed to close KB %s at shutdown", kb_helper.kb.kb_id
-                )
-
+            if await self._close_helper(kb_helper):
+                self._pending_close.discard(kb_helper)
         self.kb_insts.clear()
-        self._pending_close.clear()
 
         # 关闭元数据数据库
         if hasattr(self, "kb_db") and self.kb_db:

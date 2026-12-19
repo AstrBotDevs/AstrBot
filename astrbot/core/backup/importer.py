@@ -480,7 +480,7 @@ class AstrBotImporter:
         logger.info(f"开始从 {zip_path} 导入备份")
 
         try:
-            async with AsyncExitStack() as resources:
+            async with AsyncExitStack() as resources, AsyncExitStack() as stores:
                 zf = resources.enter_context(zipfile.ZipFile(zip_path, "r"))
                 # 1. 读取并验证 manifest
                 if progress_callback:
@@ -566,7 +566,7 @@ class AstrBotImporter:
                         and kb_meta_data is not None
                     ):
                         try:
-                            await resources.enter_async_context(
+                            verify_on_abort = await stores.enter_async_context(
                                 self.kb_manager.prepare_storage_removal()
                             )
                         except Exception as exc:
@@ -598,12 +598,15 @@ class AstrBotImporter:
 
                     try:
                         if mode == "replace":
-                            await self._clear_kb_data()
+                            await self._clear_kb_data(verify_on_abort)
 
                         await self._import_knowledge_bases(zf, kb_meta_data, result)
                     except Exception as e:
                         result.add_error(f"导入知识库失败: {e}")
 
+                    # Release KB locks before restoring unrelated files. The ZIP
+                    # remains open on the outer stack.
+                    await stores.aclose()
                     if progress_callback:
                         await progress_callback("kb", 100, 100, "知识库导入完成")
 
@@ -819,7 +822,7 @@ class AstrBotImporter:
             async with owned_session.begin():
                 await _delete_tables(owned_session)
 
-    async def _clear_kb_data(self) -> None:
+    async def _clear_kb_data(self, verify_on_abort: set[str]) -> None:
         """Clear KB metadata and remove active and stale KB storage directories.
 
         Preserves ``kb.db`` (and SQLite sidecars) as well as unrelated
@@ -845,13 +848,17 @@ class AstrBotImporter:
                     await session.execute(delete(model_class))
                     logger.debug(f"已清空知识库表 {table_name}")
 
-        # The manager closed active and retired stores before the main DB import.
-        for kb_id in list(self.kb_manager.kb_insts.keys()):
+                # Only a commit with an uncertain outcome needs a fresh read.
+                verify_on_abort.update(self.kb_manager.kb_insts)
+
+        # Old helpers have no metadata after this commit, even if removing
+        # a directory fails. They must stay retired.
+        loaded = list(self.kb_manager.kb_insts)
+        self.kb_manager.kb_insts.clear()
+        for kb_id in loaded:
             target_dir = resolve_safe_kb_dir(kb_root, kb_id)
             if target_dir is not None and target_dir.exists():
                 shutil.rmtree(target_dir)
-
-        self.kb_manager.kb_insts.clear()
 
         # Remove remaining stale/unloaded KB directories without touching
         # kb.db sidecars or unrelated user folders under kb_root_dir.

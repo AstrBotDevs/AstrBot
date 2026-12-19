@@ -3,8 +3,8 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from functools import wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, Concatenate
@@ -145,6 +145,9 @@ class KBHelper:
     init_error: str | None
     active_operations: int = 0
     storage_blocked: bool = False
+    binding_unverified: bool = False
+    # Remember the requested name so a rename can be resolved by either name.
+    unconfirmed_name: str | None = None
 
     def __init__(
         self,
@@ -198,27 +201,32 @@ class KBHelper:
     async def initialize(self) -> None:
         await self._ensure_vec_db()
 
-    @_vector_operation
-    async def refresh_embedding_provider(self) -> bool:
-        """Recover a failed or stale binding without rebuilding a healthy store.
+    @asynccontextmanager
+    async def prepare_embedding_refresh(self) -> AsyncIterator[None]:
+        """Recover a stale binding only if the settings transaction succeeds.
 
-        Returns:
-            False if the configured provider is offline. Metadata edits and
-            keyword search on an open store remain available.
+        Yields:
+            Control to the settings writer, keeping the old store on rollback.
         """
         provider_id = self.kb.embedding_provider_id
-        if not provider_id:
-            return False
-        provider = await self.prov_mgr.get_provider_by_id(provider_id)
-        if provider is None:
-            return False
-        if (
-            self.init_error
-            or not self.storage_open
-            or self.vec_db.embedding_provider is not provider
+        provider = (
+            await self.prov_mgr.get_provider_by_id(provider_id) if provider_id else None
+        )
+        if provider is None or (
+            not self.init_error
+            and self.storage_open
+            and self.vec_db.embedding_provider is provider
         ):
-            await self._ensure_vec_db()
-        return True
+            yield
+            return
+
+        # An uploader may need the metadata lock held by the settings writer.
+        self.block_storage()
+        try:
+            async with self._prepare_vec_db(provider):
+                yield
+        finally:
+            self.storage_blocked = self.binding_unverified
 
     async def get_ep(self) -> EmbeddingProvider:
         if not self.kb.embedding_provider_id:
@@ -246,8 +254,16 @@ class KBHelper:
         return rp
 
     async def _ensure_vec_db(self) -> "FaissVecDB":
+        async with self._prepare_vec_db() as store:
+            return store
+
+    @asynccontextmanager
+    async def _prepare_vec_db(
+        self, ep: EmbeddingProvider | None = None
+    ) -> AsyncIterator["FaissVecDB"]:
         async with self._vec_db_lock:
-            ep = await self.get_ep()
+            if ep is None:
+                ep = await self.get_ep()
             rp: RerankProvider | None = None
             try:
                 rp = await self.get_rp()
@@ -264,12 +280,13 @@ class KBHelper:
                 and current.embedding_provider is ep
                 and current.rerank_provider is rp
             ):
+                yield current
                 self.init_error = None
-                return current
+                return
 
             from astrbot.core.db.vec_db.faiss_impl.vec_db import FaissVecDB
 
-            # The caller holds one use. Only an idle store can be replaced.
+            # Initialization holds one use; a settings refresh already blocked new uses.
             if current is not None and self.active_operations > 1:
                 raise ValueError(
                     "Knowledge base read or write in progress. Please retry."
@@ -280,22 +297,34 @@ class KBHelper:
                 embedding_provider=ep,
                 rerank_provider=rp,
             )
-            if current is not None:
+            # A settings refresh already owns the block until publication.
+            block_here = current is not None and not self.storage_blocked
+            if block_here:
                 self.storage_blocked = True
             try:
                 await vec_db.initialize()
+                yield vec_db
             except BaseException:
                 await self._retire_store(vec_db)
                 raise
             finally:
-                if current is not None:
+                if block_here:
                     self.storage_blocked = False
 
             self.vec_db = vec_db
             self.init_error = None
             if current is not None:
                 await self._retire_store(current)
-            return vec_db
+
+    async def reopen_storage(self) -> None:
+        """Reopen a surviving store before accepting reads or writes again."""
+        try:
+            await self._ensure_vec_db()
+        except (Exception, asyncio.CancelledError) as exc:
+            self.init_error = str(exc) or type(exc).__name__
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            logger.exception("Failed to reopen KB %s", self.kb.kb_id)
 
     async def _retire_store(self, store: "FaissVecDB") -> None:
         """Keep failed or cancelled closes reachable for the removal preflight."""
@@ -762,8 +791,9 @@ class KBHelper:
         if self.kb:
             async with self.kb_db.metadata_locks.acquire_lock(self.kb.kb_id):
                 kb = await self.kb_db.get_kb_by_id(self.kb.kb_id)
-                if kb:
+                if kb and kb.id == self.kb.id:
                     self.kb = kb
+                    self.unconfirmed_name = None
 
     async def refresh_document(self, doc_id: str) -> None:
         """更新文档的元数据"""

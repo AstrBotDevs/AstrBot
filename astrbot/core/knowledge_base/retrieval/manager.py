@@ -306,119 +306,92 @@ class RetrievalManager:
         if not kb_ids:
             return []
 
-        # Re-resolve provider instances after a reload, including KBs that
-        # failed to initialize at startup. Keep both searches on the same store.
+        # Keep both searches and the metadata read on the same live stores.
         with ExitStack() as stores:
-            available = []
-            dense_ids = []
-            errors = []
+            kb_options: dict = {}
+            kb_weights: dict[str, float] = {}
+            new_kb_ids = []
+            busy_kbs = []
             for kb_id in kb_ids:
-                helper = kb_id_helper_map.get(kb_id)
-                if helper is None:
+                kb_helper = kb_id_helper_map.get(kb_id)
+                if kb_helper is None:
+                    logger.warning("Skipping missing knowledge base %s", kb_id)
                     continue
+                # No await between this check and acquiring the read guard.
+                if kb_helper.storage_blocked:
+                    busy_kbs.append(kb_helper.kb.kb_name)
+                    logger.warning("Skipping busy knowledge base %s", kb_id)
+                    continue
+                stores.enter_context(kb_helper.use_storage())
+                new_kb_ids.append(kb_id)
+                kb = kb_helper.kb
                 try:
-                    if await helper.refresh_embedding_provider():
-                        dense_ids.append(kb_id)
-                    elif not helper.storage_open or helper.init_error:
-                        raise ValueError(
-                            helper.init_error or "Embedding provider unavailable"
-                        )
-                except Exception as exc:
-                    errors.append(f"{helper.kb.kb_name}: {exc}")
-                    logger.warning("KB %s is unavailable: %s", kb_id, exc)
-                    continue
-                # An open document store can still serve keyword matches
-                # while its embedding provider is temporarily disabled.
-                stores.enter_context(helper.use_storage())
-                available.append(kb_id)
-            if not available and errors:
-                raise ValueError("所有请求的知识库均不可用: " + "; ".join(errors))
-            if not available:
+                    weight = validate_dense_weight(kb.dense_weight)
+                except ValueError:
+                    logger.warning(
+                        "Invalid dense_weight for KB %s, using the request default",
+                        kb_id,
+                    )
+                else:
+                    if weight is not None:
+                        kb_weights[kb_id] = weight
+                kb_options[kb_id] = {
+                    "top_k_dense": kb.top_k_dense or 50,
+                    "top_k_sparse": kb.top_k_sparse or 50,
+                    "top_m_final": kb.top_m_final or 5,
+                    "vec_db": kb_helper.vec_db,
+                    "rerank_provider_id": kb.rerank_provider_id,
+                }
+
+            if not new_kb_ids:
+                if busy_kbs:
+                    raise ValueError(
+                        f"所有请求的知识库均不可用: {', '.join(busy_kbs)} 正忙，请稍后重试"
+                    )
                 return []
-            return await self._retrieve(
-                query,
-                available,
-                dense_ids,
-                kb_id_helper_map,
-                top_k_fusion,
-                top_m_final,
-                dense_weight,
+            kb_ids = new_kb_ids
+
+            # 1. 稠密检索
+            time_start = time.time()
+            dense_results = await self._dense_retrieve(
+                query=query,
+                kb_ids=kb_ids,
+                kb_options=kb_options,
+            )
+            time_end = time.time()
+            logger.debug(
+                f"Dense retrieval across {len(kb_ids)} bases took {time_end - time_start:.2f}s and returned {len(dense_results)} results.",
             )
 
-    async def _retrieve(
-        self,
-        query: str,
-        kb_ids: list[str],
-        dense_ids: list[str],
-        kb_id_helper_map: dict[str, KBHelper],
-        top_k_fusion: int,
-        top_m_final: int,
-        dense_weight: float | None,
-    ) -> list[RetrievalResult]:
-        kb_options: dict = {}
-        kb_weights: dict[str, float] = {}
-        for kb_id in kb_ids:
-            kb_helper = kb_id_helper_map[kb_id]
-            kb = kb_helper.kb
-            try:
-                weight = validate_dense_weight(kb.dense_weight)
-            except ValueError:
-                logger.warning(
-                    "Invalid dense_weight for KB %s, using the request default",
-                    kb_id,
-                )
-            else:
-                if weight is not None:
-                    kb_weights[kb_id] = weight
-            kb_options[kb_id] = {
-                "top_k_dense": kb.top_k_dense or 50,
-                "top_k_sparse": kb.top_k_sparse or 50,
-                "top_m_final": kb.top_m_final or 5,
-                "vec_db": kb_helper.vec_db,
-                "rerank_provider_id": kb.rerank_provider_id,
-            }
+            # 2. 稀疏检索
+            time_start = time.time()
+            sparse_results = await self.sparse_retriever.retrieve(
+                query=query,
+                kb_ids=kb_ids,
+                kb_options=kb_options,
+            )
+            time_end = time.time()
+            logger.debug(
+                f"Sparse retrieval across {len(kb_ids)} bases took {time_end - time_start:.2f}s and returned {len(sparse_results)} results.",
+            )
 
-        # 1. 稠密检索
-        time_start = time.time()
-        dense_results = await self._dense_retrieve(
-            query=query,
-            kb_ids=dense_ids,
-            kb_options=kb_options,
-        )
-        time_end = time.time()
-        logger.debug(
-            f"Dense retrieval across {len(dense_ids)} bases took {time_end - time_start:.2f}s and returned {len(dense_results)} results.",
-        )
+            # 3. 结果融合
+            time_start = time.time()
+            fused_results = await self.rank_fusion.fuse(
+                dense_results=dense_results,
+                sparse_results=sparse_results,
+                top_k=top_k_fusion,
+                dense_weight=dense_weight,
+                kb_weights=kb_weights,
+            )
+            time_end = time.time()
+            logger.debug(
+                f"Rank fusion took {time_end - time_start:.2f}s and returned {len(fused_results)} results.",
+            )
 
-        # 2. 稀疏检索
-        time_start = time.time()
-        sparse_results = await self.sparse_retriever.retrieve(
-            query=query,
-            kb_ids=kb_ids,
-            kb_options=kb_options,
-        )
-        time_end = time.time()
-        logger.debug(
-            f"Sparse retrieval across {len(kb_ids)} bases took {time_end - time_start:.2f}s and returned {len(sparse_results)} results.",
-        )
-
-        # 3. 结果融合
-        time_start = time.time()
-        fused_results = await self.rank_fusion.fuse(
-            dense_results=dense_results,
-            sparse_results=sparse_results,
-            top_k=top_k_fusion,
-            dense_weight=dense_weight,
-            kb_weights=kb_weights,
-        )
-        time_end = time.time()
-        logger.debug(
-            f"Rank fusion took {time_end - time_start:.2f}s and returned {len(fused_results)} results.",
-        )
-
-        # 4. 转换为 RetrievalResult (批量获取元数据)
-        doc_ids = {fr.doc_id for fr in fused_results}
-        metadata_map = await self.kb_db.get_documents_with_metadata_batch(doc_ids)
+            # 4. 转换为 RetrievalResult (批量获取元数据)
+            doc_ids = {fr.doc_id for fr in fused_results}
+            metadata_map = await self.kb_db.get_documents_with_metadata_batch(doc_ids)
 
         retrieval_results = []
         for fr in fused_results:

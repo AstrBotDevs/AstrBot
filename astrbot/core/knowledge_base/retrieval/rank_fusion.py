@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from astrbot.core.db.vec_db.base import Result
 from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
+from astrbot.core.knowledge_base.models import validate_dense_weight
 from astrbot.core.knowledge_base.retrieval.sparse_retriever import SparseResult
 
 
@@ -75,7 +76,8 @@ class RankFusion:
             sparse_results: 稀疏检索结果
             top_k: 返回结果数量
             dense_weight: Request default, falling back to the instance weight.
-            kb_weights: Dense weight overrides keyed by knowledge base ID.
+            kb_weights: Numeric overrides keyed by knowledge base ID. Omit
+                knowledge bases that inherit the request default.
 
         Returns:
             List[FusedResult]: 融合后的结果列表
@@ -149,8 +151,13 @@ class RankFusion:
         default_weight = self.dense_weight if dense_weight is None else dense_weight
         if not 0 <= default_weight <= 1:
             raise ValueError("dense_weight must be between 0 and 1")
-        if kb_weights and any(not 0 <= w <= 1 for w in kb_weights.values()):
-            raise ValueError("dense_weight in kb_weights must be between 0 and 1")
+        if kb_weights:
+            for value in kb_weights.values():
+                try:
+                    if validate_dense_weight(value) is None:
+                        raise ValueError("Omit inherited weights")
+                except ValueError as exc:
+                    raise ValueError(f"Invalid kb_weights: {exc}") from exc
 
         for identifier in all_chunk_ids:
             weight = default_weight
