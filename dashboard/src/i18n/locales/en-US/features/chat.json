@@ -45,9 +45,15 @@
     ]
   },
   "voice": {
-    "transcribing": "Dictating…",
+    "transcribing": "Click ✓ when done to put the text in the box",
     "transcribe": "Dictate text",
-    "sendAudio": "Record and send audio",
+    "transcribeHint": "Your speech becomes text in the input box, so you can edit it before sending",
+    "menuHint": "Dictate text or send audio",
+    "holdHint": "hold {key} to send audio",
+    "noSttModel": "No speech-to-text model yet",
+    "sendAudio": "Send audio",
+    "sendAudioHint": "Sends the recording; transcribed first if Speech Recognition is on",
+    "sendAudioRecording": "Click ↑ when done to send",
     "cancel": "Cancel recording",
     "finishTranscription": "Finish and transcribe",
     "sttModel": "Transcription model",
