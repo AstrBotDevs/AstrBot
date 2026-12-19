@@ -415,7 +415,7 @@
     <footer class="vp-footer">Rendered by AstrBot {{ version }}</footer>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@16.4.2/lib/marked.umd.js" integrity="sha384-SIgPzdreGEWG7eadwygSU+kb05fTwy7pw+JvOJ2VwHUqxs9fwzuRzHol8lzPDkRl" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/katex@0.16.10/dist/katex.min.js" integrity="sha384-hIoBPJpTUs74ddyc4bFZSM1TVlQDA60VBbJS0oA934VSz82sBx1X7kSx2ATBDIyd" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/katex@0.16.10/dist/contrib/auto-render.min.js" integrity="sha384-43gviWU0YVjaDtb/GhzOouOXtZMP/7XUzwPTstBeZFe/+rCMvRwr4yROQP43s0Xk" crossorigin="anonymous"></script>
   <textarea id="markdown-source" hidden>{{ text | safe }}</textarea>
@@ -427,6 +427,18 @@
       marked.setOptions({
         gfm: true,
         breaks: false,
+      });
+
+      marked.use({
+        hooks: {
+          emStrongMask(src) {
+            // Mask only the label's last symbol, preserving UTF-16 offsets for Marked.
+            return src.replace(
+              /(?<!\*)(\*\*(?![\s*])(?:(?!\*\*).)*?)(?!\*)([\p{P}\p{S}])\*\*(?=[^\s\p{P}\p{S}])/gu,
+              (_, prefix, symbol) => prefix + "a".repeat(symbol.length) + "**"
+            );
+          },
+        },
       });
 
       contentElement.innerHTML = marked.parse(source);

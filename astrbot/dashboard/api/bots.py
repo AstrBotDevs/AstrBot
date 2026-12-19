@@ -19,7 +19,7 @@ legacy_router = APIRouter(
 require_bot_scope = ScopeDependency("bot")
 
 
-def get_service(request: Request) -> BotConfigService:
+async def get_service(request: Request) -> BotConfigService:
     return request.app.state.services.bots
 
 

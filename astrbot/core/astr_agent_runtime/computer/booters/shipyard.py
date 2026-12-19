@@ -253,6 +253,12 @@ class ShipyardBooter(ComputerBooter):
     async def shutdown(self) -> None:
         logger.info("[Computer] Shipyard booter shutdown.")
 
+    async def reset_workspace(self, session_id: str) -> str | None:
+        _ = session_id
+        raise NotImplementedError(
+            "Legacy Shipyard booter does not support resetting remote sandboxes."
+        )
+
     @property
     def fs(self) -> FileSystemComponent:
         return self._fs

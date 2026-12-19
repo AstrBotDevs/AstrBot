@@ -31,6 +31,7 @@ class ViewSpec(BaseModel):
     ] = "plugin_page"
     title: str = Field(default="", max_length=200)
     description: str = Field(default="", max_length=500)
+    icon: str | None = None
     version: int = Field(default=1, ge=1)
     actions: list[str] = Field(default_factory=list)
 

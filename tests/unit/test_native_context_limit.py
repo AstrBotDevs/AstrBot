@@ -5,7 +5,6 @@ import pytest
 
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.astr_agent_runtime import execution
-from astrbot.core.astr_agent_runtime.main_agent import providers
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.utils import llm_metadata
 
@@ -21,9 +20,6 @@ async def test_context_limit_follows_selected_model(monkeypatch, selected, expec
     monkeypatch.setitem(
         llm_metadata.LLM_METADATAS, "big-model", {"limit": {"context": 1_000_000}}
     )
-    monkeypatch.setattr(
-        providers, "resolve_compression_provider", AsyncMock(return_value=None)
-    )
     reset = AsyncMock()
     monkeypatch.setattr(ToolLoopAgentRunner, "reset", reset)
     provider = SimpleNamespace(
@@ -31,13 +27,11 @@ async def test_context_limit_follows_selected_model(monkeypatch, selected, expec
     )
     config = SimpleNamespace(
         fallback_max_context_tokens=128_000,
-        context_limit_reached_strategy="truncate_by_turns",
         tool_call_timeout=60,
         streaming_response=False,
         llm_compress_instruction="",
         llm_compress_keep_recent_ratio=0.15,
-        dequeue_context_length=1,
-        max_context_length=-1,
+        llm_compress_provider_id="",
         tool_schema_mode="full",
         request_max_retries=1,
     )

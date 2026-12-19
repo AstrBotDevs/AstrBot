@@ -1,18 +1,21 @@
 import asyncio
+import codecs
 import contextlib
 import importlib
 import importlib.metadata as importlib_metadata
 import importlib.util
-import io
+import locale
 import logging
 import ntpath
 import os
 import re
 import shlex
+import signal
+import subprocess
 import sys
 import threading
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
@@ -27,13 +30,14 @@ from astrbot.core.utils.requirements_utils import (
     extract_requirement_names,
     parse_package_install_input,
 )
-from astrbot.core.utils.runtime_env import is_packaged_desktop_runtime
+from astrbot.core.utils.runtime_env import (
+    is_frozen_runtime,
+    is_packaged_desktop_runtime,
+)
 
 logger = logging.getLogger("astrbot")
 
-_DISTLIB_FINDER_PATCH_ATTEMPTED = False
 _SITE_PACKAGES_IMPORT_LOCK = threading.RLock()
-_PIP_IN_PROCESS_ENV_LOCK = threading.RLock()
 _WINDOWS_UNC_PATH_PREFIXES = ("\\\\?\\UNC\\", "\\??\\UNC\\")
 _WINDOWS_EXTENDED_PATH_PREFIXES = ("\\\\?\\", "\\??\\")
 _PIP_FAILURE_PATTERNS = {
@@ -49,6 +53,8 @@ _SENSITIVE_PIP_VALUE_KEYS = frozenset(
     {"password", "passwd", "pass", "api_token", "token", "auth_token"}
 )
 _MAX_PIP_OUTPUT_LINES = 200
+_MAX_PIP_LINE_BYTES = 128 * 1024
+_DEFAULT_INSTALL_TIMEOUT_SECONDS = 600
 
 
 class DependencyConflictError(Exception):
@@ -65,9 +71,16 @@ class DependencyConflictError(Exception):
 class PipInstallError(Exception):
     """Raised when pip install fails without a classified dependency conflict."""
 
-    def __init__(self, message: str, *, code: int) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: int,
+        timed_out: bool = False,
+    ) -> None:
         super().__init__(message)
         self.code = code
+        self.timed_out = timed_out
 
 
 @dataclass
@@ -80,40 +93,12 @@ class PipConflictContext:
     has_contextual_conflict_signal: bool
 
 
-def _get_pip_main():
-    try:
-        from pip._internal.cli.main import main as pip_main
-    except ImportError:
-        try:
-            from pip import main as pip_main
-        except ImportError as exc:
-            raise ImportError(
-                "pip module is unavailable "
-                f"(sys.executable={sys.executable}, "
-                f"frozen={getattr(sys, 'frozen', False)}, "
-                f"ASTRBOT_DESKTOP_CLIENT={os.environ.get('ASTRBOT_DESKTOP_CLIENT')})"
-            ) from exc
-
-    return pip_main
-
-
 def _prepend_sys_path(path: str) -> None:
     normalized_target = os.path.realpath(path)
     sys.path[:] = [
         item for item in sys.path if os.path.realpath(item) != normalized_target
     ]
     sys.path.insert(0, normalized_target)
-
-
-def _cleanup_added_root_handlers(original_handlers: list[logging.Handler]) -> None:
-    root_logger = logging.getLogger()
-    original_handler_ids = {id(handler) for handler in original_handlers}
-
-    for handler in list(root_logger.handlers):
-        if id(handler) not in original_handler_ids:
-            root_logger.removeHandler(handler)
-            with contextlib.suppress(Exception):
-                handler.close()
 
 
 def _normalize_sensitive_pip_key(raw_key: str) -> str:
@@ -192,82 +177,114 @@ def _package_specs_override_index(package_specs: list[str]) -> bool:
     return False
 
 
-class _StreamingLogWriter(io.TextIOBase):
-    def __init__(self, log_func, *, max_lines: int | None = None) -> None:
-        self._log_func = log_func
-        self._lines = deque(maxlen=max_lines or _MAX_PIP_OUTPUT_LINES)
-        self._buffer = ""
+async def _run_subprocess_streaming(
+    cmd: Sequence[str],
+    *,
+    env: Mapping[str, str] | None = None,
+) -> tuple[int, list[str]]:
+    """Run a pip command in a subprocess and stream output to the logger.
 
-    def write(self, text: str) -> int:
-        if not text:
-            return 0
+    Args:
+        cmd: Full command and argument vector to execute.
+        env: Optional environment mapping passed to the child process.
 
-        self._buffer += text.replace("\r\n", "\n").replace("\r", "\n")
-        while "\n" in self._buffer:
-            raw_line, self._buffer = self._buffer.split("\n", 1)
-            line = raw_line.rstrip("\r\n")
-            self._log_func(line)
-            self._lines.append(line)
-        return len(text)
+    Returns:
+        Tuple of the process exit code and the bounded tail of decoded output lines.
+    """
+    subprocess_kwargs: dict[str, object] = {
+        "stdout": asyncio.subprocess.PIPE,
+        "stderr": asyncio.subprocess.STDOUT,
+        "env": dict(env) if env is not None else None,
+    }
+    if sys.platform == "win32":
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if creationflags:
+            subprocess_kwargs["creationflags"] = creationflags
+    else:
+        subprocess_kwargs["start_new_session"] = True
 
-    def flush(self) -> None:
-        line = self._buffer.rstrip("\r\n")
-        if line:
-            self._log_func(line)
-            self._lines.append(line)
-        self._buffer = ""
+    process = await asyncio.create_subprocess_exec(*cmd, **subprocess_kwargs)
+    output_lines: deque[str] = deque(maxlen=_MAX_PIP_OUTPUT_LINES)
+    try:
+        native_decoder = codecs.getincrementaldecoder(locale.getencoding())
+    except LookupError:
+        native_decoder = codecs.getincrementaldecoder("utf-8")
 
-    @property
-    def lines(self) -> list[str]:
-        return list(self._lines)
+    def decode(data: bytes, *, final: bool) -> tuple[str, int]:
+        try:
+            return codecs.utf_8_decode(data, "strict", final)
+        except UnicodeDecodeError:
+            decoder = native_decoder(errors="replace")
+            text = decoder.decode(data, final)
+            return text, len(data) - len(decoder.getstate()[0])
 
-
-def _run_pip_main_streaming(pip_main, args: list[str]) -> tuple[int, list[str]]:
-    stream = _StreamingLogWriter(logger.info, max_lines=_MAX_PIP_OUTPUT_LINES)
-    with (
-        contextlib.redirect_stdout(stream),
-        contextlib.redirect_stderr(stream),
-    ):
-        result_code = pip_main(args)
-    stream.flush()
-    return result_code, stream.lines
-
-
-@contextlib.contextmanager
-def _temporary_environ(updates: Mapping[str, str]):
-    if not updates:
-        yield
-        return
-
-    missing = object()
-    previous_values = {key: os.environ.get(key, missing) for key in updates}
+    buf = bytearray()
+    after_cr = False
 
     try:
-        os.environ.update(updates)
-        yield
-    finally:
-        for key, previous_value in previous_values.items():
-            if previous_value is missing:
-                os.environ.pop(key, None)
+        assert process.stdout is not None
+        while chunk := await process.stdout.read(4096):
+            if after_cr:
+                chunk = chunk.removeprefix(b"\n")
+            after_cr = chunk.endswith(b"\r")
+            for part in chunk.splitlines(keepends=True):
+                buf.extend(part.rstrip(b"\r\n"))
+                while len(buf) > _MAX_PIP_LINE_BYTES:
+                    chunk_bytes = bytes(buf[:_MAX_PIP_LINE_BYTES])
+                    text, used = decode(chunk_bytes, final=False)
+                    if used == 0:
+                        text, used = decode(chunk_bytes, final=True)
+                    del buf[:used]
+                    logger.info(text)
+                    output_lines.append(text)
+                if part.endswith((b"\r", b"\n")):
+                    line = decode(bytes(buf), final=True)[0]
+                    buf.clear()
+                    logger.info(line)
+                    output_lines.append(line)
+        if buf:
+            line = decode(bytes(buf), final=True)[0]
+            logger.info(line)
+            output_lines.append(line)
+
+        result_code = await process.wait()
+    except BaseException:
+        if process.returncode is None:
+            if sys.platform == "win32":
+                with contextlib.suppress(OSError):
+                    killer = await asyncio.create_subprocess_exec(
+                        "taskkill",
+                        "/F",
+                        "/T",
+                        "/PID",
+                        str(process.pid),
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.DEVNULL,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    with contextlib.suppress(BaseException):
+                        await asyncio.wait_for(killer.wait(), timeout=5)
+                if process.returncode is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        process.kill()
+                with contextlib.suppress(BaseException):
+                    await asyncio.wait_for(process.wait(), timeout=3)
             else:
-                assert isinstance(previous_value, str)
-                os.environ[key] = previous_value
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=3)
+                except BaseException:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    with contextlib.suppress(BaseException):
+                        await process.wait()
+                else:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+        raise
 
-
-def _run_pip_main_with_temporary_environ(
-    pip_main,
-    args: list[str],
-) -> tuple[int, list[str]]:
-    # os.environ is process-wide; serialize reading current INCLUDE/LIB values
-    # together with the temporary mutation window around the in-process pip
-    # invocation.
-    with _PIP_IN_PROCESS_ENV_LOCK:
-        env_updates = _build_packaged_windows_runtime_build_env(base_env=os.environ)
-        if not env_updates:
-            return _run_pip_main_streaming(pip_main, args)
-
-        with _temporary_environ(env_updates):
-            return _run_pip_main_streaming(pip_main, args)
+    return result_code, list(output_lines)
 
 
 def _normalize_windows_native_build_path(path: str) -> str:
@@ -845,110 +862,6 @@ def _ensure_plugin_dependencies_preferred(
     _ensure_preferred_modules(candidate_modules, target_site_packages)
 
 
-def _get_loader_for_package(package: object) -> object | None:
-    loader = getattr(package, "__loader__", None)
-    if loader is not None:
-        return loader
-
-    spec = getattr(package, "__spec__", None)
-    if spec is None:
-        return None
-    return getattr(spec, "loader", None)
-
-
-def _try_register_distlib_finder(
-    distlib_resources: object,
-    finder_registry: dict[type, object],
-    register_finder,
-    resource_finder: object,
-    loader: object,
-    package_name: str,
-) -> bool:
-    loader_type = type(loader)
-    if loader_type in finder_registry:
-        return False
-
-    try:
-        register_finder(loader, resource_finder)
-    except Exception as exc:
-        logger.warning(
-            "Failed to patch pip distlib finder for loader %s (%s): %s",
-            loader_type.__name__,
-            package_name,
-            exc,
-        )
-        return False
-
-    updated_registry = getattr(distlib_resources, "_finder_registry", finder_registry)
-    if isinstance(updated_registry, dict) and loader_type not in updated_registry:
-        logger.warning(
-            "Distlib finder patch did not take effect for loader %s (%s).",
-            loader_type.__name__,
-            package_name,
-        )
-        return False
-
-    logger.info(
-        "Patched pip distlib finder for frozen loader: %s (%s)",
-        loader_type.__name__,
-        package_name,
-    )
-    return True
-
-
-def _patch_distlib_finder_for_frozen_runtime() -> None:
-    global _DISTLIB_FINDER_PATCH_ATTEMPTED
-
-    if not getattr(sys, "frozen", False):
-        return
-    if _DISTLIB_FINDER_PATCH_ATTEMPTED:
-        return
-
-    _DISTLIB_FINDER_PATCH_ATTEMPTED = True
-
-    try:
-        from pip._vendor.distlib import resources as distlib_resources
-    except Exception:
-        return
-
-    finder_registry = getattr(distlib_resources, "_finder_registry", None)
-    register_finder = getattr(distlib_resources, "register_finder", None)
-    resource_finder = getattr(distlib_resources, "ResourceFinder", None)
-
-    if not isinstance(finder_registry, dict):
-        logger.warning(
-            "Skip patching distlib finder because _finder_registry is unavailable."
-        )
-        return
-    if not callable(register_finder) or resource_finder is None:
-        logger.warning(
-            "Skip patching distlib finder because register API is unavailable."
-        )
-        return
-
-    for package_name in ("pip._vendor.distlib", "pip._vendor"):
-        try:
-            package = importlib.import_module(package_name)
-        except Exception:
-            continue
-
-        loader = _get_loader_for_package(package)
-        if loader is None:
-            continue
-
-        if _try_register_distlib_finder(
-            distlib_resources,
-            finder_registry,
-            register_finder,
-            resource_finder,
-            loader,
-            package_name,
-        ):
-            finder_registry = getattr(
-                distlib_resources, "_finder_registry", finder_registry
-            )
-
-
 class PipInstaller:
     def __init__(
         self,
@@ -960,6 +873,17 @@ class PipInstaller:
         self.pypi_index_url = pypi_index_url
         self.core_dist_name = core_dist_name
         self._core_constraints = CoreConstraintsProvider(core_dist_name)
+        self._install_lock = asyncio.Lock()
+
+    @contextlib.asynccontextmanager
+    async def install_import_guard(self) -> AsyncIterator[None]:
+        """Serialize plugin imports with active package installation subprocesses.
+
+        Yields:
+            Control while holding the installer lock.
+        """
+        async with self._install_lock:
+            yield
 
     def _build_pip_args(
         self,
@@ -1042,44 +966,45 @@ class PipInstaller:
             )
             return
 
-        target_site_packages = None
-        if is_packaged_desktop_runtime():
-            target_site_packages = get_astrbot_site_packages_path()
-            os.makedirs(target_site_packages, exist_ok=True)
-            _prepend_sys_path(target_site_packages)
-            # `allow_target_upgrade` only matters for packaged desktop installs that
-            # write into the shared `data/site-packages` target directory.
-            args.extend(["--target", target_site_packages])
-            if allow_target_upgrade:
-                args.extend(
-                    [
-                        "--upgrade",
-                        "--upgrade-strategy",
-                        "only-if-needed",
-                    ]
+        async with self._install_lock:
+            target_site_packages = None
+            if is_packaged_desktop_runtime():
+                target_site_packages = get_astrbot_site_packages_path()
+                os.makedirs(target_site_packages, exist_ok=True)
+                _prepend_sys_path(target_site_packages)
+                # `allow_target_upgrade` only matters for packaged desktop installs that
+                # write into the shared `data/site-packages` target directory.
+                args.extend(["--target", target_site_packages])
+                if allow_target_upgrade:
+                    args.extend(
+                        [
+                            "--upgrade",
+                            "--upgrade-strategy",
+                            "only-if-needed",
+                        ]
+                    )
+
+            with (
+                contextlib.nullcontext(None)
+                if bypass_core_constraints
+                else self._core_constraints.constraints_file()
+            ) as constraints_file_path:
+                if constraints_file_path:
+                    args.extend(["-c", constraints_file_path])
+
+                logger.info(
+                    "Pip package manager argv: %s",
+                    ["pip", *_redact_pip_args_for_logging(args)],
                 )
+                await self._run_pip_with_classification(args, _hold_lock=False)
 
-        with (
-            contextlib.nullcontext(None)
-            if bypass_core_constraints
-            else self._core_constraints.constraints_file()
-        ) as constraints_file_path:
-            if constraints_file_path:
-                args.extend(["-c", constraints_file_path])
-
-            logger.info(
-                "Pip package manager argv: %s",
-                ["pip", *_redact_pip_args_for_logging(args)],
-            )
-            await self._run_pip_with_classification(args)
-
-        if target_site_packages:
-            _prepend_sys_path(target_site_packages)
-            _ensure_plugin_dependencies_preferred(
-                target_site_packages,
-                requested_requirements,
-            )
-        importlib.invalidate_caches()
+            if target_site_packages:
+                _prepend_sys_path(target_site_packages)
+                _ensure_plugin_dependencies_preferred(
+                    target_site_packages,
+                    requested_requirements,
+                )
+            importlib.invalidate_caches()
 
     def prefer_installed_dependencies(self, requirements_path: str) -> None:
         """优先使用已安装在插件 site-packages 中的依赖，不执行安装。"""
@@ -1101,20 +1026,52 @@ class PipInstaller:
         )
         importlib.invalidate_caches()
 
-    async def _run_pip_in_process(self, args: list[str]) -> int:
-        pip_main = _get_pip_main()
-        _patch_distlib_finder_for_frozen_runtime()
+    async def _run_pip_subprocess(self, args: list[str]) -> int:
+        """Run ``pip`` in an isolated Python subprocess and classify conflicts.
 
-        original_handlers = list(logging.getLogger().handlers)
-        try:
-            result_code, output_lines = await asyncio.to_thread(
-                _run_pip_main_with_temporary_environ,
-                pip_main,
-                args,
+        Symlinks on ``sys.executable`` are preserved so virtual environment
+        interpreters keep their venv context instead of resolving to the base
+        interpreter.
+
+        Args:
+            args: Subcommand and arguments passed to ``python -m pip``.
+
+        Returns:
+            Subprocess exit code.
+
+        Raises:
+            DependencyConflictError: If pip fails due to a dependency or core
+                constraint conflict.
+            PipInstallError: If no standalone Python executable is available.
+        """
+        if is_frozen_runtime() or not sys.executable:
+            raise PipInstallError(
+                "No standalone Python executable is available for subprocess installation.",
+                code=1,
             )
-        finally:
-            _cleanup_added_root_handlers(original_handlers)
 
+        python_executable = sys.executable
+        if sys.platform == "win32" and python_executable.startswith(
+            (*_WINDOWS_UNC_PATH_PREFIXES, *_WINDOWS_EXTENDED_PATH_PREFIXES)
+        ):
+            python_executable = _normalize_windows_native_build_path(python_executable)
+
+        env = dict(os.environ)
+        env.setdefault("PYTHONUNBUFFERED", "1")
+        env.setdefault("NO_COLOR", "1")
+        env_updates = _build_packaged_windows_runtime_build_env(base_env=env)
+        if env_updates:
+            updated_upper = {key.upper() for key in env_updates}
+            for existing_key in [key for key in env if key.upper() in updated_upper]:
+                env.pop(existing_key, None)
+            env.update(env_updates)
+
+        pip_cmd = [python_executable, "-m", "pip", *args]
+        logger.info(
+            "Pip package manager subprocess argv: %s",
+            _redact_pip_args_for_logging(pip_cmd),
+        )
+        result_code, output_lines = await _run_subprocess_streaming(pip_cmd, env=env)
         if result_code != 0:
             conflict = _classify_pip_failure(output_lines)
             if conflict:
@@ -1122,8 +1079,37 @@ class PipInstaller:
 
         return result_code
 
-    async def _run_pip_with_classification(self, args: list[str]) -> None:
-        result_code = await self._run_pip_in_process(args)
+    async def _run_pip_with_classification(
+        self,
+        args: list[str],
+        *,
+        _hold_lock: bool = True,
+    ) -> None:
+        """Execute serialized pip subprocess installation with timeout handling.
+
+        Args:
+            args: Subcommand and arguments passed to ``python -m pip``.
+            _hold_lock: Whether to acquire ``self._install_lock`` around the
+                subprocess call. ``install()`` holds the lock across the full
+                install and post-install reload sequence and passes ``False``.
+
+        Raises:
+            DependencyConflictError: If pip fails due to a dependency conflict.
+            PipInstallError: If installation times out or exits with non-zero status.
+        """
+        async with contextlib.AsyncExitStack() as stack:
+            if _hold_lock:
+                await stack.enter_async_context(self._install_lock)
+            try:
+                async with asyncio.timeout(_DEFAULT_INSTALL_TIMEOUT_SECONDS):
+                    result_code = await self._run_pip_subprocess(args)
+            except TimeoutError as exc:
+                raise PipInstallError(
+                    f"Installation timed out after {_DEFAULT_INSTALL_TIMEOUT_SECONDS} seconds",
+                    code=124,
+                    timed_out=True,
+                ) from exc
+
         if result_code != 0:
             raise PipInstallError(
                 f"Installation failed with error code {result_code}",

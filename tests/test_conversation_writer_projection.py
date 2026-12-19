@@ -39,6 +39,31 @@ async def test_continuous_append_updates_context_without_full_replay(
 
 
 @pytest.mark.asyncio
+async def test_temporary_part_edit_keeps_new_turn_append_only(database):
+    store = database.conversation_store
+    tracked = {"role": "user", "content": [{"type": "text", "text": "keep"}]}
+    conv = await store.create(umo="owner", platform_id="p", content=[tracked])
+    writer = ConversationEventWriter(store, await store.read(conv.conversation_id))
+    initial_count = len(await store.events(conv.conversation_id))
+    working = {
+        **tracked,
+        "content": [
+            *tracked["content"],
+            {"type": "text", "text": "temporary", "_no_save": True},
+        ],
+    }
+    response = {"role": "assistant", "content": "reply"}
+
+    await writer.save_history([working, response])
+
+    events = (await store.events(conv.conversation_id))[initial_count:]
+    assert [event.type for event in events] == ["message.appended"]
+    assert events[0].payload["message"] == response
+    assert writer.get_messages() == [tracked, response]
+    assert (await store.read(conv.conversation_id)).messages == [tracked, response]
+
+
+@pytest.mark.asyncio
 async def test_transaction_failure_keeps_staged_work_unconfirmed(database, monkeypatch):
     store = database.conversation_store
     conv = await store.create(umo="owner", platform_id="p")
