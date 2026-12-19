@@ -22,6 +22,7 @@ from ..context import PipelineContext
 from ..stage import Stage, register_stage, registered_stages
 
 _DUAL_OUTPUT_RENDER_TIMEOUT = 3.0
+_T2I_SLOW_RENDER_SECONDS = 3.0
 
 
 @register_stage
@@ -143,24 +144,26 @@ class ResultDecorateStage(Stage):
             template_name=self.t2i_active_template,
             endpoint=config.get("t2i_endpoint") or None,
         )
-        if time.monotonic() - started > 3:
+        if time.monotonic() - started > _T2I_SLOW_RENDER_SECONDS:
             logger.warning(
-                "Text-to-image rendering took more than 3 seconds. Disable "
+                f"Text-to-image rendering took more than {_T2I_SLOW_RENDER_SECONDS:g} seconds. Disable "
                 "text-to-image mode in the WebUI if it is too slow."
             )
         if not url:
             return None
         if url.startswith("http"):
             image = Image.fromURL(url)
-            if dual_output_platform is None:
+            # Slack accepts HTTP(S) links directly, but LINE requires HTTPS.
+            if (
+                dual_output_platform is None
+                or dual_output_platform == "slack"
+                or (dual_output_platform == "line" and url.startswith("https://"))
+            ):
                 return image
             # Check the download while the original text is still available.
             data = await resolve_image_ref_to_base64_data(url)
             if data is None:
                 raise ValueError("Could not load the rendered image.")
-            # Keep native image links without requiring a separate file upload.
-            if dual_output_platform in {"line", "slack"}:
-                return image
             return Image.fromBase64(data.base64_data)
         if config["t2i_use_file_service"] and config["callback_api_base"]:
             token = await file_token_service.register_file(url)
@@ -492,10 +495,10 @@ class ResultDecorateStage(Stage):
                         return
                 else:
                     if has_dual_output:
-                        # KOOK displays the TTS source as the audio title.
+                        # An empty KOOK title exposes the generated filename.
                         if dual_platform == "kook":
                             for record in rendered_records:
-                                record.text = None
+                                record.text = "Voice"
                         result.chain = new_chain
 
             # 触发转发消息
