@@ -31,6 +31,7 @@ from astrbot.core.message.message_event_result import MessageChain, MessageEvent
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.utils.active_event_registry import active_event_registry
+from astrbot.core.utils.media_utils import EventMediaStore
 from astrbot.core.utils.metrics import Metric
 from astrbot.core.utils.trace import TraceSpan
 
@@ -166,6 +167,7 @@ class AstrMessageEvent(abc.ABC):
         """Temporary local files created during this event and safe to delete when it finishes."""
         self._temporary_resources: dict[object, Any] = {}
         """In-memory resources that share the lifetime of the event's temporary files."""
+        self._media = EventMediaStore()
 
         self.plugins_name: list[str] | None = None
         """该事件启用的插件名称列表。None 表示所有插件都启用。空列表表示没有启用任何插件。"""
@@ -371,6 +373,8 @@ class AstrMessageEvent(abc.ABC):
 
     def cleanup_temporary_local_files(self) -> None:
         getattr(self, "_temporary_resources", {}).clear()
+        if media := getattr(self, "_media", None):
+            media.clear()
         paths = list(self._temporary_local_files)
         self._temporary_local_files.clear()
         for path in paths:

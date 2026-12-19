@@ -476,6 +476,34 @@ async def resource_preferences(tmp_path, monkeypatch):
 # --- Tests ---
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "filenames",
+    [
+        ("_conf_schema.json",),
+        ("config.schema.json",),
+        ("config.schema.json", "_conf_schema.json"),
+    ],
+)
+async def test_plugin_config_schema_precedence(
+    plugin_manager_pm, local_updater, resource_preferences, tmp_path, filenames
+):
+    """Load one schema without merging fields from a stale legacy file."""
+    pm = plugin_manager_pm
+    pm.plugin_config_path = str(tmp_path)
+    module_path = f"data.plugins.{TEST_PLUGIN_DIR}.main"
+    await resource_preferences.global_put("inactivated_plugins", [module_path])
+    for index, filename in enumerate(filenames):
+        schema = {f"field{index}": {"type": "string", "default": "hello"}}
+        (local_updater / filename).write_text(json.dumps(schema), encoding="utf-8")
+    _clear_star_runtime_state()
+    try:
+        assert await pm.load(specified_dir_name=TEST_PLUGIN_DIR) == (True, None)
+        assert star_manager_module.star_map[module_path].config == {"field0": "hello"}
+    finally:
+        _clear_star_runtime_state()
+
+
 @pytest.fixture
 def service_provider(tmp_path):
     provider = tmp_path / "service_test_provider"
