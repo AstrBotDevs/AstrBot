@@ -1,8 +1,6 @@
 import asyncio
-from functools import partial
+from threading import Lock
 from typing import cast
-
-import whisper
 
 from astrbot.core import logger
 from astrbot.core.utils.media_utils import MediaResolver
@@ -27,6 +25,7 @@ class ProviderOpenAIWhisperSelfHost(STTProvider):
         self.set_model(provider_config["model"])
         self.device = str(provider_config.get("whisper_device", "cpu")).strip().lower()
         self.model = None
+        self._load_lock = Lock()
 
     def _resolve_device(self) -> str:
         if self.device == "mps":
@@ -44,30 +43,25 @@ class ProviderOpenAIWhisperSelfHost(STTProvider):
             )
         return "cpu"
 
-    async def initialize(self) -> None:
-        loop = asyncio.get_running_loop()
-        device = self._resolve_device()
-        logger.info("下载或者加载 Whisper 模型中，这可能需要一些时间 ...")
-        self.model = await loop.run_in_executor(
-            None,
-            partial(whisper.load_model, self.model_name, device=device),
-        )
-        logger.info("Whisper 模型加载完成。device=%s", device)
+    def _load_model(self):
+        # Cancelling an await does not stop the worker that is loading weights.
+        with self._load_lock:
+            if self.model is None:
+                import whisper
+
+                device = self._resolve_device()
+                logger.info("Loading Whisper model on %s...", device)
+                self.model = whisper.load_model(self.model_name, device=device)
+            return self.model
 
     async def get_text(self, audio_url: str) -> str:
-        loop = asyncio.get_running_loop()
-
-        if not self.model:
-            raise RuntimeError("Whisper 模型未初始化")
-
         async with MediaResolver(
             audio_url,
             media_type="audio",
             default_suffix=".wav",
         ).as_path(target_format="wav") as audio:
-            result = await loop.run_in_executor(
-                None,
-                self.model.transcribe,
-                str(audio.path),
-            )
+            model = self.model
+            if model is None:
+                model = await asyncio.to_thread(self._load_model)
+            result = await asyncio.to_thread(model.transcribe, str(audio.path))
         return cast(str, result["text"])
