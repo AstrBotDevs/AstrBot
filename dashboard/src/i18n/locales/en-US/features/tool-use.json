@@ -11,6 +11,10 @@
     "marketplace": "MCP Marketplace"
   },
   "mcpServers": {
+    "profile": {
+      "empty": "Add a server under Extensions → MCP Servers first.",
+      "missing": "Server removed"
+    },
     "title": "MCP Servers",
     "description": "Manage MCP servers",
     "buttons": {

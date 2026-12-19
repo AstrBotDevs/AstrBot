@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from astrbot.core.agent.input import ImageInput, InputComponent, format_input_content
-from astrbot.core.agent.mcp_client import MCPTool
 from astrbot.core.agent.message import (
     ContentPart,
     ImageURLPart,
@@ -295,10 +294,11 @@ class DelegatedAgentSession(NativeAgentSession):
         )
         prior_history = conversation.messages or conversation.initial_dialogs
 
+        config = caller.context.get_config(umo=caller.scope.umo)
         manager = caller.context.get_llm_tool_manager()
         plugin_tools = request.plugin_tools
         if plugin_tools is None:
-            plugin_tools = manager.get_full_tool_set()
+            plugin_tools = manager.get_full_tool_set(mcp_settings=config.get("mcp"))
         parent_plugin_tools = caller.agent_context.plugin_tools
         resolve_candidates = caller.tools.tools
         if conversation.tools is not None:
@@ -341,16 +341,22 @@ class DelegatedAgentSession(NativeAgentSession):
                 continue
             # Refresh plugin and MCP instances while keeping the runtime
             # instance the parent selected, including same-named variants.
+            ref = tool_ref(tool)
+            if ref.source == "mcp":
+                # A retained parent tool must still be present in this profile.
+                tool = registered_by_ref.get(ref)
+                if tool is not None and tool.active:
+                    tools.add_tool(tool)
+                continue
             if parent_plugin_tools is None:
-                tool = registered_by_ref.get(tool_ref(tool)) or tool
+                tool = registered_by_ref.get(ref) or tool
             elif (
                 parent_plugin_tools.get_tool(tool.name) is tool
                 or tool.handler is not None
                 or tool.handler_module_path
-                or isinstance(tool, MCPTool)
                 or manager.get_func(tool.name) is tool
             ):
-                tool = registered_by_ref.get(tool_ref(tool))
+                tool = registered_by_ref.get(ref)
             if tool is None or not tool.active:
                 continue
             # A plugin may be reloaded or disabled after the parent captured its
@@ -373,7 +379,6 @@ class DelegatedAgentSession(NativeAgentSession):
             ):
                 continue
             tools.add_tool(tool)
-        config = caller.context.get_config(umo=caller.scope.umo)
         from astrbot.core.provider import Provider
 
         from .main_agent.persona import apply_safety_instructions

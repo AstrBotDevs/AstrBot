@@ -1941,6 +1941,131 @@ async def test_config_api_enables_local_runtime_with_default_permissions(
 
 
 @pytest.mark.asyncio
+async def test_profile_mcp_options_expose_names_only_and_validate_references(
+    asgi_client: httpx.AsyncClient, fake_core_lifecycle
+):
+    """Profiles can select offline servers without copying connection credentials."""
+    servers = fake_core_lifecycle.provider_manager.llm_tools.config["mcpServers"]
+    servers["modelscope/demo"].update(
+        active=False, headers={"Authorization": "private-token"}
+    )
+    servers["offline"] = {
+        "active": False,
+        "mcpServers": {
+            "internal": {
+                "command": "hidden-command",
+                "env": {"TOKEN": "hidden-token"},
+            }
+        },
+    }
+    names = list(servers)
+    servers["malformed"] = {"mcpServers": {"inner": None}}
+    headers = _jwt_headers()
+    path = "/api/v1/config-profiles"
+    for suffix in ("schema", "default"):
+        response = await asgi_client.get(f"{path}/{suffix}", headers=headers)
+        assert response.status_code == 200
+        data = response.json()["data"]
+        if suffix == "schema":
+            assert data["config"]["mcp"] == {"mode": "inherit", "servers": []}
+        groups = data["metadata"]
+        assert "mcp" not in groups["ai_group"]["metadata"]
+        metadata = groups["plugin_group"]["metadata"]
+        assert "plugin_set" in metadata["plugin"]["items"]
+        selector = metadata["mcp"]["items"]["mcp.servers"]
+        assert selector["options"] == names
+        assert "private-token" not in response.text
+        assert "hidden-command" not in response.text
+        assert "hidden-token" not in response.text
+        assert servers["modelscope/demo"]["url"] not in response.text
+
+    for settings in (
+        {"mode": "selected", "servers": ["deleted"]},
+        {"mode": "selected", "servers": [{"name": "demo-server", "headers": {}}]},
+        {"mode": "inherit", "servers": ["demo-server"]},
+        {"mode": "disabled", "servers": ["demo-server"]},
+    ):
+        response = await asgi_client.put(
+            f"{path}/default",
+            headers=headers,
+            json={
+                "agent": {"runtime": "astrbot"},
+                "mcp": settings,
+            },
+        )
+        assert response.status_code == 400
+        assert "MCP" in response.json()["message"]
+    assert fake_core_lifecycle.reloaded_config_ids == []
+
+    # A legacy explicit list stays pinned even when it includes every saved server.
+    selection = {"mode": "selected", "servers": names}
+    saved = await asgi_client.put(
+        f"{path}/default",
+        headers=headers,
+        json={"agent": {"runtime": "astrbot"}, "mcp": selection},
+    )
+    assert saved.status_code == 200, saved.text
+    assert fake_core_lifecycle.astrbot_config["mcp"] == selection
+
+
+@pytest.mark.asyncio
+async def test_profile_mcp_scope_applies_to_clone_and_default_config_writes(
+    asgi_client: httpx.AsyncClient, fake_db: FakeDb, fake_core_lifecycle
+):
+    """A config key may preserve existing MCP access but cannot reassign it."""
+    fake_db.add_api_key("config-key", scopes=["config"])
+    fake_db.add_api_key("mcp-config-key", scopes=["config", "mcp"])
+    headers = {"X-API-Key": "config-key"}
+    path = "/api/v1/config-profiles"
+    settings = {"mode": "selected", "servers": ["modelscope/demo"]}
+    payload = {"agent": {"runtime": "astrbot"}, "mcp": settings}
+    clone = await asgi_client.post(
+        path, headers=headers, json={"name": "Clone", "config": payload}
+    )
+    assert clone.status_code == 403
+    for target in (f"{path}/default", "/api/v1/system-config"):
+        denied = await asgi_client.put(target, headers=headers, json=payload)
+        assert denied.status_code == 403
+    assert fake_core_lifecycle.reloaded_config_ids == []
+
+    allowed = await asgi_client.put(
+        f"{path}/default", headers={"X-API-Key": "mcp-config-key"}, json=payload
+    )
+    assert allowed.status_code == 200, allowed.text
+    del fake_core_lifecycle.provider_manager.llm_tools.config["mcpServers"][
+        "modelscope/demo"
+    ]
+    current = copy.deepcopy(fake_core_lifecycle.astrbot_config)
+    legacy = {key: value for key, value in current.items() if key != "mcp"}
+    for update in (current, legacy):
+        saved = await asgi_client.put(
+            "/api/v1/system-config", headers=headers, json=update
+        )
+        assert saved.status_code == 200, saved.text
+        assert fake_core_lifecycle.astrbot_config["mcp"] == settings
+
+
+@pytest.mark.asyncio
+async def test_profile_save_preserves_mcp_from_current_locked_profile(
+    asgi_app, fake_core_lifecycle
+):
+    """A waiting legacy save cannot restore the policy of a replaced profile."""
+    profiles = fake_core_lifecycle.astrbot_config_mgr.confs
+    profiles["work"] = FakeAstrBotConfig(mcp={"mode": "inherit", "servers": []})
+    disabled = {"mode": "disabled", "servers": []}
+    async with fake_core_lifecycle.agent_configs.lock:
+        save = asyncio.create_task(
+            asgi_app.state.services.config_profiles.update_profile(
+                "work", {"agent": {"runtime": "astrbot"}}, allow_mcp_change=False
+            )
+        )
+        await asyncio.sleep(0)
+        profiles["work"] = FakeAstrBotConfig(mcp=disabled)
+    await save
+    assert profiles["work"]["mcp"] == disabled
+
+
+@pytest.mark.asyncio
 async def test_v1_system_config_returns_system_metadata(
     asgi_client: httpx.AsyncClient,
 ):
@@ -4154,6 +4279,104 @@ def test_dashboard_config_aliases_are_registered_on_fastapi(asgi_app):
 
 
 @pytest.mark.asyncio
+async def test_disabled_mcp_server_stays_offline_until_enabled(
+    asgi_client: httpx.AsyncClient, fake_core_lifecycle
+):
+    """Nested imports and later edits must respect the global active switch."""
+    tools = fake_core_lifecycle.provider_manager.llm_tools
+    path = "/api/v1/mcp/servers"
+    headers = _jwt_headers()
+    created = await asgi_client.post(
+        path,
+        headers=headers,
+        json={
+            "name": "offline",
+            "enabled": False,
+            "mcpServers": {"offline": {"url": "https://example.test/one"}},
+        },
+    )
+    assert created.status_code == 200, created.text
+    assert not tools.enabled_servers and not tools.tested_configs
+    updated = await asgi_client.put(
+        f"{path}/by-name",
+        headers=headers,
+        json={"server_name": "offline", "config": {"url": "https://example.test/two"}},
+    )
+    assert updated.status_code == 200, updated.text
+    assert not tools.enabled_servers and not tools.tested_configs
+    enabled = await asgi_client.patch(
+        f"{path}/enabled",
+        headers=headers,
+        json={"server_name": "offline", "enabled": True},
+    )
+    assert enabled.status_code == 200
+    config = tools.config["mcpServers"]["offline"]
+    assert config == {
+        "active": True,
+        "url": "https://example.test/two",
+    }
+    assert tools.enabled_servers == [("offline", config)]
+
+
+@pytest.mark.asyncio
+async def test_mcp_add_preserves_edits_during_connection_test(
+    asgi_client: httpx.AsyncClient, fake_core_lifecycle, monkeypatch
+):
+    """Adding a server must not write a stale snapshot of the whole registry."""
+    tools = fake_core_lifecycle.provider_manager.llm_tools
+    path = "/api/v1/mcp/servers"
+    headers = _jwt_headers()
+
+    async def test_connection(_config):
+        response = await asgi_client.put(
+            f"{path}/by-name",
+            headers=headers,
+            json={"server_name": "demo-server", "enabled": False},
+        )
+        assert response.status_code == 200, response.text
+        return ["demo_tool"]
+
+    monkeypatch.setattr(tools, "test_mcp_server_connection", test_connection)
+    response = await asgi_client.post(
+        path, headers=headers, json={"name": "new", "url": "https://example.test/new"}
+    )
+    assert response.status_code == 200, response.text
+    assert "new" in tools.config["mcpServers"]
+    assert tools.config["mcpServers"]["demo-server"]["active"] is False
+
+
+@pytest.mark.asyncio
+async def test_mcp_restart_uses_the_latest_connection(
+    asgi_client: httpx.AsyncClient, fake_core_lifecycle, monkeypatch
+):
+    """An edit waiting for the old runtime must not reopen a stale endpoint."""
+    tools = fake_core_lifecycle.provider_manager.llm_tools
+    path = "/api/v1/mcp/servers/by-name"
+    headers = _jwt_headers()
+    disable = tools.disable_mcp_server
+
+    async def edit_during_shutdown(name, *, timeout):
+        monkeypatch.setattr(tools, "disable_mcp_server", disable)
+        response = await asgi_client.put(
+            path,
+            headers=headers,
+            json={"server_name": name, "config": {"url": "https://example.test/new"}},
+        )
+        assert response.status_code == 200, response.text
+
+    monkeypatch.setattr(tools, "disable_mcp_server", edit_during_shutdown)
+    response = await asgi_client.put(
+        path,
+        headers=headers,
+        json={"server_name": "demo-server", "config": {"url": "https://example.test"}},
+    )
+    assert response.status_code == 200, response.text
+    current = tools.config["mcpServers"]["demo-server"]
+    assert current["url"] == "https://example.test/new"
+    assert tools.enabled_servers == [("demo-server", current)]
+
+
+@pytest.mark.asyncio
 async def test_v1_mcp_enabled_patch_updates_stored_active_flag(
     asgi_client: httpx.AsyncClient,
     fake_core_lifecycle,
@@ -4235,6 +4458,19 @@ async def test_v1_mcp_rename_reconnects_under_new_server_name(
     assert conflict.status_code == 400
     assert "already uses tool namespace" in conflict.json()["message"]
     assert fake_tools.config["mcpServers"]["demo-server"] == original
+
+    profiles = fake_core_lifecycle.astrbot_config_mgr.confs
+    profiles["work"] = {"mcp": {"mode": "selected", "servers": ["demo-server"]}}
+    selected = await asgi_client.put(
+        "/api/v1/mcp/servers/by-name",
+        headers=headers,
+        json={"server_name": "demo-server", "config": {"name": "renamed"}},
+    )
+    assert selected.status_code == 400, selected.text
+    assert "deselect it in all configuration profiles" in selected.json()["message"]
+    assert fake_tools.config["mcpServers"]["demo-server"] == original
+    assert not fake_tools.disabled_servers and not fake_tools.enabled_servers
+    del profiles["work"]
 
     new_name = "知识库"
     response = await asgi_client.put(

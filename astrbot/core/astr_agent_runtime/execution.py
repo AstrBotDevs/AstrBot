@@ -60,6 +60,7 @@ async def create_native_runner(
     from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
     from astrbot.core.astr_agent_runtime.main_agent import providers
     from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
+    from astrbot.core.mcp_selection import filter_mcp_tools
     from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
     from astrbot.core.utils.llm_metadata import LLM_METADATAS
 
@@ -88,6 +89,10 @@ async def create_native_runner(
         fb_id = str(fb.provider_config.get("id", ""))
         if fb_id:
             fallback_context_limits.setdefault(fb_id, _resolve_max_context_tokens(fb))
+    # Explicit requests and plugin hooks can supply tools after admission.
+    request.func_tool = filter_mcp_tools(
+        request.func_tool, context, agent_context.event
+    )
     runner = AgentRunner()
     read_tool = (
         request.func_tool.get_tool("astrbot_file_read_tool")

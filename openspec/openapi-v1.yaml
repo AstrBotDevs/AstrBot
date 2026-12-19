@@ -25,8 +25,8 @@ x-astrbot-scope-definitions:
     description: Send proactive IM messages and query bot or platform identifiers.
     description_zh: 主动发送 IM 消息，并查询机器人或平台标识。
   config:
-    description: Manage configuration profiles, system configuration, and shared configuration, excluding changes to `admins_id`.
-    description_zh: 管理配置文件、系统配置和通用配置，但不包含修改 `admins_id` 的能力。
+    description: Manage configuration profiles, system configuration, and shared configuration. Changing `admins_id` requires `config:edit_admin`. Changing profile MCP settings also requires `mcp`.
+    description_zh: 管理配置文件、系统配置和通用配置。修改 `admins_id` 还需 `config:edit_admin` 权限，修改配置文件中的 MCP 设置还需 `mcp` 权限。
     includes: [bot, provider]
   "config:edit_admin":
     description: Allow a `config`-scoped key to change `admins_id`. This sub-scope must be granted explicitly.
@@ -258,7 +258,7 @@ paths:
       summary: Replace the system configuration
       operationId: updateSystemConfig
       x-astrbot-scope: config
-      x-astrbot-sensitive-scopes: ["config:edit_admin"]
+      x-astrbot-sensitive-scopes: ["config:edit_admin", mcp]
       requestBody:
         required: true
         content:
@@ -303,7 +303,7 @@ paths:
       summary: Create a configuration profile
       operationId: createConfigProfile
       x-astrbot-scope: config
-      x-astrbot-sensitive-scopes: ["config:edit_admin"]
+      x-astrbot-sensitive-scopes: ["config:edit_admin", mcp]
       requestBody:
         required: true
         content:
@@ -330,7 +330,7 @@ paths:
       summary: Replace a configuration profile
       operationId: updateConfigProfileContent
       x-astrbot-scope: config
-      x-astrbot-sensitive-scopes: ["config:edit_admin"]
+      x-astrbot-sensitive-scopes: ["config:edit_admin", mcp]
       parameters:
         - $ref: "#/components/parameters/ConfigId"
       requestBody:
@@ -3219,6 +3219,7 @@ paths:
     put:
       tags: [MCP]
       summary: Update an MCP server by body name
+      description: Deselect the server in all profiles before renaming it.
       operationId: updateMcpServerByName
       x-astrbot-scope: mcp
       requestBody:
@@ -3306,6 +3307,7 @@ paths:
     put:
       tags: [MCP]
       summary: Update an MCP server
+      description: Deselect the server in all profiles before renaming it.
       operationId: updateMcpServer
       x-astrbot-scope: mcp
       parameters:

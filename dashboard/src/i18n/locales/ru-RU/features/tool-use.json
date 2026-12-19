@@ -11,6 +11,10 @@
         "marketplace": "Магазин MCP"
     },
     "mcpServers": {
+        "profile": {
+            "empty": "Сначала добавьте сервер в разделе «Плагины → Серверы MCP».",
+            "missing": "Сервер удалён"
+        },
         "title": "MCP Сервера",
         "description": "Управление MCP-серверами",
         "buttons": {

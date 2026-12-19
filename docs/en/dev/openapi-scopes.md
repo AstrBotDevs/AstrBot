@@ -98,7 +98,7 @@ Send proactive IM messages and query bot or platform identifiers.
 
 ## `config`
 
-Manage configuration profiles, system configuration, and shared configuration, excluding changes to `admins_id`.
+Manage configuration profiles, system configuration, and shared configuration. Changing `admins_id` requires `config:edit_admin`. Changing profile MCP settings also requires `mcp`.
 
 - **Includes:** `bot`, `provider`
 
@@ -114,10 +114,10 @@ Manage configuration profiles, system configuration, and shared configuration, e
 | `GET` | `/api/v1/agent-runtimes` | — |
 | `POST` | `/api/v1/bot-types/{bot_type}/registration` | — |
 | `GET` | `/api/v1/config-profiles` | — |
-| `POST` | `/api/v1/config-profiles` | `config:edit_admin` |
+| `POST` | `/api/v1/config-profiles` | `config:edit_admin`, `mcp` |
 | `GET` | `/api/v1/config-profiles/schema` | — |
 | `GET` | `/api/v1/config-profiles/{config_id}` | — |
-| `PUT` | `/api/v1/config-profiles/{config_id}` | `config:edit_admin` |
+| `PUT` | `/api/v1/config-profiles/{config_id}` | `config:edit_admin`, `mcp` |
 | `PATCH` | `/api/v1/config-profiles/{config_id}` | — |
 | `DELETE` | `/api/v1/config-profiles/{config_id}` | — |
 | `GET` | `/api/v1/config-routes` | — |
@@ -125,7 +125,7 @@ Manage configuration profiles, system configuration, and shared configuration, e
 | `PUT` | `/api/v1/config-routes/{umo}` | — |
 | `DELETE` | `/api/v1/config-routes/{umo}` | — |
 | `GET` | `/api/v1/system-config` | — |
-| `PUT` | `/api/v1/system-config` | `config:edit_admin` |
+| `PUT` | `/api/v1/system-config` | `config:edit_admin`, `mcp` |
 | `GET` | `/api/v1/system-config/runtime` | — |
 | `GET` | `/api/v1/system-config/schema` | — |
 | `GET` | `/api/v1/t2i/templates` | — |

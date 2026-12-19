@@ -11,6 +11,10 @@
     "marketplace": "MCP 市场"
   },
   "mcpServers": {
+    "profile": {
+      "empty": "请先在「插件 → MCP」中添加服务器。",
+      "missing": "服务器已移除"
+    },
     "title": "MCP 服务器",
     "description": "管理 MCP 服务器",
     "buttons": {

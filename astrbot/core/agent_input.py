@@ -372,11 +372,12 @@ async def prepare_input_content(
 
 
 def collect_plugin_capabilities(
-    context: Context, event: AstrMessageEvent
+    config: dict, context: Context, event: AstrMessageEvent
 ) -> tuple[ToolSet, list[SkillInfo]]:
-    """Collect enabled plugin contributions without applying a runtime persona.
+    """Collect profile-authorized capabilities before applying a runtime persona.
 
     Args:
+        config: Effective profile used to authorize this turn.
         context: Core tool and skill registries.
         event: Current source's plugin selection.
 
@@ -388,12 +389,12 @@ def collect_plugin_capabilities(
     from astrbot.core.skills.skill_manager import SkillManager
     from astrbot.core.star.agent_capabilities import filter_skills, filter_tools
 
-    registered = context.get_llm_tool_manager().get_registered_tools()
+    registered = context.get_llm_tool_manager().get_registered_tools(
+        mcp_settings=config.get("mcp")
+    )
     tools = ToolSet(tools=list(registered))
     tools = filter_tools(event, tools)
-    settings = context.get_config(umo=event.unified_msg_origin).get(
-        "provider_settings", {}
-    )
+    settings = config.get("provider_settings", {})
     try:
         skills = SkillManager().list_skills(
             active_only=True,
@@ -519,6 +520,6 @@ async def admit_agent_input(context: Context, input: AgentInput) -> bool:
     event.plugins_name = None if enabled == ["*"] else list(enabled)
     input.permissions = AgentPermissions.from_event(event)
     input.plugin_tools, input.plugin_skills = collect_plugin_capabilities(
-        context, event
+        current_config, context, event
     )
     return True

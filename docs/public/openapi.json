@@ -23,8 +23,8 @@
       "description_zh": "主动发送 IM 消息，并查询机器人或平台标识。"
     },
     "config": {
-      "description": "Manage configuration profiles, system configuration, and shared configuration, excluding changes to `admins_id`.",
-      "description_zh": "管理配置文件、系统配置和通用配置，但不包含修改 `admins_id` 的能力。",
+      "description": "Manage configuration profiles, system configuration, and shared configuration. Changing `admins_id` requires `config:edit_admin`. Changing profile MCP settings also requires `mcp`.",
+      "description_zh": "管理配置文件、系统配置和通用配置。修改 `admins_id` 还需 `config:edit_admin` 权限，修改配置文件中的 MCP 设置还需 `mcp` 权限。",
       "includes": [
         "bot",
         "provider"
@@ -180,7 +180,8 @@
         "operationId": "updateSystemConfig",
         "x-astrbot-scope": "config",
         "x-astrbot-sensitive-scopes": [
-          "config:edit_admin"
+          "config:edit_admin",
+          "mcp"
         ],
         "requestBody": {
           "required": true,
@@ -197,7 +198,7 @@
             "$ref": "#/components/responses/Ok"
           }
         },
-        "description": "**Required scope:** `config`\n\n**Conditional sensitive scope:** `config:edit_admin`"
+        "description": "**Required scope:** `config`\n\n**Conditional sensitive scope:** `config:edit_admin`, `mcp`"
       }
     },
     "/api/v1/system-config/runtime": {
@@ -255,7 +256,8 @@
         "operationId": "createConfigProfile",
         "x-astrbot-scope": "config",
         "x-astrbot-sensitive-scopes": [
-          "config:edit_admin"
+          "config:edit_admin",
+          "mcp"
         ],
         "requestBody": {
           "required": true,
@@ -272,7 +274,7 @@
             "$ref": "#/components/responses/Ok"
           }
         },
-        "description": "**Required scope:** `config`\n\n**Conditional sensitive scope:** `config:edit_admin`"
+        "description": "**Required scope:** `config`\n\n**Conditional sensitive scope:** `config:edit_admin`, `mcp`"
       }
     },
     "/api/v1/config-profiles/{config_id}": {
@@ -303,7 +305,8 @@
         "operationId": "updateConfigProfileContent",
         "x-astrbot-scope": "config",
         "x-astrbot-sensitive-scopes": [
-          "config:edit_admin"
+          "config:edit_admin",
+          "mcp"
         ],
         "parameters": [
           {
@@ -325,7 +328,7 @@
             "$ref": "#/components/responses/Ok"
           }
         },
-        "description": "**Required scope:** `config`\n\n**Conditional sensitive scope:** `config:edit_admin`"
+        "description": "**Required scope:** `config`\n\n**Conditional sensitive scope:** `config:edit_admin`, `mcp`"
       },
       "patch": {
         "tags": [
@@ -4721,6 +4724,7 @@
           "MCP"
         ],
         "summary": "Update an MCP server by body name",
+        "description": "Deselect the server in all profiles before renaming it.\n\n**Required scope:** `mcp`",
         "operationId": "updateMcpServerByName",
         "x-astrbot-scope": "mcp",
         "requestBody": {
@@ -4752,8 +4756,7 @@
           "200": {
             "$ref": "#/components/responses/Ok"
           }
-        },
-        "description": "**Required scope:** `mcp`"
+        }
       },
       "delete": {
         "tags": [
@@ -4866,6 +4869,7 @@
           "MCP"
         ],
         "summary": "Update an MCP server",
+        "description": "Deselect the server in all profiles before renaming it.\n\n**Required scope:** `mcp`",
         "operationId": "updateMcpServer",
         "x-astrbot-scope": "mcp",
         "parameters": [
@@ -4887,8 +4891,7 @@
           "200": {
             "$ref": "#/components/responses/Ok"
           }
-        },
-        "description": "**Required scope:** `mcp`"
+        }
       },
       "delete": {
         "tags": [

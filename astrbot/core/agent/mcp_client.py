@@ -24,6 +24,7 @@ from tenacity import (
 
 from astrbot import logger
 from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.mcp_selection import selected_mcp_servers
 from astrbot.core.utils.log_pipe import LogPipe
 
 from .run_context import TContext
@@ -988,6 +989,24 @@ class MCPTool(FunctionTool, Generic[TContext]):
     async def call(
         self, context: ContextWrapper[TContext], **kwargs
     ) -> mcp.types.CallToolResult:
+        # Retained SDK tools must still be allowed by the current profile.
+        # A missing host or session cannot establish permission to inherit.
+        agent = getattr(context, "context", None)
+        host = getattr(agent, "context", None)
+        umo = getattr(getattr(agent, "event", None), "unified_msg_origin", None)
+        allowed = False
+        if umo and host is not None:
+            servers = selected_mcp_servers(host.get_config(umo=umo).get("mcp"))
+            allowed = servers is None or self.mcp_server_name in servers
+        if not allowed or not self.active:
+            return mcp.types.CallToolResult(
+                isError=True,
+                content=[
+                    mcp.types.TextContent(
+                        type="text", text="MCP tool unavailable for this profile."
+                    )
+                ],
+            )
         return await self.mcp_client.call_tool_with_reconnect(
             tool_name=self.mcp_tool.name,
             arguments=kwargs,

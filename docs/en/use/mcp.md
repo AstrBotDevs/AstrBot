@@ -119,6 +119,28 @@ For environment variables, use the JSON `env` object directly. This is a format 
 > [!NOTE]
 > stdio launches a local process in AstrBot's runtime environment. Use trusted servers and configure their permissions as needed. The Agent's local isolation settings do not automatically isolate this MCP server process.
 
+## Choose MCP servers by profile {#profile-connections}
+
+Manage connections and credentials under **Extensions → MCP Servers**. Open **Config**, choose a profile, then go to **Plugin → MCP**. Search for servers, check the ones to use, and click **Save Configuration**.
+
+![Only personal is checked in the personal profile](./images/mcp-profile-en.png)
+
+- By default, the profile includes current and future servers. Click **Select all** or check the last remaining server to restore this behavior.
+- Select only some servers to keep a fixed list. Existing lists stay fixed until you change the selection, even if they cover all current servers.
+- Clear all checkboxes to disable MCP for this profile.
+
+Checking a server leaves its global connection state and tool permissions unchanged. Before renaming a server through the API, remove it from any explicit profile lists and save.
+
+### Share a persona across two accounts
+
+If you check the only server in the list, the profile will also include the next server you add. Before adding a second account, review every profile that uses the default or all servers. Clear all checkboxes and save in any profile that must have no access to the new account.
+
+1. In **Extensions → MCP Servers**, save separate connections named `team` and `personal` with each account's credentials, even if both use the same URL.
+2. Select only `team` in the work profile and only `personal` in the personal profile. Save both profiles and map each session to the appropriate profile.
+3. If the shared persona filters tools, allow `search` from both servers. The work session can use `mcp__team__search` and the personal session can use `mcp__personal__search`.
+
+A tool must pass both the profile and persona filters. Profiles selecting the same server share its credentials and session.
+
 ## Let the Agent Use MCP Tools
 
 After connecting, make sure the tools are available to the current conversation:
@@ -161,7 +183,7 @@ Open **Extensions → Manage Handlers → Function Tools** to manage the enabled
 | Remote service returns 401 / 403 | Token validity and the authentication headers required by the provider |
 | Docker cannot reach `localhost` | Inside a container, `localhost` means that container. Use a reachable host address; Docker Desktop commonly supports `host.docker.internal` |
 | Connected but no tools | Whether the server provides MCP tools and the account has permission; inspect server logs and `Data & Logs → Logs` |
-| Tools exist but the Agent does not call them | Model tool-calling support, persona selection, and global tool status; try a task that clearly needs the tool |
+| Tools exist but the Agent does not call them | Check model tool-calling support, the current profile's MCP access and connection, persona selection, and global tool status |
 | Tool times out | Separate connection delays from slow tool execution. Connection settings belong in MCP JSON; search for the tool-call timeout setting in Config to adjust execution time |
 
 Hide real tokens before sharing configuration, screenshots, or logs. Keep field names visible when troubleshooting.

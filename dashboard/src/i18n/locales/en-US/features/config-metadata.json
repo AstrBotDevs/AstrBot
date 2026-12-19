@@ -1197,6 +1197,15 @@
         "description": "Available Plugins",
         "hint": "All non-disabled plugins are enabled by default. If a plugin is disabled on the plugins page, selections here will not take effect."
       }
+    },
+    "mcp": {
+      "description": "MCP servers",
+      "mcp": {
+        "servers": {
+          "description": "Available servers",
+          "hint": "The default and full selection include future servers. A partial selection includes only the servers you check. Clear all checkboxes to disable MCP."
+        }
+      }
     }
   },
   "ext_group": {

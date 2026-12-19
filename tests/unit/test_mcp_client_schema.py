@@ -161,11 +161,39 @@ class TestMCPToolSchemaNormalization:
         assert re.fullmatch(
             r"mcp__tencent-docs__t_drive_create_doc_[0-9a-f]{12}", tool.name
         )
-        await tool.call(SimpleNamespace(tool_call_timeout=30), title="Example")
+        # A resolved legacy profile without an MCP section inherits available tools.
+        agent = SimpleNamespace(
+            context=SimpleNamespace(get_config=lambda umo: {}),
+            event=SimpleNamespace(unified_msg_origin="test:GroupMessage:room"),
+        )
+        await tool.call(
+            SimpleNamespace(context=agent, tool_call_timeout=30), title="Example"
+        )
         assert (
             client.call_tool_with_reconnect.call_args.kwargs["tool_name"]
             == "t_drive.create_doc"
         )
+
+    @pytest.mark.asyncio
+    async def test_mcp_tool_requires_context_to_resolve_profile(self):
+        client = SimpleNamespace(call_tool_with_reconnect=AsyncMock())
+        tool = MCPTool(
+            SimpleNamespace(name="search", description="", inputSchema={}),
+            client,
+            "public",
+        )
+        event = SimpleNamespace(unified_msg_origin="test:GroupMessage:room")
+        host = SimpleNamespace(get_config=lambda umo: {"mcp": {"mode": "disabled"}})
+        for agent in (
+            None,
+            SimpleNamespace(event=event),
+            SimpleNamespace(context=host),
+        ):
+            result = await tool.call(
+                SimpleNamespace(context=agent, tool_call_timeout=30)
+            )
+            assert result.isError
+        client.call_tool_with_reconnect.assert_not_awaited()
 
     def test_mcp_tool_names_distinguish_servers_and_unicode_tools(self):
         def name(server, tool):

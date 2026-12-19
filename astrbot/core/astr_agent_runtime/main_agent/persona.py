@@ -147,11 +147,13 @@ async def apply_persona(
         plugin_skills=plugin_skills,
     )
 
-    tmgr = plugin_context.get_llm_tool_manager()
-
-    candidates = (
-        plugin_tools.tools if plugin_tools is not None else tmgr.get_registered_tools()
-    )
+    if plugin_tools is None:
+        config = plugin_context.get_config(umo=event.unified_msg_origin)
+        candidates = plugin_context.get_llm_tool_manager().get_registered_tools(
+            mcp_settings=config.get("mcp")
+        )
+    else:
+        candidates = plugin_tools.tools
     persona_toolset = ToolSet(
         tools=resolve_tools(persona.get("tools") if persona else None, candidates)
     )

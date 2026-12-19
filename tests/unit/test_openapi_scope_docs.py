@@ -45,8 +45,12 @@ def test_public_openapi_documents_sensitive_subscopes() -> None:
     )
 
     system_config_update = spec["paths"]["/api/v1/system-config"]["put"]
-    assert system_config_update["x-astrbot-sensitive-scopes"] == ["config:edit_admin"]
+    assert system_config_update["x-astrbot-sensitive-scopes"] == [
+        "config:edit_admin",
+        "mcp",
+    ]
     assert "`config:edit_admin`" in system_config_update["description"]
+    assert "`mcp`" in system_config_update["description"]
 
 
 def test_scope_reference_lists_every_supported_scope() -> None:

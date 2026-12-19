@@ -8,6 +8,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from astrbot.core.mcp_selection import validate_mcp_settings
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 from astrbot.core.utils.auth_password import (
     generate_dashboard_password,
@@ -91,6 +92,15 @@ class AstrBotConfig(dict):
         config_migrated = False
         if default_config is DEFAULT_CONFIG:
             config_migrated = migrate_config_on_load(conf, Path(config_path))
+            # Only a missing section means an older profile. Integrity repair
+            # would otherwise turn a malformed section into global access.
+            if "mcp" in conf:
+                try:
+                    validate_mcp_settings(conf["mcp"])
+                except ValueError as exc:
+                    logger.warning("Disabling MCP in %s: %s", config_path, exc)
+                    conf["mcp"] = {"mode": "disabled", "servers": []}
+                    config_migrated = True
         provider_settings = conf.get("provider_settings")
         default_provider_settings = default_config.get("provider_settings")
         if (
