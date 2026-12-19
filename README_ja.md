@@ -196,7 +196,7 @@ pre-commit install
 
 ### QQ グループ
 
-15 以上のチャットグループがあります。詳細は[コミュニティ](https://docs.astrbot.app/community.html)をご覧ください。
+18 以上のチャットグループがあります。詳細は[コミュニティ](https://docs.astrbot.app/community.html)をご覧ください。
 
 ### Discord サーバー
 

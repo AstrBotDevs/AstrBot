@@ -195,7 +195,7 @@ pre-commit install
 
 ### Группы QQ
 
-У нас более 15 групп для общения; подробности см. на странице [Сообщество](https://docs.astrbot.app/community.html).
+У нас более 18 групп для общения; подробности см. на странице [Сообщество](https://docs.astrbot.app/community.html).
 
 ### Сервер Discord
 

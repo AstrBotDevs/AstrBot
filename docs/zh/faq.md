@@ -127,8 +127,6 @@ astrbot password
 
 ### 通过 AstrBot 桌面客户端安装的 AstrBot，data 目录在哪？
 
-在家目录下的 `.astrbot` 目录下。
-
 - Windows: `C:\Users\你的用户名\.astrbot`
 - MacOS / Linux: `/Users/你的用户名/.astrbot` 或者 `/home/你的用户名/.astrbot`
 

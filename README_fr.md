@@ -195,7 +195,7 @@ pre-commit install
 
 ### Groupes QQ
 
-Nous avons plus de 15 groupes de discussion. Consultez la page [Communauté](https://docs.astrbot.app/community.html) pour plus de détails.
+Nous avons plus de 18 groupes de discussion. Consultez la page [Communauté](https://docs.astrbot.app/community.html) pour plus de détails.
 
 ### Serveur Discord
 
