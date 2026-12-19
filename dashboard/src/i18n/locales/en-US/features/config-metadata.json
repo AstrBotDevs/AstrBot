@@ -1397,7 +1397,7 @@
         },
         "trusted_proxies": {
           "description": "Trusted Proxy Networks (CIDR list)",
-          "hint": "Empty means no proxy is trusted. Forwarded headers are trusted only when the direct peer belongs to one of these networks; list only the reverse proxy addresses/ranges (for example 127.0.0.1/32 for a local Nginx), rather than loopback, private ranges or 0.0.0.0/0. Only effective when \"Trust Proxy Headers\" is enabled."
+          "hint": "An empty list trusts no proxies. Enter a proxy IP (127.0.0.1) or the network address of a proxy-only subnet (192.0.2.0/24), not your entire LAN. Turning trust off keeps valid entries and removes invalid ones."
         },
         "auth_rate_limit": {
           "enable": {

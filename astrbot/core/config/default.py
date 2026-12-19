@@ -5090,7 +5090,7 @@ CONFIG_METADATA_3_SYSTEM = {
                         "description": "受信代理网段（CIDR 列表）",
                         "type": "list",
                         "items": {"type": "string"},
-                        "hint": "留空表示不信任任何代理。仅当请求的直连对端属于这些网段时才采信其转发头；请只填写反向代理的地址或网段（例如本机 Nginx 用 127.0.0.1/32），不要盲目填写回环、私有网段或 0.0.0.0/0。仅在开启“信任代理请求头”后生效。",
+                        "hint": "留空时不信任任何代理。请填写代理 IP（如 127.0.0.1）或代理专用网段的网络地址（如 192.0.2.0/24），不要填写整个内网。关闭信任时会保留有效条目，移除无效条目。",
                         "condition": {"dashboard.trust_proxy_headers": True},
                     },
                     "dashboard.auth_rate_limit.enable": {

@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+from hypercorn.logging import AccessLogAtoms
 from starlette.datastructures import Headers
 
 from astrbot.core.config.default import DEFAULT_CONFIG
@@ -126,6 +127,13 @@ def _dashboard_config(
             _dashboard_config(proxies=["127.0.0.1/32", "bad-cidr"]),
             "198.51.100.1",
         ),
+        # Hand-edited CIDRs with host bits must not expand to a whole subnet.
+        (
+            "192.0.2.17",
+            {"X-Forwarded-For": "198.51.100.1"},
+            _dashboard_config(proxies=["192.0.2.17/24"]),
+            "192.0.2.17",
+        ),
         # IPv4-mapped IPv6 peers match IPv4 CIDRs after normalization.
         (
             "::ffff:127.0.0.1",
@@ -209,6 +217,18 @@ def _dashboard_config(
             ),
             _dashboard_config(),
             "198.51.100.12",
+        ),
+        # An empty final line must not promote an earlier address.
+        (
+            "127.0.0.1",
+            Headers(
+                raw=[
+                    (b"x-forwarded-for", b"198.51.100.12"),
+                    (b"x-forwarded-for", b"  "),
+                ]
+            ),
+            _dashboard_config(),
+            "127.0.0.1",
         ),
         # Missing headers keep the peer.
         ("127.0.0.1", {}, _dashboard_config(), "127.0.0.1"),
@@ -356,7 +376,15 @@ def _make_logger(provider) -> _ProxyAwareHypercornLogger:
 
 
 def _scope(peer: str, headers: list[tuple[bytes, bytes]]) -> dict:
-    return {"client": (peer, 45678), "headers": headers}
+    return {
+        "type": "http",
+        "scheme": "https",
+        "method": "GET",
+        "path": "/",
+        "query_string": b"",
+        "client": (peer, 45678),
+        "headers": headers,
+    }
 
 
 def test_proxy_aware_logger_applies_runtime_trust_toggle():
@@ -371,11 +399,12 @@ def test_proxy_aware_logger_applies_runtime_trust_toggle():
         ],
     )
 
-    assert logger._get_request_log_host(scope) == "127.0.0.1"
+    native_host = AccessLogAtoms(scope, None, 0.1)["h"]
+    assert logger.atoms(scope, None, 0.1)["h"] == native_host
     config["trust_proxy_headers"] = True
-    assert logger._get_request_log_host(scope) == "198.51.100.13"
+    assert logger.atoms(scope, None, 0.1)["h"] == "198.51.100.13"
     config["trust_proxy_headers"] = False
-    assert logger._get_request_log_host(scope) == "127.0.0.1"
+    assert logger.atoms(scope, None, 0.1)["h"] == native_host
 
 
 def test_proxy_aware_logger_instances_are_isolated():
@@ -386,8 +415,11 @@ def test_proxy_aware_logger_instances_are_isolated():
     untrusted_logger = _make_logger(lambda: untrusted_config)
     scope = _scope("127.0.0.1", [(b"x-forwarded-for", b"198.51.100.14")])
 
-    assert trusted_logger._get_request_log_host(scope) == "198.51.100.14"
-    assert untrusted_logger._get_request_log_host(scope) == "127.0.0.1"
+    assert trusted_logger.atoms(scope, None, 0.1)["h"] == "198.51.100.14"
+    assert (
+        untrusted_logger.atoms(scope, None, 0.1)["h"]
+        == AccessLogAtoms(scope, None, 0.1)["h"]
+    )
 
 
 def test_proxy_aware_logger_keeps_xff_presence_semantics():
@@ -401,7 +433,7 @@ def test_proxy_aware_logger_keeps_xff_presence_semantics():
         ],
     )
 
-    assert logger._get_request_log_host(scope) == "127.0.0.1"
+    assert logger.atoms(scope, None, 0.1)["h"] == "127.0.0.1"
 
 
 def test_proxy_aware_logger_joins_repeated_forwarded_for_lines():
@@ -415,7 +447,7 @@ def test_proxy_aware_logger_joins_repeated_forwarded_for_lines():
         ],
     )
 
-    assert logger._get_request_log_host(scope) == "198.51.100.16"
+    assert logger.atoms(scope, None, 0.1)["h"] == "198.51.100.16"
 
 
 def test_proxy_aware_logger_ignores_forged_headers_from_direct_client():
@@ -423,4 +455,4 @@ def test_proxy_aware_logger_ignores_forged_headers_from_direct_client():
     logger = _make_logger(_dashboard_config)
     scope = _scope("203.0.113.12", [(b"x-forwarded-for", b"1.2.3.4")])
 
-    assert logger._get_request_log_host(scope) == "203.0.113.12"
+    assert logger.atoms(scope, None, 0.1)["h"] == "203.0.113.12"

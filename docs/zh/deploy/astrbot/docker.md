@@ -164,12 +164,14 @@ Clash 一类软件常见 HTTP `7890`、SOCKS `7891`，按实际协议写 `http:/
 
 如果使用 Nginx 等反向代理，通过域名 + HTTPS 访问管理面板，需要让代理把真实客户端 IP 传给 AstrBot。否则 AstrBot 看到的连接地址是代理地址，所有访问者共用一个登录限速桶——任何一个人持续尝试登录，都可能让其他人（包括你自己）无法登录。
 
-Nginx 示例：
+以下 Nginx 示例假设你已取得 TLS 证书。请将域名、证书链和私钥路径替换为实际值：
 
 ```nginx
 server {
     listen 443 ssl;
     server_name astrbot.example.com;
+    ssl_certificate /etc/letsencrypt/live/astrbot.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/astrbot.example.com/privkey.pem;
 
     location / {
         proxy_pass http://127.0.0.1:6185;

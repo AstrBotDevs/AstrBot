@@ -162,12 +162,14 @@ Clash-style clients commonly use HTTP on `7890` and SOCKS on `7891`. Use `http:/
 
 When the dashboard is exposed through a reverse proxy such as Nginx (domain + HTTPS), make the proxy forward the real client IP to AstrBot. Otherwise AstrBot sees the proxy address and every visitor shares one login rate-limit bucket — a single client retrying logins can make everyone else (including you) unable to log in.
 
-Nginx example:
+This Nginx example assumes you already have a TLS certificate. Replace the domain name and the paths to the certificate chain and private key:
 
 ```nginx
 server {
     listen 443 ssl;
     server_name astrbot.example.com;
+    ssl_certificate /etc/letsencrypt/live/astrbot.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/astrbot.example.com/privkey.pem;
 
     location / {
         proxy_pass http://127.0.0.1:6185;

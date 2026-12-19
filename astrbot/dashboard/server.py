@@ -18,6 +18,7 @@ from hypercorn.asyncio import serve
 from hypercorn.config import Config as HyperConfig
 from hypercorn.logging import AccessLogAtoms
 from hypercorn.logging import Logger as HypercornLogger
+from starlette.datastructures import Headers
 
 from astrbot.core import LogManager, logger
 from astrbot.core.config.default import VERSION
@@ -234,43 +235,14 @@ def _parse_ip(value: object) -> str | None:
     return str(ip)
 
 
-def _header_lines(headers: object, name: str) -> list[str] | None:
-    """Return all lines for a header, or None when the header is absent.
+def _header_value(headers: Headers, name: str) -> str | None:
+    """Join repeated lines in wire order. Only a missing header yields None.
 
-    HTTP allows a header to appear multiple times (RFC 9110); some proxies
-    (e.g. HAProxy ``option forwardfor``) append ``X-Forwarded-For`` as a new
-    header line instead of extending the existing one. Reading only the first
-    line would drop the values written by the trusted proxy. An absent header
-    and a header present with an empty value are kept distinct, because an
-    empty ``X-Forwarded-For`` must not fall back to client-controlled
-    ``X-Real-IP``.
+    Keep empty lines: dropping a trailing one would make an earlier value
+    appear to be the address appended by the last proxy.
     """
-    getlist = getattr(headers, "getlist", None)
-    if callable(getlist):
-        values = getlist(name)
-        if values:
-            return [str(value) for value in values]
-        return None
-    items = getattr(headers, "items", None)
-    if callable(items):
-        wanted = name.lower()
-        values = [str(value) for key, value in items() if str(key).lower() == wanted]
-        if values:
-            return values
-    getter = getattr(headers, "get", None)
-    if callable(getter):
-        value = getter(name)
-        if value is not None:
-            return [str(value)]
-    return None
-
-
-def _header_value(headers: object, name: str) -> str:
-    """Join repeated header lines, trimming and dropping empty lines."""
-    lines = _header_lines(headers, name)
-    if not lines:
-        return ""
-    return ", ".join(value.strip() for value in lines if value.strip())
+    lines = headers.getlist(name)
+    return ",".join(lines) if lines else None
 
 
 @functools.lru_cache(maxsize=8)
@@ -281,7 +253,8 @@ def _cached_trusted_networks(
     networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
     for item in raw_items:
         try:
-            networks.append(ipaddress.ip_network(item, strict=False))
+            # A typo in a hand-edited entry must never widen the trust boundary.
+            networks.append(ipaddress.ip_network(item, strict=True))
         except ValueError:
             logger.warning("dashboard.trusted_proxies: ignoring invalid CIDR %r", item)
     return tuple(networks)
@@ -346,7 +319,7 @@ def _truncate_header_value(value: str, limit: int = 160) -> str:
 
 def _resolve_client_ip_details(
     peer: object,
-    headers: object,
+    headers: Headers | dict[str, str],
     dashboard_config: dict,
 ) -> _ClientIPResolution:
     """Resolve the client IP used for auth rate limiting and logging.
@@ -371,13 +344,16 @@ def _resolve_client_ip_details(
     if peer_ip is None:
         return _ClientIPResolution("unknown")
 
-    forwarded_for_lines = _header_lines(headers, "X-Forwarded-For")
-    real_ip_lines = _header_lines(headers, "X-Real-IP")
-    headers_present = forwarded_for_lines is not None or real_ip_lines is not None
+    if not isinstance(headers, Headers):
+        headers = Headers(headers)
+    forwarded_for = _header_value(headers, "X-Forwarded-For")
+    real_ip_value = (
+        _header_value(headers, "X-Real-IP") if forwarded_for is None else None
+    )
+    if forwarded_for is None and real_ip_value is None:
+        return _ClientIPResolution(peer_ip)
 
     if not _trust_proxy_headers_enabled(dashboard_config):
-        if not headers_present:
-            return _ClientIPResolution(peer_ip)
         return _ClientIPResolution(
             peer_ip,
             warning_key="trust-disabled",
@@ -394,8 +370,6 @@ def _resolve_client_ip_details(
     peer_is_trusted = _ip_in_networks(ipaddress.ip_address(peer_ip), trusted_networks)
     if not peer_is_trusted:
         if not trusted_networks:
-            if not headers_present:
-                return _ClientIPResolution(peer_ip)
             return _ClientIPResolution(
                 peer_ip,
                 warning_key="no-trusted-proxies",
@@ -406,8 +380,6 @@ def _resolve_client_ip_details(
                     "address/CIDR to dashboard.trusted_proxies."
                 ),
             )
-        if not headers_present:
-            return _ClientIPResolution(peer_ip)
         return _ClientIPResolution(
             peer_ip,
             warning_key="untrusted-peer",
@@ -419,9 +391,8 @@ def _resolve_client_ip_details(
             ),
         )
 
-    if forwarded_for_lines is not None:
-        forwarded_for = _header_value(headers, "X-Forwarded-For")
-        if not forwarded_for:
+    if forwarded_for is not None:
+        if not forwarded_for.strip():
             return _ClientIPResolution(
                 peer_ip,
                 warning_key="malformed-forwarded-for",
@@ -459,28 +430,23 @@ def _resolve_client_ip_details(
             ),
         )
 
-    if real_ip_lines is not None:
-        real_ip_value = _header_value(headers, "X-Real-IP")
-        real_ip = _parse_ip(real_ip_value)
-        if real_ip is None:
-            return _ClientIPResolution(
-                peer_ip,
-                warning_key="malformed-real-ip",
-                warning=(
-                    f"Ignoring malformed X-Real-IP from trusted proxy {peer_ip}: "
-                    f"{_truncate_header_value(real_ip_value)!r}. "
-                    "Falling back to the proxy address for auth rate limiting; check "
-                    "the proxy's forwarded-header configuration."
-                ),
-            )
-        return _ClientIPResolution(real_ip)
-
-    return _ClientIPResolution(peer_ip)
+    real_ip = _parse_ip(real_ip_value)
+    if real_ip is None:
+        return _ClientIPResolution(
+            peer_ip,
+            warning_key="malformed-real-ip",
+            warning=(
+                f"Ignoring malformed X-Real-IP from trusted proxy {peer_ip}. "
+                "Falling back to the proxy address for auth rate limiting; check "
+                "the proxy's forwarded-header configuration."
+            ),
+        )
+    return _ClientIPResolution(real_ip)
 
 
 def _resolve_client_ip(
     peer: object,
-    headers: object,
+    headers: Headers | dict[str, str],
     dashboard_config: dict,
 ) -> str:
     """Return the client IP used for auth rate limiting."""
@@ -496,42 +462,25 @@ class _DashboardHyperConfig(HyperConfig):
 class _ProxyAwareHypercornLogger(HypercornLogger):
     """Hypercorn logger resolving client IPs with the auth rate-limit rules."""
 
-    _FORWARDED_HEADERS = {
-        "x-forwarded-for": "X-Forwarded-For",
-        "x-real-ip": "X-Real-IP",
-    }
-
-    def __init__(self, config: HyperConfig) -> None:
-        provider = getattr(config, "dashboard_config_provider", None)
-        self._dashboard_config_provider: Callable[[], dict] = (
-            provider if callable(provider) else (lambda: {})
-        )
+    def __init__(self, config: _DashboardHyperConfig) -> None:
+        self._dashboard_config_provider = config.dashboard_config_provider
         super().__init__(config)
-
-    def _get_request_log_host(self, request_scope) -> str | None:
-        forwarded: dict[str, list[str]] = {}
-        for raw_name, raw_value in request_scope.get("headers", []):
-            canonical = self._FORWARDED_HEADERS.get(raw_name.decode("latin1").lower())
-            if canonical is not None:
-                forwarded.setdefault(canonical, []).append(raw_value.decode("latin1"))
-
-        # Keep the keys only for headers that were sent, so an empty
-        # X-Forwarded-For is distinguishable from an absent one.
-        headers = {
-            key: ", ".join(value.strip() for value in values if value.strip())
-            for key, values in forwarded.items()
-        }
-        client = request_scope.get("client")
-        peer = str(client[0]) if client else ""
-        dashboard_config = self._dashboard_config_provider()
-        host = _resolve_client_ip(peer, headers, dashboard_config)
-        return None if host == "unknown" else host
 
     def atoms(self, request, response, request_time):
         atoms = AccessLogAtoms(request, response, request_time)
-        client_host = self._get_request_log_host(request)
-        if client_host:
-            atoms["h"] = client_host
+        provider = self._dashboard_config_provider
+        dashboard_config = provider() if provider else {}
+        client = request.get("client")
+        if not client or not _trust_proxy_headers_enabled(dashboard_config):
+            # Preserve Hypercorn's native host:port when not using a proxy.
+            return atoms
+
+        headers = Headers(
+            raw=[(name.lower(), value) for name, value in request["headers"]]
+        )
+        host = _resolve_client_ip(client[0], headers, dashboard_config)
+        if host != "unknown":
+            atoms["h"] = host
         return atoms
 
 

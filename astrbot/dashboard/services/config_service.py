@@ -215,9 +215,9 @@ def _validate_dashboard_proxy_settings(
 ) -> None:
     """Validate forwarded-header trust settings under ``dashboard``.
 
-    These values decide which peers may select the auth rate-limit bucket key,
-    so they are checked strictly instead of relying on truthiness or parse-time
-    fallbacks. Invalid values must be rejected before they are persisted.
+    Reject invalid entries unless trust is explicitly disabled. In that case
+    the WebUI hides the list, so discard invalid drafts rather than blocking
+    the switch-off or persisting a malformed proxy list.
     """
     if not isinstance(dashboard_config, dict):
         errors.append("Invalid dashboard config: expected an object.")
@@ -228,28 +228,35 @@ def _validate_dashboard_proxy_settings(
         errors.append("dashboard.trust_proxy_headers must be a boolean.")
     if "trusted_proxies" not in dashboard_config:
         return
+    disabled = dashboard_config.get("trust_proxy_headers") is False
     proxies = dashboard_config["trusted_proxies"]
     if not isinstance(proxies, list):
-        errors.append(
-            "dashboard.trusted_proxies must be a list of IP addresses or CIDR ranges."
-        )
+        if disabled:
+            dashboard_config["trusted_proxies"] = []
+        else:
+            errors.append(
+                "dashboard.trusted_proxies must be a list of IP addresses or CIDR ranges."
+            )
         return
+
+    valid = []
     for index, item in enumerate(proxies):
-        if not isinstance(item, str) or not item.strip():
-            errors.append(
-                f"dashboard.trusted_proxies[{index}] must be a non-empty string."
-            )
-            continue
-        network = item.strip()
+        network = item.strip() if isinstance(item, str) else ""
         try:
-            ipaddress.ip_network(network, strict=False)
+            ipaddress.ip_network(network, strict=True)
         except ValueError:
-            errors.append(
-                f"dashboard.trusted_proxies[{index}] is not a valid IP address or "
-                f"CIDR range: {item!r}."
-            )
-            continue
-        proxies[index] = network
+            if not disabled:
+                reason = (
+                    "is not a valid IP address or CIDR range. Use a single IP or a "
+                    "network address with no host bits."
+                    if network
+                    else "must be a non-empty string."
+                )
+                errors.append(f"dashboard.trusted_proxies[{index}] {reason}")
+        else:
+            valid.append(network)
+    if disabled or len(valid) == len(proxies):
+        dashboard_config["trusted_proxies"] = valid
 
 
 def validate_config(

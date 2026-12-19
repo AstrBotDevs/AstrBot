@@ -945,8 +945,6 @@ const saveSystemConfig = async (configOverride = null, headers = {}, allow2faPro
         configSavePendingData.value = null;
         configSave2faDialogVisible.value = false;
         configSave2faError.value = '';
-        systemConfigData.value = configPayload;
-        systemConfigLastSavedSnapshot.value = JSON.stringify(configPayload);
         serverUtcEpochMs.value = null;
         serverUtcOffsetMinutes.value = null;
         serverClockAnchorMs.value = null;
@@ -954,6 +952,17 @@ const saveSystemConfig = async (configOverride = null, headers = {}, allow2faPro
         try {
             const timeRes = await systemConfigApi.get();
             if (timeRes.data.status === 'ok') {
+                // The server trims addresses and discards invalid drafts when trust is off.
+                // Do not replace edits made while the save was in flight.
+                const savedProxies = timeRes.data.data?.config?.dashboard?.trusted_proxies;
+                const submitted = configPayload.dashboard;
+                const current = systemConfigData.value.dashboard;
+                if (submitted && Array.isArray(savedProxies)) {
+                    if (current && JSON.stringify(current.trusted_proxies) === JSON.stringify(submitted.trusted_proxies)) {
+                        current.trusted_proxies = savedProxies;
+                    }
+                    submitted.trusted_proxies = savedProxies;
+                }
                 const parsedServerTime = Date.parse(timeRes.data.data?.server_utc_time || '');
                 const parsedUtcOffset = Number(timeRes.data.data?.server_utc_offset_minutes);
                 serverUtcEpochMs.value = Number.isNaN(parsedServerTime) ? null : parsedServerTime;
@@ -964,6 +973,8 @@ const saveSystemConfig = async (configOverride = null, headers = {}, allow2faPro
         } catch {
             // Keep the preview hidden until the backend time can be confirmed.
         }
+        systemConfigLastSavedSnapshot.value = JSON.stringify(configPayload);
+        if (systemConfigHasChanges.value) scheduleSystemConfigAutoSave();
         systemConfigRestartRequired.value = true;
         showToast(res.data.message || tm('systemConfig.messages.saveSuccess'), 'success');
         return { success: true };
