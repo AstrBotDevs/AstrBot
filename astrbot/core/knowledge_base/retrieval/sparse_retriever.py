@@ -5,6 +5,7 @@
 
 import json
 import os
+import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,18 @@ from astrbot.core.knowledge_base.retrieval.tokenizer import (
 
 if TYPE_CHECKING:
     from astrbot.core.db.vec_db.faiss_impl import FaissVecDB
+
+
+def _bm25_token(token: str) -> str:
+    """Fold case and Latin accents like the FTS5 unicode61 index."""
+    if token.isascii():
+        return token.lower()
+    return "".join(
+        unicodedata.normalize("NFD", char)[0]
+        if unicodedata.name(char, "").startswith("LATIN ")
+        else char
+        for char in token
+    ).lower()
 
 
 @dataclass
@@ -125,6 +138,7 @@ class SparseRetriever:
         if not query_tokens:
             return []
 
+        query_tokens = [_bm25_token(token) for token in query_tokens]
         query_terms = set(query_tokens)
         top_k_sparse = 0
         results: list[SparseResult] = []
@@ -137,7 +151,10 @@ class SparseRetriever:
             for doc in await vec_db.document_storage.get_documents(
                 metadata_filters={}, limit=None, offset=None
             ):
-                tokens = tokenize_text(doc["text"], self.hit_stopwords)
+                tokens = [
+                    _bm25_token(token)
+                    for token in tokenize_text(doc["text"], self.hit_stopwords)
+                ]
                 tokenized_corpus.append(tokens)
                 if query_terms.isdisjoint(tokens):
                     continue
