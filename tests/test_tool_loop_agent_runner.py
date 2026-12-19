@@ -1522,6 +1522,72 @@ async def test_fallback_skips_oversized_and_uses_fitting_provider(
 
 
 @pytest.mark.asyncio
+async def test_fallback_budget_accounts_for_unsupported_images(
+    runner, mock_tool_executor, mock_hooks
+):
+    """Only the text fallback fits once images become placeholders."""
+    vision = CapturingProvider(["text", "image"])
+    text = CapturingProvider(["text"])
+    vision.provider_config.update(id="vision", max_context_tokens=4096)
+    text.provider_config.update(id="text", max_context_tokens=4096)
+    image = {"type": "image_url", "image_url": {"url": "https://example.org/a.png"}}
+    request = ProviderRequest(
+        prompt="What is 2+2?",
+        contexts=[
+            {"role": "user", "content": [image] * 6},
+            {"role": "assistant", "content": "I see six images."},
+        ],
+    )
+    await runner.reset(
+        provider=MockFailingProvider(),
+        request=request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        fallback_providers=[vision, text],
+    )
+    await collect_events(runner.step_until_done(2))
+
+    assert vision.call_count == 0
+    assert text.call_count == 1
+    assert text.received_contexts[0][0]["content"] == [
+        {"type": "text", "text": "[Image]"}
+    ] * 6
+    assert isinstance(runner.run_context.messages[0].content[0], ImageURLPart)
+    assert runner.get_final_llm_resp().role == "assistant"
+
+
+@pytest.mark.asyncio
+async def test_fallback_budget_keeps_reported_usage_and_converts_new_input(
+    runner, mock_tool_executor, mock_hooks
+):
+    """Only new input can be re-estimated on top of the reported usage."""
+    small, large = CapturingProvider(["text"]), CapturingProvider(["text"])
+    small.provider_config.update(id="small", max_context_tokens=500)
+    large.provider_config.update(id="large", max_context_tokens=1024)
+    request = ProviderRequest(
+        prompt="x" * 500,
+        image_urls=["data:image/png;base64,dGVzdA=="],
+        contexts=[{"role": "user", "content": "previous turn"}],
+        conversation=SimpleNamespace(cid="conv", token_usage=400),
+    )
+    await runner.reset(
+        provider=MockFailingProvider(),
+        request=request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        fallback_providers=[small, large],
+    )
+    await collect_events(runner.step_until_done(2))
+
+    # 400 reported + 150 new text + the placeholder fits only the larger window.
+    assert small.call_count == 0
+    assert large.call_count == 1
+    assert large.received_contexts[0][-1]["content"][-1]["text"] == "[Image]"
+
+
+@pytest.mark.asyncio
 async def test_fallback_provider_used_when_primary_returns_err(
     runner, provider_request, mock_tool_executor, mock_hooks
 ):
