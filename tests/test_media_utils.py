@@ -79,7 +79,7 @@ async def test_event_reuses_wav_without_replacing_original_mp3(
     monkeypatch.setattr(media_utils, "ensure_wav", convert)
 
     with event_context(event):
-        media_utils.EventMedia.register(event, record.file)
+        event._media.register(record.file)
         assert await record.convert_to_file_path() == str(wav.resolve())
         resolver = media_utils.MediaResolver(str(source.resolve()), media_type="audio")
         assert await resolver.to_path() == str(wav.resolve())

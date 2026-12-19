@@ -126,8 +126,8 @@ async def test_event_media_shares_concurrent_readers_and_cleans_only_its_files(
     local = Image.fromFileSystem(original)
     event = make_event([remote, local])
     with event_context(event):
-        media.EventMedia.register(event, url)
-        media.EventMedia.register(event, local.file)
+        event._media.register(url)
+        event._media.register(local.file)
         assert attempts == 0
         pending = asyncio.create_task(remote.convert_to_file_path())
         await asyncio.wait_for(started.wait(), 2)
@@ -147,7 +147,7 @@ async def test_event_media_shares_concurrent_readers_and_cleans_only_its_files(
     assert list(work.iterdir()) == [original]
     other = make_event([remote])
     with event_context(other):
-        media.EventMedia.register(other, url)
+        other._media.register(url)
         assert await remote.convert_to_file_path() != str(path)
         assert attempts == 3
 

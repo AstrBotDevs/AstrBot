@@ -22,7 +22,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeAlias
+from typing import TypeAlias
 from urllib.parse import unquote, urlparse, urlsplit
 from urllib.request import url2pathname
 
@@ -38,9 +38,6 @@ from astrbot.core.utils.tencent_record_helper import (
     tencent_silk_to_wav,
     wav_to_tencent_silk,
 )
-
-if TYPE_CHECKING:
-    from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
 IMAGE_COMPRESS_DEFAULT_MAX_SIZE = 1280
 IMAGE_COMPRESS_DEFAULT_QUALITY = 95
@@ -837,36 +834,56 @@ class EventMedia:
     mime_type: str | None = None
     audio_variants: dict[str, Path] = field(default_factory=dict)
 
-    @classmethod
-    def register(cls, event: "AstrMessageEvent", source: str) -> "EventMedia":
-        """Remember an inbound source without reading it.
+
+class EventMediaStore:
+    """Index inbound media by source and resolved path within one event."""
+
+    __slots__ = ("_sources",)
+
+    def __init__(self) -> None:
+        self._sources: dict[str, EventMedia] = {}
+
+    def register(self, source: str) -> EventMedia:
+        """Register an input without accessing its contents.
 
         Args:
-            event: Owner of the source and any temporary derivatives.
-            source: Media reference from a message component.
+            source: File path, URL or inline media from a message component.
 
         Returns:
-            The shared entry, including for a previously resolved local path.
+            The shared entry for this source.
         """
-        key = (cls, file_uri_to_path(source) if is_file_uri(source) else source)
-        if (entry := event._temporary_resources.get(key)) is None:
-            event._temporary_resources[key] = entry = cls()
+        source = file_uri_to_path(source)
+        if (entry := self._sources.get(source)) is None:
+            self._sources[source] = entry = EventMedia()
         return entry
 
-    def bind(
-        self, event: "AstrMessageEvent", path: Path, mime_type: str | None
-    ) -> None:
-        """Reuse an input after preprocessing replaces a source with its path.
+    def get(self, source: str) -> EventMedia | None:
+        """Look up an input without registering outgoing or standalone media.
 
         Args:
-            event: Owner of this media entry.
-            path: Local input, possibly borrowed from a platform.
+            source: Original source or a resolved local path.
+
+        Returns:
+            The matching entry, if registered.
+        """
+        return self._sources.get(file_uri_to_path(source))
+
+    def bind(self, entry: EventMedia, path: Path, mime_type: str | None) -> None:
+        """Keep a source reusable after a component switches to its local path.
+
+        Args:
+            entry: Original input and its converted variants.
+            path: Resolved file, possibly borrowed from a platform.
             mime_type: Detected or declared content type.
         """
-        self.path = path
-        self.mime_type = mime_type
-        self.audio_variants.clear()
-        event._temporary_resources[EventMedia, str(path)] = self
+        entry.path = path
+        entry.mime_type = mime_type
+        entry.audio_variants.clear()
+        self._sources[str(path)] = entry
+
+    def clear(self) -> None:
+        """Expire all entries, including aliases held by in-flight readers."""
+        self._sources.clear()
 
 
 class MediaResolver:
@@ -917,11 +934,7 @@ class MediaResolver:
 
         event = current_message_event.get()
         source = self.media_ref
-        if is_file_uri(source):
-            source = file_uri_to_path(source)
-        resources = getattr(event, "_temporary_resources", {})
-        entry: EventMedia | None = resources.get((EventMedia, source))
-        if event is None or entry is None:
+        if event is None or (entry := event._media.get(source)) is None:
             local_file = await _materialize_media_ref(
                 self.media_ref,
                 media_type=self.media_type,
@@ -932,7 +945,7 @@ class MediaResolver:
         # Only inbound sources opt in. Standalone resolves and outgoing files
         # retain their caller-owned as_path()/to_path() lifetime.
         async with entry.lock:
-            if resources.get((EventMedia, source)) is not entry:
+            if event._media.get(source) is not entry:
                 raise ValueError("Media event has expired")
             if entry.path is None or not entry.path.is_file():
                 local_file = await _materialize_media_ref(
@@ -940,12 +953,14 @@ class MediaResolver:
                     media_type=self.media_type,
                     default_suffix=self.default_suffix,
                 )
-                if resources.get((EventMedia, source)) is not entry:
+                if event._media.get(source) is not entry:
                     _cleanup_paths(local_file.cleanup_paths)
                     raise ValueError("Media event has expired")
                 for path in local_file.cleanup_paths:
                     event.track_temporary_local_file(str(path.resolve()))
-                entry.bind(event, local_file.path.resolve(), local_file.mime_type)
+                event._media.bind(
+                    entry, local_file.path.resolve(), local_file.mime_type
+                )
 
             # The converter may dispose of intermediate files. It borrows the
             # original so cancellation or a second format cannot delete it.
@@ -956,7 +971,7 @@ class MediaResolver:
                 preserve_mp3,
                 entry,
             )
-            if resources.get((EventMedia, source)) is not entry:
+            if event._media.get(source) is not entry:
                 resolved.cleanup()
                 raise ValueError("Media event has expired")
             for path in resolved.cleanup_paths:
