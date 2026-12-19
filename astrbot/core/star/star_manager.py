@@ -237,9 +237,8 @@ class PluginManager:
             get_astrbot_path(), "astrbot", "builtin_stars"
         )
         """保留插件的路径。在 astrbot/builtin_stars 目录下"""
-        self.conf_schema_fname = "_conf_schema.json"
+        self.conf_schema_fname = "config.schema.json"
         self.logo_fname = "logo.png"
-        """插件配置 Schema 文件名"""
         self._pm_lock = asyncio.Lock()
         """StarManager操作互斥锁"""
 
@@ -1583,20 +1582,17 @@ class PluginManager:
                 if deferred and (module is None or not star_map[path].star_cls_type):
                     star_registry.remove(star_map.pop(path))
 
-                # 检查 _conf_schema.json
                 plugin_config = None
-                plugin_schema_path = os.path.join(
-                    plugin_dir_path,
-                    self.conf_schema_fname,
-                )
-                if os.path.exists(plugin_schema_path):
-                    # 加载插件配置
+                plugin_schema_path = candidate.directory / self.conf_schema_fname
+                if not plugin_schema_path.is_file():
+                    plugin_schema_path = candidate.directory / "_conf_schema.json"
+                if plugin_schema_path.is_file():
                     plugin_config = AstrBotConfig(
-                        config_path=os.path.join(
-                            self.plugin_config_path,
-                            f"{root_dir_name}_config.json",
+                        config_path=str(
+                            Path(self.plugin_config_path)
+                            / f"{root_dir_name}_config.json"
                         ),
-                        schema=self._load_plugin_config_schema(plugin_schema_path),
+                        schema=self._load_plugin_config_schema(str(plugin_schema_path)),
                     )
                 logo_path = os.path.join(plugin_dir_path, self.logo_fname)
 

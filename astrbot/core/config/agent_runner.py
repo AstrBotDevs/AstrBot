@@ -29,6 +29,7 @@ AGENT_RUNNER_CONFIG_DEFAULTS: dict[str, dict[str, Any]] = {
             "tool_schema_mode": "full",
             "tool_call_timeout": 120,
             "sanitize_context_by_modalities": False,
+            "follow_up_mode": "steer",
         },
     },
     "dify": {
@@ -183,4 +184,6 @@ def normalize_agent_runner(agent_runner: object) -> dict[str, Any]:
             normalized["model"]["request_max_retries"] = 1
         if normalized["misc"]["max_steps"] < 1:
             normalized["misc"]["max_steps"] = 1
+        if normalized["misc"]["follow_up_mode"] not in ("steer", "queue"):
+            normalized["misc"]["follow_up_mode"] = "steer"
     return {"runner_type": runner_type, "config": normalized}

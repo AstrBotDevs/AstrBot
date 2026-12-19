@@ -31,6 +31,9 @@ from astrbot.core.astr_agent_runtime.main_agent import providers as providers_bu
 from astrbot.core.astr_agent_runtime.main_agent import request as request_build
 from astrbot.core.astr_agent_runtime.main_agent import web_search as web_search_build
 from astrbot.core.astr_agent_runtime.main_agent import workspace as workspace_build
+from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
+    LOCAL_NETWORK_POLICY_NOTICE,
+)
 from astrbot.core.config.agent_runner import resolve_context_compression_config
 from astrbot.core.conversation_mgr import Conversation
 from astrbot.core.message.components import File, Image, Plain, Record, Reply, Video
@@ -1622,11 +1625,7 @@ class TestEnsurePersonaAndSkills:
         assert shell_tool is not None
         assert "background" not in shell_tool.parameters["properties"]
         assert "yield_time_ms" in shell_tool.parameters["properties"]
-        assert result.provider_request.system_prompt.count(
-            computer_use_build.LOCAL_NETWORK_POLICY_NOTICE
-        ) == int(
-            allow_execution and not allow_network and isolation_status == "detected"
-        )
+        assert LOCAL_NETWORK_POLICY_NOTICE not in result.provider_request.system_prompt
         assert (
             "The Agent Computer Use runtime is the local environment"
             not in result.provider_request.system_prompt
@@ -3612,11 +3611,6 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
             {"plugins.disabled": SimpleNamespace(name="disabled", reserved=False)},
         ),
         patch.object(
-            computer_use_build,
-            "get_local_permission_policy",
-            return_value=SimpleNamespace(allow_execution=True, allow_network=False),
-        ),
-        patch.object(
             knowledge_base_build,
             "retrieve_knowledge_base",
             AsyncMock(return_value="Knowledge marker"),
@@ -3677,9 +3671,7 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
     ]
     if runtime == "local":
         markers.append(f"Current workspace: `{workspace_root}`")
-        assert (
-            req.system_prompt.count(computer_use_build.LOCAL_NETWORK_POLICY_NOTICE) == 1
-        )
+        assert LOCAL_NETWORK_POLICY_NOTICE not in req.system_prompt
     markers.append(web_search_build.WEB_SEARCH_CITATION_PROMPT)
     positions = [req.system_prompt.index(marker) for marker in markers]
     assert positions == sorted(positions)
@@ -3705,8 +3697,8 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
     assert "Workspace marker" not in environment
     if runtime == "local":
         assert "## Shell and sessions" in environment
-        assert "## Execution policy" in environment
-        assert "Local execution policy:" in environment
+        assert "## Execution policy" not in environment
+        assert "Local execution policy:" not in environment
         assert f"Current workspace: `{workspace_root}`" in environment
     else:
         assert "sandboxed environment" in environment
