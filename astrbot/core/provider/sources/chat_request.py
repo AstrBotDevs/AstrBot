@@ -52,6 +52,7 @@ async def chat_request[T](
     conversation_id: str | None,
     max_attempts: int | None,
     streaming: bool = False,
+    on_attempt_created: Callable[[ChatAttempt], None] | None = None,
 ) -> AsyncIterator[tuple[T, ChatAttempt]]:
     """Track each attempt, including failed opens and interrupted streams.
 
@@ -63,6 +64,8 @@ async def chat_request[T](
         conversation_id: Explicit conversation attribution when provided.
         max_attempts: Transport retry limit.
         streaming: Whether to close the returned stream when the consumer exits.
+        on_attempt_created: Optional callback that receives each new attempt
+            before the request factory runs.
 
     Yields:
         The SDK response and its record for the adapter to fill from usage metadata.
@@ -87,6 +90,8 @@ async def chat_request[T](
     async def attempt():
         request = ChatAttempt()
         created_at = datetime.now(UTC)
+        if on_attempt_created is not None:
+            on_attempt_created(request)
         try:
             async with AsyncExitStack() as stack:
                 response = factory()
