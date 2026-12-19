@@ -60,7 +60,10 @@ class EventBus:
     async def dispatch(self) -> None:
         while not self._closed:
             event: AstrMessageEvent = await self.event_queue.get()
-            if self._closed or event.get_platform_id() in self.stopped_platforms:
+            if self._closed or (
+                getattr(event, "targetless", False) is not True
+                and event.get_platform_id() in self.stopped_platforms
+            ):
                 event.trace.record("pipeline_end", status="cancelled")
                 continue
             original_umo = event.unified_msg_origin
@@ -111,7 +114,10 @@ class EventBus:
         retained = []
         while not self.event_queue.empty():
             event = self.event_queue.get_nowait()
-            if event.get_platform_id() == platform_id:
+            if (
+                getattr(event, "targetless", False) is not True
+                and event.get_platform_id() == platform_id
+            ):
                 event.trace.record("pipeline_end", status="cancelled")
             else:
                 retained.append(event)
@@ -120,7 +126,8 @@ class EventBus:
         tasks = [
             task
             for task, event in self._pending_tasks.items()
-            if event.get_platform_id() == platform_id
+            if getattr(event, "targetless", False) is not True
+            and event.get_platform_id() == platform_id
         ]
         for task in tasks:
             if not task.done():

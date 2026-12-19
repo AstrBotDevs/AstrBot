@@ -36,6 +36,7 @@ from astrbot.core.star.filter.regex import RegexFilter
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
 from astrbot.core.star.star_manager import (
+    PluginDependencyError,
     PluginManager,
     PluginVersionUnsupportedError,
 )
@@ -2034,14 +2035,16 @@ class PluginService:
                         update_info,
                     )
                     return {"name": name, "status": "ok", "message": "更新成功"}
-                except PluginServiceError as exc:
+                except (PluginServiceError, PluginDependencyError) as exc:
                     logger.error(
                         f"/api/plugin/update-all: Failed to update plugin {name}: {exc}",
                     )
                     return {
                         "name": name,
                         "status": "error",
-                        "message": exc.public_message,
+                        "message": exc.public_message
+                        if isinstance(exc, PluginServiceError)
+                        else str(exc),
                     }
                 except Exception:
                     logger.error(

@@ -27,10 +27,8 @@ const mobileDrawer = useMobileDrawerStore();
 const { locale } = useI18n();
 const route = useRoute();
 const routerLoadingStore = useRouterLoadingStore();
-const isCurrentChatRoute = computed(
-  () => route.path === "/chat" || route.path.startsWith("/chat/"),
-);
-const isOnboardingRoute = computed(() => route.path === "/chat/onboarding");
+const isCurrentChatRoute = computed(() => Boolean(route.meta.chatWorkspace));
+const isOnboardingRoute = computed(() => route.meta.chatWorkspace === "onboarding");
 const isPluginViewRoute = computed(
   () => route.path.startsWith("/plugin-view/") || route.path.startsWith("/plugin-page/"),
 );
