@@ -162,7 +162,7 @@ class TestPlugin(Star):
             "another hint",
         ]
         assert request.contexts[-1] == {"role": "assistant", "content": "pending"}
-        assert len(list((tmp_path / "assets").rglob("*.bin"))) == 1
+        assert not list((tmp_path / "assets").rglob("*.bin"))
     finally:
         event.cleanup_temporary_local_files()
         await bridge.stop()
@@ -216,7 +216,8 @@ async def test_request_media_notices_and_reusing_an_input_asset(tmp_path):
             assert text.text == "hi\n[image]"
             assert notice.text == "[Image 1]"
             assert isinstance(part, ImagePart)
-        await service.apply(request, [{"op": "append_context", "value": Message("user", (part,))}])
+        with AssetStore.call_scope(event):
+            await service.apply(request, [{"op": "append_context", "value": Message("user", (part,))}])
     finally:
         event.cleanup_temporary_local_files()
     assert request.contexts[0]["content"][0]["image_url"]["url"] == f"data:image/png;base64,{image}"

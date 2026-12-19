@@ -1,9 +1,12 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from astrbot_sdk.errors import NotFound
 
 from astrbot.core.agent.tool import FunctionTool
+from astrbot.core.message.components import Image
+from astrbot.core.platform.astr_message_event import event_context
 from astrbot.core.provider.entities import LLMResponse, ProviderMeta, ProviderType
 from astrbot.core.star.sdk_bridge.services.llm import LLMGenerateService
 from astrbot.core.utils.llm_metadata import LLM_METADATAS
@@ -80,6 +83,8 @@ async def test_bridge_llm_end_to_end(
     )
 
     async def stream(**kwargs):
+        url = kwargs["contexts"][0]["content"][0]["image_url"]["url"]
+        assert Path(url).read_bytes() == b"frame"
         for piece in ("hel", "lo"):
             yield LLMResponse(role="assistant", completion_text=piece)
 
@@ -89,6 +94,7 @@ async def test_bridge_llm_end_to_end(
         root,
         """
 from astrbot_sdk import MessageEvent, Star, on
+from astrbot_sdk.conversations import ImagePart, Message
 from astrbot_sdk.llm import ProviderKind
 
 class TestPlugin(Star):
@@ -107,7 +113,8 @@ class TestPlugin(Star):
         response = await self.context.llm.generate("weather?", tools=("sdk_test_weather",))
         [call] = response.tool_calls
         assert call.extra_content == {"google": {"thought_signature": "c2ln"}}
-        chunks = [chunk.delta async for chunk in self.context.llm.stream("hello")]
+        image = Message("user", (ImagePart(event.message.chain[0].source),))
+        chunks = [chunk.delta async for chunk in self.context.llm.stream("hello", messages=(image,))]
         yield event.plain_result(f"{call.id}:{call.name}:{call.arguments['city']}:{'|'.join(chunks)}")
 """,
         capabilities=[{"id": "llm.generate"}, {"id": "llm.tool.register"}],
@@ -115,8 +122,9 @@ class TestPlugin(Star):
     bridge = SDKTestPlugin(root, mock_context)
     try:
         await bridge.start()
-        event = core_event("ask")
-        await bridge.invoke("ask", event)
+        event = core_event("ask", Image.fromBytes(b"frame"))
+        with event_context(event):
+            await bridge.invoke("ask", event)
         assert (
             event.get_result().chain[0].text
             == "call-1:sdk_test_weather:Shanghai:hel|lo"

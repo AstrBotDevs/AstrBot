@@ -17,6 +17,7 @@ from astrbot.core.message import components as core_comp
 from astrbot.core.message.message_event_result import (
     MessageChain as CoreMessageChain,
 )
+from astrbot.core.platform.astr_message_event import event_context
 from astrbot.core.platform.message_type import MessageType as CoreMessageType
 from astrbot.core.star.sdk_bridge.convert import (
     SDK_EVENT_EXTRA_KEY,
@@ -129,15 +130,25 @@ def test_local_media_is_exchanged_only_as_asset_refs(tmp_path):
     store = AssetStore(tmp_path / "assets", "plugin.test")
     image = tmp_path / "pic.png"
     image.write_bytes(b"png")
-    parts = [core_comp.Image.fromFileSystem(str(image))]
+    # Preprocessing updates file and path, but keeps the original recording URL.
+    audio = tmp_path / "recording.wav"
+    audio.write_bytes(b"wav")
+    record = core_comp.Record(
+        file=str(audio), path=str(audio), url="https://example.org/recording.mp3"
+    )
+    parts = [core_comp.Image.fromFileSystem(str(image)), record]
     assert isinstance(to_sdk_chain(parts)[0], UnknownSegment)
-    chain = to_sdk_chain(parts, asset_store=store)
-    assert isinstance(chain[0].source, AssetRef)
-    result = to_core_chain(chain, resolve_asset=store.resolve)
-    assert result[0].file == store.resolve(chain[0].source).resolve().as_uri()
+    event = core_event()
+    with event_context(event):
+        chain = to_sdk_chain(parts, asset_store=store, media_event=event)
+        assert isinstance(chain[0].source, AssetRef)
+        assert store.resolve(chain[1].source) == audio.resolve()
+        result = to_core_chain(chain, resolve_asset=store.resolve)
+        assert result[0].file == image.resolve().as_uri()
 
 
-def test_reply_preserves_quoted_media_without_resending_it(tmp_path):
+@pytest.mark.asyncio
+async def test_reply_preserves_quoted_media_without_resending_it(tmp_path):
     store = AssetStore(tmp_path / "assets", "plugin.test")
     quote = core_comp.Reply(
         id="original",
@@ -148,13 +159,17 @@ def test_reply_preserves_quoted_media_without_resending_it(tmp_path):
         ],
     )
     quote.chain.append(quote)
-    reply = to_sdk_chain([quote], asset_store=store)[0]
-    assert isinstance(reply, Reply)
-    image, record, file = reply.chain
-    assert isinstance(image, Image) and isinstance(image.source, AssetRef)
-    assert store.resolve(image.source).read_bytes() == b"png"
-    assert record == Record("https://example.org/audio.mp3")
-    assert file == File("https://example.org/a.txt", filename="a.txt")
+    event = core_event()
+    with event_context(event):
+        reply = to_sdk_chain([quote], asset_store=store, media_event=event)[0]
+        assert isinstance(reply, Reply)
+        image, record, file = reply.chain
+        assert isinstance(image, Image) and isinstance(image.source, AssetRef)
+        assert isinstance(record, Record) and isinstance(record.source, AssetRef)
+        assert isinstance(file, File) and isinstance(file.source, AssetRef)
+        assert file.filename == "a.txt"
+        await store.materialize(image.source.id)
+        assert store.resolve(image.source).read_bytes() == b"png"
     outbound = to_core_chain(MessageChain(reply))[0]
     assert outbound.id == "original"
     assert not outbound.chain

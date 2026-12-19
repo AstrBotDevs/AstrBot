@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import aclosing, contextmanager
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -112,7 +112,7 @@ class PluginHost:
             AgentSessionService(self.context, self.assets, self._sources),
             DecisionModelService(self.context),
             SessionLocaleService(self.context),
-            SessionWaitService(self.plugin_id, self.client),
+            SessionWaitService(self.plugin_id, self.client, self.assets, self._sources),
             bindings.web,
         )
         self.services = {service.capability_id: service for service in services}
@@ -161,7 +161,14 @@ class PluginHost:
             )
             token = current_message_config.set(scope)
         try:
-            with self.assets.call_scope():
+            media_token = payload.get("media_source_token")
+            media_event = (
+                self._sources.get(media_token) if isinstance(media_token, str) else None
+            )
+            if media_token is not None and grant.id != "message.wait":
+                payload = dict(payload)
+                payload.pop("media_source_token")
+            with self.assets.call_scope(media_event):
                 if grant.id in {
                     "message.send",
                     "agent.run",
@@ -171,7 +178,7 @@ class PluginHost:
                     "conversation.write",
                 }:
                     await self.assets.prepare_references(payload)
-                return await dispatch_capability(
+                result = await dispatch_capability(
                     self.services,
                     grant.id,
                     operation,
@@ -179,6 +186,17 @@ class PluginHost:
                     plugin_id=self.plugin_id,
                     logger=self.logger,
                 )
+            if grant.id == "llm.generate" and operation == "generate_stream":
+                # Providers resolve the request on first iteration, after the
+                # dispatch scope above has already returned to the RPC client.
+                async def stream():
+                    with self.assets.call_scope(media_event):
+                        async with aclosing(result):
+                            async for chunk in result:
+                                yield chunk
+
+                return stream()
+            return result
         finally:
             if token is not None:
                 current_message_config.reset(token)
@@ -203,6 +221,11 @@ class PluginHost:
             self.grants.has("agent.run")
             or self.grants.has("assets.transfer")
             or self.grants.has("message.send")
+            or self.grants.has("message.wait")
+            or self.grants.has("conversation.write")
+            or self.grants.has("llm.generate")
+            or self.grants.has("llm.agent")
+            or self.grants.has("speech.transcribe")
             or self.grants.has("persona.read")
             or self.grants.has("session.locale")
         ):

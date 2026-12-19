@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from astrbot_sdk.errors import CapabilityDenied, InvalidRequest, RateLimited
 
+from astrbot.core.message import components
 from astrbot.core.platform.astr_message_event import event_context
 from astrbot.core.star.sdk_bridge.services.assets import (
     _EXPIRY_TIMERS,
@@ -15,7 +16,7 @@ from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
 
 
 @pytest.mark.asyncio
-async def test_lazy_media_is_private_cached_and_bound_to_event(tmp_path):
+async def test_inbound_media_is_shared_only_within_its_event(tmp_path):
     store = AssetStore(tmp_path / "assets", "author/plugin")
     foreign = AssetStore(tmp_path / "assets", "other/plugin")
     service = AssetTransferService(store, {}, lambda: tmp_path)
@@ -30,7 +31,9 @@ async def test_lazy_media_is_private_cached_and_bound_to_event(tmp_path):
         assert store.lazy_media(event, "data:audio/wav;base64,YWJj") == inline
         unused = store.lazy_media(event, "base64://invalid")
         assert not list((tmp_path / "assets").rglob("ast_*"))
-        with pytest.raises(CapabilityDenied):
+        assert foreign.lazy_media(event, original.as_uri(), trusted_local=True) == local
+        assert foreign.resolve(local) == original.resolve()
+        with AssetStore.call_scope(core_event()), pytest.raises(CapabilityDenied):
             foreign.resolve(local)
         request = {"asset_id": inline.id}
         stat, chunk = await asyncio.gather(
@@ -39,20 +42,68 @@ async def test_lazy_media_is_private_cached_and_bound_to_event(tmp_path):
         )
         assert stat["media_type"] == "audio/wav" and stat["size"] == 3
         assert chunk["data"] == "YWJj"
-        assert len(list((tmp_path / "assets").rglob("ast_*.bin"))) == 1
+        decoded = store.resolve(inline)
+        assert decoded == foreign.resolve(inline)
+        assert foreign.lazy_media(event, "data:audio/wav;base64,YWJj") == inline
+        assert not list((tmp_path / "assets").rglob("ast_*"))
         info = await service.handle("stat", {"asset_id": local.id, "local_file": True})
         assert (tmp_path / info["file_ticket"]).read_bytes() == b"image"
-        assert store.resolve(local) != original
-        with pytest.raises(InvalidRequest):
-            foreign.lazy_media(event, store.resolve(local), trusted_local=True)
-        assert (
-            store.resolve(store.lazy_media(event, "base64://YQ==")).read_bytes() == b"a"
-        )
-    assert original.read_bytes() == b"image"
+        encoded = store.lazy_media(event, "base64://YQ==")
+        await store.materialize(encoded.id)
+        assert store.resolve(encoded).read_bytes() == b"a"
+        original.write_bytes(b"changed")
+        with pytest.raises(InvalidRequest, match="changed"):
+            store.read(local.id, 0, 2)
+    assert original.read_bytes() == b"changed"
+    assert not decoded.exists()
     assert not list((tmp_path / "assets").rglob("ast_*"))
     for asset in (local, inline, unused):
         with pytest.raises(CapabilityDenied):
             store.resolve(asset)
+
+
+@pytest.mark.asyncio
+async def test_core_video_path_outlives_sdk_reference(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.services.assets.get_astrbot_temp_path",
+        lambda: str(tmp_path),
+    )
+    store = AssetStore(tmp_path / "assets", "author/plugin")
+    video = components.Video.fromBase64("dmlkZW8=")
+    event = core_event("video", video)
+    with event_context(event):
+        ref = store.lazy_media(event, video.file)
+        await store.materialize(ref.id)
+        path = Path(await video.convert_to_file_path())
+        assert path == store.resolve(ref)
+    assert path.read_bytes() == b"video"
+    with pytest.raises(CapabilityDenied):
+        store.resolve(ref)
+
+
+@pytest.mark.asyncio
+async def test_explicit_event_media_handoff_survives_cleanup(tmp_path):
+    store = AssetStore(tmp_path, "a/b_c")
+    event = core_event()
+    with event_context(event):
+        ref = store.lazy_media(event, "base64://YQ==")
+        await store.materialize(ref.id)
+        original = store.resolve(ref)
+        with pytest.raises(InvalidRequest), store.call_scope(event):
+            rejected = store.resolve(ref, retain=True)
+            raise InvalidRequest("turn rejected")
+        assert not rejected.exists()
+        with store.call_scope(event):
+            history = store.resolve(ref, retain=True)
+    assert not original.exists()
+    AssetStore.cleanup_plugin_assets(tmp_path, "a/b_c")
+    later = core_event()
+    with event_context(later):
+        assert store.resolve(store.lazy_media(later, history)).read_bytes() == b"a"
+        with pytest.raises(InvalidRequest):
+            AssetStore(tmp_path, "a_b/c").lazy_media(later, history)
+        with pytest.raises(CapabilityDenied):
+            store.resolve(ref)
 
 
 @pytest.mark.asyncio
@@ -264,3 +315,50 @@ class TestPlugin(Star):
     finally:
         await bridge.stop()
     assert not transfer_dir.exists()
+
+
+@pytest.mark.asyncio
+async def test_stdio_download_and_forward_an_event_image(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "astrbot.core.star.runtime.sdk._asset_root", lambda: tmp_path / "assets"
+    )
+    root = tmp_path / "media_echo"
+    write_sdk_plugin(
+        root,
+        """
+from astrbot_sdk import MessageEvent, Star, on
+from astrbot_sdk.errors import CapabilityDenied
+
+class TestPlugin(Star):
+    @on.command("echo")
+    async def echo(self, event: MessageEvent):
+        if hasattr(self, "previous"):
+            try:
+                await self.context.assets.download(self.previous)
+            except CapabilityDenied:
+                yield event.plain_result("expired")
+            return
+        self.previous = event.message.chain[0].source
+        path = await self.context.assets.download(self.previous)
+        assert path.read_bytes() == b"image"
+        path.unlink()
+        yield event.image_result(self.previous)
+""",
+        capabilities=[{"id": "assets.transfer"}],
+    )
+    bridge = SDKTestPlugin(root, MagicMock())
+    try:
+        await bridge.start()
+        event = core_event("echo", components.Image.fromBytes(b"image"))
+        with event_context(event):
+            await bridge.invoke("echo", event)
+            image = Path(event.get_result().chain[0].path)
+            assert image.read_bytes() == b"image"
+            assert not list((tmp_path / "assets").rglob("ast_*"))
+        assert not image.exists()
+        other = core_event("echo")
+        with event_context(other):
+            await bridge.invoke("echo", other)
+            assert other.get_result().chain[0].text == "expired"
+    finally:
+        await bridge.stop()

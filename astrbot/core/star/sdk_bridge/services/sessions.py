@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from sys import maxsize
 from typing import TYPE_CHECKING, Any
@@ -15,10 +15,13 @@ from astrbot.core import logger
 from ..convert import to_sdk_event, to_umo_string
 
 if TYPE_CHECKING:
+    from astrbot_sdk.events import MessageEvent
     from astrbot_sdk.runtime.client import PluginClient
 
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.star.context import Context
+
+    from .assets import AssetStore
 
 
 # Round-trip budget for one consider call; it runs inside the inbound
@@ -36,6 +39,7 @@ class _WaitEntry:
     waiter_id: str
     owner: SessionWaitService
     timeout: float
+    media_source_token: str | None
     deadline: asyncio.Task[None] | None = None
 
 
@@ -100,11 +104,12 @@ async def _session_wait_interceptor(event: AstrMessageEvent, **_kwargs: Any) -> 
         ]
         if not candidates:
             return
-        sdk_event = to_sdk_event(event)
-        owners = dict.fromkeys(entry.owner for entry in candidates)
-        matched: dict[SessionWaitService, set[tuple[str, str]]] = {}
-        for owner in owners:
+        # Predicates can inspect segment types without reading the bytes.
+        # Only a winning wait inherits references from the follow-up event.
+        matched: dict[tuple[SessionWaitService, str, str], MessageEvent] = {}
+        for owner in dict.fromkeys(entry.owner for entry in candidates):
             try:
+                sdk_event = to_sdk_event(event, asset_store=owner.assets)
                 client = owner.client()
                 result = await client.session_consider(
                     sdk_event,
@@ -120,15 +125,24 @@ async def _session_wait_interceptor(event: AstrMessageEvent, **_kwargs: Any) -> 
                 )
                 owner.close()
                 continue
-            matched[owner] = {
-                (str(item.get("waiter_id")), str(item.get("key")))
-                for item in result.get("matches", [])
-            }
+            for item in result.get("matches", []):
+                matched[owner, str(item.get("waiter_id")), str(item.get("key"))] = (
+                    sdk_event
+                )
         for entry in candidates:
             if _REGISTRY.get(entry.key) is not entry:
                 continue  # expired or evicted while considers were in flight
-            if (entry.waiter_id, entry.key) in matched.get(entry.owner, set()):
-                await _claim(entry, event, sdk_event)
+            # A callback can finish during consideration. Discard stale claims
+            # before choosing the first live match.
+            if (
+                entry.media_source_token is not None
+                and entry.media_source_token not in entry.owner.sources
+            ):
+                _remove(entry)
+                continue
+            snapshot = matched.get((entry.owner, entry.waiter_id, entry.key))
+            if snapshot is not None:
+                await _claim(entry, event, snapshot)
                 return
 
 
@@ -139,13 +153,15 @@ async def _claim(
 ) -> None:
     """Deliver one inbound event to its session wait and stop propagation."""
     try:
+        if entry.media_source_token is not None:
+            parent = entry.owner.sources[entry.media_source_token]
+            entry.owner.assets.share_wait_media(event, parent, sdk_event)
         await entry.owner.client().session_matched(
             entry.waiter_id,
             sdk_event,
         )
     except Exception:
-        # The Runner died between consider and claim; leave propagation
-        # untouched so the message still reaches normal handlers.
+        # Failed delivery must leave propagation to normal handlers intact.
         logger.warning(
             "session delivery failed for SDK plugin %s; dropping the wait",
             entry.owner.plugin_id,
@@ -226,9 +242,25 @@ class SessionWaitService:
 
     capability_id = "message.wait"
 
-    def __init__(self, plugin_id: str, client: Callable[[], PluginClient]) -> None:
+    def __init__(
+        self,
+        plugin_id: str,
+        client: Callable[[], PluginClient],
+        assets: AssetStore,
+        sources: Mapping[str, AstrMessageEvent],
+    ) -> None:
+        """Bind session claims to one Runner's active callbacks.
+
+        Args:
+            plugin_id: Owning installation.
+            client: Current Runner connection.
+            assets: Media access for matched follow-up messages.
+            sources: Live invocation tokens issued by this plugin's Host.
+        """
         self.plugin_id = plugin_id
         self.client = client
+        self.assets = assets
+        self.sources = sources
 
     def close(self) -> None:
         """Release every claim and timeout for this Runner connection."""
@@ -267,6 +299,11 @@ class SessionWaitService:
             raise InvalidRequest("session register requires waiter_id, key and umo")
         if not isinstance(timeout, int | float) or timeout <= 0:
             raise InvalidRequest("session register requires a positive timeout")
+        token = payload.get("media_source_token")
+        if token is not None and (
+            not isinstance(token, str) or token not in self.sources
+        ):
+            raise InvalidRequest("missing or expired session media source")
         ensure_interceptor_registered()
         existing = _REGISTRY.get(key)
         if existing is not None:
@@ -285,6 +322,7 @@ class SessionWaitService:
             waiter_id=waiter_id,
             owner=self,
             timeout=float(timeout),
+            media_source_token=token,
         )
         entry.deadline = asyncio.create_task(_expire(key, entry, entry.timeout))
         _REGISTRY[key] = entry

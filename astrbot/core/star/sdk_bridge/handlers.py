@@ -81,7 +81,7 @@ def _make_hook_stub(host: PluginHost, handler_id: str, stage: str) -> Any:
         client = host.client()
         if stage == "llm_request":
             (request,) = args
-            sdk_event = to_sdk_event(event, asset_store=host.assets, lazy_media=True)
+            sdk_event = to_sdk_event(event, asset_store=host.assets)
             with (
                 host.event_scope(event, sdk_event) as source,
                 host.llm_requests.scope(event, request) as payload,
@@ -89,7 +89,7 @@ def _make_hook_stub(host: PluginHost, handler_id: str, stage: str) -> Any:
                 result = await client.invoke_hook(handler_id, source, stage, payload)
             if writes := result.get("writes"):
                 host.authorize("llm.modify")
-                with host.assets.call_scope():
+                with host.assets.call_scope(event):
                     await host.llm_requests.apply(request, writes)
             return
         if is_metadata_stage(stage):
@@ -101,15 +101,16 @@ def _make_hook_stub(host: PluginHost, handler_id: str, stage: str) -> Any:
             sdk_event = to_sdk_event(event, asset_store=host.assets)
         with host.event_scope(event, sdk_event) as source:
             result = await client.invoke_hook(handler_id, source, stage, payload)
-        apply_hook_result(
-            stage,
-            event,
-            args,
-            result,
-            authorize=host.authorize,
-            store=host.assets,
-            logger=host.logger,
-        )
+        with host.assets.call_scope(event, result=True):
+            await apply_hook_result(
+                stage,
+                event,
+                args,
+                result,
+                authorize=host.authorize,
+                store=host.assets,
+                logger=host.logger,
+            )
 
     return stub
 
@@ -136,9 +137,11 @@ def _make_message_stub(
                         yield to_core_view_result(result)
                         continue
                     if result is not None:
-                        apply_sdk_result(
-                            event, result, resolve_asset=host.assets.resolve
-                        )
+                        with host.assets.call_scope(event, result=True):
+                            await host.assets.prepare_references(result)
+                            apply_sdk_result(
+                                event, result, resolve_asset=host.assets.resolve_result
+                            )
                     yield
 
     return stub
