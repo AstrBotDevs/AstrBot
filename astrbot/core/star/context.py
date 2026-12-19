@@ -116,7 +116,14 @@ def _legacy_plugin_module_path(parts: list[str]) -> str:
 
 
 def _resolve_tool_handler_module_path(tool: FunctionTool) -> str:
-    module_path = getattr(tool, "__module__", None)
+    module_path = None
+    if tool.handler is not None:
+        handler = getattr(tool.handler, "func", tool.handler)
+        module_path = getattr(handler, "__module__", None)
+        if not module_path:
+            module_path = getattr(tool, "__module__", None)
+    else:
+        module_path = getattr(tool, "__module__", None)
     module_parts = _split_module_path(module_path)
     if not module_parts:
         return module_path if isinstance(module_path, str) else ""
@@ -806,15 +813,10 @@ class Context:
             如果工具已存在，会替换已存在的工具。
         """
         tool_name = {tool.name for tool in self.provider_manager.llm_tools.func_list}
-        module_path = ""
         for tool in tools:
-            if not module_path:
-                tool.handler_module_path = _resolve_tool_handler_module_path(tool)
-                module_path = tool.handler_module_path
-            else:
-                tool.handler_module_path = module_path
+            tool.handler_module_path = _resolve_tool_handler_module_path(tool)
             logger.info(
-                f"plugin(module_path {module_path}) added LLM tool: {tool.name}"
+                f"plugin(module_path {tool.handler_module_path}) added LLM tool: {tool.name}"
             )
 
             if tool.name in tool_name:
