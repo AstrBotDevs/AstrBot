@@ -193,6 +193,9 @@ class WecomPlatformAdapter(Platform):
         self.server = WecomServer(self._event_queue, self.config)
         self.agent_id: str | None = None
         self._wechat_kf_seen_text_messages: dict[str, float] = {}
+        # open_kfid -> next_cursor returned by the last sync_msg call
+        self._wechat_kf_cursors: dict[str, str] = {}
+        self._wechat_kf_sync_lock = asyncio.Lock()
 
         self.client = WeChatClient(
             self.config["corpid"].strip(),
@@ -212,30 +215,68 @@ class WecomPlatformAdapter(Platform):
 
         async def callback(msg: BaseMessage) -> None:
             if msg.type == "unknown" and msg._data["Event"] == "kf_msg_or_event":
-
-                def get_latest_msg_item() -> dict | None:
-                    token = msg._data["Token"]
-                    kfid = msg._data["OpenKfId"]
-                    has_more = 1
-                    ret = {}
-                    while has_more:
-                        ret = self.wechat_kf_api.sync_msg(token, kfid)
-                        has_more = ret["has_more"]
-                    msg_list = ret.get("msg_list", [])
-                    if msg_list:
-                        return msg_list[-1]
-                    return None
-
-                msg_new = await asyncio.get_running_loop().run_in_executor(
-                    None,
-                    get_latest_msg_item,
-                )
-                if msg_new:
-                    await self.convert_wechat_kf_message(msg_new)
+                # Serialize syncs so concurrent callbacks never read the same
+                # cursor and hand the same messages to the pipeline twice.
+                async with self._wechat_kf_sync_lock:
+                    new_messages = await asyncio.to_thread(
+                        self._sync_wechat_kf_messages,
+                        msg._data["Token"],
+                        msg._data["OpenKfId"],
+                    )
+                    for item in new_messages:
+                        try:
+                            await self.convert_wechat_kf_message(item)
+                        except Exception:
+                            logger.exception(
+                                "Failed to handle WeCom customer-service message %s.",
+                                item.get("msgid"),
+                            )
                 return
             await self.convert_message(msg)
 
         self.server.callback = callback
+
+    def _sync_wechat_kf_messages(self, token: str, open_kfid: str) -> list[dict]:
+        """Pull the customer messages that arrived since the previous sync.
+
+        The first sync after start has no cursor, so WeCom returns its whole
+        retained history; only the newest customer message is returned then, so a
+        restart does not answer days of old messages.
+
+        Args:
+            token: Callback token that lifts the sync_msg rate limit.
+            open_kfid: Customer-service account the callback belongs to.
+
+        Returns:
+            New customer messages, oldest first.
+        """
+        cursor = self._wechat_kf_cursors.get(open_kfid, "")
+        is_first_sync = not cursor
+        messages: list[dict] = []
+        while True:
+            ret = self.wechat_kf_api.sync_msg(token, open_kfid, cursor=cursor)
+            messages.extend(ret.get("msg_list") or [])
+            next_cursor = ret.get("next_cursor") or ""
+            if next_cursor:
+                self._wechat_kf_cursors[open_kfid] = next_cursor
+            if not ret.get("has_more") or not next_cursor or next_cursor == cursor:
+                break
+            cursor = next_cursor
+
+        # origin 3 is the customer; 4 is a system event and 5 is a reply a human
+        # agent typed in the WeCom client, neither of which the bot should answer.
+        customer_messages = []
+        for m in messages:
+            if m.get("origin", 3) == 3:
+                customer_messages.append(m)
+                continue
+            logger.debug(
+                "Skipped WeCom customer-service entry msgid=%s origin=%s type=%s.",
+                m.get("msgid"),
+                m.get("origin"),
+                (m.get("event") or {}).get("event_type") or m.get("msgtype"),
+            )
+        return customer_messages[-1:] if is_first_sync else customer_messages
 
     def _is_duplicate_wechat_kf_text_message(self, session_id: str, text: str) -> bool:
         normalized_text = text.strip()
