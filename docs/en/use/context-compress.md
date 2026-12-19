@@ -35,8 +35,6 @@ AstrBot checks context **before every model request**, including follow-up reque
 
 If you remove or disable the configured model, select another one or clear **Compression Model**. Otherwise, AstrBot reports the unavailable model when preparing a chat request.
 
-Context usage starts from the token count the model reported for the previous request and adds an estimate for content added since, such as the new user message and tool results. After compression rewrites the history, AstrBot estimates the whole context again.
-
 If the compression model fails or returns an empty summary, AstrBot stops the request, reports the error, and keeps the original conversation history. Check that the **Compression Model** is configured and available before retrying.
 
 If the summary and recent messages are still too long, AstrBot keeps them together. The chat model may still report a context limit error. Reduce the size of the input or tool output, or choose a model with a larger context window.
