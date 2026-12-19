@@ -1167,15 +1167,13 @@ class ProviderGoogleGenAI(Provider):
                 audio_urls,
                 extra_user_content_parts,
             )
-        context_query = self._ensure_message_to_dicts(contexts)
+        context_query = self._strip_context_markers(
+            self._ensure_message_to_dicts(contexts)
+        )
         if new_record:
             context_query.append(new_record)
         if system_prompt:
             context_query.insert(0, {"role": "system", "content": system_prompt})
-
-        for part in context_query:
-            if "_no_save" in part:
-                del part["_no_save"]
 
         # tool calls result
         if tool_calls_result:
@@ -1245,15 +1243,13 @@ class ProviderGoogleGenAI(Provider):
                 audio_urls,
                 extra_user_content_parts,
             )
-        context_query = self._ensure_message_to_dicts(contexts)
+        context_query = self._strip_context_markers(
+            self._ensure_message_to_dicts(contexts)
+        )
         if new_record:
             context_query.append(new_record)
         if system_prompt:
             context_query.insert(0, {"role": "system", "content": system_prompt})
-
-        for part in context_query:
-            if "_no_save" in part:
-                del part["_no_save"]
 
         # tool calls result
         if tool_calls_result:

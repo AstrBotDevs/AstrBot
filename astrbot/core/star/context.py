@@ -314,7 +314,7 @@ class Context:
         context_ = []
         for msg in contexts or []:
             if isinstance(msg, Message):
-                context_.append(msg.model_dump())
+                context_.append(msg.model_dump_for_context())
             else:
                 context_.append(msg)
 

@@ -2166,7 +2166,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         """Build contexts for re-querying LLM with param-only tool schemas."""
         contexts: list[dict[str, T.Any]] = []
         for msg in self.run_context.messages:
-            if hasattr(msg, "model_dump"):
+            if isinstance(msg, Message):
+                contexts.append(msg.model_dump_for_context())
+            elif hasattr(msg, "model_dump"):
                 contexts.append(msg.model_dump())  # type: ignore[call-arg]
             elif isinstance(msg, dict):
                 contexts.append(copy.deepcopy(msg))

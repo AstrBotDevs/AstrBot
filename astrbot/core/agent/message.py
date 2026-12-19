@@ -237,6 +237,20 @@ class Message(BaseModel):
             data.pop("tool_call_id", None)
         return data
 
+    def model_dump_for_context(self) -> dict[str, Any]:
+        """Serialize this message with temporary-content markers for internal use.
+
+        Returns:
+            Message data retaining ``_no_save`` markers on the message and its
+            content parts.
+        """
+        data = self.model_dump()
+        if self._no_save:
+            data["_no_save"] = True
+        if isinstance(self.content, list):
+            data["content"] = [part.model_dump_for_context() for part in self.content]
+        return data
+
 
 class AssistantMessageSegment(Message):
     """A message segment from the assistant."""
