@@ -115,6 +115,8 @@ class FollowUpTicket:
     for the current run but is excluded from restored long-term history."""
     consumed: bool = False
     resolved: asyncio.Event = field(default_factory=asyncio.Event)
+    _arrived_at: float = field(default_factory=time.monotonic, init=False, repr=False)
+    _interrupted_generation: bool = field(default=False, init=False, repr=False)
 
 
 class _ToolExecutionInterrupted(Exception):
@@ -136,6 +138,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     EMPTY_OUTPUT_RETRY_ATTEMPTS = 3
     EMPTY_OUTPUT_RETRY_WAIT_MIN_S = 1
     EMPTY_OUTPUT_RETRY_WAIT_MAX_S = 4
+    STEERING_QUIET_S = 0.250
+    STEERING_MAX_WAIT_S = 0.800
+    MAX_STEERING_PREEMPTIONS = 2
     USER_INTERRUPTION_REQUEST = "Stop output."
     USER_INTERRUPTION_MESSAGE = "Output stopped."
     MAX_STEPS_REACHED_PROMPT = (
@@ -360,6 +365,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self._pending_follow_ups: list[FollowUpTicket] = []
         self._steering_signal = asyncio.Event()
         self._follow_up_seq = 0
+        self._steering_preemptions = 0
+        self._steering_deferred = False
+        self._provider_request_active = False
         self._last_tool_name: str | None = None
         self._last_tool_args: dict[str, T.Any] | None = None
         self._same_tool_streak = 0
@@ -706,6 +714,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             if self._steering_signal.is_set():
                 raise _ModelInterruptedBySteering
             if streaming:
+                self._provider_request_active = True
                 stream = iterate_in_task(self.provider.text_chat_stream(**payload))
                 try:
                     while True:
@@ -730,11 +739,19 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             await settle()
                         yield response
                 finally:
-                    await self._close_executor(stream)
+                    try:
+                        await self._close_executor(stream)
+                    finally:
+                        self._provider_request_active = False
             else:
-                response = await self._await_or_stop(
-                    self.provider.text_chat(**payload), interrupt_for_steering=True
-                )
+                self._provider_request_active = True
+                try:
+                    response = await self._await_or_stop(
+                        self.provider.text_chat(**payload),
+                        interrupt_for_steering=True,
+                    )
+                finally:
+                    self._provider_request_active = False
                 if response is not None:
                     final = response
                     status = (
@@ -1048,14 +1065,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         message_text: str,
         temp_text: str | None = None,
     ) -> FollowUpTicket | None:
-        """Queue user input and interrupt any in-progress model generation.
+        """Queue input for the current turn or release it for ordered retry.
 
         Args:
             message_text: Additional user input to append without modification.
             temp_text: Optional temporary reminder stored beside the input.
 
         Returns:
-            A consumption ticket, or None if the input cannot be accepted.
+            A ticket resolved unconsumed when steering is deferred, a pending
+            ticket for accepted input, or None for invalid or inactive input.
         """
         if self.done() or self._is_stop_requested():
             return None
@@ -1064,6 +1082,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             return None
         ticket = FollowUpTicket(seq=self._follow_up_seq, text=text, temp_text=temp_text)
         self._follow_up_seq += 1
+        ticket._interrupted_generation = self._provider_request_active
+        if (
+            self._steering_deferred
+            or self._steering_preemptions >= self.MAX_STEERING_PREEMPTIONS
+        ):
+            # None bypasses Core's ordered retry. Keep later inputs behind the
+            # first deferred input even if this turn advances to another step.
+            self._steering_deferred = True
+            ticket.resolved.set()
+            return ticket
         self._pending_follow_ups.append(ticket)
         self._steering_signal.set()
         return ticket
@@ -1310,6 +1338,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 logger.error(f"Error in on_agent_begin hook: {e}", exc_info=True)
             if self._step_budget_max is not None:
                 self._step_budget_used += 1
+            self._steering_preemptions = 0
             while True:
                 try:
                     async with aclosing(self._step()) as responses:
@@ -1319,6 +1348,22 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 except _ModelInterruptedBySteering:
                     if message := self._finish_message():
                         yield message
+                    pending = self._pending_follow_ups
+                    if pending:
+                        # Cancellation is immediate. Only the replacement generation
+                        # waits, and provider cleanup counts toward the same window.
+                        deadline = pending[0]._arrived_at + self.STEERING_MAX_WAIT_S
+                        while not self._is_stop_requested():
+                            quiet = pending[-1]._arrived_at + self.STEERING_QUIET_S
+                            remaining = min(quiet, deadline) - time.monotonic()
+                            if remaining <= 0:
+                                break
+                            with suppress(TimeoutError):
+                                async with asyncio.timeout(remaining):
+                                    await self._abort_signal.wait()
+                        # Backoff interruptions batch too, but cost no generation.
+                        if any(ticket._interrupted_generation for ticket in pending):
+                            self._steering_preemptions += 1
             completed = True
         except (asyncio.CancelledError, GeneratorExit):
             self.run_context.run_end_reason = "cancelled"
@@ -1494,10 +1539,13 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
         # 如果有工具调用，还需处理工具调用
         if llm_resp.tools_call_name:
+            if self._steering_deferred:
+                await self._finalize_aborted_step()
+                return
             if self.tool_schema_mode == "skills_like":
                 self._usage_prefix_length = None
                 requery_resp, _ = await self._resolve_tool_exec(llm_resp)
-                if self._is_stop_requested():
+                if self._is_stop_requested() or self._steering_deferred:
                     await self._finalize_aborted_step()
                     return
                 if not requery_resp.tools_call_name:
@@ -1554,6 +1602,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 [tool_call_message], record_response=True
             )
 
+            if self._steering_deferred:
+                await self._finalize_aborted_step()
+                return
             tool_call_result_blocks = []
             image_parts: list[ContentPart] = []
             try:
@@ -2287,7 +2338,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         return self.final_llm_resp
 
     async def _finalize_aborted_step(self) -> None:
-        logger.info("Agent execution was requested to stop by user.")
+        deferred = self._steering_deferred and not self._is_stop_requested()
+        if not deferred:
+            logger.info("Agent execution was requested to stop by user.")
 
         pending_calls = {}
         for message in self.run_context.messages:
@@ -2304,30 +2357,30 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     ToolCallMessageSegment(
                         role="tool",
                         tool_call_id=call_id,
-                        content="Execution was interrupted; the result is unavailable. Do not assume the operation did not take effect.",
+                        content="Not executed: superseded by a follow-up."
+                        if deferred
+                        else "Execution was interrupted; the result is unavailable. Do not assume the operation did not take effect.",
                     )
                     for call_id in pending_calls
                 ]
             )
 
-        await self._append_context_messages(
-            [
-                Message(
-                    role="user",
-                    content=[TextPart(text=self.USER_INTERRUPTION_REQUEST)],
-                ),
-                Message(
-                    role="assistant",
-                    content=[TextPart(text=self.USER_INTERRUPTION_MESSAGE)],
-                ),
-            ]
-        )
-
-        interrupted_resp = LLMResponse(
-            role="assistant",
-            completion_text=self.USER_INTERRUPTION_MESSAGE,
-        )
-        self.final_llm_resp = interrupted_resp
+        if not deferred:
+            await self._append_context_messages(
+                [
+                    Message(
+                        role="user",
+                        content=[TextPart(text=self.USER_INTERRUPTION_REQUEST)],
+                    ),
+                    Message(
+                        role="assistant",
+                        content=[TextPart(text=self.USER_INTERRUPTION_MESSAGE)],
+                    ),
+                ]
+            )
+            self.final_llm_resp = LLMResponse(
+                role="assistant", completion_text=self.USER_INTERRUPTION_MESSAGE
+            )
         self._aborted = True
         self._transition_state(AgentState.DONE)
         self.stats.end_time = time.time()
@@ -2375,9 +2428,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     arguments=arguments,
                 )
             )
-        self._tool_execution_started = True
         executor = None
         try:
+            # Hooks and ToolStarted delivery can suspend before the first effect.
+            if self._steering_deferred:
+                raise _ToolExecutionInterrupted("Tool superseded by deferred input")
+            # Once the batch starts, collect steering for the next step instead.
+            self._steering_preemptions = 0
+            self._tool_execution_started = True
             executor = self._iter_tool_executor_results(
                 self.tool_executor.execute(
                     tool=tool, run_context=self.run_context, **arguments

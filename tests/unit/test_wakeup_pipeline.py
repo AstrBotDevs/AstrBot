@@ -106,7 +106,9 @@ async def runtime(monkeypatch):
         get_event_queue=lambda: queue,
         get_platform_inst=lambda _: SimpleNamespace(meta=lambda: metadata),
         get_config=lambda **_: config,
-        get_locale=AsyncMock(return_value=config["platform_settings"].get("locale", "zh-CN")),
+        get_locale=AsyncMock(
+            return_value=config["platform_settings"].get("locale", "zh-CN")
+        ),
         astrbot_config_mgr=SimpleNamespace(
             _create_message_config=lambda _: (copy.deepcopy(config), frozenset())
         ),
@@ -194,7 +196,9 @@ async def runtime(monkeypatch):
             provider=provider,
             request=prepared.request,
             run_context=ContextWrapper(
-                context=SimpleNamespace(event=event, send_to_user=True, _output_turn=None)
+                context=SimpleNamespace(
+                    event=event, send_to_user=True, _output_turn=None
+                )
             ),
             tool_executor=MagicMock(),
             agent_hooks=BaseAgentRunHooks(),
@@ -250,7 +254,9 @@ async def runtime(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["cron", "background_task", "plugin"])
-async def test_wakeup_output_policy_preserves_explicit_sends_and_history(runtime, source):
+async def test_wakeup_output_policy_preserves_explicit_sends_and_history(
+    runtime, source
+):
     """Keep explicit sends and history when automatic replies are disabled.
 
     Args:
@@ -462,7 +468,109 @@ async def test_wakeup_queues_while_a_user_message_steers(runtime, follow_up):
 
 
 @pytest.mark.asyncio
-async def test_follow_up_mode_queue_does_not_steer_the_active_turn(runtime, monkeypatch):
+async def test_inactive_later_input_waits_for_overflow_fallback(runtime, monkeypatch):
+    """A new turn cannot overtake an unconsumed steer's ordered fallback."""
+    from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
+
+    monkeypatch.setattr(ToolLoopAgentRunner, "STEERING_QUIET_S", 0.005)
+    monkeypatch.setattr(ToolLoopAgentRunner, "STEERING_MAX_WAIT_S", 0.02)
+    runtime.gate.clear()
+
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    message.self_id = "bot"
+    message.sender = MessageMember(user_id="alice")
+    message.message = []
+    first = AstrMessageEvent(
+        "/llm First input",
+        message,
+        PlatformMetadata(id="target", name="aiocqhttp", description="Target"),
+        "user",
+    )
+
+    def make_event(text: str) -> AstrMessageEvent:
+        return AstrMessageEvent(
+            text, copy.deepcopy(message), first.platform_meta, "user"
+        )
+
+    overflow_event = None
+    overflow_captured = asyncio.Event()
+    overflow_fallback_started = asyncio.Event()
+    release_overflow_fallback = asyncio.Event()
+    later_order_reserved = asyncio.Event()
+    original_capture = internal.try_capture_follow_up
+    original_prepare_order = internal.activate_and_wait_follow_up_turn
+
+    def observe_capture(event, turn=None):
+        capture = original_capture(event, turn)
+        if event is overflow_event and capture is not None:
+            overflow_captured.set()
+        return capture
+
+    async def observe_order_wait(umo, seq):
+        later_order_reserved.set()
+        await original_prepare_order(umo, seq)
+
+    async def hold_overflow_fallback():
+        overflow_fallback_started.set()
+        await release_overflow_fallback.wait()
+
+    monkeypatch.setattr(internal, "try_capture_follow_up", observe_capture)
+    monkeypatch.setattr(
+        internal, "activate_and_wait_follow_up_turn", observe_order_wait
+    )
+
+    try:
+        await runtime.context.get_event_queue().put(first)
+        await asyncio.wait_for(runtime.started.wait(), 1)
+
+        runtime.started.clear()
+        runtime.cleaned.clear()
+        await runtime.context.get_event_queue().put(make_event("Steer one"))
+        await asyncio.wait_for(runtime.cleaned.wait(), 1)
+        await asyncio.wait_for(runtime.started.wait(), 1)
+
+        runtime.started.clear()
+        runtime.cleaned.clear()
+        await runtime.context.get_event_queue().put(make_event("Steer two"))
+        await asyncio.wait_for(runtime.cleaned.wait(), 1)
+        await asyncio.wait_for(runtime.started.wait(), 1)
+
+        overflow_event = make_event("/llm Overflow input")
+        monkeypatch.setattr(
+            overflow_event, "send_typing", hold_overflow_fallback, raising=False
+        )
+        await runtime.context.get_event_queue().put(overflow_event)
+        await asyncio.wait_for(overflow_captured.wait(), 1)
+        runtime.gate.set()
+        await asyncio.wait_for(overflow_fallback_started.wait(), 1)
+
+        later_event = make_event("/llm Later input")
+        runtime.started.clear()
+        await runtime.context.get_event_queue().put(later_event)
+        await asyncio.wait_for(later_order_reserved.wait(), 1)
+        assert len(runtime.requests) == 3
+
+        release_overflow_fallback.set()
+        await asyncio.wait_for(runtime.drain(), 2)
+    finally:
+        runtime.gate.set()
+        release_overflow_fallback.set()
+        await asyncio.wait_for(runtime.drain(), 2)
+
+    assert len(runtime.requests) == 5
+    overflow_request = json.dumps(runtime.requests[3], ensure_ascii=False)
+    later_request = json.dumps(runtime.requests[4], ensure_ascii=False)
+    assert overflow_request.count("Overflow input") == 1
+    assert "Later input" not in overflow_request
+    assert later_request.count("Later input") == 1
+    assert later_request.index("Overflow input") < later_request.index("Later input")
+
+
+@pytest.mark.asyncio
+async def test_follow_up_mode_queue_does_not_steer_the_active_turn(
+    runtime, monkeypatch
+):
     """Use the UMO's queue mode and do not run inputs above its waiting limit."""
     monkeypatch.setattr(internal, "_MAX_PENDING_QUEUE_TURNS", 1)
     runtime.gate.clear()
@@ -739,8 +847,12 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
 
     original = native_builder.build_main_agent
     store = database.conversation_store
-    conversation = await store.create(umo="target:FriendMessage:alice", platform_id="target")
-    writer = ConversationEventWriter(store, await store.read(conversation.conversation_id))
+    conversation = await store.create(
+        umo="target:FriendMessage:alice", platform_id="target"
+    )
+    writer = ConversationEventWriter(
+        store, await store.read(conversation.conversation_id)
+    )
 
     async def build(**kwargs):
         result = await original(**kwargs)
@@ -824,7 +936,11 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
     assert output not in json.dumps(history)
     events = await store.events(conversation.conversation_id)
     assert not any(event.type == "context.rebased" for event in events)
-    assert sum(
-        event.type == "message.appended" and event.payload["message"]["role"] == "user"
-        for event in events
-    ) == 1
+    assert (
+        sum(
+            event.type == "message.appended"
+            and event.payload["message"]["role"] == "user"
+            for event in events
+        )
+        == 1
+    )
