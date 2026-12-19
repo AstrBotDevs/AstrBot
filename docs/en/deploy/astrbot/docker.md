@@ -182,7 +182,7 @@ server {
 }
 ```
 
-"Trust Proxy Headers" is enabled by default and the default trusted networks cover loopback, private ranges and IPv6 ULA. Host Nginx + Docker (port published to `127.0.0.1` only) usually needs no extra configuration; if the proxy egress is a public IP, add that address/CIDR under **System Settings → Trusted Proxy Networks**.
+"Trust Proxy Headers" is disabled by default and "Trusted Proxy Networks" starts as an empty list; loopback, private ranges and IPv6 ULA are not trusted implicitly. With host Nginx + Docker, enable "Trust Proxy Headers" under **System Settings → Security** and add the peer address the container sees to "Trusted Proxy Networks" (on Docker's default bridge this is usually `172.17.0.1/32`; use the address you actually see — when the port is published to `127.0.0.1` only, the host proxy normally reaches the container through the bridge gateway).
 
 Publishing the container port on loopback only prevents clients from bypassing the proxy:
 
@@ -191,6 +191,7 @@ docker run -itd -p 127.0.0.1:6185:6185 ...
 ```
 
 > [!WARNING]
-> - If the dashboard port is exposed directly to clients (for example `-p 6185:6185` without source restrictions), disable "Trust Proxy Headers" or list only the proxy address in the trusted networks;
-> - The same applies when the dashboard is reached through L4 port forwarders such as Docker Desktop, rootless Docker or WSL2 (they pass request headers through unchanged);
+> - If the dashboard port is exposed directly to clients (for example `-p 6185:6185` without source restrictions), keep "Trust Proxy Headers" disabled;
+> - The same applies when the dashboard is reached through L4 port forwarders such as Docker Desktop, rootless Docker or WSL2 (they pass request headers through unchanged) — keep it disabled;
+> - List only the actual reverse proxy addresses in "Trusted Proxy Networks"; do not add loopback, private ranges or `0.0.0.0/0` as a whole;
 > - With multiple proxy layers (e.g. Cloudflare proxied → Nginx), every trusted hop has to be covered by the trusted networks. See [WebUI docs → Accessing Behind a Reverse Proxy](../../use/webui.md#reverse-proxy).

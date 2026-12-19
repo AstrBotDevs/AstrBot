@@ -265,22 +265,18 @@ DEFAULT_CONFIG = {
         "host": "0.0.0.0",
         "port": 6185,
         "disable_access_log": True,
-        # Enabled by default: forwarded headers are only honoured when the direct
-        # peer is listed in trusted_proxies, which covers the common Docker +
-        # reverse proxy setup. Disable it when the dashboard port is reachable
-        # directly by clients (L4 port forwarding such as Docker Desktop/WSL2,
-        # or LAN access) so clients cannot spoof X-Forwarded-For.
-        "trust_proxy_headers": True,
-        # CIDRs whose forwarded headers are trusted. Loopback, RFC 1918 and the
-        # IPv6 ULA range cover the usual in-container reverse proxy.
-        "trusted_proxies": [
-            "127.0.0.0/8",
-            "::1/128",
-            "10.0.0.0/8",
-            "172.16.0.0/12",
-            "192.168.0.0/16",
-            "fc00::/7",
-        ],
+        # Disabled by default: forwarded headers are only safe to trust when the
+        # dashboard is reachable exclusively through a reverse proxy whose
+        # address is listed in trusted_proxies. Enabling this with broad
+        # loopback/private ranges would let clients on the same network or
+        # behind L4 port forwarding spoof X-Forwarded-For and evade the login
+        # rate limit.
+        "trust_proxy_headers": False,
+        # CIDRs allowed to supply forwarded client IP headers. Empty by default;
+        # add only the reverse proxy addresses in front of this dashboard
+        # (for example "127.0.0.1/32" for a local Nginx). Loopback, private and
+        # ULA ranges are never trusted implicitly.
+        "trusted_proxies": [],
         "auth_rate_limit": {
             "enable": True,
             "average_interval": 1.0,
@@ -5088,13 +5084,13 @@ CONFIG_METADATA_3_SYSTEM = {
                     "dashboard.trust_proxy_headers": {
                         "description": "信任代理请求头获取客户端 IP",
                         "type": "bool",
-                        "hint": "默认开启。开启后仅在直连对端属于受信代理网段（见“受信代理网段”）时才采信 X-Forwarded-For/X-Real-IP，否则使用连接地址。",
+                        "hint": "默认关闭。仅当 WebUI 只能经反向代理访问时才开启；开启后仅当直连对端属于“受信代理网段”时才采信 X-Forwarded-For/X-Real-IP，否则使用连接地址。",
                     },
                     "dashboard.trusted_proxies": {
                         "description": "受信代理网段（CIDR 列表）",
                         "type": "list",
                         "items": {"type": "string"},
-                        "hint": "仅当请求的直连对端属于这些网段时才采信其转发头。默认包含回环、私有网段与 IPv6 ULA，适配 Docker/反代部署；仅在开启“信任代理请求头”后生效。",
+                        "hint": "留空表示不信任任何代理。仅当请求的直连对端属于这些网段时才采信其转发头；请只填写反向代理的地址或网段（例如本机 Nginx 用 127.0.0.1/32），不要盲目填写回环、私有网段或 0.0.0.0/0。仅在开启“信任代理请求头”后生效。",
                         "condition": {"dashboard.trust_proxy_headers": True},
                     },
                     "dashboard.auth_rate_limit.enable": {

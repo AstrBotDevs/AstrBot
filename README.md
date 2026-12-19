@@ -82,7 +82,7 @@ For users familiar with containers and looking for a more stable, production-rea
 Please refer to the official documentation: [Deploy AstrBot with Docker](https://docs.astrbot.app/deploy/astrbot/docker.html#%E4%BD%BF%E7%94%A8-docker-%E9%83%A8%E7%BD%B2-astrbot).
 
 > [!TIP]
-> If you expose the dashboard through a reverse proxy such as Nginx (domain + HTTPS), follow the "Accessing the Dashboard Behind a Reverse Proxy" section of the [Docker deployment guide](https://docs.astrbot.app/deploy/astrbot/docker.html) to forward the real client IP (`X-Forwarded-For`) and configure the trusted proxy networks; otherwise AstrBot only sees the proxy address and the login rate limit degrades to a single shared bucket.
+> If you expose the dashboard through a reverse proxy such as Nginx (domain + HTTPS), follow the "Accessing the Dashboard Behind a Reverse Proxy" section of the [Docker deployment guide](https://docs.astrbot.app/deploy/astrbot/docker.html) to forward the real client IP (`X-Forwarded-For`), enable "Trust Proxy Headers", and add the proxy address to the trusted proxy networks; otherwise AstrBot only sees the proxy address and the login rate limit degrades to a single shared bucket.
 
 ### Desktop Application Deployment
 

@@ -120,9 +120,9 @@ astrbot password
 请按 [WebUI 文档 → 通过反向代理访问](use/webui.md#reverse-proxy) 配置：
 
 1. 让反向代理把真实客户端 IP 写入 `X-Forwarded-For`（Nginx：`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`）；
-2. 确认“信任代理请求头”已开启（默认开启），并按需调整“受信代理网段”。
+2. 开启“信任代理请求头”（默认关闭），并把反向代理的地址或网段加入“受信代理网段”（默认列表为空，不会隐式信任回环或私有网段）。
 
-如果管理面板端口可以直接被客户端访问（包括从局域网直接访问 `IP:6185`，或使用 Docker Desktop / rootless Docker / WSL2 等 L4 端口转发），请改为关闭“信任代理请求头”，避免客户端伪造转发头绕过限速。
+如果管理面板端口可以直接被客户端访问（包括从局域网直接访问 `IP:6185`，或使用 Docker Desktop / rootless Docker / WSL2 等 L4 端口转发），请保持“信任代理请求头”关闭，避免客户端伪造转发头绕过限速。
 
 ## AstrBot 使用相关
 

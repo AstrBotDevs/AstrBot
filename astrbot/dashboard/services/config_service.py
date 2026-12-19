@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
+import ipaddress
 import os
 import traceback
 from datetime import UTC, datetime
@@ -209,6 +210,48 @@ def sanitize_filename(name: str) -> str:
     return _sanitize_filename(name)
 
 
+def _validate_dashboard_proxy_settings(
+    dashboard_config: object, errors: list[str]
+) -> None:
+    """Validate forwarded-header trust settings under ``dashboard``.
+
+    These values decide which peers may select the auth rate-limit bucket key,
+    so they are checked strictly instead of relying on truthiness or parse-time
+    fallbacks. Invalid values must be rejected before they are persisted.
+    """
+    if not isinstance(dashboard_config, dict):
+        errors.append("Invalid dashboard config: expected an object.")
+        return
+    if "trust_proxy_headers" in dashboard_config and not isinstance(
+        dashboard_config["trust_proxy_headers"], bool
+    ):
+        errors.append("dashboard.trust_proxy_headers must be a boolean.")
+    if "trusted_proxies" not in dashboard_config:
+        return
+    proxies = dashboard_config["trusted_proxies"]
+    if not isinstance(proxies, list):
+        errors.append(
+            "dashboard.trusted_proxies must be a list of IP addresses or CIDR ranges."
+        )
+        return
+    for index, item in enumerate(proxies):
+        if not isinstance(item, str) or not item.strip():
+            errors.append(
+                f"dashboard.trusted_proxies[{index}] must be a non-empty string."
+            )
+            continue
+        network = item.strip()
+        try:
+            ipaddress.ip_network(network, strict=False)
+        except ValueError:
+            errors.append(
+                f"dashboard.trusted_proxies[{index}] is not a valid IP address or "
+                f"CIDR range: {item!r}."
+            )
+            continue
+        proxies[index] = network
+
+
 def validate_config(
     data,
     schema: dict,
@@ -333,6 +376,8 @@ def validate_config(
             **schema["misc_config_group"]["metadata"],
         }
         validate(data, meta_all)
+        if "dashboard" in data:
+            _validate_dashboard_proxy_settings(data["dashboard"], errors)
         provider_settings = data.get("provider_settings", {})
         defaults = get_local_permission_defaults(runtime.get("os") if runtime else None)
         permissions = (

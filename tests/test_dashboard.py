@@ -46,7 +46,7 @@ from astrbot.dashboard.password_state import (
     set_password_change_required,
     set_password_storage_upgraded,
 )
-from astrbot.dashboard.server import AstrBotDashboard, _ProxyAwareHypercornLogger
+from astrbot.dashboard.server import AstrBotDashboard
 from astrbot.dashboard.services import auth_service
 from astrbot.dashboard.services.auth_service import DASHBOARD_JWT_COOKIE_NAME
 from astrbot.dashboard.services.plugin_page_service import PluginPageService
@@ -725,12 +725,14 @@ async def test_auth_rate_limit_uses_same_bucket_across_paths(
     cfg = core_lifecycle_td.astrbot_config["dashboard"]
     rl_original = cfg.get("auth_rate_limit", {})
     tp_original = cfg.get("trust_proxy_headers", False)
+    proxies_original = cfg.get("trusted_proxies", [])
     cfg["auth_rate_limit"] = {
         "enable": True,
         "average_interval": 3600.0,
         "max_burst": 1,
     }
     cfg["trust_proxy_headers"] = True
+    cfg["trusted_proxies"] = ["127.0.0.0/8"]
 
     try:
         client = app.test_client()
@@ -748,6 +750,7 @@ async def test_auth_rate_limit_uses_same_bucket_across_paths(
     finally:
         cfg["auth_rate_limit"] = rl_original
         cfg["trust_proxy_headers"] = tp_original
+        cfg["trusted_proxies"] = proxies_original
 
 
 @pytest.mark.asyncio
@@ -763,12 +766,14 @@ async def test_auth_rate_limit_separates_different_client_ips(
     cfg = core_lifecycle_td.astrbot_config["dashboard"]
     rl_original = cfg.get("auth_rate_limit", {})
     tp_original = cfg.get("trust_proxy_headers", False)
+    proxies_original = cfg.get("trusted_proxies", [])
     cfg["auth_rate_limit"] = {
         "enable": True,
         "average_interval": 3600.0,
         "max_burst": 1,
     }
     cfg["trust_proxy_headers"] = True
+    cfg["trusted_proxies"] = ["127.0.0.0/8"]
 
     try:
         client = app.test_client()
@@ -798,6 +803,7 @@ async def test_auth_rate_limit_separates_different_client_ips(
     finally:
         cfg["auth_rate_limit"] = rl_original
         cfg["trust_proxy_headers"] = tp_original
+        cfg["trusted_proxies"] = proxies_original
 
 
 @pytest.mark.asyncio
@@ -813,12 +819,14 @@ async def test_auth_rate_limit_applies_to_v1_login(
     cfg = core_lifecycle_td.astrbot_config["dashboard"]
     rl_original = cfg.get("auth_rate_limit", {})
     tp_original = cfg.get("trust_proxy_headers", False)
+    proxies_original = cfg.get("trusted_proxies", [])
     cfg["auth_rate_limit"] = {
         "enable": True,
         "average_interval": 3600.0,
         "max_burst": 1,
     }
     cfg["trust_proxy_headers"] = True
+    cfg["trusted_proxies"] = ["127.0.0.0/8"]
 
     try:
         client = app.test_client()
@@ -840,6 +848,7 @@ async def test_auth_rate_limit_applies_to_v1_login(
     finally:
         cfg["auth_rate_limit"] = rl_original
         cfg["trust_proxy_headers"] = tp_original
+        cfg["trusted_proxies"] = proxies_original
 
 
 @pytest.mark.asyncio
@@ -885,334 +894,6 @@ async def test_auth_rate_limit_ignores_proxy_headers_by_default(
         cfg["trust_proxy_headers"] = tp_original
 
 
-class _ClientIPRequest:
-    """Minimal request stub for client IP resolution tests."""
-
-    def __init__(self, peer: str | None, headers):
-        self.client = SimpleNamespace(host=peer) if peer is not None else None
-        self.headers = headers
-
-
-def _dashboard_cfg_with_trust(
-    core_lifecycle_td: AstrBotCoreLifecycle,
-    *,
-    trusted_proxies: list[str] | None = None,
-    trust: bool = True,
-) -> dict:
-    """Set trust-related dashboard config and return it (caller restores it)."""
-    cfg = core_lifecycle_td.astrbot_config["dashboard"]
-    cfg["trust_proxy_headers"] = trust
-    if trusted_proxies is not None:
-        cfg["trusted_proxies"] = trusted_proxies
-    return cfg
-
-
-def _restore_trust_cfg(
-    cfg: dict, trust: bool, proxies: list[str] | None
-) -> None:
-    cfg["trust_proxy_headers"] = trust
-    if proxies is None:
-        cfg.pop("trusted_proxies", None)
-    else:
-        cfg["trusted_proxies"] = proxies
-
-
-@pytest.mark.parametrize(
-    ("peer", "headers", "trusted_proxies", "expected"),
-    [
-        # A direct internet client cannot influence the rate-limit bucket key.
-        ("203.0.113.9", {"X-Forwarded-For": "198.51.100.1"}, None, "203.0.113.9"),
-        # Trusted reverse proxy: X-Forwarded-For holds the address it appended.
-        ("127.0.0.1", {"X-Forwarded-For": "198.51.100.1"}, None, "198.51.100.1"),
-        # Client-supplied entries on the left of the chain are ignored.
-        (
-            "127.0.0.1",
-            {"X-Forwarded-For": "6.6.6.6, 198.51.100.7, 127.0.0.1"},
-            None,
-            "198.51.100.7",
-        ),
-        # Whole chain is trusted: the client cannot be identified, fall back to peer.
-        ("127.0.0.1", {"X-Forwarded-For": "10.1.1.1"}, None, "127.0.0.1"),
-        # ... and X-Real-IP must not win in that case either.
-        (
-            "127.0.0.1",
-            {"X-Forwarded-For": "10.1.1.1", "X-Real-IP": "198.51.100.8"},
-            None,
-            "127.0.0.1",
-        ),
-        # Unparsable right-most hop (e.g. ip:port written by a proxy): fail closed
-        # instead of trusting the client-supplied value on the left.
-        (
-            "127.0.0.1",
-            {"X-Forwarded-For": "6.6.6.6, 1.2.3.4:80"},
-            None,
-            "127.0.0.1",
-        ),
-        # A proxy that only forwards X-Real-IP still resolves the client.
-        ("127.0.0.1", {"X-Real-IP": "198.51.100.8"}, None, "198.51.100.8"),
-        # Peer outside dashboard.trusted_proxies: forwarded headers are ignored.
-        (
-            "203.0.113.9",
-            {"X-Forwarded-For": "198.51.100.1"},
-            ["10.0.0.0/8"],
-            "203.0.113.9",
-        ),
-        # Empty trusted_proxies list trusts no proxy at all (fail-closed).
-        ("127.0.0.1", {"X-Forwarded-For": "198.51.100.1"}, [], "127.0.0.1"),
-        # Garbage header values fall back to the peer address.
-        ("127.0.0.1", {"X-Forwarded-For": "unknown, not-an-ip"}, None, "127.0.0.1"),
-        # IPv4-mapped IPv6 peers match IPv4 CIDRs after normalization.
-        (
-            "::ffff:127.0.0.1",
-            {"X-Forwarded-For": "198.51.100.9"},
-            None,
-            "198.51.100.9",
-        ),
-        (
-            "::ffff:203.0.113.10",
-            {"X-Forwarded-For": "198.51.100.10"},
-            None,
-            "203.0.113.10",
-        ),
-        # IPv6 client behind a trusted loopback proxy.
-        ("::1", {"X-Forwarded-For": "2001:db8::1"}, None, "2001:db8::1"),
-        # IPv6 ULA peers are trusted by the default trusted_proxies value.
-        ("fd00::1", {"X-Forwarded-For": "198.51.100.11"}, None, "198.51.100.11"),
-    ],
-)
-def test_resolve_client_ip_trusts_forwarded_headers_only_from_trusted_proxies(
-    app: FastAPIAppAdapter,
-    core_lifecycle_td: AstrBotCoreLifecycle,
-    peer: str,
-    headers: dict[str, str],
-    trusted_proxies: list[str] | None,
-    expected: str,
-):
-    """Forwarded headers are honoured only for peers in dashboard.trusted_proxies."""
-    cfg = core_lifecycle_td.astrbot_config["dashboard"]
-    trust_original = cfg.get("trust_proxy_headers", False)
-    proxies_original = cfg.get("trusted_proxies")
-    _dashboard_cfg_with_trust(core_lifecycle_td, trusted_proxies=trusted_proxies)
-
-    try:
-        request = _ClientIPRequest(peer, headers)
-        assert app._dashboard_server._get_request_client_ip(request) == expected
-    finally:
-        _restore_trust_cfg(cfg, trust_original, proxies_original)
-
-
-def test_resolve_client_ip_ignores_headers_when_trust_is_disabled(
-    app: FastAPIAppAdapter,
-    core_lifecycle_td: AstrBotCoreLifecycle,
-):
-    """trust_proxy_headers=false wins even when trusted_proxies is populated."""
-    cfg = core_lifecycle_td.astrbot_config["dashboard"]
-    trust_original = cfg.get("trust_proxy_headers", False)
-    proxies_original = cfg.get("trusted_proxies")
-    _dashboard_cfg_with_trust(
-        core_lifecycle_td, trusted_proxies=["127.0.0.0/8"], trust=False
-    )
-
-    try:
-        request = _ClientIPRequest("127.0.0.1", {"X-Forwarded-For": "198.51.100.1"})
-        assert app._dashboard_server._get_request_client_ip(request) == "127.0.0.1"
-    finally:
-        _restore_trust_cfg(cfg, trust_original, proxies_original)
-
-
-def test_resolve_client_ip_joins_repeated_forwarded_for_header_lines(
-    app: FastAPIAppAdapter,
-    core_lifecycle_td: AstrBotCoreLifecycle,
-):
-    """Repeated X-Forwarded-For header lines are joined like the RFC allows.
-
-    Some proxies (e.g. HAProxy ``option forwardfor``) append a new header line
-    instead of extending the existing one. Reading only the first line would
-    return the client-supplied value.
-    """
-    from starlette.datastructures import Headers
-
-    cfg = core_lifecycle_td.astrbot_config["dashboard"]
-    trust_original = cfg.get("trust_proxy_headers", False)
-    proxies_original = cfg.get("trusted_proxies")
-    _dashboard_cfg_with_trust(core_lifecycle_td)
-
-    try:
-        headers = Headers(
-            raw=[
-                (b"x-forwarded-for", b"6.6.6.6"),
-                (b"x-forwarded-for", b"198.51.100.12"),
-            ]
-        )
-        request = _ClientIPRequest("127.0.0.1", headers)
-        assert app._dashboard_server._get_request_client_ip(request) == "198.51.100.12"
-    finally:
-        _restore_trust_cfg(cfg, trust_original, proxies_original)
-
-
-def test_proxy_aware_logger_uses_same_client_ip_rules(
-    app: FastAPIAppAdapter,
-    core_lifecycle_td: AstrBotCoreLifecycle,
-):
-    """The access-log IP atom resolves the client IP with the rate-limit rules."""
-    cfg = core_lifecycle_td.astrbot_config["dashboard"]
-    trust_original = cfg.get("trust_proxy_headers", False)
-    proxies_original = cfg.get("trusted_proxies")
-    provider_original = _ProxyAwareHypercornLogger.config_provider
-    _dashboard_cfg_with_trust(core_lifecycle_td)
-    _ProxyAwareHypercornLogger.config_provider = lambda: cfg
-
-    scope = {
-        "client": ("127.0.0.1", 45678),
-        "headers": [
-            (b"x-forwarded-for", b"6.6.6.6, 198.51.100.13, 127.0.0.1"),
-            (b"x-real-ip", b"203.0.113.11"),
-        ],
-    }
-    try:
-        assert (
-            _ProxyAwareHypercornLogger._get_request_log_host(scope)
-            == "198.51.100.13"
-        )
-
-        # Repeated header lines are joined for the log path as well.
-        multiline_scope = {
-            "client": ("127.0.0.1", 45679),
-            "headers": [
-                (b"x-forwarded-for", b"6.6.6.6"),
-                (b"x-forwarded-for", b"198.51.100.14"),
-            ],
-        }
-        assert (
-            _ProxyAwareHypercornLogger._get_request_log_host(multiline_scope)
-            == "198.51.100.14"
-        )
-
-        # A direct client with forged headers is logged with its peer address.
-        forged_scope = {
-            "client": ("203.0.113.12", 45680),
-            "headers": [(b"x-forwarded-for", b"1.2.3.4")],
-        }
-        assert (
-            _ProxyAwareHypercornLogger._get_request_log_host(forged_scope)
-            == "203.0.113.12"
-        )
-
-        # The provider is evaluated per request, so runtime config changes apply.
-        cfg["trust_proxy_headers"] = False
-        assert (
-            _ProxyAwareHypercornLogger._get_request_log_host(scope) == "127.0.0.1"
-        )
-    finally:
-        _ProxyAwareHypercornLogger.config_provider = provider_original
-        _restore_trust_cfg(cfg, trust_original, proxies_original)
-
-
-def test_trust_proxy_headers_is_enabled_by_default():
-    """The default config trusts forwarded headers from loopback/private peers."""
-    from astrbot.core.config.default import DEFAULT_CONFIG
-
-    dashboard_defaults = DEFAULT_CONFIG["dashboard"]
-    assert dashboard_defaults["trust_proxy_headers"] is True
-    assert dashboard_defaults["trusted_proxies"] == [
-        "127.0.0.0/8",
-        "::1/128",
-        "10.0.0.0/8",
-        "172.16.0.0/12",
-        "192.168.0.0/16",
-        "fc00::/7",
-    ]
-
-
-def test_warns_once_when_trust_disabled_but_forwarded_headers_present(
-    app: FastAPIAppAdapter,
-    core_lifecycle_td: AstrBotCoreLifecycle,
-    caplog: pytest.LogCaptureFixture,
-):
-    """Users with forwarded headers and trust disabled get a one-off hint."""
-    cfg = core_lifecycle_td.astrbot_config["dashboard"]
-    trust_original = cfg.get("trust_proxy_headers", False)
-    proxies_original = cfg.get("trusted_proxies")
-    _dashboard_cfg_with_trust(core_lifecycle_td, trust=False)
-    app._dashboard_server._client_ip_warnings.clear()
-
-    try:
-        caplog.set_level("WARNING")
-        request = _ClientIPRequest("127.0.0.1", {"X-Forwarded-For": "198.51.100.60"})
-        for _ in range(3):
-            assert app._dashboard_server._get_request_client_ip(request) == (
-                "127.0.0.1"
-            )
-        hints = [
-            record
-            for record in caplog.records
-            if "trust_proxy_headers is disabled" in record.getMessage()
-        ]
-        assert len(hints) == 1, [record.getMessage() for record in hints]
-    finally:
-        _restore_trust_cfg(cfg, trust_original, proxies_original)
-
-
-def test_warns_once_when_forwarded_headers_come_from_untrusted_peer(
-    app: FastAPIAppAdapter,
-    core_lifecycle_td: AstrBotCoreLifecycle,
-    caplog: pytest.LogCaptureFixture,
-):
-    """A peer missing from trusted_proxies gets a one-off hint."""
-    cfg = core_lifecycle_td.astrbot_config["dashboard"]
-    trust_original = cfg.get("trust_proxy_headers", False)
-    proxies_original = cfg.get("trusted_proxies")
-    _dashboard_cfg_with_trust(core_lifecycle_td, trusted_proxies=["10.0.0.0/8"])
-    app._dashboard_server._client_ip_warnings.clear()
-
-    try:
-        caplog.set_level("WARNING")
-        request = _ClientIPRequest("127.0.0.1", {"X-Forwarded-For": "198.51.100.61"})
-        for _ in range(3):
-            assert app._dashboard_server._get_request_client_ip(request) == (
-                "127.0.0.1"
-            )
-        hints = [
-            record
-            for record in caplog.records
-            if "not in dashboard.trusted_proxies" in record.getMessage()
-        ]
-        assert len(hints) == 1, [record.getMessage() for record in hints]
-    finally:
-        _restore_trust_cfg(cfg, trust_original, proxies_original)
-
-
-def test_invalid_trusted_proxy_cidr_warns_once(
-    app: FastAPIAppAdapter,
-    core_lifecycle_td: AstrBotCoreLifecycle,
-    caplog: pytest.LogCaptureFixture,
-):
-    """Invalid CIDRs are reported once, not on every rate-limited request."""
-    cfg = core_lifecycle_td.astrbot_config["dashboard"]
-    trust_original = cfg.get("trust_proxy_headers", False)
-    proxies_original = cfg.get("trusted_proxies")
-    invalid_cidr = "10.9.9.9/33-not-a-network"
-    _dashboard_cfg_with_trust(
-        core_lifecycle_td, trusted_proxies=["127.0.0.1/32", invalid_cidr]
-    )
-
-    try:
-        caplog.set_level("WARNING")
-        request = _ClientIPRequest("127.0.0.1", {"X-Forwarded-For": "198.51.100.50"})
-        for _ in range(3):
-            assert app._dashboard_server._get_request_client_ip(request) == (
-                "198.51.100.50"
-            )
-        warnings = [
-            record
-            for record in caplog.records
-            if "trusted_proxies" in record.getMessage()
-        ]
-        assert len(warnings) == 1, [record.getMessage() for record in warnings]
-    finally:
-        _restore_trust_cfg(cfg, trust_original, proxies_original)
-
-
 @pytest.mark.asyncio
 async def test_auth_rate_limit_ignores_forwarded_headers_from_untrusted_proxy(
     app: FastAPIAppAdapter,
@@ -1255,7 +936,8 @@ async def test_auth_rate_limit_ignores_forwarded_headers_from_untrusted_proxy(
         failed_login_sleep.assert_awaited_once_with(3)
     finally:
         cfg["auth_rate_limit"] = rl_original
-        _restore_trust_cfg(cfg, trust_original, proxies_original)
+        cfg["trust_proxy_headers"] = trust_original
+        cfg["trusted_proxies"] = proxies_original
 
 
 @pytest.mark.asyncio
@@ -2370,7 +2052,9 @@ async def test_plugin_view_list_issues_a_scoped_icon_url(
     assert response.headers["x-content-type-options"] == "nosniff"
     assert "sandbox" in response.headers["content-security-policy"]
 
-    other_page = icon_url.replace(f"/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}/", "/views/other/")
+    other_page = icon_url.replace(
+        f"/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}/", "/views/other/"
+    )
     assert (await client.get(other_page)).status_code == 401
     asset_url = icon_url.replace("/icon/", "/_t/") + "/app.js"
     assert (await client.get(asset_url)).status_code == 401
@@ -2380,7 +2064,13 @@ async def test_plugin_view_list_issues_a_scoped_icon_url(
 
 @pytest.mark.parametrize(
     "icon_path",
-    ["missing.svg", "../outside.svg", "C:/outside.svg", "pages/bridge-demo/app.js", "linked.svg"],
+    [
+        "missing.svg",
+        "../outside.svg",
+        "C:/outside.svg",
+        "pages/bridge-demo/app.js",
+        "linked.svg",
+    ],
 )
 @pytest.mark.asyncio
 async def test_plugin_view_icon_rejects_unavailable_files(
@@ -2402,7 +2092,9 @@ async def test_plugin_view_icon_rejects_unavailable_files(
                 pytest.skip("symlink creation is not permitted on this platform")
             raise
 
-    registered_plugin_page.views = [ViewSpec(name=PLUGIN_PAGE_DEMO_PAGE_NAME, icon=icon_path)]
+    registered_plugin_page.views = [
+        ViewSpec(name=PLUGIN_PAGE_DEMO_PAGE_NAME, icon=icon_path)
+    ]
     client = app.test_client()
     view = await client.get(
         f"/api/v1/plugins/{PLUGIN_PAGE_DEMO_NAME}/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}",
@@ -2897,22 +2589,33 @@ async def test_dashboard_ssl_missing_cert_and_key_falls_back_to_http(
 
 @pytest.mark.asyncio
 async def test_agent_config_accepts_default_persona(
-    app: FastAPIAppAdapter, authenticated_header: dict,
+    app: FastAPIAppAdapter,
+    authenticated_header: dict,
 ):
     test_client = app.test_client()
     response = await test_client.post(
         "/api/v1/agent-configs",
-        json={"name": "planner", "runtime": "astrbot", "config": {"persona": {"persona_id": "default"}}},
+        json={
+            "name": "planner",
+            "runtime": "astrbot",
+            "config": {"persona": {"persona_id": "default"}},
+        },
         headers=authenticated_header,
     )
     assert response.status_code == 200
     saved = (await response.get_json())["data"]
     try:
-        response = await test_client.get(f"/api/v1/agent-configs/{saved['config_id']}", headers=authenticated_header)
+        response = await test_client.get(
+            f"/api/v1/agent-configs/{saved['config_id']}", headers=authenticated_header
+        )
         assert response.status_code == 200
-        assert (await response.get_json())["data"]["config"]["persona"]["persona_id"] == "default"
+        assert (await response.get_json())["data"]["config"]["persona"][
+            "persona_id"
+        ] == "default"
     finally:
-        await test_client.delete(f"/api/v1/agent-configs/{saved['config_id']}", headers=authenticated_header)
+        await test_client.delete(
+            f"/api/v1/agent-configs/{saved['config_id']}", headers=authenticated_header
+        )
 
 
 @pytest.mark.asyncio

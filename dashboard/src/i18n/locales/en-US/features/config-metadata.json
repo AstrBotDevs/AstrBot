@@ -1393,11 +1393,11 @@
       "dashboard": {
         "trust_proxy_headers": {
           "description": "Trust Proxy Headers for Client IP",
-          "hint": "Enabled by default. When enabled, X-Forwarded-For/X-Real-IP are only trusted when the direct peer belongs to a trusted proxy network (see \"Trusted Proxy Networks\"); otherwise the connection address is used."
+          "hint": "Disabled by default. Enable it only when the WebUI is reachable exclusively through a reverse proxy; when enabled, X-Forwarded-For/X-Real-IP are trusted only if the direct peer belongs to a trusted proxy network (see \"Trusted Proxy Networks\"); otherwise the connection address is used."
         },
         "trusted_proxies": {
           "description": "Trusted Proxy Networks (CIDR list)",
-          "hint": "Forwarded headers are only trusted when the direct peer belongs to one of these networks. Defaults cover loopback, private ranges and IPv6 ULA for Docker/reverse proxy deployments; only effective when \"Trust Proxy Headers\" is enabled."
+          "hint": "Empty means no proxy is trusted. Forwarded headers are trusted only when the direct peer belongs to one of these networks; list only the reverse proxy addresses/ranges (for example 127.0.0.1/32 for a local Nginx), rather than loopback, private ranges or 0.0.0.0/0. Only effective when \"Trust Proxy Headers\" is enabled."
         },
         "auth_rate_limit": {
           "enable": {

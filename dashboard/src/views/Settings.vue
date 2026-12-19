@@ -791,6 +791,7 @@ const systemConfigGroups = computed(() => {
         createGroup('network', ['http_proxy', 'no_proxy', 'pip_install_arg']),
         createGroup('webuiSecurity', [
             'dashboard.trust_proxy_headers',
+            'dashboard.trusted_proxies',
             'dashboard.ssl.enable',
             'dashboard.ssl.cert_file',
             'dashboard.ssl.key_file',

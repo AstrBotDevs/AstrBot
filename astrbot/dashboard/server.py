@@ -6,6 +6,7 @@ import os
 import socket
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -233,21 +234,43 @@ def _parse_ip(value: object) -> str | None:
     return str(ip)
 
 
-def _header_value(headers: object, name: str) -> str:
-    """Return a header value, joining repeated header lines.
+def _header_lines(headers: object, name: str) -> list[str] | None:
+    """Return all lines for a header, or None when the header is absent.
 
     HTTP allows a header to appear multiple times (RFC 9110); some proxies
     (e.g. HAProxy ``option forwardfor``) append ``X-Forwarded-For`` as a new
     header line instead of extending the existing one. Reading only the first
-    line would drop the values written by the trusted proxy.
+    line would drop the values written by the trusted proxy. An absent header
+    and a header present with an empty value are kept distinct, because an
+    empty ``X-Forwarded-For`` must not fall back to client-controlled
+    ``X-Real-IP``.
     """
     getlist = getattr(headers, "getlist", None)
     if callable(getlist):
-        values = [str(value).strip() for value in getlist(name) if str(value).strip()]
+        values = getlist(name)
         if values:
-            return ", ".join(values)
+            return [str(value) for value in values]
+        return None
+    items = getattr(headers, "items", None)
+    if callable(items):
+        wanted = name.lower()
+        values = [str(value) for key, value in items() if str(key).lower() == wanted]
+        if values:
+            return values
     getter = getattr(headers, "get", None)
-    return str(getter(name, "") or "").strip() if callable(getter) else ""
+    if callable(getter):
+        value = getter(name)
+        if value is not None:
+            return [str(value)]
+    return None
+
+
+def _header_value(headers: object, name: str) -> str:
+    """Join repeated header lines, trimming and dropping empty lines."""
+    lines = _header_lines(headers, name)
+    if not lines:
+        return ""
+    return ", ".join(value.strip() for value in lines if value.strip())
 
 
 @functools.lru_cache(maxsize=8)
@@ -269,14 +292,30 @@ def _trusted_proxy_networks(
 ) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
     """Parse the ``dashboard.trusted_proxies`` CIDR list.
 
-    An empty (or missing) list means no proxy is trusted, i.e. forwarded headers
-    are never used. Parsing is cached per CIDR tuple, so the list is only
-    re-parsed when the configured value changes.
+    An empty, missing, or malformed list means no proxy is trusted, i.e.
+    forwarded headers are never used. Non-string entries are ignored so a
+    hand-edited config fails closed. Parsing is cached per CIDR tuple, so the
+    list is only re-parsed when the configured value changes.
     """
     raw = dashboard_config.get("trusted_proxies")
-    if not isinstance(raw, list) or not raw:
+    if not isinstance(raw, list):
         return ()
-    return _cached_trusted_networks(tuple(str(item).strip() for item in raw))
+    items = tuple(
+        item.strip() for item in raw if isinstance(item, str) and item.strip()
+    )
+    if not items:
+        return ()
+    return _cached_trusted_networks(items)
+
+
+def _trust_proxy_headers_enabled(dashboard_config: dict) -> bool:
+    """Return whether forwarded headers may be trusted at all.
+
+    Only an explicit boolean ``True`` enables trust. A malformed persisted
+    value such as the string ``"false"`` must not be treated as truthy and
+    silently turn on forwarded-header trust.
+    """
+    return dashboard_config.get("trust_proxy_headers") is True
 
 
 def _ip_in_networks(
@@ -289,87 +328,202 @@ def _ip_in_networks(
     return False
 
 
+@dataclass(frozen=True)
+class _ClientIPResolution:
+    """Result of resolving a client IP, with an optional one-off hint."""
+
+    address: str
+    warning_key: str | None = None
+    warning: str | None = None
+
+
+def _truncate_header_value(value: str, limit: int = 160) -> str:
+    """Bound untrusted header text included in log messages."""
+    if len(value) <= limit:
+        return value
+    return f"{value[:limit]}..."
+
+
+def _resolve_client_ip_details(
+    peer: object,
+    headers: object,
+    dashboard_config: dict,
+) -> _ClientIPResolution:
+    """Resolve the client IP used for auth rate limiting and logging.
+
+    Forwarded headers are honoured only when ``dashboard.trust_proxy_headers`` is
+    explicitly ``True`` *and* the direct TCP peer belongs to
+    ``dashboard.trusted_proxies``. Otherwise the peer address is returned, so a
+    client that can reach the dashboard directly cannot rotate bucket keys by
+    spoofing headers.
+
+    ``X-Forwarded-For`` is appended from left to right by each hop, so everything
+    but the right-most hops can be supplied by the client. Walking it from the
+    right and skipping trusted proxies yields the nearest address a trusted hop
+    actually vouched for. If any hop cannot be parsed (for example a proxy that
+    writes ``ip:port``) or the header is present but empty, the chain is not
+    trusted at all and the peer address is used instead of falling back to
+    client-controlled values. ``X-Real-IP`` is only consulted when
+    ``X-Forwarded-For`` is absent, because proxies that do not overwrite it
+    would otherwise let clients supply it.
+    """
+    peer_ip = _parse_ip(peer)
+    if peer_ip is None:
+        return _ClientIPResolution("unknown")
+
+    forwarded_for_lines = _header_lines(headers, "X-Forwarded-For")
+    real_ip_lines = _header_lines(headers, "X-Real-IP")
+    headers_present = forwarded_for_lines is not None or real_ip_lines is not None
+
+    if not _trust_proxy_headers_enabled(dashboard_config):
+        if not headers_present:
+            return _ClientIPResolution(peer_ip)
+        return _ClientIPResolution(
+            peer_ip,
+            warning_key="trust-disabled",
+            warning=(
+                "Received X-Forwarded-For/X-Real-IP but "
+                "dashboard.trust_proxy_headers is disabled: every client behind a "
+                "reverse proxy shares one auth rate-limit bucket. Enable it and list "
+                "the proxy in dashboard.trusted_proxies when this dashboard is only "
+                "reachable through a proxy."
+            ),
+        )
+
+    trusted_networks = _trusted_proxy_networks(dashboard_config)
+    peer_is_trusted = _ip_in_networks(ipaddress.ip_address(peer_ip), trusted_networks)
+    if not peer_is_trusted:
+        if not trusted_networks:
+            if not headers_present:
+                return _ClientIPResolution(peer_ip)
+            return _ClientIPResolution(
+                peer_ip,
+                warning_key="no-trusted-proxies",
+                warning=(
+                    "dashboard.trust_proxy_headers is enabled but "
+                    "dashboard.trusted_proxies is empty or has no valid CIDR "
+                    "entries: forwarded headers are ignored. Add the reverse proxy "
+                    "address/CIDR to dashboard.trusted_proxies."
+                ),
+            )
+        if not headers_present:
+            return _ClientIPResolution(peer_ip)
+        return _ClientIPResolution(
+            peer_ip,
+            warning_key="untrusted-peer",
+            warning=(
+                f"Ignoring X-Forwarded-For/X-Real-IP from peer {peer_ip!r}: it is "
+                "not in dashboard.trusted_proxies. Add the proxy address/CIDR, or "
+                "disable dashboard.trust_proxy_headers when the dashboard port is "
+                "directly reachable."
+            ),
+        )
+
+    if forwarded_for_lines is not None:
+        forwarded_for = _header_value(headers, "X-Forwarded-For")
+        if not forwarded_for:
+            return _ClientIPResolution(
+                peer_ip,
+                warning_key="malformed-forwarded-for",
+                warning=(
+                    f"Ignoring empty X-Forwarded-For from trusted proxy {peer_ip}: "
+                    "falling back to the proxy address for auth rate limiting. "
+                    "Check the proxy's forwarded-header configuration."
+                ),
+            )
+        for hop in reversed(forwarded_for.split(",")):
+            hop_ip = _parse_ip(hop)
+            if hop_ip is None:
+                return _ClientIPResolution(
+                    peer_ip,
+                    warning_key="malformed-forwarded-for",
+                    warning=(
+                        "Ignoring malformed X-Forwarded-For from trusted proxy "
+                        f"{peer_ip}: {_truncate_header_value(forwarded_for)!r}. "
+                        "Falling back to the proxy address for auth rate limiting; "
+                        "check the proxy's forwarded-header configuration."
+                    ),
+                )
+            if not _ip_in_networks(ipaddress.ip_address(hop_ip), trusted_networks):
+                return _ClientIPResolution(hop_ip)
+        # Every hop is a trusted proxy: the client cannot be identified.
+        return _ClientIPResolution(
+            peer_ip,
+            warning_key="all-trusted-hops",
+            warning=(
+                "X-Forwarded-For from trusted proxy "
+                f"{peer_ip} contains only trusted proxy addresses "
+                f"({_truncate_header_value(forwarded_for)!r}); falling back to the "
+                "proxy address for auth rate limiting. List only the reverse proxy "
+                "addresses in dashboard.trusted_proxies."
+            ),
+        )
+
+    if real_ip_lines is not None:
+        real_ip_value = _header_value(headers, "X-Real-IP")
+        real_ip = _parse_ip(real_ip_value)
+        if real_ip is None:
+            return _ClientIPResolution(
+                peer_ip,
+                warning_key="malformed-real-ip",
+                warning=(
+                    f"Ignoring malformed X-Real-IP from trusted proxy {peer_ip}: "
+                    f"{_truncate_header_value(real_ip_value)!r}. "
+                    "Falling back to the proxy address for auth rate limiting; check "
+                    "the proxy's forwarded-header configuration."
+                ),
+            )
+        return _ClientIPResolution(real_ip)
+
+    return _ClientIPResolution(peer_ip)
+
+
 def _resolve_client_ip(
     peer: object,
     headers: object,
     dashboard_config: dict,
 ) -> str:
-    """Return the client IP used for auth rate limiting.
+    """Return the client IP used for auth rate limiting."""
+    return _resolve_client_ip_details(peer, headers, dashboard_config).address
 
-    Forwarded headers are honoured only when ``dashboard.trust_proxy_headers`` is
-    enabled *and* the direct TCP peer belongs to ``dashboard.trusted_proxies``.
-    Otherwise the peer address is returned, so a client that can reach the
-    dashboard directly cannot rotate bucket keys by spoofing headers.
 
-    ``X-Forwarded-For`` is appended from left to right by each hop, so everything
-    but the right-most hops can be supplied by the client. Walking it from the
-    right and skipping trusted proxies yields the nearest address a trusted hop
-    actually vouched for. If the right-most hop cannot be parsed (for example a
-    proxy that writes ``ip:port``), the chain is not trusted at all and the peer
-    address is used instead of falling back to client-controlled values.
-    ``X-Real-IP`` is only consulted when ``X-Forwarded-For`` is absent, because
-    proxies that do not overwrite it would otherwise let clients supply it.
-    """
-    peer_ip = _parse_ip(peer)
-    if peer_ip is None:
-        return "unknown"
+class _DashboardHyperConfig(HyperConfig):
+    """Hypercorn config carrying the dashboard config to its logger."""
 
-    if not bool(dashboard_config.get("trust_proxy_headers", False)):
-        return peer_ip
-
-    trusted_networks = _trusted_proxy_networks(dashboard_config)
-    if not trusted_networks or not _ip_in_networks(
-        ipaddress.ip_address(peer_ip), trusted_networks
-    ):
-        return peer_ip
-
-    forwarded_for = _header_value(headers, "X-Forwarded-For")
-    if forwarded_for:
-        for hop in reversed(forwarded_for.split(",")):
-            hop_ip = _parse_ip(hop)
-            if hop_ip is None:
-                return peer_ip
-            if not _ip_in_networks(ipaddress.ip_address(hop_ip), trusted_networks):
-                return hop_ip
-        # Every hop is a trusted proxy: the client cannot be identified.
-        return peer_ip
-
-    # Only fall back to X-Real-IP when no X-Forwarded-For header is present at
-    # all; a proxy that forwards a client-supplied X-Real-IP must not win over
-    # the address chain written by trusted hops.
-    real_ip = _parse_ip(_header_value(headers, "X-Real-IP"))
-    if real_ip is not None:
-        return real_ip
-    return peer_ip
+    dashboard_config_provider: Callable[[], dict] | None = None
 
 
 class _ProxyAwareHypercornLogger(HypercornLogger):
     """Hypercorn logger resolving client IPs with the auth rate-limit rules."""
 
-    config_provider: Callable[[], dict] | None = None
     _FORWARDED_HEADERS = {
         "x-forwarded-for": "X-Forwarded-For",
         "x-real-ip": "X-Real-IP",
     }
 
-    @classmethod
-    def _get_request_log_host(cls, request_scope) -> str | None:
-        forwarded: dict[str, list[str]] = {
-            "X-Forwarded-For": [],
-            "X-Real-IP": [],
-        }
-        for raw_name, raw_value in request_scope.get("headers", []):
-            canonical = cls._FORWARDED_HEADERS.get(raw_name.decode("latin1").lower())
-            if canonical is not None:
-                forwarded[canonical].append(raw_value.decode("latin1"))
+    def __init__(self, config: HyperConfig) -> None:
+        provider = getattr(config, "dashboard_config_provider", None)
+        self._dashboard_config_provider: Callable[[], dict] = (
+            provider if callable(provider) else (lambda: {})
+        )
+        super().__init__(config)
 
+    def _get_request_log_host(self, request_scope) -> str | None:
+        forwarded: dict[str, list[str]] = {}
+        for raw_name, raw_value in request_scope.get("headers", []):
+            canonical = self._FORWARDED_HEADERS.get(raw_name.decode("latin1").lower())
+            if canonical is not None:
+                forwarded.setdefault(canonical, []).append(raw_value.decode("latin1"))
+
+        # Keep the keys only for headers that were sent, so an empty
+        # X-Forwarded-For is distinguishable from an absent one.
         headers = {
             key: ", ".join(value.strip() for value in values if value.strip())
             for key, values in forwarded.items()
         }
         client = request_scope.get("client")
         peer = str(client[0]) if client else ""
-        dashboard_config = cls.config_provider() if cls.config_provider else {}
+        dashboard_config = self._dashboard_config_provider()
         host = _resolve_client_ip(peer, headers, dashboard_config)
         return None if host == "unknown" else host
 
@@ -577,67 +731,27 @@ class AstrBotDashboard:
         return None
 
     def _get_request_client_ip(self, current_request) -> str:
-        """Return the client IP used as the auth rate-limit bucket key."""
+        """Return the client IP used as the auth rate-limit bucket key.
+
+        Resolution and diagnostic warnings are produced together so forwarded
+        headers are parsed only once per request.
+        """
         peer = (
             str(current_request.client.host).strip()
             if current_request.client is not None
             else ""
         )
         dashboard_config = self.config.get("dashboard", {})
-        client_ip = _resolve_client_ip(peer, current_request.headers, dashboard_config)
-        self._warn_on_forwarded_header_misconfig(
+        resolution = _resolve_client_ip_details(
             peer,
             current_request.headers,
             dashboard_config,
         )
-        return client_ip
-
-    def _warn_on_forwarded_header_misconfig(
-        self,
-        peer: object,
-        headers: object,
-        dashboard_config: dict,
-    ) -> None:
-        """Log one-off hints when forwarded headers are present but unusable.
-
-        This is diagnostic only: it never changes the resolved address. It helps
-        users discover the required configuration when their rate limiter is
-        keyed by the proxy address (shared bucket) or when a proxy address is
-        missing from ``dashboard.trusted_proxies``.
-        """
-        forwarded_for = _header_value(headers, "X-Forwarded-For")
-        real_ip_header = _header_value(headers, "X-Real-IP")
-        if not forwarded_for and not real_ip_header:
-            return
-
-        if not bool(dashboard_config.get("trust_proxy_headers", False)):
-            warning_key = "trust-disabled"
-            message = (
-                "Received X-Forwarded-For/X-Real-IP but "
-                "dashboard.trust_proxy_headers is disabled: every client behind a "
-                "reverse proxy shares one auth rate-limit bucket. Enable it and list "
-                "the proxy in dashboard.trusted_proxies when this dashboard is only "
-                "reachable through a proxy."
-            )
-        else:
-            peer_ip = _parse_ip(peer)
-            trusted_networks = _trusted_proxy_networks(dashboard_config)
-            if peer_ip is not None and _ip_in_networks(
-                ipaddress.ip_address(peer_ip), trusted_networks
-            ):
-                return
-            warning_key = "untrusted-peer"
-            message = (
-                f"Ignoring X-Forwarded-For/X-Real-IP from peer {peer!r}: it is not "
-                "in dashboard.trusted_proxies. Add the proxy address/CIDR, or "
-                "disable dashboard.trust_proxy_headers when the dashboard port is "
-                "directly reachable."
-            )
-
-        if warning_key in self._client_ip_warnings:
-            return
-        self._client_ip_warnings.add(warning_key)
-        logger.warning(message)
+        if resolution.warning_key and resolution.warning:
+            if resolution.warning_key not in self._client_ip_warnings:
+                self._client_ip_warnings.add(resolution.warning_key)
+                logger.warning(resolution.warning)
+        return resolution.address
 
     @staticmethod
     def _extract_dashboard_jwt(current_request: Request) -> str | None:
@@ -872,23 +986,25 @@ class AstrBotDashboard:
         logger.info(display)
 
         # 配置 Hypercorn
-        config = HyperConfig()
+        config = _DashboardHyperConfig()
         config.bind = [f"{host}:{port}"]
         # Hypercorn's default handlers write synchronously to the console.
         # Use AstrBot's bounded writer so console backpressure cannot stall the loop.
         config.errorlog = LogManager.GetLogger("hypercorn.error")
-        if bool(dashboard_config.get("trust_proxy_headers", False)):
-            if not dashboard_config.get("trusted_proxies"):
-                logger.warning(
-                    "dashboard.trust_proxy_headers is enabled but "
-                    "dashboard.trusted_proxies is empty; forwarded headers are ignored.",
-                )
-            # Use a provider so the logger always sees the current dashboard
-            # config (the config dict can be replaced when settings are saved).
-            _ProxyAwareHypercornLogger.config_provider = lambda: self.config.get(
-                "dashboard", {}
+        # Always install the proxy-aware logger. The provider is attached to
+        # this Hypercorn config, so each dashboard instance resolves against
+        # its own current settings and runtime trust toggles take effect
+        # without a restart.
+        config.dashboard_config_provider = lambda: self.config.get("dashboard", {})
+        config.logger_class = _ProxyAwareHypercornLogger
+        if _trust_proxy_headers_enabled(dashboard_config) and not (
+            _trusted_proxy_networks(dashboard_config)
+        ):
+            logger.warning(
+                "dashboard.trust_proxy_headers is enabled but "
+                "dashboard.trusted_proxies is empty or has no valid CIDR entries; "
+                "forwarded headers are ignored.",
             )
-            config.logger_class = _ProxyAwareHypercornLogger
         if ssl_enable:
             config.certfile = resolved_ssl_config["certfile"]
             config.keyfile = resolved_ssl_config["keyfile"]

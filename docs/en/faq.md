@@ -119,9 +119,9 @@ This usually means the dashboard runs behind a reverse proxy or tunnel: AstrBot 
 Configure it as described in [WebUI → Accessing Behind a Reverse Proxy](use/webui.md#reverse-proxy):
 
 1. Make the reverse proxy append the real client IP to `X-Forwarded-For` (Nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`).
-2. Confirm that "Trust Proxy Headers" is enabled (it is on by default) and adjust "Trusted Proxy Networks" if needed.
+2. Enable "Trust Proxy Headers" (disabled by default) and add the reverse proxy's address or range to "Trusted Proxy Networks" (the list is empty by default and does not implicitly trust loopback or private ranges).
 
-If the dashboard port can be reached directly by clients (including opening `IP:6185` from the LAN, or using L4 port forwarders such as Docker Desktop / rootless Docker / WSL2), disable "Trust Proxy Headers" instead so clients cannot spoof forwarded headers.
+If the dashboard port can be reached directly by clients (including opening `IP:6185` from the LAN, or using L4 port forwarders such as Docker Desktop / rootless Docker / WSL2), keep "Trust Proxy Headers" disabled so clients cannot spoof forwarded headers.
 
 ## Bot Core Related
 

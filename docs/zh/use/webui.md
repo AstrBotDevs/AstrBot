@@ -60,19 +60,19 @@ AstrBot 管理面板具有管理插件、查看日志、可视化配置、查看
    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
    ```
 
-   > 不要只设置 `X-Real-IP` 却透传客户端自带的 `X-Forwarded-For`：AstrBot 优先解析 `X-Forwarded-For`，只有该头完全缺失时才会回退到 `X-Real-IP`。
+   > 不要只设置 `X-Real-IP` 却透传客户端自带的 `X-Forwarded-For`：AstrBot 优先解析 `X-Forwarded-For`，只有该头完全缺失时才会回退到 `X-Real-IP`。代理发送了空值或无法解析的 `X-Forwarded-For` 时，AstrBot 会直接使用连接地址并记录警告，不会采信 `X-Real-IP`。
 
-2. 在 **系统设置** 中确认 **“信任代理请求头”已开启（默认开启）**，并把“受信代理网段”设置为**链路上所有受信 HTTP 代理**的地址。默认值已包含回环、私有网段与 IPv6 ULA，通常无需修改（例如宿主机 Nginx + Docker 场景，容器看到的对端是网桥网关，已在默认网段内）；代理不在这些范围内时需要手动添加（例如公网 IP 的反代）。
+2. 在 **系统设置** 中开启 **“信任代理请求头”**（默认关闭），并把“受信代理网段”设置为**链路上所有受信 HTTP 代理**的地址或网段。默认列表为空，不会隐式信任回环、私有网段或 IPv6 ULA。请按实际部署填写，例如宿主机 Nginx + Docker 且容器端口仅发布到 `127.0.0.1` 时，容器看到的对端通常是 Docker 网桥网关（如 `172.17.0.1`），请填入实际看到的代理地址（如 `172.17.0.1/32`）。
 
-3. 多层代理时注意：`X-Forwarded-For` 是逐跳追加的，AstrBot 会从右往左跳过受信代理，因此**链上每一跳受信代理都要在“受信代理网段”内**，否则限速键会停在那层代理上。典型例子：Cloudflare（橙云）→ Nginx → AstrBot，此时 XFF 为“客户端, Cloudflare 边缘地址”，需要把 [Cloudflare 的 IP 网段](https://www.cloudflare.com/ips/) 加入受信代理网段，或者在 Nginx 上配置 `real_ip` 并覆盖写 `X-Forwarded-For $remote_addr`。使用 Cloudflare Tunnel（cloudflared 直连本机）时不需要额外配置。
+3. 多层代理时注意：`X-Forwarded-For` 是逐跳追加的，AstrBot 会从右往左跳过受信代理，因此**链上每一跳受信代理都要在“受信代理网段”内**，否则限速键会停在那层代理上。典型例子：Cloudflare（橙云）→ Nginx → AstrBot，此时 XFF 为“客户端, Cloudflare 边缘地址”，需要把 [Cloudflare 的 IP 网段](https://www.cloudflare.com/ips/) 加入受信代理网段，或者在 Nginx 上配置 `real_ip` 并覆盖写 `X-Forwarded-For $remote_addr`。使用 Cloudflare Tunnel（cloudflared 直连本机）时，开启“信任代理请求头”并把 `127.0.0.1/32`（或 `::1/128`）加入受信代理网段即可。
 
-AstrBot 只会采信来自受信网段的转发头：对 `X-Forwarded-For` 从右往左跳过受信代理，取第一个地址作为客户端 IP；直连对端不在受信网段内的请求，携带的这些头会被忽略。
+AstrBot 只会采信来自受信网段的转发头：对 `X-Forwarded-For` 从右往左跳过受信代理，取第一个地址作为客户端 IP；直连对端不在受信网段内的请求，携带的这些头会被忽略。如果受信代理发来的 `X-Forwarded-For` 为空、含无法解析的地址，或整条链都是受信代理地址，AstrBot 会回退到连接地址（即代理地址）并记录一次警告，避免使用客户端可控制的值。
 
 > [!WARNING]
-> “信任代理请求头”**默认开启**。请确保 AstrBot 的 WebUI 端口不能被客户端直接访问（例如只绑定 `127.0.0.1`，或只允许代理访问）：
+> “信任代理请求头”**默认关闭**。只有在 WebUI 只能通过反向代理访问时，才开启该开关，并把反向代理地址加入“受信代理网段”；不要将回环、私有网段或 `0.0.0.0/0` 整体加入，只填写反向代理自身的地址或网段：
 >
-> - 如果端口直接暴露给客户端、或从局域网直接访问面板（`IP:6185`），请**关闭**该开关；
-> - 如果链路上存在只做 L4 端口转发、会原样透传请求头的组件（Docker Desktop、rootless Docker、WSL2、K8s NodePort 等），该开关可能被伪造 `X-Forwarded-For` 绕过限速，也建议关闭，或只把真正的 HTTP 代理地址加入受信代理网段。
+> - 如果端口直接暴露给客户端、或从局域网直接访问面板（`IP:6185`），请保持关闭；
+> - 如果链路上存在只做 L4 端口转发、会原样透传请求头的组件（Docker Desktop、rootless Docker、WSL2、K8s NodePort 等），请保持关闭，避免客户端伪造 `X-Forwarded-For` 绕过限速。
 
 ## 登录
 

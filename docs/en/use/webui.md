@@ -60,19 +60,19 @@ If the WebUI sits behind a reverse proxy (Nginx, Caddy, Traefik, Cloudflare, etc
    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
    ```
 
-   > Do not set only `X-Real-IP` while passing a client-supplied `X-Forwarded-For` through: AstrBot resolves `X-Forwarded-For` first and only falls back to `X-Real-IP` when that header is completely absent.
+   > Do not set only `X-Real-IP` while passing a client-supplied `X-Forwarded-For` through: AstrBot resolves `X-Forwarded-For` first and only falls back to `X-Real-IP` when that header is completely absent. If the proxy sends an empty or unparsable `X-Forwarded-For`, AstrBot falls back to the connection address, logs a warning, and does not use `X-Real-IP`.
 
-2. In **System Settings**, confirm that **"Trust Proxy Headers" is enabled (it is on by default)** and set "Trusted Proxy Networks" to **every trusted HTTP proxy on the path**. The default value already covers loopback, private ranges and IPv6 ULA and usually needs no change (for example, host Nginx + Docker: the container sees the bridge gateway, which is covered); add your network manually when the proxy is outside them (for example, a reverse proxy on a public IP).
+2. In **System Settings**, enable **"Trust Proxy Headers"** (disabled by default) and set "Trusted Proxy Networks" to **every trusted HTTP proxy on the path**. The list is empty by default and does not implicitly trust loopback, private ranges or IPv6 ULA. Fill in the addresses you actually see; for example, with host Nginx + Docker and the container port published only to `127.0.0.1`, the container usually sees the Docker bridge gateway (such as `172.17.0.1`), so add that proxy address (for example `172.17.0.1/32`).
 
-3. With multiple proxy layers, note that `X-Forwarded-For` is appended hop by hop and AstrBot walks it from right to left. **Every trusted hop must be covered by "Trusted Proxy Networks"**, otherwise the rate-limit key stops at that proxy. Typical example: Cloudflare (proxied) → Nginx → AstrBot, where the header is `client, Cloudflare edge address`. Add the [Cloudflare IP ranges](https://www.cloudflare.com/ips/) to the trusted networks, or configure `real_ip` on Nginx and overwrite `X-Forwarded-For $remote_addr`. Cloudflare Tunnel (cloudflared connects from localhost) needs no extra configuration.
+3. With multiple proxy layers, note that `X-Forwarded-For` is appended hop by hop and AstrBot walks it from right to left. **Every trusted hop must be covered by "Trusted Proxy Networks"**, otherwise the rate-limit key stops at that proxy. Typical example: Cloudflare (proxied) → Nginx → AstrBot, where the header is `client, Cloudflare edge address`. Add the [Cloudflare IP ranges](https://www.cloudflare.com/ips/) to the trusted networks, or configure `real_ip` on Nginx and overwrite `X-Forwarded-For $remote_addr`. With Cloudflare Tunnel (cloudflared connects from localhost), enable "Trust Proxy Headers" and add `127.0.0.1/32` (or `::1/128`) to the trusted networks.
 
-Forwarded headers are only honoured when the direct peer belongs to a trusted proxy network: for `X-Forwarded-For`, AstrBot walks the chain from right to left, skips trusted proxies, and takes the first remaining address as the client IP. Headers from peers outside the trusted networks are ignored.
+Forwarded headers are only honoured when the direct peer belongs to a trusted proxy network: for `X-Forwarded-For`, AstrBot walks the chain from right to left, skips trusted proxies, and takes the first remaining address as the client IP. Headers from peers outside the trusted networks are ignored. If a trusted proxy sends an empty or unparsable `X-Forwarded-For`, or every hop in the chain is a trusted proxy, AstrBot falls back to the connection address (the proxy address) and logs a warning instead of using client-controlled values.
 
 > [!WARNING]
-> "Trust Proxy Headers" is **enabled by default**. Make sure the WebUI port cannot be reached directly by clients (for example, bind it to `127.0.0.1` or allow only the proxy):
+> "Trust Proxy Headers" is **disabled by default**. Enable it only when the WebUI is reachable exclusively through a reverse proxy, and add the reverse proxy address to "Trusted Proxy Networks"; do not add loopback, private ranges or `0.0.0.0/0` as a whole — list only the reverse proxy's own addresses or ranges:
 >
-> - If the port is exposed directly to clients, or the panel is opened from the LAN (`IP:6185`), **disable** this option;
-> - If the path contains L4-only port forwarders that pass request headers through unchanged (Docker Desktop, rootless Docker, WSL2, Kubernetes NodePort, etc.), spoofed `X-Forwarded-For` values may bypass the rate limiter; disable the option there, or list only the actual HTTP proxy address in the trusted networks.
+> - If the port is exposed directly to clients, or the panel is opened from the LAN (`IP:6185`), keep this option disabled;
+> - If the path contains L4-only port forwarders that pass request headers through unchanged (Docker Desktop, rootless Docker, WSL2, Kubernetes NodePort, etc.), keep it disabled so clients cannot spoof `X-Forwarded-For` and bypass the rate limiter.
 
 ## Login
 
