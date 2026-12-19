@@ -9,7 +9,7 @@ import urllib.parse
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from deprecated import deprecated
@@ -26,6 +26,9 @@ from astrbot.core.resource_settings import (
     update_setting,
 )
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
+
+if TYPE_CHECKING:
+    import mcp
 
 DEFAULT_MCP_CONFIG = {"mcpServers": {}}
 
@@ -614,6 +617,20 @@ class FunctionToolManager:
             logger.error(msg)
         return summary
 
+    async def refresh_mcp_server(self, name: str) -> None:
+        """Refresh a running server's tools without restarting the connection.
+
+        Args:
+            name: Configured MCP server name.
+
+        Raises:
+            ValueError: The server is disconnected or shutting down.
+        """
+        runtime = self._mcp_server_runtime.get(name)
+        if runtime is None or runtime.shutdown_event.is_set():
+            raise ValueError(f"MCP server {name!r} is not connected")
+        await runtime.client.list_tools_and_save()
+
     async def _start_mcp_server(
         self,
         name: str,
@@ -649,6 +666,56 @@ class FunctionToolManager:
         mcp_client = MCPClient()
         mcp_client.name = name
 
+        async def register_tools(tools: list[mcp.Tool]) -> None:
+            # Validate the complete replacement before changing either list.
+            session = mcp_client.session
+            registered_tools = [
+                MCPTool(mcp_tool=tool, mcp_client=mcp_client, mcp_server_name=name)
+                for tool in tools
+            ]
+            inactive_names = (
+                await legacy_setting("inactivated_llm_tools", [])
+                if registered_tools
+                else []
+            )
+            settings = await global_settings() if registered_tools else {}
+
+            # Discovery and settings reads can outlive a disconnect or reconnect.
+            # From here through the client cache update there must be no await.
+            runtime = self._mcp_server_runtime.get(name)
+            if (
+                runtime is None
+                or runtime.client is not mcp_client
+                or runtime.shutdown_event.is_set()
+                or session is not mcp_client.session
+            ):
+                raise ValueError(f"MCP server {name!r} changed during tool discovery")
+
+            existing = []
+            position = None
+            for tool in self.func_list:
+                if isinstance(tool, MCPTool) and tool.mcp_server_name == name:
+                    if position is None:
+                        position = len(existing)
+                else:
+                    existing.append(tool)
+            used_names = {tool.name for tool in existing}
+            for tool in registered_tools:
+                if tool.name in used_names:
+                    raise MCPInitError(
+                        f"MCP server {name!r} has a duplicate tool name {tool.name!r}."
+                    )
+                used_names.add(tool.name)
+                tool.active = settings.get(tool_ref(tool).key, {}).get(
+                    "enabled", tool.name not in inactive_names
+                )
+            if position is None:
+                position = len(existing)
+            existing[position:position] = registered_tools
+            self.func_list = existing
+
+        mcp_client.on_tools_changed = register_tools
+
         connect_done = asyncio.Event()
         connect_error: BaseException | None = None
 
@@ -659,41 +726,6 @@ class FunctionToolManager:
             try:
                 await mcp_client.connect_to_server(cfg, name)
                 await mcp_client.list_tools_and_save()
-                # Register tools. Build every tool before touching func_list so
-                # a rejected tool schema leaves the previous registration
-                # intact. Failures are routed through connect_error instead of
-                # letting this task die silently and hitting the timeout.
-                registered_tools = [
-                    MCPTool(
-                        mcp_tool=tool,
-                        mcp_client=mcp_client,
-                        mcp_server_name=name,
-                    )
-                    for tool in mcp_client.tools
-                ]
-                inactive_names = (
-                    await legacy_setting("inactivated_llm_tools", [])
-                    if registered_tools
-                    else []
-                )
-                settings = await global_settings() if registered_tools else {}
-                for tool in registered_tools:
-                    tool.active = settings.get(tool_ref(tool).key, {}).get(
-                        "enabled", tool.name not in inactive_names
-                    )
-                existing = [
-                    tool
-                    for tool in self.func_list
-                    if not (isinstance(tool, MCPTool) and tool.mcp_server_name == name)
-                ]
-                used_names = {tool.name for tool in existing}
-                for tool in registered_tools:
-                    if tool.name in used_names:
-                        raise MCPInitError(
-                            f"MCP server {name!r} has a duplicate tool name {tool.name!r}."
-                        )
-                    used_names.add(tool.name)
-                self.func_list = [*existing, *registered_tools]
             except asyncio.CancelledError:
                 # cleanup on cancellation
                 try:
@@ -1008,13 +1040,22 @@ class FunctionToolManager:
             return True
         return False
 
+    async def _set_tool_enabled(self, tool: FunctionTool, enabled: bool) -> None:
+        ref = tool_ref(tool)
+        await update_setting(ref, enabled=enabled)
+        tool.active = enabled
+        # Discovery can replace the selected MCPTool while the write is pending.
+        if isinstance(tool, MCPTool):
+            current = self.get_func(tool.name)
+            if isinstance(current, MCPTool) and tool_ref(current) == ref:
+                current.active = enabled
+
     async def deactivate_llm_tool_async(self, name: str, *, tool=None) -> bool:
         """Persist deactivation before changing the registered tool's state."""
         tool = tool if tool is not None else self.get_func(name)
         if tool is None:
             return False
-        await update_setting(tool_ref(tool), enabled=False)
-        tool.active = False
+        await self._set_tool_enabled(tool, False)
         return True
 
     def activate_llm_tool(self, name: str, star_map: dict) -> bool:
@@ -1050,8 +1091,7 @@ class FunctionToolManager:
         owner = star_map.get(tool.handler_module_path)
         if owner is not None and not owner.activated:
             raise ValueError("Enable the owning plugin before enabling this tool.")
-        await update_setting(tool_ref(tool), enabled=True)
-        tool.active = True
+        await self._set_tool_enabled(tool, True)
         return True
 
     @property

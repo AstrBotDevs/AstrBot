@@ -1205,6 +1205,14 @@ export const mcpApi = {
       }),
     );
   },
+  refreshTools(serverName: string) {
+    return typed<OpenConfig>(
+      openApiV1.refreshMcpServerTools({
+        body: { server_name: serverName },
+        timeout: 35000,
+      }),
+    );
+  },
   syncModelScope(payload?: ModelScopeSyncRequest) {
     return typed<OpenConfig>(
       openApiV1.syncModelScopeMcpServers({ body: payload }),

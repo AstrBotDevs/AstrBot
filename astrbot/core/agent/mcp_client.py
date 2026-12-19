@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import sys
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from datetime import timedelta
 from pathlib import Path, PureWindowsPath
@@ -464,6 +465,8 @@ class MCPClient:
         self.name: str | None = None
         self.active: bool = True
         self.tools: list[mcp.Tool] = []
+        self._tools_lock = asyncio.Lock()
+        self.on_tools_changed: Callable[[list[mcp.Tool]], Awaitable[None]] | None = None
         self.server_errlogs: list[str] = []
         self.running_event = asyncio.Event()
 
@@ -496,9 +499,10 @@ class MCPClient:
         # overwritten by a concurrent _run_connection (during reconnect), this
         # task's finally block still closes only the resources it opened.
         stack = self.exit_stack = AsyncExitStack()
+        tools_changed = asyncio.Event()
         try:
             try:
-                await self._do_connect(mcp_server_config, name)
+                await self._do_connect(mcp_server_config, name, tools_changed)
             except Exception as exc:
                 if not ready.done():
                     ready.set_exception(exc)
@@ -506,8 +510,25 @@ class MCPClient:
             else:
                 if not ready.done():
                     ready.set_result(None)
-            # Hold the connection open until cancelled.
-            await asyncio.Event().wait()
+            # The initial listing covers changes during the handshake. Consume
+            # later notifications here, never inside the SDK's receive loop:
+            # that same loop must deliver the tools/list response.
+            tools_changed.clear()
+            while True:
+                await tools_changed.wait()
+                tools_changed.clear()
+                try:
+                    # In particular, stdio has no default session deadline.
+                    async with asyncio.timeout(
+                        mcp_server_config.get("session_read_timeout", 60)
+                    ):
+                        await self.list_tools_and_save()
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to refresh MCP tools for %s (%s). Keeping the previous list.",
+                        name,
+                        type(exc).__name__,
+                    )
         finally:
             try:
                 await stack.aclose()
@@ -615,22 +636,29 @@ class MCPClient:
                     continue
                 raise
 
-    async def _do_connect(self, mcp_server_config: dict, name: str) -> None:
+    async def _do_connect(
+        self, mcp_server_config: dict, name: str, tools_changed: asyncio.Event
+    ) -> None:
         """Internal: perform the actual connection inside _run_connection's task."""
         # exit_stack is always set by _run_connection before _do_connect is called.
         assert self.exit_stack is not None
         cfg = _prepare_config(mcp_server_config.copy())
 
-        def logging_callback(
-            msg: str | mcp.types.LoggingMessageNotificationParams,
-        ) -> None:
-            # Handle MCP service error logs
-            if isinstance(msg, mcp.types.LoggingMessageNotificationParams):
-                if msg.level in ("warning", "error", "critical", "alert", "emergency"):
-                    log_msg = f"[{msg.level.upper()}] {str(msg.data)}"
-                    self.server_errlogs.append(log_msg)
+        async def handle_message(message: object) -> None:
+            if isinstance(message, mcp.types.ServerNotification) and isinstance(
+                message.root, mcp.types.ToolListChangedNotification
+            ):
+                tools_changed.set()
 
+        async def logging_callback(
+            params: mcp.types.LoggingMessageNotificationParams,
+        ) -> None:
+            if params.level in ("warning", "error", "critical", "alert", "emergency"):
+                self.server_errlogs.append(f"[{params.level.upper()}] {params.data}")
+
+        read_timeout = None
         if "url" in cfg:
+            read_timeout = timedelta(seconds=cfg.get("session_read_timeout", 60))
             configured_transport = cfg.get("transport") or cfg.get("type")
             transport_type = configured_transport or "streamable_http"
             success, error_msg = await _quick_test_mcp_connection(
@@ -670,18 +698,8 @@ class MCPClient:
                     timeout=cfg.get("timeout", 5),
                     sse_read_timeout=cfg.get("sse_read_timeout", 60 * 5),
                 )
-                streams = await self.exit_stack.enter_async_context(
+                read_s, write_s = await self.exit_stack.enter_async_context(
                     self._streams_context,
-                )
-
-                # Create a new client session
-                read_timeout = timedelta(seconds=cfg.get("session_read_timeout", 60))
-                self.session = await self.exit_stack.enter_async_context(
-                    mcp.ClientSession(
-                        *streams,
-                        read_timeout_seconds=read_timeout,
-                        logging_callback=logging_callback,  # type: ignore
-                    ),
                 )
             else:
                 timeout_seconds = cfg.get("timeout", 30)
@@ -720,17 +738,6 @@ class MCPClient:
                     self._streams_context,
                 )
 
-                # Create a new client session
-                read_timeout = timedelta(seconds=cfg.get("session_read_timeout", 60))
-                self.session = await self.exit_stack.enter_async_context(
-                    mcp.ClientSession(
-                        read_stream=read_s,
-                        write_stream=write_s,
-                        read_timeout_seconds=read_timeout,
-                        logging_callback=logging_callback,  # type: ignore
-                    ),
-                )
-
         else:
             validate_mcp_stdio_config(cfg)
             cfg = _prepare_stdio_env(cfg)
@@ -738,46 +745,52 @@ class MCPClient:
                 **cfg,
             )
 
-            def callback(msg: str | mcp.types.LoggingMessageNotificationParams) -> None:
-                # Handle MCP service error logs
-                if isinstance(msg, mcp.types.LoggingMessageNotificationParams):
-                    if msg.level in (
-                        "warning",
-                        "error",
-                        "critical",
-                        "alert",
-                        "emergency",
-                    ):
-                        log_msg = f"[{msg.level.upper()}] {str(msg.data)}"
-                        self.server_errlogs.append(log_msg)
-
             errlog = LogPipe(
                 level=logging.INFO,
                 logger=logger,
                 identifier=f"MCPServer-{name}",
-                callback=callback,
             )
             self.exit_stack.callback(errlog.close)
-            stdio_transport = await self.exit_stack.enter_async_context(
+            read_s, write_s = await self.exit_stack.enter_async_context(
                 mcp.stdio_client(
                     server_params,
                     errlog=errlog,  # type: ignore
                 ),
             )
 
-            # Create a new client session
-            self.session = await self.exit_stack.enter_async_context(
-                mcp.ClientSession(*stdio_transport),
-            )
-        await self.session.initialize()
+        session = await self.exit_stack.enter_async_context(
+            mcp.ClientSession(
+                read_s,
+                write_s,
+                read_timeout_seconds=read_timeout,
+                logging_callback=logging_callback,
+                message_handler=handle_message,
+            ),
+        )
+        # Manual refresh must not issue tools/list before the handshake completes.
+        await session.initialize()
+        self.session = session
 
     async def list_tools_and_save(self) -> mcp.ListToolsResult:
-        """List all tools from the server and save them to self.tools"""
-        if not self.session:
-            raise Exception("MCP Client is not initialized")
-        response = await self.session.list_tools()
-        self.tools = response.tools
-        return response
+        """Refresh the cached list only after registration succeeds.
+
+        Returns:
+            The tool list from the active session.
+
+        Raises:
+            ValueError: The session is unavailable or changed during discovery.
+        """
+        async with self._tools_lock:
+            session = self.session
+            if session is None:
+                raise ValueError("MCP client is not connected")
+            response = await session.list_tools()
+            if self.session is not session:
+                raise ValueError("MCP session changed during tool discovery")
+            if self.on_tools_changed is not None:
+                await self.on_tools_changed(response.tools)
+            self.tools = response.tools
+            return response
 
     def _cancel_connection_task(self, task: asyncio.Task) -> None:
         """Cancel a connection owner task and track it until it finishes."""
@@ -918,6 +931,10 @@ class MCPClient:
 
     async def cleanup(self) -> None:
         """Clean up resources by cancelling the connection owner task."""
+        # Invalidate in-flight discovery and retries held by old tool wrappers.
+        self.session = None
+        self._mcp_server_config = None
+        self.on_tools_changed = None
         # Cancel current and any old connection tasks via the shared helper so
         # all cancellation + tracking behaviour goes through one code path.
         if self._connection_task:

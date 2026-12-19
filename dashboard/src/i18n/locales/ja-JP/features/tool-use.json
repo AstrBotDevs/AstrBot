@@ -14,7 +14,7 @@
     "title": "MCP サーバー",
     "description": "MCP サーバーを管理します",
     "buttons": {
-      "refresh": "再読み込み",
+      "refresh": "ツール一覧を更新",
       "add": "サーバーを追加",
       "connect": "接続",
       "disconnect": "切断",
@@ -194,6 +194,8 @@
   },
   "messages": {
     "getServersError": "MCP サーバー一覧の取得に失敗しました：{error}",
+    "refreshToolsSuccess": "{name} のツール一覧を更新しました",
+    "refreshToolsError": "{name} のツール一覧を更新できませんでした。接続を確認して再試行してください。",
     "getToolsError": "関数ツール一覧の取得に失敗しました：{error}",
     "saveSuccess": "保存しました",
     "saveError": "保存に失敗しました：{error}",

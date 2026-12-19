@@ -286,6 +286,16 @@ async def test_mcp_server_by_name(
     return await _test_mcp_server(payload.server_name, body, service)
 
 
+@router.post("/mcp/servers/refresh")
+async def refresh_mcp_server_tools(
+    payload: McpServerByNameRequest,
+    _auth: AuthContext = Depends(require_mcp_scope),
+    service: ToolsService = Depends(get_service),
+):
+    """Refresh the named server's tools using its active connection."""
+    return await _run(lambda: service.refresh_mcp_server(payload.server_name))
+
+
 @router.patch("/mcp/servers/{server_name:path}/enabled")
 async def set_mcp_server_enabled(
     server_name: str,
