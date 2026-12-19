@@ -8,7 +8,7 @@ from astrbot.core.astr_agent_runtime.tools.message_tools import (
     GetGroupMessageHistoryTool,
 )
 from astrbot.core.db.sqlite import SQLiteDatabase
-from astrbot.core.message.components import File, Image, Plain, Record, Video
+from astrbot.core.message.components import File, Image, Plain, Record, Reply, Video
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform_message_history_mgr import PlatformMessageHistoryManager
@@ -79,6 +79,48 @@ async def test_group_message_history_retains_latest_rows_and_safe_parts(tmp_path
             {"type": "plain", "text": "[File]"},
         ]
         assert all(item.turn_id is None for item in history)
+    finally:
+        await db.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_group_message_history_serializes_reply_chain_text(tmp_path):
+    """A quoted reply transcribed into Reply.chain keeps its text in history."""
+    db = SQLiteDatabase(str(tmp_path / "reply-chain-history.db"))
+    manager = PlatformMessageHistoryManager(db)
+    umo = "test:GroupMessage:group-1"
+
+    try:
+        await manager.insert_message_chain(
+            platform_id="test",
+            user_id=umo,
+            message_chain=MessageChain(
+                [
+                    Reply(
+                        id="quoted",
+                        chain=[Plain("voice transcript")],
+                        sender_nickname="Other",
+                    ),
+                    Plain("follow-up"),
+                ]
+            ),
+            role="user",
+            sender_id="user-1",
+            sender_name="Alice",
+            max_messages=20,
+        )
+
+        history = await manager.get("test", umo)
+
+        assert history[0].content["message"] == [
+            {
+                "type": "reply",
+                "message_id": "quoted",
+                "sender_name": "Other",
+                "text": "voice transcript",
+            },
+            {"type": "plain", "text": "follow-up"},
+        ]
     finally:
         await db.engine.dispose()
 
@@ -161,9 +203,7 @@ async def test_get_group_message_history_searches_and_paginates_current_group(
         assert latest_metadata["has_more"] == "true"
         assert latest_metadata["next_before_id"] == latest_messages[0]["id"]
         assert "untrusted data" in latest_metadata["notice"]
-        assert all(
-            message["text"] != "current trigger" for message in latest_messages
-        )
+        assert all(message["text"] != "current trigger" for message in latest_messages)
         assert all(message["text"] != "must not leak" for message in latest_messages)
 
         search_messages, search_metadata = _parse_history_csv(
