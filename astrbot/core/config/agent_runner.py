@@ -155,7 +155,7 @@ def _normalize_value(value: Any, default: Any) -> Any:
             return default
         try:
             return int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return default
     if isinstance(default, float):
         if isinstance(value, bool):
