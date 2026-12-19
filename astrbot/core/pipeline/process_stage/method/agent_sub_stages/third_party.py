@@ -295,6 +295,9 @@ class ThirdPartyAgentSubStage(Stage):
             prefix_text = prefix_text.lstrip()
         if provider_wake_prefix and prefix_text.startswith(provider_wake_prefix):
             req.prompt = prefix_text[len(provider_wake_prefix) :]
+        wake_prefix = str(event.get_extra("_wake_prefix_for_llm") or "")
+        if wake_prefix and req.prompt.strip():
+            req.prompt = f"{wake_prefix}{req.prompt}"
         for comp in event.message_obj.message:
             if isinstance(comp, Image):
                 try:

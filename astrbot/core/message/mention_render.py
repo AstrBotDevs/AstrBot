@@ -38,14 +38,25 @@ def render_mention_body(
     has_mention = False
     self_label: str | None = None
     prefixes = [prefix for prefix in prefixes if prefix]
+    wake_prefix = str(event.get_extra("_consumed_wake_prefix") or "")
+    preserve_wake_prefix = bool(event.get_extra("_wake_prefix_for_llm"))
     for component in components:
         if isinstance(component, Plain):
             text = component.text or ""
             while prefixes and text.strip():
-                text = text.lstrip()
-                if not text.startswith(prefixes[0]):
+                stripped = text.lstrip()
+                leading = text[: len(text) - len(stripped)]
+                prefix = prefixes[0]
+                if not stripped.startswith(prefix):
                     return None
-                text = text[len(prefixes.pop(0)) :].lstrip()
+                prefixes.pop(0)
+                text = stripped[len(prefix) :]
+                if preserve_wake_prefix and prefix == wake_prefix:
+                    parts.append(
+                        leading + prefix + text[: len(text) - len(text.lstrip())]
+                    )
+                    preserve_wake_prefix = False
+                text = text.lstrip()
             parts.append(text)
         elif isinstance(component, At) and not isinstance(component, AtAll):
             label = str(component.name or "").strip() or str(component.qq or "").strip()
@@ -91,6 +102,9 @@ def supplement_mention_display(
     ]
     rendered = render_mention_body(event, prefixes)
     if rendered is None:
+        wake_prefix = str(event.get_extra("_wake_prefix_for_llm") or "")
+        if wake_prefix and prompt_has_text:
+            req.prompt = f"{wake_prefix}{req.prompt}"
         return
     body, self_label = rendered
     # The rendered body only replaces user-supplied text. Pipeline-provided
@@ -119,6 +133,7 @@ def follow_up_text(event: AstrMessageEvent) -> tuple[str, str | None]:
     """
     message_str = event.get_message_str() or ""
     reminder = None
+    wake_prefix = str(event.get_extra("_wake_prefix_for_llm") or "")
     rendered = render_mention_body(
         event,
         [str(event.get_extra("_consumed_wake_prefix") or "")],
@@ -129,6 +144,9 @@ def follow_up_text(event: AstrMessageEvent) -> tuple[str, str | None]:
             reminder = _self_reminder_text(event, self_label)
         if message_str.strip() and body:
             message_str = body
+            wake_prefix = ""
+    if wake_prefix and message_str.strip():
+        message_str = f"{wake_prefix}{message_str}"
     if quoted := ReplyChainParser().format_embedded_replies(event):
         message_str = f"{message_str}\n\n{quoted}" if message_str.strip() else quoted
     return message_str or event.get_message_outline(), reminder
