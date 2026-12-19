@@ -88,7 +88,7 @@ async def apply_persona(
     *,
     plugin_tools: ToolSet | None = None,
     plugin_skills: list[SkillInfo] | None = None,
-) -> None:
+) -> PersonaSelection:
     """Apply the selected persona, initial dialogue, skills, and registered tools.
 
     Args:
@@ -98,6 +98,10 @@ async def apply_persona(
         event: Event identifying the current session.
         plugin_tools: Core-authorized tools before persona selection.
         plugin_skills: Core-authorized skills before persona selection.
+
+    Returns:
+        The saved tool selection for filtering builtins after agent assembly,
+        or None when no selection applies.
     """
     event.set_extra("_trace_persona_id", None)
     if req.system_prompt is None:
@@ -159,6 +163,7 @@ async def apply_persona(
         req.func_tool = persona_toolset
     else:
         req.func_tool.merge(persona_toolset)
+    return persona.get("tools") if persona else None
 
 
 def apply_safety_instructions(

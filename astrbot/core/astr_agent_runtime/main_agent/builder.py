@@ -24,6 +24,7 @@ from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.provider import Provider
 from astrbot.core.provider.entities import ProviderRequest
+from astrbot.core.resource_settings import filter_builtin_tools_for_persona
 from astrbot.core.skills.skill_manager import SkillInfo
 from astrbot.core.star import agent_capabilities as plugins
 from astrbot.core.star.context import Context
@@ -134,7 +135,7 @@ async def build_main_agent(
         if req.func_tool is None:
             req.func_tool = ToolSet()
         req.func_tool.add_tool(SendMessageToUserTool())
-    await persona.apply_persona(
+    persona_tool_selection = await persona.apply_persona(
         req,
         config.provider_settings,
         plugin_context,
@@ -182,6 +183,13 @@ async def build_main_agent(
 
     if not await subagent.apply_subagents(req, plugin_context, event, runtime=runtime):
         return None
+
+    if req.func_tool is not None:
+        req.func_tool = ToolSet(
+            tools=filter_builtin_tools_for_persona(
+                persona_tool_selection, req.func_tool.tools
+            )
+        )
 
     # Final instructions describe the assembled capabilities and output mode.
     if (
