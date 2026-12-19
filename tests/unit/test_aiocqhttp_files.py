@@ -219,3 +219,34 @@ async def test_gocqhttp_file_segment_uses_segment_name_when_api_returns_only_url
     assert [(part.name, part.url) for part in files] == [
         ("example.pdf", "https://example.com/example.pdf")
     ]
+
+
+@pytest.mark.asyncio
+async def test_file_lookup_cancellation_propagates():
+    event = Event.from_payload(
+        {
+            "post_type": "message",
+            "message_type": "group",
+            "self_id": 123,
+            "user_id": 456,
+            "group_id": 789,
+            "sender": {"user_id": 456, "nickname": "Tester"},
+            "message_id": 5,
+            "message": [
+                {
+                    "type": "file",
+                    "data": {
+                        "file_id": "/cancelled",
+                        "name": "example.pdf",
+                    },
+                }
+            ],
+        }
+    )
+    adapter = AiocqhttpAdapter.__new__(AiocqhttpAdapter)
+    adapter.bot = SimpleNamespace(
+        call_action=AsyncMock(side_effect=asyncio.CancelledError)
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await adapter._convert_handle_message_event(event)

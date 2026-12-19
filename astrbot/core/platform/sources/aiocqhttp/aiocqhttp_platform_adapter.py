@@ -324,6 +324,8 @@ class AiocqhttpAdapter(Platform):
                             else:
                                 logger.error(f"获取文件失败: {ret}")
 
+                        except asyncio.CancelledError:
+                            raise
                         except ActionFailed as e:
                             logger.error(f"获取文件失败: {e}，此消息段将被忽略。")
                         except BaseException as e:
