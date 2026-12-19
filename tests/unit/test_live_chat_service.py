@@ -461,3 +461,22 @@ async def test_websocket_refresh_preserves_run_and_final_history(
             socket_task.cancel()
             await asyncio.gather(socket_task, return_exceptions=True)
         webchat_queue_mgr.remove_queues(session_id)
+
+
+@pytest.mark.asyncio
+async def test_cleanup_session_removes_ephemeral_live_queues():
+    service = _service()
+    session = service.create_session("alice")
+    webchat_queue_mgr.get_or_create_queue(session.conversation_id)
+    webchat_queue_mgr.get_or_create_back_queue("voice-msg", session.conversation_id)
+    webchat_queue_mgr.get_or_create_queue(session.session_id)
+
+    assert webchat_queue_mgr.has_queue(session.conversation_id)
+    assert webchat_queue_mgr.has_queue(session.session_id)
+
+    await service.cleanup_session(session)
+
+    assert not webchat_queue_mgr.has_queue(session.conversation_id)
+    assert webchat_queue_mgr.list_back_request_ids(session.conversation_id) == []
+    assert not webchat_queue_mgr.has_queue(session.session_id)
+    assert session.session_id not in service.sessions

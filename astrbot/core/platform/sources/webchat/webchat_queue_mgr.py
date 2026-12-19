@@ -13,7 +13,6 @@ class WebChatQueueMgr:
         self._back_queue_close_events: dict[str, asyncio.Event] = {}
         self._conversation_back_requests: dict[str, set[str]] = {}
         self._request_conversation: dict[str, str] = {}
-        self._queue_close_events: dict[str, asyncio.Event] = {}
         self._listener_tasks: dict[str, asyncio.Task] = {}
         self._listener_callback: Callable[[tuple], Awaitable[None]] | None = None
         self.queue_maxsize = queue_maxsize
@@ -23,7 +22,6 @@ class WebChatQueueMgr:
         """Get or create a queue for the given conversation ID"""
         if conversation_id not in self.queues:
             self.queues[conversation_id] = asyncio.Queue(maxsize=self.queue_maxsize)
-            self._queue_close_events[conversation_id] = asyncio.Event()
             self._start_listener_if_needed(conversation_id)
         return self.queues[conversation_id]
 
@@ -110,10 +108,6 @@ class WebChatQueueMgr:
         """Remove input queue and listener for the given conversation ID"""
         self.queues.pop(conversation_id, None)
 
-        close_event = self._queue_close_events.pop(conversation_id, None)
-        if close_event is not None:
-            close_event.set()
-
         task = self._listener_tasks.pop(conversation_id, None)
         if task is not None:
             task.cancel()
@@ -136,9 +130,6 @@ class WebChatQueueMgr:
 
     async def clear_listener(self) -> None:
         self._listener_callback = None
-        for close_event in list(self._queue_close_events.values()):
-            close_event.set()
-        self._queue_close_events.clear()
 
         listener_tasks = list(self._listener_tasks.values())
         for task in listener_tasks:
@@ -155,16 +146,19 @@ class WebChatQueueMgr:
             if not task.done():
                 return
         queue = self.queues.get(conversation_id)
-        close_event = self._queue_close_events.get(conversation_id)
-        if queue is None or close_event is None:
+        if queue is None:
             return
         task = asyncio.create_task(
-            self._listen_to_queue(conversation_id, queue, close_event),
+            self._listen_to_queue(conversation_id, queue),
             name=f"webchat_listener_{conversation_id}",
         )
         self._listener_tasks[conversation_id] = task
         task.add_done_callback(
-            lambda _: self._listener_tasks.pop(conversation_id, None)
+            lambda done: (
+                self._listener_tasks.pop(conversation_id, None)
+                if self._listener_tasks.get(conversation_id) is done
+                else None
+            )
         )
         logger.debug(f"Started listener for conversation: {conversation_id}")
 
@@ -172,21 +166,10 @@ class WebChatQueueMgr:
         self,
         conversation_id: str,
         queue: asyncio.Queue,
-        close_event: asyncio.Event,
     ):
         while True:
-            get_task = asyncio.create_task(queue.get())
-            close_task = asyncio.create_task(close_event.wait())
             try:
-                done, pending = await asyncio.wait(
-                    {get_task, close_task},
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                for task in pending:
-                    task.cancel()
-                if close_task in done:
-                    break
-                data = get_task.result()
+                data = await queue.get()
                 if self._listener_callback is None:
                     continue
                 try:
@@ -232,11 +215,6 @@ class WebChatQueueMgr:
                     )
             except asyncio.CancelledError:
                 break
-            finally:
-                if not get_task.done():
-                    get_task.cancel()
-                if not close_task.done():
-                    close_task.cancel()
 
 
 webchat_queue_mgr = WebChatQueueMgr()
