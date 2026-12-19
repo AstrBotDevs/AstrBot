@@ -184,29 +184,23 @@ def filter_builtin_tools_for_persona(selection: PersonaSelection, tools) -> list
     if not isinstance(selection, list):
         return candidates
 
-    builtin_groups: list[SourceSelectionGroup] = []
-    for entry in selection:
-        if not isinstance(entry, dict):
-            continue
-        try:
-            group = SourceSelectionGroup.model_validate(entry)
-        except ValueError:
-            continue
-        if group.kind == "tool" and group.source == "astrbot":
-            builtin_groups.append(group)
-
+    # An invalid explicit group must not fall back to unrestricted builtins.
+    builtin_groups = [
+        entry
+        for entry in selection
+        if isinstance(entry, dict)
+        and entry.get("kind") == "tool"
+        and entry.get("source") == "astrbot"
+    ]
     if not builtin_groups:
         return candidates
-    if any(group.items is None for group in builtin_groups):
-        return candidates
 
-    allowed_builtins = {
-        name for group in builtin_groups for name in (group.items or [])
-    }
+    refs = [tool_ref(tool) for tool in candidates]
+    allowed = set(selected_members(builtin_groups, "tool", refs))
     return [
         tool
-        for tool in candidates
-        if tool_ref(tool).source != "astrbot" or tool.name in allowed_builtins
+        for tool, ref in zip(candidates, refs, strict=True)
+        if ref.source != "astrbot" or ref in allowed
     ]
 
 

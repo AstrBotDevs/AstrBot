@@ -98,6 +98,10 @@ async def apply_persona(
         event: Event identifying the current session.
         plugin_tools: Core-authorized tools before persona selection.
         plugin_skills: Core-authorized skills before persona selection.
+
+    Returns:
+        The saved tool selection for filtering builtins after agent assembly,
+        or None when no selection applies.
     """
     event.set_extra("_trace_persona_id", None)
     if req.system_prompt is None:

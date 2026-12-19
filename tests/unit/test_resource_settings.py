@@ -188,6 +188,23 @@ def test_filter_builtin_tools_for_persona_honors_explicit_astrbot_selection():
     ) == [builtin_history, plugin_tool]
 
 
+def test_invalid_builtin_group_does_not_enable_every_tool():
+    from astrbot.core.astr_agent_runtime.tools.message_tools import (
+        SendMessageToUserTool,
+    )
+    from astrbot.core.resource_settings import filter_builtin_tools_for_persona
+
+    send = SendMessageToUserTool()
+    group = {"kind": "tool", "source": "astrbot"}
+    assert filter_builtin_tools_for_persona([group], [send]) == []
+    assert filter_builtin_tools_for_persona([{**group, "items": None}], [send]) == [
+        send
+    ]
+    assert filter_builtin_tools_for_persona(
+        [group, {**group, "items": [send.name]}], [send]
+    ) == [send]
+
+
 def test_filter_builtin_tools_for_persona_allows_disabling_all_builtins():
     from astrbot.core.resource_settings import filter_builtin_tools_for_persona
 
