@@ -9,7 +9,7 @@ import urllib.parse
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from deprecated import deprecated
@@ -26,6 +26,9 @@ from astrbot.core.resource_settings import (
     update_setting,
 )
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
+
+if TYPE_CHECKING:
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
 DEFAULT_MCP_CONFIG = {"mcpServers": {}}
 
@@ -481,9 +484,27 @@ class FunctionToolManager:
             tool_set.add_tool(_PermissionGuardedTool(tool, self))
         return tool_set
 
-    def get_registered_tools(self) -> list[FunctionTool]:
-        """Return permission-guarded tools before model names are deduplicated."""
-        return [_PermissionGuardedTool(tool, self) for tool in self.func_list]
+    def get_registered_tools(
+        self, *, event: AstrMessageEvent | None = None
+    ) -> list[FunctionTool]:
+        """Return permission-guarded tools before model names are deduplicated.
+
+        Args:
+            event: Optionally restrict candidates to the event's enabled plugins.
+
+        Returns:
+            Fresh guards in registration order. Permission checks still run on
+            every invocation.
+        """
+        candidates = self.func_list
+        if event is not None and event.plugins_name is not None:
+            from astrbot.core.star.agent_capabilities import filter_tools
+
+            # Defer schema validation and permission wrappers until after selection.
+            registered = ToolSet()
+            registered.tools.extend(candidates)
+            candidates = filter_tools(event, registered).tools
+        return [_PermissionGuardedTool(tool, self) for tool in candidates]
 
     @staticmethod
     def _log_safe_mcp_debug_config(cfg: dict) -> None:

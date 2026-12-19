@@ -385,10 +385,20 @@ def collect_plugin_capabilities(
         controls, installed skills and workspace skills are composed separately.
     """
     from astrbot.core.agent.tool import ToolSet
+    from astrbot.core.provider.func_tool_manager import FunctionToolManager
     from astrbot.core.skills.skill_manager import SkillManager
     from astrbot.core.star.agent_capabilities import filter_skills, filter_tools
 
-    registered = context.get_llm_tool_manager().get_registered_tools()
+    # Custom managers may implement only the original zero-argument method.
+    # Keep the final ownership check on their results and on wrapped MCP tools.
+    fetch = context.get_llm_tool_manager().get_registered_tools
+    if (
+        event.plugins_name is not None
+        and getattr(fetch, "__func__", None) is FunctionToolManager.get_registered_tools
+    ):
+        registered = fetch(event=event)
+    else:
+        registered = fetch()
     tools = ToolSet(tools=list(registered))
     tools = filter_tools(event, tools)
     settings = context.get_config(umo=event.unified_msg_origin).get(

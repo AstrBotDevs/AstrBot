@@ -4,6 +4,8 @@ This module tests the fix for issue #5821: when an MCP external tool shares a na
 with a disabled built-in tool, the MCP tool should not be removed as collateral damage.
 """
 
+from types import SimpleNamespace
+
 import jsonschema
 import pytest
 
@@ -36,6 +38,32 @@ def test_tool_validation_rechecks_mutations_and_preserves_python_types():
     with pytest.raises(jsonschema.ValidationError) as changed:
         ToolSet(tools=[tool])
     assert list(changed.value.path) == ["properties", "n", "minimum"]
+
+
+def test_session_excludes_hidden_tool_before_validating_duplicate_names(monkeypatch):
+    from astrbot.core.agent_input import collect_plugin_capabilities
+    from astrbot.core.star.star import StarMetadata, star_map
+
+    manager = FunctionToolManager()
+    visible, hidden, unowned = (make_tool("search") for _ in range(3))
+    for name, tool in (("visible", visible), ("hidden", hidden)):
+        tool.handler_module_path = name
+        monkeypatch.setitem(star_map, name, StarMetadata(name=name, author="test"))
+    manager.func_list = [visible, hidden, unowned]
+    # A schema mutated after registration must only affect sessions that use it.
+    hidden.parameters["type"] = "invalid"
+    context = SimpleNamespace(
+        get_llm_tool_manager=lambda: manager, get_config=lambda **_: {}
+    )
+    event = SimpleNamespace(
+        plugins_name=["visible"], unified_msg_origin="p:FriendMessage:1"
+    )
+
+    tools, _ = collect_plugin_capabilities(context, event)
+    assert [guard._wrapped for guard in tools.tools] == [visible, unowned]
+    event.plugins_name = None
+    with pytest.raises(jsonschema.ValidationError):
+        collect_plugin_capabilities(context, event)
 
 
 class TestToolSetAddTool:

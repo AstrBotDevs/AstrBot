@@ -63,13 +63,14 @@ def filter_tools(event: AstrMessageEvent, tools: ToolSet) -> ToolSet:
         The tool set restricted to the caller's enabled plugins.
     """
     if event.plugins_name is not None:
+        allowed = set(event.plugins_name)
         new_tool_set = ToolSet()
         for tool in tools.tools:
             if isinstance(tool, MCPTool):
                 # MCP tools are not owned by plugins.
                 new_tool_set.tools.append(tool)
                 continue
-            mp = tool.handler_module_path
+            mp = getattr(tool, "handler_module_path", None)
             if not mp:
                 # Tools without plugin ownership include subagent handoffs.
                 new_tool_set.tools.append(tool)
@@ -79,7 +80,7 @@ def filter_tools(event: AstrMessageEvent, tools: ToolSet) -> ToolSet:
                 # Preserve tools when their plugin ownership cannot be resolved.
                 new_tool_set.tools.append(tool)
                 continue
-            if plugin.name in event.plugins_name or plugin.reserved:
+            if plugin.name in allowed or plugin.reserved:
                 new_tool_set.tools.append(tool)
         return new_tool_set
     return tools
