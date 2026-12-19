@@ -24,6 +24,10 @@ from sqlalchemy import delete, select, update
 from astrbot.core import logger
 from astrbot.core.config.default import VERSION
 from astrbot.core.db import BaseDatabase
+from astrbot.core.db.migration.migra_provider_stats import (
+    migrate_provider_stats,
+    uses_legacy_provider_stats,
+)
 from astrbot.core.db.po import Attachment
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_data_path,
@@ -42,6 +46,8 @@ from .constants import (
 )
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from astrbot.core.knowledge_base.kb_mgr import KnowledgeBaseManager
 
 
@@ -382,7 +388,7 @@ class AstrBotImporter:
                 result.valid = True
 
                 # 检查版本兼容性
-                version_check = self._check_version_compatibility(result.backup_version)
+                version_check = self._check_version_compatibility(manifest)
                 result.version_status = version_check["status"]
                 result.can_import = version_check["can_import"]
 
@@ -399,16 +405,16 @@ class AstrBotImporter:
             result.error = f"检查备份文件失败: {e}"
             return result
 
-    def _check_version_compatibility(self, backup_version: str) -> dict:
-        """检查版本兼容性
+    def _check_version_compatibility(self, manifest: dict) -> dict:
+        """Check the version policy shared by backup preview and restore.
 
-        规则：
-        - 主版本（前两位，如 4.9）必须一致，否则拒绝
-        - 小版本（第三位，如 4.9.1 vs 4.9.2）不同时，警告但允许导入
+        Args:
+            manifest: Backup metadata, including its source schema and table list.
 
         Returns:
-            dict: {status, can_import, message}
+            Version status, import eligibility and a message for the dashboard.
         """
+        backup_version = manifest.get("astrbot_version")
         if not backup_version:
             return {
                 "status": "major_diff",
@@ -420,8 +426,25 @@ class AstrBotImporter:
         backup_major = _get_major_version(backup_version)
         current_major = _get_major_version(VERSION)
 
-        # 比较主版本
-        if VersionComparator.compare_version(backup_major, current_major) != 0:
+        # A v4.32+ installation can migrate older v4 archives that contain
+        # per-turn usage. Keep the usual version policy for other archives.
+        schema = manifest.get("schema_version")
+        tables = manifest.get("tables")
+        declared_main = tables.get("main_db") if isinstance(tables, dict) else None
+        can_migrate_usage = (
+            not uses_legacy_provider_stats(VERSION)
+            and uses_legacy_provider_stats(backup_version)
+            and backup_major.startswith("4.")
+            and current_major.startswith("4.")
+            and isinstance(schema, dict)
+            and schema.get("main_db") == "v4"
+            and isinstance(declared_main, list)
+            and "provider_stats" in declared_main
+        )
+        if (
+            VersionComparator.compare_version(backup_major, current_major) != 0
+            and not can_migrate_usage
+        ):
             return {
                 "status": "major_diff",
                 "can_import": False,
@@ -545,11 +568,12 @@ class AstrBotImporter:
                         if isinstance(manifest.get("tables"), dict)
                         else None
                     )
-                    if mode == "replace" and isinstance(declared_tables, list):
+                    if isinstance(declared_tables, list):
                         missing = [
                             t
                             for t in declared_tables
-                            if (t == "conversations" or t in MAIN_DB_MODELS)
+                            if (mode == "replace" or t == "provider_stats")
+                            and (t == "conversations" or t in MAIN_DB_MODELS)
                             and (not isinstance(main_data, dict) or t not in main_data)
                         ]
                         if missing:
@@ -671,7 +695,7 @@ class AstrBotImporter:
             raise ValueError("备份文件缺少版本信息")
 
         # 使用新的版本兼容性检查
-        version_check = self._check_version_compatibility(backup_version)
+        version_check = self._check_version_compatibility(manifest)
 
         if version_check["status"] == "major_diff":
             raise ValueError(version_check["message"])
@@ -773,14 +797,16 @@ class AstrBotImporter:
                         f"Unsafe kb_id in KB table {table_name}: {kb_id!r}"
                     )
 
-    async def _clear_main_db(self, session: Any | None = None) -> None:
+    async def _clear_main_db(self, session: "AsyncSession | None" = None) -> None:
         """清空主数据库所有表"""
 
-        async def _delete_tables(active_session: Any) -> None:
+        async def _delete_tables(active_session: "AsyncSession") -> None:
             # Replace restores also invalidate device trust on the target instance.
             for table_name, model_class in reversed(
                 (MAIN_DB_MODELS | EXCLUDED_MAIN_DB_MODELS).items()
             ):
+                if table_name == "provider_stats" and not uses_legacy_provider_stats():
+                    continue
                 try:
                     await active_session.execute(delete(model_class))
                     logger.debug(f"已清空表 {table_name}")
@@ -877,7 +903,7 @@ class AstrBotImporter:
             linearize_legacy_events,
             migrate_conversations,
         )
-        from astrbot.core.db.po import ConversationV2
+        from astrbot.core.db.po import ConversationV2, ProviderStat
 
         if data.get("conversations") and data.get("conversations_v3"):
             raise ValueError("Backup contains ambiguous V2 and V3 conversations")
@@ -946,8 +972,13 @@ class AstrBotImporter:
                 await session.execute(text("PRAGMA defer_foreign_keys=ON"))
                 if clear_existing:
                     await self._clear_main_db(session=session)
+                connection = await session.connection()
+                restore_provider_stats = (
+                    "provider_stats" in data and not uses_legacy_provider_stats()
+                )
+                if restore_provider_stats:
+                    await connection.run_sync(ProviderStat.__table__.create)
                 if "conversations" in data:
-                    connection = await session.connection()
                     await connection.run_sync(
                         lambda conn: ConversationV2.__table__.create(
                             conn, checkfirst=True
@@ -984,6 +1015,10 @@ class AstrBotImporter:
                             session.add(obj)
                             count += 1
                         except Exception as e:
+                            if table_name in {"provider_stats", "chat_request_stats"}:
+                                raise ValueError(
+                                    "Invalid historical usage in backup"
+                                ) from e
                             if clear_existing or table_name in {
                                 "conversations",
                                 "conversations_v3",
@@ -999,6 +1034,8 @@ class AstrBotImporter:
                     imported[table_name] = count
                     logger.debug(f"导入表 {table_name}: {count} 条记录")
                 await session.flush()
+                if restore_provider_stats:
+                    await migrate_provider_stats(connection)
                 if "conversations" in data:
                     await migrate_conversations(
                         self.main_db.conversation_store, session=session

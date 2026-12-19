@@ -121,6 +121,36 @@ def temp_config_file(temp_data_dir: Path) -> Path:
 
 
 @pytest.fixture
+def historical_turns():
+    from astrbot.core.db.po import ProviderStat
+
+    return [
+        ProviderStat(
+            id=1,
+            umo="bot:group:1",
+            provider_id="old",
+            conversation_id="c1",
+            token_input_other=13,
+            token_input_cached=5,
+            token_output=7,
+            status="aborted",
+            start_time=2.0,
+            end_time=4.5,
+            time_to_first_token=0.25,
+        ),
+        ProviderStat(
+            id=2,
+            umo="bot:group:2",
+            provider_id="external",
+            agent_type="external",
+            token_input_other=2,
+            token_input_cached=3,
+            token_output=4,
+        ),
+    ]
+
+
+@pytest.fixture
 def temp_db_file(temp_data_dir: Path) -> Path:
     """创建临时数据库文件路径。"""
     return temp_data_dir / "test.db"
