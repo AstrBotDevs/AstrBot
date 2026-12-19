@@ -27,6 +27,7 @@ from astrbot.core.db.po import (
     CommandConfig,
     CommandConflict,
     ConversationEvent,
+    ConversationRevision,
     ConversationV3,
     CronJob,
     Persona,
@@ -736,7 +737,14 @@ class SQLiteDatabase(BaseDatabase):
             return await self.conversation_store.read_result(session, conv)
 
     async def update_conversation(
-        self, cid, title=None, persona_id=None, content=None, token_usage=None
+        self,
+        cid,
+        title=None,
+        persona_id=None,
+        content=None,
+        token_usage=None,
+        *,
+        expected_revision: ConversationRevision | None = None,
     ):
         async with self.get_db() as session:
             row = (
@@ -761,11 +769,19 @@ class SQLiteDatabase(BaseDatabase):
             if token_usage is not None:
                 payload["token_usage"] = token_usage
             drafts.append({"type": "conversation.updated", "payload": payload})
+        if expected_revision is not None:
+            expected_head = expected_revision.head_seq
+            expected_leaf = expected_revision.leaf_event_id
+        else:
+            # Only a non-empty history depends on the previously selected leaf.
+            expected_head = NOT_GIVEN
+            expected_leaf = leaf_event_id if content else NOT_GIVEN
         await self.conversation_store.append(
             cid,
             drafts,
             history=content,
-            expected_leaf=leaf_event_id if content else NOT_GIVEN,
+            expected_head=expected_head,
+            expected_leaf=expected_leaf,
         )
         return await self.get_conversation_by_id(cid)
 

@@ -8,7 +8,8 @@ from astrbot.core.pipeline.process_stage.method import star_request
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.filter.regex import RegexFilter
-from astrbot.core.star.star_handler import EventType
+from astrbot.core.star.star import StarMetadata
+from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
 from astrbot.dashboard.services.plugin_service import PluginService
 
 
@@ -83,15 +84,10 @@ async def test_event_hook_trace_category(monkeypatch, hook_type, category, fails
         "get_handlers_by_event_type",
         MagicMock(return_value=[handler]),
     )
-    monkeypatch.setitem(
-        context_utils.star_map,
-        "test_plugin",
-        SimpleNamespace(
-            name="test_plugin",
-            display_name="Test Plugin",
-            plugin_id="author/test_plugin",
-        ),
+    plugin = StarMetadata(
+        name="test_plugin", author="author", display_name="Test Plugin"
     )
+    monkeypatch.setitem(context_utils.star_map, "test_plugin", plugin)
     extras = {}
     event = MagicMock()
     event._extras = extras
@@ -108,6 +104,14 @@ async def test_event_hook_trace_category(monkeypatch, hook_type, category, fails
         assert record.kwargs["handler_type"] == hook_type.name
         assert "module" not in record.kwargs
     assert records[-1].kwargs["status"] == ("error" if fails else "success")
+    status = plugin._activity.snapshot(plugin.runtime_kind, "ready")
+    assert status["calls"]["failed"] == int(fails)
+    assert status["calls"]["active"] == 0
+    if fails:
+        assert (
+            status["last_error"]["invocation_id"] == records[0].kwargs["invocation_id"]
+        )
+        assert "test failure" not in str(status)
     assert extras == {}
 
 
@@ -144,3 +148,22 @@ async def test_nested_command_details_preserve_handler_identity(monkeypatch):
     for command, child in zip(("first", "second"), group_component["subcommands"]):
         assert child["handler_full_name"] == f"test_plugin.handle_{command}"
         assert child["description"] == f"Description for {command}"
+
+
+@pytest.mark.asyncio
+async def test_cancelled_pipeline_closes_suspended_handler_immediately():
+    closed = False
+
+    async def handler(event):
+        nonlocal closed
+        try:
+            yield "first"
+            pytest.fail("A closed handler must not resume after a yield")
+        finally:
+            closed = True
+
+    registration = StarHandlerMetadata.create(EventType.AdapterMessageEvent, handler)
+    stream = context_utils.call_handler(MagicMock(), registration)
+    assert await anext(stream) == "first"
+    await stream.aclose()
+    assert closed

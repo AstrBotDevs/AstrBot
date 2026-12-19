@@ -1,0 +1,136 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from astrbot_sdk.errors import NotFound
+
+from astrbot.core.agent.tool import FunctionTool
+from astrbot.core.message.components import Image
+from astrbot.core.platform.astr_message_event import event_context
+from astrbot.core.provider.entities import LLMResponse, ProviderMeta, ProviderType
+from astrbot.core.star.sdk_bridge.services.llm import LLMGenerateService
+from astrbot.core.utils.llm_metadata import LLM_METADATAS
+from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
+
+
+@pytest.mark.asyncio
+async def test_generate_rejects_foreign_tools(monkeypatch, mock_context, mock_provider):
+    foreign_tool = FunctionTool(
+        name="foreign",
+        description="A tool owned by another plugin",
+        parameters={"type": "object", "properties": {}},
+        handler_module_path="other.plugin",
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.services.llm.llm_tools",
+        SimpleNamespace(get_func=lambda name: foreign_tool),
+    )
+    plugin_service = LLMGenerateService(mock_context, module_path="sdk_bridge.plugin")
+    with pytest.raises(NotFound, match="active plugin tool not found"):
+        await plugin_service.handle("generate", {"tools": ["foreign"]})
+    mock_provider.text_chat.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_closing_bridge_stream_releases_provider(mock_context, mock_provider):
+    closed = False
+
+    async def provider_stream():
+        nonlocal closed
+        try:
+            yield LLMResponse(role="assistant", completion_text="first")
+        finally:
+            closed = True
+
+    # Retain the iterator so garbage collection cannot mask a missing aclose().
+    mock_provider.text_chat_stream.return_value = provider_stream()
+    stream = await LLMGenerateService(mock_context).handle("generate_stream", {})
+    assert (await anext(stream)).delta == "first"
+    await stream.aclose()
+    assert closed
+
+
+@pytest.mark.asyncio
+async def test_bridge_llm_end_to_end(
+    tmp_path, mock_context, mock_provider, monkeypatch
+):
+    mock_provider.meta.return_value = ProviderMeta(
+        id="test-provider",
+        model="fake",
+        type="fake",
+        provider_type=ProviderType.CHAT_COMPLETION,
+    )
+    mock_provider.provider_config.update(
+        modalities=["image", "tool_use"], max_context_tokens=4096
+    )
+    monkeypatch.setitem(
+        LLM_METADATAS, "fake", {"limit": {"context": 8192, "output": 1024}}
+    )
+    mock_context.provider_manager.embedding_provider_insts = [
+        SimpleNamespace(
+            meta=lambda: ProviderMeta(
+                "embed", "vector", "fake", ProviderType.EMBEDDING
+            ),
+            get_dim=lambda: 768,
+        )
+    ]
+    mock_provider.text_chat.return_value = LLMResponse(
+        role="tool",
+        tools_call_ids=["call-1"],
+        tools_call_name=["sdk_test_weather"],
+        tools_call_args=[{"city": "Shanghai"}],
+        tools_call_extra_content={"call-1": {"google": {"thought_signature": "c2ln"}}},
+    )
+
+    async def stream(**kwargs):
+        url = kwargs["contexts"][0]["content"][0]["image_url"]["url"]
+        assert Path(url).read_bytes() == b"frame"
+        for piece in ("hel", "lo"):
+            yield LLMResponse(role="assistant", completion_text=piece)
+
+    mock_provider.text_chat_stream = stream
+    root = tmp_path / "llm_bridge_e2e"
+    write_sdk_plugin(
+        root,
+        """
+from astrbot_sdk import MessageEvent, Star, on
+from astrbot_sdk.conversations import ImagePart, Message
+from astrbot_sdk.llm import ProviderKind
+
+class TestPlugin(Star):
+    @on.tool("sdk_test_weather", description="Get the weather for a city")
+    async def weather(self, city: str):
+        raise AssertionError("generate executed the tool")
+
+    @on.command("ask")
+    async def ask(self, event: MessageEvent):
+        chat = await self.context.llm.current_provider(ProviderKind.CHAT)
+        assert chat.modalities == ("image", "tool_use")
+        assert (chat.max_context_tokens, chat.max_output_tokens) == (4096, 1024)
+        assert chat.dimension is None
+        [embed] = await self.context.llm.list_providers(ProviderKind.EMBEDDING)
+        assert embed.dimension == 768 and embed.modalities == ()
+        response = await self.context.llm.generate("weather?", tools=("sdk_test_weather",))
+        [call] = response.tool_calls
+        assert call.extra_content == {"google": {"thought_signature": "c2ln"}}
+        image = Message("user", (ImagePart(event.message.chain[0].source),))
+        chunks = [chunk.delta async for chunk in self.context.llm.stream("hello", messages=(image,))]
+        yield event.plain_result(f"{call.id}:{call.name}:{call.arguments['city']}:{'|'.join(chunks)}")
+""",
+        capabilities=[{"id": "llm.generate"}, {"id": "llm.tool.register"}],
+    )
+    bridge = SDKTestPlugin(root, mock_context)
+    try:
+        await bridge.start()
+        event = core_event("ask", Image.fromBytes(b"frame"))
+        with event_context(event):
+            await bridge.invoke("ask", event)
+        assert (
+            event.get_result().chain[0].text
+            == "call-1:sdk_test_weather:Shanghai:hel|lo"
+        )
+        assert mock_provider.text_chat.await_args.kwargs["func_tool"].names() == [
+            "sdk_test_weather"
+        ]
+    finally:
+        await bridge.stop()

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from types import ModuleType
-from typing import TYPE_CHECKING, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
 from astrbot.core.config import AstrBotConfig
+
+from .runtime.status import PluginActivity
 
 PLUGIN_METADATA_FILENAMES = ("metadata.yaml", "metadata.yml")
 
@@ -26,6 +29,13 @@ class PluginContributor(TypedDict):
 
 
 type PluginFunding = dict[str, str | list[str]]
+
+
+class PluginRuntimeKind(StrEnum):
+    """Core runtime responsible for an installation, independent of transport."""
+
+    IN_PROCESS = "in_process"
+    SDK = "sdk"
 
 
 @dataclass
@@ -68,6 +78,11 @@ class StarMetadata:
     import_deferred: bool = field(default=False, init=False, repr=False, compare=False)
     """Only the disabled plugin's manifest has been registered."""
 
+    startup_state: Literal["waiting_dependency", "starting"] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+    """Pending initialization, including time spent waiting for other plugins."""
+
     initialized: bool = field(default=False, init=False, repr=False, compare=False)
     """Whether the active plugin instance completed initialization."""
 
@@ -96,13 +111,23 @@ class StarMetadata:
     """插件自带的国际化文案，按 locale 分组。"""
 
     views: list[ViewSpec] = field(default_factory=list)
-    """插件注册的 Views 元数据。"""
+    """Declared views, resolved to available entries when the runtime loads."""
 
     contributors: list[PluginContributor] = field(default_factory=list)
     links: dict[str, str | PluginFunding] = field(default_factory=dict)
 
     services: list[str] = field(default_factory=list)
     """Service names discovered from stubs or published during initialization."""
+
+    runtime_kind: PluginRuntimeKind = PluginRuntimeKind.IN_PROCESS
+    """Runtime selected for this installation, even while it is disabled."""
+
+    _external: bool = field(default=False, repr=False, compare=False)
+    """Whether the installation is a remote slot with no local plugin directory."""
+
+    _activity: PluginActivity = field(
+        default_factory=PluginActivity, init=False, repr=False, compare=False
+    )
 
     @property
     def plugin_id(self) -> str:

@@ -292,6 +292,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         conversation_event_sink: Callable[[AgentResponse], Awaitable[bool]]
         | None = None,
         fallback_context_limits: dict[str, int] | None = None,
+        history_prefix_length: int | None = None,
         **kwargs: T.Any,
     ) -> None:
         self._events = AgentEventStream[RunnerEventPayload | AgentResponse]()
@@ -378,8 +379,11 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 0,
                 Message(role="system", content=request.system_prompt),
             )
-        # The previous report covers history and the system prompt.
+        # The previous report excludes messages appended by request hooks.
         self._usage_prefix_length: int | None = len(messages)
+        if history_prefix_length is not None:
+            prefix = history_prefix_length + int(bool(request.system_prompt))
+            self._usage_prefix_length = prefix if 0 <= prefix <= len(messages) else None
         if (
             request.prompt is not None
             or request.image_urls

@@ -11,6 +11,7 @@ from astrbot.core.star.filter.permission import (
     PermissionType,
     PermissionTypeFilter,
 )
+from astrbot.core.star.runtime import in_process
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import (
     EventType,
@@ -67,7 +68,7 @@ def command(monkeypatch):
     registry = StarHandlerRegistry()
     registry.append(handler)
     metadata = StarMetadata(name="permission_probe", module_path=module)
-    for target in (management, star_manager):
+    for target in (management, star_manager, in_process):
         monkeypatch.setattr(target, "star_handlers_registry", registry)
         monkeypatch.setattr(target, "star_map", {module: metadata})
     saved = {}
@@ -137,11 +138,9 @@ async def test_plugin_load_restores_only_explicit_permission(
     if not existing_filter:
         handler.event_filters.pop(0)
     saved["alter_cmd"] = {"permission_probe": {"probe": config}}
-    manager = star_manager.PluginManager.__new__(star_manager.PluginManager)
+    manager = star_manager.PluginManager(MagicMock(), {})
     manager.plugin_store_path = str(tmp_path)
-    manager.conf_schema_fname = "config.schema.json"
-    manager.logo_fname = "logo.png"
-    manager.failed_plugin_dict = {}
+    manager.plugin_config_path = str(tmp_path / "config")
     monkeypatch.setattr(
         manager,
         "_get_plugin_modules",
@@ -164,3 +163,31 @@ async def test_plugin_load_restores_only_explicit_permission(
         expected = "shared_group_admin" if existing_filter else "everyone"
     assert management._determine_permission(handler) == expected
     assert metadata.star_handler_full_names == [handler.handler_full_name]
+
+
+@pytest.mark.asyncio
+async def test_explicit_permission_replaces_member_only_scope_on_edit_and_reload(
+    command,
+):
+    handler, metadata, saved = command
+    command_filter = handler.event_filters[-1]
+    handler.event_filters.clear()
+    handler.add_message_filters(roles=frozenset({"member"}), command=command_filter)
+    declared = handler.event_filters.copy()
+    assert management._determine_permission(handler) == "member"
+    assert not declared[0].filter(MagicMock(role="admin"), {})
+
+    await management.update_command_permission(handler.handler_full_name, "admin")
+    for reload in (False, True):
+        if reload:
+            handler.event_filters = declared.copy()
+            star_manager.PluginManager._apply_command_permissions(
+                metadata, saved["alter_cmd"]
+            )
+        assert len(handler.event_filters) == 2
+        assert handler.event_filters[-1] is command_filter
+        assert management._determine_permission(handler) == "admin"
+        assert handler.event_filters[0].filter(MagicMock(is_admin=lambda: True), {})
+        assert not handler.event_filters[0].filter(
+            MagicMock(is_admin=lambda: False), {}
+        )

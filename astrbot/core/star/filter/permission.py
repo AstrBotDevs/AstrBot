@@ -23,6 +23,16 @@ COMMAND_PERMISSION_TYPES = {
 }
 
 
+class SenderRoleFilter(HandlerFilter):
+    """Select a sender role without treating a mismatch as a permission denial."""
+
+    def __init__(self, role: str) -> None:
+        self.role = role
+
+    def filter(self, event: AstrMessageEvent, cfg: AstrBotConfig) -> bool:
+        return event.role == self.role
+
+
 class PermissionTypeFilter(HandlerFilter):
     def __init__(
         self, permission_type: PermissionType, raise_error: bool = True

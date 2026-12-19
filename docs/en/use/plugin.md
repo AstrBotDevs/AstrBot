@@ -58,7 +58,22 @@ On the **Info** tab, click a contributor’s name to visit their public homepage
 
 ### 3. Install and check that it loads
 
-Click **Install**, confirm the installation source, and wait for the operation to finish. Return to **Installed**, find the plugin, and check that it is open and has no loading errors.
+Select **Install** on the plugin card, check the source, and select **Next**. AstrBot downloads and stages the package, then shows the plugin name and version in the same dialog.
+
+For local SDK plugins, select **Show permission IDs** to inspect the capability IDs behind the requested permissions. For in-process plugins, the dialog explains that the plugin can access Core APIs and data directly.
+
+![Local SDK plugin permissions](./images/plugin-permissions-en.png)
+
+The dialog groups SDK permissions under **Special permissions** and **Basic permissions**. The list is read-only. Select **Back** to change the source or **Install** to proceed.
+
+- **Special permissions** list actions that can affect other plugins. For example, you can install a plugin that requires `plugin.reload` even when the host allows no reload targets. Installation leaves the list of allowed targets unchanged.
+- **Basic permissions** include plugin storage, attachment transfers, and reply language lookup (`session.locale`) by default. A plugin can declare additional basic permissions. For example, `persona.read` lets it read each persona’s system prompt and see which persona a session uses.
+
+AstrBot waits for confirmation before installing dependencies or starting the plugin. Going back, cancelling, or leaving the decision unanswered for ten minutes discards the staged package.
+
+AstrBot installs the SDK and dependencies for local SDK plugins. By default, the SDK version matches Core's. The first installation may need network access to download packages missing from the local cache. After installation, check **Installed** for loading errors.
+
+At startup or during a full reload, AstrBot can group local Python SDK plugins that have compatible dependencies and request only basic permissions. Up to five plugins share a Runner process and Python virtual environment. If one plugin blocks the event loop or crashes the process, the others in its group are affected. A plugin installed, updated, or reloaded individually starts in a dedicated Runner.
 
 If the plugin card is marked **Failed to load**, read the error on the card and follow the [troubleshooting advice](#troubleshooting).
 
@@ -87,7 +102,7 @@ The market is a place to discover and install community plugins. Installed plugi
 The market provides search and sorting. Category options come from the selected market source. Beginners can usually use the **default plugin source**. If needed, use plugin source management to add or switch custom sources. A source determines the plugin list you browse; adding a source does not install all its plugins.
 
 ::: warning Understand the source before installing
-Plugins run in AstrBot's Python environment. Install plugins from sources you trust. Inclusion in the market does not guarantee stability or security. Agent local isolation settings restrict agent execution; they do not automatically isolate arbitrary plugin code.
+Install plugins from sources you trust. Inclusion in the market does not guarantee stability or security. In-process plugins share Core's Python environment. Each local SDK group keeps its Python packages separate from Core and other groups. Plugins can still access files and networks allowed by the operating system. Agent local isolation settings apply to agent execution and do not automatically restrict plugin code.
 :::
 
 For authors, **Submit My Extension** at the bottom of the market opens the [AstrBot Cloud publishing page](https://cloud.astrbot.app/publish). See [Publishing Plugins](../dev/star/plugin-publish.md) for the full process.
@@ -102,14 +117,14 @@ The WebUI blocks installation when the plugin's declared AstrBot version range e
 
 1. Select **Install from URL**.
 2. Enter the plugin's Git repository URL supplied by its author, such as `https://github.com/author/plugin-repository`.
-3. Confirm the source, install, and check its status on the **Installed** page.
+3. Check the source and select **Next**. Review the plugin details, select **Install**, and check its status on the **Installed** page.
 
 Use the code repository URL, rather than a tutorial, a WebUI address, or an arbitrary webpage.
 
 ### Install from a file
 
 1. Obtain the plugin's `.zip` package from its author.
-2. Select **Install from File**, upload the ZIP, and install it.
+2. Select **Install from File**, choose the ZIP, and select **Next**. Review the plugin details and select **Install**.
 3. Check that it loads, then configure and use it as documented.
 
 The archive must contain a complete AstrBot plugin. A standalone Python file, MCP configuration, or Skills archive is not a plugin installation package. Installing from a file also does not guarantee offline operation: installing dependencies or accessing external services may still require network access.
@@ -131,6 +146,22 @@ The following settings control different things:
 
 **First check that the plugin is open, then check the profile and persona used by the current conversation.** Selecting a closed plugin in a profile does not open it. If you route platforms or conversations to different profiles, edit the one that actually applies.
 
+### Check plugin runtime status
+
+Open a plugin under **Plugins → Installed** and select **Info**. The **Runtime** row is collapsed by default and refreshes every five seconds. Expand it to view call counts and versions or to refresh manually. If the badge says **Unhealthy**, expand the row to see whether the plugin failed to load, is waiting to reconnect, or has an open circuit.
+
+![Plugin runtime status and SDK versions](./images/plugin-runtime-en.png)
+
+At startup, AstrBot loads SDK plugins in the background. The dashboard and unrelated plugins can start while a plugin is still loading. **Waiting for connection** means the external Runner has yet to connect. **Waiting for dependencies** means the plugin needs other plugins to be ready. In either case, the plugin starts automatically once the wait is over.
+
+If a plugin is waiting or shows **Starting**, wait for **Healthy** before sending commands. AstrBot does not queue or replay messages for plugins that are still starting.
+
+- **In progress** counts unfinished calls. The page shows up to five of the longest running calls. Elapsed time includes waits between generator yields. Search the logs for a call ID to investigate.
+- **Failed** and **Cancelled** are counted separately. Automatic restarts and reconnections preserve the counts. Reloading the plugin resets them. The last error includes the error category, time, and call identifiers when available.
+- **SDK plugins** also show the SDK package and RPC protocol versions from the Runner’s last successful connection, along with the latest heartbeat. If an external Runner disconnects, check its process and network. If the circuit opens after repeated failures, check the logs before reloading the plugin.
+
+The **SDK versions supported by Core** field currently shows `>=0.0.1a1,<1.0`. When the Runner connects, it reports the SDK package version it loaded. If that version falls outside the Core range, AstrBot logs a warning and still tries to start the plugin. An incompatible RPC protocol or an invalid version format prevents startup.
+
 ### Update, reload, close, or delete
 
 On the **Installed** page, you can:
@@ -145,7 +176,16 @@ On the **Installed** page, you can:
 
 Plugins with an available update are listed first so you can handle them before anything else; they return to their original position once updated.
 
-Pay attention to the options for deleting plugin configuration files and persistent data. Leave the corresponding option unchecked if you want to retain settings or business data.
+Disabled local plugins stay disabled across updates and restarts. This also applies when an update changes the entry point or switches from in-process to SDK execution, provided the installation directory, author, and plugin name stay the same. Until you enable the plugin, AstrBot defers importing in-process plugins with complete metadata and skips Runner startup for disabled SDK plugins.
+
+Local SDK updates require confirmation for new permissions, scope changes, or optional permissions that become required. You can skip individual plugins during batch updates. The old version continues running while AstrBot prepares the new dependencies. If calls are still active at switch time, retry when the plugin is idle. If the new version fails to load, AstrBot attempts to restore the original version and settings.
+
+The **Also delete plugin configuration file** and **Also delete plugin persistent data** options are independent. By default, AstrBot keeps both settings and data.
+
+- If you delete persistent data, AstrBot removes the plugin’s local data, key-value records, and uploaded attachments. It keeps copies used by conversation history.
+- If the plugin uses an external Runner, uninstalling only unregisters it from Core. Deleting data affects only data stored by Core. The Runner keeps its files.
+- Local SDK plugins use `data/plugin_data/<installation-directory>/`. AstrBot moves legacy data only when it can verify the owner and the destination does not exist. If both directories contain data, AstrBot keeps both and logs a warning.
+- If a nonempty destination matches the old `author_name` pattern and has no ownership record, AstrBot stops loading that plugin. Back up the directory and move it aside, reload the plugin to create its new directory, then verify and restore only files that belong to it.
 
 ## Plugins, MCP, and Skills
 
@@ -169,7 +209,8 @@ For URL installations, check the repository address. For file installations, che
 
 The **Failed to Load Plugins** panel at the top of **Installed** lists the affected plugins and their errors. You can also read the error on a card marked **Failed to load** or open **Data & Logs → Logs** for details.
 
-- **Missing Python dependency**: install the dependency as documented by the plugin. The logs page also provides a Pip package installation option. Install into the Python environment actually running AstrBot; with Docker, installing only on the host is insufficient.
+- If a **local SDK plugin** reports a missing Python package, check that AstrBot can reach the package source. Installing a package in Core's environment does not make it available to the plugin. If the author omitted a dependency, ask them to add it and reload the updated plugin.
+- If an **in-process plugin** reports a missing Python package, follow the plugin's instructions to install it in the environment running AstrBot. You can use the Pip installation option on the logs page. For Docker deployments, install it inside the container.
 - **Missing external program or service**: configure the required program, account, or service according to the plugin documentation.
 - **Code errors or incompatible versions**: check the plugin and AstrBot versions, review known issues, and contact the author if necessary.
 

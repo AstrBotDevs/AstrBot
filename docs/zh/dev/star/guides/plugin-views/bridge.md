@@ -491,7 +491,7 @@ allow-scripts allow-forms allow-downloads
 
 ## 调试建议
 
-- 视图没出现：检查 `views/<view_name>/index.html` 是否存在、插件是否启用、插件详情页是否已刷新。
+- 如果视图没出现，请检查 `views/<view_name>/index.html` 是否存在，并确认插件已启用。新增或重命名视图后，先重载插件，再刷新插件详情页。
 - bridge 不存在：确认脚本在 bridge SDK 注入之后运行；推荐使用外部 `type="module"` 脚本。
 - API 未匹配：确认注册路由包含插件名前缀，例如 `/{PLUGIN_NAME}/stats`，而视图端 endpoint 是 `stats`。
 - query 或 JSON 为空：GET 参数放到 `apiGet(endpoint, params)`，POST JSON 放到 `apiPost(endpoint, body)`。

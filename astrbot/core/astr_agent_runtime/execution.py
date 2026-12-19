@@ -38,6 +38,7 @@ async def create_native_runner(
     agent_context: "AstrAgentContext",
     *,
     fallback_providers: list["Provider"] | None = None,
+    history_prefix_length: int | None = None,
     writer: "ConversationEventWriter | None" = None,
 ) -> AgentRunner:
     """Initialize the native loop identically for main and delegated requests.
@@ -49,6 +50,7 @@ async def create_native_runner(
         config: Effective execution settings for this session.
         agent_context: Current permissions, event and session identity.
         fallback_providers: Already-selected image-compatible fallbacks, if any.
+        history_prefix_length: History count before request hooks appended messages.
         writer: Host-owned writer for this conversation, when bound.
 
     Returns:
@@ -64,7 +66,8 @@ async def create_native_runner(
     from astrbot.core.utils.llm_metadata import LLM_METADATAS
 
     def _resolve_max_context_tokens(candidate: "Provider") -> int:
-        model_info = LLM_METADATAS.get(candidate.get_model())
+        override = request.model if candidate is provider else None
+        model_info = LLM_METADATAS.get(override or candidate.get_model())
         limit = model_info.get("limit") if isinstance(model_info, dict) else None
         for value in (
             candidate.provider_config.get("max_context_tokens"),
@@ -121,6 +124,7 @@ async def create_native_runner(
         tool_schema_mode=config.tool_schema_mode,
         fallback_providers=resolved_fallbacks,
         fallback_context_limits=fallback_context_limits,
+        history_prefix_length=history_prefix_length,
         request_max_retries=config.request_max_retries,
         tool_result_overflow_dir=get_astrbot_system_tmp_path() if read_tool else None,
         read_tool=read_tool,

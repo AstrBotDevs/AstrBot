@@ -15,7 +15,7 @@ from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.filter.regex import RegexFilter
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
-from astrbot.core.utils.plugin_scope import plugin_scope
+from astrbot.core.utils.plugin_scope import PluginInvocation
 
 from ...context import PipelineContext, call_event_hook, call_handler
 from ...stage import Stage
@@ -62,9 +62,11 @@ class StarRequestSubStage(Stage):
                 )
                 else "listener"
             )
+            call = PluginInvocation(md.plugin_id, handler.handler_name, md)
             event.trace.record(
                 "handler_start",
                 kind="plugin_handler",
+                invocation_id=call.id,
                 status="running",
                 plugin=md.name or handler.handler_module_path,
                 plugin_display_name=md.display_name or md.name,
@@ -75,20 +77,22 @@ class StarRequestSubStage(Stage):
                 priority=handler.extras_configs.get("priority", 0),
             )
             try:
-                wrapper = call_handler(event, handler.handler, **params)
-                async with aclosing(wrapper):
-                    while True:
-                        with plugin_scope(md.plugin_id):
-                            try:
-                                ret = await anext(wrapper)
-                            except StopAsyncIteration:
-                                break
-                            if isinstance(ret, ProviderRequest):
-                                ret._plugin_id = md.plugin_id
-                        yield ret
+                wrapper = call_handler(event, handler, **params)
+                with call:
+                    async with aclosing(wrapper):
+                        while True:
+                            with call.scope():
+                                try:
+                                    ret = await anext(wrapper)
+                                except StopAsyncIteration:
+                                    break
+                                if isinstance(ret, ProviderRequest):
+                                    ret._plugin_id = md.plugin_id
+                            yield ret
                 event.trace.record(
                     "handler_end",
                     kind="plugin_handler",
+                    invocation_id=call.id,
                     status="success",
                     plugin=md.name or handler.handler_module_path,
                     plugin_display_name=md.display_name or md.name,
@@ -127,6 +131,7 @@ class StarRequestSubStage(Stage):
                 event.trace.record(
                     "handler_end",
                     kind="plugin_handler",
+                    invocation_id=call.id,
                     status="error",
                     plugin=md.name or handler.handler_module_path,
                     plugin_display_name=md.display_name or md.name,
