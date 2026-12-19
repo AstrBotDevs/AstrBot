@@ -107,6 +107,22 @@ async def test_profile_selection_is_enforced_in_prompt_and_spawn(environment):
 
 
 @pytest.mark.asyncio
+async def test_an_unselected_config_id_is_rejected_with_the_selectable_ids(environment):
+    env = environment
+    chosen = await env.save_agent("Selected", runtime="memory")
+    env.config["config_ids"] = [chosen.config_id]
+
+    with pytest.raises(ValueError, match="Selectable config ids") as error:
+        await env.native.spawn_agent(
+            env.root,
+            [{"type": "plain", "text": "Task"}],
+            config_id="00000000-0000-0000-0000-000000000000",
+        )
+
+    assert chosen.config_id in str(error.value)
+
+
+@pytest.mark.asyncio
 async def test_different_profiles_resolve_their_own_selection(environment):
     env = environment
     chosen = await env.save_agent("Only A", runtime="memory")

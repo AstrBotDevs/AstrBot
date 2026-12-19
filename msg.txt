@@ -1,0 +1,10 @@
+fix(weixin): acknowledge a callback body that cannot be parsed
+
+The WeCom callback handler let every parse failure escape: parse_message raises
+ExpatError on malformed XML and TypeError on an empty <xml/>, so the POST route
+returned 500 and WeCom retried the same delivery. The guard that was meant to
+cover this logged and then used a bare raise outside an exception handler, which
+itself raises RuntimeError.
+
+Both paths now log and answer "success", like the other ignorable cases in this
+handler (no callback registered, no passive reply).
