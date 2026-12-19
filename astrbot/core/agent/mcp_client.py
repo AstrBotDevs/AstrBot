@@ -512,17 +512,28 @@ class MCPClient:
                 tools_changed.clear()
                 if not ready.done():
                     ready.set_result(None)
-            # Only signal from the SDK reader: it must remain free to receive
-            # the list_tools response. The owner coalesces bursts per connection.
+            # The SDK reader must stay free to receive the list_tools response.
+            # Bound each background refresh even on stdio, which has no default
+            # session timeout.
+            refresh_timeout = _prepare_config(mcp_server_config).get(
+                "session_read_timeout", 60
+            )
             while True:
                 await tools_changed.wait()
-                tools_changed.clear()
-                try:
-                    await self.list_tools_and_save()
-                except Exception as exc:
-                    logger.warning(
-                        f"Failed to refresh tools for MCP server {name}: {exc}"
-                    )
+                # Batch notifications for a fixed window, then retry transient
+                # failures twice. Changes during a fetch stay pending.
+                for delay in (0.25, 1, 2):
+                    await asyncio.sleep(delay)
+                    tools_changed.clear()
+                    try:
+                        async with asyncio.timeout(refresh_timeout):
+                            await self.list_tools_and_save()
+                    except Exception as exc:
+                        logger.warning(
+                            f"Failed to refresh tools for MCP server {name}: {exc!r}"
+                        )
+                    else:
+                        break
         finally:
             try:
                 await stack.aclose()

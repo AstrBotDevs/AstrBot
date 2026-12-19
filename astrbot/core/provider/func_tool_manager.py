@@ -312,6 +312,7 @@ class FunctionToolManager:
         self._timeout_mismatch_warned = False
         self._timeout_warn_lock = threading.Lock()
         self._runtime_lock = asyncio.Lock()
+        self._mcp_settings_lock = asyncio.Lock()
         self._mcp_starting: set[str] = set()
         self._init_timeout_default = _resolve_timeout(
             timeout=None,
@@ -667,7 +668,10 @@ class FunctionToolManager:
                 if registered_tools
                 else []
             )
-            settings = await global_settings() if registered_tools else {}
+            # Serialize the last read before publication with pending toggles.
+            # No server I/O runs under this lock.
+            async with self._mcp_settings_lock:
+                settings = await global_settings() if registered_tools else {}
             for tool in registered_tools:
                 tool.active = settings.get(tool_ref(tool).key, {}).get(
                     "enabled", tool.name not in inactive_names
@@ -1026,13 +1030,28 @@ class FunctionToolManager:
             return True
         return False
 
+    async def _set_tool_enabled(self, tool: FunctionTool, enabled: bool) -> None:
+        ref = tool_ref(tool)
+        if not isinstance(tool, MCPTool):
+            await update_setting(ref, enabled=enabled)
+            tool.active = enabled
+            return
+
+        async with self._mcp_settings_lock:
+            await update_setting(ref, enabled=enabled)
+            tool.active = enabled
+            # The tool may have disappeared and returned while the dashboard
+            # was waiting to save. Match the resource, not just the alias.
+            current = self.get_func(tool.name)
+            if current is not None and tool_ref(current) == ref:
+                current.active = enabled
+
     async def deactivate_llm_tool_async(self, name: str, *, tool=None) -> bool:
         """Persist deactivation before changing the registered tool's state."""
         tool = tool if tool is not None else self.get_func(name)
         if tool is None:
             return False
-        await update_setting(tool_ref(tool), enabled=False)
-        tool.active = False
+        await self._set_tool_enabled(tool, False)
         return True
 
     def activate_llm_tool(self, name: str, star_map: dict) -> bool:
@@ -1068,8 +1087,7 @@ class FunctionToolManager:
         owner = star_map.get(tool.handler_module_path)
         if owner is not None and not owner.activated:
             raise ValueError("Enable the owning plugin before enabling this tool.")
-        await update_setting(tool_ref(tool), enabled=True)
-        tool.active = True
+        await self._set_tool_enabled(tool, True)
         return True
 
     @property

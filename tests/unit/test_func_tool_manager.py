@@ -954,11 +954,15 @@ async def test_mcp_catalog_tracks_notifications_and_reconnects(monkeypatch):
     server = Server("demo")
     names = ["search"]
     session = None
+    fail_next_list = False
 
     @server.list_tools()
     async def list_tools():
-        nonlocal session
+        nonlocal session, fail_next_list
         session = server.request_context.session
+        if fail_next_list:
+            fail_next_list = False
+            raise RuntimeError("Catalog temporarily unavailable")
         return [mcp.Tool(name=name, inputSchema={"type": "object"}) for name in names]
 
     @asynccontextmanager
@@ -982,6 +986,8 @@ async def test_mcp_catalog_tracks_notifications_and_reconnects(monkeypatch):
         client = manager.mcp_client_dict["demo"]
         search = manager.get_func("mcp__demo__search")
         names.append("fetch")
+        # A transient error must not require a second notification.
+        fail_next_list = True
         await session.send_tool_list_changed()
         async with asyncio.timeout(3):
             while not manager.get_func("mcp__demo__fetch"):
@@ -997,10 +1003,17 @@ async def test_mcp_catalog_tracks_notifications_and_reconnects(monkeypatch):
         assert manager.get_func("mcp__demo__fetch") is not None
         assert manager.get_func("mcp__demo__other") is None
 
+        # A dashboard toggle can outlive a tool's removal and reappearance.
+        fetch = manager.get_func("mcp__demo__fetch")
         names.clear()
         await client._reconnect()
         assert client.tools == []
         assert manager.func_list == []
+        names.append("fetch")
+        await client.list_tools_and_save()
+        monkeypatch.setattr(ftm, "update_setting", AsyncMock())
+        await manager.deactivate_llm_tool_async(fetch.name, tool=fetch)
+        assert not manager.get_func(fetch.name).active
     finally:
         await manager.disable_mcp_server("demo", timeout=5)
 
