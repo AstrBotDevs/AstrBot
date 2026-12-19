@@ -11,6 +11,9 @@ def test_parse_size_to_bytes():
     assert parse_size_to_bytes("0.5") == int(0.5 * 1024**2)
     assert parse_size_to_bytes(0) == 0
     assert parse_size_to_bytes("invalid") == 0
+    assert parse_size_to_bytes("NaN") == 0
+    assert parse_size_to_bytes(float("inf")) == 0
+    assert parse_size_to_bytes("1e308") == 0
 
 
 def _write_file(path: Path, size: int, mtime: float) -> None:
