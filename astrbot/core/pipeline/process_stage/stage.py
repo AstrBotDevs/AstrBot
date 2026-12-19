@@ -9,10 +9,16 @@ from astrbot.core.message.interactive_ui import (
     view_store,
 )
 from astrbot.core.message.message_event_result import MessageChain
+from astrbot.core.pipeline.context_utils import prepare_handler_media
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.star_handler import StarHandlerMetadata
-from astrbot.core.utils.session_waiter import FILTERS, USER_SESSIONS, SessionWaiter
+from astrbot.core.utils.session_waiter import (
+    FILTERS,
+    USER_SESSIONS,
+    DefaultSessionFilter,
+    SessionWaiter,
+)
 
 from ..context import PipelineContext
 from ..stage import Stage, register_stage
@@ -45,9 +51,13 @@ class ProcessStage(Stage):
             if isinstance(event.get_ui_interaction(), UIInteraction)
             else tuple(FILTERS)
         ):
+            # A custom native filter can inspect local fields before matching.
+            if type(session_filter) is not DefaultSessionFilter:
+                await prepare_handler_media(event)
             session_id = session_filter.filter(event)
             session = USER_SESSIONS.get(session_id)
             if session and not session.session_controller.future.done():
+                await prepare_handler_media(event)
                 await SessionWaiter.trigger(session_id, event)
                 event.stop_event()
                 return

@@ -11,6 +11,23 @@ from astrbot.core.star.star_handler import EventType, star_handlers_registry
 from astrbot.core.utils.plugin_scope import plugin_id_for_callback, plugin_scope
 
 
+async def prepare_handler_media(event: AstrMessageEvent) -> None:
+    """Preserve local image and WAV fields before a native callback sees them.
+
+    Args:
+        event: Event with optional deferred preprocessing. Parallel tools may be
+            the first consumers of the same event.
+    """
+    resources = getattr(event, "_temporary_resources", None)
+    if not isinstance(resources, dict) or prepare_handler_media not in resources:
+        return
+    lock, prepare = resources[prepare_handler_media]
+    async with lock:
+        if prepare_handler_media in resources:
+            await prepare(event)
+            resources.pop(prepare_handler_media, None)
+
+
 async def call_handler(
     event: AstrMessageEvent,
     handler: T.Callable[..., T.Awaitable[T.Any] | T.AsyncGenerator[T.Any, None]],
@@ -36,6 +53,7 @@ async def call_handler(
     trace_ = None
 
     try:
+        await prepare_handler_media(event)
         ready_to_call = handler(event, *args, **kwargs)
     except TypeError:
         logger.error(
@@ -148,6 +166,7 @@ async def call_event_hook(
                         handler.handler, handler.handler_module_path
                     )
                 )
+                await prepare_handler_media(event)
                 with plugin_scope(plugin_id):
                     await handler.handler(event, *args, **kwargs)
             except BaseException as exc:

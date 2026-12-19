@@ -5,18 +5,22 @@ import traceback
 from pathlib import Path
 
 from astrbot.core import logger
-from astrbot.core.message.components import Image, Plain, Record, Reply
-from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.message.components import File, Image, Plain, Record, Reply, Video
+from astrbot.core.platform.astr_message_event import (
+    AstrMessageEvent,
+    current_message_event,
+)
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.media_utils import (
+    EventMedia,
     describe_media_ref,
     detect_image_mime_type_async,
-    ensure_wav,
     file_uri_to_path,
     is_file_uri,
 )
 
 from ..context import PipelineContext
+from ..context_utils import prepare_handler_media
 from ..stage import Stage, register_stage
 
 
@@ -94,6 +98,35 @@ class PreProcessStage(Stage):
         component.url = image_path
         event.untrack_temporary_local_file(image_path)
 
+    async def _localize_for_handlers(self, event: AstrMessageEvent) -> None:
+        """Expose the same local media fields native plugins have always seen.
+
+        Args:
+            event: Incoming message, including quoted images and recordings.
+        """
+        for part in event.get_messages():
+            components = part.chain if isinstance(part, Reply) else (part,)
+            for component in components or ():
+                if isinstance(component, Record):
+                    try:
+                        # Record.convert_to_file_path already requests WAV.
+                        path = await component.convert_to_file_path()
+                        # Scoped resolution already tracks only the files it creates.
+                        if current_message_event.get() is not event:
+                            self._track_temp_media(event, path)
+                        component.file = component.path = path
+                    except Exception as exc:
+                        logger.warning("Voice processing failed: %s", exc)
+                elif isinstance(component, Image):
+                    try:
+                        await self._normalize_image_component(event, component)
+                    except Exception as exc:
+                        logger.warning(
+                            "Image processing failed for %s: %s",
+                            describe_media_ref(component.url or component.file),
+                            exc,
+                        )
+
     async def process(
         self,
         event: AstrMessageEvent,
@@ -160,60 +193,33 @@ class PreProcessStage(Stage):
                             logger.debug(f"Path mapping: {url} -> {component.url}")
                     message_chain[idx] = component
 
-        # Localize source images and normalize audio for downstream processing.
-        message_chain = event.get_messages()
-        for idx, component in enumerate(message_chain):
-            if isinstance(component, Record):
-                try:
-                    original_path = await component.convert_to_file_path()
-                    self._track_temp_media(event, original_path)
-                    record_path = await ensure_wav(original_path)
-                    self._track_temp_media(event, record_path)
-                    component.file = record_path
-                    component.path = record_path
-                    message_chain[idx] = component
-                except Exception as e:
-                    logger.warning(f"Voice processing failed: {e}")
-            elif isinstance(component, Image):
-                try:
-                    await self._normalize_image_component(event, component)
-                    message_chain[idx] = component
-                except Exception as e:
-                    media_ref = component.url or component.file
-                    logger.warning(
-                        "Image processing failed for %s: %s",
-                        describe_media_ref(media_ref),
-                        e,
-                    )
-
-        # Also normalize media components inside Reply chains.
-        for component in event.get_messages():
-            if isinstance(component, Reply) and component.chain:
-                for idx, reply_comp in enumerate(component.chain):
-                    if isinstance(reply_comp, Record):
+        if current_message_event.get() is event:
+            needs_local_paths = False
+            for part in event.get_messages():
+                components = part.chain if isinstance(part, Reply) else (part,)
+                for component in components or ():
+                    if isinstance(component, Image):
+                        source = component.url or component.file
+                    elif isinstance(component, Record | Video):
+                        source = await component._resolve_file_source()
+                    elif isinstance(component, File):
+                        source = component.url or component.file_
+                    else:
+                        continue
+                    if source:
                         try:
-                            original_path = await reply_comp.convert_to_file_path()
-                            self._track_temp_media(event, original_path)
-                            record_path = await ensure_wav(original_path)
-                            self._track_temp_media(event, record_path)
-                            reply_comp.file = record_path
-                            reply_comp.path = record_path
-                            component.chain[idx] = reply_comp
-                        except Exception as e:
-                            logger.warning(
-                                f"Voice processing in reply chain failed: {e}"
-                            )
-                    elif isinstance(reply_comp, Image):
-                        try:
-                            await self._normalize_image_component(event, reply_comp)
-                            component.chain[idx] = reply_comp
-                        except Exception as e:
-                            media_ref = reply_comp.url or reply_comp.file
-                            logger.warning(
-                                "Image processing in reply chain failed for %s: %s",
-                                describe_media_ref(media_ref),
-                                e,
-                            )
+                            EventMedia.register(event, source)
+                        except ValueError as exc:
+                            logger.warning("Unable to register media: %s", exc)
+                    needs_local_paths |= isinstance(component, Image | Record)
+            if needs_local_paths:
+                event._temporary_resources[prepare_handler_media] = (
+                    asyncio.Lock(),
+                    self._localize_for_handlers,
+                )
+        else:
+            # Direct callers outside the pipeline do not have an event owner.
+            await self._localize_for_handlers(event)
 
         # STT
         if (
