@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
+import ipaddress
 import os
 import traceback
 from datetime import UTC, datetime
@@ -209,6 +210,55 @@ def sanitize_filename(name: str) -> str:
     return _sanitize_filename(name)
 
 
+def _validate_dashboard_proxy_settings(
+    dashboard_config: object, errors: list[str]
+) -> None:
+    """Validate forwarded-header trust settings under ``dashboard``.
+
+    Reject invalid entries unless trust is explicitly disabled. In that case
+    the WebUI hides the list, so discard invalid drafts rather than blocking
+    the switch-off or persisting a malformed proxy list.
+    """
+    if not isinstance(dashboard_config, dict):
+        errors.append("Invalid dashboard config: expected an object.")
+        return
+    if "trust_proxy_headers" in dashboard_config and not isinstance(
+        dashboard_config["trust_proxy_headers"], bool
+    ):
+        errors.append("dashboard.trust_proxy_headers must be a boolean.")
+    if "trusted_proxies" not in dashboard_config:
+        return
+    disabled = dashboard_config.get("trust_proxy_headers") is False
+    proxies = dashboard_config["trusted_proxies"]
+    if not isinstance(proxies, list):
+        if disabled:
+            dashboard_config["trusted_proxies"] = []
+        else:
+            errors.append(
+                "dashboard.trusted_proxies must be a list of IP addresses or CIDR ranges."
+            )
+        return
+
+    valid = []
+    for index, item in enumerate(proxies):
+        network = item.strip() if isinstance(item, str) else ""
+        try:
+            ipaddress.ip_network(network, strict=True)
+        except ValueError:
+            if not disabled:
+                reason = (
+                    "is not a valid IP address or CIDR range. Use a single IP or a "
+                    "network address with no host bits."
+                    if network
+                    else "must be a non-empty string."
+                )
+                errors.append(f"dashboard.trusted_proxies[{index}] {reason}")
+        else:
+            valid.append(network)
+    if disabled or len(valid) == len(proxies):
+        dashboard_config["trusted_proxies"] = valid
+
+
 def validate_config(
     data,
     schema: dict,
@@ -333,6 +383,8 @@ def validate_config(
             **schema["misc_config_group"]["metadata"],
         }
         validate(data, meta_all)
+        if "dashboard" in data:
+            _validate_dashboard_proxy_settings(data["dashboard"], errors)
         provider_settings = data.get("provider_settings", {})
         defaults = get_local_permission_defaults(runtime.get("os") if runtime else None)
         permissions = (

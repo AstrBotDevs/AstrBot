@@ -266,7 +266,18 @@ DEFAULT_CONFIG = {
         "host": "0.0.0.0",
         "port": 6185,
         "disable_access_log": True,
+        # Disabled by default: forwarded headers are only safe to trust when the
+        # dashboard is reachable exclusively through a reverse proxy whose
+        # address is listed in trusted_proxies. Enabling this with broad
+        # loopback/private ranges would let clients on the same network or
+        # behind L4 port forwarding spoof X-Forwarded-For and evade the login
+        # rate limit.
         "trust_proxy_headers": False,
+        # CIDRs allowed to supply forwarded client IP headers. Empty by default;
+        # add only the reverse proxy addresses in front of this dashboard
+        # (for example "127.0.0.1/32" for a local Nginx). Loopback, private and
+        # ULA ranges are never trusted implicitly.
+        "trusted_proxies": [],
         "auth_rate_limit": {
             "enable": True,
             "average_interval": 1.0,
@@ -3418,6 +3429,10 @@ CONFIG_METADATA_2 = {
             },
             "dashboard.ssl.enable": {"type": "bool"},
             "dashboard.trust_proxy_headers": {"type": "bool"},
+            "dashboard.trusted_proxies": {
+                "type": "list",
+                "items": {"type": "string"},
+            },
             "dashboard.auth_rate_limit.enable": {"type": "bool"},
             "dashboard.auth_rate_limit.average_interval": {"type": "float"},
             "dashboard.auth_rate_limit.max_burst": {"type": "int"},
@@ -5087,7 +5102,14 @@ CONFIG_METADATA_3_SYSTEM = {
                     "dashboard.trust_proxy_headers": {
                         "description": "信任代理请求头获取客户端 IP",
                         "type": "bool",
-                        "hint": "关闭时忽略 X-Forwarded-For/X-Real-IP，仅使用连接地址。",
+                        "hint": "默认关闭。仅当 WebUI 只能经反向代理访问时才开启；开启后仅当直连对端属于“受信代理网段”时才采信 X-Forwarded-For/X-Real-IP，否则使用连接地址。",
+                    },
+                    "dashboard.trusted_proxies": {
+                        "description": "受信代理网段（CIDR 列表）",
+                        "type": "list",
+                        "items": {"type": "string"},
+                        "hint": "留空时不信任任何代理。请填写代理 IP（如 127.0.0.1）或代理专用网段的网络地址（如 192.0.2.0/24），不要填写整个内网。关闭信任时会保留有效条目，移除无效条目。",
+                        "condition": {"dashboard.trust_proxy_headers": True},
                     },
                     "dashboard.auth_rate_limit.enable": {
                         "description": "启用登录验证速率限制",

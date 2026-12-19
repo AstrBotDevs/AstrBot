@@ -725,12 +725,14 @@ async def test_auth_rate_limit_uses_same_bucket_across_paths(
     cfg = core_lifecycle_td.astrbot_config["dashboard"]
     rl_original = cfg.get("auth_rate_limit", {})
     tp_original = cfg.get("trust_proxy_headers", False)
+    proxies_original = cfg.get("trusted_proxies", [])
     cfg["auth_rate_limit"] = {
         "enable": True,
         "average_interval": 3600.0,
         "max_burst": 1,
     }
     cfg["trust_proxy_headers"] = True
+    cfg["trusted_proxies"] = ["127.0.0.0/8"]
 
     try:
         client = app.test_client()
@@ -748,6 +750,7 @@ async def test_auth_rate_limit_uses_same_bucket_across_paths(
     finally:
         cfg["auth_rate_limit"] = rl_original
         cfg["trust_proxy_headers"] = tp_original
+        cfg["trusted_proxies"] = proxies_original
 
 
 @pytest.mark.asyncio
@@ -763,12 +766,14 @@ async def test_auth_rate_limit_separates_different_client_ips(
     cfg = core_lifecycle_td.astrbot_config["dashboard"]
     rl_original = cfg.get("auth_rate_limit", {})
     tp_original = cfg.get("trust_proxy_headers", False)
+    proxies_original = cfg.get("trusted_proxies", [])
     cfg["auth_rate_limit"] = {
         "enable": True,
         "average_interval": 3600.0,
         "max_burst": 1,
     }
     cfg["trust_proxy_headers"] = True
+    cfg["trusted_proxies"] = ["127.0.0.0/8"]
 
     try:
         client = app.test_client()
@@ -798,6 +803,7 @@ async def test_auth_rate_limit_separates_different_client_ips(
     finally:
         cfg["auth_rate_limit"] = rl_original
         cfg["trust_proxy_headers"] = tp_original
+        cfg["trusted_proxies"] = proxies_original
 
 
 @pytest.mark.asyncio
@@ -813,12 +819,14 @@ async def test_auth_rate_limit_applies_to_v1_login(
     cfg = core_lifecycle_td.astrbot_config["dashboard"]
     rl_original = cfg.get("auth_rate_limit", {})
     tp_original = cfg.get("trust_proxy_headers", False)
+    proxies_original = cfg.get("trusted_proxies", [])
     cfg["auth_rate_limit"] = {
         "enable": True,
         "average_interval": 3600.0,
         "max_burst": 1,
     }
     cfg["trust_proxy_headers"] = True
+    cfg["trusted_proxies"] = ["127.0.0.0/8"]
 
     try:
         client = app.test_client()
@@ -840,6 +848,7 @@ async def test_auth_rate_limit_applies_to_v1_login(
     finally:
         cfg["auth_rate_limit"] = rl_original
         cfg["trust_proxy_headers"] = tp_original
+        cfg["trusted_proxies"] = proxies_original
 
 
 @pytest.mark.asyncio
@@ -883,6 +892,52 @@ async def test_auth_rate_limit_ignores_proxy_headers_by_default(
     finally:
         cfg["auth_rate_limit"] = rl_original
         cfg["trust_proxy_headers"] = tp_original
+
+
+@pytest.mark.asyncio
+async def test_auth_rate_limit_ignores_forwarded_headers_from_untrusted_proxy(
+    app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    monkeypatch: pytest.MonkeyPatch,
+    failed_login_sleep: AsyncMock,
+):
+    """A peer outside dashboard.trusted_proxies cannot rotate its bucket key."""
+    monkeypatch.setenv("ASTRBOT_TEST_MODE", "false")
+    app._dashboard_server._rate_limiter_registry.clear()
+    cfg = core_lifecycle_td.astrbot_config["dashboard"]
+    rl_original = cfg.get("auth_rate_limit", {})
+    trust_original = cfg.get("trust_proxy_headers", False)
+    proxies_original = cfg.get("trusted_proxies")
+    cfg["auth_rate_limit"] = {
+        "enable": True,
+        "average_interval": 3600.0,
+        "max_burst": 1,
+    }
+    cfg["trust_proxy_headers"] = True
+    cfg["trusted_proxies"] = ["10.0.0.0/8"]  # test client peer (127.0.0.1) not listed
+
+    try:
+        client = app.test_client()
+        first = await client.post(
+            "/api/auth/login",
+            json={"username": "u", "password": "p"},
+            headers={"X-Forwarded-For": "198.51.100.30"},
+        )
+        assert first.status_code != 429, "first request should not be rate limited"
+
+        second = await client.post(
+            "/api/auth/login",
+            json={"username": "u", "password": "p"},
+            headers={"X-Forwarded-For": "198.51.100.31"},
+        )
+        assert second.status_code == 429, (
+            "spoofed X-Forwarded-For must not create a new rate-limit bucket"
+        )
+        failed_login_sleep.assert_awaited_once_with(3)
+    finally:
+        cfg["auth_rate_limit"] = rl_original
+        cfg["trust_proxy_headers"] = trust_original
+        cfg["trusted_proxies"] = proxies_original
 
 
 @pytest.mark.asyncio
@@ -1997,7 +2052,9 @@ async def test_plugin_view_list_issues_a_scoped_icon_url(
     assert response.headers["x-content-type-options"] == "nosniff"
     assert "sandbox" in response.headers["content-security-policy"]
 
-    other_page = icon_url.replace(f"/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}/", "/views/other/")
+    other_page = icon_url.replace(
+        f"/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}/", "/views/other/"
+    )
     assert (await client.get(other_page)).status_code == 401
     asset_url = icon_url.replace("/icon/", "/_t/") + "/app.js"
     assert (await client.get(asset_url)).status_code == 401
@@ -2007,7 +2064,13 @@ async def test_plugin_view_list_issues_a_scoped_icon_url(
 
 @pytest.mark.parametrize(
     "icon_path",
-    ["missing.svg", "../outside.svg", "C:/outside.svg", "pages/bridge-demo/app.js", "linked.svg"],
+    [
+        "missing.svg",
+        "../outside.svg",
+        "C:/outside.svg",
+        "pages/bridge-demo/app.js",
+        "linked.svg",
+    ],
 )
 @pytest.mark.asyncio
 async def test_plugin_view_icon_rejects_unavailable_files(
@@ -2029,7 +2092,9 @@ async def test_plugin_view_icon_rejects_unavailable_files(
                 pytest.skip("symlink creation is not permitted on this platform")
             raise
 
-    registered_plugin_page.views = [ViewSpec(name=PLUGIN_PAGE_DEMO_PAGE_NAME, icon=icon_path)]
+    registered_plugin_page.views = [
+        ViewSpec(name=PLUGIN_PAGE_DEMO_PAGE_NAME, icon=icon_path)
+    ]
     client = app.test_client()
     view = await client.get(
         f"/api/v1/plugins/{PLUGIN_PAGE_DEMO_NAME}/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}",
@@ -2524,22 +2589,33 @@ async def test_dashboard_ssl_missing_cert_and_key_falls_back_to_http(
 
 @pytest.mark.asyncio
 async def test_agent_config_accepts_default_persona(
-    app: FastAPIAppAdapter, authenticated_header: dict,
+    app: FastAPIAppAdapter,
+    authenticated_header: dict,
 ):
     test_client = app.test_client()
     response = await test_client.post(
         "/api/v1/agent-configs",
-        json={"name": "planner", "runtime": "astrbot", "config": {"persona": {"persona_id": "default"}}},
+        json={
+            "name": "planner",
+            "runtime": "astrbot",
+            "config": {"persona": {"persona_id": "default"}},
+        },
         headers=authenticated_header,
     )
     assert response.status_code == 200
     saved = (await response.get_json())["data"]
     try:
-        response = await test_client.get(f"/api/v1/agent-configs/{saved['config_id']}", headers=authenticated_header)
+        response = await test_client.get(
+            f"/api/v1/agent-configs/{saved['config_id']}", headers=authenticated_header
+        )
         assert response.status_code == 200
-        assert (await response.get_json())["data"]["config"]["persona"]["persona_id"] == "default"
+        assert (await response.get_json())["data"]["config"]["persona"][
+            "persona_id"
+        ] == "default"
     finally:
-        await test_client.delete(f"/api/v1/agent-configs/{saved['config_id']}", headers=authenticated_header)
+        await test_client.delete(
+            f"/api/v1/agent-configs/{saved['config_id']}", headers=authenticated_header
+        )
 
 
 @pytest.mark.asyncio

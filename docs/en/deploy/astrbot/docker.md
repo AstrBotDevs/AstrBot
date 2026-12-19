@@ -156,3 +156,44 @@ If the proxy runs on the host, or in another container with the port published t
 If AstrBot and the proxy share a Docker network, use the proxy container name, for example `http://clash:7890`.
 
 Clash-style clients commonly use HTTP on `7890` and SOCKS on `7891`. Use `http://` or `socks5://` to match the protocol. For a host-installed proxy, it must listen on a host interface reachable from Docker, such as `0.0.0.0` or the Docker gateway interface, rather than only `127.0.0.1`; publish the proxy port to the host.
+
+
+## Accessing the Dashboard Behind a Reverse Proxy (HTTPS / Domain) {#reverse-proxy}
+
+When the dashboard is exposed through a reverse proxy such as Nginx (domain + HTTPS), make the proxy forward the real client IP to AstrBot. Otherwise AstrBot sees the proxy address and every visitor shares one login rate-limit bucket — a single client retrying logins can make everyone else (including you) unable to log in.
+
+This Nginx example assumes you already have a TLS certificate. Replace the domain name and the paths to the certificate chain and private key:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name astrbot.example.com;
+    ssl_certificate /etc/letsencrypt/live/astrbot.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/astrbot.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:6185;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+```
+
+"Trust Proxy Headers" is disabled by default and "Trusted Proxy Networks" starts as an empty list; loopback, private ranges and IPv6 ULA are not trusted implicitly. With host Nginx + Docker, enable "Trust Proxy Headers" under **System Settings → Security** and add the peer address the container sees to "Trusted Proxy Networks" (on Docker's default bridge this is usually `172.17.0.1/32`; use the address you actually see — when the port is published to `127.0.0.1` only, the host proxy normally reaches the container through the bridge gateway).
+
+Publishing the container port on loopback only prevents clients from bypassing the proxy:
+
+```bash
+docker run -itd -p 127.0.0.1:6185:6185 ...
+```
+
+> [!WARNING]
+> - If the dashboard port is exposed directly to clients (for example `-p 6185:6185` without source restrictions), keep "Trust Proxy Headers" disabled;
+> - The same applies when the dashboard is reached through L4 port forwarders such as Docker Desktop, rootless Docker or WSL2 (they pass request headers through unchanged) — keep it disabled;
+> - List only the actual reverse proxy addresses in "Trusted Proxy Networks"; do not add loopback, private ranges or `0.0.0.0/0` as a whole;
+> - With multiple proxy layers (e.g. Cloudflare proxied → Nginx), every trusted hop has to be covered by the trusted networks. See [WebUI docs → Accessing Behind a Reverse Proxy](../../use/webui.md#reverse-proxy).

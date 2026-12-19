@@ -158,3 +158,44 @@ AstrBot 的 HTTP 代理在 WebUI：`设置 → 网络 → 代理与依赖源 →
 AstrBot 与代理在同一 Docker 网络时，用容器名，例如 `http://clash:7890`。
 
 Clash 一类软件常见 HTTP `7890`、SOCKS `7891`，按实际协议写 `http://` 或 `socks5://`。请确认代理端口已映射到宿主机，且不是只绑在 `127.0.0.1`（写成 `127.0.0.1:7890:7890` 时，其他容器从网关进不去）。
+
+
+## 通过反向代理（HTTPS / 域名）访问管理面板 {#reverse-proxy}
+
+如果使用 Nginx 等反向代理，通过域名 + HTTPS 访问管理面板，需要让代理把真实客户端 IP 传给 AstrBot。否则 AstrBot 看到的连接地址是代理地址，所有访问者共用一个登录限速桶——任何一个人持续尝试登录，都可能让其他人（包括你自己）无法登录。
+
+以下 Nginx 示例假设你已取得 TLS 证书。请将域名、证书链和私钥路径替换为实际值：
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name astrbot.example.com;
+    ssl_certificate /etc/letsencrypt/live/astrbot.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/astrbot.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:6185;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+```
+
+“信任代理请求头”默认关闭，“受信代理网段”默认是空列表，不会隐式信任回环、私有网段或 IPv6 ULA。使用宿主机 Nginx + Docker 时，请在 **系统设置 → 安全** 中开启“信任代理请求头”，并把容器看到的对端地址加入“受信代理网段”（Docker 默认网桥下通常是 `172.17.0.1/32`，请以实际看到的地址为准；如果端口只发布到 `127.0.0.1`，宿主机代理一般通过网桥网关访问容器）。
+
+建议把容器端口只发布到回环，避免客户端绕过代理直连：
+
+```bash
+docker run -itd -p 127.0.0.1:6185:6185 ...
+```
+
+> [!WARNING]
+> - 如果面板端口直接暴露给客户端（例如 `-p 6185:6185` 且未限制来源），请保持“信任代理请求头”关闭；
+> - 通过 Docker Desktop、rootless Docker、WSL2 等 L4 端口转发访问时同理（这类转发会原样透传请求头），请保持关闭；
+> - 只把真正的反向代理地址加入“受信代理网段”，不要整体加入回环、私有网段或 `0.0.0.0/0`；
+> - 多层代理（例如 Cloudflare 橙云 → Nginx）需要把每一跳受信代理加入网段，详见 [WebUI 文档 → 通过反向代理访问](../../use/webui.md#reverse-proxy)。

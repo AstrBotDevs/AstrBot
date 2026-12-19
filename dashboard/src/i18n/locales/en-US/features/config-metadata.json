@@ -1386,7 +1386,11 @@
       "dashboard": {
         "trust_proxy_headers": {
           "description": "Trust Proxy Headers for Client IP",
-          "hint": "When disabled, ignore X-Forwarded-For/X-Real-IP and use the connection address only."
+          "hint": "Disabled by default. Enable it only when the WebUI is reachable exclusively through a reverse proxy; when enabled, X-Forwarded-For/X-Real-IP are trusted only if the direct peer belongs to a trusted proxy network (see \"Trusted Proxy Networks\"); otherwise the connection address is used."
+        },
+        "trusted_proxies": {
+          "description": "Trusted Proxy Networks (CIDR list)",
+          "hint": "An empty list trusts no proxies. Enter a proxy IP (127.0.0.1) or the network address of a proxy-only subnet (192.0.2.0/24), not your entire LAN. Turning trust off keeps valid entries and removes invalid ones."
         },
         "auth_rate_limit": {
           "enable": {
