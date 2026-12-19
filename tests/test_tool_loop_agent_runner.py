@@ -1563,8 +1563,10 @@ async def test_fallback_budget_keeps_reported_usage_and_converts_new_input(
 ):
     """Only new input can be re-estimated on top of the reported usage."""
     small, large = CapturingProvider(["text"]), CapturingProvider(["text"])
-    small.provider_config.update(id="small", max_context_tokens=500)
-    large.provider_config.update(id="large", max_context_tokens=1024)
+    # 400 reported + 150 new text + 2 for [Image]. Counting history again
+    # would also skip the exact-fit provider.
+    small.provider_config.update(id="small", max_context_tokens=551)
+    large.provider_config.update(id="large", max_context_tokens=552)
     request = ProviderRequest(
         prompt="x" * 500,
         image_urls=["data:image/png;base64,dGVzdA=="],
@@ -1581,10 +1583,45 @@ async def test_fallback_budget_keeps_reported_usage_and_converts_new_input(
     )
     await collect_events(runner.step_until_done(2))
 
-    # 400 reported + 150 new text + the placeholder fits only the larger window.
     assert small.call_count == 0
     assert large.call_count == 1
     assert large.received_contexts[0][-1]["content"][-1]["text"] == "[Image]"
+
+
+@pytest.mark.parametrize(
+    ("reported", "blank", "limit"), [(0, "   ", 20), (400, "", 410)]
+)
+@pytest.mark.asyncio
+async def test_fallback_budget_excludes_dropped_assistant_messages(
+    runner, mock_tool_executor, mock_hooks, reported, blank, limit
+):
+    """A dropped message costs nothing, even with per-message overhead."""
+
+    class MessageCounter:
+        def count_tokens(self, messages, trusted_token_usage=0):
+            return 10 * len(messages)
+
+    text = CapturingProvider(["text"])
+    text.provider_config.update(id="text", max_context_tokens=limit)
+    await runner.reset(
+        provider=MockFailingProvider(),
+        request=ProviderRequest(
+            contexts=[{"role": "user", "content": "previous turn"}],
+            prompt="next turn",
+            conversation=SimpleNamespace(cid="conv", token_usage=reported),
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        custom_token_counter=MessageCounter(),
+        fallback_providers=[text],
+    )
+    # The empty reply is newer than the last usage report.
+    runner.run_context.messages.insert(1, Message(role="assistant", content=blank))
+    await collect_events(runner.step_until_done(2))
+
+    assert text.call_count == 1
+    assert [m["role"] for m in text.received_contexts[0]] == ["user", "user"]
 
 
 @pytest.mark.asyncio
