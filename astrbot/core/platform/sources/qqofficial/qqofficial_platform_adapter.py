@@ -51,6 +51,9 @@ from .qqofficial_group_info import get_qq_group
 from .qqofficial_message_event import QQOfficialMessageEvent
 
 LOGIN_RETRY_DELAY = 5
+DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS = 20_000
+_MIN_QQOFFICIAL_REQUEST_TIMEOUT_MS = 1_000
+_MAX_QQOFFICIAL_REQUEST_TIMEOUT_MS = 3_600_000
 
 # remove logger handler
 for handler in logging.root.handlers[:]:
@@ -384,10 +387,23 @@ class QQOfficialPlatformAdapter(Platform):
                 direct_message=guild_dm,
                 interaction=True,
             )
+        timeout_ms = platform_config.get(
+            "qqofficial_request_timeout_ms", DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS
+        )
+        try:
+            timeout_ms = int(timeout_ms)
+        except (TypeError, ValueError, OverflowError):
+            timeout_ms = DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS
+        # Clamp while still an int: converting or dividing a huge int raises
+        # OverflowError, so bound it before converting to seconds.
+        timeout_ms = min(
+            max(timeout_ms, _MIN_QQOFFICIAL_REQUEST_TIMEOUT_MS),
+            _MAX_QQOFFICIAL_REQUEST_TIMEOUT_MS,
+        )
         self.client = botClient(
             intents=self.intents,
             bot_log=False,
-            timeout=20,
+            timeout=timeout_ms / 1000,
         )
 
         self.client.set_platform(self)

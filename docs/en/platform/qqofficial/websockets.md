@@ -101,5 +101,6 @@ If QR setup is unavailable, choose `Manual setup` and fill in:
 - `secret`: from QQ Official Bot platform.
 - Enable group/C2C message list (`enable_group_c2c`): keep enabled if you need QQ message-list private chat.
 - Enable guild direct message (`enable_guild_direct_message`): keep enabled if you need guild direct messages.
+- Request timeout (`qqofficial_request_timeout_ms`): timeout for QQ Official Bot API calls in milliseconds, 20000 by default. Small files and URL media are fetched by the QQ servers, so raise it on slow networks.
 
 Click `Save`.

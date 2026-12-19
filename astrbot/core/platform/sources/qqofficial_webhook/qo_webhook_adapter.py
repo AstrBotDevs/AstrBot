@@ -15,6 +15,9 @@ from astrbot.core.utils.webhook_utils import log_webhook_info
 
 from ...register import register_platform_adapter
 from ..qqofficial.qqofficial_platform_adapter import (
+    _MAX_QQOFFICIAL_REQUEST_TIMEOUT_MS,
+    _MIN_QQOFFICIAL_REQUEST_TIMEOUT_MS,
+    DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS,
     QQOfficialPlatformAdapter,
     _ensure_group_message_create_parser,
     _handle_interaction_create,
@@ -117,10 +120,23 @@ class QQOfficialWebhookPlatformAdapter(Platform):
             direct_message=True,
             interaction=True,
         )
+        timeout_ms = platform_config.get(
+            "qqofficial_request_timeout_ms", DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS
+        )
+        try:
+            timeout_ms = int(timeout_ms)
+        except (TypeError, ValueError, OverflowError):
+            timeout_ms = DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS
+        # Clamp while still an int: converting or dividing a huge int raises
+        # OverflowError, so bound it before converting to seconds.
+        timeout_ms = min(
+            max(timeout_ms, _MIN_QQOFFICIAL_REQUEST_TIMEOUT_MS),
+            _MAX_QQOFFICIAL_REQUEST_TIMEOUT_MS,
+        )
         self.client = botClient(
             intents=intents,  # 已经无用
             bot_log=False,
-            timeout=20,
+            timeout=timeout_ms / 1000,
         )
         self.client.set_platform(self)
         _ensure_group_message_create_parser()
