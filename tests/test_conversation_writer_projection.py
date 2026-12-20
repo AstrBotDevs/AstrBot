@@ -1,6 +1,6 @@
 """Incremental writer projection, immutable acknowledgments, and retry recovery."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
@@ -36,6 +36,29 @@ async def test_continuous_append_updates_context_without_full_replay(
         == (await store.read(conv.conversation_id)).messages
         == expected
     )
+
+
+@pytest.mark.asyncio
+async def test_unchanged_prefix_with_a_temporary_append(database):
+    store = database.conversation_store
+    history = [{"role": "user", "content": "first"}]
+    conv = await store.create(umo="owner", platform_id="p", content=history)
+    writer = ConversationEventWriter(store, await store.read(conv.conversation_id))
+
+    with patch.object(
+        conversation_db,
+        "persistent_messages",
+        wraps=conversation_db.persistent_messages,
+    ) as project:
+        writer.stage_history(history)
+        history.append({"role": "user", "content": "temporary", "_no_save": True})
+        writer.stage_history(history)
+        assert project.call_count == 1
+
+    await writer.save_history(history)
+    [event] = await store.events(conv.conversation_id, event_type="message.appended")
+    assert event.payload["message"] == history[-1]
+    assert (await store.read(conv.conversation_id)).messages == history[:1]
 
 
 @pytest.mark.asyncio
