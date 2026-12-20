@@ -417,6 +417,7 @@ class TestLogComputerConfigChanges:
                         "allow_execution": False,
                         "allow_network": False,
                         "filesystem_scope": "workspace",
+                        "shell_command_blocklist": ["private-command-old"],
                     }
                 }
             }
@@ -428,6 +429,8 @@ class TestLogComputerConfigChanges:
                         "allow_execution": True,
                         "allow_network": False,
                         "filesystem_scope": "workspace",
+                        "shell_command_blocklist": ["private-command-new"],
+                        "shell_command_allowlist": ["private-command-allowed"],
                     }
                 }
             }
@@ -439,6 +442,12 @@ class TestLogComputerConfigChanges:
             call.args[1:3] == ("member", "allow_execution")
             for call in mock_logger.info.call_args_list
         )
+        messages = [
+            call.args[0] % call.args[1:] for call in mock_logger.info.call_args_list
+        ]
+        assert any("member.shell_command_blocklist 1 -> 1" in msg for msg in messages)
+        assert any("member.shell_command_allowlist 0 -> 1" in msg for msg in messages)
+        assert "private-command" not in str(mock_logger.info.call_args_list)
 
     @patch("astrbot.dashboard.services.config_service.logger")
     def test_logs_sandbox_key_change(self, mock_logger) -> None:
