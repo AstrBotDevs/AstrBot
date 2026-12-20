@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
@@ -14,6 +15,7 @@ from astrbot_sdk.llm import (
     RerankResult,
 )
 
+from astrbot.core.agent.delta_buffer import DeltaBuffer
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.provider.register import llm_tools
 from astrbot.core.utils.llm_metadata import LLM_METADATAS
@@ -211,15 +213,56 @@ class LLMGenerateService:
         if inspect.isawaitable(stream):
             stream = await stream
         iterator = aiter(stream)
+        ready: asyncio.Queue[ChatChunk | None] = asyncio.Queue()
+        resume = asyncio.Event()
+        resume.set()
+
+        def publish(text: str, reasoning: bool) -> None:
+            resume.clear()
+            ready.put_nowait(ChatChunk("", text) if reasoning else ChatChunk(text))
+
+        async def produce() -> None:
+            # Keep the provider in one task, including its async context managers.
+            # A timer can deliver the pending tail during a slow upstream read.
+            buffer = DeltaBuffer()
+            sent_text = sent_reasoning = False
+            try:
+                async for response in iterator:
+                    text = response.completion_text
+                    reasoning = response.reasoning_content
+                    if response.is_chunk:
+                        sent_text |= bool(text)
+                        sent_reasoning |= bool(reasoning)
+                    else:
+                        # Providers normally finish with an aggregate response.
+                        # Keep channels supplied only in that final response.
+                        if sent_text:
+                            text = ""
+                        if sent_reasoning:
+                            reasoning = None
+                    if reasoning:
+                        buffer.push(reasoning, publish, reasoning=True)
+                    if text:
+                        buffer.push(text, publish, reasoning=False)
+                    # Let the RPC window control demand, including the first ACK.
+                    await resume.wait()
+            finally:
+                buffer.finish()
+                ready.put_nowait(None)
+                if close := getattr(iterator, "aclose", None):
+                    await close()
+
+        producer = asyncio.create_task(produce())
         try:
-            async for response in iterator:
-                yield ChatChunk(
-                    delta=response.completion_text,
-                    reasoning_delta=response.reasoning_content or None,
-                )
+            while (chunk := await ready.get()) is not None:
+                yield chunk
+                if ready.empty():
+                    resume.set()
+            await producer
         finally:
-            if close := getattr(iterator, "aclose", None):
-                await close()
+            if not producer.done():
+                producer.cancel()
+            await asyncio.gather(producer, return_exceptions=True)
 
     async def _resolve_chat_provider(self, payload: dict[str, Any]) -> Any:
         """Resolve the chat provider for generate operations."""

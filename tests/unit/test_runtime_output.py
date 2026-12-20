@@ -91,18 +91,29 @@ async def test_delta_batches_preserve_boundaries_and_drain_during_silence():
     session = OutputSession("session", "test:FriendMessage:user")
     turn = AgentTurn(session, input_for(session))
     stream = turn.events()
+    observed = []
+
+    def observe(text, reasoning):
+        observed.append((text, reasoning))
+
     for text in "1234567":
-        turn.emit(ReasoningDelta(message_id="m", part_index=0, text=text))
+        turn.emit(
+            ReasoningDelta(message_id="m", part_index=0, text=text), on_delta=observe
+        )
     for text in "abcde":
-        turn.emit(TextDelta(message_id="m", part_index=0, text=text))
+        turn.emit(TextDelta(message_id="m", part_index=0, text=text), on_delta=observe)
     # No further provider output is required for the buffered tail to arrive.
     async with asyncio.timeout(1):
         head = [await anext(stream) for _ in range(6)]
     assert [event.payload.text for event in head[:3]] == ["1", "23456", "7"]
     assert [event.payload.text for event in head[3:]] == ["a", "bcd", "e"]
+    assert observed == [
+        (event.payload.text, isinstance(event.payload, ReasoningDelta))
+        for event in head
+    ]
 
     # A repeated flush after the timer drained the tail must be a no-op.
-    turn._flush_deltas()
+    turn._deltas.finish()
 
     # A slow provider's next delta also starts a new batch immediately.
     await asyncio.sleep(0.04)
@@ -123,6 +134,10 @@ async def test_delta_batches_preserve_boundaries_and_drain_during_silence():
     assert tail[-2].payload.model_fields_set == explicit.model_fields_set
     replay = [event async for event in turn.events()]
     assert head + tail == replay
+    assert len(observed) == len(head)
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="Cannot publish after turn.finished"):
+            turn.emit(explicit)
     for live, recorded in zip(head + tail, replay, strict=True):
         assert live.payload is not recorded.payload
         assert live.session is not recorded.session

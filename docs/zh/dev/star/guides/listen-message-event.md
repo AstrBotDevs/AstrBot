@@ -346,6 +346,26 @@ async def my_custom_hook_1(
 >
 > 对于长期记忆、知识库、外部系统查询等内容量较大或不一定每轮都需要的信息，不建议全部塞进提示词。可以优先注册为 `llm_tool`，让模型在需要时调用；也可以先在插件中检索出本轮真正相关的少量摘要，再放入 `extra_user_content_parts`。
 
+#### LLM 流式输出时
+
+`on_llm_chunk` 按顺序观察主 Agent 的流式输出。只读的 `LLMChunk` 中，`delta` 是新增正文，`reasoning_delta` 是模型提供的新增推理内容，可能为 `None`。
+
+```python
+from astrbot.api import logger
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.provider import LLMChunk
+
+
+@filter.on_llm_chunk()
+async def observe(self, event: AstrMessageEvent, chunk: LLMChunk) -> None:
+    if chunk.delta:
+        logger.debug(f"Received {len(chunk.delta)} text characters")
+```
+
+每段正文或推理的首个增量立即发出。后续相邻增量可合并，正文最多 3 个，推理最多 5 个，合并窗口为 20 毫秒。正文与推理切换时会先发出上一段的剩余内容。
+
+非流式请求和插件直接调用模型不会触发此钩子。流结束时不会再发送一次完整回复。各观察者独立按序处理，队列满时或模型请求结束时会等待处理完成。只需要最终回复时可使用 `on_llm_response`。
+
 #### LLM 请求完成时
 
 在 LLM 请求完成后，会触发 `on_llm_response` 钩子。

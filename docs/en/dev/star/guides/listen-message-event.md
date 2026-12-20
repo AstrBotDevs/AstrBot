@@ -345,6 +345,26 @@ async def my_custom_hook_1(
 
 > You cannot use yield to send messages here. If you need to send, please use the `event.send()` method directly.
 
+#### On LLM Stream Chunk
+
+`on_llm_chunk` observes the main agent's streamed output in order. Each read-only `LLMChunk` carries new text in `delta` and optional reasoning in `reasoning_delta`.
+
+```python
+from astrbot.api import logger
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.provider import LLMChunk
+
+
+@filter.on_llm_chunk()
+async def observe(self, event: AstrMessageEvent, chunk: LLMChunk) -> None:
+    if chunk.delta:
+        logger.debug(f"Received {len(chunk.delta)} text characters")
+```
+
+The first increment of each part is delivered immediately. The agent may combine up to three subsequent text increments or five reasoning increments within a 20 ms window. Switching between text and reasoning flushes the previous part first.
+
+Non-streaming requests and direct model calls from plugins skip this hook. The stream never replays the complete response. Each observer processes chunks independently in order. The agent waits when a queue fills and at the end of the model request. Use `on_llm_response` if you only need the final reply.
+
 #### On LLM Response Complete
 
 After the LLM request completes, the `on_llm_response` hook is triggered.

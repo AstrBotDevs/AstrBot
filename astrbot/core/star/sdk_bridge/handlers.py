@@ -79,6 +79,14 @@ def _make_hook_stub(host: PluginHost, handler_id: str, stage: str) -> Any:
 
     async def stub(event, *args):
         client = host.client()
+        if stage == "llm_chunk":
+            (chunks,) = args
+            sdk_event = to_sdk_event(event, asset_store=host.assets)
+            with host.event_scope(event, sdk_event) as source:
+                async with host.llm_requests.stream_scope(chunks) as payload:
+                    # One event snapshot per stream. Observers cannot edit the output.
+                    await client.invoke_hook(handler_id, source, stage, payload)
+            return
         if stage == "llm_request":
             (request,) = args
             sdk_event = to_sdk_event(event, asset_store=host.assets)

@@ -458,6 +458,19 @@ class TokenUsage:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class LLMChunk:
+    """A read-only increment of the model's output.
+
+    Attributes:
+        delta: New response text, empty for a reasoning-only chunk.
+        reasoning_delta: New reasoning text when exposed by the model.
+    """
+
+    delta: str
+    reasoning_delta: str | None = None
+
+
 @dataclass
 class LLMResponse:
     role: str

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from functools import wraps
 from typing import Any
 
 import docstring_parser
@@ -479,6 +480,30 @@ def register_on_llm_request(**kwargs):
     def decorator(awaitable):
         _ = get_handler_or_create(awaitable, EventType.OnLLMRequestEvent, **kwargs)
         return awaitable
+
+    return decorator
+
+
+def register_on_llm_chunk(**kwargs):
+    """Observe streamed text and reasoning without replacing model output.
+
+    Args:
+        **kwargs: Handler registration options, including priority.
+
+    Returns:
+        A decorator for an async callback accepting an event and an LLMChunk.
+    """
+
+    def decorator(callback):
+        # One invocation owns the stream. Plugins receive one immutable chunk
+        # at a time, just like SDK handlers in their Runner.
+        @wraps(callback)
+        async def observe(self, event, chunks):
+            async for chunk in chunks:
+                await callback(self, event, chunk)
+
+        get_handler_or_create(observe, EventType.OnLLMChunkEvent, **kwargs)
+        return callback
 
     return decorator
 

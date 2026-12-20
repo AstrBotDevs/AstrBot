@@ -1,10 +1,11 @@
-"""Expose one live ProviderRequest to its SDK hook without copying history."""
+"""Expose live model inputs and output streams to authorized SDK hooks."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from copy import copy
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -18,6 +19,7 @@ from astrbot_sdk.conversations import (
     TextPart,
 )
 from astrbot_sdk.errors import InvalidRequest, NotFound
+from astrbot_sdk.llm import ChatChunk
 from astrbot_sdk.protocol.codec import encode_value
 
 from astrbot.core.agent.message import ContentPart as CorePart
@@ -27,7 +29,7 @@ from ..convert import request_text
 
 if TYPE_CHECKING:
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
-    from astrbot.core.provider.entities import ProviderRequest
+    from astrbot.core.provider.entities import LLMChunk, ProviderRequest
     from astrbot.core.star.context import Context
 
     from .assets import AssetStore
@@ -45,10 +47,46 @@ class LLMRequestService:
         self.context = context
         self.assets = assets
         self._active: dict[str, tuple[AstrMessageEvent, ProviderRequest]] = {}
+        self._streams: dict[str, AsyncIterator[ChatChunk]] = {}
+        self._readers: dict[str, asyncio.Task] = {}
 
     def clear(self) -> None:
         """Revoke open requests when the Runner disconnects."""
         self._active.clear()
+        self._streams.clear()
+        for reader in self._readers.values():
+            if reader is not asyncio.current_task():
+                reader.cancel()
+
+    @asynccontextmanager
+    async def stream_scope(
+        self, chunks: AsyncIterator[LLMChunk]
+    ) -> AsyncIterator[dict[str, str]]:
+        """Bind one model stream to one hook invocation.
+
+        Args:
+            chunks: Ordered output from the observer's own subscription.
+
+        Yields:
+            A single-use stream handle for this installation.
+        """
+        key = uuid4().hex
+        stream = (ChatChunk(c.delta, c.reasoning_delta) async for c in chunks)
+        self._streams[key] = stream
+        try:
+            yield {"stream_id": key}
+        finally:
+            self._streams.pop(key, None)
+            # A failing Runner can leave the nested RPC waiting for a chunk or ACK.
+            reader = self._readers.pop(key, None)
+            if (
+                reader is not None
+                and reader is not asyncio.current_task()
+                and not reader.done()
+            ):
+                reader.cancel()
+                await asyncio.gather(reader, return_exceptions=True)
+            await stream.aclose()
 
     def _parts(
         self, event: AstrMessageEvent, parts: list, *, trusted_local: bool = False
@@ -150,15 +188,25 @@ class LLMRequestService:
 
         Args:
             operation: Read operation issued by the SDK.
-            payload: Scoped request ID and optional absolute history range.
+            payload: Stream ID or scoped request ID and optional history range.
 
         Returns:
-            A system prompt or a stream of history batches.
+            A system prompt, history batches, or model output chunks.
 
         Raises:
             NotFound: The invocation has ended or the operation is unknown.
             InvalidRequest: The requested range is invalid.
         """
+        if operation == "stream_chunks":
+            key = payload.get("stream_id")
+            stream = self._streams.pop(key, None) if isinstance(key, str) else None
+            if stream is None:
+                raise NotFound("LLM stream is unavailable")
+            # The capability request task drives both the iterator and the ACK loop.
+            reader = asyncio.current_task()
+            assert reader is not None
+            self._readers[key] = reader
+            return stream
         key = payload.get("request_id")
         if not isinstance(key, str) or key not in self._active:
             raise NotFound("LLM request is unavailable")

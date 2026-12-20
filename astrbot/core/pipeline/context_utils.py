@@ -98,6 +98,7 @@ async def call_event_hook(
     hook_type: EventType,
     *args,
     context_observer: T.Callable[[str], None] | None = None,
+    _handlers: T.Sequence[StarHandlerMetadata] | None = None,
     **kwargs,
 ) -> bool:
     """Invoke plugin hooks and record changes to this execution's working context.
@@ -107,15 +108,17 @@ async def call_event_hook(
         hook_type: Hook to dispatch.
         *args: Positional arguments passed to plugin handlers.
         context_observer: Host callback observing working history before and after hooks.
+        _handlers: Already selected handlers for independently consumed streams.
         **kwargs: Keyword arguments passed to plugin handlers.
 
     Returns:
         Whether a plugin stopped event propagation.
     """
-    handlers = star_handlers_registry.get_handlers_by_event_type(
-        hook_type,
-        plugins_name=event.plugins_name,
-    )
+    handlers = _handlers
+    if handlers is None:
+        handlers = star_handlers_registry.get_handlers_by_event_type(
+            hook_type, plugins_name=event.plugins_name
+        )
     if handlers and context_observer is not None:
         context_observer("unknown")
     try:

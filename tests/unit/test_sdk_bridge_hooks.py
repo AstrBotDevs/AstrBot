@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import MagicMock
 
 import pytest
@@ -7,11 +8,12 @@ from astrbot_sdk.conversations import ImagePart, Message
 from astrbot_sdk.errors import InvalidRequest, NotFound
 
 from astrbot.core.agent.message import TextPart
+from astrbot.core.astr_agent_runtime.llm_stream import LLMStreamObservers
 from astrbot.core.message.components import Image as CoreImage
 from astrbot.core.message.components import Plain as CorePlain
 from astrbot.core.message.message_event_result import MessageEventResult
 from astrbot.core.pipeline.context_utils import call_event_hook
-from astrbot.core.provider.entities import ProviderRequest
+from astrbot.core.provider.entities import LLMChunk, ProviderRequest
 from astrbot.core.provider.provider import Provider
 from astrbot.core.star.sdk_bridge.convert import to_sdk_event
 from astrbot.core.star.sdk_bridge.services.assets import AssetStore
@@ -74,6 +76,74 @@ class TestPlugin(Star):
         assert text == ("hello [signed]" if modify else "hello")
     finally:
         await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_llm_chunk_hook_shares_one_read_only_event_snapshot(
+    tmp_path, resource_preferences
+):
+    root = tmp_path / "chunk_observer"
+    write_sdk_plugin(
+        root,
+        """
+from astrbot_sdk import Star, hooks
+from astrbot_sdk.llm import ChatChunk
+
+class TestPlugin(Star):
+    @hooks.llm_chunk()
+    async def observe(self, event, chunk: ChatChunk):
+        seen = event.get_extra("seen", [])
+        seen.append([chunk.delta, chunk.reasoning_delta])
+        event.set_extra("seen", seen)
+        if chunk.delta.endswith("9"):
+            await self.context.storage.set("observed", seen)
+""",
+        capabilities=[{"id": "llm.observe"}],
+    )
+    bridge = SDKTestPlugin(root, MagicMock())
+    try:
+        await bridge.start()
+        event = core_event()
+        observers = LLMStreamObservers(event)
+        await observers.publish("plan", reasoning=True)
+        for i in range(10):
+            await observers.publish(str(i))
+        await asyncio.wait_for(observers.finish(), 5)
+        seen = await resource_preferences.get_async(
+            "plugin", bridge.plugin_id, "observed"
+        )
+        assert seen == [
+            ["", "plan"],
+            ["0", None],
+            ["123", None],
+            ["456", None],
+            ["789", None],
+        ]
+        assert to_sdk_event(event).get_extra("seen") is None
+    finally:
+        await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_model_stream_handle_is_single_use_and_revokes_pending_read(tmp_path):
+    service = LLMRequestService(MagicMock(), AssetStore(tmp_path, "author/plugin"))
+    waiting = asyncio.Event()
+
+    async def chunks():
+        waiting.set()
+        await asyncio.Event().wait()
+        yield LLMChunk("late")
+
+    async def read():
+        stream = await service.handle("stream_chunks", payload)
+        await anext(stream)
+
+    async with service.stream_scope(chunks()) as payload:
+        reader = asyncio.create_task(read())
+        await asyncio.wait_for(waiting.wait(), 2)
+        with pytest.raises(NotFound):
+            await service.handle("stream_chunks", payload)
+    assert reader.cancelled()
 
 
 @pytest.mark.asyncio

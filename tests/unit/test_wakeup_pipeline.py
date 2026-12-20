@@ -61,6 +61,7 @@ def isolate_star_handlers():
     try:
         yield
     finally:
+        star_handlers_registry.clear()
         for handler in handlers:
             star_handlers_registry.append(handler)
 
@@ -651,6 +652,44 @@ async def test_targeted_wakeup_queues_on_its_parent_after_conversation_switch(ru
         runtime.context.conversation_manager.get_curr_conversation_id.return_value
         == "other"
     )
+
+
+@pytest.mark.asyncio
+async def test_model_chunk_hook_observes_live_deltas_only(runtime, monkeypatch):
+    """Observe a streamed reply without replaying the final or a later non-streamed reply."""
+    from functools import partial
+
+    from astrbot.api.event import filter as event_filter
+    from astrbot.api.provider import LLMChunk
+    from astrbot.core.star.star import StarMetadata, star_map
+
+    seen = []
+
+    class Observer:
+        @event_filter.on_llm_chunk()
+        async def observe(self, event, chunk: LLMChunk):
+            seen.append(chunk)
+
+    handler = next(iter(star_handlers_registry))
+    handler.handler = partial(handler.handler, Observer())
+    monkeypatch.setitem(star_map, __name__, StarMetadata(name="observer"))
+    for streaming in (True, False):
+        message = AstrBotMessage()
+        message.type = MessageType.FRIEND_MESSAGE
+        message.self_id = "bot"
+        message.sender = MessageMember(user_id="alice")
+        message.message = []
+        event = AstrMessageEvent(
+            "/llm Continue",
+            message,
+            runtime.context.get_platform_inst("target").meta(),
+            "user",
+        )
+        event.set_extra("enable_streaming", streaming)
+        await runtime.context.get_event_queue().put(event)
+        await asyncio.wait_for(runtime.drain(), 2)
+        assert seen == [LLMChunk("Reply "), LLMChunk("1")]
+    assert "Reply 2" in runtime.conversation.history
 
 
 @pytest.mark.asyncio
