@@ -4,10 +4,11 @@
  */
 
 import type { ValidationResult, ValidationError, UsageReport, TranslationStats } from './types';
+import { SUPPORTED_LOCALES } from './translations';
 
 export class I18nValidator {
   private baseLocale: string = 'zh-CN';
-  private supportedLocales: string[] = ['zh-CN', 'en-US', 'ru-RU', 'ja-JP'];
+  private supportedLocales: readonly string[] = SUPPORTED_LOCALES;
 
   /**
    * 验证翻译完整性

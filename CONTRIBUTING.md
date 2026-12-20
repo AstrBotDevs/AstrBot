@@ -40,6 +40,15 @@
 
 #### 代码规范
 
+##### 新增或修改界面语言
+
+- PR 中必须指定一名长期维护者，负责后续语言 key 同步和校对；没有指定维护者不得合并。
+- 合并时翻译必须与 `zh-CN` 的 key 100% 对齐，并通过 `pnpm i18n:check`；不接受部分翻译。
+- 新增或修改语言时，必须在同一个 PR 内一次性登记所有加载、校验、切换器、CI 脚本和相关文档位置。
+- WebUI 显示语言与机器人系统语言 `platform_settings.locale` 是两个独立集合；新增界面语言不自动改变系统语言集合，需要时单独说明。
+- `docs/` 只维护 `zh` 和 `en`；README 和 `FIRST_NOTICE` 等项目门面页的多语言版本同样需要指定维护者。
+- 既有语言（包括 ja/ru 等）不追溯；没有维护者的语言不保证后续同步。
+
 ##### WebUI 与文档同步
 
 - 修改菜单入口、页面结构或界面术语时，在同一个 PR 中更新 `docs/zh` 和 `docs/en` 的相关操作说明、链接与截图。没有对应英文页面时无需为此翻译整篇文档，但应检查已有英文说明。
@@ -171,6 +180,15 @@ We use the `fix/` prefix for bug fixes and the `feat/` prefix for new features. 
 - Do not commit report or scratch files such as `*_SUMMARY.md`, `REPORT.md`, or local notes.
 
 #### Code Style
+
+##### Adding or changing UI languages
+
+- A PR must name one long-term maintainer responsible for subsequent key synchronization and proofreading; without a maintainer, the PR must not be merged.
+- Before merging, translations must be 100% aligned with the `zh-CN` keys, and `pnpm i18n:check` must pass; partial translations are not accepted.
+- Adding or changing a language requires registering every loader, validator, switcher, CI script, and related documentation location in the same PR.
+- WebUI display languages and the bot system language `platform_settings.locale` are independent closed sets; adding a display locale does not automatically change the system-language set, and this must be documented separately when relevant.
+- `docs/` maintains only `zh` and `en`; README and `FIRST_NOTICE` project-facing translations require a named maintainer as well.
+- Existing languages (including ja/ru) are not grandfathered; languages without a maintainer have no synchronization guarantee.
 
 ##### Keep WebUI and documentation in sync
 

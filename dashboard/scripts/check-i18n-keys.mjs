@@ -26,9 +26,32 @@ const DASHBOARD = path.resolve(__dirname, '..');
 const SRC = path.join(DASHBOARD, 'src');
 const LOCALES = path.join(SRC, 'i18n', 'locales');
 
-const LANGS = ['zh-CN', 'en-US', 'ru-RU', 'ja-JP'];
 const BASE = 'zh-CN';
 const VERBOSE = process.argv.includes('--verbose');
+
+const directoryLocales = fs.readdirSync(LOCALES, { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name)
+  .sort();
+
+const translationsSource = fs.readFileSync(path.join(SRC, 'i18n', 'translations.ts'), 'utf8');
+const loaderBlock = translationsSource.match(/export const localeLoaders\s*=\s*\{([\s\S]*?)\}\s*as const;/)?.[1] ?? '';
+const loaderLocales = [...loaderBlock.matchAll(/['"]([^'"]+)['"]\s*:/g)]
+  .map((match) => match[1])
+  .sort();
+
+if (directoryLocales.length === 0) {
+  console.error(`i18n key check FAILED: no locale directories found in ${LOCALES}`);
+  process.exit(1);
+}
+if (JSON.stringify(directoryLocales) !== JSON.stringify(loaderLocales)) {
+  console.error('i18n key check FAILED: locale directories and localeLoaders differ');
+  console.error(`  directories: ${directoryLocales.join(', ')}`);
+  console.error(`  localeLoaders: ${loaderLocales.join(', ')}`);
+  process.exit(1);
+}
+
+const LANGS = directoryLocales;
 
 /**
  * Assemble a locale tree the same way the runtime does, by structurally parsing
