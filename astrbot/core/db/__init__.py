@@ -160,6 +160,7 @@ class BaseDatabase(abc.ABC):
         """
         ...
 
+    @abc.abstractmethod
     async def get_main_conversation_owner(self, cid: str) -> str | None:
         """Resolve ownership using the driver's normal conversation visibility rules.
 
@@ -169,8 +170,7 @@ class BaseDatabase(abc.ABC):
         Returns:
             The owning UMO, or None if the conversation is inaccessible.
         """
-        record = await self.get_conversation_by_id(cid=cid)
-        return record.user_id if record is not None else None
+        ...
 
     @abc.abstractmethod
     async def get_conversation_by_id(self, cid: str) -> ConversationRead | None:

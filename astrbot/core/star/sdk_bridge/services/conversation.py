@@ -10,7 +10,6 @@ from astrbot_sdk.conversations import Conversation, ConversationRevision
 from astrbot_sdk.errors import CapabilityDenied, Conflict, InvalidRequest, NotFound
 from astrbot_sdk.events import UMO
 
-from astrbot.core.conversation_mgr import ConversationManager
 from astrbot.core.db.conversation import ConversationConflictError
 from astrbot.core.db.po import ConversationRevision as CoreRevision
 from astrbot.core.platform.message_session import MessageSession
@@ -19,6 +18,7 @@ from ..convert import _resolve_part_source, to_umo_string
 from .assets import AssetStore
 
 if TYPE_CHECKING:
+    from astrbot.core.conversation_mgr import ConversationManager
     from astrbot.core.db.po import Conversation as ConversationPO
     from astrbot.core.star.context import Context
 
@@ -281,16 +281,7 @@ class ConversationWriteService(ConversationServiceBase):
                 cid = self._cid(payload.get("cid"))
                 ambient = payload.get("unified_msg_origin")
                 umo = self._umo(payload) if ambient is not None else None
-                manager = self._manager
-                if (
-                    getattr(manager.get_conversation, "__func__", None)
-                    is ConversationManager.get_conversation
-                ):
-                    owner = await manager.db.get_main_conversation_owner(cid)
-                else:
-                    # Preserve custom managers' access checks.
-                    conv = await manager.get_conversation(umo or "", cid)
-                    owner = conv.user_id if conv is not None else None
+                owner = await self._manager.db.get_main_conversation_owner(cid)
                 if owner is None or (umo is not None and owner != umo):
                     raise NotFound(f"conversation not found: {cid}")
                 if operation == "add_message_pair":

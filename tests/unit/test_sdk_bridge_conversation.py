@@ -1,7 +1,7 @@
 import hashlib
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 from astrbot_sdk.errors import CapabilityDenied, Conflict, InvalidRequest, NotFound
@@ -149,10 +149,8 @@ async def test_append_rejects_inaccessible_conversations_without_history(
             {**payload, "unified_msg_origin": "webchat:FriendMessage:other"},
         )
 
-    with monkeypatch.context() as patch:
-        patch.setattr(database, "get_conversation_by_id", AsyncMock(return_value=None))
-        with pytest.raises(NotFound):
-            await writer.handle("append_message", payload)
+    with pytest.raises(NotFound):
+        await writer.handle("append_message", {**payload, "cid": "missing"})
 
     await database.insert_preference_or_update(
         "subagent_session",

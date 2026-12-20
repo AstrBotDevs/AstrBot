@@ -491,12 +491,6 @@ class SQLiteDatabase(BaseDatabase):
         Returns:
             The UMO, or None for a missing or native subagent conversation.
         """
-        # An overridden getter can impose additional visibility rules.
-        if (
-            getattr(self.get_conversation_by_id, "__func__", None)
-            is not SQLiteDatabase.get_conversation_by_id
-        ):
-            return await super().get_main_conversation_owner(cid)
         async with self.get_db() as session:
             return await session.scalar(
                 select(ConversationV3.umo).where(
