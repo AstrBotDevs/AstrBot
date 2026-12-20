@@ -82,6 +82,24 @@ This illustrates the configuration format. `example.com` is a placeholder and ca
 
 If authentication is unnecessary, remove `headers` or set it to `{}`. For an SSE server, change `transport` to `sse` and enter its SSE endpoint.
 
+#### Live Zero-Auth Connectivity Example
+
+If you want to verify **Streamable HTTP** discovery in **Extensions → MCP Servers** without provisioning an API token first, you can test against a public read-only server such as [Health Vietnam](https://github.com/healthvietnam/healthvietnam.com) (12 read-only clinical calculator, WHO Asia-Pacific benchmark, and healthcare directory/job tools; educational reference only, not medical advice — do not send personal health or identifying data):
+
+```json
+{
+  "transport": "streamable_http",
+  "url": "https://healthvietnam.com/mcp",
+  "headers": {
+    "User-Agent": "AstrBot/1.0"
+  },
+  "timeout": 30,
+  "sse_read_timeout": 300
+}
+```
+
+Include a descriptive `User-Agent` header so strict HTTP security rules do not reject generic HTTP client defaults.
+
 ### stdio Example: Search Papers {#an-example}
 
 [arxiv-mcp-server](https://github.com/blazickjp/arxiv-mcp-server) documents a uv-based launch configuration:

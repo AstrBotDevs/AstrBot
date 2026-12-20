@@ -82,6 +82,24 @@ docker exec astrbot python -m pip install uv
 
 无需认证时，可以删除 `headers` 或改为 `{}`。使用 SSE 的服务器应把 `transport` 改为 `sse`，并填写它提供的 SSE 地址。
 
+#### 免认证远程连接可测示例
+
+如果只是想在不申请 API Token 的情况下验证 **插件 → MCP** 中的 **Streamable HTTP** 连通性与工具发现，也可以使用公开只读服务进行测试，例如 [Health Vietnam](https://github.com/healthvietnam/healthvietnam.com)（提供 12 个只读健康计算器、WHO 亚太参考与医疗名录/招聘检索工具；仅作科普与参考，不构成医疗诊断建议，请勿发送个人健康或隐私数据）：
+
+```json
+{
+  "transport": "streamable_http",
+  "url": "https://healthvietnam.com/mcp",
+  "headers": {
+    "User-Agent": "AstrBot/1.0"
+  },
+  "timeout": 30,
+  "sse_read_timeout": 300
+}
+```
+
+建议在 `headers` 中保留明确的 `User-Agent`，避免部分边缘防护规则拦截默认的通用 HTTP 客户端请求头。
+
 ### stdio 示例：论文检索 {#一个例子}
 
 以 [arxiv-mcp-server](https://github.com/blazickjp/arxiv-mcp-server) 为例，其服务说明使用 uv 启动：
