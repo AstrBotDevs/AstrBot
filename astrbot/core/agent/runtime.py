@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
 from time import monotonic
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from astrbot import logger
@@ -159,6 +159,21 @@ class InputReceipt:
             self._future.set_result(consumed)
 
 
+@dataclass(frozen=True, slots=True)
+class _RecordedDelta:
+    """Scalar snapshot of a published delta, including its original identity."""
+
+    event_id: str
+    created_at: datetime
+    runtime: str
+    session_id: str
+    turn_id: str
+    type: Literal["text.delta", "reasoning.delta"]
+    message_id: str
+    part_index: int
+    text: str
+
+
 class AgentTurn:
     """A handle onto one execution; consuming output never drives execution.
 
@@ -171,7 +186,7 @@ class AgentTurn:
         self.id = uuid4().hex
         self.session = session
         self.input = input
-        self._events: list[RuntimeEvent] = []
+        self._events: list[RuntimeEvent | _RecordedDelta] = []
         self._pending_deltas: list[TextDelta | ReasoningDelta] = []
         self._delta_deadline = 0.0
         self._delta_timer: asyncio.TimerHandle | None = None
@@ -205,14 +220,14 @@ class AgentTurn:
         """
         if self._events and isinstance(payload, TextDelta | ReasoningDelta):
             previous = (
-                self._pending_deltas[0]
-                if self._pending_deltas
-                else self._events[-1].payload
+                self._pending_deltas[0] if self._pending_deltas else self._events[-1]
             )
+            if isinstance(previous, RuntimeEvent):
+                previous = previous.payload
             remaining = self._delta_deadline - monotonic()
             if (
                 remaining > 0
-                and isinstance(previous, TextDelta | ReasoningDelta)
+                and isinstance(previous, TextDelta | ReasoningDelta | _RecordedDelta)
                 and previous.type == payload.type
                 and previous.message_id == payload.message_id
                 and previous.part_index == payload.part_index
@@ -265,15 +280,36 @@ class AgentTurn:
         if isinstance(payload, TextDelta | ReasoningDelta):
             # An idle provider already spent the batching window between chunks.
             self._delta_deadline = monotonic() + _DELTA_MAX_WAIT
-        self._events.append(
-            RuntimeEvent(
-                event_id=str(uuid4()),
-                session=AgentSessionRef(self.session.runtime_name, self.session.id),
-                turn_id=self.id,
-                created_at=datetime.now(UTC),
-                payload=payload,
+        event_id = str(uuid4())
+        created_at = datetime.now(UTC)
+        # Keep subclasses and explicitly set discriminators intact for callers
+        # using custom fields or model_dump(exclude_unset=True).
+        if (
+            type(payload) is TextDelta or type(payload) is ReasoningDelta
+        ) and "type" not in payload.model_fields_set:
+            self._events.append(
+                _RecordedDelta(
+                    event_id=event_id,
+                    created_at=created_at,
+                    runtime=self.session.runtime_name,
+                    session_id=self.session.id,
+                    turn_id=self.id,
+                    type=payload.type,
+                    message_id=payload.message_id,
+                    part_index=payload.part_index,
+                    text=payload.text,
+                )
             )
-        )
+        else:
+            self._events.append(
+                RuntimeEvent(
+                    event_id=event_id,
+                    session=AgentSessionRef(self.session.runtime_name, self.session.id),
+                    turn_id=self.id,
+                    created_at=created_at,
+                    payload=payload,
+                )
+            )
         self._changed.set()
 
     async def events(self) -> AsyncIterator[RuntimeEvent]:
@@ -288,6 +324,20 @@ class AgentTurn:
             while position < len(self._events):
                 event = self._events[position]
                 position += 1
+                if isinstance(event, _RecordedDelta):
+                    delta = TextDelta if event.type == "text.delta" else ReasoningDelta
+                    yield RuntimeEvent(
+                        event_id=event.event_id,
+                        session=AgentSessionRef(event.runtime, event.session_id),
+                        turn_id=event.turn_id,
+                        created_at=event.created_at,
+                        payload=delta(
+                            message_id=event.message_id,
+                            part_index=event.part_index,
+                            text=event.text,
+                        ),
+                    )
+                    continue
                 yield event.model_copy(deep=True)
                 if event.type == "turn.finished":
                     return
@@ -499,7 +549,9 @@ class AgentSession(ABC):
             finally:
                 if result.usage.source == "unknown":
                     for event in reversed(turn._events):
-                        if isinstance(event.payload, UsageUpdated):
+                        if isinstance(event, RuntimeEvent) and isinstance(
+                            event.payload, UsageUpdated
+                        ):
                             result = result.model_copy(
                                 update={
                                     "usage": event.payload.usage,

@@ -1,7 +1,6 @@
 """Protocol boundaries: typed snapshots, media round trips and presentation."""
 
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import UUID
 
@@ -115,10 +114,18 @@ async def test_delta_batches_preserve_boundaries_and_drain_during_silence():
     ):
         for text in "xy":
             turn.emit(delta(message_id=message, part_index=part, text=text))
+    explicit = TextDelta(type="text.delta", message_id="z", part_index=0, text="z")
+    turn.emit(explicit)
     turn.emit(TurnFinished(result=TurnResult()))
     tail = [event async for event in stream]
-    assert [event.payload.text for event in tail[:-1]] == list("xy" * 4)
-    assert head + tail == [event async for event in turn.events()]
+    assert [event.payload.text for event in tail[:-1]] == list("xy" * 4 + "z")
+    assert "type" not in head[0].payload.model_fields_set
+    assert tail[-2].payload.model_fields_set == explicit.model_fields_set
+    replay = [event async for event in turn.events()]
+    assert head + tail == replay
+    for live, recorded in zip(head + tail, replay, strict=True):
+        assert live.payload is not recorded.payload
+        assert live.session is not recorded.session
 
 
 def test_usage_distinguishes_unknown_zero_and_cache_subset():
