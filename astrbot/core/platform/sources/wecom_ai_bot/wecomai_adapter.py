@@ -7,6 +7,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -55,6 +56,120 @@ from .wecomai_utils import (
     process_encrypted_image,
 )
 from .wecomai_webhook import WecomAIBotWebhookClient, WecomAIBotWebhookError
+
+_WECOM_MARKDOWN_MAX_BYTES = 4096
+_FENCE_OPEN_RE = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE_RE = re.compile(r"^( {0,3})(`{3,}|~{3,})[ \t]*$")
+
+
+def _opening_fence(line: str) -> tuple[str, int, str, str] | None:
+    match = _FENCE_OPEN_RE.match(line.rstrip("\r\n"))
+    if match is None:
+        return None
+    indent, marker, info = match.groups()
+    if marker[0] == "`" and "`" in info:
+        return None
+    open_line = line if line.endswith("\n") else line + "\n"
+    close_line = f"{indent}{marker[0] * len(marker)}\n"
+    return marker[0], len(marker), open_line, close_line
+
+
+def _closes_fence(line: str, fence: tuple[str, int, str, str]) -> bool:
+    match = _FENCE_CLOSE_RE.match(line.rstrip("\r\n"))
+    return bool(
+        match and match.group(2)[0] == fence[0] and len(match.group(2)) >= fence[1]
+    )
+
+
+def _take_markdown_prefix(text: str, max_bytes: int) -> str:
+    size = 0
+    end = 0
+    for index, char in enumerate(text):
+        char_size = len(char.encode("utf-8"))
+        if size + char_size > max_bytes:
+            break
+        size += char_size
+        end = index + 1
+    if end == len(text):
+        return text
+    if end == 0:
+        return text[:1]
+    whitespace = max(
+        text.rfind(" ", 0, end),
+        text.rfind("\t", 0, end),
+        text.rfind("\n", 0, end),
+    )
+    if whitespace >= end // 2:
+        end = whitespace + 1
+    return text[:end]
+
+
+def _split_markdown_messages(
+    text: str,
+    limit: int = _WECOM_MARKDOWN_MAX_BYTES,
+) -> list[str]:
+    if not text:
+        return []
+    chunks: list[str] = []
+    current = ""
+    current_bytes = 0
+    fence: tuple[str, int, str, str] | None = None
+
+    def flush_chunk() -> None:
+        nonlocal current, current_bytes
+        if not current:
+            return
+        emitted = current
+        if fence is not None:
+            if not emitted.endswith("\n"):
+                emitted += "\n"
+            emitted += fence[3]
+        chunks.append(emitted)
+        if fence is not None:
+            current = fence[2]
+            current_bytes = len(current.encode("utf-8"))
+        else:
+            current = ""
+            current_bytes = 0
+
+    for line in text.splitlines(keepends=True):
+        while line:
+            opening = _opening_fence(line) if fence is None else None
+            line_bytes = len(line.encode("utf-8"))
+            if opening is not None:
+                reserve = len(opening[3].encode("utf-8")) + 1
+                if line_bytes + reserve > limit:
+                    opening = None
+                elif current and current_bytes + line_bytes + reserve > limit:
+                    flush_chunk()
+                    continue
+            closing = fence is not None and _closes_fence(line, fence)
+            reserve = 0
+            if fence is not None and not closing:
+                reserve = len(fence[3].encode("utf-8")) + 1
+            available = limit - current_bytes - reserve
+            if available <= 0:
+                flush_chunk()
+                continue
+            if line_bytes <= available:
+                current += line
+                current_bytes += line_bytes
+                if opening is not None:
+                    fence = opening
+                elif closing:
+                    fence = None
+                line = ""
+                break
+            prefix = _take_markdown_prefix(line, available)
+            if not prefix:
+                flush_chunk()
+                continue
+            current += prefix
+            current_bytes += len(prefix.encode("utf-8"))
+            line = line[len(prefix) :]
+            flush_chunk()
+    flush_chunk()
+    return chunks
 
 
 class WecomAIQueueListener:
@@ -733,15 +848,15 @@ class WecomAIBotAdapter(Platform):
         session: MessageSesion,
         message_chain: MessageChain,
     ) -> None:
-        """通过消息推送 webhook 或所选的企微会话发送消息。
+        """Send a message through the webhook or the selected WeCom conversation.
 
         Args:
-            session: 目标会话。
-            message_chain: 按顺序发送的消息组件。
+            session: Target session.
+            message_chain: Message components to send in order.
 
         Raises:
-            ValueError: 目标会话或消息组件不支持通过长连接发送。
-            RuntimeError: 当前配置无法把消息发送到所选会话，或发送未获确认。
+            ValueError: The target session or message component cannot be sent over the long connection.
+            RuntimeError: The configured transport cannot deliver to the selected conversation, or delivery was not confirmed.
         """
         event = current_message_event.get()
         if not isinstance(event, AgentWakeupEvent):
@@ -791,23 +906,9 @@ class WecomAIBotAdapter(Platform):
         text_parts: list[str] = []
 
         def flush_text() -> None:
-            content = "".join(text_parts).strip()
+            content = "".join(text_parts)
             text_parts.clear()
-            chunks: list[str] = []
-            chunk: list[str] = []
-            chunk_size = 0
-            for char in content:
-                char_size = len(char.encode("utf-8"))
-                if chunk_size + char_size > 4096 and chunk:
-                    chunks.append("".join(chunk))
-                    chunk = [char]
-                    chunk_size = char_size
-                else:
-                    chunk.append(char)
-                    chunk_size += char_size
-            if chunk:
-                chunks.append("".join(chunk))
-            for chunk_text in chunks:
+            for chunk_text in _split_markdown_messages(content):
                 payloads.append(
                     {"msgtype": "markdown", "markdown": {"content": chunk_text}}
                 )

@@ -96,3 +96,28 @@ async def test_proactive_send_does_not_retry_timed_out_command() -> None:
 
     assert await client.send_command("aibot_send_msg", "request-1", {}) is False
     client._send_and_wait_response.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_command_timeout_covers_a_stalled_websocket_write() -> None:
+    client = WecomAIBotLongConnectionClient(
+        bot_id="bot-id",
+        secret="secret",
+        ws_url="wss://example.com",
+        heartbeat_interval=30,
+        message_handler=AsyncMock(),
+    )
+
+    async def stalled_send_json(_: dict) -> None:
+        await asyncio.Event().wait()
+
+    client._ws = SimpleNamespace(closed=False, send_json=stalled_send_json)
+
+    response = await asyncio.wait_for(
+        client._send_and_wait_response(
+            "request-1", {"cmd": "aibot_send_msg"}, timeout=0.05
+        ),
+        timeout=0.5,
+    )
+
+    assert response is None

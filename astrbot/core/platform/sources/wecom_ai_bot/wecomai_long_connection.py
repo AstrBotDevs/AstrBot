@@ -222,11 +222,12 @@ class WecomAIBotLongConnectionClient:
         waiter: asyncio.Future[dict[str, Any]] = loop.create_future()
         self._response_waiters[req_id] = waiter
         try:
-            await self._send_json(payload)
-            return await asyncio.wait_for(waiter, timeout=timeout)
+            async with asyncio.timeout(timeout):
+                await self._send_json(payload)
+                return await waiter
         except TimeoutError:
             logger.warning(
-                "[WecomAI][LongConn] 等待命令响应超时: cmd=%s req_id=%s",
+                "[WecomAI][LongConn] 发送或等待命令响应超时: cmd=%s req_id=%s",
                 payload.get("cmd"),
                 req_id,
             )

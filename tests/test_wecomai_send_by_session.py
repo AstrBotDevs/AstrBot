@@ -214,3 +214,58 @@ async def test_non_wakeup_proactive_send_keeps_webhook_behavior():
 
     adapter.webhook_client.send_message_chain.assert_awaited_once()
     adapter.long_connection_client.send_command.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_wakeup_preserves_plain_text_whitespace():
+    adapter = _adapter()
+    session = MessageSession(
+        "wecom",
+        MessageType.GROUP_MESSAGE,
+        format_session_id("wecomai", "room_2"),
+    )
+    row = ActionRow(
+        fallback_text="Choose an action",
+        buttons=[
+            Button(
+                id="approve",
+                label="Approve",
+                action=Button.CallbackAction(data={"request_id": 42}),
+            ),
+        ],
+    )
+
+    with event_context(_wakeup_event(session)):
+        await adapter.send_by_session(
+            session,
+            MessageChain(chain=[Plain("  before "), row, Plain("\tafter\n")]),
+        )
+
+    calls = adapter.long_connection_client.send_command.await_args_list
+    assert calls[0].args[2]["markdown"]["content"] == "  before "
+    assert calls[-1].args[2]["markdown"]["content"] == "\tafter\n"
+
+
+@pytest.mark.asyncio
+async def test_wakeup_closes_and_reopens_code_fence_across_chunks():
+    adapter = _adapter()
+    session = MessageSession(
+        "wecom",
+        MessageType.FRIEND_MESSAGE,
+        format_session_id("wecomai", "user_2"),
+    )
+    code_lines = "".join(f"value_{index} = {index}\n" for index in range(600))
+    content = f"intro\n```python\n{code_lines}```\n"
+
+    with event_context(_wakeup_event(session)):
+        await adapter.send_by_session(session, MessageChain().message(content))
+
+    calls = adapter.long_connection_client.send_command.await_args_list
+    chunks = [call.args[2]["markdown"]["content"] for call in calls]
+    assert len(chunks) > 1
+    assert all(len(chunk.encode("utf-8")) <= 4096 for chunk in chunks)
+    assert chunks[0].startswith("intro\n```python\n")
+    assert chunks[0].rstrip().endswith("```")
+    assert all(chunk.startswith("```python\n") for chunk in chunks[1:])
+    assert chunks[-1].rstrip().endswith("```")
+    assert sum(chunk.count("value_") for chunk in chunks) == 600
