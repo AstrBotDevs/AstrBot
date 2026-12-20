@@ -847,7 +847,7 @@ class TelegramPlatformEvent(AstrMessageEvent):
 
             if chain.type == "break":
                 # 分割符
-                if message_id:
+                if message_id is not None and delta != current_content:
                     try:
                         await self.client.edit_message_text(
                             text=delta,
@@ -857,6 +857,7 @@ class TelegramPlatformEvent(AstrMessageEvent):
                     except Exception as e:
                         logger.warning(f"编辑消息失败(streaming-break): {e!s}")
                 message_id = None
+                current_content = ""
                 delta = ""
                 continue
 
@@ -864,8 +865,37 @@ class TelegramPlatformEvent(AstrMessageEvent):
                 chain, payload, user_name, message_thread_id, _append_text
             )
 
-            # 编辑或发送消息
-            if message_id and len(delta) <= self.MAX_MESSAGE_LENGTH:
+            # Finish full messages before throttling. Only the tail can still
+            # change, and its leading whitespace may be code indentation.
+            limit = self.MAX_MESSAGE_LENGTH
+            if len(delta) > limit:
+                chunks = [delta[i : i + limit] for i in range(0, len(delta), limit)]
+                delta = chunks.pop()
+                for chunk in chunks:
+                    if message_id is None:
+                        if chunk.strip():
+                            await self.client.send_message(
+                                text=chunk, **cast(Any, payload)
+                            )
+                    elif chunk != current_content:
+                        try:
+                            await self.client.edit_message_text(
+                                text=chunk,
+                                chat_id=payload["chat_id"],
+                                message_id=message_id,
+                            )
+                        except BadRequest as exc:
+                            # Telegram may normalize trailing whitespace.
+                            if "message is not modified" not in str(exc).lower():
+                                raise
+                    message_id = None
+                    current_content = ""
+
+            # Keep a whitespace-only tail until the next token arrives.
+            if message_id is None and not delta.strip():
+                continue
+
+            if message_id is not None:
                 current_time = asyncio.get_running_loop().time()
                 time_since_last_edit = current_time - last_edit_time
 
@@ -889,18 +919,14 @@ class TelegramPlatformEvent(AstrMessageEvent):
                 if current_time - last_chat_action_time >= chat_action_interval:
                     await self._ensure_typing(user_name, message_thread_id)
                     last_chat_action_time = current_time
-                try:
-                    msg = await self.client.send_message(
-                        text=delta, **cast(Any, payload)
-                    )
-                    current_content = delta
-                except Exception as e:
-                    logger.warning(f"发送消息失败(streaming): {e!s}")
+                # A failed continuation must never reuse the previous message ID.
+                msg = await self.client.send_message(text=delta, **cast(Any, payload))
                 message_id = msg.message_id
+                current_content = delta
                 last_edit_time = asyncio.get_running_loop().time()
 
         try:
-            if delta and current_content != delta:
+            if message_id is not None and current_content != delta:
                 try:
                     markdown_text = telegramify_markdown.markdownify(
                         delta,

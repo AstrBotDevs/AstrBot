@@ -13,7 +13,7 @@ from telegram.request import HTTPXRequest
 
 import astrbot.api.message_components as Comp
 from astrbot.api.event import MessageChain
-from astrbot.api.platform import Group
+from astrbot.api.platform import Group, MessageType
 from astrbot.core.platform.button_interaction import (
     decode_button_callback,
     encode_button_callback,
@@ -1230,6 +1230,47 @@ async def test_telegram_foreign_callback_query_is_answered_and_ignored():
 
     query.answer.assert_awaited_once_with()
     adapter.handle_msg.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_telegram_group_stream_keeps_text_across_message_limits():
+    event_cls = _load_telegram_platform_event()
+    limit = event_cls.MAX_MESSAGE_LENGTH
+    payload = {"chat_id": "-100123", "message_thread_id": "42"}
+    messages = {}
+    lengths = []
+    destinations = []
+
+    async def send_message(*, text, **kwargs):
+        lengths.append(len(text))
+        destinations.append(kwargs)
+        message_id = len(messages) + 1
+        messages[message_id] = text
+        return SimpleNamespace(message_id=message_id)
+
+    async def edit_message_text(*, text, message_id, **kwargs):
+        lengths.append(len(text))
+        messages[message_id] = text
+
+    client = SimpleNamespace(
+        send_message=send_message,
+        edit_message_text=edit_message_text,
+        send_chat_action=AsyncMock(),
+    )
+    message = MagicMock(type=MessageType.GROUP_MESSAGE, group_id="-100123#42")
+    event = event_cls("msg", message, MagicMock(), "session", client)
+    parts = ["intro", "x" * (limit - 5) + "  " + "y" * limit, "tail"]
+
+    async def stream():
+        for text in parts:
+            yield MessageChain(chain=[Comp.Plain(text)])
+
+    await event._send_streaming_edit("-100123", "42", payload.copy(), stream())
+
+    assert max(lengths) <= limit
+    assert min(lengths) > 0
+    assert "".join(messages.values()) == "".join(parts)
+    assert destinations == [payload] * 3
 
 
 @pytest.mark.asyncio
