@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 import tomllib
+from dataclasses import dataclass
 from importlib.metadata import distribution
 from pathlib import Path
 from typing import Any
@@ -45,12 +46,51 @@ def _venv_python(venv_dir: Path) -> Path:
     return venv_dir / "bin" / "python"
 
 
-def resolve_dependency_source(plugin_root: Path) -> Path | None:
-    """Return the dependency declaration file, or None when undeclared.
+@dataclass(slots=True)
+class DependencyPlan:
+    """Installer inputs and cache key from one read of the plugin declaration."""
 
-    pyproject.toml with non-empty [project.dependencies] wins over
-    requirements.txt. A pyproject with dynamic dependencies fails loudly.
+    source: Path | None
+    requirements: list[str]
+    fingerprint: str
+
+
+def default_sdk_source() -> tuple[str, str]:
+    """Resolve the Host SDK without inheriting its site-packages or editable path.
+
+    Returns:
+        Installed version and reproducible requirement, including the Git pin
+        when the SDK was installed from a repository.
     """
+    sdk = distribution("astrbot-sdk")
+    version = sdk.version
+    origin = json.loads(sdk.read_text("direct_url.json") or "{}")
+    if vcs := origin.get("vcs_info"):
+        requirement = f"astrbot-sdk @ {vcs['vcs']}+{origin['url']}@{vcs['commit_id']}"
+    elif origin:
+        requirement = f"astrbot-sdk @ {origin['url']}"
+    else:
+        requirement = f"astrbot-sdk=={version}"
+    return version, requirement
+
+
+def read_dependency_plan(
+    plugin_root: Path, sdk_source: tuple[str, str] | None = None
+) -> DependencyPlan:
+    """Read static project dependencies, falling back to requirements.txt.
+
+    Args:
+        plugin_root: Plugin code directory, including staged or backup copies.
+        sdk_source: Host SDK version and requirement shared within a group plan.
+
+    Returns:
+        The selected declaration, installer arguments and staging-independent key.
+
+    Raises:
+        ValueError: The plugin declares dynamic or invalid dependencies.
+    """
+    source = None
+    requirements = []
     pyproject = plugin_root / "pyproject.toml"
     if pyproject.is_file():
         with pyproject.open("rb") as file:
@@ -63,31 +103,11 @@ def resolve_dependency_source(plugin_root: Path) -> Path | None:
                 "declare them statically under [project.dependencies]"
             )
         if project.get("dependencies"):
-            return pyproject
-    requirements = plugin_root / "requirements.txt"
-    if requirements.is_file():
-        return requirements
-    return None
-
-
-def _dependency_plan(source: Path | None) -> tuple[list[str], str]:
-    """Choose the SDK and dependencies before creating or pruning environments.
-
-    Args:
-        source: Plugin dependency file, or None for an SDK-only environment.
-
-    Returns:
-        Installer arguments and a fingerprint independent of the staging path.
-
-    Raises:
-        ValueError: A dependency declaration has an invalid format.
-    """
-    if source is None:
-        requirements = []
-    elif source.name == "pyproject.toml":
-        with source.open("rb") as file:
-            requirements = tomllib.load(file)["project"]["dependencies"]
-    else:
+            source = pyproject
+            requirements = project["dependencies"]
+    fallback = plugin_root / "requirements.txt"
+    if source is None and fallback.is_file():
+        source = fallback
         requirements = [
             line.strip()
             for line in source.read_text(encoding="utf-8").splitlines()
@@ -105,7 +125,6 @@ def _dependency_plan(source: Path | None) -> tuple[list[str], str]:
     effective: list[str] = []
     has_sdk = False
     for requirement in requirements:
-        assert source is not None
         try:
             parsed = Requirement(requirement)
         except InvalidRequirement:
@@ -118,13 +137,13 @@ def _dependency_plan(source: Path | None) -> tuple[list[str], str]:
             r"astrbot_sdk-[^/]+\.whl", Path(urlsplit(requirement).path).name, re.I
         ):
             has_sdk = True
-        candidate = source.parent / requirement
+        candidate = plugin_root / requirement
         # A bundled wheel can change between releases without changing its name.
         if (
             requirement.endswith(".whl")
             and not Path(requirement).is_absolute()
             and candidate.is_file()
-            and candidate.resolve().is_relative_to(source.parent.resolve())
+            and candidate.resolve().is_relative_to(plugin_root.resolve())
         ):
             with candidate.open("rb") as wheel:
                 digest.update(hashlib.file_digest(wheel, "sha256").digest())
@@ -136,23 +155,11 @@ def _dependency_plan(source: Path | None) -> tuple[list[str], str]:
         effective.append(requirement)
 
     if not has_sdk:
-        # The development SDK may only exist at a pinned Git revision. Reuse
-        # its install source, never its site-packages or editable .pth file.
-        sdk = distribution("astrbot-sdk")
-        origin = json.loads(sdk.read_text("direct_url.json") or "{}")
-        vcs = origin.get("vcs_info")
-        if vcs:
-            default_sdk = (
-                f"astrbot-sdk @ {vcs['vcs']}+{origin['url']}@{vcs['commit_id']}"
-            )
-        elif origin:
-            default_sdk = f"astrbot-sdk @ {origin['url']}"
-        else:
-            default_sdk = f"astrbot-sdk=={sdk.version}"
-        effective.append(default_sdk)
-        digest.update(sdk.version.encode())
-        digest.update(default_sdk.encode())
-    return effective, digest.hexdigest()
+        version, requirement = sdk_source or default_sdk_source()
+        effective.append(requirement)
+        digest.update(version.encode())
+        digest.update(requirement.encode())
+    return DependencyPlan(source, effective, digest.hexdigest())
 
 
 def _install_env() -> dict[str, str]:
@@ -284,16 +291,15 @@ async def ensure_plugin_venv(
         ValueError: The dependency declaration is unsupported.
     """
     logger = logger or logging.getLogger("astrbot.plugin_venv")
-    source = resolve_dependency_source(plugin_root)
-    requirements, fingerprint = _dependency_plan(source)
+    plan = await asyncio.to_thread(read_dependency_plan, plugin_root)
 
     root = _venv_dir(installation if installation is not None else plugin_root.name)
     return await _ensure_venv(
-        root / fingerprint,
-        requirements,
+        root / plan.fingerprint,
+        plan.requirements,
         plugin_root,
         logger,
-        {"source": source.name if source else None},
+        {"source": plan.source.name if plan.source else None},
     )
 
 
@@ -388,8 +394,7 @@ def prune_plugin_venvs(installation: str, roots: list[Path]) -> None:
         for root in roots:
             if not root.is_dir():
                 return
-            _, fingerprint = _dependency_plan(resolve_dependency_source(root))
-            keep.add(fingerprint)
+            keep.add(read_dependency_plan(root).fingerprint)
 
         for entry in base.iterdir():
             if (
