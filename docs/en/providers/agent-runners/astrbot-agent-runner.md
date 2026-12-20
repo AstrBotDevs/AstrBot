@@ -4,5 +4,5 @@ By default, AstrBot uses the built-in Agent Runner as the default executor. You 
 
 ![image](https://files.astrbot.app/docs/source/images/astrbot-agent-runner/image.png)
 
-With the built-in Agent Runner, you can use AstrBot's [MCP Server](/use/mcp), [Knowledge Base](/use/knowledge-base), [Web Search](/use/websearch), and persona features.
+With the built-in Agent Runner, you can use AstrBot's [MCP Server](../../use/mcp.md), [Knowledge Base](../../use/knowledge-base.md), [Web Search](../../use/websearch.md), and persona features.
 

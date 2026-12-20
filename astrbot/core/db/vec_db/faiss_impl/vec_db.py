@@ -1,3 +1,4 @@
+import asyncio
 import time
 import uuid
 
@@ -32,6 +33,16 @@ class FaissVecDB(BaseVecDB):
         )
         self.embedding_provider = embedding_provider
         self.rerank_provider = rerank_provider
+        self._io_lock: asyncio.Lock | None = asyncio.Lock()
+
+    @property
+    def io_lock(self) -> asyncio.Lock:
+        """Lock serializing local DocumentStorage and FAISS mutations/snapshots."""
+        lock = self.__dict__.get("_io_lock")
+        if lock is None:
+            lock = asyncio.Lock()
+            self.__dict__["_io_lock"] = lock
+        return lock
 
     async def initialize(self) -> None:
         await self.document_storage.initialize()
@@ -49,12 +60,15 @@ class FaissVecDB(BaseVecDB):
         vector = await self.embedding_provider.get_embedding(content)
         vector = np.array(vector, dtype=np.float32)
 
-        # 使用 DocumentStorage 的方法插入文档
-        int_id = await self.document_storage.insert_document(str_id, content, metadata)
+        async with self.io_lock:
+            # 使用 DocumentStorage 的方法插入文档
+            int_id = await self.document_storage.insert_document(
+                str_id, content, metadata
+            )
 
-        # 插入向量到 FAISS
-        await self.embedding_storage.insert(vector, int_id)
-        return int_id
+            # 插入向量到 FAISS
+            await self.embedding_storage.insert(vector, int_id)
+            return int_id
 
     async def insert_batch(
         self,
@@ -186,31 +200,33 @@ class FaissVecDB(BaseVecDB):
                 },
             )
 
-        # DocumentStorage and FAISS cannot share a transaction. If FAISS
-        # write fails after documents are committed, compensate by deleting.
-        int_ids = await self.document_storage.insert_documents_batch(
-            ids,
-            contents,
-            metadatas,
-        )
-        try:
-            if len(int_ids) != content_count:
-                raise KnowledgeBaseUploadError(
-                    stage="storage",
-                    user_message=(
-                        f"存储失败：写入文档索引后返回的内部 ID 数量与文本分块数量不一致"
-                        f"（期望 {content_count}，实际 {len(int_ids)}）。"
-                    ),
-                    details={
-                        "expected_contents": content_count,
-                        "actual_int_ids": len(int_ids),
-                    },
-                )
-            await self.embedding_storage.insert_batch(vectors_array, int_ids)
-        except Exception:
-            await self._rollback_partial_insert(ids=ids, int_ids=int_ids)
-            raise
-        return int_ids
+        # DocumentStorage and FAISS cannot share a transaction. Hold _io_lock
+        # across the local dual-store write and rollback so concurrent readers
+        # (such as backup export) see a consistent document/vector pair.
+        async with self.io_lock:
+            int_ids = await self.document_storage.insert_documents_batch(
+                ids,
+                contents,
+                metadatas,
+            )
+            try:
+                if len(int_ids) != content_count:
+                    raise KnowledgeBaseUploadError(
+                        stage="storage",
+                        user_message=(
+                            f"存储失败：写入文档索引后返回的内部 ID 数量与文本分块数量不一致"
+                            f"（期望 {content_count}，实际 {len(int_ids)}）。"
+                        ),
+                        details={
+                            "expected_contents": content_count,
+                            "actual_int_ids": len(int_ids),
+                        },
+                    )
+                await self.embedding_storage.insert_batch(vectors_array, int_ids)
+            except Exception:
+                await self._rollback_partial_insert(ids=ids, int_ids=int_ids)
+                raise
+            return int_ids
 
     async def retrieve(
         self,
@@ -246,6 +262,9 @@ class FaissVecDB(BaseVecDB):
         fetched_docs = await self.document_storage.get_documents(
             metadata_filters=metadata_filters or {},
             ids=indices[0],
+            # The ids already bound the result set. Without this, the storage
+            # default limit silently drops ranked candidates when fetch_k > 100.
+            limit=None,
         )
         if not fetched_docs:
             return []
@@ -312,15 +331,16 @@ class FaissVecDB(BaseVecDB):
 
     async def delete(self, doc_id: str) -> None:
         """删除一条文档块（chunk）"""
-        # 获得对应的 int id
-        result = await self.document_storage.get_document_by_doc_id(doc_id)
-        int_id = result["id"] if result else None
-        if int_id is None:
-            return
+        async with self.io_lock:
+            # 获得对应的 int id
+            result = await self.document_storage.get_document_by_doc_id(doc_id)
+            int_id = result["id"] if result else None
+            if int_id is None:
+                return
 
-        # 使用 DocumentStorage 的删除方法
-        await self.document_storage.delete_document_by_doc_id(doc_id)
-        await self.embedding_storage.delete([int_id])
+            # 使用 DocumentStorage 的删除方法
+            await self.document_storage.delete_document_by_doc_id(doc_id)
+            await self.embedding_storage.delete([int_id])
 
     async def close(self) -> None:
         await self.document_storage.close()
@@ -339,11 +359,14 @@ class FaissVecDB(BaseVecDB):
 
     async def delete_documents(self, metadata_filters: dict) -> None:
         """根据元数据过滤器删除文档"""
-        docs = await self.document_storage.get_documents(
-            metadata_filters=metadata_filters,
-            offset=None,
-            limit=None,
-        )
-        doc_ids: list[int] = [doc["id"] for doc in docs]
-        await self.embedding_storage.delete(doc_ids)
-        await self.document_storage.delete_documents(metadata_filters=metadata_filters)
+        async with self.io_lock:
+            docs = await self.document_storage.get_documents(
+                metadata_filters=metadata_filters,
+                offset=None,
+                limit=None,
+            )
+            doc_ids: list[int] = [doc["id"] for doc in docs]
+            await self.embedding_storage.delete(doc_ids)
+            await self.document_storage.delete_documents(
+                metadata_filters=metadata_filters
+            )

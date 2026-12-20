@@ -71,10 +71,6 @@ class TEIRerankProvider(RerankProvider):
 
         try:
             rerank_url = f"{self.base_url}/rerank"
-            logger.debug(
-                f"[TEI Rerank] Request: query='{query[:50]}...', "
-                f"doc_count={len(documents)}"
-            )
             async with self.client.post(rerank_url, json=payload) as response:
                 if response.status != 200:
                     try:
@@ -84,18 +80,12 @@ class TEIRerankProvider(RerankProvider):
                         )
                     except Exception:
                         error_msg = await response.text()
-                    logger.error(
-                        f"[TEI Rerank] API returned HTTP {response.status}: {error_msg}"
-                    )
                     raise Exception(f"TEI Rerank HTTP {response.status}: {error_msg}")
 
                 response_data = await response.json()
 
                 if not response_data:
-                    logger.warning(
-                        f"[TEI Rerank] API returned empty results. "
-                        f"Response: {response_data}"
-                    )
+                    logger.warning("[TEI Rerank] API returned empty results")
                     return []
 
                 results = []
@@ -116,11 +106,7 @@ class TEIRerankProvider(RerankProvider):
                 return results
 
         except aiohttp.ClientError as e:
-            logger.error(f"[TEI Rerank] Network error: {e}")
             raise Exception(f"TEI Rerank network error: {e}") from e
-        except Exception as e:
-            logger.error(f"[TEI Rerank] Error: {e}")
-            raise
 
     async def test(self) -> None:
         if not self.client or self.client.closed:

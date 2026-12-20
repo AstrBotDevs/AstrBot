@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import traceback
 import uuid
 from collections.abc import Awaitable, Callable
@@ -174,6 +175,20 @@ class UpdateService:
             reboot: Whether to restart AstrBot after applying files.
             proxy: Optional GitHub proxy URL.
         """
+        if os.environ.get("ASTRBOT_CLI") == "1":
+            self.update_progress[progress_id].update(
+                status="error",
+                error_code="cli_update_required",
+                message=(
+                    "AstrBot was started via the CLI and cannot be updated from the WebUI. "
+                    "For a uv tool install, run uv tool upgrade astrbot. For a pip install, "
+                    "run python -m pip install --upgrade astrbot in the original Python "
+                    "environment. Then restart AstrBot. "
+                    "Upgrade guide: https://docs.astrbot.app/en/deploy/update#package"
+                ),
+            )
+            return
+
         try:
 
             async def observe_update(event: UpdateProgress) -> None:

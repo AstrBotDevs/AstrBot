@@ -14,6 +14,10 @@ class HtmlRenderer:
     async def initialize(self) -> None:
         await self.network_strategy.initialize()
 
+    async def close(self) -> None:
+        """Close underlying network rendering resources."""
+        await self.network_strategy.close()
+
     async def render_custom_template(
         self,
         tmpl_str: str,
@@ -57,7 +61,7 @@ class HtmlRenderer:
                     template_name=template_name,
                     endpoint=endpoint,
                 )
-            except BaseException as e:
+            except Exception as e:
                 logger.error(
                     f"Failed to render image via AstrBot API: {e}. Falling back to local rendering.",
                 )
