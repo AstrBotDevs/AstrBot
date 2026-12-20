@@ -1659,3 +1659,4 @@ async def test_telegram_streaming_edit_splits_overlong_updates(texts):
         TelegramPlatformEvent.MAX_MESSAGE_LENGTH,
         1,
     ]
+    assert "".join(visible.values()) == "".join(texts)
