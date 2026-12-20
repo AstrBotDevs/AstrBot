@@ -15,10 +15,16 @@ from astrbot.core.agent.events import (
     RuntimeTokenUsage,
     TextDelta,
     ToolStarted,
+    TurnFinished,
     TurnResult,
 )
 from astrbot.core.agent.output import ExtensionOutput, PlainOutput, ReasoningOutput
-from astrbot.core.agent.runtime import AgentInput, AgentPermissions, AgentSession
+from astrbot.core.agent.runtime import (
+    AgentInput,
+    AgentPermissions,
+    AgentSession,
+    AgentTurn,
+)
 from astrbot.core.agent_output import present_turn
 from astrbot.core.agent_output_content import chain_from_content, content_from_chain
 from astrbot.core.message import components as Comp
@@ -78,6 +84,41 @@ async def test_runtime_events_are_replayable_detached_and_json_serializable():
     assert second[-1].payload.result == await turn.result()
     with pytest.raises(RuntimeError, match="after turn.finished"):
         turn.emit(TextDelta(message_id="late", part_index=0, text="Late"))
+
+
+@pytest.mark.asyncio
+async def test_delta_batches_preserve_boundaries_and_drain_during_silence():
+    """Live readers and late subscribers must see the same journal."""
+    session = OutputSession("session", "test:FriendMessage:user")
+    turn = AgentTurn(session, input_for(session))
+    stream = turn.events()
+    for text in "1234567":
+        turn.emit(ReasoningDelta(message_id="m", part_index=0, text=text))
+    for text in "abcde":
+        turn.emit(TextDelta(message_id="m", part_index=0, text=text))
+    # No further provider output is required for the buffered tail to arrive.
+    async with asyncio.timeout(1):
+        head = [await anext(stream) for _ in range(6)]
+    assert [event.payload.text for event in head[:3]] == ["1", "23456", "7"]
+    assert [event.payload.text for event in head[3:]] == ["a", "bcd", "e"]
+
+    # A repeated flush after the timer drained the tail must be a no-op.
+    turn._flush_deltas()
+
+    # A slow provider's next delta also starts a new batch immediately.
+    await asyncio.sleep(0.04)
+    for delta, message, part in (
+        (TextDelta, "m", 0),
+        (TextDelta, "m", 1),
+        (TextDelta, "n", 1),
+        (ReasoningDelta, "n", 1),
+    ):
+        for text in "xy":
+            turn.emit(delta(message_id=message, part_index=part, text=text))
+    turn.emit(TurnFinished(result=TurnResult()))
+    tail = [event async for event in stream]
+    assert [event.payload.text for event in tail[:-1]] == list("xy" * 4)
+    assert head + tail == [event async for event in turn.events()]
 
 
 def test_usage_distinguishes_unknown_zero_and_cache_subset():
@@ -178,6 +219,8 @@ async def test_cancelled_turn_retains_already_reported_usage():
     class ChargedSession(OutputSession):
         async def execute_turn(self, turn):
             turn.emit(UsageUpdated(usage=usage, metrics=ExecutionMetrics(steps=1)))
+            for text in ("First", " last"):
+                turn.emit(TextDelta(message_id="m", part_index=0, text=text))
             entered.set()
             await asyncio.Event().wait()
             return TurnResult()
@@ -192,6 +235,7 @@ async def test_cancelled_turn_retains_already_reported_usage():
     assert result.metrics.steps == 1
     events = [event async for event in turn.events()]
     assert sum(event.type == "turn.finished" for event in events) == 1
+    assert events[-2].payload.text == " last"
     assert events[-1].payload.result == result
 
 
