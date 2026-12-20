@@ -2467,12 +2467,12 @@ class PluginManager:
         elif plugin_id:
             # Disposable downloads are independent of the user's data choice.
             from .runtime.sdk import _asset_root
-            from .sdk_bridge.resources import resource_directory
+            from .sdk_bridge.resources import cleanup_plugin_resources
 
             try:
-                cache = resource_directory(_asset_root(), root_dir_name, plugin_id)
-                if cache.exists():
-                    await asyncio.to_thread(shutil.rmtree, cache)
+                await asyncio.to_thread(
+                    cleanup_plugin_resources, _asset_root(), root_dir_name, plugin_id
+                )
             except (OSError, ValueError) as exc:
                 logger.warning(
                     "Cannot remove resource cache for %s: %s", plugin_id, exc

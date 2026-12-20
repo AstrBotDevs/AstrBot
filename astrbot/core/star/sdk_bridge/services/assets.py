@@ -38,6 +38,7 @@ from astrbot.core.platform.astr_message_event import (
     AstrMessageEvent,
     current_message_event,
 )
+from astrbot.core.star.sdk_bridge.asset_paths import plugin_asset_dir
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.media_utils import (
     EventMedia,
@@ -167,14 +168,20 @@ class AssetStore:
             plugin_id: Owning plugin; every asset lives below its namespace.
         """
         self._plugin_id = plugin_id
-        self._dir = root / plugin_id.replace("/", "_")
-        # Only an explicit history write or independent Agent turn uses this
-        # namespace. It must outlive plugin uninstall and avoid legacy ID collisions.
-        self._history_dir = (
+        self._root = root
+        self._dir = plugin_asset_dir(root, plugin_id)
+        self._history_dir = self._dir / ".history"
+        self._pending_dir = self._dir / "pending"
+        # Core records store paths. Do not move existing history or infer
+        # ownership from a flattened directory shared by multiple plugin IDs.
+        self._legacy_dir = root / plugin_id.replace("/", "_")
+        self._legacy_history = (
             root / ".history" / hashlib.sha256(plugin_id.encode()).hexdigest()
         )
-        self._pending_dir = self._dir / "pending"
-        self._dir.mkdir(parents=True, exist_ok=True)
+        self._legacy_uploads: dict[str, Path] = {}
+        for directory in (self._pending_dir, self._history_dir):
+            if directory.is_symlink() or directory.is_junction():
+                raise ValueError("Unexpected link in plugin asset directory")
         self._pending_dir.mkdir(parents=True, exist_ok=True)
 
         self._pending: dict[str, dict[str, Any]] = {}
@@ -187,18 +194,54 @@ class AssetStore:
                 and not part.stem.endswith(f"_{_HOST_ID}")
             ):
                 part.unlink(missing_ok=True)
-        # Restore timers after a Host restart without expiring legacy uploads.
-        for path in self._dir.glob("ast_*.json"):
-            try:
-                meta = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if not isinstance(meta, dict) or meta.get("owner") != plugin_id:
-                continue
+        # Restore timers and account for owned uploads from the previous layout.
+        for path, meta in self._owned_uploads(root, plugin_id):
             if meta.get("event_host", _HOST_ID) != _HOST_ID:
-                self._delete(path.with_suffix(".bin"))
-            elif "expires_at" in meta:
-                self._schedule(path.with_suffix(".bin"), meta["expires_at"])
+                self._delete(path)
+                continue
+            if path.parent == self._legacy_dir:
+                self._legacy_uploads[path.stem] = path
+            if "expires_at" in meta:
+                self._schedule(path, meta["expires_at"])
+
+    @staticmethod
+    def _owned_uploads(root: Path, plugin_id: str) -> Iterator[tuple[Path, dict]]:
+        """Find only verified uploads, excluding history and active transfers.
+
+        Args:
+            root: Host asset root shared by all plugins.
+            plugin_id: Exact owner ID, including the author/name separator.
+
+        Yields:
+            Regular files and their matching ownership descriptors.
+        """
+        try:
+            current = plugin_asset_dir(root, plugin_id)
+        except ValueError:
+            return
+        for directory in (current, root / plugin_id.replace("/", "_")):
+            if (
+                directory.is_symlink()
+                or directory.is_junction()
+                or not directory.is_dir()
+            ):
+                continue
+            for descriptor in directory.glob("ast_*.json"):
+                path = descriptor.with_suffix(".bin")
+                if (
+                    not re.fullmatch(r"ast_[0-9a-f]{16}\.json", descriptor.name)
+                    or descriptor.is_symlink()
+                    or not descriptor.is_file()
+                    or path.is_symlink()
+                    or (path.exists() and not path.is_file())
+                ):
+                    continue
+                try:
+                    meta = json.loads(descriptor.read_text(encoding="utf-8"))
+                except (OSError, ValueError, RecursionError):
+                    continue
+                if isinstance(meta, dict) and meta.get("owner") == plugin_id:
+                    yield path, meta
 
     @staticmethod
     def cleanup_plugin_assets(root: Path, plugin_id: str) -> None:
@@ -208,37 +251,7 @@ class AssetStore:
             root: Host asset root shared by all plugins.
             plugin_id: Full plugin ID whose files should be removed.
         """
-        # The legacy directory name can collide, e.g. a_b/c and a/b_c.
-        if (
-            plugin_id.count("/") != 1
-            or any(part in {"", ".", ".."} for part in plugin_id.split("/"))
-            or any(char in plugin_id for char in "\\:\0")
-        ):
-            return
-        directory = root / plugin_id.replace("/", "_")
-        for folder in (root, directory):
-            if (
-                not folder.is_dir()
-                or folder.resolve() != folder.parent.resolve() / folder.name
-            ):
-                return
-
-        for descriptor in directory.glob("ast_*.json"):
-            path = descriptor.with_suffix(".bin")
-            if (
-                not re.fullmatch(r"ast_[0-9a-f]{16}\.json", descriptor.name)
-                or descriptor.is_symlink()
-                or not descriptor.is_file()
-                or path.is_symlink()
-                or (path.exists() and not path.is_file())
-            ):
-                continue
-            try:
-                meta = json.loads(descriptor.read_text(encoding="utf-8"))
-            except (OSError, ValueError, RecursionError):
-                continue
-            if not isinstance(meta, dict) or meta.get("owner") != plugin_id:
-                continue
+        for path, meta in AssetStore._owned_uploads(root, plugin_id):
             if meta.get("event_host") == _HOST_ID:
                 # The current event still owns delivery and cleanup.
                 continue
@@ -310,11 +323,14 @@ class AssetStore:
             path = Path(source)
             managed = path.parent in (
                 self._dir,
-                self._dir / "retained",
+                self._history_dir,
+                self._legacy_dir,
+                self._legacy_dir / "retained",
             ) and re.fullmatch(r"ast_[0-9a-f]{16}\.bin", path.name)
-            history = path.parent == self._history_dir and re.fullmatch(
-                r"[0-9a-f]{32}\.bin", path.name
-            )
+            history = path.parent in (
+                self._history_dir,
+                self._legacy_history,
+            ) and re.fullmatch(r"[0-9a-f]{32}\.bin", path.name)
             if (
                 not trusted_local
                 and not history
@@ -327,19 +343,13 @@ class AssetStore:
                 if not stat.S_ISREG(local_stat.st_mode):
                     raise InvalidRequest("expected a regular media file")
                 source = path.resolve(strict=True)
-                root = self._dir.parent.resolve()
-                if history:
-                    if source.parent != root / ".history" / self._history_dir.name:
-                        raise InvalidRequest("untrusted media history path")
-                elif managed:
-                    # A retained path has no descriptor of its own; only trust
-                    # hard links to a live upload with a verified full owner ID.
-                    namespace = root / self._dir.name
-                    if (
-                        source.parent not in (namespace, namespace / "retained")
-                        or (self._dir / source.name).with_suffix(".json").is_symlink()
-                    ):
-                        raise InvalidRequest("untrusted media path")
+                root = self._root.resolve()
+                if (
+                    history or managed
+                ) and source.parent != root / path.parent.relative_to(self._root):
+                    raise InvalidRequest("untrusted media path")
+                if managed:
+                    # A retained upload still needs a matching live descriptor.
                     original, meta = self._lookup(source.stem)
                     if meta.get("owner") != self._plugin_id or not os.path.samestat(
                         original.lstat(), local_stat
@@ -347,7 +357,11 @@ class AssetStore:
                         raise InvalidRequest("untrusted media path")
                     filename = filename or meta.get("filename")
                     media_type = media_type or meta.get("media_type")
-                elif source.is_relative_to(root) and source.parent != root:
+                elif (
+                    not history
+                    and source.is_relative_to(root)
+                    and source.parent != root
+                ):
                     # A later hook may see an attachment explicitly published
                     # on this event, never arbitrary files in a plugin directory.
                     result = event._media.get(str(source))
@@ -547,30 +561,31 @@ class AssetStore:
             A stable path for the operation, event, or Core record.
         """
         path, meta = self._lookup(asset.id)
-        if retain and asset.id.startswith("evt_"):
-            # Give an independent consumer its own durable link. Never untrack
-            # the input, which may be a borrowed file or a temporary download.
-            if path.parent == self._history_dir:
+        if retain:
+            if path.parent in (self._history_dir, self._legacy_history):
                 return path
-            self._history_dir.mkdir(parents=True, exist_ok=True)
             if (
                 self._history_dir.resolve()
-                != self._dir.parent.resolve() / ".history" / self._history_dir.name
+                != self._root.resolve() / self._history_dir.relative_to(self._root)
             ):
                 raise InvalidRequest("untrusted media history path")
-            target = self._history_dir / f"{uuid.uuid4().hex}.bin"
-            if (files := _CALL_FILES.get()) is not None:
+            self._history_dir.mkdir(exist_ok=True)
+            if asset.id.startswith("evt_"):
+                # Event media may only be borrowed until the event finishes.
+                target = self._history_dir / f"{uuid.uuid4().hex}.bin"
+                if (files := _CALL_FILES.get()) is not None:
 
-                def discard_failed_write(exc_type, _exc, _tb):
-                    if exc_type is not None:
-                        target.unlink(missing_ok=True)
+                    def discard_failed_write(exc_type, _exc, _tb):
+                        if exc_type is not None:
+                            target.unlink(missing_ok=True)
 
-                files.push(discard_failed_write)
-        elif retain and "owner" in meta:
-            target = self._dir / "retained" / path.name
-            if target.is_file():
-                return target
-            target.parent.mkdir(exist_ok=True)
+                    files.push(discard_failed_write)
+            else:
+                target = self._history_dir / path.name
+                if target.is_symlink():
+                    raise InvalidRequest("untrusted media history path")
+                if target.is_file():
+                    return target
         elif "expires_at" in meta or "event_host" in meta:
             # A timer can expire while an adapter or provider is awaiting I/O.
             files = _CALL_FILES.get()
@@ -822,15 +837,20 @@ class AssetStore:
             }
         safe = _safe_name(asset_id)
         path = self._dir / f"{safe}.bin"
-        if not path.is_file():
+        if not path.exists() and safe in self._legacy_uploads:
+            path = self._legacy_uploads[safe]
+        meta_path = path.with_suffix(".json")
+        if (
+            path.parent.resolve()
+            != self._root.resolve() / path.parent.relative_to(self._root)
+            or path.is_symlink()
+            or not path.is_file()
+            or meta_path.is_symlink()
+            or not meta_path.is_file()
+        ):
             raise CapabilityDenied(f"unknown or foreign asset: {asset_id}")
-        meta_path = self._dir / f"{safe}.json"
-        meta = (
-            json.loads(meta_path.read_text(encoding="utf-8"))
-            if meta_path.is_file()
-            else {}
-        )
-        if meta.get("owner", self._plugin_id) != self._plugin_id:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        if not isinstance(meta, dict) or meta.get("owner") != self._plugin_id:
             raise CapabilityDenied(f"unknown or foreign asset: {asset_id}")
         if "expires_at" in meta and meta["expires_at"] <= time.time():
             self._delete(path)
@@ -844,7 +864,12 @@ class AssetStore:
         sizes = {path.name: path.stat().st_size for path in self._dir.glob("*.bin")}
         sizes.update(
             (path.name, path.stat().st_size)
-            for path in (self._dir / "retained").glob("*.bin")
+            for path in self._history_dir.glob("ast_*.bin")
+        )
+        sizes.update(
+            (path.name, path.stat().st_size)
+            for path in self._legacy_uploads.values()
+            if path.is_file()
         )
         total = sum(sizes.values())
         total += sum(meta["size"] for meta in self._pending.values())

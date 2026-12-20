@@ -77,7 +77,12 @@ At startup or during a full reload, AstrBot can group local Python SDK plugins t
 
 **Skills and plugin pages.** A local SDK plugin that declares the basic permission `skill.provide` can supply agent instructions and supporting files. Review the author before installing. These instructions can affect the agent’s decisions. Synchronizing a script does not execute it or grant permission to run it. Core reads local Skills and pages directly from the installation.
 
-For an external Runner, also allow `skill.provide` in the slot’s `capabilities` in `data/config/sdk_bridge_external.json`. Use the matching SDK on the Runner. Core synchronizes authorized Skills when the Runner connects and fetches page files on first use. It caches the original files per installation under `data/sdk_assets/.resources/`. Reconnect after editing the files. Core checks content digests, reuses unchanged files and removes obsolete ones after a successful sync. There is no time-based expiry. Uninstalling the slot removes its cache and leaves files on the Runner intact.
+For an external Runner, also allow `skill.provide` in the slot’s `capabilities` in `data/config/sdk_bridge_external.json`. Use the matching SDK on the Runner. Core synchronizes authorized Skills when the Runner connects and fetches page files on first use. Reconnect after editing the files. Core checks content digests, reuses unchanged files and removes obsolete ones after a successful sync.
+
+**SDK files on the host.** Core stores uploads under `data/sdk_assets/<author>/<name>/`. For example, the plugin `alice/weather` uses `data/sdk_assets/alice/weather/`.
+
+- `.resources/` holds cached Skills and page files for each external Runner slot. The cache has no time-based expiry. Uninstalling a slot clears its cache and leaves the remote files intact.
+- `.history/` holds attachments retained for conversation history. Removing plugin data preserves these files. Keep existing attachments from older versions in place so historical references still work.
 
 If the plugin card is marked **Failed to load**, read the error on the card and follow the [troubleshooting advice](#troubleshooting).
 

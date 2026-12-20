@@ -17,6 +17,8 @@ from astrbot_sdk.resources import ResourceFile, read_skill_description
 
 from astrbot.core import logger
 
+from .asset_paths import plugin_asset_dir
+
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
@@ -50,8 +52,35 @@ def resource_directory(root: Path, installation: str, plugin_id: str) -> Path:
         A path disjoint from uploads, history and other installations.
     """
     key = hashlib.sha256(f"{installation}\0{plugin_id}".encode()).hexdigest()
-    resources = _checked_directory(_checked_directory(root) / ".resources")
+    resources = _checked_directory(plugin_asset_dir(root, plugin_id) / ".resources")
     return _checked_directory(resources / key)
+
+
+def _discard_slot(directory: Path) -> None:
+    """Remove only this slot, without following links in either cache layout.
+
+    Args:
+        directory: An installation digest immediately below .resources.
+    """
+    try:
+        _checked_directory(directory.parent)
+        if _checked_directory(directory).is_dir():
+            shutil.rmtree(directory)
+    except (OSError, ValueError) as exc:
+        logger.warning("Cannot remove plugin resource cache %s: %s", directory, exc)
+
+
+def cleanup_plugin_resources(root: Path, installation: str, plugin_id: str) -> None:
+    """Discard current and legacy downloads for one uninstalled slot.
+
+    Args:
+        root: Core's SDK asset root.
+        installation: Host-assigned slot name.
+        plugin_id: Verified author/name identity.
+    """
+    current = resource_directory(root, installation, plugin_id)
+    _discard_slot(current)
+    _discard_slot(root / ".resources" / current.name)
 
 
 async def _download(
@@ -122,8 +151,15 @@ class ResourceCache:
     """Keep immutable Skill trees and individual View files across reconnects."""
 
     def __init__(self, root: Path, installation: str, plugin_id: str):
-        self.root = resource_directory(root, installation, plugin_id)
+        self._assets = root
+        self._installation = installation
+        self._plugin_id = plugin_id
         self._reads: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+    @property
+    def root(self) -> Path:
+        """Recheck the complete namespace before each cache operation."""
+        return resource_directory(self._assets, self._installation, self._plugin_id)
 
     async def sync_skills(
         self, client: PluginClient, skills: tuple[SkillSpec, ...]
@@ -218,11 +254,12 @@ class ResourceCache:
             skills: Published Skill paths.
             views: Digests of addressable View files and icons.
         """
+        slot = self.root
         for kind, live in (
             ("skills", {path.name for path in skills.values()}),
             ("views", {digest.removeprefix("sha256:") for digest in views}),
         ):
-            root = _checked_directory(self.root / kind)
+            root = _checked_directory(slot / kind)
             if not root.is_dir():
                 continue
             for path in root.iterdir():
@@ -235,3 +272,6 @@ class ResourceCache:
                         path.unlink(missing_ok=True)
                 except OSError as exc:
                     logger.warning("Failed to remove cached resource %s: %s", path, exc)
+        # The legacy key also includes the plugin ID. Drop only this slot
+        # once the current connection has synchronized its resources.
+        _discard_slot(self._assets / ".resources" / slot.name)

@@ -1213,10 +1213,13 @@ async def test_restricted_sdk_reads_require_a_live_authorized_skill(
     from astrbot.core.star.star import PluginRuntimeKind, StarMetadata
 
     _setup_local_fs_tools(monkeypatch, tmp_path)
-    cache = tmp_path.resolve() / "sdk_assets" / ".resources" / "slot"
+    assets = tmp_path.resolve() / "sdk_assets" / "alice" / "demo"
+    cache = assets / ".resources" / "slot"
     active = cache / "skills" / "verified"
     reference = active / "references" / "format.md"
     blocked = (
+        assets / ".history" / "attachment.bin",
+        assets / "upload.bin",
         cache / "views" / "page.html",
         cache / "skills" / "stale" / "SKILL.md",
         tmp_path / "plugins" / "remote" / "skills" / "SKILL.md",

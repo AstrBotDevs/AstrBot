@@ -35,7 +35,9 @@ def waiter(tmp_path):
     client.session_consider.return_value = {
         "matches": [{"waiter_id": "w1", "key": KEY}]
     }
-    service = SessionWaitService("a", lambda: client, AssetStore(tmp_path, "a"), {})
+    service = SessionWaitService(
+        "a", lambda: client, AssetStore(tmp_path, "author/a"), {}
+    )
     yield service, client
     service.close()
 
@@ -43,7 +45,7 @@ def waiter(tmp_path):
 @pytest.mark.asyncio
 async def test_only_owner_can_replace_or_rearm(waiter, tmp_path):
     service, client = waiter
-    other = SessionWaitService("b", AsyncMock, AssetStore(tmp_path, "b"), {})
+    other = SessionWaitService("b", AsyncMock, AssetStore(tmp_path, "author/b"), {})
     await service.handle("register", PAYLOAD)
     with pytest.raises(Conflict):
         await other.handle("register", {**PAYLOAD, "waiter_id": "w2"})
@@ -143,7 +145,7 @@ async def test_delivery_preserves_next_turn_deadline(waiter):
 @pytest.mark.asyncio
 async def test_only_matched_media_outlives_follow_up_until_parent_finishes(tmp_path):
     client = AsyncMock()
-    assets = AssetStore(tmp_path / "assets", "a")
+    assets = AssetStore(tmp_path / "assets", "author/a")
     parent = core_event()
     sources = {"live": parent}
     service = SessionWaitService("a", lambda: client, assets, sources)

@@ -123,9 +123,9 @@ async def test_external_skill_and_view_resources(
         )
         assert report.plugin_id == slot["plugin_id"] and report.readonly
         assert report.description == "Reports"
-        cache = resource_directory(
-            temp_data_dir / "sdk_assets", slot["name"], plugin.plugin_id
-        )
+        assets = temp_data_dir / "sdk_assets"
+        cache = resource_directory(assets, slot["name"], plugin.plugin_id)
+        assert cache.parent == assets / "astrbot" / "plugin_remote" / ".resources"
         cached = Path(report.path).parent
         assert cached.is_relative_to(cache)
         assert (cached / "references" / "format.md").read_bytes() == b"CSV"
@@ -169,6 +169,11 @@ async def test_external_skill_and_view_resources(
         await asyncio.wait_for(process.wait(), 10)
         skills.reset_mock()
         views.reset_mock()
+        # The previous layout used the same installation digest at the top level.
+        legacy = assets / ".resources" / cache.name
+        neighbor = resource_directory(assets, "other", plugin.plugin_id)
+        for directory in (legacy, legacy.parent / neighbor.name, neighbor):
+            directory.mkdir(parents=True)
         reference.unlink()
         script.write_bytes(b"print(2)")
         logo.write_bytes(b"png-fresh")
@@ -179,6 +184,7 @@ async def test_external_skill_and_view_resources(
             await asyncio.wait_for(session.connecting, 10)
         assert plugin.initialized
         refreshed = plugin.skills["report"]
+        assert not legacy.exists()
         assert not cached.exists()
         assert not (refreshed / "references" / "format.md").exists()
         assert (refreshed / "scripts" / "run.py").read_bytes() == b"print(2)"
@@ -189,9 +195,11 @@ async def test_external_skill_and_view_resources(
         assert (await serve(asset_path="logo.png")).content == b"png-fresh"
         assert views.call_count == 2
 
+        legacy.mkdir()
         await manager.uninstall_plugin(plugin.name)
         assert not inventory.list_skills()
-        assert not cache.exists()
+        assert not cache.exists() and not legacy.exists()
+        assert neighbor.is_dir() and (legacy.parent / neighbor.name).is_dir()
         assert script.is_file() and logo.is_file()
     finally:
         await manager.cancel_pending_starts()
