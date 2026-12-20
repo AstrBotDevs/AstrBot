@@ -4,7 +4,7 @@ Plugins can provide `.astrbot-plugin/i18n/*.json` files in their own directory s
 
 ## Message Reply Language
 
-Use `await self.context.get_locale(event.unified_msg_origin)` to obtain the session's system language, `zh-CN` or `en-US`. This replaces `self.context.locale(...)`. The method reads the effective configuration, including profile routing, session overrides, and the current message's configuration snapshot. With no UMO, it uses the active message's session or the default profile when there is no active message.
+Use `await self.context.get_locale(event.unified_msg_origin)` to obtain the session's system language. The current system-language set is `zh-CN` or `en-US`. This replaces `self.context.locale(...)`. The method reads the effective configuration, including profile routing, session overrides, and the current message's configuration snapshot. With no UMO, it uses the active message's session or the default profile when there is no active message.
 
 Users configure `platform_settings.locale` under **Platforms & Messages → General → System language**. Missing or unsupported values fall back to `zh-CN`. This setting is independent of the WebUI display language. Runtime translation resources and formatting belong to the plugin; Core provides the locale lookup API. The built-in plugins keep their runtime translations in their own `i18n.py` modules. Plugins supply their own reply translations, for example:
 

@@ -30,6 +30,7 @@ uv run ruff check .
 
 ## Code style
 
+- UI locales are a closed set. Do not add or extend a locale (`dashboard/src/i18n/locales/`, `llm_error_messages.py`, README translations) unless the task explicitly asks for it and the CONTRIBUTING checklist for new languages is met.
 - Python formatting and linting: Ruff. Pre-commit hooks run `ruff check`, `ruff format`, and `pyupgrade`.
 - Comments, log messages, and commit subjects: **English**.
 - Paths: use `pathlib.Path`; resolve data and temp directories through `astrbot.core.utils.path_utils`.

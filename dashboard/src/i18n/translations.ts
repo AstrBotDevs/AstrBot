@@ -14,3 +14,4 @@ export const localeLoaders = {
 } as const;
 
 export type Locale = keyof typeof localeLoaders;
+export const SUPPORTED_LOCALES = Object.keys(localeLoaders) as Locale[];

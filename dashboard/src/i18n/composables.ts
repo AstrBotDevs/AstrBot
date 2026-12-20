@@ -1,6 +1,13 @@
 import { ref, computed } from 'vue';
-import { localeLoaders } from './translations';
+import { localeLoaders, SUPPORTED_LOCALES } from './translations';
 import type { Locale } from './types';
+
+const LOCALE_LANGUAGE_INFO: Record<Locale, { label: string; flag: string }> = {
+  'zh-CN': { label: '简体中文', flag: '🇨🇳' },
+  'en-US': { label: 'English', flag: '🇺🇸' },
+  'ru-RU': { label: 'Русский', flag: '🇷🇺' },
+  'ja-JP': { label: '日本語', flag: '🇯🇵' }
+};
 
 // 全局状态
 const currentLocale = ref<Locale>('zh-CN');
@@ -100,7 +107,7 @@ export function useI18n() {
   const locale = computed(() => currentLocale.value);
 
   // 获取可用语言列表
-  const availableLocales: Locale[] = ['zh-CN', 'en-US', 'ru-RU', 'ja-JP'];
+  const availableLocales: readonly Locale[] = SUPPORTED_LOCALES;
 
   // 检查是否已加载
   const isLoaded = computed(() => Object.keys(translations.value).length > 0);
@@ -153,12 +160,12 @@ export function useModuleI18n(moduleName: string) {
 export function useLanguageSwitcher() {
   const { locale, setLocale, availableLocales } = useI18n();
 
-  const languageOptions = computed(() => [
-    { value: 'zh-CN', label: '简体中文', flag: '🇨🇳' },
-    { value: 'en-US', label: 'English', flag: '🇺🇸' },
-    { value: 'ru-RU', label: 'Русский', flag: '🇷🇺' },
-    { value: 'ja-JP', label: '日本語', flag: '🇯🇵' }
-  ]);
+  const languageOptions = computed(() =>
+    SUPPORTED_LOCALES.map((value) => ({
+      value,
+      ...LOCALE_LANGUAGE_INFO[value]
+    }))
+  );
 
   const currentLanguage = computed(() => {
     return languageOptions.value.find(lang => lang.value === locale.value);
@@ -219,7 +226,7 @@ function deepMerge(target: Record<string, any>, source: Record<string, any>) {
 export async function setupI18n() {
   // 从localStorage获取保存的语言设置
   const savedLocale = localStorage.getItem('astrbot-locale') as Locale;
-  const initialLocale = savedLocale && ['zh-CN', 'en-US', 'ru-RU', 'ja-JP'].includes(savedLocale)
+  const initialLocale = savedLocale && (SUPPORTED_LOCALES as readonly string[]).includes(savedLocale)
     ? savedLocale
     : 'zh-CN';
 
