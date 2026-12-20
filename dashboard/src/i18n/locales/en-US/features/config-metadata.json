@@ -370,6 +370,7 @@
         "shellEdit": "Edit",
         "shellTitle": "{role} · Shell {mode}",
         "shellFallback": "Invalid Shell command filter for {role}. The default blocklist is in use.",
+        "invalidInactiveList": "The inactive Shell {mode} for {role} is invalid. Edit it before saving.",
         "shellModes": {
           "blocklist": "Blocklist",
           "allowlist": "Allowlist",

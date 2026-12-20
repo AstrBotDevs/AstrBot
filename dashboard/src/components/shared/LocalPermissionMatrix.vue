@@ -198,16 +198,31 @@
       </tbody>
     </v-table>
 
-    <v-alert
-      v-for="role in invalidShellRoles"
-      :key="role"
-      type="warning"
-      variant="tonal"
-      density="compact"
-      class="isolation-alert"
-    >
-      {{ tm('shellFallback', { role: tm(`roles.${role}`) }) }}
-    </v-alert>
+    <template v-for="role in roles" :key="role">
+      <v-alert v-if="shellFilters[role].invalid" type="warning" variant="tonal" density="compact" class="isolation-alert">
+        {{ tm('shellFallback', { role: tm(`roles.${role}`) }) }}
+      </v-alert>
+      <v-alert
+        v-for="list in shellFilters[role].invalidInactiveLists"
+        :key="list.key"
+        type="warning"
+        variant="tonal"
+        density="compact"
+        class="isolation-alert"
+      >
+        <div class="d-flex align-center flex-wrap ga-2">
+          {{ tm('invalidInactiveList', { role: tm(`roles.${role}`), mode: tm(`shellModes.${list.mode}`) }) }}
+          <ListConfigItem
+            button-only
+            :button-text="tm('shellEdit')"
+            :model-value="list.entries"
+            :dialog-title="tm('shellTitle', { role: tm(`roles.${role}`), mode: tm(`shellModes.${list.mode}`) })"
+            :dialog-hint="tm(`shellHints.${list.mode}`)"
+            @update:model-value="updatePermission(role, { [list.key]: $event })"
+          />
+        </div>
+      </v-alert>
+    </template>
 
     <v-alert v-if="isolationUnavailable" type="warning" variant="tonal" density="compact" class="isolation-alert">
       <div>{{ isolationUnavailableAlert }}</div>
@@ -298,27 +313,32 @@ const shellFilters = computed(() => Object.fromEntries(roles.map(role => {
   const current = policy(role)
   const { shell_command_mode: selected = 'blocklist' } = current
   const listDefaults = { blocklist: props.defaultBlocklist, allowlist: [] }
+  const validMode = shellModeValues.includes(selected)
+  const invalidInactiveLists = []
   const repairs = {}
   for (const [name, fallback] of Object.entries(listDefaults)) {
     const key = `shell_command_${name}`
     const list = current[key]
     if (list === undefined) continue
-    if (!Array.isArray(list) || list.some(item => typeof item !== 'string' || !item.trim())) {
+    const entries = Array.isArray(list) ? list.filter(item => typeof item === 'string' && item.trim()) : []
+    if (Array.isArray(list) && entries.length === list.length) continue
+    if (!validMode || name === selected) {
       repairs[key] = fallback
+    } else {
+      invalidInactiveLists.push({ key, mode: name, entries: entries.length ? entries : fallback })
     }
   }
-  const invalid = !shellModeValues.includes(selected) || `shell_command_${selected}` in repairs
+  const invalid = !validMode || `shell_command_${selected}` in repairs
   const mode = invalid ? 'blocklist' : selected
   const key = `shell_command_${mode}`
   return [role, {
     mode, key, invalid,
-    repairs: invalid ? repairs : {},
+    repairs, invalidInactiveLists,
     entries: invalid ? props.defaultBlocklist : current[key] ?? listDefaults[mode],
     disabled: !runtime.value || !current.allow_execution,
     title: tm('shellTitle', { role: tm(`roles.${role}`), mode: tm(`shellModes.${mode}`) })
   }]
 })))
-const invalidShellRoles = computed(() => roles.filter(role => shellFilters.value[role].invalid))
 const executionBlockedRoles = computed(() => roles.filter(role =>
   isolationUnavailable.value && policy(role, false).allow_execution && !policy(role).allow_execution
 ))

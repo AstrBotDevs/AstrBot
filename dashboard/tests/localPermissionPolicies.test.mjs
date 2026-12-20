@@ -179,6 +179,15 @@ test('switching Shell filters and disabling execution preserve both roles’ lis
   assert.equal(filter().disabled, true);
   assert.deepEqual(saved().admin.shell_command_allowlist, ['pwd']);
   assert.deepEqual(saved().admin.shell_command_blocklist, ['echo']);
+  component.updatePermission('admin', { shell_command_allowlist: ['pwd', ' '] });
+  assert.equal(filter().mode, 'none');
+  const [inactive] = filter().invalidInactiveLists;
+  assert.equal(inactive.key, 'shell_command_allowlist');
+  assert.deepEqual(inactive.entries, ['pwd']);
+  component.updatePermission('admin', { [inactive.key]: inactive.entries });
+  assert.equal(filter().invalidInactiveLists.length, 0);
+  assert.equal(saved().admin.shell_command_mode, 'none');
+  assert.deepEqual(saved().admin.shell_command_blocklist, ['echo']);
   component.updatePermission('admin', { shell_command_mode: 'invalid' });
   assert.equal(filter().invalid, true);
   assert.equal(filter().mode, 'blocklist');

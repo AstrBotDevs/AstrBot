@@ -386,6 +386,7 @@
         "shellEdit": "编辑",
         "shellTitle": "{role} · Shell 命令{mode}",
         "shellFallback": "{role}的 Shell 命令限制配置无效，当前使用默认黑名单。",
+        "invalidInactiveList": "{role}未启用的 Shell {mode}格式无效，请编辑后再保存。",
         "shellModes": {
           "blocklist": "黑名单",
           "allowlist": "白名单",

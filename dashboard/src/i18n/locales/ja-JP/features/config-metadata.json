@@ -462,6 +462,7 @@
         "shellEdit": "編集",
         "shellTitle": "{role} · シェルの{mode}",
         "shellFallback": "{role}のシェルコマンド制限の設定が無効なため、既定の拒否リストを使用しています。",
+        "invalidInactiveList": "{role}の未使用のシェル{mode}の形式が無効です。保存する前に編集してください。",
         "shellModes": {
           "blocklist": "拒否リスト",
           "allowlist": "許可リスト",
