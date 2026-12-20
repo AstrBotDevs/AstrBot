@@ -162,3 +162,30 @@ async def test_sparse_retriever_preserves_per_kb_fts_ranks():
 
     ranks = {result.chunk_id: result.rank for result in results}
     assert ranks == {"large-1": 1, "large-2": 2, "small-exact": 1}
+
+
+@pytest.mark.asyncio
+async def test_sparse_retriever_bm25_fallback_tokenizes_query_once(monkeypatch):
+    """BM25 fallback reuses query_tokens computed in retrieve()."""
+    storage = FallbackStorage()
+    vec_db = SimpleNamespace(document_storage=storage)
+    retriever = SparseRetriever(kb_db=None)
+    assert not hasattr(retriever, "_index_cache")
+
+    real_tokenize = sparse_retriever.tokenize_text
+    tokenized_inputs: list[str] = []
+
+    def spy_tokenize(text: str, stopwords: set[str]) -> list[str]:
+        tokenized_inputs.append(text)
+        return real_tokenize(text, stopwords)
+
+    monkeypatch.setattr(sparse_retriever, "tokenize_text", spy_tokenize)
+
+    results = await retriever.retrieve(
+        query="grape",
+        kb_ids=["kb-1"],
+        kb_options={"kb-1": {"vec_db": vec_db, "top_k_sparse": 1}},
+    )
+
+    assert [result.chunk_id for result in results] == ["chunk-3"]
+    assert tokenized_inputs.count("grape") == 1

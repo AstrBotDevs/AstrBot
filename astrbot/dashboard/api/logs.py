@@ -25,7 +25,7 @@ async def require_system_scope(request: Request) -> AuthContext:
     return await require_scope(request, "system")
 
 
-def get_service(request: Request) -> LogService:
+async def get_service(request: Request) -> LogService:
     return request.app.state.services.logs
 
 

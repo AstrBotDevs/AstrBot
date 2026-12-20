@@ -10,10 +10,12 @@ from astrbot.core.agent.agent import Agent
 from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
+from astrbot.core.agent.runtime import AgentPermissions, AgentRole
 from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
 from astrbot.core.astr_agent_runtime.tools.computer_tools.shell import ShellSessionTool
 from astrbot.core.message.components import Image
+from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.func_tool_manager import (
     FunctionToolManager,
     _PermissionGuardedTool,
@@ -26,7 +28,13 @@ from astrbot.core.utils.active_event_registry import (
 class _DummyEvent:
     def __init__(self, message_components: list[object] | None = None) -> None:
         self.unified_msg_origin = "webchat:FriendMessage:webchat!user!session"
-        self.message_obj = SimpleNamespace(message=message_components or [])
+        self.message_obj = SimpleNamespace(
+            message=message_components or [],
+            sender=SimpleNamespace(user_id="alice", nickname="Alice"),
+            self_id="bot",
+            group=None,
+        )
+        self.plugins_name = None
         self.role = "member"
         self.extras: dict[str, object] = {}
 
@@ -47,6 +55,83 @@ def _build_run_context(message_components: list[object] | None = None):
     event = _DummyEvent(message_components=message_components)
     ctx = SimpleNamespace(event=event, context=SimpleNamespace())
     return ContextWrapper(context=ctx)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["tool", "handoff"])
+@pytest.mark.parametrize("authorization", ["restricted_key", "runtime_member", "admin"])
+async def test_background_wakeup_preserves_effective_permissions(
+    monkeypatch, kind, authorization
+):
+    """Background completion must keep the initiating turn's permission ceiling."""
+    registry = ActiveEventRegistry()
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tool_executor.active_event_registry", registry
+    )
+    run_context = _build_run_context()
+    context = run_context.context
+    event = context.event
+    event.message_obj.group = SimpleNamespace(group_id="group-id")
+    event.plugins_name = ["allowed_plugin"]
+    event.role = "admin"
+    if authorization == "restricted_key":
+        event.set_extra("_api_key_allow_admin_role", False)
+    elif authorization == "runtime_member":
+        context.permissions = AgentPermissions()
+    queue = asyncio.Queue()
+    context.context = SimpleNamespace(
+        get_platform_inst=lambda _: SimpleNamespace(
+            meta=lambda: PlatformMetadata(
+                id="webchat", name="webchat", description="Test"
+            )
+        ),
+        get_event_queue=lambda: queue,
+    )
+
+    async def execute(*args, **kwargs):
+        # Another input may replace the live context before the tool finishes.
+        context.permissions = AgentPermissions(AgentRole.ADMIN)
+        event.set_extra("_api_key_allow_admin_role", True)
+        yield mcp.types.CallToolResult(
+            content=[
+                mcp.types.TextContent(type="text", text="first chunk"),
+                mcp.types.ImageContent(
+                    type="image", data="dGVzdA==", mimeType="image/png"
+                ),
+            ]
+        )
+        yield mcp.types.CallToolResult(
+            content=[mcp.types.TextContent(type="text", text="second chunk")],
+            structuredContent={"status": "done"},
+        )
+
+    monkeypatch.setattr(
+        FunctionToolExecutor,
+        "_execute_local" if kind == "tool" else "_execute_handoff",
+        execute,
+    )
+    method = (
+        FunctionToolExecutor._execute_background
+        if kind == "tool"
+        else FunctionToolExecutor._do_handoff_background
+    )
+    await method(_DummyTool(), run_context, "permission-test")
+
+    wakeup = await asyncio.wait_for(queue.get(), timeout=1)
+    expected = AgentRole.ADMIN if authorization == "admin" else AgentRole.MEMBER
+    assert AgentPermissions.from_event(wakeup).role == expected
+    assert wakeup.get_sender_id() == "alice"
+    assert wakeup.get_sender_name() == "Alice"
+    assert wakeup.get_group_id() == "group-id"
+    assert wakeup.plugins_name == ["allowed_plugin"]
+    name, result = wakeup.tool_result
+    assert name == _DummyTool().name
+    assert [block.type for block in result.content] == ["text", "image", "text"]
+    assert result.content[0].text == "first chunk"
+    assert result.content[1].data == "dGVzdA=="
+    assert result.content[2].text == "second chunk"
+    assert result.structuredContent == {"status": "done"}
+    assert "dGVzdA==" not in wakeup.message_str
 
 
 @pytest.mark.asyncio
@@ -304,7 +389,9 @@ async def test_do_handoff_background_reports_prepared_image_urls(
         classmethod(_fake_execute_handoff),
     )
     run_context = _build_run_context()
-    monkeypatch.setattr("astrbot.core.astr_agent_runtime.tool_executor.wake_main_agent", _fake_wake)
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tool_executor.wake_main_agent", _fake_wake
+    )
     await FunctionToolExecutor._do_handoff_background(
         tool=_DummyTool(),
         run_context=run_context,
@@ -327,7 +414,8 @@ async def test_execute_handoff_skips_renormalize_when_image_urls_prepared(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tool_executor.AstrAgentContext", SimpleNamespace
+        "astrbot.core.astr_agent_runtime.tool_executor.AstrAgentContext",
+        SimpleNamespace,
     )
     captured: dict = {}
 
@@ -361,7 +449,8 @@ async def test_execute_handoff_skips_renormalize_when_image_urls_prepared(
     )
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tool_executor.normalize_and_dedupe_strings", _boom
+        "astrbot.core.astr_agent_runtime.tool_executor.normalize_and_dedupe_strings",
+        _boom,
     )
 
     results = []
@@ -387,7 +476,8 @@ async def test_collect_handoff_image_urls_keeps_extensionless_existing_event_fil
 
     monkeypatch.setattr(Image, "convert_to_file_path", _fake_convert_to_file_path)
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tool_executor.get_astrbot_temp_path", lambda: "/tmp"
+        "astrbot.core.astr_agent_runtime.tool_executor.get_astrbot_temp_path",
+        lambda: "/tmp",
     )
     monkeypatch.setattr(
         "astrbot.core.utils.image_ref_utils.os.path.exists", lambda _: True
@@ -411,7 +501,8 @@ async def test_collect_handoff_image_urls_filters_extensionless_missing_event_fi
 
     monkeypatch.setattr(Image, "convert_to_file_path", _fake_convert_to_file_path)
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tool_executor.get_astrbot_temp_path", lambda: "/tmp"
+        "astrbot.core.astr_agent_runtime.tool_executor.get_astrbot_temp_path",
+        lambda: "/tmp",
     )
     monkeypatch.setattr(
         "astrbot.core.utils.image_ref_utils.os.path.exists", lambda _: False
@@ -431,7 +522,8 @@ async def test_execute_handoff_passes_tool_call_timeout_to_tool_loop_agent(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tool_executor.AstrAgentContext", SimpleNamespace
+        "astrbot.core.astr_agent_runtime.tool_executor.AstrAgentContext",
+        SimpleNamespace,
     )
     captured: dict = {}
 
@@ -487,7 +579,8 @@ async def test_collect_handoff_image_urls_filters_extensionless_file_outside_tem
 
     monkeypatch.setattr(Image, "convert_to_file_path", _fake_convert_to_file_path)
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tool_executor.get_astrbot_temp_path", lambda: "/tmp"
+        "astrbot.core.astr_agent_runtime.tool_executor.get_astrbot_temp_path",
+        lambda: "/tmp",
     )
     monkeypatch.setattr(
         "astrbot.core.utils.image_ref_utils.os.path.exists", lambda _: True
@@ -533,7 +626,9 @@ async def test_background_execution_lifecycle(
         delivered.set()
 
     wakeup = AsyncMock(side_effect=wake)
-    monkeypatch.setattr("astrbot.core.astr_agent_runtime.tool_executor.wake_main_agent", wakeup)
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tool_executor.wake_main_agent", wakeup
+    )
     monkeypatch.setattr(
         FunctionToolExecutor,
         "_execute_local" if kind == "tool" else "_execute_handoff",
@@ -578,7 +673,9 @@ async def test_background_execution_lifecycle(
                 "\n</system_reminder>"
             )
         if phase == "failure":
-            assert "tool failed" in wakeup.call_args.kwargs["user_prompt"]
+            result = wakeup.call_args.kwargs["tool_result"][1]
+            assert result.isError
+            assert "tool failed" in result.content[0].text
         assert not registry._background_tasks
         if cancelled:
             assert [
@@ -650,3 +747,40 @@ async def test_tool_specific_timeout_survives_permission_wrapper(monkeypatch):
     ]
     assert results[0].content[0].text == "done"
     assert waiting.await_args_list[0].kwargs["timeout"] == 65
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_permission_guarded_background_tool_dispatch(monkeypatch, allowed):
+    from astrbot.core.astr_agent_runtime import tool_executor as te
+    from astrbot.core.provider.func_tool_manager import FunctionToolManager
+
+    registry, wakeup = ActiveEventRegistry(), AsyncMock()
+    monkeypatch.setattr(te, "active_event_registry", registry)
+    monkeypatch.setattr(te, "wake_main_agent", wakeup)
+
+    mgr, handler = FunctionToolManager(), AsyncMock(return_value="done")
+    monkeypatch.setattr(
+        mgr,
+        "_check_tool_permission",
+        AsyncMock(return_value=None if allowed else "denied"),
+    )
+    mgr.func_list = [
+        FunctionTool("bg", "bg", {}, handler=handler, is_background_task=True)
+    ]
+    ctx = _build_run_context()
+    event = ctx.context.event
+    results = [
+        r
+        async for r in FunctionToolExecutor.execute(
+            mgr.get_full_tool_set().get_tool("bg"), ctx
+        )
+    ]
+    if allowed:
+        assert "task_id=" in results[0].content[0].text
+        await asyncio.gather(*registry._background_tasks[event.unified_msg_origin])
+        assert wakeup.call_args.kwargs["tool_result"][1].content[0].text == "done"
+    else:
+        assert results[0].content[0].text == "denied" and not registry._background_tasks
+        handler.assert_not_awaited()
+        wakeup.assert_not_awaited()
