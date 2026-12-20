@@ -39,8 +39,12 @@ class StorageService:
             return {}
         if operation == "keys":
             return {"keys": await self._storage.keys()}
-        if operation == "items":
-            return {"items": await self._storage.items()}
+        if operation == "iter_items":
+            after = payload.get("after")
+            if after is not None and not isinstance(after, str):
+                raise InvalidRequest("storage cursor must be a string or null")
+            items, has_more = await self._storage._items_page(after)
+            return {"items": items, "has_more": has_more}
         if operation == "count":
             return {"count": await self._storage.count()}
 
