@@ -146,7 +146,9 @@ async def test_models_over_native_bridge(native_bridge):
     async def events():
         for index, payload in enumerate(
             (
-                TextDelta(message_id="m", part_index=0, text="working"),
+                TextDelta(message_id="m", part_index=0, text="w"),
+                TextDelta(message_id="m", part_index=0, text="ork"),
+                TextDelta(message_id="m", part_index=0, text="ing"),
                 TurnFinished(result=result),
             )
         ):

@@ -33,6 +33,8 @@ if TYPE_CHECKING:
 
 _MAX_RUNS = 128
 _MAX_STEERING_RECEIPTS = 128
+_MAX_DELTAS_PER_BATCH = 64
+_MAX_DELTA_CHARS = 512
 
 
 class AgentSessionService:
@@ -165,19 +167,55 @@ class AgentSessionService:
         return dto(**result)
 
     async def _events(
-        self, run: AgentRun, media_cache: dict
-    ) -> AsyncIterator[sdk.RuntimeEvent]:
+        self, run: AgentRun, media_cache: dict, *, batch: bool = False
+    ) -> AsyncIterator[sdk.RuntimeEvent | list[sdk.RuntimeEvent]]:
         """Stream replayable runtime events to a Runner.
 
         Args:
             run: The authorized turn handle.
             media_cache: Shared references for media across events and results.
+            batch: The reader understands groups of already recorded text deltas.
 
         Yields:
-            Typed execution events in Core order.
+            Events in Core order. Only completed turns can group short deltas.
         """
-        async for event in run.events():
-            yield self._to_sdk(event, media_cache)
+        pending: list[sdk.RuntimeEvent] = []
+        first = True
+        try:
+            async for event in run.events():
+                item = self._to_sdk(event, media_cache)
+                # Only buffer events when the next read cannot wait for a token.
+                # Count IDs too so custom runtimes cannot inflate a batch.
+                if (
+                    batch
+                    and not first
+                    and isinstance(item.payload, sdk.TextDelta | sdk.ReasoningDelta)
+                    and run.done
+                    and len(item.payload.text)
+                    + len(item.payload.message_id)
+                    + len(item.event_id)
+                    + len(item.session.runtime)
+                    + len(item.session.session_id)
+                    + len(item.turn_id or "")
+                    <= _MAX_DELTA_CHARS
+                ):
+                    pending.append(item)
+                    if len(pending) == _MAX_DELTAS_PER_BATCH:
+                        yield pending
+                        pending = []
+                    continue
+                if pending:
+                    yield pending
+                    pending = []
+                first = False
+                yield item
+        except Exception:
+            # Deliver the successfully converted prefix before reporting an error.
+            if pending:
+                yield pending
+            raise
+        if pending:
+            yield pending
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
         """Dispatch one Agent RPC against handles owned by this Runner.
@@ -259,7 +297,9 @@ class AgentSessionService:
                 raise NotFound("unknown Agent turn")
             media_cache = self._media_cache[run.id]
             if operation == "events":
-                return self._events(run, media_cache)
+                return self._events(
+                    run, media_cache, batch=payload.get("batch_deltas") is True
+                )
             if operation == "result":
                 return self._to_sdk(await run.result(), media_cache)
             if operation == "session":
