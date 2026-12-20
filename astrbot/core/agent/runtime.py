@@ -41,7 +41,8 @@ if TYPE_CHECKING:
     from astrbot.core.skills.skill_manager import SkillInfo
 
 
-_DELTA_BATCH_SIZE = 3
+_TEXT_DELTA_BATCH_SIZE = 3
+_REASONING_DELTA_BATCH_SIZE = 5
 _DELTA_MAX_WAIT = 0.020
 _DELTA_MAX_CHARS = 1024
 
@@ -207,6 +208,11 @@ class AgentTurn:
         if self._events and isinstance(payload, TextDelta | ReasoningDelta):
             previous = self._events[-1].payload
             remaining = self._delta_deadline - monotonic()
+            batch_size = (
+                _REASONING_DELTA_BATCH_SIZE
+                if isinstance(payload, ReasoningDelta)
+                else _TEXT_DELTA_BATCH_SIZE
+            )
             if (
                 remaining > 0
                 and isinstance(previous, TextDelta | ReasoningDelta)
@@ -214,7 +220,7 @@ class AgentTurn:
                 and previous.message_id == payload.message_id
                 and previous.part_index == payload.part_index
                 and len(payload.text) <= _DELTA_MAX_CHARS
-                and _DELTA_BATCH_SIZE > 1
+                and batch_size > 1
             ):
                 if self._delta_timer is None:
                     try:
@@ -225,7 +231,7 @@ class AgentTurn:
                         return
                     self._delta_timer = loop.call_later(remaining, self._flush_deltas)
                 self._pending_text.append(payload.text)
-                if len(self._pending_text) >= _DELTA_BATCH_SIZE:
+                if len(self._pending_text) >= batch_size:
                     self._flush_deltas()
                 return
         if self._pending_text:

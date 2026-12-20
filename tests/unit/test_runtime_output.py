@@ -92,12 +92,15 @@ async def test_delta_batches_preserve_boundaries_and_drain_during_silence():
     session = OutputSession("session", "test:FriendMessage:user")
     turn = AgentTurn(session, input_for(session))
     stream = turn.events()
+    for text in "1234567":
+        turn.emit(ReasoningDelta(message_id="m", part_index=0, text=text))
     for text in "abcde":
         turn.emit(TextDelta(message_id="m", part_index=0, text=text))
     # No further provider output is required for the buffered tail to arrive.
     async with asyncio.timeout(1):
-        head = [await anext(stream) for _ in range(3)]
-    assert [event.payload.text for event in head] == ["a", "bcd", "e"]
+        head = [await anext(stream) for _ in range(6)]
+    assert [event.payload.text for event in head[:3]] == ["1", "23456", "7"]
+    assert [event.payload.text for event in head[3:]] == ["a", "bcd", "e"]
 
     # A slow provider's next delta also starts a new batch immediately.
     await asyncio.sleep(0.04)
