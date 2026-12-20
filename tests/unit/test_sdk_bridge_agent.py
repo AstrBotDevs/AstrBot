@@ -1,11 +1,42 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
+from astrbot_sdk.agents import PlainInput
+from astrbot_sdk.errors import InvalidRequest, NotFound, RateLimited
 
 from astrbot.core.provider.entities import LLMResponse, ProviderMeta, ProviderType
+from astrbot.core.provider.provider import Provider
+from astrbot.core.star.sdk_bridge.services import agent_session
 from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
 
 
 @pytest.mark.asyncio
+async def test_follow_up_can_replace_its_completed_parent_at_capacity(monkeypatch):
+    monkeypatch.setattr(agent_session, "_MAX_RUNS", 1)
+    child = SimpleNamespace(id="child", done=False)
+    parent = SimpleNamespace(
+        id="parent", done=True, follow_up=AsyncMock(return_value=child)
+    )
+    agent = SimpleNamespace(run_turn=AsyncMock(return_value=parent))
+    service = agent_session.AgentSessionService(SimpleNamespace(agent=agent), None, {})
+    payload = {"input_message": [PlainInput("hello")]}
+    payload["run_id"] = await service.handle("run_turn", payload)
+    with pytest.raises(InvalidRequest):
+        await service.handle("follow_up", {**payload, "send_to_user": "invalid"})
+    assert await service.handle("follow_up", payload) == child.id
+    with pytest.raises(NotFound):
+        await service.handle("result", payload)
+    with pytest.raises(RateLimited):
+        await service.handle("run_turn", payload)
+
+
+@pytest.mark.asyncio
 async def test_bridge_agent_end_to_end(tmp_path, mock_context, mock_provider):
+    mock_provider.mock_add_spec(Provider)
+    mock_context.provider_manager.get_provider_by_id = AsyncMock(
+        return_value=mock_provider
+    )
     mock_provider.meta.return_value = ProviderMeta(
         id="test-provider",
         model="fake",

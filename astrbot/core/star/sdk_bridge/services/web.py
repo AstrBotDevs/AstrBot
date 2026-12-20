@@ -18,8 +18,6 @@ from astrbot_sdk.errors import HostUnavailable, InvalidRequest, NotFound
 from astrbot_sdk.file_transfer import WEB_FILE_LIMIT, FileTicket, TransferDirectory
 from astrbot_sdk.web import INLINE_BODY_LIMIT, WebRequestInfo
 
-from .base import HostService
-
 if TYPE_CHECKING:
     from astrbot_sdk.runtime.client import PluginClient
 
@@ -32,7 +30,7 @@ _BODY_TOKEN_TTL_SECONDS = 300.0
 _BODY_CHUNK_SIZE = 1024 * 1024
 
 
-class WebRouteService(HostService):
+class WebRouteService:
     """Serve the web.route capability for one bridged plugin."""
 
     capability_id = "web.route"

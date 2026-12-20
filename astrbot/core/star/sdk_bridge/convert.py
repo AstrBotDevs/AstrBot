@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -54,6 +56,12 @@ from astrbot.core.star.star import StarMetadata
 
 SDK_EVENT_EXTRA_KEY = "_sdk_event_extra"
 _MAX_CHAIN_DEPTH = 8
+_AssetResolver = Callable[[AssetRef], Awaitable[Path]]
+_MEDIA_COMPONENTS = {
+    Image: core_comp.Image,
+    Record: core_comp.Record,
+    Video: core_comp.Video,
+}
 
 _SDK_TO_CORE_MESSAGE_TYPE = {
     MessageType.PRIVATE: CoreMessageType.FRIEND_MESSAGE,
@@ -424,10 +432,10 @@ def to_sdk_event(
     )
 
 
-def to_core_chain(
+async def to_core_chain(
     chain: MessageChain,
     *,
-    resolve_asset: Any = None,
+    resolve_asset: _AssetResolver | None = None,
     quote_event: AstrMessageEvent | None = None,
 ) -> list:
     """Convert an SDK outbound chain into core components.
@@ -472,36 +480,27 @@ def to_core_chain(
                     raise ValueError(
                         f"{segment.type} references an asset without a resolver",
                     )
-                path = str(resolve_asset(source))
-                if isinstance(segment, Image):
-                    components.append(core_comp.Image.fromFileSystem(path))
-                elif isinstance(segment, Record):
-                    components.append(core_comp.Record.fromFileSystem(path))
-                elif isinstance(segment, Video):
-                    components.append(core_comp.Video.fromFileSystem(path))
-                else:
-                    components.append(
-                        core_comp.File(name=segment.filename or "file", file=path),
-                    )
+                path = str(await resolve_asset(source))
+                component = (
+                    core_comp.File(name=segment.filename or "file", file=path)
+                    if isinstance(segment, File)
+                    else _MEDIA_COMPONENTS[type(segment)].fromFileSystem(path)
+                )
             elif isinstance(source, str):
-                if isinstance(segment, Image):
-                    components.append(core_comp.Image.fromURL(source))
-                elif isinstance(segment, Record):
-                    components.append(core_comp.Record.fromURL(source))
-                elif isinstance(segment, Video):
-                    components.append(core_comp.Video.fromURL(source))
-                else:
-                    components.append(
-                        core_comp.File(name=segment.filename or "file", url=source),
-                    )
+                component = (
+                    core_comp.File(name=segment.filename or "file", url=source)
+                    if isinstance(segment, File)
+                    else _MEDIA_COMPONENTS[type(segment)].fromURL(source)
+                )
             else:
                 raise ValueError(f"unsupported {segment.type} source: {source!r}")
+            components.append(component)
         elif isinstance(segment, Nodes):
             components.append(
                 core_comp.Nodes(
                     nodes=[
                         core_comp.Node(
-                            content=to_core_chain(
+                            content=await to_core_chain(
                                 MessageChain(*node.content),
                                 resolve_asset=resolve_asset,
                             ),
@@ -515,7 +514,7 @@ def to_core_chain(
         elif isinstance(segment, Node):
             components.append(
                 core_comp.Node(
-                    content=to_core_chain(
+                    content=await to_core_chain(
                         MessageChain(*segment.content),
                         resolve_asset=resolve_asset,
                     ),
@@ -539,7 +538,7 @@ def to_core_chain(
         elif isinstance(segment, ActionRow):
             components.append(
                 core_comp.ActionRow(
-                    buttons=to_core_chain(MessageChain(*segment.buttons)),
+                    buttons=await to_core_chain(MessageChain(*segment.buttons)),
                     fallback_text=segment.fallback_text,
                     action_timeout=segment.action_timeout,
                 )
@@ -555,18 +554,22 @@ def to_core_chain(
     return components
 
 
-def _resolve_part_source(source: Any, resolve_asset: Any) -> str:
+async def _resolve_part_source(
+    source: Any, resolve_asset: _AssetResolver | None
+) -> str:
     """Resolve one content part source into a usable URL or file path."""
     if isinstance(source, AssetRef):
         if resolve_asset is None:
             raise ValueError("content part references an asset without a resolver")
-        return str(resolve_asset(source))
+        return str(await resolve_asset(source))
     if isinstance(source, str) and source.startswith(("http://", "https://")):
         return source
     raise ValueError("content parts require an AssetRef or HTTP(S) URL")
 
 
-def to_core_content(content: Any, *, resolve_asset: Any = None) -> Any:
+async def to_core_content(
+    content: Any, *, resolve_asset: _AssetResolver | None = None
+) -> Any:
     """Convert SDK message content into the core format (str or part dicts)."""
     if content is None or isinstance(content, str):
         return content
@@ -576,34 +579,22 @@ def to_core_content(content: Any, *, resolve_asset: Any = None) -> Any:
     for part in content:
         if isinstance(part, TextPart):
             parts.append({"type": "text", "text": part.text})
-        elif isinstance(part, ImagePart):
-            parts.append(
-                {
-                    "type": "image_url",
-                    "image_url": {
-                        "url": _resolve_part_source(part.source, resolve_asset),
-                    },
-                },
-            )
-        elif isinstance(part, AudioPart):
-            parts.append(
-                {
-                    "type": "audio_url",
-                    "audio_url": {
-                        "url": _resolve_part_source(part.source, resolve_asset),
-                    },
-                },
-            )
+        elif isinstance(part, ImagePart | AudioPart):
+            kind = "image_url" if isinstance(part, ImagePart) else "audio_url"
+            url = await _resolve_part_source(part.source, resolve_asset)
+            parts.append({"type": kind, kind: {"url": url}})
         else:
             raise ValueError(f"unsupported content part: {type(part)!r}")
     return parts
 
 
-def to_core_context_message(message: Any, *, resolve_asset: Any = None) -> dict:
+async def to_core_context_message(
+    message: Any, *, resolve_asset: _AssetResolver | None = None
+) -> dict:
     """Convert an SDK conversation Message into a core context dict."""
     item: dict[str, Any] = {
         "role": message.role,
-        "content": to_core_content(message.content, resolve_asset=resolve_asset),
+        "content": await to_core_content(message.content, resolve_asset=resolve_asset),
     }
     if message.tool_calls is not None:
         item["tool_calls"] = [dict(call) for call in message.tool_calls]
@@ -626,11 +617,11 @@ def to_core_view_result(result: SDKViewResult) -> ViewResult:
     )
 
 
-def apply_sdk_result(
+async def apply_sdk_result(
     event: AstrMessageEvent,
     result: EventResult,
     *,
-    resolve_asset: Any = None,
+    resolve_asset: _AssetResolver | None = None,
 ) -> None:
     """Apply one SDK handler result onto the core event.
 
@@ -642,7 +633,7 @@ def apply_sdk_result(
     if isinstance(result, MessageResult):
         event.set_result(
             MessageEventResult(
-                chain=to_core_chain(
+                chain=await to_core_chain(
                     result.message,
                     resolve_asset=resolve_asset,
                     quote_event=event if result.quote else None,

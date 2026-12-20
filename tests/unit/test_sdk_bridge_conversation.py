@@ -1,7 +1,7 @@
 import hashlib
 import json
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from astrbot_sdk.errors import CapabilityDenied, Conflict, InvalidRequest, NotFound
@@ -126,6 +126,56 @@ async def test_conversation_event_storage_and_revision(database):
     )
     updated = await reader.handle("get_conversation", payload)
     assert json.loads(updated.history) == history
+
+
+@pytest.mark.asyncio
+async def test_metadata_writes_skip_history(
+    database, monkeypatch, resource_preferences
+):
+    monkeypatch.setattr("astrbot.core.conversation_mgr.sp", resource_preferences)
+    monkeypatch.setattr("astrbot.core.session_overrides.sp", resource_preferences)
+    umo = "webchat:FriendMessage:owner"
+    store = database.conversation_store
+    context = SimpleNamespace(conversation_manager=ConversationManager(database))
+    writer = ConversationWriteService(context)
+    record = await store.create(
+        umo=umo, platform_id="webchat", content=[{"role": "user", "content": "hello"}]
+    )
+    cid = record.conversation_id
+    payload = {"unified_msg_origin": umo, "conversation_id": cid}
+    reader = ConversationReadService(context)
+    original = await reader.handle("get_conversation", payload)
+    project = AsyncMock(wraps=store.project)
+    monkeypatch.setattr(store, "project", project)
+    other = {**payload, "unified_msg_origin": "webchat:FriendMessage:other"}
+    for operation in (
+        "switch_conversation",
+        "update_conversation",
+        "delete_conversation",
+    ):
+        with pytest.raises(NotFound):
+            await writer.handle(operation, other)
+
+    await writer.handle("switch_conversation", payload)
+    assert await context.conversation_manager.get_curr_conversation_id(umo) == cid
+    update = {
+        "unified_msg_origin": umo,
+        "title": "notes",
+        "persona_id": "writer",
+        "token_usage": 17,
+        "expected_revision": original.revision,
+    }
+    await writer.handle("update_conversation", update)
+    with pytest.raises(Conflict):
+        await writer.handle("update_conversation", update)
+    events = await store.events(cid)
+    assert events[-1].payload == {
+        "changes": {"title": "notes", "persona_id": "writer"},
+        "token_usage": 17,
+    }
+    await writer.handle("delete_conversation", payload)
+    assert await database.get_main_conversation_owner(cid) is None
+    project.assert_not_awaited()
 
 
 @pytest.mark.asyncio

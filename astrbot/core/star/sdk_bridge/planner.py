@@ -96,7 +96,8 @@ class EnvironmentPlanner:
         if base.is_symlink():
             return []
         cached = await asyncio.to_thread(_cached_profiles, base)
-        default_sdk = venv._dependency_plan(None)[0][0]
+        sdk_source = await asyncio.to_thread(venv.default_sdk_source)
+        _, default_sdk = sdk_source
         resolutions: dict[str, asyncio.Task[list[str]]] = {}
 
         async def compile_pins(requirements: list[str]) -> list[str]:
@@ -130,10 +131,10 @@ class EnvironmentPlanner:
 
         async def resolve(root: Path) -> tuple[Path, str, dict[str, str]] | None:
             try:
-                source = await asyncio.to_thread(venv.resolve_dependency_source, root)
-                requirements, fingerprint = await asyncio.to_thread(
-                    venv._dependency_plan, source
+                plan = await asyncio.to_thread(
+                    venv.read_dependency_plan, root, sdk_source
                 )
+                requirements, fingerprint = plan.requirements, plan.fingerprint
                 for value in requirements:
                     # Group resolution cannot reproduce plugin-local sources or
                     # installer directives. Only the Host's pinned Git SDK is safe.

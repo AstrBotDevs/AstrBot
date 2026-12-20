@@ -35,7 +35,7 @@ class SpeechTranscribeService:
             raise NotFound(f"unknown transcribe operation: {operation}")
         audio = payload.get("audio")
         if isinstance(audio, AssetRef):
-            audio_url = str(self._store.resolve(audio))
+            audio_url = str(await self._store.resolve_input(audio))
         elif isinstance(audio, str) and audio.startswith(("http://", "https://")):
             audio_url = audio
         else:

@@ -126,7 +126,8 @@ def test_external_sdk_config_imports_inline_values_once(tmp_path: Path) -> None:
     assert runner_values == {"greeting": "Saved", "enabled": False}
 
 
-def test_local_media_is_exchanged_only_as_asset_refs(tmp_path):
+@pytest.mark.asyncio
+async def test_local_media_is_exchanged_only_as_asset_refs(tmp_path):
     store = AssetStore(tmp_path / "assets", "plugin.test")
     image = tmp_path / "pic.png"
     image.write_bytes(b"png")
@@ -143,7 +144,7 @@ def test_local_media_is_exchanged_only_as_asset_refs(tmp_path):
         chain = to_sdk_chain(parts, asset_store=store, media_event=event)
         assert isinstance(chain[0].source, AssetRef)
         assert store.resolve(chain[1].source) == audio.resolve()
-        result = to_core_chain(chain, resolve_asset=store.resolve)
+        result = await to_core_chain(chain, resolve_asset=store.resolve_input)
         assert result[0].file == image.resolve().as_uri()
 
 
@@ -168,9 +169,14 @@ async def test_reply_preserves_quoted_media_without_resending_it(tmp_path):
         assert isinstance(record, Record) and isinstance(record.source, AssetRef)
         assert isinstance(file, File) and isinstance(file.source, AssetRef)
         assert file.filename == "a.txt"
-        await store.materialize(image.source.id)
+        chain = await to_core_chain(
+            MessageChain(reply, image), resolve_asset=store.resolve_input
+        )
         assert store.resolve(image.source).read_bytes() == b"png"
-    outbound = to_core_chain(MessageChain(reply))[0]
+        assert chain[1].file == store.resolve(image.source).as_uri()
+        assert event._media.references[record.source.id].path is None
+        assert event._media.references[file.source.id].path is None
+    outbound = chain[0]
     assert outbound.id == "original"
     assert not outbound.chain
 
@@ -302,7 +308,7 @@ class TestPlugin(Star):
 
 
 def test_sdk_upgrade_preview_matches_effective_grants(tmp_path):
-    from astrbot_sdk.runtime.metadata import read_metadata
+    from astrbot_sdk.runtime.metadata import parse_metadata, read_metadata
 
     from astrbot.core.star.sdk_bridge.policy import preview_capabilities, resolve_grants
     from astrbot.core.star.star import StarMetadata
@@ -345,7 +351,7 @@ def test_sdk_upgrade_preview_matches_effective_grants(tmp_path):
         item["id"]: item
         for item in preview_capabilities(plugin, current, tmp_path, old)
     }
-    grants = resolve_grants(plugin, current, None, tmp_path)
+    grants = resolve_grants(plugin, parse_metadata(current), None, tmp_path)
     assert (
         {key for key, item in preview.items() if item["granted"]}
         == set(grants)

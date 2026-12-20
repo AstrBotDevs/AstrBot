@@ -10,6 +10,7 @@ from astrbot_sdk.conversations import Conversation, ConversationRevision
 from astrbot_sdk.errors import CapabilityDenied, Conflict, InvalidRequest, NotFound
 from astrbot_sdk.events import UMO
 
+from astrbot.core.conversation_mgr import ConversationNotFoundError
 from astrbot.core.db.conversation import ConversationConflictError
 from astrbot.core.db.po import ConversationRevision as CoreRevision
 from astrbot.core.platform.message_session import MessageSession
@@ -170,10 +171,10 @@ class ConversationWriteService(ConversationServiceBase):
         super().__init__(context)
         self._event_namespace = hashlib.sha256(plugin_id.encode()).hexdigest()
         self._resolve_asset = (
-            partial(store.resolve, retain=True) if store is not None else None
+            partial(store.resolve_input, retain=True) if store is not None else None
         )
 
-    def _content(
+    async def _content(
         self, content: Any, existing_media: set[tuple[str, str]] | None = None
     ) -> Any:
         """Validate portable Core-style message content.
@@ -209,11 +210,11 @@ class ConversationWriteService(ConversationServiceBase):
                 source.startswith(f"data:{media_type}/")
                 or (existing_media is not None and (kind, source) in existing_media)
             ):
-                source = _resolve_part_source(source, self._resolve_asset)
+                source = await _resolve_part_source(source, self._resolve_asset)
             parts.append({**part, kind: {**reference, "url": source}})
         return parts
 
-    def _history(
+    async def _history(
         self, history: Any, *, previous_history: str | None = None
     ) -> list[dict] | None:
         """Normalize a Core-style list of message dictionaries.
@@ -251,7 +252,7 @@ class ConversationWriteService(ConversationServiceBase):
                     if isinstance(url, str):
                         existing_media.add((kind, url))
         return [
-            {**msg, "content": self._content(msg["content"], existing_media)}
+            {**msg, "content": await self._content(msg["content"], existing_media)}
             if "content" in msg
             else msg
             for msg in history
@@ -285,14 +286,14 @@ class ConversationWriteService(ConversationServiceBase):
                 if owner is None or (umo is not None and owner != umo):
                     raise NotFound(f"conversation not found: {cid}")
                 if operation == "add_message_pair":
-                    pair = self._history(
+                    pair = await self._history(
                         [payload.get("user_message"), payload.get("assistant_message")]
                     )
                     await self._manager.add_message_pair(cid, *pair)
                     return None
                 if operation == "append_message":
                     return await self._manager.append_message(
-                        self._content(payload.get("content")),
+                        await self._content(payload.get("content")),
                         cid=cid,
                         message_id=payload.get("message_id"),
                     )
@@ -313,7 +314,7 @@ class ConversationWriteService(ConversationServiceBase):
                 return await self._manager.new_conversation(
                     umo,
                     platform_id=payload.get("platform_id"),
-                    content=self._history(payload.get("content")),
+                    content=await self._history(payload.get("content")),
                     title=payload.get("title"),
                     persona_id=payload.get("persona_id"),
                 )
@@ -322,26 +323,34 @@ class ConversationWriteService(ConversationServiceBase):
                 if not isinstance(source, str) or not source:
                     raise InvalidRequest("fork_conversation requires a source_event_id")
                 return await self._manager.fork_conversation(umo, source)
-            if operation not in {
-                "switch_conversation",
-                "update_conversation",
-                "delete_conversation",
-            }:
+            cid = payload.get("conversation_id")
+            if operation == "switch_conversation":
+                # The manager checks ownership while holding the selection lock.
+                cid = self._cid(cid)
+                try:
+                    return await self._manager.switch_conversation(umo, cid)
+                except ConversationNotFoundError as exc:
+                    raise NotFound(f"conversation not found: {cid}") from exc
+            if operation not in {"update_conversation", "delete_conversation"}:
                 raise NotFound(f"unknown conversation operation: {operation}")
 
-            cid = payload.get("conversation_id")
-            if operation != "switch_conversation" and not cid:
-                cid = await self._manager.get_curr_conversation_id(umo)
+            cid = cid or await self._manager.get_curr_conversation_id(umo)
+            history = (
+                payload.get("history") if operation == "update_conversation" else None
+            )
             previous_history = None
-            if cid is not None or operation == "switch_conversation":
+            if cid is not None:
                 cid = self._cid(cid)
-                conv = await self._manager.get_conversation(umo, cid)
-                if conv is None or conv.user_id != umo:
+                if history:
+                    # Existing media references can be reused only in this history.
+                    conv = await self._manager.get_conversation(umo, cid)
+                    owner = conv.user_id if conv else None
+                    previous_history = conv.history if conv else None
+                else:
+                    owner = await self._manager.db.get_main_conversation_owner(cid)
+                if owner != umo:
                     raise NotFound(f"conversation not found: {cid}")
-                previous_history = conv.history
-            if operation == "switch_conversation":
-                await self._manager.switch_conversation(umo, cid)
-            elif operation == "update_conversation":
+            if operation == "update_conversation":
                 revision = payload.get("expected_revision")
                 if revision is not None and not isinstance(
                     revision, ConversationRevision
@@ -352,20 +361,16 @@ class ConversationWriteService(ConversationServiceBase):
                 await self._manager.update_conversation(
                     umo,
                     cid,
-                    history=self._history(
-                        payload.get("history"), previous_history=previous_history
+                    history=await self._history(
+                        history, previous_history=previous_history
                     ),
                     title=payload.get("title"),
                     persona_id=payload.get("persona_id"),
                     token_usage=payload.get("token_usage"),
-                    **(
-                        {
-                            "expected_revision": CoreRevision(
-                                revision.head_seq, revision.leaf_event_id
-                            )
-                        }
+                    expected_revision=(
+                        CoreRevision(revision.head_seq, revision.leaf_event_id)
                         if revision is not None
-                        else {}
+                        else None
                     ),
                 )
             elif cid is not None:

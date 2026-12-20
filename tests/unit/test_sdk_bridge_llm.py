@@ -9,31 +9,45 @@ from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.message.components import Image
 from astrbot.core.platform.astr_message_event import event_context
 from astrbot.core.provider.entities import LLMResponse, ProviderMeta, ProviderType
+from astrbot.core.provider.register import llm_tools
+from astrbot.core.star.sdk_bridge.convert import to_sdk_event
+from astrbot.core.star.sdk_bridge.services.agent import AgentRunService
 from astrbot.core.star.sdk_bridge.services.llm import LLMGenerateService
+from astrbot.core.star.sdk_bridge.services.tools import ToolRegisterService
 from astrbot.core.utils.llm_metadata import LLM_METADATAS
 from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
 
 
+@pytest.fixture
+def plugin_tools():
+    return ToolRegisterService("sdk_bridge.plugin", lambda _: None)
+
+
 @pytest.mark.asyncio
-async def test_generate_rejects_foreign_tools(monkeypatch, mock_context, mock_provider):
+async def test_llm_services_reject_foreign_tools(
+    monkeypatch, mock_context, mock_provider, plugin_tools
+):
     foreign_tool = FunctionTool(
         name="foreign",
         description="A tool owned by another plugin",
         parameters={"type": "object", "properties": {}},
         handler_module_path="other.plugin",
     )
-    monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.services.llm.llm_tools",
-        SimpleNamespace(get_func=lambda name: foreign_tool),
-    )
-    plugin_service = LLMGenerateService(mock_context, module_path="sdk_bridge.plugin")
-    with pytest.raises(NotFound, match="active plugin tool not found"):
-        await plugin_service.handle("generate", {"tools": ["foreign"]})
+    monkeypatch.setattr(llm_tools, "func_list", [foreign_tool])
+    payload = {"umo": to_sdk_event(core_event()).umo, "tools": ["foreign"]}
+    for service, operation in (
+        (LLMGenerateService(mock_context, plugin_tools), "generate"),
+        (AgentRunService(mock_context, plugin_tools), "run"),
+    ):
+        with pytest.raises(NotFound, match="active plugin tool not found"):
+            await service.handle(operation, payload)
     mock_provider.text_chat.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_closing_bridge_stream_releases_provider(mock_context, mock_provider):
+async def test_closing_bridge_stream_releases_provider(
+    mock_context, mock_provider, plugin_tools
+):
     closed = False
 
     async def provider_stream():
@@ -45,7 +59,9 @@ async def test_closing_bridge_stream_releases_provider(mock_context, mock_provid
 
     # Retain the iterator so garbage collection cannot mask a missing aclose().
     mock_provider.text_chat_stream.return_value = provider_stream()
-    stream = await LLMGenerateService(mock_context).handle("generate_stream", {})
+    stream = await LLMGenerateService(mock_context, plugin_tools).handle(
+        "generate_stream", {}
+    )
     assert (await anext(stream)).delta == "first"
     await stream.aclose()
     assert closed
@@ -53,7 +69,7 @@ async def test_closing_bridge_stream_releases_provider(mock_context, mock_provid
 
 @pytest.mark.asyncio
 async def test_stream_coalesces_live_channels_and_skips_final_replay(
-    mock_context, mock_provider
+    mock_context, mock_provider, plugin_tools
 ):
     """A paused provider must not hold a buffered tail or see the first ACK early."""
     resumed = asyncio.Event()
@@ -71,7 +87,7 @@ async def test_stream_coalesces_live_channels_and_skips_final_replay(
         )
 
     mock_provider.text_chat_stream.return_value = provider_stream()
-    stream = await LLMGenerateService(mock_context).handle(
+    stream = await LLMGenerateService(mock_context, plugin_tools).handle(
         "generate_stream", {"batching": "light"}
     )
     try:

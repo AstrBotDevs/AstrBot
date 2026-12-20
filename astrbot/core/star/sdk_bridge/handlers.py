@@ -147,8 +147,7 @@ def _make_message_stub(
                         continue
                     if result is not None:
                         with host.assets.call_scope(event, result=True):
-                            await host.assets.prepare_references(result)
-                            apply_sdk_result(
+                            await apply_sdk_result(
                                 event, result, resolve_asset=host.assets.resolve_result
                             )
                     yield

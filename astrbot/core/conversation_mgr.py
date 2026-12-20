@@ -39,6 +39,10 @@ from astrbot.core.utils.session_lock import SessionLockManager
 DELETION_TIMEOUT_SECONDS = 35
 
 
+class ConversationNotFoundError(ValueError):
+    """The requested conversation is missing or inaccessible to the session."""
+
+
 class ConversationManager:
     """负责管理会话与 LLM 的对话，某个会话当前正在用哪个对话。"""
 
@@ -335,9 +339,11 @@ class ConversationManager:
 
         """
         async with self._selection_locks.acquire_lock(unified_msg_origin):
-            target = await self.db.get_conversation_by_id(conversation_id)
-            if target is None or target.user_id != unified_msg_origin:
-                raise ValueError("Conversation not found or inaccessible")
+            owner = await self.db.get_main_conversation_owner(conversation_id)
+            if owner is None or owner != unified_msg_origin:
+                raise ConversationNotFoundError(
+                    "Conversation not found or inaccessible"
+                )
             self.session_conversations[unified_msg_origin] = conversation_id
             await sp.session_put(unified_msg_origin, "sel_conv_id", conversation_id)
 
@@ -591,11 +597,8 @@ class ConversationManager:
                 persona_id=persona_id,
                 content=history,
                 token_usage=token_usage,
-                **(
-                    {"expected_revision": expected_revision}
-                    if expected_revision is not None
-                    else {}
-                ),
+                expected_revision=expected_revision,
+                return_result=False,
             )
         if persona_id is not None:
             runtime = (

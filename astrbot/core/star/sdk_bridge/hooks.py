@@ -231,9 +231,7 @@ async def _ops_to_chain(
     chain = decode_value(
         {"$type": "MessageChain", "value": [value] if name == "append" else value}
     )
-    if store is not None:
-        await store.prepare_references(chain)
-    converted = to_core_chain(
+    converted = await to_core_chain(
         chain, resolve_asset=store.resolve_result if store else None
     )
     return converted if name == "set" else current + converted

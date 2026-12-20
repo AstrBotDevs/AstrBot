@@ -74,7 +74,7 @@ class SDKTestPlugin:
     async def start(self) -> None:
         """Use the production discovery and startup paths, preserving exceptions."""
         manager = self.manager
-        modules = manager._get_modules(manager.plugin_store_path, include_sdk=True)
+        modules = manager._get_plugin_modules(self.module_path)
         (candidate,) = manager._plan_plugin_loads(
             modules, self.module_path, None, lambda *_: False
         )

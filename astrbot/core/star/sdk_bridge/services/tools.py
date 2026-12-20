@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 from astrbot_sdk.errors import InvalidRequest, NotFound
 from astrbot_sdk.tools import ToolDefinition
 
+from astrbot.core.agent.tool import ToolSet
 from astrbot.core.provider.register import llm_tools
 
 if TYPE_CHECKING:
@@ -67,6 +68,36 @@ class ToolRegisterService:
         if handler_id is None or not self._staging:
             tool.active = self.enabled and name not in self.inactive_names
             llm_tools.func_list.append(tool)
+
+    def resolve(self, names: list[str] | tuple[str, ...] | None) -> ToolSet | None:
+        """Select active tools owned by this installation.
+
+        Args:
+            names: Tool names requested by the Runner.
+
+        Returns:
+            The selected tools, or None when no tools were requested.
+
+        Raises:
+            InvalidRequest: A tool name or the collection is malformed.
+            NotFound: A registration is missing, inactive or has been replaced.
+        """
+        if names is None:
+            return None
+        if not isinstance(names, (list, tuple)) or not all(
+            isinstance(name, str) and name for name in names
+        ):
+            raise InvalidRequest("tools must contain nonempty tool names")
+        if not names:
+            return None
+        tools = ToolSet()
+        for name in names:
+            owned = self._owned.get(name)
+            tool = llm_tools.get_func(name)
+            if tool is None or not tool.active or not owned or owned[1] is not tool:
+                raise NotFound(f"active plugin tool not found: {name}")
+            tools.add_tool(tool)
+        return tools
 
     def activate_dynamic(self) -> None:
         """Publish startup registrations only after the handshake succeeds.
