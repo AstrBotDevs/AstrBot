@@ -2826,3 +2826,84 @@ async def test_unwrap_nested_extra_body_handles_multi_level_and_non_dict():
         assert non_dict == {"extra_body": "literal"}
     finally:
         await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_get_models_filters_media_only_endpoints_and_http200_errors():
+    chat_row = {"id": "multimodal", "supported_endpoint_types": ["openai", "image-generation"]}
+    dalle_row = {"id": "dalle-3", "supported_endpoint_types": ["dall-e", "image-generation"]}
+    payloads = [
+        {
+            "object": "list",
+            "data": [
+                {"id": "gpt-4o", "supported_endpoint_types": ["openai"]},
+                {"id": "gpt-4o", "supported_endpoint_types": ["openai"]},
+                {"id": "   "},
+                {"id": "plain-chat"},
+                {"id": "empty-types", "supported_endpoint_types": []},
+                chat_row,
+                {"id": "sora-2", "supported_endpoint_types": ["openai-video"]},
+                {"id": "mj-v6", "supported_endpoint_types": ["Midjourney"]},
+                {"id": "suno-v4", "supported_endpoint_types": ["suno"]},
+                dalle_row,
+            ],
+        },
+        {"success": False, "message": "invalid token"},
+    ]
+    provider = _make_provider()
+    provider.client._client._mounts.clear()
+    provider.client._client._transport = httpx.MockTransport(
+        lambda _: httpx.Response(200, json=payloads.pop(0))
+    )
+    try:
+        assert await provider.get_models() == ["empty-types", "gpt-4o", "multimodal", "plain-chat"]
+        with pytest.raises(Exception, match="invalid token"):
+            await provider.get_models()
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_chat_surfaces_http200_gateway_errors_and_tolerates_benign_error_fields(monkeypatch):
+    monkeypatch.setattr(openai_source_module.asyncio, "sleep", AsyncMock())
+    ok_choice = {"index": 0, "message": {"role": "assistant", "content": "pong"}, "finish_reason": "stop"}
+    ok_body = {"id": "c1", "object": "chat.completion", "created": 0, "model": "m", "error": None, "choices": [ok_choice]}
+    responses = [
+        httpx.Response(200, json={"error": {"message": "Too many requests", "code": 429}}),
+        httpx.Response(200, json=ok_body),
+        httpx.Response(200, headers={"content-type": "application/json"}, json={"success": False, "message": "quota exhausted"}),
+    ]
+    seen_auth: list[str] = []
+    provider = _make_provider({"key": ["key-a", "key-b"]})
+    provider.client._client._mounts.clear()
+    provider.client._client._transport = httpx.MockTransport(
+        lambda req: (seen_auth.append(req.headers.get("authorization", "")) or responses.pop(0))
+    )
+    try:
+        assert (await provider.text_chat(prompt="ping")).completion_text == "pong"
+        assert len(set(seen_auth)) == 2
+        with pytest.raises(Exception, match="quota exhausted"):
+            async for _ in provider._query_stream({"model": "m", "messages": [{"role": "user", "content": "hi"}]}, None):
+                pass
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_parse_openai_completion_rejects_missing_choices_or_null_message():
+    provider = _make_provider()
+    try:
+        for bad in (
+            ChatCompletion.model_construct(id="c1", choices=None),
+            ChatCompletion.model_construct(id="c2", choices=[]),
+            ChatCompletion.model_construct(id="c3", choices=[SimpleNamespace(index=0, message=None)]),
+        ):
+            with pytest.raises(EmptyModelOutputError):
+                await provider._parse_openai_completion(bad, tools=None)
+        ok_choice = {"index": 0, "message": {"role": "assistant", "content": "hello"}, "finish_reason": "stop"}
+        benign = ChatCompletion.model_validate(
+            {"id": "c4", "object": "chat.completion", "created": 0, "model": "m", "error": "", "choices": [ok_choice]}
+        )
+        assert (await provider._parse_openai_completion(benign, tools=None)).completion_text == "hello"
+    finally:
+        await provider.terminate()

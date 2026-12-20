@@ -1,4 +1,5 @@
 import mirarouterIcon from '@/assets/images/provider_logos/mirarouter.svg?no-inline';
+import xinduIcon from '@/assets/images/provider_logos/xindu.svg?no-inline';
 
 /**
  * 提供商相关的工具函数
@@ -50,6 +51,7 @@ export function getProviderIcon(type) {
     'vercel': 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/vercel.svg',
     'ssycloud': 'https://admin.shengsuanyun.com/assets/logo-BoujJhP-.png',
     "tokenpony": "https://tokenpony.cn/tokenpony-web/logo.png",
+    'xindu': xinduIcon,
     "compshare": "https://compshare.cn/favicon.ico",
     "xinference": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/xinference-color.svg",
     "bailian": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/bailian-color.svg",

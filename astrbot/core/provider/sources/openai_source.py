@@ -62,6 +62,11 @@ class ProviderOpenAIOfficial(Provider):
         "should be non-empty for object type",
         "must be non-empty for object type",
     )
+    _NON_CHAT_MEDIA_ENDPOINT_TYPES = frozenset(
+        "dall-e flux ideogram image-generation images kling luma midjourney mj "
+        "music music-generation openai-image openai-video runway suno udio veo "
+        "video video-generation".split()
+    )
 
     @classmethod
     def _truncate_error_text_candidate(cls, text: str) -> str:
@@ -75,6 +80,107 @@ class ProviderOpenAIOfficial(Provider):
             return json.dumps(value, ensure_ascii=False, default=str)
         except Exception:
             return None
+
+    @staticmethod
+    def _unwrap_nested_completion(completion: ChatCompletion) -> ChatCompletion:
+        if not completion.choices:
+            data = getattr(completion, "data", None)
+            if data is None and isinstance(completion.model_extra, dict):
+                data = completion.model_extra.get("data")
+            if isinstance(data, dict) and data.get("choices"):
+                try:
+                    return ChatCompletion.model_validate(data)
+                except (TypeError, ValueError):
+                    pass
+        return completion
+
+    @classmethod
+    def _raise_for_gateway_error(
+        cls, payload: Any, *, has_valid_payload: bool = False
+    ) -> None:
+        """Raise when an HTTP-200 response carries a gateway error envelope."""
+        if payload is None:
+            return
+        raw_extra = (
+            None if isinstance(payload, dict) else getattr(payload, "model_extra", None)
+        )
+        extra = (
+            payload
+            if isinstance(payload, dict)
+            else (raw_extra if isinstance(raw_extra, dict) else {})
+        )
+
+        def _get(src: dict[str, Any], key: str, *, allow_attr: bool = False) -> Any:
+            if key in src:
+                return src[key]
+            return (
+                getattr(payload, key, None)
+                if allow_attr and not isinstance(payload, dict)
+                else None
+            )
+
+        def _fmt(
+            src: dict[str, Any], fallback: str = "", *, allow_attr: bool = False
+        ) -> tuple[str | None, Any]:
+            msg = next(
+                (
+                    v.strip()
+                    for k in ("message", "msg", "detail")
+                    if isinstance(v := _get(src, k, allow_attr=allow_attr), str)
+                    and v.strip()
+                ),
+                "",
+            )
+            rc = _get(src, "code", allow_attr=allow_attr)
+            code: int | str | None = (
+                rc
+                if isinstance(rc, int) and not isinstance(rc, bool) and rc != 0
+                else (
+                    rc.strip()
+                    if isinstance(rc, str) and rc.strip() not in ("", "0")
+                    else None
+                )
+            )
+            base = msg or fallback
+            if not base:
+                return None, code
+            return (
+                f"{base} (code: {code})"
+                if code is not None and str(code) not in base
+                else base
+            ), code
+
+        detail: str | None = None
+        err = _get(extra, "error", allow_attr=True)
+        if isinstance(err, dict):
+            detail, code = _fmt(
+                err, v.strip() if isinstance(v := err.get("type"), str) else ""
+            )
+            if detail is None and code is not None:
+                detail = str(code)
+            elif detail is None and any(
+                v not in (None, False, "", 0, "0", [], {}) for v in err.values()
+            ):
+                detail = cls._safe_json_dump(err) or str(err)
+        elif isinstance(err, str) and err.strip():
+            detail = err.strip()
+        elif err is True:
+            detail, _ = _fmt(extra, "error=true", allow_attr=True)
+
+        if detail is None and _get(extra, "success", allow_attr=True) is False:
+            detail, _ = _fmt(extra, "gateway returned success=false", allow_attr=True)
+        if detail is None and not has_valid_payload:
+            cand, code = _fmt(extra, allow_attr=True)
+            if cand and code not in (200, "200", "ok", "OK", "success"):
+                detail = cand
+
+        if detail is not None:
+            exc = Exception(
+                f"OpenAI gateway error: {cls._truncate_error_text_candidate(detail)}"
+            )
+            if extra or isinstance(err, dict):
+                exc.body = dict(extra) if extra else {"error": dict(err)}  # type: ignore[attr-defined]
+            raise exc
 
     def _get_image_moderation_error_patterns(self) -> list[str]:
         """Return configured moderation patterns (case-insensitive substring match, not regex)."""
@@ -627,19 +733,47 @@ class ProviderOpenAIOfficial(Provider):
         extra_body.pop("think", None)
         extra_body["reasoning_effort"] = "none"
 
-    async def get_models(self):
+    async def get_models(self) -> list[str]:
         try:
-            models_str = []
             models = await retry_provider_request(
                 "OpenAI",
                 lambda: self.client.models.list(),
             )
-            models = sorted(models.data, key=lambda x: x.id)
-            for model in models:
-                models_str.append(model.id)
-            return models_str
         except NotFoundError as e:
-            raise Exception(f"获取模型列表失败：{e}")
+            raise Exception(f"获取模型列表失败：{e}") from e
+
+        raw_data = getattr(models, "data", None)
+        self._raise_for_gateway_error(
+            models,
+            has_valid_payload=isinstance(raw_data, list),
+        )
+        if not isinstance(raw_data, list):
+            raise Exception("Failed to fetch model list: response missing 'data' list.")
+
+        model_ids: set[str] = set()
+        for model in raw_data:
+            is_dict = isinstance(model, dict)
+            raw_id = model.get("id") if is_dict else getattr(model, "id", None)
+            if not isinstance(raw_id, str) or not (model_id := raw_id.strip()):
+                continue
+            extra = model if is_dict else getattr(model, "model_extra", None)
+            endpoint_types = (
+                extra.get("supported_endpoint_types")
+                if isinstance(extra, dict)
+                else None
+            )
+            if endpoint_types is None and not is_dict:
+                endpoint_types = getattr(model, "supported_endpoint_types", None)
+            if isinstance(endpoint_types, list) and endpoint_types:
+                norm = {
+                    t.strip().lower()
+                    for t in endpoint_types
+                    if isinstance(t, str) and t.strip()
+                }
+                if norm and norm <= self._NON_CHAT_MEDIA_ENDPOINT_TYPES:
+                    continue
+            model_ids.add(model_id)
+        return sorted(model_ids)
 
     @staticmethod
     def _sanitize_assistant_messages(payloads: dict) -> None:
@@ -879,6 +1013,11 @@ class ProviderOpenAIOfficial(Provider):
             request_max_retries=request_max_retries,
         ) as (completion, request):
             if isinstance(completion, ChatCompletion):
+                completion = self._unwrap_nested_completion(completion)
+                self._raise_for_gateway_error(
+                    completion,
+                    has_valid_payload=bool(completion.choices),
+                )
                 usage = completion.usage
                 if usage is None and completion.choices:
                     usage = getattr(completion.choices[0], "usage", None)
@@ -951,6 +1090,7 @@ class ProviderOpenAIOfficial(Provider):
         slot_of_index: dict[int, dict] = {}
         slot_of_id: dict[str, dict] = {}
 
+        saw_chunk = False
         async with self._open_chat_request(
             payloads,
             extra_body,
@@ -959,6 +1099,11 @@ class ProviderOpenAIOfficial(Provider):
             request_max_retries=request_max_retries,
         ) as (stream, request):
             async for chunk in stream:
+                saw_chunk = True
+                self._raise_for_gateway_error(
+                    chunk,
+                    has_valid_payload=bool(chunk.choices or chunk.usage),
+                )
                 choice = chunk.choices[0] if chunk.choices else None
                 delta = choice.delta if choice else None
                 choice_usage = getattr(choice, "usage", None)
@@ -1028,12 +1173,15 @@ class ProviderOpenAIOfficial(Provider):
                             tc.function.name = name_delta
                 # Normalize terminal/usage null-delta frames so SDK state keeps finish_reason and usage
                 # without hitting NoneType in choice.delta.to_dict() (AstrBot#6689).
-                for choice in chunk.choices:
+                chunk_choices = chunk.choices or ()
+                for choice in chunk_choices:
                     if choice.delta is None and (
                         choice.finish_reason is not None or chunk.usage
                     ):
                         choice.delta = ChoiceDelta()
-                if any(c.delta is not None for c in chunk.choices) or chunk.usage:
+                if any(c.delta is not None for c in chunk_choices) or chunk.usage:
+                    if chunk.choices is None:
+                        chunk.choices = []
                     try:
                         state.handle_chunk(chunk)
                     except Exception as e:
@@ -1066,6 +1214,20 @@ class ProviderOpenAIOfficial(Provider):
                     request.mark_first_token()
                 if _y:
                     yield llm_response
+
+            if not saw_chunk:
+                raw_response = getattr(stream, "response", None)
+                raw_body = getattr(raw_response, "_content", None)
+                if isinstance(raw_body, (bytes, bytearray)) and raw_body.strip():
+                    try:
+                        parsed_body = json.loads(raw_body)
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        parsed_body = None
+                    if isinstance(parsed_body, dict):
+                        self._raise_for_gateway_error(
+                            parsed_body,
+                            has_valid_payload=bool(parsed_body.get("choices")),
+                        )
 
         try:
             final_completion = state.get_final_completion()
@@ -1221,19 +1383,21 @@ class ProviderOpenAIOfficial(Provider):
         llm_response = LLMResponse("assistant")
 
         # workaround for #9374
-        if not completion.choices:
-            data = getattr(completion, "data", None)
-            if isinstance(data, dict):
-                try:
-                    completion = ChatCompletion.model_validate(data)
-                except (TypeError, ValueError):
-                    pass
+        completion = self._unwrap_nested_completion(completion)
+        self._raise_for_gateway_error(
+            completion,
+            has_valid_payload=bool(completion.choices),
+        )
 
         if not completion.choices:
             raise EmptyModelOutputError(
                 f"OpenAI completion has no choices. response_id={completion.id}"
             )
         choice = completion.choices[0]
+        if getattr(choice, "message", None) is None:
+            raise EmptyModelOutputError(
+                f"OpenAI completion choice has no message. response_id={completion.id}"
+            )
 
         # parse the text completion
         if choice.message.content is not None:
