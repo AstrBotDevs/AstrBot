@@ -51,7 +51,7 @@ from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
 from astrbot.core.utils.plugin_kv_store import PluginStorage
 from astrbot.core.utils.plugin_scope import current_plugin_id
 
-from ..exceptions import ProviderNotFoundError
+from ..exceptions import EmptyModelOutputError, ProviderNotFoundError
 from .filter.command import CommandFilter
 from .plugin_service import PluginServiceRegistry
 from .star import StarMetadata, star_map, star_registry
@@ -293,8 +293,8 @@ class Context:
             The final LLMResponse after tool calls are completed.
 
         Raises:
-            ChatProviderNotFoundError: If the specified chat provider ID is not found
-            Exception: For other errors during LLM generation
+            ProviderNotFoundError: If the specified chat provider ID is not found.
+            EmptyModelOutputError: The agent did not produce a final response.
         """
         # Import here to avoid circular imports
         from astrbot.core.astr_agent_runtime.context import (
@@ -374,7 +374,7 @@ class Context:
             pass
         llm_resp = agent_runner.get_final_llm_resp()
         if not llm_resp:
-            raise Exception("Agent did not produce a final LLM response")
+            raise EmptyModelOutputError("Agent did not produce a final LLM response")
         return llm_resp
 
     async def get_current_chat_provider_id(self, umo: str) -> str:

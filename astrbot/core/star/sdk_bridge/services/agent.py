@@ -3,11 +3,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from astrbot_sdk.errors import InvalidRequest, NotFound
-from astrbot_sdk.llm import AgentResponse, ProviderKind
+from astrbot_sdk.llm import AgentResponse
 
+from astrbot.core.exceptions import EmptyModelOutputError, ProviderNotFoundError
 from astrbot.core.platform.astr_message_event import event_context
 
-from .llm import _resolve_provider
+from .llm import _text_chat_kwargs
 
 if TYPE_CHECKING:
     from astrbot.core.star.context import Context
@@ -86,64 +87,30 @@ class AgentRunService:
         if umo is None:
             raise InvalidRequest("agent run requires a umo")
 
-        # Imported lazily: these modules sit upstream of the bridge in the
-        # import graph, and eager import creates a cycle at startup.
-        from astrbot.core.agent.hooks import BaseAgentRunHooks
-        from astrbot.core.agent.runners.tool_loop_agent_runner import (
-            ToolLoopAgentRunner,
-        )
-        from astrbot.core.astr_agent_context import (
-            AgentContextWrapper,
-            AstrAgentContext,
-        )
-        from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
-        from astrbot.core.provider.entities import ProviderRequest
-
-        toolset = self._tools.resolve(payload.get("tools"))
-        provider = await _resolve_provider(
-            self._context.provider_manager,
-            payload,
-            default_kind=ProviderKind.CHAT,
-        )
-        if provider is None:
-            raise NotFound("no chat provider available")
-
-        from ..convert import to_core_context_message
-
-        request = ProviderRequest(
-            prompt=payload.get("prompt"),
-            contexts=[
-                await to_core_context_message(
-                    message,
-                    resolve_asset=self._store.resolve_input if self._store else None,
-                )
-                for message in payload.get("messages") or []
-            ],
-            system_prompt=payload.get("system_prompt") or "",
-            func_tool=toolset,
-        )
-
-        agent_context = AstrAgentContext(
-            context=self._context,
-            event=_build_event(umo, payload.get("event"), self._context),
-        )
-        run_context = AgentContextWrapper(context=agent_context)
-        runner = ToolLoopAgentRunner()
-        with event_context(agent_context.event):
-            await runner.reset(
-                provider=provider,
-                request=request,
-                run_context=run_context,
-                tool_executor=FunctionToolExecutor(),
-                agent_hooks=BaseAgentRunHooks(),
-                streaming=False,
+        tools = self._tools.resolve(payload.get("tools"))
+        event = _build_event(umo, payload.get("event"), self._context)
+        try:
+            provider_id = payload.get(
+                "provider_id"
+            ) or await self._context.get_current_chat_provider_id(
+                event.unified_msg_origin
             )
-            max_steps = int(payload.get("max_steps") or 30)
-            async for _ in runner.step_until_done(max_steps):
-                pass
-        response = runner.get_final_llm_resp()
-        if response is None:
-            raise InvalidRequest("agent did not produce a final response")
+            kwargs = await _text_chat_kwargs(
+                payload,
+                resolve_asset=self._store.resolve_input if self._store else None,
+            )
+            with event_context(event):
+                response = await self._context.tool_loop_agent(
+                    event=event,
+                    chat_provider_id=provider_id,
+                    tools=tools,
+                    max_steps=int(payload.get("max_steps") or 30),
+                    **kwargs,
+                )
+        except ProviderNotFoundError as exc:
+            raise NotFound(str(exc)) from exc
+        except EmptyModelOutputError as exc:
+            raise InvalidRequest("agent did not produce a final response") from exc
         return {
             "response": AgentResponse(
                 text=response.completion_text,

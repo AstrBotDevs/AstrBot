@@ -6,6 +6,7 @@ from astrbot_sdk.agents import PlainInput
 from astrbot_sdk.errors import InvalidRequest, NotFound, RateLimited
 
 from astrbot.core.provider.entities import LLMResponse, ProviderMeta, ProviderType
+from astrbot.core.provider.provider import Provider
 from astrbot.core.star.sdk_bridge.services import agent_session
 from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
 
@@ -32,6 +33,10 @@ async def test_follow_up_can_replace_its_completed_parent_at_capacity(monkeypatc
 
 @pytest.mark.asyncio
 async def test_bridge_agent_end_to_end(tmp_path, mock_context, mock_provider):
+    mock_provider.mock_add_spec(Provider)
+    mock_context.provider_manager.get_provider_by_id = AsyncMock(
+        return_value=mock_provider
+    )
     mock_provider.meta.return_value = ProviderMeta(
         id="test-provider",
         model="fake",
