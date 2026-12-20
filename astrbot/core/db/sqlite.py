@@ -14,7 +14,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, desc, func, or_, select, text, update
 
-from astrbot.core.db import BaseDatabase
+from astrbot.core.db import BaseDatabase, retry_sqlite_locked
 from astrbot.core.db.conversation import (
     conversation_revision_columns,
     main_conversation_filter,
@@ -304,6 +304,7 @@ class SQLiteDatabase(BaseDatabase):
     # Platform Statistics
     # ====
 
+    @retry_sqlite_locked
     async def insert_platform_stats(
         self,
         platform_id,
@@ -416,6 +417,7 @@ class SQLiteDatabase(BaseDatabase):
         version="4.30.0",
         reason="Managed Chat Providers record request usage automatically.",
     )
+    @retry_sqlite_locked
     async def insert_provider_stat(
         self,
         *,
@@ -889,6 +891,7 @@ class SQLiteDatabase(BaseDatabase):
             ]
             return sessions_data, total
 
+    @retry_sqlite_locked
     async def insert_platform_message_history(
         self,
         platform_id,
@@ -1035,6 +1038,7 @@ class SQLiteDatabase(BaseDatabase):
                     )
                 return new_history
 
+    @retry_sqlite_locked
     async def update_platform_message_history(
         self,
         message_id: int,
@@ -1738,6 +1742,7 @@ class SQLiteDatabase(BaseDatabase):
                             .values(sort_order=sort_order)
                         )
 
+    @retry_sqlite_locked
     async def insert_preference_or_update(self, scope, scope_id, key, value):
         """Insert a new preference record or update if it exists."""
         async with self.get_db() as session:
@@ -1910,6 +1915,7 @@ class SQLiteDatabase(BaseDatabase):
     # Command Configuration & Conflict Tracking
     # ====
 
+    @retry_sqlite_locked
     async def _run_in_tx(
         self,
         fn: Callable[[AsyncSession], Awaitable[TxResult]],
@@ -2444,6 +2450,7 @@ class SQLiteDatabase(BaseDatabase):
     # UMO Alias Management
     # ====
 
+    @retry_sqlite_locked
     async def upsert_umo_alias(
         self,
         umo: str,
@@ -2489,6 +2496,7 @@ class SQLiteDatabase(BaseDatabase):
                 )
                 return result.scalar_one()
 
+    @retry_sqlite_locked
     async def upsert_umo_auto_name(
         self,
         umo: str,
@@ -2552,6 +2560,7 @@ class SQLiteDatabase(BaseDatabase):
     # UMO Sender Management
     # ====
 
+    @retry_sqlite_locked
     async def upsert_umo_sender(
         self, umo: str, sender_id: str, sender_name: str
     ) -> None:

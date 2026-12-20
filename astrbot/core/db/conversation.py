@@ -14,6 +14,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import col, delete, func, select, text, update
 
+from astrbot.core.db import retry_sqlite_locked
 from astrbot.core.db.po import (
     ConversationEvent,
     ConversationRead,
@@ -339,6 +340,7 @@ class ConversationStore:
     def __init__(self, db):
         self.db = db
 
+    @retry_sqlite_locked
     async def create(
         self,
         *,
@@ -1046,6 +1048,7 @@ class ConversationStore:
             {"owner": conv.id},
         )
 
+    @retry_sqlite_locked
     async def append(
         self,
         cid: str,
@@ -1384,6 +1387,7 @@ class ConversationStore:
                 "complete": captured["complete"],
             }
 
+    @retry_sqlite_locked
     async def select_branch(
         self, cid: str, leaf: str | None, *, expected_head, expected_leaf
     ) -> None:
@@ -1441,6 +1445,7 @@ class ConversationStore:
             session.add(conv)
             await session.commit()
 
+    @retry_sqlite_locked
     async def rewind_webchat(
         self, cid: str, message_id: int, *, expected_head, expected_leaf, content=None
     ) -> PlatformMessageHistory:
@@ -1566,6 +1571,7 @@ class ConversationStore:
         async with self.db.get_db() as session:
             return await session.scalar(query) is not None
 
+    @retry_sqlite_locked
     async def delete(self, *, cid=None, umo=None) -> None:
         """Delete conversations; independent forks retain their own contexts.
 

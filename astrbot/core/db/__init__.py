@@ -1,11 +1,16 @@
 import abc
+import asyncio
 import datetime
+import functools
+import random
+import sqlite3
 import typing as T
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from deprecated import deprecated
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from astrbot.core.db.chat_usage_writer import ChatUsageWriter
@@ -32,6 +37,191 @@ from astrbot.core.db.po import (
 )
 from astrbot.core.sentinels import NOT_GIVEN
 
+SQLITE_LOCK_RETRY_ATTEMPTS = 6
+SQLITE_LOCK_RETRY_BASE_DELAY = 0.05
+SQLITE_LOCK_RETRY_MAX_DELAY = 0.5
+
+
+def is_sqlite_lock_error(exc: BaseException) -> bool:
+    """Check whether an exception reports transient SQLite lock contention.
+
+    Args:
+        exc: Exception raised by a database operation.
+
+    Returns:
+        Whether retrying the operation may succeed once the lock is released.
+    """
+    for candidate in (exc, getattr(exc, "orig", None)):
+        if isinstance(candidate, (OperationalError, sqlite3.OperationalError)):
+            message = str(candidate).lower()
+            if "locked" in message or "busy" in message:
+                return True
+    return False
+
+
+async def run_with_sqlite_lock_retry(operation):
+    """Run an async operation with bounded jittered retries on SQLite locks.
+
+    Args:
+        operation: Zero-argument callable returning the operation awaitable.
+
+    Returns:
+        The operation result.
+
+    Raises:
+        Exception: The last database error after retries are exhausted.
+    """
+    for attempt in range(SQLITE_LOCK_RETRY_ATTEMPTS):
+        try:
+            return await operation()
+        except Exception as exc:
+            if attempt + 1 >= SQLITE_LOCK_RETRY_ATTEMPTS or not is_sqlite_lock_error(
+                exc
+            ):
+                raise
+            delay = min(
+                SQLITE_LOCK_RETRY_MAX_DELAY,
+                SQLITE_LOCK_RETRY_BASE_DELAY * (2**attempt),
+            )
+            await asyncio.sleep(delay * random.uniform(0.8, 1.2))
+
+
+def retry_sqlite_locked(func):
+    """Retry an async write operation on transient SQLite lock errors."""
+
+    @functools.wraps(func)
+    async def wrapper(*args, **kwargs):
+        return await run_with_sqlite_lock_retry(lambda: func(*args, **kwargs))
+
+    return wrapper
+
+
+class _SQLiteWriteCoordinator:
+    """Serialize SQLite write transactions inside one process."""
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._owner = None
+        self._depth = 0
+
+    async def acquire(self) -> None:
+        """Acquire the write lock, allowing reentrant writes from one task."""
+        task = asyncio.current_task()
+        if self._owner is task:
+            self._depth += 1
+            return
+        await self._lock.acquire()
+        self._owner = task
+        self._depth = 1
+
+    def release(self) -> None:
+        """Release one write-lock acquisition."""
+        if self._depth == 0:
+            return
+        self._depth -= 1
+        if self._depth == 0:
+            self._owner = None
+            self._lock.release()
+
+
+def _is_begin_immediate(statement) -> bool:
+    sql = getattr(statement, "text", statement)
+    if not isinstance(sql, str):
+        return False
+    return " ".join(sql.upper().split()) == "BEGIN IMMEDIATE"
+
+
+class _CoordinatedTransaction:
+    def __init__(self, session: "_CoordinatedAsyncSession", inner) -> None:
+        self._session = session
+        self._inner = inner
+        self._acquired = False
+
+    async def __aenter__(self):
+        coordinator = self._session._write_coordinator()
+        if coordinator is not None and not self._session._begin_lock_acquired:
+            await coordinator.acquire()
+            self._session._begin_lock_acquired = True
+            self._acquired = True
+        try:
+            return await self._inner.__aenter__()
+        except BaseException:
+            if self._acquired:
+                self._acquired = False
+                self._session._begin_lock_acquired = False
+                coordinator.release()
+            raise
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        try:
+            return await self._inner.__aexit__(exc_type, exc, traceback)
+        finally:
+            if self._acquired:
+                self._acquired = False
+                self._session._begin_lock_acquired = False
+                coordinator = self._session._write_coordinator()
+                if coordinator is not None:
+                    coordinator.release()
+
+
+class _CoordinatedAsyncSession(AsyncSession):
+    """An async session that coordinates explicit SQLite write transactions."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._begin_lock_acquired = False
+        self._raw_lock_held = False
+
+    def _write_coordinator(self) -> _SQLiteWriteCoordinator | None:
+        return self.info.get("sqlite_write_coordinator")
+
+    def begin(self):
+        return _CoordinatedTransaction(self, super().begin())
+
+    async def execute(self, statement, *args, **kwargs):
+        acquired_here = False
+        coordinator = self._write_coordinator()
+        if (
+            coordinator is not None
+            and _is_begin_immediate(statement)
+            and not self._begin_lock_acquired
+            and not self._raw_lock_held
+        ):
+            await coordinator.acquire()
+            self._raw_lock_held = True
+            acquired_here = True
+        try:
+            return await super().execute(statement, *args, **kwargs)
+        except BaseException:
+            if acquired_here:
+                self._raw_lock_held = False
+                if coordinator is not None:
+                    coordinator.release()
+            raise
+
+    def _release_raw_lock(self) -> None:
+        if self._raw_lock_held:
+            self._raw_lock_held = False
+            coordinator = self._write_coordinator()
+            if coordinator is not None:
+                coordinator.release()
+
+    async def commit(self) -> None:
+        await super().commit()
+        self._release_raw_lock()
+
+    async def rollback(self) -> None:
+        try:
+            await super().rollback()
+        finally:
+            self._release_raw_lock()
+
+    async def close(self) -> None:
+        try:
+            await super().close()
+        finally:
+            self._release_raw_lock()
+
 
 @dataclass
 class BaseDatabase(abc.ABC):
@@ -57,11 +247,21 @@ class BaseDatabase(abc.ABC):
 
         self.conversation_store = ConversationStore(self)
         self.chat_usage_writer = ChatUsageWriter(self)
-        self.AsyncSessionLocal = async_sessionmaker(
-            self.engine,
-            class_=AsyncSession,
-            expire_on_commit=False,
-        )
+        if is_sqlite:
+            self._sqlite_write_coordinator = _SQLiteWriteCoordinator()
+            self.AsyncSessionLocal = async_sessionmaker(
+                self.engine,
+                class_=_CoordinatedAsyncSession,
+                expire_on_commit=False,
+                info={"sqlite_write_coordinator": self._sqlite_write_coordinator},
+            )
+        else:
+            self._sqlite_write_coordinator = None
+            self.AsyncSessionLocal = async_sessionmaker(
+                self.engine,
+                class_=AsyncSession,
+                expire_on_commit=False,
+            )
 
     async def initialize(self) -> None:
         """初始化数据库连接"""
