@@ -9,6 +9,7 @@ from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
+from time import monotonic
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -18,10 +19,12 @@ from astrbot.core.agent.input import InputComponent
 from .events import (
     AgentSessionRef,
     OutputReady,
+    ReasoningDelta,
     RuntimeErrorInfo,
     RuntimeEvent,
     RuntimeEventPayload,
     RuntimeExecutionError,
+    TextDelta,
     TurnFinished,
     TurnResult,
     TurnStarted,
@@ -36,6 +39,11 @@ if TYPE_CHECKING:
     from astrbot.core.astr_agent_context import AstrAgentContext
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.skills.skill_manager import SkillInfo
+
+
+_DELTA_BATCH_SIZE = 3
+_DELTA_MAX_WAIT = 0.020
+_DELTA_MAX_CHARS = 1024
 
 
 class AgentRole(str, Enum):
@@ -163,6 +171,9 @@ class AgentTurn:
         self.session = session
         self.input = input
         self._events: list[RuntimeEvent] = []
+        self._pending_text: list[str] = []
+        self._delta_deadline = 0.0
+        self._delta_timer: asyncio.TimerHandle | None = None
         self._changed = asyncio.Event()
         self._task: asyncio.Task[TurnResult] | None = None
         self._stop_task: asyncio.Task[None] | None = None
@@ -182,6 +193,9 @@ class AgentTurn:
     def emit(self, payload: RuntimeEventPayload) -> None:
         """Publish a detached fact without giving observers execution ownership.
 
+        The first delta for each content position is immediate. Subsequent
+        adjacent deltas may share one event, identical for all replay readers.
+
         Args:
             payload: Standard event data; mutable JSON is copied before retention.
 
@@ -190,13 +204,62 @@ class AgentTurn:
         """
         if self._events and self._events[-1].type == "turn.finished":
             raise RuntimeError("Cannot publish after turn.finished")
+        if self._events and isinstance(payload, TextDelta | ReasoningDelta):
+            previous = self._events[-1].payload
+            remaining = self._delta_deadline - monotonic()
+            if (
+                remaining > 0
+                and isinstance(previous, TextDelta | ReasoningDelta)
+                and previous.type == payload.type
+                and previous.message_id == payload.message_id
+                and previous.part_index == payload.part_index
+                and len(payload.text) <= _DELTA_MAX_CHARS
+                and _DELTA_BATCH_SIZE > 1
+            ):
+                if self._delta_timer is None:
+                    try:
+                        loop = asyncio.get_running_loop()
+                    except RuntimeError:
+                        # A synchronous producer has no timer to drain the tail.
+                        self._publish(payload.model_copy(deep=True))
+                        return
+                    self._delta_timer = loop.call_later(remaining, self._flush_deltas)
+                self._pending_text.append(payload.text)
+                if len(self._pending_text) >= _DELTA_BATCH_SIZE:
+                    self._flush_deltas()
+                return
+        if self._pending_text:
+            self._flush_deltas()
+        self._publish(payload.model_copy(deep=True))
+
+    def _flush_deltas(self) -> None:
+        """Publish the buffered text before the next event or on timeout."""
+        if self._delta_timer is not None:
+            self._delta_timer.cancel()
+            self._delta_timer = None
+        # The previous published delta owns the same message and part.
+        payload = self._events[-1].payload.model_copy(
+            update={"text": "".join(self._pending_text)}
+        )
+        self._pending_text.clear()
+        self._publish(payload)
+
+    def _publish(self, payload: RuntimeEventPayload) -> None:
+        """Assign one identity to the detached payload before waking readers.
+
+        Args:
+            payload: A snapshot ready to enter the journal.
+        """
+        if isinstance(payload, TextDelta | ReasoningDelta):
+            # An idle provider already spent the batching window between chunks.
+            self._delta_deadline = monotonic() + _DELTA_MAX_WAIT
         self._events.append(
             RuntimeEvent(
                 event_id=str(uuid4()),
                 session=AgentSessionRef(self.session.runtime_name, self.session.id),
                 turn_id=self.id,
                 created_at=datetime.now(UTC),
-                payload=payload.model_copy(deep=True),
+                payload=payload,
             )
         )
         self._changed.set()
