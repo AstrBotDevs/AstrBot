@@ -104,12 +104,15 @@
                 v-if="shellFilters[role].mode !== 'none'"
                 :key="shellFilters[role].mode"
                 button-only
-                :disabled="shellFilters[role].disabled"
+                :disabled="shellFilters[role].disabled || !shellFilters[role].entries"
                 :button-text="tm('shellEdit')"
                 :model-value="shellFilters[role].entries"
                 :dialog-title="shellFilters[role].title"
                 :dialog-hint="tm(`shellHints.${shellFilters[role].mode}`)"
-                @update:model-value="updatePermission(role, { [shellFilters[role].key]: $event })"
+                @update:model-value="updatePermission(role, {
+                  shell_command_mode: shellFilters[role].mode,
+                  [shellFilters[role].key]: $event
+                })"
               />
             </div>
           </td>
@@ -224,6 +227,7 @@ import { statsApi } from '@/api/v1'
 import ListConfigItem from './ListConfigItem.vue'
 
 const props = defineProps({
+  defaultBlocklist: Array,
   modelValue: {
     type: Object,
     default: () => ({})
@@ -275,15 +279,18 @@ const isolationUnavailableAlert = computed(() => {
 })
 const roles = ['member', 'admin']
 const defaults = computed(() => localPermissionDefaults)
-const shellModes = computed(() => ['blocklist', 'allowlist', 'none'].map(value => ({
+const shellModeValues = ['blocklist', 'allowlist', 'none']
+const shellModes = computed(() => shellModeValues.map(value => ({
   title: tm(`shellModes.${value}`), value
 })))
 const shellFilters = computed(() => Object.fromEntries(roles.map(role => {
   const current = policy(role)
   const mode = current.shell_command_mode ?? 'blocklist'
   const key = `shell_command_${mode}`
+  const entries = current[key] ?? (mode === 'blocklist' ? props.defaultBlocklist : [])
   return [role, {
-    mode, key, entries: current[key],
+    mode, key,
+    entries: Array.isArray(entries) ? entries : undefined,
     disabled: !runtime.value || !current.allow_execution,
     title: tm('shellTitle', { role: tm(`roles.${role}`), mode: tm(`shellModes.${mode}`) })
   }]
@@ -310,6 +317,11 @@ function policy(role, applyRuntime = true) {
   }
   if (!['none', 'workspace', 'host'].includes(resolved.filesystem_scope)) {
     resolved.filesystem_scope = defaults.value[role].filesystem_scope
+  }
+  const { shell_command_mode: mode = 'blocklist' } = resolved
+  if (applyRuntime && !shellModeValues.includes(mode)) {
+    resolved.shell_command_mode = 'allowlist'
+    resolved.shell_command_allowlist = []
   }
   resolved.allow_execution = resolved.filesystem_scope !== 'none' && resolved.allow_execution === true
   resolved.allow_network = resolved.allow_execution && resolved.allow_network === true

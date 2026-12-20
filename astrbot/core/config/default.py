@@ -4082,6 +4082,7 @@ CONFIG_METADATA_3 = {
                         "description": "本地权限策略",
                         "type": "object",
                         "_special": "local_permission_matrix",
+                        "default_shell_blocklist": list(DEFAULT_SHELL_BLOCKLIST),
                         "full_width": True,
                         "items": {
                             role: {

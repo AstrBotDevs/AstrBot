@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from astrbot.api import logger
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
@@ -159,7 +160,20 @@ def get_local_permission_policy(
         if not isinstance(commands, list) or not all(
             isinstance(item, str) and item.strip() for item in commands
         ):
+            logger.warning(
+                "Invalid computer_use_local_permissions.%s.%s: expected a list of "
+                "non-empty strings. Blocking all local shell commands for this role.",
+                role,
+                key,
+            )
             mode, commands = "allowlist", []
+    elif mode != "none":
+        logger.warning(
+            "Invalid computer_use_local_permissions.%s.shell_command_mode: expected "
+            "blocklist, allowlist or none. Blocking all local shell commands for this role.",
+            role,
+        )
+        mode = "allowlist"
     policy = LocalPermissionPolicy(
         allow_execution=allow_execution,
         allow_network=allow_network,

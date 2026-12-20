@@ -8,7 +8,7 @@ import { parse } from 'vue/compiler-sfc';
 function setup(status, modelValue = {}, os = 'linux') {
   const source = readFileSync(new URL('../src/components/shared/LocalPermissionMatrix.vue', import.meta.url), 'utf8');
   const { descriptor } = parse(source);
-  const props = shallowReactive({ modelValue });
+  const props = shallowReactive({ modelValue, defaultBlocklist: ['default'] });
   let saved;
   const scope = vm.createContext({
     computed, ref,
@@ -170,6 +170,7 @@ test('switching Shell filters and disabling execution preserve both roles’ lis
     admin: { shell_command_blocklist: ['echo'], shell_command_allowlist: ['git status'] },
   });
   const filter = () => component.shellFilters.value.admin;
+  assert.deepEqual(component.shellFilters.value.member.entries, ['default']);
   assert.deepEqual(filter().entries, ['echo']);
   component.updatePermission('admin', { shell_command_mode: 'allowlist' });
   assert.deepEqual(filter().entries, ['git status']);
@@ -178,5 +179,8 @@ test('switching Shell filters and disabling execution preserve both roles’ lis
   assert.equal(filter().disabled, true);
   assert.deepEqual(saved().admin.shell_command_allowlist, ['pwd']);
   assert.deepEqual(saved().admin.shell_command_blocklist, ['echo']);
+  component.updatePermission('admin', { shell_command_mode: 'invalid' });
+  assert.equal(filter().mode, 'allowlist');
+  assert.equal(filter().entries.length, 0);
   assert.deepEqual(saved().member, member);
 });
