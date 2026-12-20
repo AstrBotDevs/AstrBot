@@ -71,7 +71,9 @@ async def test_stream_coalesces_live_channels_and_skips_final_replay(
         )
 
     mock_provider.text_chat_stream.return_value = provider_stream()
-    stream = await LLMGenerateService(mock_context).handle("generate_stream", {})
+    stream = await LLMGenerateService(mock_context).handle(
+        "generate_stream", {"batching": "light"}
+    )
     try:
         async with asyncio.timeout(2):
             assert (await anext(stream)).reasoning_delta == "1"

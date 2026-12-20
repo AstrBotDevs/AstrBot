@@ -91,32 +91,21 @@ async def test_delta_batches_preserve_boundaries_and_drain_during_silence():
     session = OutputSession("session", "test:FriendMessage:user")
     turn = AgentTurn(session, input_for(session))
     stream = turn.events()
-    observed = []
-
-    def observe(text, reasoning):
-        observed.append((text, reasoning))
-
-    for text in "1234567":
-        turn.emit(
-            ReasoningDelta(message_id="m", part_index=0, text=text), on_delta=observe
-        )
-    for text in "abcde":
-        turn.emit(TextDelta(message_id="m", part_index=0, text=text), on_delta=observe)
+    for text in "123456789abcdefg!":
+        turn.emit(ReasoningDelta(message_id="m", part_index=0, text=text))
+    for text in "abcdefghijk":
+        turn.emit(TextDelta(message_id="m", part_index=0, text=text))
     # No further provider output is required for the buffered tail to arrive.
     async with asyncio.timeout(1):
         head = [await anext(stream) for _ in range(6)]
-    assert [event.payload.text for event in head[:3]] == ["1", "23456", "7"]
-    assert [event.payload.text for event in head[3:]] == ["a", "bcd", "e"]
-    assert observed == [
-        (event.payload.text, isinstance(event.payload, ReasoningDelta))
-        for event in head
-    ]
+    assert [event.payload.text for event in head[:3]] == ["1", "23456789abcdefg", "!"]
+    assert [event.payload.text for event in head[3:]] == ["a", "bcdefghij", "k"]
 
     # A repeated flush after the timer drained the tail must be a no-op.
     turn._deltas.finish()
 
     # A slow provider's next delta also starts a new batch immediately.
-    await asyncio.sleep(0.04)
+    await asyncio.sleep(0.08)
     for delta, message, part in (
         (TextDelta, "m", 0),
         (TextDelta, "m", 1),
@@ -134,7 +123,6 @@ async def test_delta_batches_preserve_boundaries_and_drain_during_silence():
     assert tail[-2].payload.model_fields_set == explicit.model_fields_set
     replay = [event async for event in turn.events()]
     assert head + tail == replay
-    assert len(observed) == len(head)
     for _ in range(2):
         with pytest.raises(RuntimeError, match="Cannot publish after turn.finished"):
             turn.emit(explicit)

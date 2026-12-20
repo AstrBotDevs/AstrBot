@@ -198,12 +198,7 @@ class AgentTurn:
         """Whether the owner cancelled this turn, distinct from an agent stop."""
         return self._cancel_requested
 
-    def emit(
-        self,
-        payload: RuntimeEventPayload,
-        *,
-        on_delta: Callable[[str, bool], None] | None = None,
-    ) -> None:
+    def emit(self, payload: RuntimeEventPayload) -> None:
         """Publish a detached fact without giving observers execution ownership.
 
         The first delta for each content position is immediate. Subsequent
@@ -211,22 +206,18 @@ class AgentTurn:
 
         Args:
             payload: Standard event data; mutable JSON is copied before retention.
-            on_delta: Optional live sink for the exact text published to the journal.
-                Receives the content and whether it is reasoning. Never replayed.
 
         Raises:
             RuntimeError: If execution has already published its terminal event.
         """
         if isinstance(payload, TextDelta | ReasoningDelta):
 
-            def publish(text: str, reasoning: bool) -> None:
+            def publish(text: str, _reasoning: bool) -> None:
                 self._publish(
                     payload
                     if text == payload.text
                     else payload.model_copy(update={"text": text})
                 )
-                if on_delta is not None:
-                    on_delta(text, reasoning)
 
             self._deltas.push(
                 payload.text,

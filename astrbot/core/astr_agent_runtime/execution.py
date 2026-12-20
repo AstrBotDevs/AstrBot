@@ -172,14 +172,15 @@ async def execute_native_loop(
                         observers = LLMStreamObservers(event)
                     if usage.source == "unknown":
                         usage = TurnUsage(source="requests", complete=False)
-                if (
-                    observers is not None
-                    and observers.active
-                    and isinstance(payload, TextDelta | ReasoningDelta)
-                ):
-                    await observers.wait_for_capacity()
-                    turn.emit(payload, on_delta=observers.notify)
-                    continue
+                if observers is not None and observers.active:
+                    if isinstance(payload, TextDelta | ReasoningDelta):
+                        await observers.publish(
+                            payload.text,
+                            reasoning=isinstance(payload, ReasoningDelta),
+                            position=(payload.message_id, payload.part_index),
+                        )
+                    elif not isinstance(payload, RequestFinished):
+                        observers.flush()
                 if (
                     isinstance(payload, RequestFinished)
                     and payload.request_id not in seen
@@ -221,7 +222,6 @@ async def execute_native_loop(
                     )
                 turn.emit(payload)
                 if isinstance(payload, RequestFinished):
-                    # Publishing the boundary flushes any pending text into both sinks.
                     if observers is not None:
                         await observers.finish(
                             cancel=payload.status == TurnStatus.CANCELLED

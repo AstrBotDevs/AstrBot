@@ -15,7 +15,11 @@ from astrbot_sdk.llm import (
     RerankResult,
 )
 
-from astrbot.core.agent.delta_buffer import DeltaBuffer
+from astrbot.core.agent.delta_buffer import (
+    DEFAULT_BATCHING,
+    DeltaBuffer,
+    validate_batching,
+)
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.provider.register import llm_tools
 from astrbot.core.utils.llm_metadata import LLM_METADATAS
@@ -203,6 +207,11 @@ class LLMGenerateService:
 
     async def _stream(self, payload: dict[str, Any]) -> AsyncIterator[ChatChunk]:
         """Yield chat chunks from the provider's streaming completion."""
+        try:
+            batching = validate_batching(payload.get("batching", DEFAULT_BATCHING))
+        except ValueError as exc:
+            raise InvalidRequest(str(exc)) from exc
+        buffer = DeltaBuffer(batching)
         provider = await self._resolve_chat_provider(payload)
         stream = provider.text_chat_stream(
             **_text_chat_kwargs(
@@ -224,7 +233,6 @@ class LLMGenerateService:
         async def produce() -> None:
             # Keep the provider in one task, including its async context managers.
             # A timer can deliver the pending tail during a slow upstream read.
-            buffer = DeltaBuffer()
             sent_text = sent_reasoning = False
             try:
                 async for response in iterator:

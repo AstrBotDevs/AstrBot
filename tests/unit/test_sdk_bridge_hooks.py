@@ -90,13 +90,24 @@ from astrbot_sdk import Star, hooks
 from astrbot_sdk.llm import ChatChunk
 
 class TestPlugin(Star):
-    @hooks.llm_chunk()
-    async def observe(self, event, chunk: ChatChunk):
+    async def record(self, key, event, chunk):
         seen = event.get_extra("seen", [])
         seen.append([chunk.delta, chunk.reasoning_delta])
         event.set_extra("seen", seen)
-        if chunk.delta.endswith("9"):
-            await self.context.storage.set("observed", seen)
+        if chunk.delta.endswith("!"):
+            await self.context.storage.set(key, seen)
+
+    @hooks.llm_chunk(batching="light")
+    async def light(self, event, chunk: ChatChunk):
+        await self.record("light", event, chunk)
+
+    @hooks.llm_chunk()
+    async def default(self, event, chunk: ChatChunk):
+        await self.record("default", event, chunk)
+
+    @hooks.llm_chunk(batching="heavy")
+    async def heavy(self, event, chunk: ChatChunk):
+        await self.record("heavy", event, chunk)
 """,
         capabilities=[{"id": "llm.observe"}],
     )
@@ -106,19 +117,16 @@ class TestPlugin(Star):
         event = core_event()
         observers = LLMStreamObservers(event)
         await observers.publish("plan", reasoning=True)
-        for i in range(10):
-            await observers.publish(str(i))
+        for text in "0123456789!":
+            await observers.publish(text)
         await asyncio.wait_for(observers.finish(), 5)
-        seen = await resource_preferences.get_async(
-            "plugin", bridge.plugin_id, "observed"
-        )
-        assert seen == [
-            ["", "plan"],
-            ["0", None],
-            ["123", None],
-            ["456", None],
-            ["789", None],
-        ]
+        for key, parts in {
+            "light": ["0", "123", "456", "789", "!"],
+            "default": ["0", "123456789", "!"],
+            "heavy": ["0", "123456789!"],
+        }.items():
+            seen = await resource_preferences.get_async("plugin", bridge.plugin_id, key)
+            assert seen == [["", "plan"], *[[part, None] for part in parts]]
         assert to_sdk_event(event).get_extra("seen") is None
     finally:
         await bridge.stop()

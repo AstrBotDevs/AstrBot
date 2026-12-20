@@ -355,13 +355,21 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.provider import LLMChunk
 
 
-@filter.on_llm_chunk()
+@filter.on_llm_chunk(batching="moderate")
 async def observe(self, event: AstrMessageEvent, chunk: LLMChunk) -> None:
     if chunk.delta:
         logger.debug(f"Received {len(chunk.delta)} text characters")
 ```
 
-The first increment of each part is delivered immediately. The agent may combine up to three subsequent text increments or five reasoning increments within a 20 ms window. Switching between text and reasoning flushes the previous part first.
+The first increment of each part is delivered immediately. Subsequent increments are combined until the count limit or the time window is reached. Switching between text and reasoning, changing parts or ending the stream flushes the pending batch. Single increments longer than 1,024 characters are delivered directly.
+
+| `batching` | Max text increments | Max reasoning increments | Window |
+| --- | ---: | ---: | ---: |
+| `light` | 3 | 5 | 25 ms |
+| `moderate` (default) | 9 | 15 | 60 ms |
+| `heavy` | 30 | 50 | 200 ms |
+
+Use `light` for responsive UI updates or `heavy` for periodic statistics. Each hook can choose independently. Omitting the option selects `moderate`. The SDK's `@hooks.llm_chunk()` and `context.llm.stream()` accept the same option.
 
 Non-streaming requests and direct model calls from plugins skip this hook. The stream never replays the complete response. Each observer processes chunks independently in order. The agent waits when a queue fills and at the end of the model request. Use `on_llm_response` if you only need the final reply.
 

@@ -356,13 +356,21 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.provider import LLMChunk
 
 
-@filter.on_llm_chunk()
+@filter.on_llm_chunk(batching="moderate")
 async def observe(self, event: AstrMessageEvent, chunk: LLMChunk) -> None:
     if chunk.delta:
         logger.debug(f"Received {len(chunk.delta)} text characters")
 ```
 
-每段正文或推理的首个增量立即发出。后续相邻增量可合并，正文最多 3 个，推理最多 5 个，合并窗口为 20 毫秒。正文与推理切换时会先发出上一段的剩余内容。
+每段正文或推理的首个增量立即发出。后续增量达到数量上限或等待窗口到期时就发出。切换正文与推理、切换消息片段或结束时会先发出剩余内容。单个增量超过 1,024 个字符时直接发出。
+
+| `batching` | 每批正文增量上限 | 每批推理增量上限 | 等待窗口 |
+| --- | ---: | ---: | ---: |
+| `light` | 3 | 5 | 25 ms |
+| `moderate`（默认） | 9 | 15 | 60 ms |
+| `heavy` | 30 | 50 | 200 ms |
+
+需要及时更新界面时可选 `light`，只需定期统计输出时可选 `heavy`。每个钩子可以独立选择，省略参数等同于 `batching="moderate"`。SDK 的 `@hooks.llm_chunk()` 和 `context.llm.stream()` 也接受相同的参数。
 
 非流式请求和插件直接调用模型不会触发此钩子。流结束时不会再发送一次完整回复。各观察者独立按序处理，队列满时或模型请求结束时会等待处理完成。只需要最终回复时可使用 `on_llm_response`。
 

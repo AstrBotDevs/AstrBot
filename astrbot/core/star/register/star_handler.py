@@ -9,6 +9,11 @@ import docstring_parser
 
 from astrbot.core import logger
 from astrbot.core.agent.agent import Agent
+from astrbot.core.agent.delta_buffer import (
+    DEFAULT_BATCHING,
+    Batching,
+    validate_batching,
+)
 from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.tool import FunctionTool
@@ -484,15 +489,20 @@ def register_on_llm_request(**kwargs):
     return decorator
 
 
-def register_on_llm_chunk(**kwargs):
+def register_on_llm_chunk(*, batching: Batching = DEFAULT_BATCHING, **kwargs):
     """Observe streamed text and reasoning without replacing model output.
 
     Args:
+        batching: Combine adjacent increments using light, moderate or heavy batching.
         **kwargs: Handler registration options, including priority.
 
     Returns:
         A decorator for an async callback accepting an event and an LLMChunk.
+
+    Raises:
+        ValueError: If the batching profile is unknown.
     """
+    validate_batching(batching)
 
     def decorator(callback):
         # One invocation owns the stream. Plugins receive one immutable chunk
@@ -502,7 +512,9 @@ def register_on_llm_chunk(**kwargs):
             async for chunk in chunks:
                 await callback(self, event, chunk)
 
-        get_handler_or_create(observe, EventType.OnLLMChunkEvent, **kwargs)
+        get_handler_or_create(
+            observe, EventType.OnLLMChunkEvent, batching=batching, **kwargs
+        )
         return callback
 
     return decorator

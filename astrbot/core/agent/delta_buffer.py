@@ -3,17 +3,41 @@
 import asyncio
 from collections.abc import Callable
 from time import monotonic
+from typing import Literal, cast
 
-_TEXT_BATCH_SIZE = 3
-_REASONING_BATCH_SIZE = 5
-_MAX_WAIT = 0.020
+Batching = Literal["light", "moderate", "heavy"]
+DEFAULT_BATCHING: Batching = "moderate"
+# Maximum text increments, reasoning increments and window in seconds.
+_PRESETS: dict[Batching, tuple[int, int, float]] = {
+    "light": (3, 5, 0.025),
+    "moderate": (9, 15, 0.060),
+    "heavy": (30, 50, 0.200),
+}
 _MAX_CHARS = 1024
+
+
+def validate_batching(value: object) -> Batching:
+    """Validate a profile at registration or before opening a model stream.
+
+    Args:
+        value: Profile supplied by a plugin.
+
+    Returns:
+        The validated batching profile.
+
+    Raises:
+        ValueError: If the profile is unknown.
+    """
+    if not isinstance(value, str) or value not in _PRESETS:
+        raise ValueError("batching must be 'light', 'moderate' or 'heavy'")
+    return cast(Batching, value)
 
 
 class DeltaBuffer:
     """Publish the first increment immediately, then combine adjacent text."""
 
-    def __init__(self) -> None:
+    def __init__(self, batching: Batching = DEFAULT_BATCHING) -> None:
+        self._text_size, self._reasoning_size, self._max_wait = _PRESETS[batching]
         self._position: tuple[str, int] | None = None
         self._reasoning = False
         self._deadline = 0.0
@@ -55,7 +79,7 @@ class DeltaBuffer:
                 self._timer = loop.call_later(remaining, self._flush)
             self._pending.append(text)
             if len(self._pending) >= (
-                _REASONING_BATCH_SIZE if reasoning else _TEXT_BATCH_SIZE
+                self._reasoning_size if reasoning else self._text_size
             ):
                 self._flush()
             return
@@ -64,7 +88,7 @@ class DeltaBuffer:
         publish(text, reasoning)
         self._position = position
         self._reasoning = reasoning
-        self._deadline = monotonic() + _MAX_WAIT
+        self._deadline = monotonic() + self._max_wait
 
     def _flush(self) -> None:
         """Publish a buffered tail once, even during upstream silence."""
@@ -78,7 +102,7 @@ class DeltaBuffer:
         text = "".join(self._pending)
         self._pending.clear()
         publish(text, self._reasoning)
-        self._deadline = monotonic() + _MAX_WAIT
+        self._deadline = monotonic() + self._max_wait
 
     def finish(self, *, cancel: bool = False) -> None:
         """End a run of adjacent deltas and reset the first-chunk deadline.
