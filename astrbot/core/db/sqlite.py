@@ -482,6 +482,28 @@ class SQLiteDatabase(BaseDatabase):
                 session, result.scalars().all()
             )
 
+    async def get_main_conversation_owner(self, cid: str) -> str | None:
+        """Look up the owner without loading the conversation's message history.
+
+        Args:
+            cid: Public conversation ID.
+
+        Returns:
+            The UMO, or None for a missing or native subagent conversation.
+        """
+        # An overridden getter can impose additional visibility rules.
+        if (
+            getattr(self.get_conversation_by_id, "__func__", None)
+            is not SQLiteDatabase.get_conversation_by_id
+        ):
+            return await super().get_main_conversation_owner(cid)
+        async with self.get_db() as session:
+            return await session.scalar(
+                select(ConversationV3.umo).where(
+                    ConversationV3.conversation_id == cid, main_conversation_filter()
+                )
+            )
+
     async def get_conversation_by_id(self, cid):
         async with self.get_db(consistent_read=True) as session:
             session: AsyncSession

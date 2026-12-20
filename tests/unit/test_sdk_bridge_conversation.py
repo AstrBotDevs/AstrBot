@@ -1,7 +1,7 @@
 import hashlib
 import json
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from astrbot_sdk.errors import CapabilityDenied, Conflict, InvalidRequest, NotFound
@@ -126,3 +126,39 @@ async def test_conversation_event_storage_and_revision(database):
     )
     updated = await reader.handle("get_conversation", payload)
     assert json.loads(updated.history) == history
+
+
+@pytest.mark.asyncio
+async def test_append_rejects_inaccessible_conversations_without_history(
+    database, monkeypatch
+):
+    umo = "webchat:FriendMessage:owner"
+    record = await database.conversation_store.create(umo=umo, platform_id="webchat")
+    writer = ConversationWriteService(
+        SimpleNamespace(conversation_manager=ConversationManager(database))
+    )
+    payload = {"cid": record.conversation_id, "content": "note"}
+    monkeypatch.setattr(
+        database.conversation_store,
+        "project",
+        lambda *args, **kwargs: pytest.fail("ownership checks must not read messages"),
+    )
+    with pytest.raises(NotFound):
+        await writer.handle(
+            "append_message",
+            {**payload, "unified_msg_origin": "webchat:FriendMessage:other"},
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "get_conversation_by_id", AsyncMock(return_value=None))
+        with pytest.raises(NotFound):
+            await writer.handle("append_message", payload)
+
+    await database.insert_preference_or_update(
+        "subagent_session",
+        umo,
+        "child",
+        {"runtime": "astrbot", "conversation_id": record.conversation_id},
+    )
+    with pytest.raises(NotFound):
+        await writer.handle("append_message", payload)
