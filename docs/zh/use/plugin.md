@@ -77,7 +77,12 @@ AstrBot 会为本机 SDK 插件安装 SDK 和插件依赖。默认情况下，�
 
 **技能与插件页面。** 本机 SDK 插件声明基本权限 `skill.provide` 后，可以向 Agent 提供指令和配套文件。这些指令会影响 Agent 的决策，安装前请确认插件来源可信。同步脚本不会自动运行脚本，也不会授予执行权限。本机插件的技能和页面直接从安装目录读取。
 
-使用外部 Runner 时，请同步更新 Runner 的 SDK，并在 `data/config/sdk_bridge_external.json` 中为对应插件的 `capabilities` 加入 `skill.provide`。Core 在连接时同步获准的技能，首次打开页面时按需下载文件。原始文件按安装实例缓存在 `data/sdk_assets/.resources/` 下，不按时间过期。修改资源后请重新连接，Core 会按内容摘要复用未变化的文件，同步成功后清理旧文件。卸载时会清理对应的缓存，远端文件保留。
+使用外部 Runner 时，请同步更新 Runner 的 SDK，并在 `data/config/sdk_bridge_external.json` 中为对应插件的 `capabilities` 加入 `skill.provide`。Core 在连接时同步获准的技能，首次打开页面时按需下载文件。修改资源后请重新连接，Core 会按内容摘要复用未变化的文件，同步成功后清理旧文件。
+
+**主机上的 SDK 文件。** Core 将插件上传的附件保存在 `data/sdk_assets/<作者>/<插件名>/` 下。例如，插件 `alice/weather` 的附件目录是 `data/sdk_assets/alice/weather/`。
+
+- `.resources/` 按外部 Runner 的安装实例分别缓存技能和页面文件，不按时间过期。卸载时清理对应实例的缓存，远端文件保留。
+- `.history/` 保存对话历史引用的附件。卸载时即使选择删除插件数据，这些附件也会保留。旧版本的附件请保留在原位置，以免历史消息中的引用失效。
 
 如果插件卡片标记为 **加载失败**，先查看卡片上的错误，并参照下文的[常见问题](#常见问题)处理。
 

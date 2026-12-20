@@ -483,7 +483,7 @@ class TestPlugin(Star):
     files = {}
     for author, name in members:
         marker = temp_data_dir / "plugin_data" / name / "asset"
-        assets = temp_data_dir / "sdk_assets" / f"{author}_{name}"
+        assets = temp_data_dir / "sdk_assets" / author / name
         blob = assets / f"{marker.read_text()}.bin"
         assert blob.read_bytes() == f"{author}/{name}".encode()
         descriptor = blob.with_suffix(".json")

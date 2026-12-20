@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -95,6 +97,7 @@ async def test_explicit_event_media_handoff_survives_cleanup(tmp_path):
         assert not rejected.exists()
         with store.call_scope(event):
             history = store.resolve(ref, retain=True)
+        assert history.parent == tmp_path / "a" / "b_c" / ".history"
     assert not original.exists()
     AssetStore.cleanup_plugin_assets(tmp_path, "a/b_c")
     later = core_event()
@@ -141,8 +144,10 @@ async def test_store_chunked_upload_lifecycle(tmp_path: Path, monkeypatch) -> No
         store.begin_pending({"size": 5})
 
     orphan = store.begin_pending({"size": 1})
+    pending = tmp_path / "author" / "plugin" / "pending"
+    assert list(pending.glob("*.part"))
     store.abort_pending(orphan)
-    assert not list((tmp_path / "author_plugin" / "pending").glob("*"))
+    assert not list(pending.iterdir())
 
 
 @pytest.mark.asyncio
@@ -222,6 +227,10 @@ async def test_uninstall_assets_respects_owner_and_legacy_history(tmp_path):
     original = store.resolve(ref)
     history = store.resolve(ref, retain=True)
     foreign = other.put(b"foreign", filename=None, media_type=None)
+    assert original.parent == root / "a_b" / "c"
+    assert history.parent == original.parent / ".history"
+    assert other.resolve(foreign).parent == root / "a" / "b_c"
+    assert not (root / "a_b_c").exists()
     legacy = store.resolve(store.put(b"old", filename=None, media_type=None))
     legacy.with_suffix(".json").write_text("{}", encoding="utf-8")
     expiring = store.resolve(
@@ -248,6 +257,38 @@ async def test_uninstall_assets_respects_owner_and_legacy_history(tmp_path):
     assert legacy.read_bytes() == b"old" and legacy.with_suffix(".json").exists()
 
 
+def test_flat_uploads_and_history_keep_their_paths_and_owners(tmp_path):
+    """Old paths can be embedded in conversations and shared by colliding IDs."""
+    owner = "a_b/c"
+    flat = tmp_path / "a_b_c"
+    retained = flat / "retained"
+    retained.mkdir(parents=True)
+    old = flat / "ast_0123456789abcdef.bin"
+    old.write_bytes(b"old")
+    old.with_suffix(".json").write_text(json.dumps({"owner": owner}), "utf-8")
+    link = retained / old.name
+    link.hardlink_to(old)
+    history = tmp_path / ".history" / hashlib.sha256(owner.encode()).hexdigest()
+    history.mkdir(parents=True)
+    item = history / ("0" * 32 + ".bin")
+    item.write_bytes(b"event")
+    store = AssetStore(tmp_path, owner)
+    foreign = AssetStore(tmp_path, "a/b_c")
+    assert store.read(old.stem, 0, 3) == b"old"
+    with pytest.raises(CapabilityDenied):
+        foreign.read(old.stem, 0, 3)
+    with event_context(event := core_event()):
+        for path in (link, item):
+            assert store.resolve(store.lazy_media(event, path)).samefile(path)
+            with pytest.raises(InvalidRequest):
+                foreign.lazy_media(event, path, trusted_local=True)
+    AssetStore.cleanup_plugin_assets(tmp_path, "a/b_c")
+    assert old.is_file()
+    AssetStore.cleanup_plugin_assets(tmp_path, owner)
+    assert not old.exists() and not old.with_suffix(".json").exists()
+    assert link.read_bytes() == b"old" and item.read_bytes() == b"event"
+
+
 def test_uninstall_assets_skips_linked_namespaces_and_descriptors(
     tmp_path, require_symlink
 ):
@@ -255,6 +296,15 @@ def test_uninstall_assets_skips_linked_namespaces_and_descriptors(
     store = AssetStore(root, "author/plugin")
     path = store.resolve(store.put(b"keep", filename=None, media_type=None))
     directory = path.parent
+    author = directory.parent
+    actual = author.rename(tmp_path / "actual")
+    author.symlink_to(actual, target_is_directory=True)
+    with pytest.raises(ValueError):
+        AssetStore(root, "author/plugin")
+    AssetStore.cleanup_plugin_assets(root, "author/plugin")
+    assert path.read_bytes() == b"keep"
+    author.unlink()
+    actual.rename(author)
     moved = directory.rename(tmp_path / "elsewhere")
     directory.symlink_to(moved, target_is_directory=True)
     AssetStore.cleanup_plugin_assets(root, "author/plugin")

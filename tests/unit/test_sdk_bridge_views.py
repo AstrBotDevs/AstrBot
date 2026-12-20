@@ -116,6 +116,8 @@ async def test_local_sdk_views_and_skills_use_installed_files(
         assert Path(report.path) == skill
         assert report.plugin_id == metadata.plugin_id
         transfer.assert_not_called()
-        assert not (temp_data_dir / "sdk_assets" / ".resources").exists()
+        assert not (
+            temp_data_dir / "sdk_assets" / metadata.plugin_id / ".resources"
+        ).exists()
     finally:
         await bridge.stop()

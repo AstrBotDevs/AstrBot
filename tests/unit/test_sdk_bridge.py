@@ -128,7 +128,7 @@ def test_external_sdk_config_imports_inline_values_once(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_local_media_is_exchanged_only_as_asset_refs(tmp_path):
-    store = AssetStore(tmp_path / "assets", "plugin.test")
+    store = AssetStore(tmp_path / "assets", "plugin/test")
     image = tmp_path / "pic.png"
     image.write_bytes(b"png")
     # Preprocessing updates file and path, but keeps the original recording URL.
@@ -150,7 +150,7 @@ async def test_local_media_is_exchanged_only_as_asset_refs(tmp_path):
 
 @pytest.mark.asyncio
 async def test_reply_preserves_quoted_media_without_resending_it(tmp_path):
-    store = AssetStore(tmp_path / "assets", "plugin.test")
+    store = AssetStore(tmp_path / "assets", "plugin/test")
     quote = core_comp.Reply(
         id="original",
         chain=[

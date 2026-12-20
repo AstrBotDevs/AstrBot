@@ -122,7 +122,9 @@ def delete_plugin_data(installation: Path, plugin_id: str | None, *, sdk: bool) 
         if owner.read_text(encoding="utf-8") != plugin_id:
             logger.warning("Preserving another plugin's data at %s", path)
             return
-    elif sdk or (path.parent.parent / "sdk_assets" / path.name).is_dir():
+    elif sdk or (
+        "_" in path.name and (path.parent.parent / "sdk_assets" / path.name).is_dir()
+    ):
         # A native installation name may match an older Runner's flattened
         # ID. Its Host asset namespace is evidence of a possible collision.
         if path.exists():
