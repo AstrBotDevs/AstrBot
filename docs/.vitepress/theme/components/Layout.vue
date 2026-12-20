@@ -12,6 +12,7 @@ import { useData } from 'vitepress/dist/client/theme-default/composables/data'
 import { layoutInfoInjectionKey, registerWatchers } from 'vitepress/dist/client/theme-default/composables/layout'
 import { useNav } from 'vitepress/dist/client/theme-default/composables/nav'
 import { useSidebarControl } from 'vitepress/dist/client/theme-default/composables/sidebar'
+import NavigationProgress from './NavigationProgress.vue'
 import SectionTabs from './SectionTabs.vue'
 
 const {
@@ -64,6 +65,7 @@ provide(layoutInfoInjectionKey, { heroImageSlotExists })
 </script>
 
 <template>
+  <NavigationProgress />
   <div
     v-if="frontmatter.layout !== false"
     class="Layout"

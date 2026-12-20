@@ -115,6 +115,7 @@ Conecta AstrBot a tu plataforma de chat favorita.
 |---------|---------------|
 | QQ | Oficial |
 | Implementación del protocolo OneBot v11 | Oficial |
+| WeChat personal | Oficial |
 | Telegram | Oficial |
 | Wecom y Wecom AI Bot | Oficial |
 | Cuentas oficiales de WeChat | Oficial |
@@ -182,12 +183,16 @@ Puedes contribuir revisando issues o ayudando con la revisión de pull requests.
 
 ### Entorno de desarrollo
 
-AstrBot usa `ruff` para el formateo y linting de código.
+AstrBot usa `uv` para gestionar dependencias y `ruff` para el formateo y linting de código.
 
 ```bash
 git clone https://github.com/AstrBotDevs/AstrBot
+cd AstrBot
+uv sync --group dev
 pip install pre-commit
 pre-commit install
+uv run ruff format .
+uv run ruff check .
 ```
 
 
