@@ -9,6 +9,8 @@ import ts from "typescript";
 function setupMediaHandling() {
   const context = ref("chat-a");
   let resolveUpload;
+  const revoked = [];
+  let blobCount = 0;
   const fileApi = {
     upload: () =>
       new Promise((resolve) => {
@@ -29,7 +31,10 @@ function setupMediaHandling() {
     fileApi,
     useChunkedUpload: () => ({ start: async () => null, resume: async () => null, cancel: async () => {}, errorMessage: ref(""), percent: ref(0), status: ref("idle") }),
     FormData,
-    URL: { createObjectURL: () => "blob:preview", revokeObjectURL: () => {} },
+    URL: {
+      createObjectURL: () => `blob:preview-${++blobCount}`,
+      revokeObjectURL: (url) => revoked.push(url),
+    },
     crypto: {},
     console,
   });
@@ -56,8 +61,11 @@ function setupMediaHandling() {
         await new Promise((resolve) => setTimeout(resolve, 1));
       }
       assert.ok(resolveUpload, "upload should start");
-      return resolveUpload;
+      const resolve = resolveUpload;
+      resolveUpload = undefined;
+      return resolve;
     },
+    revoked,
     cleanup: () => scope.stop(),
   };
 }
@@ -109,6 +117,63 @@ test("staged files follow their own chat across session switches", async () => {
     context.value = "chat-b";
     await nextTick();
     assert.equal(media.stagedFiles.value.length, 0);
+  } finally {
+    cleanup();
+  }
+});
+
+
+test("cleanup revokes staged attachment URLs from every conversation", async () => {
+  const { media, context, waitForUpload, revoked, cleanup } = setupMediaHandling();
+  try {
+    let upload = media.processAndUploadFile(
+      new File(["A"], "A.txt", { type: "text/plain" }),
+    );
+    let resolve = await waitForUpload();
+    resolve({ data: { data: { attachment_id: "upload-A", filename: "A.txt", type: "file" } } });
+    await upload;
+    context.value = "chat-b";
+    await nextTick();
+
+    upload = media.processAndUploadFile(
+      new File(["B"], "B.txt", { type: "text/plain" }),
+    );
+    resolve = await waitForUpload();
+    resolve({ data: { data: { attachment_id: "upload-B", filename: "B.txt", type: "file" } } });
+    await upload;
+    context.value = "chat-a";
+    await nextTick();
+
+    media.cleanupMediaCache();
+
+    assert.equal(new Set(revoked).size, 2);
+    assert.equal(media.stagedFiles.value.length, 0);
+    context.value = "chat-b";
+    await nextTick();
+    assert.equal(media.stagedFiles.value.length, 0);
+  } finally {
+    cleanup();
+  }
+});
+
+test("discarding a conversation revokes only its staged attachments", async () => {
+  const { media, context, waitForUpload, revoked, cleanup } = setupMediaHandling();
+  try {
+    const upload = media.processAndUploadFile(
+      new File(["A"], "A.txt", { type: "text/plain" }),
+    );
+    const resolve = await waitForUpload();
+    resolve({ data: { data: { attachment_id: "upload-A", filename: "A.txt", type: "file" } } });
+    await upload;
+    context.value = "chat-b";
+    await nextTick();
+
+    media.discardStaged("chat-a");
+    context.value = "chat-a";
+    await nextTick();
+
+    assert.equal(media.stagedFiles.value.length, 0);
+    assert.equal(revoked.length, 1);
   } finally {
     cleanup();
   }

@@ -801,6 +801,7 @@ const {
   discardFailedUpload,
   cancelActiveUpload,
   clearStaged,
+  discardStaged,
   cleanupMediaCache,
 } = useMediaHandling({ contextKey: () => currSessionId.value });
 
@@ -1646,6 +1647,7 @@ async function deleteSidebarSession(session: Session) {
 
   const wasCurrent = currSessionId.value === session.session_id;
   await deleteSession(session.session_id);
+  discardStaged(session.session_id);
   if (wasCurrent) {
     selectedProjectId.value = null;
     await router.push("/chat");
@@ -1666,6 +1668,7 @@ async function deleteProjectSession(
   projectId = selectedProjectId.value,
 ) {
   await deleteSession(sessionId);
+  discardStaged(sessionId);
   if (projectId) {
     await loadProjectSessions(projectId);
   } else {

@@ -312,7 +312,29 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
         stagedFiles.value = [];
     }
 
+    function revokeStagedFiles(files: StagedFileInfo[]) {
+        files.forEach(file => {
+            if (file.url.startsWith('blob:')) {
+                URL.revokeObjectURL(file.url);
+            }
+        });
+    }
+
+    function discardStaged(context: string) {
+        if (context === currentContext) {
+            revokeStagedFiles(stagedFiles.value);
+            stagedFiles.value = [];
+        } else if (stagedFilesByContext.value[context]) {
+            revokeStagedFiles(stagedFilesByContext.value[context]);
+        }
+        delete stagedFilesByContext.value[context];
+    }
+
     function cleanupMediaCache() {
+        revokeStagedFiles(stagedFiles.value);
+        Object.values(stagedFilesByContext.value).forEach(revokeStagedFiles);
+        stagedFiles.value = [];
+        stagedFilesByContext.value = {};
         Object.values(mediaCache.value).forEach(url => {
             if (url.startsWith('blob:')) {
                 URL.revokeObjectURL(url);
@@ -353,6 +375,7 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
         discardFailedUpload,
         cancelActiveUpload,
         clearStaged,
+        discardStaged,
         cleanupMediaCache
     };
 }
