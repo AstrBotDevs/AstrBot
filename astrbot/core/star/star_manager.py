@@ -83,8 +83,9 @@ from .runtime.in_process import InProcessPluginRuntime
 from .runtime.status import PluginActivity
 from .sdk_plugin_metadata import (
     _BRIDGE_MODULE_PREFIX,
+    is_sdk_manifest,
     is_sdk_plugin_dir,
-    read_sdk_manifest,
+    read_plugin_manifest,
 )
 from .service_contract import discover_service_names
 from .star import (
@@ -332,50 +333,6 @@ class PluginManager:
                     reloaded_plugins.add(plugin_name)
                     break
 
-    @staticmethod
-    def _get_modules(path, *, include_sdk: bool = False):
-        modules = []
-
-        dirs = os.listdir(path)
-        # 遍历文件夹，找到 main.py 或者和文件夹同名的文件
-        for d in dirs:
-            # Staged installs and rollback backups are not discoverable plugins.
-            if d.startswith((".plugin-install-", ".plugin-upload-", ".plugin-backup-")):
-                continue
-            if os.path.isdir(os.path.join(path, d)):
-                if declaration := read_sdk_manifest(Path(path) / d):
-                    if include_sdk:
-                        modules.append(
-                            {
-                                "pname": d,
-                                "module": "",
-                                "runtime_kind": PluginRuntimeKind.SDK,
-                                "declaration": declaration,
-                            }
-                        )
-                    continue
-                if os.path.exists(os.path.join(path, d, "main.py")):
-                    module_str = "main"
-                elif os.path.exists(os.path.join(path, d, d + ".py")):
-                    module_str = d
-                else:
-                    logger.info(
-                        f"Plugin {d} has neither main.py nor {d}.py; skipping it."
-                    )
-                    continue
-                if os.path.exists(os.path.join(path, d, "main.py")) or os.path.exists(
-                    os.path.join(path, d, d + ".py"),
-                ):
-                    modules.append(
-                        {
-                            "pname": d,
-                            "module": module_str,
-                            "runtime_kind": PluginRuntimeKind.IN_PROCESS,
-                            "module_path": os.path.join(path, d, module_str),
-                        },
-                    )
-        return modules
-
     def _remove_external_slot(self, name: str, plugin_id: str | None) -> None:
         """Unregister only the remote installation selected for removal.
 
@@ -414,18 +371,85 @@ class PluginManager:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def _get_plugin_modules(self) -> list[dict]:
+    def _get_plugin_modules(
+        self, module_path: str | None = None, dir_name: str | None = None
+    ) -> list[PluginLoadCandidate]:
+        """Discover local installations without reading unrelated manifests.
+
+        Args:
+            module_path: Requested import path or SDK bridge slot.
+            dir_name: Requested installation directory name.
+
+        Returns:
+            Candidates with a single manifest snapshot for this load.
+        """
         plugins = []
-        if os.path.exists(self.plugin_store_path):
-            plugins.extend(self._get_modules(self.plugin_store_path, include_sdk=True))
-        if os.path.exists(self.reserved_plugin_path):
-            _p = self._get_modules(self.reserved_plugin_path)
-            for p in _p:
-                p["reserved"] = True
-            plugins.extend(_p)
+        for root, reserved in (
+            (Path(self.plugin_store_path), False),
+            (Path(self.reserved_plugin_path), True),
+        ):
+            if not root.is_dir():
+                continue
+            namespace = "astrbot.builtin_stars" if reserved else "data.plugins"
+            for directory in root.iterdir():
+                name = directory.name
+                if dir_name and dir_name != name:
+                    continue
+                if name.startswith(
+                    (".plugin-install-", ".plugin-upload-", ".plugin-backup-")
+                ):
+                    continue
+                native = f"{namespace}.{name}"
+                sdk = f"{_BRIDGE_MODULE_PREFIX}.{name}"
+                if module_path and module_path not in (
+                    f"{native}.main",
+                    f"{native}.{name}",
+                    sdk,
+                ):
+                    continue
+                if not directory.is_dir():
+                    continue
+                error = None
+                try:
+                    raw = read_plugin_manifest(directory)
+                except yaml.YAMLError as exc:
+                    raw = None
+                    error = exc
+                if is_sdk_manifest(raw):
+                    if reserved:
+                        continue
+                    entry = ""
+                    path = sdk
+                    kind = PluginRuntimeKind.SDK
+                else:
+                    if (directory / "main.py").is_file():
+                        entry = "main"
+                    elif (directory / f"{name}.py").is_file():
+                        entry = name
+                    else:
+                        logger.info(
+                            "Plugin %s has neither main.py nor %s.py; skipping it.",
+                            name,
+                            name,
+                        )
+                        continue
+                    path = f"{native}.{entry}"
+                    kind = PluginRuntimeKind.IN_PROCESS
+                plugins.append(
+                    PluginLoadCandidate(
+                        entry,
+                        path,
+                        name,
+                        directory,
+                        reserved,
+                        runtime_kind=kind,
+                        raw_manifest=raw,
+                        error=error,
+                    )
+                )
         return plugins
 
-    def _external_modules(self, installations: set[str]) -> list[dict]:
+    def _external_modules(self, installations: set[str]) -> list[PluginLoadCandidate]:
         """Read external slots once and reject conflicting installation names.
 
         Args:
@@ -442,6 +466,9 @@ class PluginManager:
             return []
         config = json.loads(path.read_text(encoding="utf-8"))
         modules = []
+        # A targeted remote reload has no local discovery snapshot. Check only
+        # directories matching configured slots, including reserved plugins.
+        check_directories = not installations
         for spec in config.get("plugins", []):
             name = spec["name"]
             if (
@@ -451,23 +478,34 @@ class PluginManager:
                 or "/" in name
                 or "\\" in name
                 or name in installations
+                or (
+                    check_directories
+                    and any(
+                        (Path(root) / name).is_dir()
+                        for root in (self.plugin_store_path, self.reserved_plugin_path)
+                    )
+                    and self._get_plugin_modules(dir_name=name)
+                )
             ):
                 raise ValueError(f"Invalid or duplicate external plugin: {name!r}")
             installations.add(name)
             modules.append(
-                {
-                    "pname": name,
-                    "module": "",
-                    "runtime_kind": PluginRuntimeKind.SDK,
-                    "listen": config.get("listen") or "127.0.0.1:6195",
-                    "external": spec,
-                }
+                PluginLoadCandidate(
+                    "",
+                    f"{_BRIDGE_MODULE_PREFIX}.{name}",
+                    name,
+                    Path(self.plugin_store_path) / name,
+                    False,
+                    runtime_kind=PluginRuntimeKind.SDK,
+                    external=spec,
+                    listen=config.get("listen") or "127.0.0.1:6195",
+                )
             )
         return modules
 
     def _plan_plugin_loads(
         self,
-        modules: list[dict],
+        modules: list[PluginLoadCandidate],
         module_path: str | None,
         dir_name: str | None,
         is_disabled: Callable[[PluginLoadCandidate, StarMetadata], bool],
@@ -486,59 +524,39 @@ class PluginManager:
         candidates: dict[str, PluginLoadCandidate] = {}
         by_id: dict[str, list[str]] = {}
         order = TopologicalSorter[str]()
-        for module in modules:
-            name = module["pname"]
-            entry = module["module"]
-            reserved = module.get("reserved", False)
-            runtime_kind = module.get("runtime_kind", PluginRuntimeKind.IN_PROCESS)
-            namespace = "astrbot.builtin_stars" if reserved else "data.plugins"
-            path = (
-                f"{_BRIDGE_MODULE_PREFIX}.{name}"
-                if runtime_kind is PluginRuntimeKind.SDK
-                else f"{namespace}.{name}.{entry}"
-            )
-            if (module_path and module_path != path) or (dir_name and dir_name != name):
+        for candidate in modules:
+            path = candidate.module_path
+            if (module_path and module_path != path) or (
+                dir_name and dir_name != candidate.root_dir_name
+            ):
                 continue
-            directory = (
-                Path(self.reserved_plugin_path if reserved else self.plugin_store_path)
-                / name
-            )
-            candidate = PluginLoadCandidate(
-                entry,
-                path,
-                name,
-                directory,
-                reserved,
-                runtime_kind=runtime_kind,
-                external=module.get("external"),
-                listen=module.get("listen"),
-            )
             candidates[path] = candidate
             order.add(path)
+            raw = candidate.raw_manifest
+            if raw is None and candidate.external is None:
+                continue
             try:
-                if candidate.runtime_kind is PluginRuntimeKind.SDK:
-                    candidate.manifest = self._load_plugin_metadata(
-                        str(directory),
-                        external=candidate.external,
-                        declaration=module.get("declaration"),
-                    )
-                else:
-                    candidate.manifest = self._load_plugin_metadata(
-                        plugin_path=str(directory)
-                    )
+                candidate.manifest = self._load_plugin_metadata(
+                    plugin_path=str(candidate.directory),
+                    external=candidate.external,
+                    declaration=raw,
+                )
             except Exception as exc:
                 candidate.error = exc
-            if manifest := candidate.manifest:
-                manifest.activated = not is_disabled(candidate, manifest)
-                if manifest.activated:
-                    by_id.setdefault(manifest.plugin_id, []).append(path)
-                    if declaration := module.get("declaration"):
-                        try:
-                            from astrbot_sdk.runtime.metadata import parse_metadata
+            manifest = candidate.manifest
+            if manifest is None:
+                continue
+            manifest.activated = not is_disabled(candidate, manifest)
+            if not manifest.activated:
+                continue
+            by_id.setdefault(manifest.plugin_id, []).append(path)
+            if candidate.runtime_kind is PluginRuntimeKind.SDK and raw is not None:
+                try:
+                    from astrbot_sdk.runtime.metadata import parse_metadata
 
-                            candidate.declaration = parse_metadata(declaration)
-                        except Exception as exc:
-                            candidate.error = exc
+                    candidate.declaration = parse_metadata(raw)
+                except Exception as exc:
+                    candidate.error = exc
 
         for paths in by_id.values():
             for path in paths:
@@ -870,18 +888,13 @@ class PluginManager:
         elif not plugin_root.exists():
             raise Exception("插件不存在。")
 
-        metadata_path = next(
-            (
-                plugin_root / filename
-                for filename in PLUGIN_METADATA_FILENAMES
-                if (plugin_root / filename).exists()
-            ),
-            None,
-        )
-        if metadata_path and metadata is None:
-            metadata_label = metadata_path.name
-            with metadata_path.open(encoding="utf-8") as f:
-                metadata = yaml.safe_load(f)
+        elif metadata is None:
+            for filename in PLUGIN_METADATA_FILENAMES:
+                path = plugin_root / filename
+                if path.is_file():
+                    metadata_label = filename
+                    metadata = yaml.safe_load(path.read_bytes())
+                    break
 
         if isinstance(metadata, dict):
             if "desc" not in metadata and "description" in metadata:
@@ -930,11 +943,7 @@ class PluginManager:
             from astrbot.core.message.interactive_ui import ViewSpec
 
             runtime_kind = PluginRuntimeKind.IN_PROCESS
-            if external is not None or (
-                metadata.get("schema_version") == 2
-                and isinstance(metadata.get("runtime"), dict)
-                and metadata["runtime"].get("api") == "sdk"
-            ):
+            if external is not None or is_sdk_manifest(metadata):
                 runtime_kind = PluginRuntimeKind.SDK
             try:
                 raw_views = metadata.get("views", metadata.get("pages", []))
@@ -1443,7 +1452,7 @@ class PluginManager:
                 if directory is None and (
                     reserved
                     or not any(
-                        slot["pname"] == dir_name
+                        slot.root_dir_name == dir_name
                         for slot in self._external_modules(set())
                     )
                 ):
@@ -1606,9 +1615,9 @@ class PluginManager:
                                 and not directory.is_dir()
                             ):
                                 spec = next(
-                                    item["external"]
+                                    item.external
                                     for item in self._external_modules(set())
-                                    if item["pname"] == smd.root_dir_name
+                                    if item.root_dir_name == smd.root_dir_name
                                 )
                                 replacement = self._load_plugin_metadata(
                                     str(directory), external=spec
@@ -1772,13 +1781,11 @@ class PluginManager:
             inactivated_plugins.add(path)
             return True
 
-        plugin_modules = self._get_plugin_modules()
-        if plugin_modules is None:
-            return False, "未找到任何插件模块"
-
+        plugin_modules = self._get_plugin_modules(
+            specified_module_path, specified_dir_name
+        )
         has_load_error = False
-        plugin_modules = list(plugin_modules)
-        installations = {module["pname"] for module in plugin_modules}
+        installations = {module.root_dir_name for module in plugin_modules}
         # Local installs and reloads do not depend on the external listener.
         if specified_module_path:
             prefix = f"{_BRIDGE_MODULE_PREFIX}."

@@ -435,6 +435,7 @@ def plugin_manager_pm(tmp_path, monkeypatch):
 
     # Patch paths to use tmp_path
     monkeypatch.setattr(pm, "plugin_store_path", str(plugin_dir))
+    monkeypatch.setattr(pm, "reserved_plugin_path", str(tmp_path / "reserved"))
     monkeypatch.setattr(
         "astrbot.core.star.star_manager.get_astrbot_plugin_path",
         lambda: str(plugin_dir),
@@ -642,9 +643,6 @@ async def test_plugin_dependency_activation_and_provider_changes(
 
     monkeypatch.setattr(plugin_manager_pm, "context", mock_context)
     monkeypatch.setattr(star_manager_module, "sync_command_configs", AsyncMock())
-    monkeypatch.setattr(plugin_manager_pm, "_get_plugin_modules", lambda: [
-        {"pname": folder, "module": "main"} for folder in manifests
-    ])
     data = ModuleType("data")
     data.__path__ = [str(plugin_root.parent)]
     plugins = ModuleType("data.plugins")
@@ -1956,11 +1954,9 @@ async def test_turn_plugin_toggles_llm_tools_from_plugin_child_module(
         SETTINGS_SCOPE, "legacy", "inactivated_llm_tools", [disabled_tool.name]
     )
 
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin.root_dir_name, "module": "main"}],
-    )
+    directory = Path(plugin_manager_pm.plugin_store_path) / plugin.root_dir_name
+    directory.mkdir(exist_ok=True)
+    (directory / "main.py").touch()
     monkeypatch.setattr(
         plugin_manager_pm,
         "_import_plugin_with_dependency_recovery",
@@ -2148,7 +2144,6 @@ async def test_load_applies_manual_inactivation_to_non_plugin_tools(
         SETTINGS_SCOPE, "legacy", "inactivated_llm_tools", [manual_tool.name]
     )
 
-    monkeypatch.setattr(plugin_manager_pm, "_get_plugin_modules", lambda: [])
     monkeypatch.setattr(star_manager_module, "sync_command_configs", AsyncMock())
 
     try:
@@ -3538,11 +3533,9 @@ async def test_load_syncs_existing_metadata_activation_from_preferences(
     async def mock_sync_command_configs():
         return None
 
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin_name, "module": "main"}],
-    )
+    directory = Path(plugin_manager_pm.plugin_store_path) / plugin_name
+    directory.mkdir(exist_ok=True)
+    (directory / "main.py").touch()
     monkeypatch.setattr(
         plugin_manager_pm,
         "_import_plugin_with_dependency_recovery",
@@ -3728,11 +3721,9 @@ async def test_turn_on_plugin_after_deactivated_reload_reactivates_tools(
     original_func_list = llm_tools.func_list
     llm_tools.func_list = [plugin_tool]
     await resource_preferences.global_put("inactivated_plugins", [module_path])
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin_name, "module": "main"}],
-    )
+    directory = Path(plugin_manager_pm.plugin_store_path) / plugin_name
+    directory.mkdir(exist_ok=True)
+    (directory / "main.py").touch()
     monkeypatch.setattr(
         plugin_manager_pm,
         "_import_plugin_with_dependency_recovery",
@@ -3831,11 +3822,9 @@ async def test_repeated_deactivated_loads_bind_handlers_once_when_activated(
     async def mock_sync_command_configs():
         return None
 
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin_name, "module": "main"}],
-    )
+    directory = Path(plugin_manager_pm.plugin_store_path) / plugin_name
+    directory.mkdir(exist_ok=True)
+    (directory / "main.py").touch()
     monkeypatch.setattr(
         plugin_manager_pm,
         "_import_plugin_with_dependency_recovery",

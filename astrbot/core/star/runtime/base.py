@@ -33,6 +33,7 @@ class PluginLoadCandidate:
     manifest: StarMetadata | None = None
     error: Exception | None = None
     runtime_kind: PluginRuntimeKind = PluginRuntimeKind.IN_PROCESS
+    raw_manifest: dict | None = None
     declaration: PluginMetadata | None = None
     external: dict | None = None
     listen: str | None = None

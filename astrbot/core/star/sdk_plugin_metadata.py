@@ -9,8 +9,46 @@ from .star import PLUGIN_METADATA_FILENAMES
 _BRIDGE_MODULE_PREFIX = "sdk_bridge"
 
 
+def read_plugin_manifest(dir_path: str | Path) -> dict | None:
+    """Read the raw plugin manifest, including BOM-marked encodings.
+
+    Args:
+        dir_path: Candidate installation directory.
+
+    Returns:
+        The raw declaration, or None if no mapping was found.
+
+    Raises:
+        yaml.YAMLError: The file contains invalid YAML.
+    """
+    root = Path(dir_path)
+    for name in PLUGIN_METADATA_FILENAMES:
+        path = root / name
+        if path.is_file():
+            data = yaml.safe_load(path.read_bytes())
+            return data if isinstance(data, dict) else None
+    return None
+
+
+def is_sdk_manifest(data: dict | None) -> bool:
+    """Check whether a manifest declares the SDK runtime.
+
+    Args:
+        data: Parsed plugin metadata.
+
+    Returns:
+        True for schema v2 SDK declarations.
+    """
+    return (
+        data is not None
+        and data.get("schema_version") == 2
+        and isinstance(data.get("runtime"), dict)
+        and data["runtime"].get("api") == "sdk"
+    )
+
+
 def read_sdk_manifest(dir_path: str | Path) -> dict | None:
-    """Read the SDK declaration once for discovery and load planning.
+    """Read the SDK declaration for an installation.
 
     Args:
         dir_path: Candidate installation directory.
@@ -18,29 +56,11 @@ def read_sdk_manifest(dir_path: str | Path) -> dict | None:
     Returns:
         The complete SDK manifest, or None for a native plugin.
     """
-    root = Path(dir_path)
-    metadata_path = next(
-        (root / name for name in PLUGIN_METADATA_FILENAMES if (root / name).is_file()),
-        None,
-    )
-    if metadata_path is None:
-        return None
     try:
-        # Pass raw bytes so PyYAML detects BOM-marked encodings (e.g. UTF-16)
-        # instead of crashing on non-UTF-8 metadata files.
-        data = yaml.safe_load(metadata_path.read_bytes())
+        data = read_plugin_manifest(dir_path)
     except yaml.YAMLError:
         return None
-    if not isinstance(data, dict):
-        return None
-    runtime = data.get("runtime")
-    if (
-        data.get("schema_version") == 2
-        and isinstance(runtime, dict)
-        and runtime.get("api") == "sdk"
-    ):
-        return data
-    return None
+    return data if is_sdk_manifest(data) else None
 
 
 def is_sdk_plugin_dir(dir_path: str | Path) -> bool:

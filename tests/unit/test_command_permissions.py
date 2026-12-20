@@ -141,11 +141,8 @@ async def test_plugin_load_restores_only_explicit_permission(
     manager = star_manager.PluginManager(MagicMock(), {})
     manager.plugin_store_path = str(tmp_path)
     manager.plugin_config_path = str(tmp_path / "config")
-    monkeypatch.setattr(
-        manager,
-        "_get_plugin_modules",
-        lambda: [{"module": "main", "pname": "permission_probe"}],
-    )
+    (tmp_path / "permission_probe").mkdir()
+    (tmp_path / "permission_probe" / "main.py").touch()
     monkeypatch.setattr(
         manager,
         "_import_plugin_with_dependency_recovery",
