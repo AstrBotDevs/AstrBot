@@ -468,6 +468,7 @@ class MCPClient:
         self.active: bool = True
         self.tools: list[mcp.Tool] = []
         self._tools_lock = asyncio.Lock()
+        self._pending_tool_refresh: asyncio.Event | None = None
         self.on_tools_changed: Callable[[list[mcp.Tool]], Awaitable[None]] | None = None
         self.server_errlogs: list[str] = []
         self.running_event = asyncio.Event()
@@ -501,7 +502,7 @@ class MCPClient:
         # overwritten by a concurrent _run_connection (during reconnect), this
         # task's finally block still closes only the resources it opened.
         stack = self.exit_stack = AsyncExitStack()
-        tools_changed = asyncio.Event()
+        tools_changed = self._pending_tool_refresh or asyncio.Event()
         try:
             try:
                 await self._do_connect(mcp_server_config, name, tools_changed)
@@ -633,6 +634,7 @@ class MCPClient:
                 if self._connection_task and not self._connection_task.done():
                     self._cancel_connection_task(self._connection_task)
                 self._connection_task = None
+                self.session = None
                 raise
             except Exception as exc:
                 # _do_connect raised; the connection task's finally block may still
@@ -818,6 +820,7 @@ class MCPClient:
             if self.on_tools_changed is not None:
                 await self.on_tools_changed(response.tools)
             self.tools = response.tools
+            self._pending_tool_refresh = None
             return response
 
     def _cancel_connection_task(self, task: asyncio.Task) -> None:
@@ -872,7 +875,9 @@ class MCPClient:
                 self._connection_task = None
                 self.session = None
 
-                # Reconnect — this creates a new _connection_task.
+                # A handshake does not validate the previous session's tools.
+                # Block dispatch until the new connection publishes its list.
+                self._pending_tool_refresh = asyncio.Event()
                 await self.connect_to_server(self._mcp_server_config, self._server_name)
                 await self.refresh_tools()
 
@@ -886,6 +891,12 @@ class MCPClient:
                 raise
             finally:
                 self._reconnecting = False
+                # Reuse the connection owner's retry loop if initial discovery
+                # or registration failed, even without a list_changed notification.
+                if self.session is None:
+                    self._pending_tool_refresh = None
+                elif self._pending_tool_refresh is not None:
+                    self._pending_tool_refresh.set()
 
     async def call_tool_with_reconnect(
         self,
@@ -913,8 +924,10 @@ class MCPClient:
         last_reconnectable: BaseException | None = None
 
         def unavailable() -> bool:
-            return not self.active or (
-                tool is not None and (tool.retired or not tool.active)
+            return (
+                not self.active
+                or self._pending_tool_refresh is not None
+                or (tool is not None and (tool.retired or not tool.active))
             )
 
         async def _reconnect_before_retry(retry_state: RetryCallState) -> None:
@@ -982,6 +995,7 @@ class MCPClient:
         self.active = False
         self.session = None
         self._mcp_server_config = None
+        self._pending_tool_refresh = None
         self.on_tools_changed = None
         # Cancel current and any old connection tasks via the shared helper so
         # all cancellation + tracking behaviour goes through one code path.

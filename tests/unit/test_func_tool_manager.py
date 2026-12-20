@@ -970,6 +970,8 @@ async def mcp_runtime(monkeypatch):
     @server.list_tools()
     async def list_tools():
         remote.session = server.request_context.session
+        if isinstance(remote.tools, Exception):
+            raise remote.tools
         return remote.tools
 
     @asynccontextmanager
@@ -1087,6 +1089,42 @@ async def test_mcp_retry_rechecks_tool_after_reconnect(
     assert (await search.call(mcp_call_context)).isError
     assert client.tools == remote.tools
     assert not remote.calls
+
+
+@pytest.mark.asyncio
+async def test_mcp_reconnect_blocks_calls_until_registration_succeeds(
+    mcp_runtime, mcp_call_context, monkeypatch
+):
+    manager, remote = mcp_runtime
+    (search,) = manager.get_registered_tools()
+    client = manager.mcp_client_dict["demo"]
+    monkeypatch.setattr(
+        client.session, "call_tool", AsyncMock(side_effect=TimeoutError)
+    )
+    monkeypatch.setattr(mcp_client, "_TOOL_REFRESH_INITIAL_DELAY", 0.01)
+    monkeypatch.setattr(mcp_client, "wait_exponential", lambda **_: lambda _: 0)
+
+    # The handshake succeeds, but the new connection cannot list its tools.
+    remote.tools = RuntimeError("Temporary discovery failure")
+    assert (await search.call(mcp_call_context)).isError
+
+    # Neither the retry nor a later call may use the old registration.
+    fetch = Tool(name="fetch", inputSchema={})
+    remote.tools = [fetch, fetch]
+    with pytest.raises(ftm.MCPInitError, match="duplicate"):
+        await manager.refresh_mcp_server("demo")
+    assert (await search.call(mcp_call_context)).isError
+    assert not remote.calls
+
+    # Recovery must not depend on the server sending a notification.
+    remote.tools = [fetch]
+    async with asyncio.timeout(5):
+        while manager.get_func("mcp__demo__fetch") is None:
+            await asyncio.sleep(0.01)
+    (current,) = manager.get_registered_tools()
+    assert (await search.call(mcp_call_context)).isError
+    assert not (await current.call(mcp_call_context)).isError
+    assert remote.calls == ["fetch"]
 
 
 @pytest.mark.asyncio
