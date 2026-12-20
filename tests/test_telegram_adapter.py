@@ -1739,3 +1739,13 @@ async def test_telegram_streaming_edit_markdown_formats_each_split_chunk():
 
     assert list(visible.values()) == ["bold" + "x" * 4088, "x"]
     assert parse_modes == ["MarkdownV2", "MarkdownV2"]
+
+
+def test_telegram_split_message_preserves_boundary_whitespace():
+    TelegramPlatformEvent = _load_telegram_platform_event()
+    text = "a" * TelegramPlatformEvent.MAX_MESSAGE_LENGTH + "  next"
+
+    assert TelegramPlatformEvent._split_message(text) == [
+        "a" * TelegramPlatformEvent.MAX_MESSAGE_LENGTH,
+        "  next",
+    ]

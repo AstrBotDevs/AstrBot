@@ -121,7 +121,7 @@ class TelegramPlatformEvent(AstrMessageEvent):
                     break
 
             chunks.append(text[:split_point])
-            text = text[split_point:].lstrip()
+            text = text[split_point:]
 
         return chunks
 
