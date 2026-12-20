@@ -126,9 +126,9 @@ class AgentRunService:
         request = ProviderRequest(
             prompt=payload.get("prompt"),
             contexts=[
-                to_core_context_message(
+                await to_core_context_message(
                     message,
-                    resolve_asset=self._store.resolve if self._store else None,
+                    resolve_asset=self._store.resolve_input if self._store else None,
                 )
                 for message in payload.get("messages") or []
             ],

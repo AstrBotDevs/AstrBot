@@ -297,8 +297,7 @@ class LLMRequestService:
             elif isinstance(part, (ImagePart, AudioPart)) and isinstance(
                 part.source, AssetRef
             ):
-                await self.assets.materialize(part.source.id)
-                path = self.assets.resolve(part.source)
+                path = await self.assets.resolve_input(part.source)
                 media = await resolve_media_ref_to_base64_data(
                     str(path),
                     media_type="image" if isinstance(part, ImagePart) else "audio",

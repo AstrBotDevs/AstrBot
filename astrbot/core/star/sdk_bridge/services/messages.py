@@ -65,11 +65,14 @@ class MessageSendService:
             quote = payload.get("quote", False)
             if not isinstance(quote, bool) or "umo" in payload:
                 raise InvalidRequest("reply accepts a boolean quote and no destination")
-            components = to_core_chain(
+            components = await to_core_chain(
                 chain,
-                resolve_asset=self._store.resolve,
+                resolve_asset=self._store.resolve_input,
                 quote_event=event if quote else None,
             )
+            # Resolving an attachment may outlive the originating callback.
+            if self._sources.get(token) is not event:
+                raise InvalidRequest("reply requires an active source event")
             await event.send(MessageChain(chain=components))
             return None
 
@@ -84,7 +87,9 @@ class MessageSendService:
         sent = await self._context.send_message(
             session,
             MessageChain(
-                chain=to_core_chain(chain, resolve_asset=self._store.resolve),
+                chain=await to_core_chain(
+                    chain, resolve_asset=self._store.resolve_input
+                ),
             ),
         )
         if not sent:

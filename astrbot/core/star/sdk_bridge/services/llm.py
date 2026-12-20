@@ -155,8 +155,9 @@ class LLMGenerateService:
                 ],
             }
         if operation == "generate":
-            kwargs = _text_chat_kwargs(
-                payload, resolve_asset=self._store.resolve if self._store else None
+            kwargs = await _text_chat_kwargs(
+                payload,
+                resolve_asset=self._store.resolve_input if self._store else None,
             )
             names = payload.get("tools")
             if names is not None:
@@ -214,9 +215,9 @@ class LLMGenerateService:
         buffer = DeltaBuffer(batching)
         provider = await self._resolve_chat_provider(payload)
         stream = provider.text_chat_stream(
-            **_text_chat_kwargs(
+            **await _text_chat_kwargs(
                 payload,
-                resolve_asset=self._store.resolve if self._store else None,
+                resolve_asset=self._store.resolve_input if self._store else None,
             ),
         )
         if inspect.isawaitable(stream):
@@ -356,7 +357,7 @@ def _to_provider_info(provider: Any) -> ProviderInfo:
     )
 
 
-def _text_chat_kwargs(
+async def _text_chat_kwargs(
     payload: dict[str, Any],
     *,
     resolve_asset: Any = None,
@@ -369,7 +370,7 @@ def _text_chat_kwargs(
     messages = payload.get("messages")
     if messages:
         kwargs["contexts"] = [
-            to_core_context_message(message, resolve_asset=resolve_asset)
+            await to_core_context_message(message, resolve_asset=resolve_asset)
             for message in messages
         ]
     system_prompt = payload.get("system_prompt")

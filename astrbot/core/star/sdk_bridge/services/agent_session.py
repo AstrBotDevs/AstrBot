@@ -70,7 +70,7 @@ class AgentSessionService:
             *(run.cancel() for run in runs if not run.done), return_exceptions=True
         )
 
-    def _inputs(self, values: Any) -> list[core_input.InputComponent]:
+    async def _inputs(self, values: Any) -> list[core_input.InputComponent]:
         """Resolve portable Runner input to validated Core components.
 
         Args:
@@ -93,7 +93,9 @@ class AgentSessionService:
                 raise InvalidRequest("unknown Agent input component")
             item = {"type": "image" if isinstance(value, sdk.ImageInput) else "file"}
             if isinstance(value.source, sdk.AssetRef):
-                item["path"] = str(self._assets.resolve(value.source, retain=True))
+                item["path"] = str(
+                    await self._assets.resolve_input(value.source, retain=True)
+                )
             elif isinstance(value.source, str) and value.source.startswith(
                 ("http://", "https://")
             ):
@@ -237,6 +239,11 @@ class AgentSessionService:
         """
         try:
             if operation in {"run_turn", "run_turn_from_event", "follow_up"}:
+                delivery = payload.get("send_to_user")
+                if delivery is not None and type(delivery) is not bool:
+                    raise ValueError("send_to_user must be a boolean")
+                # Network reads must not serialize unrelated turns.
+                content = await self._inputs(payload.get("input_message"))
                 async with self._admission:
                     expired = None
                     if len(self._runs) >= _MAX_RUNS:
@@ -250,10 +257,6 @@ class AgentSessionService:
                         )
                         if expired is None:
                             raise RateLimited("too many active SDK Agent turns")
-                    content = self._inputs(payload.get("input_message"))
-                    delivery = payload.get("send_to_user")
-                    if delivery is not None and type(delivery) is not bool:
-                        raise ValueError("send_to_user must be a boolean")
                     if operation != "follow_up":
                         umo = payload.get("umo")
                         if umo is not None and not isinstance(umo, UMO):
@@ -317,12 +320,11 @@ class AgentSessionService:
                 await run.cancel()
                 return None
             if operation == "steer":
+                content = await self._inputs(payload.get("input_message"))
                 receipts = state.receipts
                 if len(receipts) >= _MAX_STEERING_RECEIPTS:
                     raise RateLimited("too many steering receipts for this turn")
-                receipt = await run.steer(
-                    input_message=self._inputs(payload.get("input_message"))
-                )
+                receipt = await run.steer(input_message=content)
                 if receipt is None:
                     return None
                 receipt_id = uuid4().hex

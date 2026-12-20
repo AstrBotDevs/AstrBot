@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping
 from contextlib import aclosing, contextmanager
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
@@ -169,15 +169,6 @@ class PluginHost:
                 payload = dict(payload)
                 payload.pop("media_source_token")
             with self.assets.call_scope(media_event):
-                if grant.id in {
-                    "message.send",
-                    "agent.run",
-                    "llm.agent",
-                    "llm.generate",
-                    "speech.transcribe",
-                    "conversation.write",
-                }:
-                    await self.assets.prepare_references(payload)
                 result = await dispatch_capability(
                     self.services,
                     grant.id,
@@ -186,9 +177,8 @@ class PluginHost:
                     plugin_id=self.plugin_id,
                     logger=self.logger,
                 )
-            if grant.id == "llm.generate" and operation == "generate_stream":
-                # Providers resolve the request on first iteration, after the
-                # dispatch scope above has already returned to the RPC client.
+            if isinstance(result, AsyncGenerator):
+                # Deferred reads need their own file lifetime through the last yield.
                 async def stream():
                     with self.assets.call_scope(media_event):
                         async with aclosing(result):

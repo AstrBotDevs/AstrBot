@@ -170,10 +170,10 @@ class ConversationWriteService(ConversationServiceBase):
         super().__init__(context)
         self._event_namespace = hashlib.sha256(plugin_id.encode()).hexdigest()
         self._resolve_asset = (
-            partial(store.resolve, retain=True) if store is not None else None
+            partial(store.resolve_input, retain=True) if store is not None else None
         )
 
-    def _content(
+    async def _content(
         self, content: Any, existing_media: set[tuple[str, str]] | None = None
     ) -> Any:
         """Validate portable Core-style message content.
@@ -209,11 +209,11 @@ class ConversationWriteService(ConversationServiceBase):
                 source.startswith(f"data:{media_type}/")
                 or (existing_media is not None and (kind, source) in existing_media)
             ):
-                source = _resolve_part_source(source, self._resolve_asset)
+                source = await _resolve_part_source(source, self._resolve_asset)
             parts.append({**part, kind: {**reference, "url": source}})
         return parts
 
-    def _history(
+    async def _history(
         self, history: Any, *, previous_history: str | None = None
     ) -> list[dict] | None:
         """Normalize a Core-style list of message dictionaries.
@@ -251,7 +251,7 @@ class ConversationWriteService(ConversationServiceBase):
                     if isinstance(url, str):
                         existing_media.add((kind, url))
         return [
-            {**msg, "content": self._content(msg["content"], existing_media)}
+            {**msg, "content": await self._content(msg["content"], existing_media)}
             if "content" in msg
             else msg
             for msg in history
@@ -285,14 +285,14 @@ class ConversationWriteService(ConversationServiceBase):
                 if owner is None or (umo is not None and owner != umo):
                     raise NotFound(f"conversation not found: {cid}")
                 if operation == "add_message_pair":
-                    pair = self._history(
+                    pair = await self._history(
                         [payload.get("user_message"), payload.get("assistant_message")]
                     )
                     await self._manager.add_message_pair(cid, *pair)
                     return None
                 if operation == "append_message":
                     return await self._manager.append_message(
-                        self._content(payload.get("content")),
+                        await self._content(payload.get("content")),
                         cid=cid,
                         message_id=payload.get("message_id"),
                     )
@@ -313,7 +313,7 @@ class ConversationWriteService(ConversationServiceBase):
                 return await self._manager.new_conversation(
                     umo,
                     platform_id=payload.get("platform_id"),
-                    content=self._history(payload.get("content")),
+                    content=await self._history(payload.get("content")),
                     title=payload.get("title"),
                     persona_id=payload.get("persona_id"),
                 )
@@ -352,7 +352,7 @@ class ConversationWriteService(ConversationServiceBase):
                 await self._manager.update_conversation(
                     umo,
                     cid,
-                    history=self._history(
+                    history=await self._history(
                         payload.get("history"), previous_history=previous_history
                     ),
                     title=payload.get("title"),

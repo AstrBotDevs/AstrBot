@@ -15,7 +15,6 @@ import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from contextvars import Context, ContextVar
-from dataclasses import fields, is_dataclass
 from datetime import timedelta
 from ipaddress import ip_address
 from pathlib import Path
@@ -33,7 +32,6 @@ from astrbot_sdk.errors import (
 )
 from astrbot_sdk.events import MessageEvent
 from astrbot_sdk.file_transfer import FileTicket, TransferDirectory
-from astrbot_sdk.message_components import Reply
 
 from astrbot.core import logger
 from astrbot.core.platform.astr_message_event import (
@@ -505,31 +503,20 @@ class AssetStore:
                     raise InvalidRequest("unable to prepare event media") from None
                 raise
 
-    async def prepare_references(self, value: Any) -> None:
-        """Prepare explicit media arguments before synchronous DTO conversion.
+    async def resolve_input(self, asset: AssetRef, *, retain: bool = False) -> Path:
+        """Materialize only the attachment consumed by the current operation.
 
         Args:
-            value: Decoded arguments of an authorized media consumer. An ambient
-                event supplies identity only and never triggers a download.
-        """
-        event = _MEDIA_EVENT.get(current_message_event.get())
-        if event is None or not event._media.references:
-            return
-        if isinstance(value, (MessageEvent, Reply)):
-            return
-        if isinstance(value, AssetRef):
-            await self.materialize(value.id)
-        elif isinstance(value, Mapping):
-            for item in value.values():
-                await self.prepare_references(item)
-        elif isinstance(value, (list, tuple)):
-            for item in value:
-                await self.prepare_references(item)
-        elif is_dataclass(value):
-            for item in fields(value):
-                await self.prepare_references(getattr(value, item.name))
+            asset: Plugin-owned upload or active event reference.
+            retain: Keep a durable path for history or independent turns.
 
-    def resolve_result(self, asset: AssetRef) -> Path:
+        Returns:
+            A validated local file with the requested lifetime.
+        """
+        await self.materialize(asset.id)
+        return self.resolve(asset, retain=retain)
+
+    async def resolve_result(self, asset: AssetRef) -> Path:
         """Expose a published upload to downstream hooks on the same event.
 
         Args:
@@ -538,7 +525,7 @@ class AssetStore:
         Returns:
             A validated file for the platform adapter.
         """
-        path = self.resolve(asset)
+        path = await self.resolve_input(asset)
         event = _MEDIA_EVENT.get(current_message_event.get())
         if event is not None and not asset.id.startswith("evt_"):
             entry = event._media.register(str(path.resolve()))
