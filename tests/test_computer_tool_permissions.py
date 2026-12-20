@@ -133,8 +133,10 @@ async def test_local_shell_filters_each_roles_new_commands(monkeypatch, tmp_path
         policies["member"]["shell_command_allowlist"] = []
         assert "Blocked" in await tool.call(member, command="echo example")
         policies["admin"]["shell_command_mode"] = "invalid"
-        invalid = get_local_permission_policy(admin)
-        assert (invalid.shell_command_mode, invalid.shell_commands) == ("allowlist", ())
+        policies["member"]["shell_command_allowlist"] = [" "]
+        for caller in (admin, member):
+            assert "example" in await tool.call(caller, command="echo example")
+            assert "Blocked" in await tool.call(caller, command="echo reboot")
         policies["admin"]["shell_command_mode"] = "none"
         assert "example" in await tool.call(admin, command="echo example")
     finally:

@@ -198,6 +198,17 @@
       </tbody>
     </v-table>
 
+    <v-alert
+      v-for="role in invalidShellRoles"
+      :key="role"
+      type="warning"
+      variant="tonal"
+      density="compact"
+      class="isolation-alert"
+    >
+      {{ tm('shellFallback', { role: tm(`roles.${role}`) }) }}
+    </v-alert>
+
     <v-alert v-if="isolationUnavailable" type="warning" variant="tonal" density="compact" class="isolation-alert">
       <div>{{ isolationUnavailableAlert }}</div>
       <details v-if="runtime.sandbox.error" class="sandbox-diagnostics mt-2">
@@ -285,16 +296,29 @@ const shellModes = computed(() => shellModeValues.map(value => ({
 })))
 const shellFilters = computed(() => Object.fromEntries(roles.map(role => {
   const current = policy(role)
-  const mode = current.shell_command_mode ?? 'blocklist'
+  const { shell_command_mode: selected = 'blocklist' } = current
+  const listDefaults = { blocklist: props.defaultBlocklist, allowlist: [] }
+  const repairs = {}
+  for (const [name, fallback] of Object.entries(listDefaults)) {
+    const key = `shell_command_${name}`
+    const list = current[key]
+    if (list === undefined) continue
+    if (!Array.isArray(list) || list.some(item => typeof item !== 'string' || !item.trim())) {
+      repairs[key] = fallback
+    }
+  }
+  const invalid = !shellModeValues.includes(selected) || `shell_command_${selected}` in repairs
+  const mode = invalid ? 'blocklist' : selected
   const key = `shell_command_${mode}`
-  const entries = current[key] ?? (mode === 'blocklist' ? props.defaultBlocklist : [])
   return [role, {
-    mode, key,
-    entries: Array.isArray(entries) ? entries : undefined,
+    mode, key, invalid,
+    repairs: invalid ? repairs : {},
+    entries: invalid ? props.defaultBlocklist : current[key] ?? listDefaults[mode],
     disabled: !runtime.value || !current.allow_execution,
     title: tm('shellTitle', { role: tm(`roles.${role}`), mode: tm(`shellModes.${mode}`) })
   }]
 })))
+const invalidShellRoles = computed(() => roles.filter(role => shellFilters.value[role].invalid))
 const executionBlockedRoles = computed(() => roles.filter(role =>
   isolationUnavailable.value && policy(role, false).allow_execution && !policy(role).allow_execution
 ))
@@ -318,11 +342,6 @@ function policy(role, applyRuntime = true) {
   if (!['none', 'workspace', 'host'].includes(resolved.filesystem_scope)) {
     resolved.filesystem_scope = defaults.value[role].filesystem_scope
   }
-  const { shell_command_mode: mode = 'blocklist' } = resolved
-  if (applyRuntime && !shellModeValues.includes(mode)) {
-    resolved.shell_command_mode = 'allowlist'
-    resolved.shell_command_allowlist = []
-  }
   resolved.allow_execution = resolved.filesystem_scope !== 'none' && resolved.allow_execution === true
   resolved.allow_network = resolved.allow_execution && resolved.allow_network === true
   if (applyRuntime && isolationUnavailable.value && resolved.allow_execution &&
@@ -335,6 +354,8 @@ function policy(role, applyRuntime = true) {
 function updatePermission(role, changes) {
   const updatedRole = {
     ...policy(role, false),
+    // Repair malformed lists only when the user confirms a Shell filter change.
+    ...('shell_command_mode' in changes ? shellFilters.value[role].repairs : {}),
     ...changes
   }
   if (updatedRole.filesystem_scope === 'none') {

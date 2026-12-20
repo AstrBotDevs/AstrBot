@@ -154,26 +154,24 @@ def get_local_permission_policy(
     )
     mode = role_policy.get("shell_command_mode", "blocklist")
     commands = []
+    filter_error = None
     if mode in ("blocklist", "allowlist"):
         key = f"shell_command_{mode}"
         commands = role_policy.get(key, defaults[key])
         if not isinstance(commands, list) or not all(
             isinstance(item, str) and item.strip() for item in commands
         ):
-            logger.warning(
-                "Invalid computer_use_local_permissions.%s.%s: expected a list of "
-                "non-empty strings. Blocking all local shell commands for this role.",
-                role,
-                key,
-            )
-            mode, commands = "allowlist", []
+            filter_error = f"{key}: expected a list of non-empty strings"
     elif mode != "none":
+        filter_error = "shell_command_mode: expected blocklist, allowlist or none"
+    if filter_error:
         logger.warning(
-            "Invalid computer_use_local_permissions.%s.shell_command_mode: expected "
-            "blocklist, allowlist or none. Blocking all local shell commands for this role.",
+            "Invalid computer_use_local_permissions.%s.%s. Using the default shell blocklist.",
             role,
+            filter_error,
         )
-        mode = "allowlist"
+        mode = "blocklist"
+        commands = defaults["shell_command_blocklist"]
     policy = LocalPermissionPolicy(
         allow_execution=allow_execution,
         allow_network=allow_network,

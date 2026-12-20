@@ -385,6 +385,7 @@
         "shellCommands": "Shell 命令限制",
         "shellEdit": "编辑",
         "shellTitle": "{role} · Shell 命令{mode}",
+        "shellFallback": "{role}的 Shell 命令限制配置无效，当前使用默认黑名单。",
         "shellModes": {
           "blocklist": "黑名单",
           "allowlist": "白名单",

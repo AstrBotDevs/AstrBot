@@ -461,6 +461,7 @@
                 "shellCommands": "Команды Shell",
                 "shellEdit": "Правка",
                 "shellTitle": "{role} · Shell: {mode}",
+                "shellFallback": "Для роли «{role}» неверно задан фильтр команд Shell. Используется стандартный список запретов.",
                 "shellModes": {
                     "blocklist": "Запрет",
                     "allowlist": "Допуск",
