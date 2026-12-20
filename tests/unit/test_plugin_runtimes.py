@@ -883,7 +883,9 @@ async def test_automatic_sdk_runner_grouping(
     names = ["alpha", "beta", "other"]
     for name in names:
         capabilities = [{"id": "message.receive"}]
-        if name == "other":
+        if name == "alpha":
+            capabilities.append({"id": "skill.provide"})
+        elif name == "other":
             capabilities.append({"id": "plugin.reload"})
         write_sdk_plugin(
             Path(manager.plugin_store_path) / name,
