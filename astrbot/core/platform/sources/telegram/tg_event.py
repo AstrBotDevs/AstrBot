@@ -912,6 +912,40 @@ class TelegramPlatformEvent(AstrMessageEvent):
                         logger.warning(f"编辑消息失败(streaming): {e!s}")
                 return False
 
+        async def _deliver_chunks(chunks: list[str], markdown: bool) -> int:
+            nonlocal delta, message_id, current_content
+            delivered = 0
+            if message_id:
+                if await _edit_chunk(chunks[0], markdown):
+                    current_content = chunks[0]
+                    delivered = 1
+                else:
+                    return 0
+            else:
+                msg_id = await _send_chunk(chunks[0], markdown)
+                if msg_id is None:
+                    return 0
+                message_id = msg_id
+                current_content = chunks[0]
+                delivered = 1
+
+            for chunk in chunks[1:]:
+                msg_id = await _send_chunk(chunk, markdown=True)
+                if msg_id is None:
+                    break
+                message_id = msg_id
+                current_content = chunk
+                delivered += 1
+
+            if delivered == len(chunks):
+                delta = chunks[-1]
+            elif delivered > 0:
+                # Keep the undelivered suffix for the next update or finalization.
+                delta = "".join(chunks[delivered:])
+                message_id = None
+                current_content = ""
+            return delivered
+
         async for chain in generator:
             if not isinstance(chain, MessageChain):
                 continue
@@ -961,23 +995,8 @@ class TelegramPlatformEvent(AstrMessageEvent):
                     await self._ensure_typing(user_name, message_thread_id)
                     last_chat_action_time = current_time
                 chunks = self._split_message(delta)
-                use_markdown = len(chunks) > 1
-                if message_id:
-                    if await _edit_chunk(chunks[0], use_markdown):
-                        current_content = chunks[0]
-                else:
-                    msg_id = await _send_chunk(chunks[0], use_markdown)
-                    if msg_id is not None:
-                        message_id = msg_id
-                        current_content = chunks[0]
-                for chunk in chunks[1:]:
-                    msg_id = await _send_chunk(chunk, markdown=True)
-                    if msg_id is not None:
-                        message_id = msg_id
-                        current_content = chunk
-                if len(chunks) > 1:
-                    delta = chunks[-1]
+                await _deliver_chunks(chunks, markdown=len(chunks) > 1)
                 last_edit_time = asyncio.get_running_loop().time()
 
-        if delta and current_content != delta:
-            await _edit_chunk(delta, markdown=True)
+        if delta and (message_id is None or current_content != delta):
+            await _deliver_chunks(self._split_message(delta), markdown=True)

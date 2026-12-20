@@ -1749,3 +1749,37 @@ def test_telegram_split_message_preserves_boundary_whitespace():
         "a" * TelegramPlatformEvent.MAX_MESSAGE_LENGTH,
         "  next",
     ]
+
+
+@pytest.mark.asyncio
+async def test_telegram_streaming_edit_retries_failed_chunk():
+    TelegramPlatformEvent = _load_telegram_platform_event()
+    client = MagicMock()
+    visible = {}
+    next_message_id = 1
+    b_attempts = 0
+
+    async def send_message(**kwargs):
+        nonlocal next_message_id, b_attempts
+        text = kwargs["text"]
+        if text == "b" * 4096 and b_attempts < 2:
+            b_attempts += 1
+            raise Exception("Message is too long")
+        message_id = next_message_id
+        next_message_id += 1
+        visible[message_id] = text
+        return SimpleNamespace(message_id=message_id)
+
+    client.send_message = AsyncMock(side_effect=send_message)
+    client.edit_message_text = AsyncMock()
+    event = TelegramPlatformEvent("msg", MagicMock(), MagicMock(), "session", client)
+    event._ensure_typing = AsyncMock()
+
+    text = "a" * 4096 + "b" * 4096 + "c"
+
+    async def generator():
+        yield MessageChain(chain=[Comp.Plain(text)])
+
+    await event._send_streaming_edit("user", None, {"chat_id": "123456"}, generator())
+
+    assert list(visible.values()) == ["a" * 4096, "b" * 4096, "c"]
