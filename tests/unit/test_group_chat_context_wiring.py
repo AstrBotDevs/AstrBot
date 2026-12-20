@@ -1,11 +1,14 @@
+import asyncio
 import json
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from astrbot.api.message_components import Image, Json, Plain
-from astrbot.api.provider import LLMResponse, Provider
+from astrbot.api.message_components import At, Image, Json, Plain
+from astrbot.api.provider import LLMResponse, Provider, ProviderRequest
+from astrbot.builtin_stars.astrbot import group_chat_context as gcc_module
 from astrbot.builtin_stars.astrbot.group_chat_context import GroupChatContext
 from astrbot.builtin_stars.astrbot.main import Main
 from astrbot.core.config.default import DEFAULT_CONFIG
@@ -75,6 +78,7 @@ async def test_group_image_caption_prompt(
         "image_caption_provider_id": "vision",
         "image_caption_prompt": group_prompt,
     }
+
     async def caption_image(prompt: str, **kwargs: object) -> LLMResponse:
         captions = {
             "detailed": "A blue star on a white background",
@@ -286,7 +290,6 @@ async def test_llm_response_persists_final_complete_chain():
     )
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("card_data", "expected"),
     [
@@ -321,19 +324,18 @@ async def test_llm_response_persists_final_complete_chain():
         ({"app": "com.example.unknown"}, " [Shared Card]"),
     ],
 )
-async def test_format_message_summarizes_json_card(card_data, expected):
+def test_format_message_summarizes_json_card(card_data, expected):
     context = GroupChatContext(MagicMock(), MagicMock())
     event = MagicMock()
     event.message_obj = SimpleNamespace(sender=SimpleNamespace(nickname="Alice"))
     event.get_messages.return_value = [Json(data=card_data)]
 
-    formatted = await context._format_message(event, {})
+    parts, _ = context._format_message(event)
 
-    assert formatted.endswith(expected)
+    assert "".join(parts).endswith(expected)
 
 
-@pytest.mark.asyncio
-async def test_format_message_truncates_long_json_card_fields():
+def test_format_message_truncates_long_json_card_fields():
     context = GroupChatContext(MagicMock(), MagicMock())
     event = MagicMock()
     event.message_obj = SimpleNamespace(sender=SimpleNamespace(nickname="Alice"))
@@ -345,6 +347,464 @@ async def test_format_message_truncates_long_json_card_fields():
         )
     ]
 
-    formatted = await context._format_message(event, {})
+    parts, _ = context._format_message(event)
 
-    assert f"Description: {'a' * 200}...]" in formatted
+    assert f"Description: {'a' * 200}...]" in "".join(parts)
+
+
+def _make_group_event(
+    *parts,
+    sender: str = "member",
+    umo: str = "aiocqhttp:GroupMessage:user_123_group_456",
+):
+    event = make_event(umo)
+    event.get_platform_id.return_value = umo.partition(":")[0]
+    event.get_message_type.return_value = MessageType.GROUP_MESSAGE
+    event.get_self_id.return_value = "bot"
+    event.message_obj.sender = SimpleNamespace(nickname=sender)
+    event.message_obj.message = list(parts)
+    event.get_messages.return_value = event.message_obj.message
+    return event
+
+
+def _make_caption_context(max_cnt: int = 20):
+    gates: dict[str, asyncio.Future[str]] = {}
+    started: asyncio.Queue[str] = asyncio.Queue()
+
+    async def describe(url: str, *_args, **_kwargs) -> str:
+        gates[url] = asyncio.get_running_loop().create_future()
+        started.put_nowait(url)
+        return await gates[url]
+
+    cfg = {
+        "provider_ltm_settings": {
+            "group_icl_enable": True,
+            "group_message_max_cnt": max_cnt,
+            "image_caption": True,
+            "image_caption_provider_id": "caption",
+            "active_reply": {
+                "enable": False,
+                "method": "possibility_reply",
+                "possibility_reply": 0,
+            },
+        },
+        "provider_settings": {"image_caption_prompt": "describe"},
+    }
+    ctx = SimpleNamespace(get_config=lambda **_kw: cfg)
+    group_context = GroupChatContext(None, ctx)
+    group_context.get_image_caption = describe
+    return group_context, ctx, gates, started
+
+
+async def _consume_history(group_context: GroupChatContext, event) -> str:
+    req = ProviderRequest()
+    await group_context.on_req_llm(event, req)
+    return "".join(part.text for part in req.extra_user_content_parts)
+
+
+async def _start_image(
+    gcc: GroupChatContext,
+    started: asyncio.Queue[str],
+    text: str,
+    url: str,
+    *,
+    sender: str = "Alice",
+    umo: str = "aiocqhttp:GroupMessage:user_123_group_456",
+) -> asyncio.Task:
+    task = asyncio.create_task(
+        gcc.handle_message(
+            _make_group_event(Plain(text), Image.fromURL(url), sender=sender, umo=umo)
+        )
+    )
+    assert await asyncio.wait_for(started.get(), timeout=3) == url
+    return task
+
+
+async def _ask(
+    gcc: GroupChatContext,
+    text: str,
+    *,
+    sender: str = "Bob",
+    umo: str = "aiocqhttp:GroupMessage:user_123_group_456",
+) -> str:
+    event = _make_group_event(Plain(text), sender=sender, umo=umo)
+    await gcc.handle_message(event)
+    return await _consume_history(gcc, event)
+
+
+@pytest.mark.asyncio
+async def test_caption_ordering_boundaries_and_timestamp_preservation():
+    """Earlier images keep their arrival position, sender/timestamp, and request
+    boundary even when captions finish out of order or concurrently with Q2.
+    """
+    gcc, _, gates, started = _make_caption_context()
+
+    # Record A, B, then Q1, then C; complete C, B, A in reverse order while Q1 waits.
+    task_a = await _start_image(
+        gcc, started, "first", "https://example.invalid/a", sender="Alice"
+    )
+    task_b = await _start_image(
+        gcc, started, "second", "https://example.invalid/b", sender="Carol"
+    )
+    q1 = _make_group_event(Plain("q1"), sender="Bob")
+    await gcc.handle_message(q1)
+    task_c = await _start_image(
+        gcc, started, "later", "https://example.invalid/c", sender="Dave"
+    )
+
+    wait_q1 = asyncio.create_task(_consume_history(gcc, q1))
+    await asyncio.sleep(0)
+
+    # Complete in reverse order: C -> B -> A.
+    for key, caption, task in [
+        ("https://example.invalid/c", "caption-C", task_c),
+        ("https://example.invalid/b", "caption-B", task_b),
+        ("https://example.invalid/a", "caption-A", task_a),
+    ]:
+        gates[key].set_result(caption)
+        await task
+
+    out1 = await asyncio.wait_for(wait_q1, timeout=3)
+    stamp_a = re.search(r"\[Alice/\d\d:\d\d:\d\d\]:  first \[Image: caption-A\]", out1)
+    assert stamp_a is not None
+    assert out1.index("first [Image: caption-A]") < out1.index(
+        "second [Image: caption-B]"
+    )
+    assert "q1" not in out1 and "caption-C" not in out1
+
+    # Next request gets only C; a third request receives nothing (no re-consumption).
+    out2 = await _ask(gcc, "q2", sender="Eve")
+    assert "later [Image: caption-C]" in out2
+    assert "caption-A" not in out2 and "caption-B" not in out2
+
+    assert await _ask(gcc, "q3", sender="Frank") == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["before_wait", "during_wait"])
+async def test_partial_image_caption_backfill_in_one_message(monkeypatch, stage):
+    """If image A finishes before or during waiting while image B times out in
+    the same message, the current request keeps A's caption and B's placeholder
+    at their original slots without duplicating the message on the next turn.
+    """
+    monkeypatch.setattr(gcc_module, "_CAPTION_WAIT_SECONDS", 0.06)
+    gcc, _, gates, started = _make_caption_context()
+    url_a = "https://example.invalid/a"
+    url_b = "https://example.invalid/b"
+
+    source = _make_group_event(
+        Plain("both-images"),
+        Image.fromURL(url_a),
+        At(qq="bot", name="Bot"),
+        Image.fromURL(url_b),
+        sender="Alice",
+    )
+    producer = asyncio.create_task(gcc.handle_message(source))
+    assert await asyncio.wait_for(started.get(), timeout=3) == url_a
+
+    if stage == "before_wait":
+        gates[url_a].set_result("caption A")
+        assert await asyncio.wait_for(started.get(), timeout=3) == url_b
+
+    q1 = _make_group_event(Plain("compare"), sender="Bob")
+    await gcc.handle_message(q1)
+
+    if stage == "before_wait":
+        out1 = await asyncio.wait_for(_consume_history(gcc, q1), timeout=3)
+    else:
+        consumer = asyncio.create_task(_consume_history(gcc, q1))
+        await asyncio.sleep(0)
+        gates[url_a].set_result("caption A")
+        assert await asyncio.wait_for(started.get(), timeout=3) == url_b
+        out1 = await asyncio.wait_for(consumer, timeout=3)
+
+    assert not producer.done()
+    assert "⚠️[DIRECTED AT YOU]" in out1
+    assert out1.count("both-images") == 1
+    assert "both-images [Image: caption A] [At: Bot] [Image]" in out1
+    assert "caption B" not in out1
+
+    gates[url_b].set_result("caption B")
+    await asyncio.wait_for(producer, timeout=3)
+
+    assert await _ask(gcc, "next", sender="Carol") == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome", ["error", "provider_timeout", "wait_timeout", "cancel"]
+)
+async def test_unavailable_caption_keeps_placeholder(monkeypatch, outcome):
+    """Provider errors, provider timeouts, wait timeouts, and producer
+    cancellations all preserve the [Image] placeholder without leaking later.
+    """
+    monkeypatch.setattr(gcc_module, "_CAPTION_WAIT_SECONDS", 0.03)
+    gcc, _, gates, started = _make_caption_context()
+    url_a = "https://example.invalid/a"
+
+    producer = await _start_image(gcc, started, "photo A", url_a, sender="Alice")
+
+    if outcome == "error":
+        gates[url_a].set_exception(RuntimeError("caption unavailable"))
+        await producer
+    elif outcome == "provider_timeout":
+        gates[url_a].set_exception(TimeoutError("provider HTTP timeout"))
+        await producer
+    elif outcome == "cancel":
+        producer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await producer
+
+    out1 = await asyncio.wait_for(_ask(gcc, "q1", sender="Bob"), timeout=3)
+    assert "photo A [Image]" in out1
+
+    if outcome == "wait_timeout":
+        assert not producer.done()
+        gates[url_a].set_result("late caption")
+        await asyncio.wait_for(producer, timeout=3)
+
+    assert await _ask(gcc, "q2", sender="Carol") == ""
+
+
+@pytest.mark.asyncio
+async def test_multiple_pending_images_share_single_wait_budget(monkeypatch):
+    """Four pending image messages share a single request wait budget, keep
+    completed captions, and subsequent requests do not wait again.
+    """
+    monkeypatch.setattr(gcc_module, "_CAPTION_WAIT_SECONDS", 0.06)
+    gcc, _, gates, started = _make_caption_context()
+    urls = [f"https://example.invalid/{i}" for i in range(4)]
+
+    tasks = [
+        asyncio.create_task(
+            gcc.handle_message(
+                _make_group_event(Plain(f"msg-{i}"), Image.fromURL(url), sender="Alice")
+            )
+        )
+        for i, url in enumerate(urls)
+    ]
+    for _ in urls:
+        await asyncio.wait_for(started.get(), timeout=3)
+
+    q1 = _make_group_event(Plain("q1"), sender="Bob")
+    await gcc.handle_message(q1)
+    consumer = asyncio.create_task(_consume_history(gcc, q1))
+    await asyncio.sleep(0)
+    gates[urls[0]].set_result("caption 0")
+    await asyncio.wait_for(tasks[0], timeout=3)
+
+    loop = asyncio.get_running_loop()
+    t0 = loop.time()
+    out1 = await asyncio.wait_for(consumer, timeout=3)
+    elapsed1 = loop.time() - t0
+    assert elapsed1 < 0.25
+    assert "msg-0 [Image: caption 0]" in out1
+    assert out1.count("[Image]") == 3
+
+    t1 = loop.time()
+    out2 = await _ask(gcc, "q2", sender="Carol")
+    assert loop.time() - t1 < 0.05
+    assert out2 == ""
+
+    for url in urls[1:]:
+        gates[url].set_result("late")
+    await asyncio.gather(*tasks[1:])
+
+
+@pytest.mark.asyncio
+async def test_waiting_request_cancellation_restores_history_and_propagates_error():
+    """Cancelling while waiting propagates CancelledError through
+    Main.decorate_llm_req, leaves the producer running, and restores the
+    undelivered history in arrival order for the next request.
+    """
+    gcc, ctx, gates, started = _make_caption_context()
+    main = Main.__new__(Main)
+    main.group_chat_context = gcc
+    main.context = ctx
+
+    url_a = "https://example.invalid/a"
+    producer = await _start_image(gcc, started, "before-cancel", url_a, sender="Alice")
+
+    q1 = _make_group_event(Plain("cancelled-question"), sender="Bob")
+    await gcc.handle_message(q1)
+    req1 = ProviderRequest()
+    waiting = asyncio.create_task(main.decorate_llm_req(q1, req1))
+    await asyncio.sleep(0)
+    assert not waiting.done()
+
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+
+    assert req1.extra_user_content_parts == []
+    assert not producer.done()
+
+    gates[url_a].set_result("caption-A")
+    await asyncio.wait_for(producer, timeout=3)
+
+    out2 = await _ask(gcc, "q2", sender="Carol")
+    assert "before-cancel [Image: caption-A]" in out2
+    assert "cancelled-question" in out2
+    assert out2.index("before-cancel [Image: caption-A]") < out2.index(
+        "cancelled-question"
+    )
+
+    assert await _ask(gcc, "q3", sender="Dave") == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "q1_cancel_then_q2_commit",
+        "q2_commit_then_q1_cancel",
+        "both_cancel_q1_first",
+        "both_cancel_q2_first",
+        "q2_commit_then_q1_complete",
+    ],
+)
+async def test_concurrent_cancel_and_commit_orders_remain_consistent(scenario):
+    """Order-symmetric waiting-phase rollback keeps undelivered records
+    consistent across cancel/commit interleavings without duplicating them.
+    """
+    gcc, _, gates, started = _make_caption_context()
+    url_a = "https://example.invalid/a"
+    url_c = "https://example.invalid/c"
+
+    task_a = await _start_image(gcc, started, "msg-A", url_a, sender="Alice")
+    q1 = _make_group_event(Plain("Q1"), sender="Bob")
+    await gcc.handle_message(q1)
+    wait_q1 = asyncio.create_task(_consume_history(gcc, q1))
+    await asyncio.sleep(0)
+
+    task_c = await _start_image(gcc, started, "msg-C", url_c, sender="Carol")
+    q2 = _make_group_event(Plain("Q2"), sender="Dave")
+    await gcc.handle_message(q2)
+    wait_q2 = asyncio.create_task(_consume_history(gcc, q2))
+    await asyncio.sleep(0)
+
+    if scenario in {"q1_cancel_then_q2_commit", "q2_commit_then_q1_cancel"}:
+        if scenario == "q1_cancel_then_q2_commit":
+            wait_q1.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await wait_q1
+            gates[url_c].set_result("caption-C")
+            await task_c
+            out2 = await wait_q2
+        else:
+            gates[url_c].set_result("caption-C")
+            await task_c
+            out2 = await wait_q2
+            wait_q1.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await wait_q1
+        assert "msg-C [Image: caption-C]" in out2
+        assert "msg-A" not in out2 and "Q1" not in out2
+        gates[url_a].set_result("caption-A")
+        await task_a
+        out3 = await _ask(gcc, "Q3", sender="Eve")
+        assert out3.index("msg-A [Image: caption-A]") < out3.index("Q1")
+        assert "caption-C" not in out3
+    elif scenario in {"both_cancel_q1_first", "both_cancel_q2_first"}:
+        first, second = (
+            (wait_q1, wait_q2)
+            if scenario == "both_cancel_q1_first"
+            else (wait_q2, wait_q1)
+        )
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        second.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await second
+        gates[url_a].set_result("caption-A")
+        gates[url_c].set_result("caption-C")
+        await asyncio.gather(task_a, task_c)
+        out3 = await _ask(gcc, "Q3", sender="Eve")
+        assert (
+            out3.index("msg-A [Image: caption-A]")
+            < out3.index("Q1")
+            < out3.index("msg-C [Image: caption-C]")
+            < out3.index("Q2")
+        )
+    else:
+        gates[url_c].set_result("caption-C")
+        await task_c
+        out2 = await wait_q2
+        gates[url_a].set_result("caption-A")
+        await task_a
+        out1 = await wait_q1
+        assert "msg-C [Image: caption-C]" in out2
+        assert "msg-A" not in out2 and "Q1" not in out2
+        assert "msg-A [Image: caption-A]" in out1
+        assert "caption-C" not in out1 and "Q1" not in out1
+        assert await _ask(gcc, "Q3", sender="Eve") == ""
+
+    assert await _ask(gcc, "Q4", sender="Frank") == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "clear_in_flight",
+        "clear_during_wait",
+        "clear_before_cancel",
+        "clear_platform",
+        "evict_in_flight",
+        "evict_on_cancel_rollback",
+    ],
+)
+async def test_retired_or_evicted_records_cannot_return(mode):
+    """Session clearing, platform cleanup, and buffer eviction must prevent
+    retired records from reappearing after late captions or cancelled waits.
+    """
+    max_cnt = 2 if mode.startswith("evict_") else 20
+    gcc, _, gates, started = _make_caption_context(max_cnt=max_cnt)
+    umo = "aiocqhttp:GroupMessage:user_123_group_456"
+    url_old = "https://example.invalid/old"
+
+    producer = await _start_image(
+        gcc, started, "old-msg", url_old, sender="Alice", umo=umo
+    )
+
+    if mode in {"clear_in_flight", "clear_platform"}:
+        if mode == "clear_in_flight":
+            gcc.clear_session(umo)
+        else:
+            gcc.clear_platform("aiocqhttp")
+        await gcc.handle_message(_make_group_event(Plain("new-msg"), umo=umo))
+        gates[url_old].set_result("old-caption")
+        await producer
+    elif mode == "clear_during_wait":
+        q1 = _make_group_event(Plain("q1"), sender="Bob", umo=umo)
+        await gcc.handle_message(q1)
+        waiter = asyncio.create_task(_consume_history(gcc, q1))
+        await asyncio.sleep(0)
+        gcc.clear_session(umo)
+        gates[url_old].set_result("old-caption")
+        await producer
+        assert await waiter == ""
+        await gcc.handle_message(_make_group_event(Plain("new-msg"), umo=umo))
+    elif mode == "evict_in_flight":
+        await gcc.handle_message(_make_group_event(Plain("filler"), umo=umo))
+        await gcc.handle_message(_make_group_event(Plain("new-msg"), umo=umo))
+        gates[url_old].set_result("old-caption")
+        await producer
+    else:
+        q1 = _make_group_event(Plain("q1"), sender="Bob", umo=umo)
+        await gcc.handle_message(q1)
+        waiter = asyncio.create_task(_consume_history(gcc, q1))
+        await asyncio.sleep(0)
+        if mode == "clear_before_cancel":
+            gcc.clear_session(umo)
+        await gcc.handle_message(_make_group_event(Plain("new-msg"), umo=umo))
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        gates[url_old].set_result("old-caption")
+        await producer
+
+    out = await _ask(gcc, "final", sender="Eve", umo=umo)
+    assert "new-msg" in out
+    assert "old-msg" not in out and "old-caption" not in out
