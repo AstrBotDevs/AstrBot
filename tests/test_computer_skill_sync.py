@@ -168,7 +168,7 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
     from astrbot.core.provider.entities import ProviderRequest
     from astrbot.core.skills import skill_manager
     from astrbot.core.star import agent_capabilities
-    from astrbot.core.star.star import StarMetadata
+    from astrbot.core.star.star import PluginRuntimeKind, StarMetadata
 
     skills_root = tmp_path / "skills"
     plugins_root = tmp_path / "plugins"
@@ -181,7 +181,18 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
         )
         for author in ("alice", "bob")
     ]
+    cached = tmp_path.resolve() / "cache" / "verified"
+    remote = StarMetadata(
+        name="demo",
+        author="carol",
+        root_dir_name="remote",
+        runtime_kind=PluginRuntimeKind.SDK,
+        _external=True,
+        sdk_skill_dirs={"demo-skill": cached},
+    )
+    active_plugins.append(remote)
     host_files = {
+        cached / "SKILL.md": "Remote skill",
         skills_root / "demo-skill" / "SKILL.md": "Local skill",
         plugins_root / "alice_demo/skills/demo-skill/skill.md": "Alice skill",
         plugins_root / "bob_demo/skills/demo-skill/SKILL.md": "Bob skill",
@@ -191,6 +202,8 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
     for path, description in host_files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"---\ndescription: {description}\n---\n", encoding="utf-8")
+    (cached / "scripts").mkdir()
+    (cached / "scripts" / "run.py").write_bytes(b"print(1)")
     (sandbox_skills / ".astrbot_managed_skills.json").write_text(
         '{"managed_skills":["old-managed-skill"]}', encoding="utf-8"
     )
@@ -207,7 +220,8 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
     async def run_sandbox_command(command: str):
         if command == "mkdir -p skills":  # already created by the sandbox fixture
             return {"success": True}
-        result = subprocess.run(
+        result = await asyncio.to_thread(
+            subprocess.run,
             [sys.executable, "-c", _extract_embedded_python(command)],
             cwd=sandbox,
             capture_output=True,
@@ -229,24 +243,29 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
         encoding="utf-8",
     )
     legacy_skills = manager.list_skills(runtime="sandbox", include_same_names=True)
-    assert len(legacy_skills) == 3
+    assert len(legacy_skills) == 4
     assert all(not skill.sandbox_exists for skill in legacy_skills if skill.plugin_id)
 
     await computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter))
 
     skills = manager.list_skills(runtime="sandbox", include_same_names=True)
-    assert len(skills) == 4
+    assert len(skills) == 5
     assert all(skill.sandbox_exists for skill in skills)
     assert not (sandbox_skills / "old-managed-skill").exists()
     assert {skill.description for skill in skills} == {
         "Local skill",
         "Alice skill",
         "Bob skill",
+        "Remote skill",
         "Built-in skill",
     }
     by_description = {skill.description: skill for skill in skills}
     for skill in by_description.values():
         assert skill.description in Path(skill.path).read_text(encoding="utf-8")
+
+    remote_skill = by_description["Remote skill"]
+    script = Path(remote_skill.path).parent / "scripts" / "run.py"
+    assert script.read_bytes() == b"print(1)"
 
     alice = {
         "kind": "skill",
@@ -256,8 +275,9 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
     }
     bob = {**alice, "source_id": "bob/demo", "items": None}
     cases = (
-        (None, ("Local skill", "Alice skill", "Bob skill")),
+        (None, ("Local skill", "Alice skill", "Bob skill", "Remote skill")),
         ([alice], ("Alice skill",)),
+        ([{**alice, "source_id": "carol/demo"}], ("Remote skill",)),
         (["demo-skill", alice, bob], ("Alice skill", "Bob skill")),
     )
     for selection, expected in cases:
@@ -284,6 +304,20 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
     selected = by_description["Alice skill"]
     assert not Path(selected.path).exists()
     assert all(Path(skill.path).exists() for skill in skills if skill != selected)
+
+    # A reconnect can revoke a Skill after the current turn was prepared.
+    remote.sdk_skill_dirs = {}
+    await computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter))
+    assert not script.exists()
+    req = ProviderRequest(system_prompt="")
+    await apply_skills(
+        req,
+        {"computer_use_runtime": "sandbox"},
+        None,
+        None,
+        plugin_skills=[remote_skill],
+    )
+    assert "Remote skill" not in req.system_prompt
 
 
 def test_sync_skills_skips_inactive_plugin_provided_skills(

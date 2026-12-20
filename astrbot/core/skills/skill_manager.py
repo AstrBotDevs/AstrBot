@@ -10,6 +10,7 @@ import tempfile
 import uuid
 import zipfile
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -356,6 +357,101 @@ def build_skills_prompt(skills: list[SkillInfo]) -> str:
     )
 
 
+def iter_plugin_skill_roots(
+    plugins_root: Path,
+    plugin_skills: list[SkillInfo] | None = None,
+) -> Iterator[tuple[str, str | None, Path]]:
+    """Find plugin roots for the inventory and restricted read access.
+
+    Args:
+        plugins_root: The installation directory for non-builtin plugins.
+        plugin_skills: Authorized session contributions, or None for inventory.
+
+    Yields:
+        Installation name, SDK Skill name, and its read-only directory.
+        For in-process plugins the name is None and the directory contains
+        the plugin's entire skills inventory.
+    """
+    from astrbot.core.star.sdk_plugin_metadata import is_sdk_plugin_dir
+    from astrbot.core.star.star import PluginRuntimeKind, star_registry
+
+    registered = {p.root_dir_name: p for p in star_registry if p.root_dir_name}
+    authorized = (
+        {(s.plugin_name, s.plugin_id, s.name) for s in plugin_skills if s.active}
+        if plugin_skills is not None
+        else None
+    )
+    try:
+        installations = (
+            {p.name for p in plugins_root.iterdir()} if plugins_root.is_dir() else set()
+        )
+    except OSError as exc:
+        logger.warning(f"Cannot list plugin directory {plugins_root}: {exc}")
+        installations = set()
+
+    # A remote slot has no installation directory. Never fall back to a
+    # same-named local directory, even before a remote sync has completed.
+    installations.update(
+        name for name, plugin in registered.items() if plugin._external
+    )
+    for installation in sorted(installations):
+        plugin = registered.get(installation)
+        root = plugins_root / installation / "skills"
+        try:
+            if not plugin or plugin.runtime_kind != PluginRuntimeKind.SDK:
+                # A failed SDK installation can leave only its manifest on
+                # disk. It must not regain access through legacy discovery.
+                if root.is_dir() and (
+                    plugin is not None or not is_sdk_plugin_dir(root.parent)
+                ):
+                    yield installation, None, root
+                continue
+            if not plugin.activated:
+                continue
+            if plugin._external:
+                candidates = plugin.sdk_skill_dirs or {}
+            elif (
+                plugin.sdk_skill_dirs is None
+                and root.is_dir()
+                and not (root.is_symlink() or root.is_junction())
+            ):
+                if _normalize_skill_markdown_path(root, rename_legacy=False):
+                    candidates = {plugin.name or "": root}
+                else:
+                    candidates = {p.name: p for p in root.iterdir() if p.is_dir()}
+            else:
+                continue
+        except OSError as exc:
+            logger.warning(f"Skip unreadable plugin skills directory {root}: {exc}")
+            continue
+
+        if not candidates:
+            continue
+        from astrbot_sdk.errors import InvalidRequest
+        from astrbot_sdk.resources import validate_skill_name
+
+        for name, directory in sorted(candidates.items()):
+            if (
+                authorized is not None
+                and (installation, plugin.plugin_id, name) not in authorized
+            ):
+                continue
+            try:
+                validate_skill_name(name)
+                if directory.is_symlink() or directory.is_junction():
+                    continue
+                if (
+                    plugin._external
+                    and directory.resolve(strict=True) != directory.absolute()
+                ):
+                    continue
+                entry = _normalize_skill_markdown_path(directory, rename_legacy=False)
+                if entry and not entry.is_symlink() and entry.is_file():
+                    yield installation, name, directory
+            except (InvalidRequest, OSError) as exc:
+                logger.warning(f"Skip invalid SDK Skill directory {directory}: {exc}")
+
+
 class SkillManager:
     def __init__(
         self,
@@ -371,21 +467,6 @@ class SkillManager:
 
     def _iter_plugin_skill_dirs(self) -> list[tuple[str, str, Path, bool]]:
         """Return plugin-provided skill directories and preset status."""
-        plugin_dirs: list[tuple[Path, bool]] = []
-        plugins_root = Path(self.plugins_root)
-        try:
-            if plugins_root.is_dir():
-                for plugin_dir in plugins_root.iterdir():
-                    try:
-                        if plugin_dir.is_dir():
-                            plugin_dirs.append((plugin_dir, False))
-                    except OSError as exc:
-                        logger.warning(
-                            f"Skip unreadable plugin directory {plugin_dir}: {exc}"
-                        )
-        except OSError as exc:
-            logger.warning(f"Cannot list plugin directory {plugins_root}: {exc}")
-
         from astrbot.core.star.star import star_registry
 
         builtin_plugins_root = Path(get_astrbot_builtin_plugin_path())
@@ -394,21 +475,21 @@ class SkillManager:
             for metadata in star_registry
             if metadata.reserved and metadata.root_dir_name
         }
-        for plugin_name in builtin_plugin_names:
-            plugin_dir = builtin_plugins_root / plugin_name
-            try:
-                if plugin_dir.is_dir():
-                    plugin_dirs.append((plugin_dir, True))
-            except OSError as exc:
-                logger.warning(f"Skip unreadable plugin directory {plugin_dir}: {exc}")
-
+        plugin_dirs: list[tuple[str, str | None, Path, bool]] = [
+            (name, None, builtin_plugins_root / name / "skills", True)
+            for name in sorted(builtin_plugin_names)
+        ]
+        plugin_dirs.extend(
+            (plugin_name, skill_name, root, False)
+            for plugin_name, skill_name, root in iter_plugin_skill_roots(
+                Path(self.plugins_root)
+            )
+        )
         result: list[tuple[str, str, Path, bool]] = []
-        for plugin_dir, preset in sorted(
-            plugin_dirs,
-            key=lambda item: (not item[1], item[0].name),
-        ):
-            plugin_name = plugin_dir.name
-            skills_dir = plugin_dir / "skills"
+        for plugin_name, sdk_name, skills_dir, preset in plugin_dirs:
+            if sdk_name is not None:
+                result.append((sdk_name, plugin_name, skills_dir, preset))
+                continue
             try:
                 if not skills_dir.is_dir():
                     continue
@@ -627,16 +708,14 @@ class SkillManager:
             return the path as it would appear in the sandbox environment,
             otherwise return the local filesystem path.
         """
-        from astrbot.core.star.star import star_registry
+        from astrbot.core.star.star import PluginRuntimeKind, star_registry
 
         skill_configs = self._legacy_switches()
         scoped = {
             row.key: row.value["val"] for row in sp.range_get(SETTINGS_SCOPE, "global")
         }
         plugins = {
-            entry.root_dir_name: entry.plugin_id
-            for entry in star_registry
-            if entry.root_dir_name
+            entry.root_dir_name: entry for entry in star_registry if entry.root_dir_name
         }
         skills_by_name: dict[str, SkillInfo] = {}
 
@@ -728,9 +807,9 @@ class SkillManager:
             skill_dir,
             preset,
         ) in self._iter_plugin_skill_dirs():
-            ref = ResourceRef(
-                "skill", "plugin", plugins.get(plugin_name, plugin_name), skill_name
-            )
+            plugin = plugins.get(plugin_name)
+            plugin_id = plugin.plugin_id if plugin else None
+            ref = ResourceRef("skill", "plugin", plugin_id or plugin_name, skill_name)
             if (ref.key if include_same_names else skill_name) in skills_by_name:
                 continue
             try:
@@ -754,8 +833,13 @@ class SkillManager:
                 continue
             description = ""
             try:
-                content = skill_md.read_text(encoding="utf-8")
-                description = _parse_frontmatter_description(content)
+                if plugin and plugin.runtime_kind == PluginRuntimeKind.SDK:
+                    from astrbot_sdk.resources import read_skill_description
+
+                    description = read_skill_description(skill_md)
+                else:
+                    content = skill_md.read_text(encoding="utf-8")
+                    description = _parse_frontmatter_description(content)
             except Exception:
                 description = ""
             sandbox_dir = sandbox_skill_directory(skill_name, ref.source_id)
@@ -777,7 +861,7 @@ class SkillManager:
                 local_exists=True,
                 sandbox_exists=sandbox_exists,
                 plugin_name=plugin_name,
-                plugin_id=plugins.get(plugin_name),
+                plugin_id=plugin_id,
                 readonly=True,
                 preset=preset,
             )
