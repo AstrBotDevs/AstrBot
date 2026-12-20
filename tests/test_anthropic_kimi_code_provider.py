@@ -973,3 +973,54 @@ async def test_text_chat_merges_multiple_system_messages(monkeypatch):
         {"type": "text", "text": "You are Miko."},
         {"type": "text", "text": "File Extract Results: 12 months."},
     ]
+
+
+@pytest.mark.asyncio
+async def test_text_chat_converts_non_text_system_blocks(monkeypatch):
+    monkeypatch.setattr(anthropic_source, "AsyncAnthropic", _FakeAsyncAnthropic)
+
+    provider = anthropic_source.ProviderAnthropic(
+        provider_config={
+            "id": "anthropic-test",
+            "type": "anthropic_chat_completion",
+            "model": "claude-test",
+            "key": ["test-key"],
+        },
+        provider_settings={},
+    )
+
+    captured_payloads: dict[str, object] = {}
+
+    async def fake_query(payloads, tools, *, request_max_retries=None):
+        captured_payloads.update(payloads)
+        return LLMResponse(role="assistant", completion_text="ok")
+
+    monkeypatch.setattr(provider, "_query", fake_query)
+
+    await provider.text_chat(
+        prompt="hello",
+        contexts=[
+            {
+                "role": "system",
+                "content": [
+                    {"type": "text", "text": "Persona."},
+                    {"type": "think", "think": "reasoning"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "data:image/png;base64,abc"},
+                    },
+                    {
+                        "type": "audio_url",
+                        "audio_url": {"url": "data:audio/wav;base64,abc"},
+                    },
+                ],
+            }
+        ],
+    )
+
+    assert captured_payloads["system"] == [
+        {"type": "text", "text": "Persona."},
+        {"type": "text", "text": "reasoning"},
+        {"type": "text", "text": "[Image Attachment]"},
+        {"type": "text", "text": "[Audio Attachment]"},
+    ]

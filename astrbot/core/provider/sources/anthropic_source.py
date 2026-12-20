@@ -187,6 +187,47 @@ class ProviderAnthropic(Provider):
                 "type": "enabled",
             }
 
+    @staticmethod
+    def _system_prompt_blocks(content: Any) -> list[dict]:
+        if isinstance(content, str):
+            return [{"type": "text", "text": content or "<empty system prompt>"}]
+        if isinstance(content, list):
+            blocks = []
+            for part in content:
+                if isinstance(part, str):
+                    blocks.append({"type": "text", "text": part})
+                    continue
+                if not isinstance(part, dict):
+                    blocks.append({"type": "text", "text": str(part)})
+                    continue
+                part_type = part.get("type")
+                if part_type == "text":
+                    if part.get("text") is not None:
+                        blocks.append({"type": "text", "text": str(part["text"])})
+                elif part_type == "think":
+                    if part.get("think"):
+                        blocks.append({"type": "text", "text": str(part["think"])})
+                elif part_type in {"image_url", "image"}:
+                    blocks.append({"type": "text", "text": "[Image Attachment]"})
+                elif part_type in {"audio_url", "audio", "input_audio"}:
+                    blocks.append({"type": "text", "text": "[Audio Attachment]"})
+                else:
+                    blocks.append(
+                        {
+                            "type": "text",
+                            "text": f"[Unsupported system content: {part_type or 'unknown'}]",
+                        }
+                    )
+            if blocks:
+                return blocks
+            return [{"type": "text", "text": "<empty system prompt>"}]
+        return [
+            {
+                "type": "text",
+                "text": str(content) if content else "<empty system prompt>",
+            }
+        ]
+
     def _prepare_payload(self, messages: list[dict]):
         """准备 Anthropic API 的请求 payload
 
@@ -201,27 +242,7 @@ class ProviderAnthropic(Provider):
         new_messages = []
         for message in messages:
             if message["role"] == "system":
-                content = message["content"]
-                if isinstance(content, list):
-                    if content:
-                        system_prompt.extend(content)
-                    else:
-                        system_prompt.append(
-                            {"type": "text", "text": "<empty system prompt>"}
-                        )
-                elif isinstance(content, str):
-                    system_prompt.append(
-                        {"type": "text", "text": content or "<empty system prompt>"}
-                    )
-                else:
-                    system_prompt.append(
-                        {
-                            "type": "text",
-                            "text": str(content)
-                            if content
-                            else "<empty system prompt>",
-                        }
-                    )
+                system_prompt.extend(self._system_prompt_blocks(message["content"]))
             elif message["role"] == "assistant":
                 blocks = []
                 reasoning_content = ""
