@@ -964,6 +964,7 @@ async def test_text_chat_merges_multiple_system_messages(monkeypatch):
             {
                 "role": "system",
                 "content": "File Extract Results: 12 months.",
+                "_no_save": True,
             }
         ],
     )

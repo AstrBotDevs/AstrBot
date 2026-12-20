@@ -171,6 +171,7 @@ async def _apply_file_extract(
                     "File Extract Results of user uploaded files:\n"
                     f"{file_content}\nFile Name: {file_name or 'Unknown'}"
                 ),
+                "_no_save": True,
             },
         )
 
