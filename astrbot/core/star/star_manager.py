@@ -1045,7 +1045,6 @@ class PluginManager:
                 author=metadata["author"],
                 runtime_kind=runtime_kind,
                 _external=external is not None,
-                sdk_skill_dirs={} if runtime_kind is PluginRuntimeKind.SDK else None,
                 contributors=contributors,
                 links=links,
                 desc=metadata["desc"],

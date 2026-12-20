@@ -127,11 +127,9 @@ class StarMetadata:
     _external: bool = field(default=False, repr=False, compare=False)
     """Whether the installation is a remote slot with no local plugin directory."""
 
-    sdk_skill_dirs: dict[str, Path] | None = field(
-        default=None, repr=False, compare=False
-    )
-    """Verified SDK Skill directories, empty if denied or pending. Only local
-    installations may use None to discover Skills directly from disk.
+    skills: dict[str, Path] | None = field(default=None, repr=False, compare=False)
+    """Skill name to directory for this installation. None until the runtime
+    provides access, an empty mapping for an installation without Skills.
     """
 
     _activity: PluginActivity = field(

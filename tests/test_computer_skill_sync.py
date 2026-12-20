@@ -192,7 +192,7 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
         root_dir_name="remote",
         runtime_kind=PluginRuntimeKind.SDK,
         _external=True,
-        sdk_skill_dirs={"demo-skill": cached},
+        skills={"demo-skill": cached},
     )
     active_plugins.append(remote)
     host_files = {
@@ -323,7 +323,7 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
         assert script.is_file() is active
 
     # A reconnect can revoke a Skill after the current turn was prepared.
-    remote.sdk_skill_dirs = {}
+    remote.skills = None
     await computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter))
     assert not script.exists()
     req = ProviderRequest(system_prompt="")

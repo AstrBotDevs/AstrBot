@@ -1231,13 +1231,12 @@ async def test_restricted_sdk_reads_require_a_live_authorized_skill(
         root_dir_name="remote",
         runtime_kind=PluginRuntimeKind.SDK,
         _external=True,
-        sdk_skill_dirs={"report": active},
+        skills={"report": active},
     )
     denied = StarMetadata(
         name="denied",
         root_dir_name="denied",
         runtime_kind=PluginRuntimeKind.SDK,
-        sdk_skill_dirs={},
     )
     monkeypatch.setattr(star, "star_registry", [remote, denied])
     manager = SkillManager(
@@ -1260,6 +1259,6 @@ async def test_restricted_sdk_reads_require_a_live_authorized_skill(
     assert "Write access is restricted" in result
     assert reference.read_text(encoding="utf-8") == "Skill content"
 
-    remote.sdk_skill_dirs = {}
+    remote.skills = None
     assert not manager.list_skills()
     assert "Read access is restricted" in await read(context, path=str(reference))

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from astrbot_sdk.errors import HostUnavailable, InvalidRequest
 
 from astrbot.core import logger
+from astrbot.core.skills.skill_manager import discover_local_skills
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 from ..plugin_data import prepare_plugin_data
@@ -140,15 +141,19 @@ class SDKPluginRuntime:
         if self._handshake is None or self._cache is not None:
             self.metadata.views = self._declared_views
             await self.views.load(self.root, self.metadata, current)
+        skills = None
         if self._cache is not None:
-            # The SDK checks both the declared and granted capability before
-            # returning a handshake containing remote Skills.
-            skills = await self._cache.sync_skills(client, current.skills)
+            # Even when the grant is withdrawn, prune any previous downloads.
+            synced = await self._cache.sync_skills(client, current.skills)
             await asyncio.to_thread(
-                self._cache.prune, skills, {f.digest for f in self.views.files.values()}
+                self._cache.prune, synced, {f.digest for f in self.views.files.values()}
             )
-        else:
-            skills = None if self.host.grants.has("skill.provide") else {}
+            if "skill.provide" in current.capabilities:
+                skills = synced
+        elif self.host.grants.has("skill.provide"):
+            skills = await asyncio.to_thread(
+                discover_local_skills, self.root, current.name, sdk=True
+            )
 
         if self._client() is not client:
             raise HostUnavailable("Runner connection expired")
@@ -172,12 +177,12 @@ class SDKPluginRuntime:
         """Refresh existing sandbox snapshots on publication or withdrawal.
 
         Args:
-            directories: Verified remote paths, None for a granted local plugin,
-                or an empty mapping if unavailable.
+            directories: Local or synchronized directories, or None on withdrawal.
         """
-        if self.metadata.sdk_skill_dirs == directories:
+        previous = self.metadata.skills
+        self.metadata.skills = directories
+        if (previous or {}) == (directories or {}):
             return
-        self.metadata.sdk_skill_dirs = directories
         from astrbot.core.astr_agent_runtime.computer.computer_client import (
             sync_skills_to_active_sandboxes,
         )
@@ -217,7 +222,7 @@ class SDKPluginRuntime:
         self.host.context.service._remove(self.metadata)
         self.bindings.clear_dynamic()
         await self.host.clear_runner_state()
-        await self._set_skills({})
+        await self._set_skills(None)
 
     async def stop(self) -> None:
         """Release all bindings, including partial registration after startup failure."""
@@ -232,7 +237,7 @@ class SDKPluginRuntime:
             self._handshake = None
             self.bindings.close()
             await self.host.clear_runner_state()
-            await self._set_skills({})
+            await self._set_skills(None)
 
     def _mark_circuit_open(self) -> None:
         self.metadata.error = "plugin runner crashed repeatedly; circuit opened (reload the plugin to retry)"

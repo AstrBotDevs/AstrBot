@@ -178,7 +178,7 @@ async def test_external_skill_and_view_resources(
         if session.connecting:
             await asyncio.wait_for(session.connecting, 10)
         assert plugin.initialized
-        refreshed = plugin.sdk_skill_dirs["report"]
+        refreshed = plugin.skills["report"]
         assert not cached.exists()
         assert not (refreshed / "references" / "format.md").exists()
         assert (refreshed / "scripts" / "run.py").read_bytes() == b"print(2)"

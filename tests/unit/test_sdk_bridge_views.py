@@ -78,6 +78,7 @@ async def test_local_sdk_views_and_skills_use_installed_files(
     try:
         await bridge.start()
         metadata = star_map[bridge.module_path]
+        assert metadata.skills == {"report": skill.parent}
         bridge.context.get_all_stars.return_value = [metadata]
         service = PluginPageService(bridge.manager)
         pages = await service.discover_plugin_pages(metadata)

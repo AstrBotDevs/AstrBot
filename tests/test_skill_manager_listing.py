@@ -106,6 +106,7 @@ def test_sdk_skill_inventory_reads_only_granted_and_bounded_local_metadata(
         author="alice",
         root_dir_name="installed",
         runtime_kind=PluginRuntimeKind.SDK,
+        skills={},
     )
     monkeypatch.setattr(star, "star_registry", [plugin])
     root = tmp_path / "plugins" / "installed" / "skills"
@@ -131,7 +132,7 @@ def test_sdk_skill_inventory_reads_only_granted_and_bounded_local_metadata(
     direct.unlink()
     (skill,) = manager.list_skills()
     assert skill.name == "large" and skill.description == ""
-    plugin.sdk_skill_dirs = {}
+    plugin.skills = None
     assert not manager.list_skills()
     # A failed installation without a live registry entry is still an SDK plugin.
     star.star_registry.clear()
