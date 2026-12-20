@@ -1,5 +1,6 @@
 """Misskey 平台适配器通用工具函数"""
 
+import re
 from typing import Any
 
 from deprecated import deprecated
@@ -414,23 +415,44 @@ def process_at_mention(
     bot_username: str,
     bot_self_id: str,
 ) -> tuple[list[str], str]:
-    """处理@提及逻辑，返回消息部分列表和处理后的文本"""
+    """Convert mentions of the bot in a note into At message segments."""
     message_parts = []
 
     if not raw_text:
         return message_parts, ""
 
-    if bot_username and raw_text.startswith(f"@{bot_username}"):
-        at_mention = f"@{bot_username}"
+    if bot_username:
+        mention_pattern = re.compile(
+            rf"(?<![A-Za-z0-9_@-])@{re.escape(bot_username)}(?![A-Za-z0-9_@-])",
+        )
+        matches = list(mention_pattern.finditer(raw_text))
+    else:
+        matches = []
+
+    if not matches:
+        message.message.append(Comp.Plain(raw_text))
+        message_parts.append(raw_text)
+        return message_parts, raw_text
+
+    text_start = 0
+    text_fragments = []
+    for match in matches:
+        text_fragment = raw_text[text_start : match.start()]
+        if text_fragment:
+            message.message.append(Comp.Plain(text_fragment))
+            text_fragments.append(text_fragment)
         message.message.append(Comp.At(qq=bot_self_id))
-        remaining_text = raw_text[len(at_mention) :].strip()
-        if remaining_text:
-            message.message.append(Comp.Plain(remaining_text))
-            message_parts.append(remaining_text)
-        return message_parts, remaining_text
-    message.message.append(Comp.Plain(raw_text))
-    message_parts.append(raw_text)
-    return message_parts, raw_text
+        text_start = match.end()
+
+    trailing_text = raw_text[text_start:]
+    if trailing_text:
+        message.message.append(Comp.Plain(trailing_text))
+        text_fragments.append(trailing_text)
+
+    processed_text = "".join(text_fragments)
+    if processed_text.strip():
+        message_parts.append(processed_text)
+    return message_parts, processed_text
 
 
 def cache_user_info(
