@@ -362,19 +362,27 @@ class _Task:
                     state["error"] = {"message": exc.error.message}
             if status == "failed":
                 detail = state.get("error", {}).get("message") or detail
-            else:
+            # Legacy tasks/result can carry a tool error in a successful RPC.
+            if status == "completed" or (
+                not self.modern
+                and not detail
+                and state.get("result", {}).get("isError") is True
+            ):
                 result = mcp.types.CallToolResult.model_validate(state["result"])
                 detail = "\n".join(
                     block.text for block in result.content if block.type == "text"
                 )
-                if not detail:
+                if status == "failed":
+                    # Only include a short text diagnostic, never the raw payload.
+                    detail = detail[:1024]
+                elif not detail:
                     # Never copy binary blocks or their base64 data into chat.
                     structured = state["result"].get("structuredContent")
                     if structured is not None:
                         detail = json.dumps(structured, ensure_ascii=False)
                     else:
                         detail = ", ".join(block.type for block in result.content)
-                if result.isError:
+                if status == "completed" and result.isError:
                     detail = f"Tool error: {detail}"
         # A lost update reply leaves acceptance unknown. A fresh tasks/get lists
         # all outstanding requests, including any that still need a response.

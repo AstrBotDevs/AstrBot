@@ -14,8 +14,8 @@ from astrbot.core.resource_settings import resolve_tools
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["get", "cancel", "unsupported"])
-async def test_legacy_task_requests_preserve_params_and_cache_terminal_status(action):
+@pytest.mark.parametrize("case", ["get", "tool_error", "cancel", "unsupported"])
+async def test_legacy_task_requests_preserve_params_and_cache_terminal_status(case):
     """Inspect serialized SDK requests to catch silently dropped task parameters."""
     client = MCPClient()
     event = SimpleNamespace(
@@ -59,7 +59,17 @@ async def test_legacy_task_requests_preserve_params_and_cache_terminal_status(ac
         "tasks/cancel": {**remote, "status": "cancelled"},
     }
 
-    if action == "unsupported":
+    if case == "tool_error":
+        results["tasks/get"]["status"] = "failed"
+        results["tasks/result"] = {
+            "isError": True,
+            "content": [
+                {"type": "image", "data": "cHJpdmF0ZQ==", "mimeType": "image/png"},
+                {"type": "text", "text": "document is encrypted"},
+            ],
+            "_meta": {"io.modelcontextprotocol/related-task": remote},
+        }
+    elif case == "unsupported":
         del results["initialize"]["capabilities"]["tasks"]
 
     async def serve(reader, writer):
@@ -101,7 +111,7 @@ async def test_legacy_task_requests_preserve_params_and_cache_terminal_status(ac
             assert (await echo.call(context)).content[0].text == "sync"
             receipt = await job.call(context, doc="test")
             expected = [("tools/call", {"name": "echo", "arguments": {}})]
-            if "execution" not in mcp.Tool.model_fields or action == "unsupported":
+            if "execution" not in mcp.Tool.model_fields or case == "unsupported":
                 assert names == [echo.name]
                 assert job.unavailable_reason
                 assert receipt.isError
@@ -112,8 +122,13 @@ async def test_legacy_task_requests_preserve_params_and_cache_terminal_status(ac
             (handle,) = client.tasks.entries
             assert handle in receipt.content[0].text
             assert remote["taskId"] not in receipt.content[0].text
+            action = "get" if case == "tool_error" else case
             summary = await manage_tasks(host, event, action, handle)
-            assert ("analysis ready" if action == "get" else "cancelled") in summary
+            if case == "tool_error":
+                assert "failed" in summary and "document is encrypted" in summary
+                assert "cHJpdmF0ZQ==" not in summary and remote["taskId"] not in summary
+            else:
+                assert ("analysis ready" if action == "get" else "cancelled") in summary
             assert await manage_tasks(host, event, "get", handle) == summary
             expected += [
                 (
