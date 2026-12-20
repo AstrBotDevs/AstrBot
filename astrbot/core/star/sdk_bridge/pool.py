@@ -32,31 +32,20 @@ class RunnerPlan:
         self._pending: dict[Path, tuple[asyncio.Lock, list[Path]]] = {}
         self._groups: dict[Path, tuple[tuple[Path, ...], Path]] = {}
         self.runners: dict[tuple[Path, ...], RunnerSupervisor] = {}
-        try:
-            from astrbot_sdk.runtime.metadata import parse_metadata
+        from .policy import CAPABILITY_REGISTRY
 
-            from .policy import CAPABILITY_REGISTRY
-        except ImportError:
-            # Missing SDK dependencies are reported per plugin during startup.
-            return
         candidates = list(candidates)
         by_prerequisites = defaultdict(list)
         ids = Counter(c.manifest.plugin_id for c in candidates if c.manifest)
         for candidate in candidates:
             manifest = candidate.manifest
+            declared = candidate.declaration
             if (
                 not manifest
+                or not declared
                 or ids[manifest.plugin_id] != 1
                 or candidate.directory.is_symlink()
-            ):
-                continue
-            try:
-                declared = parse_metadata(candidate.declaration or {})
-            except Exception:
-                # Normal plugin startup will report invalid manifests.
-                continue
-            if (
-                declared.plugin_id != manifest.plugin_id
+                or declared.plugin_id != manifest.plugin_id
                 or declared.runtime.language != "python"
                 or any(
                     CAPABILITY_REGISTRY.get(cap) != "basic"

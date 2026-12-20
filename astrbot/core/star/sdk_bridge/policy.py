@@ -10,7 +10,7 @@ from astrbot_sdk.capabilities import (
     CapabilityGrant,
     CapabilitySet,
 )
-from astrbot_sdk.runtime.metadata import parse_metadata
+from astrbot_sdk.runtime.metadata import PluginMetadata, parse_metadata
 
 from astrbot.core.star.star import StarMetadata
 
@@ -54,7 +54,7 @@ CAPABILITY_REGISTRY: MappingProxyType[str, Literal["basic", "special"]] = (
 
 def resolve_grants(
     metadata: StarMetadata,
-    declaration: dict | None,
+    local: PluginMetadata | None,
     external: dict | None,
     config_dir: Path,
 ) -> CapabilitySet:
@@ -62,7 +62,7 @@ def resolve_grants(
 
     Args:
         metadata: The plugin identity selected by the manager.
-        declaration: Local SDK manifest read during discovery.
+        local: Parsed declaration for a local SDK installation.
         external: Host configuration for a remote Runner.
         config_dir: Host-owned configuration directory.
 
@@ -80,8 +80,7 @@ def resolve_grants(
             raise ValueError("External ID does not match the plugin identity")
         capabilities = external.get("capabilities") or ()
     else:
-        local = parse_metadata(declaration or {})
-        if local.plugin_id != metadata.plugin_id:
+        if local is None or local.plugin_id != metadata.plugin_id:
             raise ValueError("SDK manifest does not match the plugin identity")
         if local.runtime.language != "python":
             raise RuntimeError(
@@ -148,8 +147,9 @@ def preview_capabilities(
         Requested and implicit capabilities, including denied requests. On
         updates, added also marks a changed scope or a new requirement.
     """
-    grants = resolve_grants(metadata, declaration, None, config_dir)
-    current = parse_metadata(declaration).capabilities
+    local = parse_metadata(declaration)
+    grants = resolve_grants(metadata, local, None, config_dir)
+    current = local.capabilities
     scopes = {item.id: item.scope for item in (*current.required, *current.optional)}
     required = current.required_ids
     previous_scopes = {}

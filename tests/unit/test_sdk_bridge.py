@@ -302,7 +302,7 @@ class TestPlugin(Star):
 
 
 def test_sdk_upgrade_preview_matches_effective_grants(tmp_path):
-    from astrbot_sdk.runtime.metadata import read_metadata
+    from astrbot_sdk.runtime.metadata import parse_metadata, read_metadata
 
     from astrbot.core.star.sdk_bridge.policy import preview_capabilities, resolve_grants
     from astrbot.core.star.star import StarMetadata
@@ -345,7 +345,7 @@ def test_sdk_upgrade_preview_matches_effective_grants(tmp_path):
         item["id"]: item
         for item in preview_capabilities(plugin, current, tmp_path, old)
     }
-    grants = resolve_grants(plugin, current, None, tmp_path)
+    grants = resolve_grants(plugin, parse_metadata(current), None, tmp_path)
     assert (
         {key for key, item in preview.items() if item["granted"]}
         == set(grants)

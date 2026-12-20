@@ -14,6 +14,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
 
+    from astrbot_sdk.runtime.metadata import PluginMetadata
+
     from astrbot.core.config.astrbot_config import AstrBotConfig
 
     from ..star import StarMetadata
@@ -31,7 +33,7 @@ class PluginLoadCandidate:
     manifest: StarMetadata | None = None
     error: Exception | None = None
     runtime_kind: PluginRuntimeKind = PluginRuntimeKind.IN_PROCESS
-    declaration: dict | None = None
+    declaration: PluginMetadata | None = None
     external: dict | None = None
     listen: str | None = None
 

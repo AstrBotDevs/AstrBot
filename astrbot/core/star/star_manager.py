@@ -510,7 +510,6 @@ class PluginManager:
                 directory,
                 reserved,
                 runtime_kind=runtime_kind,
-                declaration=module.get("declaration"),
                 external=module.get("external"),
                 listen=module.get("listen"),
             )
@@ -521,7 +520,7 @@ class PluginManager:
                     candidate.manifest = self._load_plugin_metadata(
                         str(directory),
                         external=candidate.external,
-                        declaration=candidate.declaration,
+                        declaration=module.get("declaration"),
                     )
                 else:
                     candidate.manifest = self._load_plugin_metadata(
@@ -533,6 +532,13 @@ class PluginManager:
                 manifest.activated = not is_disabled(candidate, manifest)
                 if manifest.activated:
                     by_id.setdefault(manifest.plugin_id, []).append(path)
+                    if declaration := module.get("declaration"):
+                        try:
+                            from astrbot_sdk.runtime.metadata import parse_metadata
+
+                            candidate.declaration = parse_metadata(declaration)
+                        except Exception as exc:
+                            candidate.error = exc
 
         for paths in by_id.values():
             for path in paths:
