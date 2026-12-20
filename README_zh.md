@@ -116,6 +116,7 @@ irm https://docs.astrbot.app/install.ps1 | iex
 |---------|---------------|
 | **QQ** | 官方维护 |
 | **OneBot v11** | 官方维护 |
+| **个人微信** | 官方维护 |
 | **Telegram** | 官方维护 |
 | **企微应用 & 企微智能机器人** | 官方维护 |
 | **微信公众号** | 官方维护 |
@@ -185,12 +186,16 @@ irm https://docs.astrbot.app/install.ps1 | iex
 
 ### 开发环境
 
-AstrBot 使用 `ruff` 进行代码格式化和检查。
+AstrBot 使用 `uv` 管理依赖，并使用 `ruff` 进行代码格式化和检查。
 
 ```bash
 git clone https://github.com/AstrBotDevs/AstrBot
+cd AstrBot
+uv sync --group dev
 pip install pre-commit
 pre-commit install
+uv run ruff format .
+uv run ruff check .
 ```
 
 ## 🌍 社区

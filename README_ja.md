@@ -114,6 +114,7 @@ AstrBot をよく使うチャットプラットフォームに接続できます
 |---------|---------------|
 | QQ | 公式 |
 | OneBot v11 プロトコル実装 | 公式 |
+| 個人 WeChat | 公式 |
 | Telegram | 公式 |
 | WeChat Work アプリケーション & WeChat Work インテリジェントボット | 公式 |
 | WeChat 公式アカウント | 公式 |
@@ -184,12 +185,16 @@ Issue を確認したり、PR(プルリクエスト)のレビューを手伝う�
 
 ### 開発環境
 
-AstrBot はコードのフォーマットとチェックに `ruff` を使用しています。
+AstrBot は依存関係の管理に `uv`、コードのフォーマットとチェックに `ruff` を使用しています。
 
 ```bash
 git clone https://github.com/AstrBotDevs/AstrBot
+cd AstrBot
+uv sync --group dev
 pip install pre-commit
 pre-commit install
+uv run ruff format .
+uv run ruff check .
 ```
 
 ## 🌍 コミュニティ
