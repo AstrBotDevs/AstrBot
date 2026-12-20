@@ -427,6 +427,21 @@ class ConversationEventWriter:
             reason: Reason for a replacement, such as compaction.
             origin: Trusted mutation source: user, plugin, system, or unknown.
         """
+        # Hooks can edit nested content in place, so compare by value. Previously
+        # staged temporary messages need full reconciliation to avoid duplicates.
+        count = len(self._entries)
+        if (
+            count
+            and len(history) >= count
+            and not self._temporary_counts
+            and all(
+                entry["message"] == message
+                for entry, message in zip(self._entries, history, strict=False)
+            )
+        ):
+            if len(history) > count:
+                self.stage_messages(history[count:])
+            return
         self._entries, drafts = reconcile_history(
             self._entries,
             history,
