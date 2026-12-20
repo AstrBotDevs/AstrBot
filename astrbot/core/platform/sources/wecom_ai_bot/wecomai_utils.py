@@ -105,14 +105,11 @@ def parse_session_id(formatted_session_id: str) -> tuple[str, str]:
         (会话类型, 原始会话ID)
 
     """
-    parts = formatted_session_id.split("_", 3)
-    if (
-        len(parts) >= 4
-        and parts[0] == "wecom"
-        and parts[1] == "ai"
-        and parts[2] == "bot"
-    ):
-        return parts[3], "_".join(parts[4:]) if len(parts) > 4 else ""
+    prefix = "wecom_ai_bot_"
+    if formatted_session_id.startswith(prefix):
+        session_type, _, raw_id = formatted_session_id[len(prefix) :].partition("_")
+        if session_type and raw_id:
+            return session_type, raw_id
     return "user", formatted_session_id
 
 

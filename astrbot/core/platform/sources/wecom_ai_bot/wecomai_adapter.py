@@ -14,7 +14,13 @@ from typing import Any
 
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
-from astrbot.api.message_components import At, ButtonInteraction, Image, Plain
+from astrbot.api.message_components import (
+    ActionRow,
+    At,
+    ButtonInteraction,
+    Image,
+    Plain,
+)
 from astrbot.api.platform import (
     AstrBotMessage,
     MessageMember,
@@ -22,7 +28,11 @@ from astrbot.api.platform import (
     Platform,
     PlatformMetadata,
 )
-from astrbot.core.platform.astr_message_event import MessageSesion
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+from astrbot.core.platform.astr_message_event import (
+    MessageSesion,
+    current_message_event,
+)
 from astrbot.core.platform.button_interaction import decode_button_callback_async
 from astrbot.core.utils.webhook_utils import log_webhook_info
 
@@ -32,6 +42,7 @@ from .wecomai_api import (
     WecomAIBotMessageParser,
     WecomAIBotStreamMessageBuilder,
 )
+from .wecomai_buttons import build_wecom_button_card
 from .wecomai_event import WecomAIBotMessageEvent
 from .wecomai_long_connection import WecomAIBotLongConnectionClient
 from .wecomai_queue_mgr import WecomAIQueueMgr
@@ -40,6 +51,7 @@ from .wecomai_utils import (
     WecomAIBotConstants,
     format_session_id,
     generate_random_string,
+    parse_session_id,
     process_encrypted_image,
 )
 from .wecomai_webhook import WecomAIBotWebhookClient, WecomAIBotWebhookError
@@ -721,20 +733,124 @@ class WecomAIBotAdapter(Platform):
         session: MessageSesion,
         message_chain: MessageChain,
     ) -> None:
-        """通过消息推送 webhook 发送消息。"""
-        if not self.webhook_client:
-            raise RuntimeError(
-                "主动消息发送失败: 未配置企业微信消息推送 Webhook URL，请前往配置添加。"
-                "详见文档: https://docs.astrbot.app/platform/wecom_ai_bot.html#%E9%85%8D%E7%BD%AE-astrbot。"
-                f"session_id={session.session_id}"
+        """通过消息推送 webhook 或所选的企微会话发送消息。
+
+        Args:
+            session: 目标会话。
+            message_chain: 按顺序发送的消息组件。
+
+        Raises:
+            ValueError: 目标会话或消息组件不支持通过长连接发送。
+            RuntimeError: 当前配置无法把消息发送到所选会话，或发送未获确认。
+        """
+        event = current_message_event.get()
+        if not isinstance(event, AgentWakeupEvent):
+            if not self.webhook_client:
+                raise RuntimeError(
+                    "主动消息发送失败: 未配置企业微信消息推送 Webhook URL，请前往配置添加。"
+                    "详见文档: https://docs.astrbot.app/platform/wecom_ai_bot.html#%E9%85%8D%E7%BD%AE-astrbot。"
+                    f"session_id={session.session_id}"
+                )
+
+            try:
+                await self.webhook_client.send_message_chain(message_chain)
+            except Exception as e:
+                raise RuntimeError(
+                    f"企业微信消息推送失败: session_id={session.session_id}, error={e}"
+                ) from e
+            await super().send_by_session(session, message_chain)
+            return
+
+        session_type, chat_id = parse_session_id(session.session_id)
+        if (
+            session_type != "wecomai"
+            or not chat_id
+            or chat_id in {"default_group", "default_user"}
+            or session.message_type
+            not in (MessageType.FRIEND_MESSAGE, MessageType.GROUP_MESSAGE)
+        ):
+            raise ValueError(
+                "企业微信会话投递需要选择已有会话作为投递目标，不能使用当前会话 ID。"
             )
 
-        try:
-            await self.webhook_client.send_message_chain(message_chain)
-        except Exception as e:
+        client = self.long_connection_client
+        if (
+            self.connection_mode != "long_connection"
+            or self.only_use_webhook_url_to_send
+            or client is None
+        ):
+            logger.warning(
+                "WeCom AI Bot wakeup message skipped: long connection mode with "
+                "Webhook-only sending disabled is required for a selected conversation."
+            )
             raise RuntimeError(
-                f"企业微信消息推送失败: session_id={session.session_id}, error={e}"
-            ) from e
+                "企业微信会话投递到所选会话需要长连接模式并关闭「仅使用 Webhook 发送消息」。"
+            )
+
+        payloads: list[dict[str, Any]] = []
+        text_parts: list[str] = []
+
+        def flush_text() -> None:
+            content = "".join(text_parts).strip()
+            text_parts.clear()
+            chunks: list[str] = []
+            chunk: list[str] = []
+            chunk_size = 0
+            for char in content:
+                char_size = len(char.encode("utf-8"))
+                if chunk_size + char_size > 4096 and chunk:
+                    chunks.append("".join(chunk))
+                    chunk = [char]
+                    chunk_size = char_size
+                else:
+                    chunk.append(char)
+                    chunk_size += char_size
+            if chunk:
+                chunks.append("".join(chunk))
+            for chunk_text in chunks:
+                payloads.append(
+                    {"msgtype": "markdown", "markdown": {"content": chunk_text}}
+                )
+
+        for part in message_chain.chain:
+            if isinstance(part, Plain):
+                text_parts.append(part.text)
+            elif isinstance(part, At):
+                text_parts.append(f" @{part.name or part.qq} ")
+            elif isinstance(part, ActionRow):
+                flush_text()
+                card = await asyncio.to_thread(build_wecom_button_card, [part])
+                if not card:
+                    raise ValueError("企业微信按钮卡片为空。")
+                payloads.append({"msgtype": "template_card", "template_card": card})
+            else:
+                raise ValueError(
+                    "企业微信会话暂不支持通过长连接发送该消息组件: "
+                    f"{type(part).__name__}"
+                )
+        flush_text()
+        if not payloads:
+            raise ValueError("企业微信会话消息为空。")
+
+        is_group = session.message_type == MessageType.GROUP_MESSAGE
+        for part_number, payload in enumerate(payloads, start=1):
+            payload.update(chatid=chat_id, chat_type=2 if is_group else 1)
+            confirmed = part_number - 1
+            try:
+                sent = await client.send_command(
+                    "aibot_send_msg", client.gen_req_id(), payload
+                )
+            except Exception as e:
+                raise RuntimeError(
+                    f"企业微信会话发送失败: session_id={session.session_id}, "
+                    f"第 {part_number}/{len(payloads)} 段, 已确认 {confirmed} 段, "
+                    f"error={e}"
+                ) from e
+            if not sent:
+                raise RuntimeError(
+                    f"企业微信未确认会话消息（第 {part_number}/{len(payloads)} 段，"
+                    f"已确认 {confirmed} 段）"
+                )
         await super().send_by_session(session, message_chain)
 
     def run(self) -> Awaitable[Any]:

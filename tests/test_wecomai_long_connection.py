@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import aiohttp
 import pytest
 
 from astrbot.core.platform.sources.wecom_ai_bot.wecomai_long_connection import (
@@ -54,3 +56,43 @@ async def test_callback_handler_can_receive_command_ack() -> None:
     await asyncio.wait_for(handler_finished.wait(), timeout=0.1)
     await asyncio.sleep(0)
     assert not client._message_handler_tasks
+
+
+@pytest.mark.asyncio
+async def test_subscribe_rejects_mismatched_request_id() -> None:
+    client = WecomAIBotLongConnectionClient(
+        bot_id="bot-id",
+        secret="secret",
+        ws_url="wss://example.com",
+        heartbeat_interval=30,
+        message_handler=AsyncMock(),
+    )
+    ws = SimpleNamespace(
+        send_json=AsyncMock(),
+        receive=AsyncMock(
+            return_value=SimpleNamespace(
+                type=aiohttp.WSMsgType.TEXT,
+                data=json.dumps({"headers": {"req_id": "other-request"}, "errcode": 0}),
+            )
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="request ID"):
+        await client._subscribe(ws)
+
+    ws.send_json.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_proactive_send_does_not_retry_timed_out_command() -> None:
+    client = WecomAIBotLongConnectionClient(
+        bot_id="bot-id",
+        secret="secret",
+        ws_url="wss://example.com",
+        heartbeat_interval=30,
+        message_handler=AsyncMock(),
+    )
+    client._send_and_wait_response = AsyncMock(return_value=None)
+
+    assert await client.send_command("aibot_send_msg", "request-1", {}) is False
+    client._send_and_wait_response.assert_awaited_once()
