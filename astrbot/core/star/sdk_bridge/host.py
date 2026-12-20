@@ -6,35 +6,27 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from astrbot_sdk.errors import CapabilityDenied
+from astrbot_sdk.errors import CapabilityDenied, NotFound
 
 from astrbot.core.config.runtime import MessageConfig, current_message_config
 
 from .convert import SDK_EVENT_EXTRA_KEY
-from .services import (
-    AgentRunService,
-    AgentSessionService,
-    AssetTransferService,
-    ConversationReadService,
-    ConversationWriteService,
-    DecisionModelService,
-    LLMEmbedService,
-    LLMGenerateService,
-    MessageSendService,
-    PersonaReadService,
-    PluginInspectService,
-    RenderImageService,
-    SessionLocaleService,
-    SessionWaitService,
-    SpeechSynthesizeService,
-    SpeechTranscribeService,
-    StorageService,
-    dispatch_capability,
-)
-from .services.llm import RerankService
+from .services.agent import AgentRunService
+from .services.agent_session import AgentSessionService
+from .services.assets import AssetTransferService
+from .services.conversation import ConversationReadService, ConversationWriteService
+from .services.decision import DecisionModelService
+from .services.embed import LLMEmbedService
+from .services.llm import LLMGenerateService, RerankService
 from .services.llm_request import LLMRequestService
+from .services.messages import MessageSendService
+from .services.personas import PersonaReadService
 from .services.plugin_service import ServiceCallService
-from .services.plugins import PluginReloadService
+from .services.plugins import PluginInspectService, PluginReloadService
+from .services.render import RenderImageService
+from .services.sessions import SessionLocaleService, SessionWaitService
+from .services.speech import SpeechSynthesizeService, SpeechTranscribeService
+from .services.storage import StorageService
 
 if TYPE_CHECKING:
     import logging
@@ -48,7 +40,8 @@ if TYPE_CHECKING:
     from astrbot.core.star.context import Context
 
     from .bindings import PluginBindings
-    from .services import AssetStore, HostService
+    from .services.assets import AssetStore
+    from .services.base import HostService
 
 
 @dataclass(slots=True, kw_only=True, eq=False)
@@ -151,6 +144,17 @@ class PluginHost:
             Operation result encoded by the client.
         """
         grant = self.authorize(grant.id)
+        service = self.services.get(grant.id)
+        if service is None:
+            self.logger.warning(
+                "capability call rejected: plugin=%s has no service for %s",
+                self.plugin_id,
+                grant.id,
+            )
+            raise NotFound(f"unknown capability: {grant.id}")
+        self.logger.debug(
+            "capability call: plugin=%s %s.%s", self.plugin_id, grant.id, operation
+        )
         # RPC handlers run in a separate task. Restore only a live message's
         # snapshot for session lookups. Core also checks the UMO and manager.
         token = None
@@ -169,13 +173,8 @@ class PluginHost:
                 payload = dict(payload)
                 payload.pop("media_source_token")
             with self.assets.call_scope(media_event):
-                result = await dispatch_capability(
-                    self.services,
-                    grant.id,
-                    operation,
-                    payload if isinstance(payload, dict) else dict(payload),
-                    plugin_id=self.plugin_id,
-                    logger=self.logger,
+                result = await service.handle(
+                    operation, payload if isinstance(payload, dict) else dict(payload)
                 )
             if isinstance(result, AsyncGenerator):
                 # Deferred reads need their own file lifetime through the last yield.
@@ -204,37 +203,28 @@ class PluginHost:
             sdk_event: Portable event delivered to the Runner.
 
         Yields:
-            The SDK event, with a temporary source reference if granted.
+            The SDK event with a temporary reference to the source event.
         """
-        token = None
-        if sdk_event is not None and (
-            self.grants.has("agent.run")
-            or self.grants.has("assets.transfer")
-            or self.grants.has("message.send")
-            or self.grants.has("message.wait")
-            or self.grants.has("conversation.write")
-            or self.grants.has("llm.generate")
-            or self.grants.has("llm.agent")
-            or self.grants.has("speech.transcribe")
-            or self.grants.has("persona.read")
-            or self.grants.has("session.locale")
-        ):
-            token = uuid4().hex
-            self._sources[token] = event
-            scope = current_message_config.get()
-            if scope is not None and scope.umo == event.unified_msg_origin:
-                self._message_configs[token] = scope
-            sdk_event = replace(sdk_event, _source_token=token)
+        if sdk_event is None:
+            yield None
+            return
+
+        # A token identifies this invocation. Each RPC still needs its own grant.
+        token = uuid4().hex
+        sdk_event = replace(sdk_event, _source_token=token)
+        self._sources[token] = event
+        scope = current_message_config.get()
+        if scope is not None and scope.umo == event.unified_msg_origin:
+            self._message_configs[token] = scope
         try:
             yield sdk_event
         finally:
-            if token is not None:
-                self._sources.pop(token, None)
-                self._message_configs.pop(token, None)
-                self.assets.abort_all_pending(token)
+            self._sources.pop(token, None)
+            self._message_configs.pop(token, None)
+            self.assets.abort_all_pending(token)
             # Only terminal success frames carry writes. Keep public keys
             # separate from AstrBot's internal event extras.
-            if sdk_event is not None and sdk_event._extra_writes:
+            if sdk_event._extra_writes:
                 event.set_extra(
                     SDK_EVENT_EXTRA_KEY,
                     {
