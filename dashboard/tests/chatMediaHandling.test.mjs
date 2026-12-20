@@ -284,3 +284,53 @@ test("failed upload controls are scoped to the visible chat", async () => {
     cleanup();
   }
 });
+
+test("renaming an unsaved chat moves staged attachments to the new session", async () => {
+  const { media, context, waitForUpload, cleanup } = setupMediaHandling();
+  try {
+    context.value = "";
+    await nextTick();
+    const upload = media.processAndUploadFile(
+      new File(["A"], "A.txt", { type: "text/plain" }),
+    );
+    const resolve = await waitForUpload();
+    resolve({ data: { data: { attachment_id: "upload-A", filename: "A.txt", type: "file" } } });
+    await upload;
+
+    context.value = "chat-new";
+    await nextTick();
+    media.renameContext("", "chat-new");
+
+    assert.equal(media.stagedFiles.value.length, 1);
+    context.value = "";
+    await nextTick();
+    assert.equal(media.stagedFiles.value.length, 0);
+  } finally {
+    cleanup();
+  }
+});
+
+test("an upload started before the unsaved chat becomes a session lands in that session", async () => {
+  const { media, context, waitForUpload, cleanup } = setupMediaHandling();
+  try {
+    context.value = "";
+    await nextTick();
+    const upload = media.processAndUploadFile(
+      new File(["A"], "A.txt", { type: "text/plain" }),
+    );
+    const resolve = await waitForUpload();
+
+    context.value = "chat-new";
+    await nextTick();
+    media.renameContext("", "chat-new");
+    resolve({ data: { data: { attachment_id: "upload-A", filename: "A.txt", type: "file" } } });
+    await upload;
+
+    assert.equal(media.stagedFiles.value.length, 1);
+    context.value = "";
+    await nextTick();
+    assert.equal(media.stagedFiles.value.length, 0);
+  } finally {
+    cleanup();
+  }
+});

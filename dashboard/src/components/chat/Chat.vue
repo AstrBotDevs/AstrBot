@@ -802,6 +802,7 @@ const {
   cancelActiveUpload,
   clearStaged,
   discardStaged,
+  renameContext,
   cleanupMediaCache,
 } = useMediaHandling({ contextKey: () => currSessionId.value });
 
@@ -1764,11 +1765,13 @@ async function sendCurrentMessage(viewText?: string) {
   sending.value = true;
   try {
     let sessionId = currSessionId.value;
+    const previousSessionId = sessionId;
     const targetProjectId = selectedProjectId.value;
     const targetProject = selectedProject.value;
     if (!sessionId) {
       sessionId = await newSession();
       await nextTick();
+      renameContext(previousSessionId, sessionId);
       draft.value = draftText;
       if (targetProjectId) {
         await addSessionToProject(sessionId, targetProjectId);

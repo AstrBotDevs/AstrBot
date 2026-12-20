@@ -317,6 +317,7 @@ const {
   removeAudio,
   removeFile,
   clearStaged,
+  renameContext,
   cleanupMediaCache,
 } = useMediaHandling({ contextKey: () => currSessionId.value });
 const {
@@ -417,7 +418,9 @@ async function bindConfigToSession(sessionId: string) {
 
 async function sendCurrentMessage() {
   if (!draft.value.trim() && !stagedFiles.value.length) return;
+  const previousSessionId = currSessionId.value;
   const sessionId = await ensureSession();
+  if (previousSessionId !== sessionId) renameContext(previousSessionId, sessionId);
   const text = draft.value.trim();
   const parts = buildOutgoingParts(text);
   const messageId = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
