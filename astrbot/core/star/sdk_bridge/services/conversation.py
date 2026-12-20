@@ -281,8 +281,8 @@ class ConversationWriteService(ConversationServiceBase):
                 cid = self._cid(payload.get("cid"))
                 ambient = payload.get("unified_msg_origin")
                 umo = self._umo(payload) if ambient is not None else None
-                conv = await self._manager.get_conversation(umo or "", cid)
-                if conv is None or (umo is not None and conv.user_id != umo):
+                owner = await self._manager.db.get_main_conversation_owner(cid)
+                if owner is None or (umo is not None and owner != umo):
                     raise NotFound(f"conversation not found: {cid}")
                 if operation == "add_message_pair":
                     pair = self._history(
