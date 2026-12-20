@@ -75,6 +75,10 @@ AstrBot installs the SDK and dependencies for local SDK plugins. By default, the
 
 At startup or during a full reload, AstrBot can group local Python SDK plugins that have compatible dependencies and request only basic permissions. Up to five plugins share a Runner process and Python virtual environment. If one plugin blocks the event loop or crashes the process, the others in its group are affected. A plugin installed, updated, or reloaded individually starts in a dedicated Runner.
 
+**Skills and plugin pages.** A local SDK plugin that declares the special permission `skill.provide` can supply agent instructions and supporting files. Review the author before installing. These instructions can affect the agent’s decisions. Synchronizing a script does not execute it or grant permission to run it. Core reads local Skills and pages directly from the installation.
+
+For an external Runner, also allow `skill.provide` in the slot’s `capabilities` in `data/config/sdk_bridge_external.json`. Use the matching SDK on the Runner. Core synchronizes authorized Skills when the Runner connects and fetches page files on first use. It caches the original files per installation under `data/sdk_assets/.resources/`. Reconnect after editing the files. Core checks content digests, reuses unchanged files and removes obsolete ones after a successful sync. There is no time-based expiry. Uninstalling the slot removes its cache and leaves files on the Runner intact.
+
 If the plugin card is marked **Failed to load**, read the error on the card and follow the [troubleshooting advice](#troubleshooting).
 
 ### 4. Configure the plugin

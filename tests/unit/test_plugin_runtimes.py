@@ -302,7 +302,9 @@ class Main(Star):
             release.set()
             assert await manager.context.get_event_queue().get() is True
             assert (
-                await resource_preferences.get_async("plugin", consumer.plugin_id, "ready")
+                await resource_preferences.get_async(
+                    "plugin", consumer.plugin_id, "ready"
+                )
                 is True
             )
             (ping,) = handlers("sdk_bridge.slow")
@@ -698,7 +700,9 @@ async def test_disabled_installation_tracks_entry_changes_and_owner(
     root = Path(manager.plugin_store_path) / "weather"
     root.mkdir()
     manifest = root / "metadata.yaml"
-    manifest.write_text("name: weather\nauthor: Alice\nversion: 1.0.0\ndesc: Test\n", "utf-8")
+    manifest.write_text(
+        "name: weather\nauthor: Alice\nversion: 1.0.0\ndesc: Test\n", "utf-8"
+    )
     marker = tmp_path / "imported"
     (root / "main.py").write_text(
         f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
@@ -939,11 +943,11 @@ class TestPlugin(Star):
             shared.timing = SupervisorTiming(base_backoff=0.05)
             for runtime in (a, b):
 
-                def publish(handshake, member=runtime):
-                    member._publish_connection(handshake)
+                async def publish(handshake, member=runtime):
+                    await member._publish_connection(handshake)
                     restarted.put_nowait(member)
 
-                runtime.session.on_restart = publish
+                runtime.session.on_connected = publish
             for count in (1, 2) if action == "crash" else (1,):
                 await shared.runner.abort()
                 if action == "retry":

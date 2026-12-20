@@ -38,6 +38,7 @@ class PluginSession:
         grants: CapabilitySet,
         config: Any,
         capability_handler: HostCapabilityHandler,
+        on_connected: Callable[[PluginHandshake], Awaitable[None]] | None = None,
         on_runner_exit: Callable[[], Awaitable[None]] | None = None,
         on_circuit_open: Callable[[], None] | None = None,
     ) -> None:
@@ -49,6 +50,7 @@ class PluginSession:
             grants: Capabilities authorized by Core for this installation.
             config: Initial plugin configuration.
             capability_handler: Dispatcher for authorized plugin requests.
+            on_connected: Verify resources and publish each new generation.
             on_runner_exit: Revoke connection-owned registrations and assets.
             on_circuit_open: Mark repeated failure on the installation.
         """
@@ -60,7 +62,7 @@ class PluginSession:
         self._dispatch = capability_handler
         self._on_runner_exit = on_runner_exit
         self.on_circuit_open = on_circuit_open
-        self.on_restart: Callable[[PluginHandshake], None] | None = None
+        self.on_connected = on_connected
         self.client: PluginClient | None = None
         self.restart_count = 0
         self.established = False
@@ -106,9 +108,12 @@ class PluginSession:
             )
             if self.stopping or self.client is not client or not client.is_running:
                 raise HostUnavailable("Runner connection expired")
+            if self.on_connected:
+                async with asyncio.timeout(supervisor.timing.start_timeout):
+                    await self.on_connected(handshake)
+                if self.stopping or self.client is not client or not client.is_running:
+                    raise HostUnavailable("Runner connection expired")
             if self.established:
-                if self.on_restart:
-                    self.on_restart(handshake)
                 self.restart_count += 1
             else:
                 self.established = True

@@ -6,11 +6,13 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import cast
+from unittest.mock import AsyncMock
 
 import pytest
 
 from astrbot.core.astr_agent_runtime.computer import computer_client
 from astrbot.core.astr_agent_runtime.computer.booters.base import ComputerBooter
+from tests.test_plugin_manager import resource_preferences as resource_preferences
 
 
 def _extract_embedded_python(command: str) -> str:
@@ -162,6 +164,7 @@ def test_sync_skills_uses_managed_strategy_instead_of_wiping_all(
 async def test_sync_and_persona_resolve_same_named_skills_by_source(
     monkeypatch,
     tmp_path: Path,
+    resource_preferences,
 ):
     import astrbot.core.star.star as star_module
     from astrbot.core.astr_agent_runtime.main_agent.persona import apply_skills
@@ -169,6 +172,7 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
     from astrbot.core.skills import skill_manager
     from astrbot.core.star import agent_capabilities
     from astrbot.core.star.star import PluginRuntimeKind, StarMetadata
+    from astrbot.dashboard.services.skills_service import SkillsService
 
     skills_root = tmp_path / "skills"
     plugins_root = tmp_path / "plugins"
@@ -213,6 +217,7 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
     monkeypatch.setattr(skill_manager, "get_astrbot_skills_path", lambda: skills_root)
     monkeypatch.setattr(skill_manager, "get_astrbot_plugin_path", lambda: plugins_root)
     monkeypatch.setattr(skill_manager, "get_astrbot_data_path", lambda: tmp_path)
+    monkeypatch.setattr(skill_manager, "sp", resource_preferences)
     monkeypatch.setattr(star_module, "star_registry", active_plugins)
     monkeypatch.setattr(agent_capabilities, "star_registry", active_plugins)
     booter = _FakeBooter("")
@@ -304,6 +309,18 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
     selected = by_description["Alice skill"]
     assert not Path(selected.path).exists()
     assert all(Path(skill.path).exists() for skill in skills if skill != selected)
+
+    # A dashboard switch affects already running sandboxes, not only new boots.
+    monkeypatch.setattr(booter, "available", AsyncMock(return_value=True), raising=False)
+    monkeypatch.setattr(computer_client, "session_booter", {"session": booter})
+    service = SkillsService(None)
+    for active in (False, True):
+        await service.update_skill({
+            "name": remote_skill.name,
+            "resource_key": remote_skill.resource_ref.key,
+            "active": active,
+        })
+        assert script.is_file() is active
 
     # A reconnect can revoke a Skill after the current turn was prepared.
     remote.sdk_skill_dirs = {}

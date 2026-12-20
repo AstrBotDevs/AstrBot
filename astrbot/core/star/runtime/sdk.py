@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -14,6 +15,7 @@ from ..plugin_data import prepare_plugin_data
 from ..sdk_bridge.bindings import PluginBindings
 from ..sdk_bridge.host import PluginHost
 from ..sdk_bridge.policy import resolve_grants
+from ..sdk_bridge.resources import ResourceCache
 from ..sdk_bridge.services.assets import AssetStore
 from ..sdk_bridge.session import PluginSession
 from ..sdk_bridge.views import SDKViews
@@ -85,12 +87,19 @@ class SDKPluginRuntime:
             grants=grants,
             config=config,
             capability_handler=self.host.dispatch,
+            on_connected=self._publish_connection,
             on_circuit_open=self._mark_circuit_open,
             on_runner_exit=self._runner_exited,
         )
         self.bindings = PluginBindings(self.host)
         self.host.build_services(self.bindings)
-        self.views = SDKViews(self._client, metadata._external)
+        self._declared_views = metadata.views
+        self._cache = (
+            ResourceCache(_asset_root(), self.root.name, metadata.plugin_id)
+            if metadata._external
+            else None
+        )
+        self.views = SDKViews(self._client, self._cache)
 
     def _client(self) -> PluginClient:
         """Resolve the live connection without retaining a previous client."""
@@ -100,30 +109,51 @@ class SDKPluginRuntime:
         """Publish the installation after verifying the first handshake."""
         if not self.metadata._external:
             prepare_plugin_data(self.root, self.metadata.plugin_id)
-        handshake = await self.session.start()
-        name = handshake.name.lower() if self.metadata._external else handshake.name
-        if handshake.plugin_id != self.host.plugin_id or name != self.metadata.name:
-            raise InvalidRequest(
-                f"Unexpected Runner identity for {self.host.plugin_id}"
-            )
-        self.metadata.name = handshake.name
-        self.metadata.version = handshake.version
-        await self.views.load(self.metadata, handshake)
-        self._publish_connection(handshake)
-        self.session.on_restart = self._publish_connection
+        await self.session.start()
 
-    def _publish_connection(self, current: PluginHandshake) -> None:
-        """Keep static bindings stable across restarts; refresh per-connection resources."""
-        # The Runner may have reconnected while its view manifest was loading.
-        # Equal declarations do not imply the same connection.
-        if self._client().handshake is not current:
+    async def _publish_connection(self, current: PluginHandshake) -> None:
+        """Refresh connection resources before making the plugin available.
+
+        Args:
+            current: Handshake from the newly connected Runner.
+
+        Raises:
+            InvalidRequest: Static registrations changed across a reconnect.
+            HostUnavailable: The connection expired during synchronization.
+        """
+        client = self._client()
+        if client.handshake is not current:
             raise HostUnavailable("Runner connection expired")
         if self._handshake is None:
-            self.bindings.publish(current, self.metadata, self._inactive_tools)
+            name = current.name.lower() if self.metadata._external else current.name
+            if current.plugin_id != self.host.plugin_id or name != self.metadata.name:
+                raise InvalidRequest(
+                    f"Unexpected Runner identity for {self.host.plugin_id}"
+                )
+            self.metadata.name = current.name
+            self.metadata.version = current.version
         elif self._handshake != current:
             raise InvalidRequest(
                 "Runner identity or declarations changed; reload the plugin"
             )
+
+        if self._handshake is None or self._cache is not None:
+            self.metadata.views = self._declared_views
+            await self.views.load(self.root, self.metadata, current)
+        if self._cache is not None:
+            # The SDK checks both the declared and granted capability before
+            # returning a handshake containing remote Skills.
+            skills = await self._cache.sync_skills(client, current.skills)
+            await asyncio.to_thread(
+                self._cache.prune, skills, {f.digest for f in self.views.files.values()}
+            )
+        else:
+            skills = None if self.host.grants.has("skill.provide") else {}
+
+        if self._client() is not client:
+            raise HostUnavailable("Runner connection expired")
+        if self._handshake is None:
+            self.bindings.publish(current, self.metadata, self._inactive_tools)
         try:
             self.bindings.activate_dynamic()
             self.host.plugin_services.publish(self.metadata, current)
@@ -136,6 +166,23 @@ class SDKPluginRuntime:
         self._handshake = current
         self.metadata.initialized = self.host.ready = True
         self.metadata._activity.ready()
+        await self._set_skills(skills)
+
+    async def _set_skills(self, directories: dict[str, Path] | None) -> None:
+        """Refresh existing sandbox snapshots on publication or withdrawal.
+
+        Args:
+            directories: Verified remote paths, None for a granted local plugin,
+                or an empty mapping if unavailable.
+        """
+        if self.metadata.sdk_skill_dirs == directories:
+            return
+        self.metadata.sdk_skill_dirs = directories
+        from astrbot.core.astr_agent_runtime.computer.computer_client import (
+            sync_skills_to_active_sandboxes,
+        )
+
+        await sync_skills_to_active_sandboxes()
 
     def get_status(self) -> dict[str, Any]:
         """Describe the last verified handshake and current supervised connection.
@@ -170,6 +217,7 @@ class SDKPluginRuntime:
         self.host.context.service._remove(self.metadata)
         self.bindings.clear_dynamic()
         await self.host.clear_runner_state()
+        await self._set_skills({})
 
     async def stop(self) -> None:
         """Release all bindings, including partial registration after startup failure."""
@@ -184,6 +232,7 @@ class SDKPluginRuntime:
             self._handshake = None
             self.bindings.close()
             await self.host.clear_runner_state()
+            await self._set_skills({})
 
     def _mark_circuit_open(self) -> None:
         self.metadata.error = "plugin runner crashed repeatedly; circuit opened (reload the plugin to retry)"

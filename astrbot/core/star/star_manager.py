@@ -1045,6 +1045,7 @@ class PluginManager:
                 author=metadata["author"],
                 runtime_kind=runtime_kind,
                 _external=external is not None,
+                sdk_skill_dirs={} if runtime_kind is PluginRuntimeKind.SDK else None,
                 contributors=contributors,
                 links=links,
                 desc=metadata["desc"],
@@ -2464,6 +2465,19 @@ class PluginManager:
 
         if not external:
             await asyncio.to_thread(prune_plugin_venvs, root_dir_name, [])
+        elif plugin_id:
+            # Disposable downloads are independent of the user's data choice.
+            from .runtime.sdk import _asset_root
+            from .sdk_bridge.resources import resource_directory
+
+            try:
+                cache = resource_directory(_asset_root(), root_dir_name, plugin_id)
+                if cache.exists():
+                    await asyncio.to_thread(shutil.rmtree, cache)
+            except (OSError, ValueError) as exc:
+                logger.warning(
+                    "Cannot remove resource cache for %s: %s", plugin_id, exc
+                )
         if delete_config:
             config_file = os.path.join(
                 self.plugin_config_path,

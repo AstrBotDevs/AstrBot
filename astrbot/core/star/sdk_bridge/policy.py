@@ -39,6 +39,7 @@ CAPABILITY_REGISTRY: MappingProxyType[str, Literal["basic", "special"]] = (
             "persona.read": "basic",
             "plugin.inspect": "basic",
             "plugin.reload": "special",
+            "skill.provide": "special",
             "render.image": "basic",
             "service.call": "basic",
             "service.provide": "basic",
@@ -103,6 +104,10 @@ def resolve_grants(
         for item in sorted(DEFAULT_CAPABILITY_IDS.union(capabilities))
         if CAPABILITY_REGISTRY.get(item) == "basic"
     ]
+    # Local installs disclose this grant in the review dialog. External slots
+    # must be explicitly allowed to contribute instructions by the Host.
+    if "skill.provide" in capabilities:
+        grants.append(CapabilityGrant("skill.provide"))
     allowed: tuple[str, ...] = ()
     policy_file = config_dir / "sdk_bridge_grants.json"
     if "plugin.reload" in capabilities and policy_file.is_file():
