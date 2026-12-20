@@ -1217,9 +1217,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         if key != "message"
                     },
                 }
-            await self._conversation_event_sink(AgentResponse("context.appended", data))
-            if event is not None:
+                # The writer now owns this ID, even if its acknowledgement
+                # is lost. Finalization must not reuse it for a _no_save copy.
                 self._pending_assistant_event = None
+            await self._conversation_event_sink(AgentResponse("context.appended", data))
 
     def _context_response(
         self, reason="legacy_replace", origin="unknown"
@@ -2045,6 +2046,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     # Tools without a Python handler (such as MCP tools) accept all args.
                     valid_params = func_tool_args
 
+                # Keep hook edits local to execution and preserve the recorded call.
+                valid_params = copy.deepcopy(valid_params)
+
                 try:
                     await self.agent_hooks.on_tool_start(
                         self.run_context,
@@ -2384,7 +2388,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         try:
             executor = self._iter_tool_executor_results(
                 self.tool_executor.execute(
-                    tool=tool, run_context=self.run_context, **arguments
+                    tool=tool, run_context=self.run_context, **copy.deepcopy(arguments)
                 )
             )
             async for item in executor:
