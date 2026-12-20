@@ -1739,12 +1739,12 @@ class SQLiteDatabase(BaseDatabase):
                         )
 
     async def upsert_plugin_preferences(
-        self, items: list[tuple[str, str, T.Any]]
+        self, items: list[tuple[str, str, str]]
     ) -> None:
         """Persist adjacent plugin writes in submission order in one transaction.
 
         Args:
-            items: Plugin ID, key and value triples from the preference queue.
+            items: Plugin ID, key and serialized JSON value from the preference queue.
         """
         # Bind the encoded JSON as text to avoid serializing each value twice.
         statement = sqlite_insert(Preference).values(
@@ -1760,19 +1760,13 @@ class SQLiteDatabase(BaseDatabase):
         )
         async with self.get_db() as session, session.begin():
             connection = await session.connection()
-            rows = []
-            size = 0
-            for owner, key, value in items:
-                payload = json.dumps({"val": value})
-                rows.append({"scope_id": owner, "key": key, "payload": payload})
-                # Flush roughly 1 MiB at a time without splitting the transaction.
-                size += len(payload)
-                if size >= 1024 * 1024:
-                    await connection.execute(statement, rows)
-                    rows.clear()
-                    size = 0
-            if rows:
-                await connection.execute(statement, rows)
+            await connection.execute(
+                statement,
+                [
+                    {"scope_id": owner, "key": key, "payload": payload}
+                    for owner, key, payload in items
+                ],
+            )
 
     async def insert_preference_or_update(self, scope, scope_id, key, value):
         """Insert a new preference record or update if it exists."""

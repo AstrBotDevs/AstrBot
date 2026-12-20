@@ -1,8 +1,8 @@
 import asyncio
+import json
 import os
 import threading
 from collections import defaultdict
-from collections.abc import Awaitable
 from copy import deepcopy
 from typing import Any, TypeVar, overload
 
@@ -18,6 +18,8 @@ from .astrbot_path import get_astrbot_data_path
 
 _VT = TypeVar("_VT")
 _MISSING = object()
+_PLUGIN_BATCH_ROWS = 64
+_PLUGIN_BATCH_BYTES = 1024 * 1024
 _WriteOperation = tuple[
     str,
     str,
@@ -53,8 +55,6 @@ class SharedPreferences:
         # See https://github.com/AstrBotDevs/AstrBot/pull/9649 for the original
         # deadlock scenario and design rationale.
         self._cache: dict[tuple[str, str, str], Any] = {}
-        # Only the most recent plugin put owns its key's optimistic cache entry.
-        self._pending_plugin_puts: dict[tuple[str, str, str], _WriteOperation] = {}
         self._cache_lock = threading.RLock()
         self._cache_initialized = False
         self._initializing = False
@@ -63,7 +63,6 @@ class SharedPreferences:
         self._write_queue: asyncio.Queue[list[_WriteOperation]] | None = None
         self._plugin_batch: list[_WriteOperation] | None = None
         self._writer_task: asyncio.Task[None] | None = None
-        self._writer_waiters = 0
         self._pending_writes: list[_WriteOperation] = []
         self._warned_sync_read_unsupported = False
         self._warned_sync_range_read_unsupported = False
@@ -86,14 +85,9 @@ class SharedPreferences:
         action, scope, scope_id, key, value, _ = operation
         with self._cache_lock:
             if action == "put" and key is not None:
-                cache_key = (scope, scope_id, key)
-                self._cache[cache_key] = deepcopy(value)
-                if scope == "plugin":
-                    self._pending_plugin_puts[cache_key] = operation
+                self._cache[(scope, scope_id, key)] = deepcopy(value)
             elif action == "remove" and key is not None:
-                cache_key = (scope, scope_id, key)
-                self._cache.pop(cache_key, None)
-                self._pending_plugin_puts.pop(cache_key, None)
+                self._cache.pop((scope, scope_id, key), None)
             elif action == "clear":
                 keys = [
                     cache_key
@@ -102,12 +96,10 @@ class SharedPreferences:
                 ]
                 for cache_key in keys:
                     self._cache.pop(cache_key, None)
-                    self._pending_plugin_puts.pop(cache_key, None)
             elif action == "replace_scope_key" and key is not None:
                 for cache_key in list(self._cache):
                     if cache_key[0] == scope and cache_key[2] == key:
                         self._cache.pop(cache_key)
-                        self._pending_plugin_puts.pop(cache_key, None)
                 for target_id, target_value in value.items():
                     self._cache[(scope, target_id, key)] = deepcopy(target_value)
 
@@ -125,19 +117,30 @@ class SharedPreferences:
             return
 
         def enqueue() -> None:
-            # Only the tail of the queue can grow. A delete, clear or other
-            # mutation closes the batch, as does starting its transaction.
-            batch = [operation]
-            if operation[:2] == ("put", "plugin"):
-                if self._plugin_batch is None or len(self._plugin_batch) >= 64:
-                    self._plugin_batch = batch
-                    queue.put_nowait(batch)
-                else:
-                    self._plugin_batch.append(operation)
+            # Only adjacent asynchronous plugin puts may share a transaction.
+            # Keep legacy fire-and-forget writes individually recoverable.
+            action, scope, _, key, _, completion = operation
+            if (
+                action == "put"
+                and scope == "plugin"
+                and key is not None
+                and completion is not None
+            ):
+                if (
+                    self._plugin_batch is None
+                    or len(self._plugin_batch) == _PLUGIN_BATCH_ROWS
+                ):
+                    self._plugin_batch = []
+                    queue.put_nowait(self._plugin_batch)
+                self._plugin_batch.append(operation)
             else:
                 self._plugin_batch = None
-                queue.put_nowait(batch)
-            self._ensure_writer()
+                queue.put_nowait([operation])
+            if self._writer_task is None or self._writer_task.done():
+                self._writer_task = loop.create_task(
+                    self._drain_write_queue(),
+                    name="shared_preferences_writer",
+                )
 
         try:
             running_loop = asyncio.get_running_loop()
@@ -162,159 +165,154 @@ class SharedPreferences:
             self._apply_cache_operation(operation)
             self._schedule_write(operation)
 
-    async def _wait_for_write(self, completion: Awaitable[None]) -> None:
-        """Track callers that need the writer to resume after cancellation.
+    async def _write_plugin_batch(self, batch: list[_WriteOperation]) -> None:
+        """Commit bounded groups of queued writes, acknowledging each transaction.
 
         Args:
-            completion: A write result or the queue drain requested by flush.
+            batch: Consecutive plugin puts in FIFO order.
         """
-        self._writer_waiters += 1
-        try:
-            await completion
-        finally:
-            self._writer_waiters -= 1
+        pending: list[tuple[tuple[str, str, str], asyncio.Future[None] | None]] = []
+        size = 0
 
-    def _ensure_writer(self, finished: asyncio.Task[None] | None = None) -> None:
-        """Start a writer for queued work, including after writer cancellation.
+        async def commit() -> None:
+            """Acknowledge writes only after their transaction commits."""
+            if len(pending) > 1:
+                try:
+                    await self.db_helper.upsert_plugin_preferences(
+                        [row for row, _ in pending]
+                    )
+                except Exception:
+                    # Retry separately after rollback. The batch exception can
+                    # include bound values from unrelated plugins.
+                    pass
+                else:
+                    for _, waiter in pending:
+                        if waiter is not None and not waiter.done():
+                            waiter.set_result(None)
+                    return
 
-        Args:
-            finished: Previous writer when invoked as its completion callback.
-        """
-        # During loop shutdown, leave queued sync writes for initialize() on
-        # the next loop. Only live callers need an immediate replacement.
-        if finished is not None and (
-            not finished.cancelled() or not self._writer_waiters
-        ):
-            return
-        if self._writer_task is not None and not self._writer_task.done():
-            return
-        if self._write_queue is not None and not self._write_queue.empty():
-            self._writer_task = asyncio.create_task(
-                self._drain_write_queue(), name="shared_preferences_writer"
-            )
-            self._writer_task.add_done_callback(self._ensure_writer)
+            for row, waiter in pending:
+                try:
+                    await self.db_helper.upsert_plugin_preferences([row])
+                except Exception as exc:
+                    if waiter is not None and not waiter.done():
+                        waiter.set_exception(exc)
+                    else:
+                        logger.error(
+                            "Failed to persist plugin preference: %s",
+                            type(exc).__name__,
+                        )
+                else:
+                    if waiter is not None and not waiter.done():
+                        waiter.set_result(None)
+
+        for _, _, owner, key, value, completion in batch:
+            try:
+                if key is None:
+                    raise ValueError("A plugin preference requires a key")
+                payload = json.dumps({"val": value})
+                # json.dumps escapes non-ASCII characters by default.
+                row_bytes = len(payload) + len(owner.encode()) + len(str(key).encode())
+            except Exception as exc:
+                if completion is not None and not completion.done():
+                    completion.set_exception(exc)
+                else:
+                    logger.error(
+                        "Failed to encode plugin preference: %s", type(exc).__name__
+                    )
+                continue
+
+            if pending and size + row_bytes > _PLUGIN_BATCH_BYTES:
+                await commit()
+                pending.clear()
+                size = 0
+            pending.append(((owner, key, payload), completion))
+            size += row_bytes
+            if size >= _PLUGIN_BATCH_BYTES:
+                # Keep an oversized value intact in its own transaction.
+                await commit()
+                pending.clear()
+                size = 0
+        if pending:
+            await commit()
 
     async def _drain_write_queue(self) -> None:
         """Persist queued preference mutations in FIFO order."""
         queue = self._write_queue
         if queue is None:
             return
-        while not queue.empty():
-            batch = queue.get_nowait()
+        while True:
+            try:
+                batch = queue.get_nowait()
+            except asyncio.QueueEmpty:
+                return
+
             if batch is self._plugin_batch:
                 self._plugin_batch = None
+            action, scope, scope_id, key, value, completion = batch[0]
             try:
-                if len(batch) > 1:
-                    try:
-                        items = []
-                        for _, _, owner, key, value, _ in batch:
-                            if key is None:
-                                raise ValueError("A plugin preference requires a key")
-                            items.append((owner, key, value))
-                        await self.db_helper.upsert_plugin_preferences(items)
-                    except Exception:
-                        # Rollback completed. Replay in order to isolate a bad row.
-                        logger.debug(
-                            "Retrying plugin preference writes individually",
-                            exc_info=True,
-                        )
-                    else:
-                        for operation in batch:
-                            self._finish_write(operation)
-                        continue
-                for operation in batch:
-                    await self._persist_write(operation)
-            except asyncio.CancelledError as exc:
-                for operation in batch:
-                    self._finish_write(operation, exc)
+                if action == "put" and scope == "plugin":
+                    await self._write_plugin_batch(batch)
+                    continue
+                if action == "put" and key is not None:
+                    await self.db_helper.insert_preference_or_update(
+                        scope,
+                        scope_id,
+                        key,
+                        {"val": value},
+                    )
+                elif action == "remove" and key is not None:
+                    await self.db_helper.remove_preference(scope, scope_id, key)
+                elif action == "clear":
+                    await self.db_helper.clear_preferences(scope, scope_id)
+                elif action == "replace_scope_key" and key is not None:
+                    async with self.db_helper.get_db() as session:
+                        async with session.begin():
+                            await session.execute(
+                                delete(Preference).where(
+                                    Preference.scope == scope, Preference.key == key
+                                )
+                            )
+                            session.add_all(
+                                [
+                                    Preference(
+                                        scope=scope,
+                                        scope_id=target_id,
+                                        key=key,
+                                        value={"val": target_value},
+                                    )
+                                    for target_id, target_value in value.items()
+                                ]
+                            )
+                else:
+                    raise ValueError(f"Unknown preference write operation: {action}")
+            except asyncio.CancelledError:
+                for *_, waiter in batch:
+                    if waiter is not None and not waiter.done():
+                        waiter.cancel()
                 raise
-            finally:
-                queue.task_done()
-
-    def _finish_write(
-        self, operation: _WriteOperation, error: BaseException | None = None
-    ) -> None:
-        """Settle a write without invalidating a newer value for the same key.
-
-        Args:
-            operation: Completed mutation.
-            error: Failure or cancellation, if the mutation did not finish.
-        """
-        action, scope, scope_id, key, _, completion = operation
-        if action == "put" and scope == "plugin" and key is not None:
-            cache_key = (scope, scope_id, key)
-            with self._cache_lock:
-                if self._pending_plugin_puts.get(cache_key) is operation:
-                    del self._pending_plugin_puts[cache_key]
-                    if error is not None:
-                        self._cache.pop(cache_key, None)
-        if completion is None or completion.done():
-            return
-        if isinstance(error, asyncio.CancelledError):
-            completion.cancel()
-        elif error is not None:
-            completion.set_exception(error)
-        else:
-            completion.set_result(None)
-
-    async def _persist_write(self, operation: _WriteOperation) -> None:
-        """Persist a single mutation and signal its caller.
-
-        Args:
-            operation: A standalone write or one replayed after a failed batch.
-        """
-        action, scope, scope_id, key, value, _ = operation
-        try:
-            if action == "put" and key is not None:
-                await self.db_helper.insert_preference_or_update(
+            except Exception as exc:
+                if action == "replace_scope_key":
+                    # Failed replacements must fall back to the committed rows.
+                    with self._cache_lock:
+                        for cache_key in list(self._cache):
+                            if cache_key[0] == scope and cache_key[2] == key:
+                                self._cache.pop(cache_key)
+                logger.error(
+                    "Failed to persist shared preference operation %s for %s/%s: %s",
+                    action,
                     scope,
                     scope_id,
-                    key,
-                    {"val": value},
+                    exc,
+                    exc_info=True,
                 )
-            elif action == "remove" and key is not None:
-                await self.db_helper.remove_preference(scope, scope_id, key)
-            elif action == "clear":
-                await self.db_helper.clear_preferences(scope, scope_id)
-            elif action == "replace_scope_key" and key is not None:
-                async with self.db_helper.get_db() as session:
-                    async with session.begin():
-                        await session.execute(
-                            delete(Preference).where(
-                                Preference.scope == scope, Preference.key == key
-                            )
-                        )
-                        session.add_all(
-                            [
-                                Preference(
-                                    scope=scope,
-                                    scope_id=target_id,
-                                    key=key,
-                                    value={"val": target_value},
-                                )
-                                for target_id, target_value in value.items()
-                            ]
-                        )
+                if completion is not None and not completion.done():
+                    completion.set_exception(exc)
             else:
-                raise ValueError(f"Unknown preference write operation: {action}")
-        except Exception as exc:
-            if action == "replace_scope_key":
-                # Failed replacements must fall back to the committed rows.
-                with self._cache_lock:
-                    for cache_key in list(self._cache):
-                        if cache_key[0] == scope and cache_key[2] == key:
-                            self._cache.pop(cache_key)
-            logger.error(
-                "Failed to persist shared preference operation %s for %s/%s: %s",
-                action,
-                scope,
-                scope_id,
-                exc,
-                exc_info=True,
-            )
-            self._finish_write(operation, exc)
-        else:
-            self._finish_write(operation)
+                if completion is not None and not completion.done():
+                    completion.set_result(None)
+            finally:
+                queue.task_done()
 
     async def initialize(self) -> None:
         """Bind writes to the current event loop and replay pending writes.
@@ -394,9 +392,8 @@ class SharedPreferences:
             await self.initialize()
             return
         await asyncio.sleep(0)
-        self._ensure_writer()
-        await self._wait_for_write(self._write_queue.join())
-        if self._writer_task is not None and not self._writer_task.cancelled():
+        await self._write_queue.join()
+        if self._writer_task is not None:
             await self._writer_task
 
     def invalidate_cache(self) -> None:
@@ -408,7 +405,6 @@ class SharedPreferences:
         """
         with self._cache_lock:
             self._cache.clear()
-            self._pending_plugin_puts.clear()
             self.temporary_cache.clear()
 
     async def close(self) -> None:
@@ -574,7 +570,7 @@ class SharedPreferences:
             completion,
         )
         self._submit_write(operation)
-        await self._wait_for_write(completion)
+        await completion
 
     async def session_put(self, umo: str, key: str, value: Any) -> None:
         await self.put_async("umo", umo, key, value)
@@ -600,7 +596,7 @@ class SharedPreferences:
             completion,
         )
         self._submit_write(operation)
-        await self._wait_for_write(completion)
+        await completion
 
     async def global_put(self, key: str, value: Any) -> None:
         await self.put_async("global", "global", key, value)
@@ -618,7 +614,7 @@ class SharedPreferences:
             completion,
         )
         self._submit_write(operation)
-        await self._wait_for_write(completion)
+        await completion
 
     async def session_remove(self, umo: str, key: str) -> None:
         await self.remove_async("umo", umo, key)
@@ -640,7 +636,7 @@ class SharedPreferences:
             completion,
         )
         self._submit_write(operation)
-        await self._wait_for_write(completion)
+        await completion
 
     # ====
     # DEPRECATED METHODS

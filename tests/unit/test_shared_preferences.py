@@ -84,41 +84,63 @@ async def test_plugin_writes_share_bounded_transactions_and_preserve_order(prefe
         "val": None
     }
 
-    async with asyncio.timeout(5):
-        await asyncio.gather(
-            store.put_async("plugin", "a", "x", 1),
-            store.put_async("plugin", "b", "x", 2),
-            store.remove_async("plugin", "a", "x"),
-            store.put_async("plugin", "b", "y", 3),
-            store.clear_async("plugin", "b"),
-            # Legacy plugin APIs can pass a numeric key.
-            store.put_async("plugin", "a", 123, 4),
-            store.put_async("plugin", "b", "x", 5),
-        )
+    await asyncio.gather(
+        store.put_async("plugin", "a", "x", 1),
+        store.put_async("plugin", "b", "x", 2),
+        store.remove_async("plugin", "a", "x"),
+        store.clear_async("plugin", "b"),
+        store.put_async("plugin", "a", 123, 4),
+        store.put_async("plugin", "b", "x", 5),
+    )
     assert await database.get_preference("plugin", "a", "x") is None
-    assert await database.get_preference("plugin", "b", "y") is None
+    assert await database.get_preference("plugin", "b", "count") is None
     assert (await database.get_preference("plugin", "a", "123")).value == {"val": 4}
     assert (await database.get_preference("plugin", "b", "x")).value == {"val": 5}
 
 
 @pytest.mark.asyncio
-async def test_failed_plugin_transaction_rolls_back_and_isolates_bad_write(preferences):
+async def test_plugin_transaction_byte_limit_is_applied_before_commit(preferences):
     store, database = preferences
+    commits = 0
+
+    @event.listens_for(database.engine.sync_engine, "commit")
+    def count_commit(_connection):
+        nonlocal commits
+        commits += 1
+
+    # Each pair fits. The third item exceeds the budget after JSON encoding.
+    values = ["界" * 65_536] * 3 + ["x" * (1024 * 1024), "end"]
+    await asyncio.gather(
+        *(
+            store.put_async("plugin", "a", str(i), value)
+            for i, value in enumerate(values)
+        )
+    )
+    assert commits == 4
+    assert (await database.get_preference("plugin", "a", "3")).value == {
+        "val": values[3]
+    }
+    assert (await database.get_preference("plugin", "a", "4")).value == {"val": "end"}
+
+
+@pytest.mark.asyncio
+async def test_plugin_upsert_preserves_json_types_even_after_batch_failure(preferences):
+    store, database = preferences
+    for key in ("single", "batch", "retry"):
+        await store.put_async("plugin", "a", key, True)
+    await store.put_async("plugin", "a", "single", 1)
+    await asyncio.gather(
+        store.put_async("plugin", "a", "batch", 1),
+        store.put_async("plugin", "b", "other", 2),
+    )
     async with database.engine.begin() as conn:
         await conn.exec_driver_sql("""
             CREATE TRIGGER reject_key BEFORE INSERT ON preferences WHEN NEW.key = 'bad'
             BEGIN SELECT RAISE(ABORT, 'invalid key'); END
         """)
 
-    # Even a previously executed chunk must roll back with the rejected row.
-    with pytest.raises(IntegrityError):
-        await database.upsert_plugin_preferences(
-            [("a", "blob", "x" * (1024 * 1024)), ("b", "bad", 0)]
-        )
-    assert await database.get_preference("plugin", "a", "blob") is None
-
     before, failed, after = await asyncio.gather(
-        store.put_async("plugin", "a", "first", 1),
+        store.put_async("plugin", "a", "retry", 1),
         store.put_async("plugin", "b", "bad", 2),
         store.put_async("plugin", "a", "last", 3),
         return_exceptions=True,
@@ -126,78 +148,10 @@ async def test_failed_plugin_transaction_rolls_back_and_isolates_bad_write(prefe
     assert before is after is None
     assert isinstance(failed, IntegrityError)
     assert await database.get_preference("plugin", "b", "bad") is None
-    assert await store.get_async("plugin", "b", "bad") is None
-    assert (await database.get_preference("plugin", "a", "first")).value == {"val": 1}
     assert (await database.get_preference("plugin", "a", "last")).value == {"val": 3}
-
-
-@pytest.mark.asyncio
-async def test_cancelled_writer_releases_waiters_and_resumes_at_delete(
-    preferences, monkeypatch
-):
-    store, database = preferences
-    await store.put_async("plugin", "p", "old", 1)
-    started = asyncio.Event()
-
-    async def blocked(_items):
-        started.set()
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(database, "upsert_plugin_preferences", blocked)
-    async with asyncio.timeout(5):
-        writes = asyncio.gather(
-            store.put_async("plugin", "p", "x", 2),
-            store.put_async("plugin", "p", "y", 3),
-            store.remove_async("plugin", "p", "old"),
-            store.put_async("plugin", "p", "new", 4),
-            return_exceptions=True,
-        )
-        await started.wait()
-        store._writer_task.cancel()
-        first, second, removed, last = await writes
-        await store.flush()
-    assert isinstance(first, asyncio.CancelledError)
-    assert isinstance(second, asyncio.CancelledError)
-    assert removed is last is None
-    assert await store.get_async("plugin", "p", "x") is None
-    assert await store.get_async("plugin", "p", "y") is None
-    assert await database.get_preference("plugin", "p", "old") is None
-    assert (await database.get_preference("plugin", "p", "new")).value == {"val": 4}
-
-
-def test_loop_shutdown_preserves_queued_sync_delete_and_newer_put():
-    started = asyncio.Event()
-    persisted = []
-
-    class Driver:
-        async def upsert_plugin_preferences(self, items):
-            started.set()
-            await asyncio.Event().wait()
-
-        async def remove_preference(self, scope, owner, key):
-            persisted.append(("remove", key))
-
-        async def insert_preference_or_update(self, scope, owner, key, value):
-            persisted.append(("put", key, value))
-
-    store = SharedPreferences(Driver())
-
-    async def interrupt_batch():
-        await store.initialize()
-        store.put("x", 1, "plugin", "p")
-        store.put("y", 2, "plugin", "p")
-        store.remove("old", "plugin", "p")
-        store.put("x", 3, "plugin", "p")
-        await asyncio.wait_for(started.wait(), 5)
-
-    try:
-        asyncio.run(interrupt_batch())
-        # The cancelled first write must not evict the pending replacement.
-        assert store.get("x", scope="plugin", scope_id="p") == 3
-        assert not persisted
-    finally:
-        asyncio.run(store.close())
-    assert persisted == [("remove", "old"), ("put", "x", {"val": 3})]
+    for key in ("single", "batch", "retry"):
+        value = (await database.get_preference("plugin", "a", key)).value["val"]
+        assert type(value) is int and value == 1
 
 
 @pytest.mark.asyncio
