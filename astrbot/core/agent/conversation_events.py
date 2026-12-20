@@ -357,6 +357,10 @@ class ConversationEventWriter:
             status: completed, failed, or cancelled.
         """
         if self.turn_id and not self.closed:
+            if status != "completed" and self._pending:
+                # An interrupted write may have committed. Replay the original
+                # batch on its own before introducing the new settlement ID.
+                await self.flush()
             payload = dict(self.turn_result.data) if self.turn_result else {}
             payload.update(turn_id=self.turn_id, status=status)
             await self.append(
