@@ -1614,3 +1614,48 @@ async def test_adapter_rebuilds_pool_and_receives_update(monkeypatch):
         await asyncio.wait_for(task, timeout=5)
     assert len(polling_requests) == 2
     assert all(client.is_closed for client in clients)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "texts",
+    [
+        ["intro", "x" * (4096 - 4)],
+        ["x" * 4097],
+    ],
+)
+async def test_telegram_streaming_edit_splits_overlong_updates(texts):
+    TelegramPlatformEvent = _load_telegram_platform_event()
+    client = MagicMock()
+    visible = {}
+    next_message_id = 1
+
+    async def send_message(**kwargs):
+        nonlocal next_message_id
+        if len(kwargs["text"]) > TelegramPlatformEvent.MAX_MESSAGE_LENGTH:
+            raise Exception("Message is too long")
+        message_id = next_message_id
+        next_message_id += 1
+        visible[message_id] = kwargs["text"]
+        return SimpleNamespace(message_id=message_id)
+
+    async def edit_message_text(**kwargs):
+        if len(kwargs["text"]) > TelegramPlatformEvent.MAX_MESSAGE_LENGTH:
+            raise Exception("Message is too long")
+        visible[kwargs["message_id"]] = kwargs["text"]
+
+    client.send_message = AsyncMock(side_effect=send_message)
+    client.edit_message_text = AsyncMock(side_effect=edit_message_text)
+    event = TelegramPlatformEvent("msg", MagicMock(), MagicMock(), "session", client)
+    event._ensure_typing = AsyncMock()
+
+    async def generator():
+        for text in texts:
+            yield MessageChain(chain=[Comp.Plain(text)])
+
+    await event._send_streaming_edit("user", None, {"chat_id": "123456"}, generator())
+
+    assert [len(text) for text in visible.values()] == [
+        TelegramPlatformEvent.MAX_MESSAGE_LENGTH,
+        1,
+    ]

@@ -889,14 +889,37 @@ class TelegramPlatformEvent(AstrMessageEvent):
                 if current_time - last_chat_action_time >= chat_action_interval:
                     await self._ensure_typing(user_name, message_thread_id)
                     last_chat_action_time = current_time
-                try:
-                    msg = await self.client.send_message(
-                        text=delta, **cast(Any, payload)
-                    )
-                    current_content = delta
-                except Exception as e:
-                    logger.warning(f"发送消息失败(streaming): {e!s}")
-                message_id = msg.message_id
+                chunks = self._split_message(delta)
+                if message_id:
+                    try:
+                        await self.client.edit_message_text(
+                            text=chunks[0],
+                            chat_id=payload["chat_id"],
+                            message_id=message_id,
+                        )
+                        current_content = chunks[0]
+                    except Exception as e:
+                        logger.warning(f"编辑消息失败(streaming): {e!s}")
+                else:
+                    try:
+                        msg = await self.client.send_message(
+                            text=chunks[0], **cast(Any, payload)
+                        )
+                        message_id = msg.message_id
+                        current_content = chunks[0]
+                    except Exception as e:
+                        logger.warning(f"发送消息失败(streaming): {e!s}")
+                for chunk in chunks[1:]:
+                    try:
+                        msg = await self.client.send_message(
+                            text=chunk, **cast(Any, payload)
+                        )
+                        message_id = msg.message_id
+                        current_content = chunk
+                    except Exception as e:
+                        logger.warning(f"发送消息失败(streaming): {e!s}")
+                if len(chunks) > 1:
+                    delta = chunks[-1]
                 last_edit_time = asyncio.get_running_loop().time()
 
         try:
