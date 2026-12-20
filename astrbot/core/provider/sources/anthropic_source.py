@@ -197,11 +197,31 @@ class ProviderAnthropic(Provider):
             new_messages: 处理后的消息列表，去除系统提示
 
         """
-        system_prompt = ""
+        system_prompt: list[dict] = []
         new_messages = []
         for message in messages:
             if message["role"] == "system":
-                system_prompt = message["content"] or "<empty system prompt>"
+                content = message["content"]
+                if isinstance(content, list):
+                    if content:
+                        system_prompt.extend(content)
+                    else:
+                        system_prompt.append(
+                            {"type": "text", "text": "<empty system prompt>"}
+                        )
+                elif isinstance(content, str):
+                    system_prompt.append(
+                        {"type": "text", "text": content or "<empty system prompt>"}
+                    )
+                else:
+                    system_prompt.append(
+                        {
+                            "type": "text",
+                            "text": str(content)
+                            if content
+                            else "<empty system prompt>",
+                        }
+                    )
             elif message["role"] == "assistant":
                 blocks = []
                 reasoning_content = ""
