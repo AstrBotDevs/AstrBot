@@ -855,6 +855,63 @@ class TelegramPlatformEvent(AstrMessageEvent):
             nonlocal delta
             delta += t
 
+        async def _send_chunk(chunk: str, markdown: bool) -> int | None:
+            text = chunk
+            if markdown:
+                try:
+                    text = telegramify_markdown.markdownify(chunk)
+                except Exception as e:
+                    logger.warning(f"Markdown转换失败，使用普通文本: {e!s}")
+                    markdown = False
+            try:
+                kwargs = dict(payload)
+                if markdown:
+                    kwargs["parse_mode"] = "MarkdownV2"
+                msg = await self.client.send_message(text=text, **cast(Any, kwargs))
+                return msg.message_id
+            except Exception as e:
+                logger.warning(f"发送消息失败(streaming): {e!s}")
+                if markdown:
+                    try:
+                        msg = await self.client.send_message(
+                            text=chunk, **cast(Any, payload)
+                        )
+                        return msg.message_id
+                    except Exception as e:
+                        logger.warning(f"发送消息失败(streaming): {e!s}")
+                return None
+
+        async def _edit_chunk(chunk: str, markdown: bool) -> bool:
+            text = chunk
+            if markdown:
+                try:
+                    text = telegramify_markdown.markdownify(chunk)
+                except Exception as e:
+                    logger.warning(f"Markdown转换失败，使用普通文本: {e!s}")
+                    markdown = False
+            try:
+                kwargs = {
+                    "chat_id": payload["chat_id"],
+                    "message_id": message_id,
+                }
+                if markdown:
+                    kwargs["parse_mode"] = "MarkdownV2"
+                await self.client.edit_message_text(text=text, **kwargs)
+                return True
+            except Exception as e:
+                logger.warning(f"编辑消息失败(streaming): {e!s}")
+                if markdown:
+                    try:
+                        await self.client.edit_message_text(
+                            text=chunk,
+                            chat_id=payload["chat_id"],
+                            message_id=message_id,
+                        )
+                        return True
+                    except Exception as e:
+                        logger.warning(f"编辑消息失败(streaming): {e!s}")
+                return False
+
         async for chain in generator:
             if not isinstance(chain, MessageChain):
                 continue
@@ -904,56 +961,23 @@ class TelegramPlatformEvent(AstrMessageEvent):
                     await self._ensure_typing(user_name, message_thread_id)
                     last_chat_action_time = current_time
                 chunks = self._split_message(delta)
+                use_markdown = len(chunks) > 1
                 if message_id:
-                    try:
-                        await self.client.edit_message_text(
-                            text=chunks[0],
-                            chat_id=payload["chat_id"],
-                            message_id=message_id,
-                        )
+                    if await _edit_chunk(chunks[0], use_markdown):
                         current_content = chunks[0]
-                    except Exception as e:
-                        logger.warning(f"编辑消息失败(streaming): {e!s}")
                 else:
-                    try:
-                        msg = await self.client.send_message(
-                            text=chunks[0], **cast(Any, payload)
-                        )
-                        message_id = msg.message_id
+                    msg_id = await _send_chunk(chunks[0], use_markdown)
+                    if msg_id is not None:
+                        message_id = msg_id
                         current_content = chunks[0]
-                    except Exception as e:
-                        logger.warning(f"发送消息失败(streaming): {e!s}")
                 for chunk in chunks[1:]:
-                    try:
-                        msg = await self.client.send_message(
-                            text=chunk, **cast(Any, payload)
-                        )
-                        message_id = msg.message_id
+                    msg_id = await _send_chunk(chunk, markdown=True)
+                    if msg_id is not None:
+                        message_id = msg_id
                         current_content = chunk
-                    except Exception as e:
-                        logger.warning(f"发送消息失败(streaming): {e!s}")
                 if len(chunks) > 1:
                     delta = chunks[-1]
                 last_edit_time = asyncio.get_running_loop().time()
 
-        try:
-            if delta and current_content != delta:
-                try:
-                    markdown_text = telegramify_markdown.markdownify(
-                        delta,
-                    )
-                    await self.client.edit_message_text(
-                        text=markdown_text,
-                        chat_id=payload["chat_id"],
-                        message_id=message_id,
-                        parse_mode="MarkdownV2",
-                    )
-                except Exception as e:
-                    logger.warning(f"Markdown转换失败，使用普通文本: {e!s}")
-                    await self.client.edit_message_text(
-                        text=delta,
-                        chat_id=payload["chat_id"],
-                        message_id=message_id,
-                    )
-        except Exception as e:
-            logger.warning(f"编辑消息失败(streaming): {e!s}")
+        if delta and current_content != delta:
+            await _edit_chunk(delta, markdown=True)

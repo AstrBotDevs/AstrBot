@@ -1703,3 +1703,39 @@ async def test_telegram_group_streaming_replies_are_serialized():
     )
 
     assert max_active == 1
+
+
+@pytest.mark.asyncio
+async def test_telegram_streaming_edit_markdown_formats_each_split_chunk():
+    TelegramPlatformEvent = _load_telegram_platform_event()
+    client = MagicMock()
+    visible = {}
+    parse_modes = []
+    next_message_id = 1
+
+    async def send_message(**kwargs):
+        nonlocal next_message_id
+        visible[next_message_id] = kwargs["text"]
+        parse_modes.append(kwargs.get("parse_mode"))
+        message_id = next_message_id
+        next_message_id += 1
+        return SimpleNamespace(message_id=message_id)
+
+    client.send_message = AsyncMock(side_effect=send_message)
+    client.edit_message_text = AsyncMock()
+    event = TelegramPlatformEvent("msg", MagicMock(), MagicMock(), "session", client)
+    event._ensure_typing = AsyncMock()
+
+    async def generator():
+        yield MessageChain(chain=[Comp.Plain("**bold**" + "x" * 4089)])
+
+    with patch(
+        "astrbot.core.platform.sources.telegram.tg_event.telegramify_markdown.markdownify",
+        side_effect=lambda text: text.replace("**", ""),
+    ):
+        await event._send_streaming_edit(
+            "user", None, {"chat_id": "123456"}, generator()
+        )
+
+    assert list(visible.values()) == ["bold" + "x" * 4088, "x"]
+    assert parse_modes == ["MarkdownV2", "MarkdownV2"]
