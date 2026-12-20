@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -48,6 +49,44 @@ async def test_closing_bridge_stream_releases_provider(mock_context, mock_provid
     assert (await anext(stream)).delta == "first"
     await stream.aclose()
     assert closed
+
+
+@pytest.mark.asyncio
+async def test_stream_coalesces_live_channels_and_skips_final_replay(
+    mock_context, mock_provider
+):
+    """A paused provider must not hold a buffered tail or see the first ACK early."""
+    resumed = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def provider_stream():
+        for part in "1234567":
+            yield LLMResponse(role="assistant", reasoning_content=part, is_chunk=True)
+            resumed.set()
+        for part in "abcde":
+            yield LLMResponse(role="assistant", completion_text=part, is_chunk=True)
+        await finish.wait()
+        yield LLMResponse(
+            role="assistant", reasoning_content="1234567", completion_text="abcde"
+        )
+
+    mock_provider.text_chat_stream.return_value = provider_stream()
+    stream = await LLMGenerateService(mock_context).handle(
+        "generate_stream", {"batching": "light"}
+    )
+    try:
+        async with asyncio.timeout(2):
+            assert (await anext(stream)).reasoning_delta == "1"
+            assert not resumed.is_set()
+            assert [(await anext(stream)).reasoning_delta for _ in range(2)] == [
+                "23456",
+                "7",
+            ]
+            assert [(await anext(stream)).delta for _ in range(3)] == ["a", "bcd", "e"]
+            finish.set()
+            assert await anext(stream, None) is None
+    finally:
+        await stream.aclose()
 
 
 @pytest.mark.asyncio

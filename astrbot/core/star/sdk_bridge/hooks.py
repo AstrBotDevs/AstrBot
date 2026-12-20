@@ -28,6 +28,7 @@ _METADATA_STAGES = frozenset({"plugin_loaded", "plugin_unloaded"})
 
 _STAGE_EVENT_TYPES = {
     "llm_request": EventType.OnLLMRequestEvent,
+    "llm_chunk": EventType.OnLLMChunkEvent,
     "llm_response": EventType.OnLLMResponseEvent,
     "tool_call": EventType.OnUsingLLMToolEvent,
     "tool_result": EventType.OnLLMToolRespondEvent,

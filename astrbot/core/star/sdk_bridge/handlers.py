@@ -14,6 +14,7 @@ from astrbot_sdk.errors import InvalidRequest
 from astrbot_sdk.registration import HandlerKind
 from astrbot_sdk.tools import ToolCallContext
 
+from astrbot.core.agent.delta_buffer import DEFAULT_BATCHING, validate_batching
 from astrbot.core.star.filter.button_action import ButtonActionFilter
 from astrbot.core.star.filter.command import CommandFilter, CommandParameter
 from astrbot.core.star.filter.event_message_type import EventMessageType
@@ -79,6 +80,14 @@ def _make_hook_stub(host: PluginHost, handler_id: str, stage: str) -> Any:
 
     async def stub(event, *args):
         client = host.client()
+        if stage == "llm_chunk":
+            (chunks,) = args
+            sdk_event = to_sdk_event(event, asset_store=host.assets)
+            with host.event_scope(event, sdk_event) as source:
+                async with host.llm_requests.stream_scope(chunks) as payload:
+                    # One event snapshot per stream. Observers cannot edit the output.
+                    await client.invoke_hook(handler_id, source, stage, payload)
+            return
         if stage == "llm_request":
             (request,) = args
             sdk_event = to_sdk_event(event, asset_store=host.assets)
@@ -324,4 +333,11 @@ def build_handler(
     )
     if event_type is EventType.AdapterMessageEvent:
         _set_message_filters(descriptor, handler)
+    elif event_type is EventType.OnLLMChunkEvent:
+        try:
+            handler.extras_configs["batching"] = validate_batching(
+                descriptor.details.get("batching", DEFAULT_BATCHING)
+            )
+        except ValueError as exc:
+            raise InvalidRequest(str(exc)) from exc
     return handler

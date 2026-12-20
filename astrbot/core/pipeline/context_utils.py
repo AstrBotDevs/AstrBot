@@ -1,3 +1,4 @@
+import asyncio
 import inspect
 import traceback
 import typing as T
@@ -98,6 +99,7 @@ async def call_event_hook(
     hook_type: EventType,
     *args,
     context_observer: T.Callable[[str], None] | None = None,
+    _handlers: T.Sequence[StarHandlerMetadata] | None = None,
     **kwargs,
 ) -> bool:
     """Invoke plugin hooks and record changes to this execution's working context.
@@ -107,15 +109,17 @@ async def call_event_hook(
         hook_type: Hook to dispatch.
         *args: Positional arguments passed to plugin handlers.
         context_observer: Host callback observing working history before and after hooks.
+        _handlers: Already selected handlers for independently consumed streams.
         **kwargs: Keyword arguments passed to plugin handlers.
 
     Returns:
         Whether a plugin stopped event propagation.
     """
-    handlers = star_handlers_registry.get_handlers_by_event_type(
-        hook_type,
-        plugins_name=event.plugins_name,
-    )
+    handlers = _handlers
+    if handlers is None:
+        handlers = star_handlers_registry.get_handlers_by_event_type(
+            hook_type, plugins_name=event.plugins_name
+        )
     if handlers and context_observer is not None:
         context_observer("unknown")
     try:
@@ -155,12 +159,16 @@ async def call_event_hook(
                 with call, call.scope():
                     await handler.handler(event, *args, **kwargs)
             except BaseException as exc:
-                logger.error(traceback.format_exc(), extra={"plugin_name": plugin_name})
+                cancelled = isinstance(exc, asyncio.CancelledError | GeneratorExit)
+                if not cancelled:
+                    logger.error(
+                        traceback.format_exc(), extra={"plugin_name": plugin_name}
+                    )
                 event.trace.record(
                     "handler_end",
                     kind="plugin_handler",
                     invocation_id=call.id,
-                    status="error",
+                    status="cancelled" if cancelled else "error",
                     plugin=plugin_name,
                     plugin_display_name=plugin_display_name or plugin_name,
                     handler=handler.handler_name,

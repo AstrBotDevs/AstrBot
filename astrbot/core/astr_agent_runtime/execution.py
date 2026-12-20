@@ -7,10 +7,12 @@ from typing import TYPE_CHECKING
 from astrbot.core.agent.events import (
     ContextUsage,
     ExecutionMetrics,
+    ReasoningDelta,
     RequestFinished,
     RequestStarted,
     RuntimeErrorInfo,
     RuntimeTokenUsage,
+    TextDelta,
     TurnUsage,
     UsageUpdated,
 )
@@ -19,7 +21,9 @@ from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import AgentTurn, TurnResult, TurnStatus
 from astrbot.core.agent_output_content import content_from_chain
 from astrbot.core.astr_agent_runtime.history import ConversationHistoryObserver
+from astrbot.core.astr_agent_runtime.llm_stream import LLMStreamObservers
 from astrbot.core.astr_agent_runtime.runner import AgentRunner, _watch_agent_stop_signal
+from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
 from astrbot.core.provider.provider import Provider
 
 if TYPE_CHECKING:
@@ -155,13 +159,28 @@ async def execute_native_loop(
     has_input = has_output = has_cached = False
     complete = True
     usage = TurnUsage()
+    observers = None
+    context = runner.run_context.context
     try:
         async with aclosing(runner.step_until_done(max_steps)) as responses:
             async for payload in responses:
                 if isinstance(payload, RequestStarted):
                     active_requests.add(payload.request_id)
+                    if payload.streaming and not (
+                        isinstance(context, SubAgentContext) and context.is_subagent
+                    ):
+                        observers = LLMStreamObservers(event)
                     if usage.source == "unknown":
                         usage = TurnUsage(source="requests", complete=False)
+                if observers is not None and observers.active:
+                    if isinstance(payload, TextDelta | ReasoningDelta):
+                        await observers.publish(
+                            payload.text,
+                            reasoning=isinstance(payload, ReasoningDelta),
+                            position=(payload.message_id, payload.part_index),
+                        )
+                    elif not isinstance(payload, RequestFinished):
+                        observers.flush()
                 if (
                     isinstance(payload, RequestFinished)
                     and payload.request_id not in seen
@@ -203,9 +222,16 @@ async def execute_native_loop(
                     )
                 turn.emit(payload)
                 if isinstance(payload, RequestFinished):
+                    if observers is not None:
+                        await observers.finish(
+                            cancel=payload.status == TurnStatus.CANCELLED
+                        )
+                        observers = None
                     turn.emit(UsageUpdated(usage=usage, metrics=ExecutionMetrics()))
     finally:
         watcher.cancel()
+        if observers is not None:
+            await observers.finish(cancel=True)
         await asyncio.gather(watcher, return_exceptions=True)
         if active_requests:
             usage = usage.model_copy(update={"complete": False})
