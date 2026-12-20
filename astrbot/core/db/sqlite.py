@@ -28,6 +28,7 @@ from astrbot.core.db.po import (
     CommandConfig,
     CommandConflict,
     ConversationEvent,
+    ConversationRead,
     ConversationRevision,
     ConversationV3,
     CronJob,
@@ -764,7 +765,8 @@ class SQLiteDatabase(BaseDatabase):
         token_usage=None,
         *,
         expected_revision: ConversationRevision | None = None,
-    ):
+        return_result: bool = True,
+    ) -> ConversationRead | None:
         async with self.get_db() as session:
             row = (
                 await session.execute(
@@ -802,7 +804,7 @@ class SQLiteDatabase(BaseDatabase):
             expected_head=expected_head,
             expected_leaf=expected_leaf,
         )
-        return await self.get_conversation_by_id(cid)
+        return await self.get_conversation_by_id(cid) if return_result else None
 
     async def delete_conversation(self, cid) -> None:
         async with self.get_db() as session:

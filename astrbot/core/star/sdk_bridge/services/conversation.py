@@ -10,6 +10,7 @@ from astrbot_sdk.conversations import Conversation, ConversationRevision
 from astrbot_sdk.errors import CapabilityDenied, Conflict, InvalidRequest, NotFound
 from astrbot_sdk.events import UMO
 
+from astrbot.core.conversation_mgr import ConversationNotFoundError
 from astrbot.core.db.conversation import ConversationConflictError
 from astrbot.core.db.po import ConversationRevision as CoreRevision
 from astrbot.core.platform.message_session import MessageSession
@@ -322,26 +323,34 @@ class ConversationWriteService(ConversationServiceBase):
                 if not isinstance(source, str) or not source:
                     raise InvalidRequest("fork_conversation requires a source_event_id")
                 return await self._manager.fork_conversation(umo, source)
-            if operation not in {
-                "switch_conversation",
-                "update_conversation",
-                "delete_conversation",
-            }:
+            cid = payload.get("conversation_id")
+            if operation == "switch_conversation":
+                # The manager checks ownership while holding the selection lock.
+                cid = self._cid(cid)
+                try:
+                    return await self._manager.switch_conversation(umo, cid)
+                except ConversationNotFoundError as exc:
+                    raise NotFound(f"conversation not found: {cid}") from exc
+            if operation not in {"update_conversation", "delete_conversation"}:
                 raise NotFound(f"unknown conversation operation: {operation}")
 
-            cid = payload.get("conversation_id")
-            if operation != "switch_conversation" and not cid:
-                cid = await self._manager.get_curr_conversation_id(umo)
+            cid = cid or await self._manager.get_curr_conversation_id(umo)
+            history = (
+                payload.get("history") if operation == "update_conversation" else None
+            )
             previous_history = None
-            if cid is not None or operation == "switch_conversation":
+            if cid is not None:
                 cid = self._cid(cid)
-                conv = await self._manager.get_conversation(umo, cid)
-                if conv is None or conv.user_id != umo:
+                if history:
+                    # Existing media references can be reused only in this history.
+                    conv = await self._manager.get_conversation(umo, cid)
+                    owner = conv.user_id if conv else None
+                    previous_history = conv.history if conv else None
+                else:
+                    owner = await self._manager.db.get_main_conversation_owner(cid)
+                if owner != umo:
                     raise NotFound(f"conversation not found: {cid}")
-                previous_history = conv.history
-            if operation == "switch_conversation":
-                await self._manager.switch_conversation(umo, cid)
-            elif operation == "update_conversation":
+            if operation == "update_conversation":
                 revision = payload.get("expected_revision")
                 if revision is not None and not isinstance(
                     revision, ConversationRevision
@@ -353,19 +362,15 @@ class ConversationWriteService(ConversationServiceBase):
                     umo,
                     cid,
                     history=await self._history(
-                        payload.get("history"), previous_history=previous_history
+                        history, previous_history=previous_history
                     ),
                     title=payload.get("title"),
                     persona_id=payload.get("persona_id"),
                     token_usage=payload.get("token_usage"),
-                    **(
-                        {
-                            "expected_revision": CoreRevision(
-                                revision.head_seq, revision.leaf_event_id
-                            )
-                        }
+                    expected_revision=(
+                        CoreRevision(revision.head_seq, revision.leaf_event_id)
                         if revision is not None
-                        else {}
+                        else None
                     ),
                 )
             elif cid is not None:

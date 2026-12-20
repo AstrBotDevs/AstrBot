@@ -242,8 +242,22 @@ class BaseDatabase(abc.ABC):
         token_usage: int | None = None,
         *,
         expected_revision: ConversationRevision | None = None,
-    ) -> None:
-        """Update a conversation's history."""
+        return_result: bool = True,
+    ) -> ConversationRead | None:
+        """Update a conversation and optionally read back its full history.
+
+        Args:
+            cid: Public conversation ID.
+            title: New title, if provided.
+            persona_id: New persona, if provided.
+            content: Replacement history, if provided.
+            token_usage: Updated token count, if provided.
+            expected_revision: Optional required revision for this write.
+            return_result: Whether to load the updated conversation after writing.
+
+        Returns:
+            The updated conversation, or None if missing or not requested.
+        """
         ...
 
     @abc.abstractmethod
