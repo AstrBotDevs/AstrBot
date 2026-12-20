@@ -8,13 +8,15 @@ import ts from "typescript";
 
 function setupMediaHandling() {
   const context = ref("chat-a");
-  let resolveUpload;
+  const uploadResolvers = [];
+  const chunkResolvers = [];
+  const chunkUploaders = [];
   const revoked = [];
   let blobCount = 0;
   const fileApi = {
     upload: () =>
       new Promise((resolve) => {
-        resolveUpload = resolve;
+        uploadResolvers.push(resolve);
       }),
     initUpload: async () => ({ upload_id: "u1" }),
     uploadChunk: async () => ({}),
@@ -29,7 +31,18 @@ function setupMediaHandling() {
     computed,
     watch,
     fileApi,
-    useChunkedUpload: () => ({ start: async () => null, resume: async () => null, cancel: async () => {}, errorMessage: ref(""), percent: ref(0), status: ref("idle") }),
+    useChunkedUpload: () => {
+      const uploader = {
+        start: () => new Promise((resolve) => chunkResolvers.push(resolve)),
+        resume: async () => null,
+        cancel: async () => {},
+        errorMessage: ref(""),
+        percent: ref(0),
+        status: ref("idle"),
+      };
+      chunkUploaders.push(uploader);
+      return uploader;
+    },
     FormData,
     URL: {
       createObjectURL: () => `blob:preview-${++blobCount}`,
@@ -57,14 +70,20 @@ function setupMediaHandling() {
     media,
     context,
     waitForUpload: async () => {
-      for (let i = 0; i < 50 && !resolveUpload; i++) {
+      for (let i = 0; i < 50 && uploadResolvers.length === 0; i++) {
         await new Promise((resolve) => setTimeout(resolve, 1));
       }
-      assert.ok(resolveUpload, "upload should start");
-      const resolve = resolveUpload;
-      resolveUpload = undefined;
-      return resolve;
+      assert.ok(uploadResolvers.length > 0, "upload should start");
+      return uploadResolvers.shift();
     },
+    waitForChunkedUpload: async () => {
+      for (let i = 0; i < 50 && chunkResolvers.length === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      }
+      assert.ok(chunkResolvers.length > 0, "chunked upload should start");
+      return chunkResolvers.shift();
+    },
+    chunkUploaders,
     revoked,
     cleanup: () => scope.stop(),
   };
@@ -174,6 +193,93 @@ test("discarding a conversation revokes only its staged attachments", async () =
 
     assert.equal(media.stagedFiles.value.length, 0);
     assert.equal(revoked.length, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+
+test("the same file can be staged independently in two chats", async () => {
+  const { media, context, waitForUpload, cleanup } = setupMediaHandling();
+  try {
+    const file = () => new File(["A"], "A.txt", { type: "text/plain" });
+    let upload = media.processAndUploadFile(file());
+    let resolve = await waitForUpload();
+    resolve({ data: { data: { attachment_id: "upload-A", filename: "A.txt", type: "file" } } });
+    await upload;
+
+    context.value = "chat-b";
+    await nextTick();
+    upload = media.processAndUploadFile(file());
+    resolve = await waitForUpload();
+    resolve({ data: { data: { attachment_id: "upload-B", filename: "A.txt", type: "file" } } });
+    assert.ok(await upload);
+
+    assert.deepEqual(
+      Array.from(media.stagedFiles.value, (item) => item.attachment_id),
+      ["upload-B"],
+    );
+    context.value = "chat-a";
+    await nextTick();
+    assert.deepEqual(
+      Array.from(media.stagedFiles.value, (item) => item.attachment_id),
+      ["upload-A"],
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("active upload progress is scoped to the visible chat", async () => {
+  const { media, context, waitForChunkedUpload, cleanup } = setupMediaHandling();
+  try {
+    const upload = media.processAndUploadFile({
+      name: "A.txt",
+      size: 33 * 1024 * 1024,
+      type: "text/plain",
+      lastModified: 0,
+    });
+    const resolve = await waitForChunkedUpload();
+    assert.equal(media.activeUploadViews.value.length, 1);
+
+    context.value = "chat-b";
+    await nextTick();
+    assert.equal(media.activeUploadViews.value.length, 0);
+
+    context.value = "chat-a";
+    await nextTick();
+    assert.equal(media.activeUploadViews.value.length, 1);
+
+    resolve({ attachment_id: "upload-A", filename: "A.txt", type: "file" });
+    await upload;
+    assert.equal(media.activeUploadViews.value.length, 0);
+  } finally {
+    cleanup();
+  }
+});
+
+
+test("failed upload controls are scoped to the visible chat", async () => {
+  const { media, context, waitForChunkedUpload, chunkUploaders, cleanup } = setupMediaHandling();
+  try {
+    const upload = media.processAndUploadFile({
+      name: "A.txt",
+      size: 33 * 1024 * 1024,
+      type: "text/plain",
+      lastModified: 0,
+    });
+    const resolve = await waitForChunkedUpload();
+    chunkUploaders[0].status.value = "error";
+    resolve(null);
+    await upload;
+
+    context.value = "chat-b";
+    await nextTick();
+    assert.equal(media.failedUploadViews.value.length, 0);
+
+    context.value = "chat-a";
+    await nextTick();
+    assert.equal(media.failedUploadViews.value.length, 1);
   } finally {
     cleanup();
   }

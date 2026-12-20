@@ -43,9 +43,11 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
     const stagedFilesByContext = ref<Record<string, StagedFileInfo[]>>({});
     const stagedFiles = ref<StagedFileInfo[]>([]);
     let currentContext = contextKey();
+    const currentContextRef = ref(currentContext);
     watch(contextKey, (nextContext) => {
         stagedFilesByContext.value[currentContext] = stagedFiles.value;
         currentContext = nextContext;
+        currentContextRef.value = nextContext;
         stagedFiles.value = stagedFilesByContext.value[nextContext] ?? [];
     }, { flush: 'sync' });
 
@@ -59,15 +61,40 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
         return files;
     }
     const mediaCache = ref<Record<string, string>>({});
-    const pendingFileSignatures = new Set<string>();
+    const pendingFileSignatures = new Map<string, Set<string>>();
     // shallowRef: entries hold uploader instances whose internal refs must
     // stay intact (a deep ref() would unwrap them), so updates reassign.
-    const failedUploads = shallowRef<UploadEntry[]>([]);
-    const activeUploads = shallowRef<UploadEntry[]>([]);
+    const failedUploads = shallowRef<Record<string, UploadEntry[]>>({});
+    const activeUploads = shallowRef<Record<string, UploadEntry[]>>({});
+
+    function pendingFor(context: string): Set<string> {
+        let pending = pendingFileSignatures.get(context);
+        if (!pending) {
+            pending = new Set<string>();
+            pendingFileSignatures.set(context, pending);
+        }
+        return pending;
+    }
+
+    function activeFor(context: string): UploadEntry[] {
+        return activeUploads.value[context] ?? [];
+    }
+
+    function setActive(context: string, entries: UploadEntry[]) {
+        activeUploads.value = { ...activeUploads.value, [context]: entries };
+    }
+
+    function failedFor(context: string): UploadEntry[] {
+        return failedUploads.value[context] ?? [];
+    }
+
+    function setFailed(context: string, entries: UploadEntry[]) {
+        failedUploads.value = { ...failedUploads.value, [context]: entries };
+    }
 
     // Display-only projection of failed uploads for the input area.
     const failedUploadViews = computed<FailedUploadView[]>(() =>
-        failedUploads.value.map(entry => ({
+        failedFor(currentContextRef.value).map(entry => ({
             name: entry.file.name,
             size: entry.file.size,
             error: entry.uploader.errorMessage.value
@@ -76,7 +103,7 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
 
     // Display-only projection of in-flight uploads (progress chips).
     const activeUploadViews = computed<ActiveUploadView[]>(() =>
-        activeUploads.value.map(entry => ({
+        activeFor(currentContextRef.value).map(entry => ({
             name: entry.file.name,
             size: entry.file.size,
             percent: entry.uploader.percent.value
@@ -108,11 +135,11 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
         return `meta:${file.name}:${file.size}:${file.type}:${file.lastModified}`;
     }
 
-    function isDuplicateFile(signature: string) {
+    function isDuplicateFile(signature: string, context: string) {
         return (
-            pendingFileSignatures.has(signature) ||
-            stagedFiles.value.some(file => file.signature === signature) ||
-            failedUploads.value.some(entry => entry.signature === signature)
+            pendingFor(context).has(signature) ||
+            stagedForContext(context).some(file => file.signature === signature) ||
+            failedFor(context).some(entry => entry.signature === signature)
         );
     }
 
@@ -149,9 +176,9 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
     async function uploadStagedFile(file: File): Promise<StagedFileInfo | undefined> {
         const context = contextKey();
         const signature = await getFileSignature(file);
-        if (isDuplicateFile(signature)) return undefined;
+        if (isDuplicateFile(signature, context)) return undefined;
 
-        pendingFileSignatures.add(signature);
+        pendingFor(context).add(signature);
         try {
             if (file.size >= CHUNKED_UPLOAD_THRESHOLD) {
                 return await uploadChunkedStagedFile(file, signature, context);
@@ -164,7 +191,9 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
             console.error('Error uploading file:', err);
             return undefined;
         } finally {
-            pendingFileSignatures.delete(signature);
+            const pending = pendingFor(context);
+            pending.delete(signature);
+            if (pending.size === 0) pendingFileSignatures.delete(context);
         }
     }
 
@@ -181,20 +210,20 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
             statusUpload: fileApi.statusUpload
         });
         const entry: UploadEntry = { file, signature, context, uploader };
-        activeUploads.value = [...activeUploads.value, entry];
+        setActive(context, [...activeFor(context), entry]);
         const result = await uploader.start(file);
-        activeUploads.value = activeUploads.value.filter(e => e !== entry);
+        setActive(context, activeFor(context).filter(e => e !== entry));
         if (result) {
             return stageUploaded(file, result, signature, context);
         }
         if (uploader.status.value === 'error') {
-            failedUploads.value = [...failedUploads.value, entry];
+            setFailed(context, [...failedFor(context), entry]);
         }
         return undefined;
     }
 
     function cancelActiveUpload(index: number) {
-        const entry = activeUploads.value[index];
+        const entry = activeFor(currentContextRef.value)[index];
         if (!entry) return;
         // The start() promise settles as cancelled; the entry is removed by
         // the settle path in uploadChunkedStagedFile.
@@ -202,17 +231,18 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
     }
 
     async function retryFailedUpload(index: number): Promise<StagedFileInfo | undefined> {
-        const entry = failedUploads.value[index];
+        const context = currentContextRef.value;
+        const entry = failedFor(context)[index];
         if (!entry) return undefined;
         // Move to active: blocks a second click from running resume()
         // concurrently on the same session and shows live progress.
-        failedUploads.value = failedUploads.value.filter(e => e !== entry);
-        activeUploads.value = [...activeUploads.value, entry];
+        setFailed(context, failedFor(context).filter(e => e !== entry));
+        setActive(context, [...activeFor(context), entry]);
         const result = await entry.uploader.resume();
-        activeUploads.value = activeUploads.value.filter(e => e !== entry);
+        setActive(context, activeFor(context).filter(e => e !== entry));
         if (!result) {
             if (entry.uploader.status.value === 'error') {
-                failedUploads.value = [...failedUploads.value, entry];
+                setFailed(context, [...failedFor(context), entry]);
             }
             return undefined;
         }
@@ -220,9 +250,10 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
     }
 
     async function discardFailedUpload(index: number) {
-        const entry = failedUploads.value[index];
+        const context = currentContextRef.value;
+        const entry = failedFor(context)[index];
         if (!entry) return;
-        failedUploads.value = failedUploads.value.filter(e => e !== entry);
+        setFailed(context, failedFor(context).filter(e => e !== entry));
         await entry.uploader.cancel();
     }
 
