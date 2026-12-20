@@ -142,7 +142,13 @@ class DiscordPlatformEvent(AstrMessageEvent):
         self._typing_task = asyncio.create_task(self._typing_loop())
 
     async def _typing_loop(self) -> None:
-        channel = await self._get_channel()
+        # _get_channel() only handles lookup misses, so other fetch errors
+        # (e.g. transient 5xx/429) must not escape the background task.
+        try:
+            channel = await self._get_channel()
+        except Exception as e:
+            logger.debug(f"[Discord] Failed to resolve channel for typing: {e}")
+            return
         if not isinstance(channel, discord.abc.Messageable):
             return
         # Discord clears the typing state after about 10 seconds, so refresh it

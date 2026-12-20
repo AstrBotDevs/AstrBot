@@ -866,3 +866,22 @@ async def test_discord_typing_overlapping_calls_start_one_loop():
 
     assert event._get_channel.await_count == 1
     assert task.cancelled() or task.done()
+
+
+@pytest.mark.asyncio
+async def test_discord_typing_channel_lookup_failure_does_not_leak():
+    """Verify a failed channel lookup ends the typing task without an error."""
+    event = DiscordPlatformEvent.__new__(DiscordPlatformEvent)
+    event.interaction_followup_webhook = None
+    event._typing_task = None
+    event._get_channel = AsyncMock(
+        side_effect=discord.HTTPException(Mock(status=503), "unavailable")
+    )
+
+    await event.send_typing()
+    task = event._typing_task
+    await asyncio.wait_for(asyncio.shield(task), timeout=1)
+
+    assert task.done()
+    assert task.exception() is None
+    await event.stop_typing()
