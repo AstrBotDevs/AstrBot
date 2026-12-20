@@ -4,7 +4,7 @@ import asyncio
 import base64
 import json
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -37,6 +37,13 @@ _MAX_DELTAS_PER_BATCH = 64
 _MAX_DELTA_CHARS = 512
 
 
+@dataclass(slots=True)
+class _RunState:
+    run: AgentRun
+    receipts: dict[str, InputReceipt] = field(default_factory=dict)
+    media_cache: dict[Any, Any] = field(default_factory=dict)
+
+
 class AgentSessionService:
     """Expose Core's configured Agent through connection-owned turn handles."""
 
@@ -51,18 +58,14 @@ class AgentSessionService:
         self._context = context
         self._assets = assets
         self._sources = sources
-        self._runs: dict[str, AgentRun] = {}
-        self._receipts: dict[str, dict[str, InputReceipt]] = {}
+        self._runs: dict[str, _RunState] = {}
         self._admission = asyncio.Lock()
-        self._media_cache: dict[str, dict[Any, Any]] = {}
 
     async def close(self) -> None:
         """Drop handles and cancel unfinished turns when the Runner disconnects."""
         async with self._admission:
-            runs = list(self._runs.values())
+            runs = [state.run for state in self._runs.values()]
             self._runs.clear()
-            self._receipts.clear()
-            self._media_cache.clear()
         await asyncio.gather(
             *(run.cancel() for run in runs if not run.done), return_exceptions=True
         )
@@ -235,15 +238,18 @@ class AgentSessionService:
         try:
             if operation in {"run_turn", "run_turn_from_event", "follow_up"}:
                 async with self._admission:
+                    expired = None
                     if len(self._runs) >= _MAX_RUNS:
                         expired = next(
-                            (key for key, run in self._runs.items() if run.done), None
+                            (
+                                key
+                                for key, state in self._runs.items()
+                                if state.run.done
+                            ),
+                            None,
                         )
                         if expired is None:
                             raise RateLimited("too many active SDK Agent turns")
-                        self._runs.pop(expired)
-                        self._receipts.pop(expired, None)
-                        self._media_cache.pop(expired, None)
                     content = self._inputs(payload.get("input_message"))
                     delivery = payload.get("send_to_user")
                     if delivery is not None and type(delivery) is not bool:
@@ -286,16 +292,19 @@ class AgentSessionService:
                         parent = self._runs.get(payload.get("run_id"))
                         if parent is None:
                             raise NotFound("unknown Agent turn")
-                        run = await parent.follow_up(
+                        run = await parent.run.follow_up(
                             input_message=content, send_to_user=delivery
                         )
-                    self._runs[run.id] = run
-                    self._media_cache[run.id] = {}
+                    # The oldest completed run may be the follow-up's own parent.
+                    if expired is not None:
+                        del self._runs[expired]
+                    self._runs[run.id] = _RunState(run)
                     return run.id
-            run = self._runs.get(payload.get("run_id"))
-            if run is None:
+            state = self._runs.get(payload.get("run_id"))
+            if state is None:
                 raise NotFound("unknown Agent turn")
-            media_cache = self._media_cache[run.id]
+            run = state.run
+            media_cache = state.media_cache
             if operation == "events":
                 return self._events(
                     run, media_cache, batch=payload.get("batch_deltas") is True
@@ -308,7 +317,7 @@ class AgentSessionService:
                 await run.cancel()
                 return None
             if operation == "steer":
-                receipts = self._receipts.setdefault(run.id, {})
+                receipts = state.receipts
                 if len(receipts) >= _MAX_STEERING_RECEIPTS:
                     raise RateLimited("too many steering receipts for this turn")
                 receipt = await run.steer(
@@ -320,7 +329,7 @@ class AgentSessionService:
                 receipts[receipt_id] = receipt
                 return receipt_id
             if operation == "receipt":
-                receipt = self._receipts.get(run.id, {}).get(payload.get("receipt_id"))
+                receipt = state.receipts.get(payload.get("receipt_id"))
                 if receipt is None:
                     raise NotFound("unknown steering receipt")
                 return await receipt
