@@ -26,7 +26,7 @@ from astrbot.core.config.default import (
 from astrbot.core.config.i18n_utils import ConfigMetadataI18n
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db import BaseDatabase
-from astrbot.core.mcp_selection import validate_mcp_settings
+from astrbot.core.mcp_selection import selected_mcp_servers, validate_mcp_settings
 from astrbot.core.platform.register import platform_cls_map, platform_registry
 from astrbot.core.provider.register import provider_registry
 from astrbot.core.star.star import star_registry
@@ -616,9 +616,12 @@ class ConfigProfileService:
                 "mcp scope is required to change MCP settings", status_code=403
             )
         selected = validate_mcp_settings(config["mcp"])
-        # A removed server must not block an unrelated profile update.
-        if changed and selected and not selected.issubset(self._mcp_server_options()):
-            raise ValueError("Select only saved MCP servers")
+        # Allow stale selections to be removed individually, never added back.
+        if changed and selected:
+            previous = selected_mcp_servers(current.get("mcp")) or set()
+            added = selected - previous
+            if added and not added.issubset(self._mcp_server_options()):
+                raise ValueError("Select only saved MCP servers")
 
     def get_profile_schema(self) -> dict:
         """Include saved MCP server names without disclosing connection details."""

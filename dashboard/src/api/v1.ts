@@ -40,6 +40,7 @@ import {
   type KnowledgeBaseRequest,
   type LoginRequest,
   type ListConversationsData,
+  type McpProfileConfirmation,
   type McpServerConfig,
   type ModelScopeSyncRequest,
   type PipInstallRequest,
@@ -1176,10 +1177,10 @@ export const mcpApi = {
   create(config: McpServerConfig) {
     return typed<OpenConfig>(openApiV1.createMcpServer({ body: config }));
   },
-  update(serverName: string, config: DynamicConfig) {
+  update(serverName: string, config: DynamicConfig, confirmedProfiles?: McpProfileConfirmation) {
     return typed<OpenConfig>(
       openApiV1.updateMcpServerByName({
-        body: { server_name: serverName, config },
+        body: { server_name: serverName, config, confirmed_profiles: confirmedProfiles },
       }),
     );
   },

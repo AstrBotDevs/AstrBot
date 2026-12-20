@@ -291,18 +291,18 @@ Manage plugins, plugin configuration, plugin sources, and marketplace data.
 
 ## `mcp`
 
-Manage MCP server configuration and provider synchronization.
+Manage MCP server configuration and provider synchronization. Confirming reuse of a name explicitly selected by a profile also requires `config`.
 
 | Method | Endpoint | Conditional sensitive sub-scope |
 | --- | --- | --- |
-| `POST` | `/api/v1/mcp/providers/modelscope/sync` | — |
+| `POST` | `/api/v1/mcp/providers/modelscope/sync` | `config` |
 | `GET` | `/api/v1/mcp/servers` | — |
-| `POST` | `/api/v1/mcp/servers` | — |
-| `PUT` | `/api/v1/mcp/servers/by-name` | — |
+| `POST` | `/api/v1/mcp/servers` | `config` |
+| `PUT` | `/api/v1/mcp/servers/by-name` | `config` |
 | `DELETE` | `/api/v1/mcp/servers/by-name` | — |
 | `PATCH` | `/api/v1/mcp/servers/enabled` | — |
 | `POST` | `/api/v1/mcp/servers/test` | — |
-| `PUT` | `/api/v1/mcp/servers/{server_name}` | — |
+| `PUT` | `/api/v1/mcp/servers/{server_name}` | `config` |
 | `DELETE` | `/api/v1/mcp/servers/{server_name}` | — |
 | `PATCH` | `/api/v1/mcp/servers/{server_name}/enabled` | — |
 | `POST` | `/api/v1/mcp/servers/{server_name}/test` | — |

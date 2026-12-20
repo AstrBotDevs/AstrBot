@@ -131,6 +131,10 @@ Manage connections and credentials under **Extensions → MCP Servers**. Open **
 
 Checking a server leaves its global connection state and tool permissions unchanged. Before renaming a server through the API, remove it from any explicit profile lists and save.
 
+Deleting a server leaves its name checked in profiles that explicitly selected it. You can uncheck removed servers one at a time and save after each change.
+
+If you add a server or sync from ModelScope under a name that a profile still selects, the WebUI lists the affected profiles and asks for confirmation. Check which account the new connection uses. If a listed profile should not use it, cancel and choose a different name or clear that selection in the profile first. Profiles set to **Select all** automatically include new servers and do not appear in the warning.
+
 ### Share a persona across two accounts
 
 If you check the only server in the list, the profile will also include the next server you add. Before adding a second account, review every profile that uses the default or all servers. Clear all checkboxes and save in any profile that must have no access to the new account.

@@ -1,8 +1,8 @@
 <template>
-  <v-dialog v-model="isOpen" max-width="400">
+  <v-dialog :model-value="isOpen" max-width="400" @update:model-value="!$event && handleCancel()">
     <v-card>
       <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{ title }}</v-card-title>
-      <v-card-text>{{ message }}</v-card-text>
+      <v-card-text class="text-pre-line text-break">{{ message }}</v-card-text>
       <v-card-actions>
         <v-spacer></v-spacer>
         <v-btn color="gray" variant="text" @click="handleCancel">{{ t('core.common.dialog.cancelButton') }}</v-btn>

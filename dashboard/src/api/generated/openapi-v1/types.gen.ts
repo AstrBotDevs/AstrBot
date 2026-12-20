@@ -423,7 +423,15 @@ export type LoginRequest = {
     trust_device_flag?: boolean;
 };
 
+/**
+ * Affected server names and profile labels from a 409 mcp_name_reuse response.
+ */
+export type McpProfileConfirmation = {
+    [key: string]: Array<(string)>;
+};
+
 export type McpServerConfig = {
+    confirmed_profiles?: McpProfileConfirmation;
     name: string;
     enabled?: boolean;
     transport?: 'stdio' | 'sse' | 'streamable_http';
@@ -434,7 +442,7 @@ export type McpServerConfig = {
         [key: string]: (string);
     };
     timeout?: number;
-    [key: string]: unknown | string | boolean | number;
+    [key: string]: unknown | McpProfileConfirmation | string | boolean | number;
 };
 
 export type transport = 'stdio' | 'sse' | 'streamable_http';
@@ -453,6 +461,7 @@ export type MessagePart = {
 export type type = 'text' | 'plain' | 'image' | 'file' | 'audio' | 'record' | 'video' | 'reply';
 
 export type ModelScopeSyncRequest = {
+    confirmed_profiles?: McpProfileConfirmation;
     access_token?: string;
 };
 
@@ -2712,20 +2721,21 @@ export type CreateMcpServerData = {
 
 export type CreateMcpServerResponse = (SuccessEnvelope);
 
-export type CreateMcpServerError = unknown;
+export type CreateMcpServerError = (ErrorEnvelope);
 
 export type UpdateMcpServerByNameData = {
     body: {
         server_name: string;
         config?: DynamicConfig;
+        confirmed_profiles?: McpProfileConfirmation;
         enabled?: boolean;
-        [key: string]: unknown | string | DynamicConfig | boolean;
+        [key: string]: unknown | string | DynamicConfig | McpProfileConfirmation | boolean;
     };
 };
 
 export type UpdateMcpServerByNameResponse = (SuccessEnvelope);
 
-export type UpdateMcpServerByNameError = unknown;
+export type UpdateMcpServerByNameError = (ErrorEnvelope);
 
 export type DeleteMcpServerByNameData = {
     query: {
@@ -2770,7 +2780,7 @@ export type UpdateMcpServerData = {
 
 export type UpdateMcpServerResponse = (SuccessEnvelope);
 
-export type UpdateMcpServerError = unknown;
+export type UpdateMcpServerError = (ErrorEnvelope);
 
 export type DeleteMcpServerData = {
     path: {
@@ -2815,7 +2825,7 @@ export type SyncModelScopeMcpServersData = {
 
 export type SyncModelScopeMcpServersResponse = (SuccessEnvelope);
 
-export type SyncModelScopeMcpServersError = unknown;
+export type SyncModelScopeMcpServersError = (ErrorEnvelope);
 
 export type ListSkillsData = {
     query?: {

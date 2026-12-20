@@ -23,6 +23,12 @@ class ToolsServiceError(Exception):
     pass
 
 
+class McpNameReuseError(ToolsServiceError):
+    def __init__(self, profiles: dict[str, list[str]] | None) -> None:
+        self.profiles = profiles
+        super().__init__("Confirm reuse of MCP server names selected by profiles")
+
+
 class EmptyMcpServersError(ValueError):
     pass
 
@@ -114,6 +120,31 @@ class ToolsService:
             return None
         return dict(server_config)
 
+    def _check_profile_reuse(
+        self, names: set[str], confirmed: dict[str, list[str]] | None
+    ) -> None:
+        """Check explicit selections again immediately before saving a connection."""
+        manager = self._core_lifecycle.astrbot_config_mgr
+        affected: dict[str, list[str]] = {}
+        for profile_id, profile in manager.confs.items():
+            selection = selected_mcp_servers(profile.get("mcp"))
+            if selection:
+                for name in names.intersection(selection):
+                    affected.setdefault(name, []).append(profile_id)
+        if not affected:
+            return
+        if confirmed is None:
+            # MCP-only API keys may neither see profile names nor confirm for them.
+            raise McpNameReuseError(None)
+        labels = {item["id"]: item["name"] for item in manager.get_conf_list()}
+        for ids in affected.values():
+            ids[:] = [
+                f"{labels[key]} ({key})" if labels.get(key, key) != key else key
+                for key in sorted(ids)
+            ]
+        if affected != confirmed:
+            raise McpNameReuseError(affected)
+
     async def add_mcp_server(self, server_data: Any) -> str:
         try:
             name = server_data.get("name", "")
@@ -129,6 +160,8 @@ class ToolsService:
 
             config = self.tool_mgr.load_mcp_config()
             self._check_server_name(config["mcpServers"], name)
+            confirmed = server_data.get("confirmed_profiles", {})
+            self._check_profile_reuse({name}, confirmed)
 
             if active:
                 try:
@@ -141,6 +174,7 @@ class ToolsService:
                 # Preserve concurrent edits while the connection was being tested.
                 config = self.tool_mgr.load_mcp_config()
                 self._check_server_name(config["mcpServers"], name)
+                self._check_profile_reuse({name}, confirmed)
 
             config["mcpServers"][name] = server_config
 
@@ -190,6 +224,9 @@ class ToolsService:
             self._validate_server_config(server_config)
 
             if is_rename:
+                self._check_profile_reuse(
+                    {name}, server_data.get("confirmed_profiles", {})
+                )
                 config["mcpServers"].pop(old_name)
             config["mcpServers"][name] = server_config
 
@@ -498,7 +535,12 @@ class ToolsService:
             match provider_name:
                 case "modelscope":
                     access_token = data.get("access_token", "")
-                    await self.tool_mgr.sync_modelscope_mcp_servers(access_token)
+                    await self.tool_mgr.sync_modelscope_mcp_servers(
+                        access_token,
+                        before_save=lambda names: self._check_profile_reuse(
+                            names, data.get("confirmed_profiles", {})
+                        ),
+                    )
                 case _:
                     raise ToolsServiceError(f"Unknown provider: {provider_name}")
 
@@ -537,6 +579,7 @@ class ToolsService:
         excluded = {
             "name",
             "oldName",
+            "confirmed_profiles",
             "connected",
             "tools",
             "errlogs",

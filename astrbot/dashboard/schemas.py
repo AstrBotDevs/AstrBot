@@ -343,6 +343,7 @@ class ToolPermissionRequest(BaseModel):
 
 class McpServerRequest(OpenModel):
     name: str | None = None
+    confirmed_profiles: dict[str, list[str]] | None = None
     oldName: str | None = None
     active: bool | None = None
     enabled: bool | None = None
@@ -352,6 +353,7 @@ class McpServerRequest(OpenModel):
 
 class McpServerByNameRequest(OpenModel):
     server_name: str
+    confirmed_profiles: dict[str, list[str]] | None = None
     config: dict[str, Any] | None = None
     mcp_server_config: dict[str, Any] | None = None
     enabled: bool | None = None
@@ -359,6 +361,7 @@ class McpServerByNameRequest(OpenModel):
 
 class ModelScopeSyncRequest(BaseModel):
     access_token: str | None = None
+    confirmed_profiles: dict[str, list[str]] | None = None
 
 
 class T2iTemplateRequest(BaseModel):

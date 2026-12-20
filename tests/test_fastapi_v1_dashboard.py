@@ -165,7 +165,10 @@ class FakeLlmTools:
         self.tested_configs.append(copy.deepcopy(config))
         return ["demo_tool"]
 
-    async def sync_modelscope_mcp_servers(self, access_token: str) -> None:
+    async def sync_modelscope_mcp_servers(
+        self, access_token: str, *, before_save
+    ) -> None:
+        before_save({"modelscope/demo"})
         self.synced_modelscope_tokens.append(access_token)
 
     async def enable_mcp_server(
@@ -2006,6 +2009,20 @@ async def test_profile_mcp_options_expose_names_only_and_validate_references(
     )
     assert saved.status_code == 200, saved.text
     assert fake_core_lifecycle.astrbot_config["mcp"] == selection
+
+    # Users may remove stale selections one by one, but cannot add them back.
+    del servers[names[0]], servers[names[1]]
+    for chosen, status in ((names[1:], 200), (names, 400)):
+        response = await asgi_client.put(
+            f"{path}/default",
+            headers=headers,
+            json={
+                **fake_core_lifecycle.astrbot_config,
+                "mcp": {"mode": "selected", "servers": chosen},
+            },
+        )
+        assert response.status_code == status, response.text
+        assert fake_core_lifecycle.astrbot_config["mcp"]["servers"] == names[1:]
 
 
 @pytest.mark.asyncio
@@ -4316,6 +4333,99 @@ async def test_disabled_mcp_server_stays_offline_until_enabled(
         "url": "https://example.test/two",
     }
     assert tools.enabled_servers == [("offline", config)]
+
+
+@pytest.mark.asyncio
+async def test_mcp_name_reuse_requires_current_profile_confirmation(
+    asgi_client: httpx.AsyncClient, fake_core_lifecycle, fake_db, monkeypatch
+):
+    """A deleted name must not silently give a profile a different account."""
+    tools = fake_core_lifecycle.provider_manager.llm_tools
+    profiles = fake_core_lifecycle.astrbot_config_mgr
+    selection = {"mcp": {"mode": "selected", "servers": ["demo-server"]}}
+    profiles.confs["work"] = selection
+    profiles.get_conf_list = lambda: [{"id": "work", "name": "Work"}]
+    headers = _jwt_headers()
+    path = "/api/v1/mcp/servers"
+    deleted = await asgi_client.delete(
+        f"{path}/by-name", params={"server_name": "demo-server"}, headers=headers
+    )
+    assert deleted.status_code == 200
+    payload = {"name": "demo-server", "url": "https://example.test/personal"}
+    conflict = await asgi_client.post(path, json=payload, headers=headers)
+    assert conflict.status_code == 409, conflict.text
+    confirmation = {"demo-server": ["Work (work)"]}
+    assert conflict.json()["data"] == {
+        "code": "mcp_name_reuse",
+        "profiles": confirmation,
+    }
+    assert not tools.tested_configs and not tools.enabled_servers
+
+    # Neither a nested import nor an MCP-only key can pre-authorize the switch.
+    rename = {
+        "server_name": "modelscope/demo",
+        "config": {
+            "name": "demo-server",
+            "confirmed_profiles": confirmation,
+        },
+    }
+    denied = await asgi_client.put(f"{path}/by-name", json=rename, headers=headers)
+    assert denied.status_code == 409
+    assert "modelscope/demo" in tools.config["mcpServers"]
+    fake_db.add_api_key("mcp-only", scopes=["mcp"])
+    payload["confirmed_profiles"] = confirmation
+    denied = await asgi_client.post(
+        path, json=payload, headers={"X-API-Key": "mcp-only"}
+    )
+    assert denied.status_code == 403
+    assert "Work" not in denied.text
+
+    async def change_profiles(_config):
+        profiles.confs["other"] = selection
+        return []
+
+    monkeypatch.setattr(tools, "test_mcp_server_connection", change_profiles)
+    changed = await asgi_client.post(path, json=payload, headers=headers)
+    assert changed.status_code == 409
+    assert "demo-server" not in tools.config["mcpServers"]
+    assert not tools.enabled_servers
+    payload["confirmed_profiles"] = changed.json()["data"]["profiles"]
+    assert "other" in payload["confirmed_profiles"]["demo-server"]
+    saved = await asgi_client.post(path, json=payload, headers=headers)
+    assert saved.status_code == 200, saved.text
+    assert tools.config["mcpServers"]["demo-server"] == {
+        "url": payload["url"],
+        "active": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_modelscope_sync_requires_confirmation_before_replacing_a_selected_server(
+    asgi_client: httpx.AsyncClient, fake_core_lifecycle
+):
+    tools = fake_core_lifecycle.provider_manager.llm_tools
+    profiles = fake_core_lifecycle.astrbot_config_mgr
+    profiles.get_conf_list = lambda: [{"id": "work", "name": "Work"}]
+    profiles.confs["work"] = {
+        "mcp": {"mode": "selected", "servers": ["modelscope/demo"]}
+    }
+    headers = _jwt_headers()
+    sync = "/api/v1/mcp/providers/modelscope/sync"
+    blocked = await asgi_client.post(
+        sync, json={"access_token": "token"}, headers=headers
+    )
+    assert blocked.status_code == 409
+    assert not tools.synced_modelscope_tokens
+    saved = await asgi_client.post(
+        sync,
+        json={
+            "access_token": "token",
+            "confirmed_profiles": blocked.json()["data"]["profiles"],
+        },
+        headers=headers,
+    )
+    assert saved.status_code == 200
+    assert tools.synced_modelscope_tokens == ["token"]
 
 
 @pytest.mark.asyncio

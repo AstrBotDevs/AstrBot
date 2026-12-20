@@ -291,18 +291,18 @@ outline: deep
 
 ## `mcp`
 
-管理 MCP 服务器配置和服务端同步。
+管理 MCP 服务器配置和服务端同步。确认复用配置文件明确选中的名称还需 `config` 权限。
 
 | 方法 | 接口 | 条件性敏感子权限 |
 | --- | --- | --- |
-| `POST` | `/api/v1/mcp/providers/modelscope/sync` | — |
+| `POST` | `/api/v1/mcp/providers/modelscope/sync` | `config` |
 | `GET` | `/api/v1/mcp/servers` | — |
-| `POST` | `/api/v1/mcp/servers` | — |
-| `PUT` | `/api/v1/mcp/servers/by-name` | — |
+| `POST` | `/api/v1/mcp/servers` | `config` |
+| `PUT` | `/api/v1/mcp/servers/by-name` | `config` |
 | `DELETE` | `/api/v1/mcp/servers/by-name` | — |
 | `PATCH` | `/api/v1/mcp/servers/enabled` | — |
 | `POST` | `/api/v1/mcp/servers/test` | — |
-| `PUT` | `/api/v1/mcp/servers/{server_name}` | — |
+| `PUT` | `/api/v1/mcp/servers/{server_name}` | `config` |
 | `DELETE` | `/api/v1/mcp/servers/{server_name}` | — |
 | `PATCH` | `/api/v1/mcp/servers/{server_name}/enabled` | — |
 | `POST` | `/api/v1/mcp/servers/{server_name}/test` | — |

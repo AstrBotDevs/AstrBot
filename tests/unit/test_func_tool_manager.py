@@ -1156,6 +1156,13 @@ async def test_modelscope_sync_enables_only_synced_servers(monkeypatch):
     monkeypatch.setattr(manager, "save_mcp_config", saved_configs.append)
     monkeypatch.setattr(manager, "enable_mcp_server", fake_enable_mcp_server)
 
+    def reject_reuse(names):
+        assert names == {"valid"}
+        raise ValueError("confirmation required")
+
+    with pytest.raises(ValueError, match="confirmation required"):
+        await manager.sync_modelscope_mcp_servers("token", before_save=reject_reuse)
+    assert not saved_configs and not enabled_servers
     await manager.sync_modelscope_mcp_servers("token")
 
     assert default_config == {"mcpServers": {}}

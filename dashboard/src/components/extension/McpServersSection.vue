@@ -264,6 +264,7 @@
         </v-card-title>
         <v-card-text>
           <p>{{ tm('mcpServers.batchDeleteMessage', { count: batchDeleteTargets.length }) }}</p>
+          <p class="mt-2">{{ tm('mcpServers.profile.deleteNotice') }}</p>
           <v-list class="batch-delete-targets mt-3" density="compact">
             <v-list-item
               v-for="name in batchDeleteTargets"
@@ -517,15 +518,36 @@ export default {
       this.serverTestMessage = null;
       this.showMcpServerDialog = true;
     },
+    async withNameReuseConfirmation(save) {
+      let confirmedProfiles;
+      while (true) {
+        try {
+          return await save(confirmedProfiles);
+        } catch (error) {
+          const conflict = error.response?.data?.data;
+          if (error.response?.status !== 409 || conflict?.code !== 'mcp_name_reuse') throw error;
+
+          const affected = Object.entries(conflict.profiles).map(([server, profiles]) =>
+            `• ${JSON.stringify(server)} → ${profiles.map(name => JSON.stringify(name)).join(', ')}`
+          );
+          const message = [this.tm('mcpServers.profile.confirmReuse'), ...affected].join('\n');
+          if (!(await askForConfirmationDialog(message, this.confirmDialog))) return;
+          // A profile may have changed while the dialog was open.
+          confirmedProfiles = conflict.profiles;
+        }
+      }
+    },
     async saveServer(name, config) {
       this.serverDialogLoading = true;
       this.serverTestMessage = null;
       try {
         const server = this.editingServer;
         const data = { ...config, active: server?.active ?? true };
-        const { data: response } = server
-          ? await mcpApi.update(server.name, data)
-          : await mcpApi.create({ ...data, name });
+        const result = await this.withNameReuseConfirmation(confirmedProfiles => server
+          ? mcpApi.update(server.name, data, confirmedProfiles)
+          : mcpApi.create({ ...data, name, confirmed_profiles: confirmedProfiles }));
+        if (!result) return;
+        const { data: response } = result;
         if (response.status === 'error') {
           this.serverTestMessage = { type: 'error', text: response.message };
           return;
@@ -543,7 +565,10 @@ export default {
     },
     async deleteServer(server) {
       const serverName = server.name || server;
-      const message = this.tm('dialogs.confirmDelete', { name: serverName });
+      const message = [
+        this.tm('dialogs.confirmDelete', { name: serverName }),
+        this.tm('mcpServers.profile.deleteNotice')
+      ].join('\n');
       if (!(await askForConfirmationDialog(message, this.confirmDialog))) {
         return;
       }
@@ -688,9 +713,13 @@ export default {
           }
           requestData.access_token = this.mcpProviderToken.trim();
         }
-        const response = await mcpApi.syncModelScope({
-          access_token: requestData.access_token || ''
-        });
+        const response = await this.withNameReuseConfirmation(confirmedProfiles =>
+          mcpApi.syncModelScope({
+            access_token: requestData.access_token || '',
+            confirmed_profiles: confirmedProfiles
+          })
+        );
+        if (!response) return;
         if (response.data.status === 'ok') {
           this.showSuccess(response.data.message || this.tm('syncProvider.messages.syncSuccess'));
           this.showSyncMcpServerDialog = false;
@@ -803,7 +832,8 @@ export default {
   gap: 16px;
   position: fixed;
   right: 52px;
-  z-index: 10000;
+  /* Keep floating actions below the editor and confirmation dialogs on mobile. */
+  z-index: 1000;
 }
 
 .mcp-fab {

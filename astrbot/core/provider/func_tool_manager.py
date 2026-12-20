@@ -1118,8 +1118,18 @@ class FunctionToolManager:
             logger.error(f"保存 MCP 配置失败: {e}")
             return False
 
-    async def sync_modelscope_mcp_servers(self, access_token: str) -> None:
-        """从 ModelScope 平台同步 MCP 服务器配置"""
+    async def sync_modelscope_mcp_servers(
+        self,
+        access_token: str,
+        *,
+        before_save: Callable[[set[str]], None] | None = None,
+    ) -> None:
+        """Synchronize available MCP servers from ModelScope.
+
+        Args:
+            access_token: ModelScope API token.
+            before_save: Check all changed names before writing or enabling any server.
+        """
         base_url = "https://www.modelscope.cn/openapi/v1"
         url = f"{base_url}/mcp/servers/operational"
         headers = {
@@ -1139,6 +1149,7 @@ class FunctionToolManager:
                         local_mcp_config = copy.deepcopy(self.load_mcp_config())
 
                         mcp_servers = local_mcp_config.setdefault("mcpServers", {})
+                        changed_names: set[str] = set()
                         synced_servers: list[tuple[str, dict]] = []
                         for server in mcp_server_list:
                             server_name = server.get("name")
@@ -1158,10 +1169,14 @@ class FunctionToolManager:
                                 "active": True,
                                 "provider": "modelscope",
                             }
+                            if mcp_servers.get(server_name) != server_config:
+                                changed_names.add(server_name)
                             mcp_servers[server_name] = server_config
                             synced_servers.append((server_name, server_config))
 
                         if synced_servers:
+                            if changed_names and before_save:
+                                before_save(changed_names)
                             self.save_mcp_config(local_mcp_config)
                             tasks = []
                             for name, config in synced_servers:
@@ -1184,8 +1199,6 @@ class FunctionToolManager:
 
         except aiohttp.ClientError as e:
             raise Exception(f"网络连接错误: {e!s}")
-        except Exception as e:
-            raise Exception(f"同步 ModelScope MCP 服务器时发生错误: {e!s}")
 
     def __str__(self) -> str:
         return str(self.func_list)
