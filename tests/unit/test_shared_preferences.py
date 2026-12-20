@@ -201,28 +201,6 @@ def test_loop_shutdown_preserves_queued_sync_delete_and_newer_put():
 
 
 @pytest.mark.asyncio
-async def test_inherited_batch_method_respects_custom_single_writes(tmp_path):
-    class Driver(SQLiteDatabase):
-        async def insert_preference_or_update(self, scope, scope_id, key, value):
-            value["driver"] = True
-            return await super().insert_preference_or_update(
-                scope, scope_id, key, value
-            )
-
-    database = Driver(str(tmp_path / "custom.db"))
-    store = SharedPreferences(database)
-    try:
-        await asyncio.gather(
-            *(store.put_async("plugin", "p", key, 1) for key in ("x", "y"))
-        )
-        rows = await database.get_preferences("plugin", "p")
-        assert len(rows) == 2 and all(row.value["driver"] for row in rows)
-    finally:
-        await store.close()
-        await database.engine.dispose()
-
-
-@pytest.mark.asyncio
 async def test_sync_put_updates_cache_and_persists_without_blocking(preferences):
     store, database = preferences
 

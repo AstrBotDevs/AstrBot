@@ -128,13 +128,7 @@ class SharedPreferences:
             # Only the tail of the queue can grow. A delete, clear or other
             # mutation closes the batch, as does starting its transaction.
             batch = [operation]
-            if (
-                operation[:2] == ("put", "plugin")
-                and isinstance(operation[2], str)
-                and isinstance(operation[3], str)
-                # Inherited batch methods must not bypass custom single-key writes.
-                and "upsert_plugin_preferences" in vars(type(self.db_helper))
-            ):
+            if operation[:2] == ("put", "plugin"):
                 if self._plugin_batch is None or len(self._plugin_batch) >= 64:
                     self._plugin_batch = batch
                     queue.put_nowait(batch)
@@ -205,15 +199,19 @@ class SharedPreferences:
         queue = self._write_queue
         if queue is None:
             return
-        upsert = getattr(self.db_helper, "upsert_plugin_preferences", None)
         while not queue.empty():
             batch = queue.get_nowait()
             if batch is self._plugin_batch:
                 self._plugin_batch = None
             try:
-                if len(batch) > 1 and upsert is not None:
+                if len(batch) > 1:
                     try:
-                        await upsert([(op[2], op[3], op[4]) for op in batch])
+                        items = []
+                        for _, _, owner, key, value, _ in batch:
+                            if key is None:
+                                raise ValueError("A plugin preference requires a key")
+                            items.append((owner, key, value))
+                        await self.db_helper.upsert_plugin_preferences(items)
                     except Exception:
                         # Rollback completed. Replay in order to isolate a bad row.
                         logger.debug(

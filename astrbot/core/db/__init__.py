@@ -608,6 +608,17 @@ class BaseDatabase(abc.ABC):
         ...
 
     @abc.abstractmethod
+    async def upsert_plugin_preferences(
+        self, items: list[tuple[str, str, T.Any]]
+    ) -> None:
+        """Commit plugin writes in order, rolling back the entire batch on failure.
+
+        Args:
+            items: Plugin ID, key and value triples in submission order.
+        """
+        ...
+
+    @abc.abstractmethod
     async def insert_preference_or_update(
         self,
         scope: str,
