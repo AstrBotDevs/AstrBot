@@ -52,6 +52,7 @@ class TestPlugin(Star):
         async for current in turn.events():
             if isinstance(current.payload, TextDelta):
                 observed.append(current.payload.text)
+        assert observed == ["w", "ork", "ing"]
         receipt = await turn.steer(input_message=[PlainInput("more")])
         assert receipt is not None and await receipt
         assert (await turn.get_session()).id == "session"
