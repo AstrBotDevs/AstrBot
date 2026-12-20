@@ -172,7 +172,7 @@ class AgentTurn:
         self.session = session
         self.input = input
         self._events: list[RuntimeEvent] = []
-        self._pending_text: list[str] = []
+        self._pending_deltas: list[TextDelta | ReasoningDelta] = []
         self._delta_deadline = 0.0
         self._delta_timer: asyncio.TimerHandle | None = None
         self._changed = asyncio.Event()
@@ -203,16 +203,13 @@ class AgentTurn:
         Raises:
             RuntimeError: If execution has already published its terminal event.
         """
-        if self._events and self._events[-1].type == "turn.finished":
-            raise RuntimeError("Cannot publish after turn.finished")
         if self._events and isinstance(payload, TextDelta | ReasoningDelta):
-            previous = self._events[-1].payload
-            remaining = self._delta_deadline - monotonic()
-            batch_size = (
-                _REASONING_DELTA_BATCH_SIZE
-                if isinstance(payload, ReasoningDelta)
-                else _TEXT_DELTA_BATCH_SIZE
+            previous = (
+                self._pending_deltas[0]
+                if self._pending_deltas
+                else self._events[-1].payload
             )
+            remaining = self._delta_deadline - monotonic()
             if (
                 remaining > 0
                 and isinstance(previous, TextDelta | ReasoningDelta)
@@ -220,7 +217,6 @@ class AgentTurn:
                 and previous.message_id == payload.message_id
                 and previous.part_index == payload.part_index
                 and len(payload.text) <= _DELTA_MAX_CHARS
-                and batch_size > 1
             ):
                 if self._delta_timer is None:
                     try:
@@ -230,24 +226,29 @@ class AgentTurn:
                         self._publish(payload.model_copy(deep=True))
                         return
                     self._delta_timer = loop.call_later(remaining, self._flush_deltas)
-                self._pending_text.append(payload.text)
-                if len(self._pending_text) >= batch_size:
+                self._pending_deltas.append(payload)
+                batch_size = (
+                    _REASONING_DELTA_BATCH_SIZE
+                    if isinstance(payload, ReasoningDelta)
+                    else _TEXT_DELTA_BATCH_SIZE
+                )
+                if len(self._pending_deltas) >= batch_size:
                     self._flush_deltas()
                 return
-        if self._pending_text:
-            self._flush_deltas()
+        self._flush_deltas()
         self._publish(payload.model_copy(deep=True))
 
     def _flush_deltas(self) -> None:
         """Publish the buffered text before the next event or on timeout."""
+        if not self._pending_deltas:
+            return
         if self._delta_timer is not None:
             self._delta_timer.cancel()
             self._delta_timer = None
-        # The previous published delta owns the same message and part.
-        payload = self._events[-1].payload.model_copy(
-            update={"text": "".join(self._pending_text)}
+        payload = self._pending_deltas[0].model_copy(
+            update={"text": "".join(delta.text for delta in self._pending_deltas)}
         )
-        self._pending_text.clear()
+        self._pending_deltas.clear()
         self._publish(payload)
 
     def _publish(self, payload: RuntimeEventPayload) -> None:
@@ -255,7 +256,12 @@ class AgentTurn:
 
         Args:
             payload: A snapshot ready to enter the journal.
+
+        Raises:
+            RuntimeError: If the turn has already published its terminal event.
         """
+        if self._events and self._events[-1].type == "turn.finished":
+            raise RuntimeError("Cannot publish after turn.finished")
         if isinstance(payload, TextDelta | ReasoningDelta):
             # An idle provider already spent the batching window between chunks.
             self._delta_deadline = monotonic() + _DELTA_MAX_WAIT

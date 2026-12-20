@@ -102,6 +102,9 @@ async def test_delta_batches_preserve_boundaries_and_drain_during_silence():
     assert [event.payload.text for event in head[:3]] == ["1", "23456", "7"]
     assert [event.payload.text for event in head[3:]] == ["a", "bcd", "e"]
 
+    # A repeated flush after the timer drained the tail must be a no-op.
+    turn._flush_deltas()
+
     # A slow provider's next delta also starts a new batch immediately.
     await asyncio.sleep(0.04)
     for delta, message, part in (
