@@ -1,3 +1,5 @@
+from typing import Any
+
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
 
 from ..register import register_provider_adapter
@@ -23,6 +25,15 @@ class ProviderOpenRouter(ProviderOpenAIOfficial):
             "general-chat,personal-agent"  # type: ignore
         )
         self.reasoning_key = "reasoning"
+
+    def _apply_provider_specific_request_overrides(
+        self,
+        extra_body: dict[str, Any],
+    ) -> None:
+        super()._apply_provider_specific_request_overrides(extra_body)
+        model = str(extra_body.get("model") or self.get_model() or "").strip().lower()
+        if model.startswith("anthropic/"):
+            extra_body.setdefault("cache_control", {"type": "ephemeral"})
 
     def _extract_reasoning_content(
         self, completion: ChatCompletion | ChatCompletionChunk

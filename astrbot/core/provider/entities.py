@@ -488,6 +488,8 @@ class LLMResponse:
     """The usage of the response. For chunked responses, it's the usage of the chunk; for non-chunked responses, it's the usage of the response."""
     context_token_usage: int | None = None
     """Provider estimate of tokens retained in the conversation after this response."""
+    finish_reason: str | None = None
+    """Provider stop/finish reason, e.g. ``stop``, ``length`` or ``max_tokens``."""
 
     def __init__(
         self,
@@ -508,6 +510,8 @@ class LLMResponse:
         is_chunk: bool = False,
         id: str | None = None,
         usage: TokenUsage | None = None,
+        finish_reason: str | None = None,
+        stop_reason: str | None = None,
     ) -> None:
         """初始化 LLMResponse
 
@@ -540,11 +544,26 @@ class LLMResponse:
         self.reasoning_signature = reasoning_signature
         self.raw_completion = raw_completion
         self.is_chunk = is_chunk
+        self.finish_reason = finish_reason if finish_reason is not None else stop_reason
 
         if id is not None:
             self.id = id
         if usage is not None:
             self.usage = usage
+
+    @property
+    def stop_reason(self) -> str | None:
+        """Alias for providers that call the finish reason a stop reason."""
+        return self.finish_reason
+
+    @stop_reason.setter
+    def stop_reason(self, value: str | None) -> None:
+        self.finish_reason = value
+
+    @property
+    def is_truncated(self) -> bool:
+        """Whether the provider stopped due to an output token limit."""
+        return self.finish_reason in {"length", "max_tokens", "max_output_tokens"}
 
     @property
     def completion_text(self):

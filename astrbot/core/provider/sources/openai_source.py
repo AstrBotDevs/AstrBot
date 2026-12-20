@@ -32,7 +32,7 @@ from astrbot.core.agent.message import (
     TextPart,
 )
 from astrbot.core.agent.tool import ToolSet
-from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, TokenUsage, ToolCallsResult
 from astrbot.core.utils.media_utils import (
@@ -1069,9 +1069,13 @@ class ProviderOpenAIOfficial(Provider):
 
         try:
             final_completion = state.get_final_completion()
-        except (LengthFinishReasonError, ContentFilterFinishReasonError):
-            # SDK refuses parsed output for cut-off finish reasons, but the snapshot
+        except LengthFinishReasonError:
+            # SDK refuses parsed output for a length cut-off, but the snapshot
             # holds the accumulated reply; drop incomplete tool calls.
+            final_completion = state.current_completion_snapshot
+            yield await self._parse_openai_completion(final_completion, None)
+            return
+        except ContentFilterFinishReasonError:
             final_completion = state.current_completion_snapshot
             tools = None
         except Exception as e:
@@ -1234,6 +1238,8 @@ class ProviderOpenAIOfficial(Provider):
                 f"OpenAI completion has no choices. response_id={completion.id}"
             )
         choice = completion.choices[0]
+        llm_response.finish_reason = choice.finish_reason
+        is_truncated = choice.finish_reason in {"length", "max_tokens"}
 
         # parse the text completion
         if choice.message.content is not None:
@@ -1265,46 +1271,59 @@ class ProviderOpenAIOfficial(Provider):
 
         # parse tool calls if any
         if choice.message.tool_calls and tools is not None:
-            args_ls = []
-            func_name_ls = []
-            tool_call_ids = []
-            tool_call_extra_content_dict = {}
-            for tool_call in choice.message.tool_calls:
-                if isinstance(tool_call, str):
-                    # workaround for #1359
-                    tool_call = json.loads(tool_call)
-                if tools is None:
-                    # 工具集未提供
-                    # Should be unreachable
-                    raise Exception("工具集未提供")
+            if is_truncated:
+                logger.warning(
+                    "OpenAI response finished with finish_reason=%s; discarding incomplete tool calls.",
+                    choice.finish_reason,
+                )
+            else:
+                args_ls = []
+                func_name_ls = []
+                tool_call_ids = []
+                tool_call_extra_content_dict = {}
+                for tool_call in choice.message.tool_calls:
+                    if isinstance(tool_call, str):
+                        # workaround for #1359
+                        tool_call = json.loads(tool_call)
+                    if tools is None:
+                        # 工具集未提供
+                        # Should be unreachable
+                        raise Exception("工具集未提供")
 
-                if tool_call.type == "function":
-                    # workaround for #1454
-                    if isinstance(tool_call.function.arguments, str):
-                        try:
-                            args = json.loads(tool_call.function.arguments)
-                        except json.JSONDecodeError as e:
-                            logger.error(f"解析参数失败: {e}")
+                    if tool_call.type == "function":
+                        # workaround for #1454
+                        if isinstance(tool_call.function.arguments, str):
+                            raw_arguments = tool_call.function.arguments
+                            if not raw_arguments.strip():
+                                args = {}
+                            else:
+                                try:
+                                    args = json.loads(raw_arguments)
+                                except json.JSONDecodeError as e:
+                                    raise ToolCallArgumentError(
+                                        f"OpenAI tool call '{tool_call.function.name}' has invalid "
+                                        f"JSON arguments (finish_reason={choice.finish_reason}); "
+                                        "tool execution was skipped."
+                                    ) from e
+                        else:
+                            args = tool_call.function.arguments
+                        # Some API may return None for tools with no parameters
+                        if args is None:
                             args = {}
-                    else:
-                        args = tool_call.function.arguments
-                    # Some API may return None for tools with no parameters
-                    if args is None:
-                        args = {}
-                    args_ls.append(args)
-                    func_name_ls.append(tool_call.function.name)
-                    tool_call_ids.append(tool_call.id)
+                        args_ls.append(args)
+                        func_name_ls.append(tool_call.function.name)
+                        tool_call_ids.append(tool_call.id)
 
-                    # Preserve extra tool-call metadata such as thought signatures.
-                    extra_content = getattr(tool_call, "extra_content", None)
-                    if extra_content is not None:
-                        tool_call_extra_content_dict[tool_call.id] = extra_content
+                        # Preserve extra tool-call metadata such as thought signatures.
+                        extra_content = getattr(tool_call, "extra_content", None)
+                        if extra_content is not None:
+                            tool_call_extra_content_dict[tool_call.id] = extra_content
 
-            llm_response.role = "tool"
-            llm_response.tools_call_args = args_ls
-            llm_response.tools_call_name = func_name_ls
-            llm_response.tools_call_ids = tool_call_ids
-            llm_response.tools_call_extra_content = tool_call_extra_content_dict
+                llm_response.role = "tool"
+                llm_response.tools_call_args = args_ls
+                llm_response.tools_call_name = func_name_ls
+                llm_response.tools_call_ids = tool_call_ids
+                llm_response.tools_call_extra_content = tool_call_extra_content_dict
         # specially handle finish reason
         if choice.finish_reason == "content_filter":
             raise Exception(
@@ -1312,6 +1331,16 @@ class ProviderOpenAIOfficial(Provider):
             )
         has_text_output = bool((llm_response.completion_text or "").strip())
         has_reasoning_output = bool((llm_response.reasoning_content or "").strip())
+        if (
+            is_truncated
+            and choice.message.tool_calls
+            and not has_text_output
+            and not has_reasoning_output
+        ):
+            raise ToolCallArgumentError(
+                "OpenAI response reached the output token limit; incomplete "
+                "tool calls were not executed."
+            )
         if (
             not has_text_output
             and not has_reasoning_output
