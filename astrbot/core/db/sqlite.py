@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import typing as T
 from collections.abc import Awaitable, Callable
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -53,6 +54,8 @@ from astrbot.core.sentinels import NOT_GIVEN
 
 TxResult = T.TypeVar("TxResult")
 CRON_FIELD_NOT_SET = object()
+_PREFERENCE_PAGE_ROWS = 1024
+_PREFERENCE_PAGE_BYTES = 1024 * 1024
 
 
 def _webchat_session_title_match(keyword: str):
@@ -1910,6 +1913,50 @@ class SQLiteDatabase(BaseDatabase):
                 query = query.where(Preference.key == key)
             result = await session.execute(query)
             return result.scalars().all()
+
+    async def get_preferences_page(
+        self, scope: str, scope_id: str, after: str | None
+    ) -> tuple[list[tuple[str, T.Any]], bool]:
+        """Read a bounded page in one worker call without per-row async I/O.
+
+        Args:
+            scope: Preference category.
+            scope_id: Owner within the category.
+            after: Exclusive lower bound, or None for the first page.
+
+        Returns:
+            Key-value pairs in ascending key order and whether another row exists.
+        """
+        if not self.inited:
+            await self.initialize()
+        # Fetch bytes so measuring a large value does not require re-encoding it.
+        query = (
+            "SELECT key, CAST(value AS BLOB) FROM preferences "
+            "WHERE scope = ? AND scope_id = ?"
+        )
+        params = [scope, scope_id]
+        if after is not None:
+            query += " AND key > ?"
+            params.append(after)
+        query += " ORDER BY key LIMIT ?"
+
+        def read_page() -> tuple[list[tuple[str, T.Any]], bool]:
+            page = []
+            size = 0
+            with closing(sqlite3.connect(Path(self.db_path), timeout=30)) as conn:
+                rows = conn.execute(query, (*params, _PREFERENCE_PAGE_ROWS + 1))
+                for key, raw in rows:
+                    size += len(json.dumps(key)) + len(raw)
+                    # A single large entry must always advance the cursor.
+                    if page and (
+                        size > _PREFERENCE_PAGE_BYTES
+                        or len(page) == _PREFERENCE_PAGE_ROWS
+                    ):
+                        return page, True
+                    page.append((key, json.loads(raw)["val"]))
+            return page, False
+
+        return await asyncio.to_thread(read_page)
 
     async def remove_preference(self, scope, scope_id, key) -> None:
         """Remove a preference by scope ID and key."""

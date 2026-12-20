@@ -649,6 +649,22 @@ class BaseDatabase(abc.ABC):
         ...
 
     @abc.abstractmethod
+    async def get_preferences_page(
+        self, scope: str, scope_id: str, after: str | None
+    ) -> tuple[list[tuple[str, T.Any]], bool]:
+        """Read a page of preferences ordered by key.
+
+        Args:
+            scope: Preference category.
+            scope_id: Owner within the category.
+            after: Exclusive lower bound, or None for the first page.
+
+        Returns:
+            Key-value pairs and whether another row exists.
+        """
+        ...
+
+    @abc.abstractmethod
     async def remove_preference(self, scope: str, scope_id: str, key: str) -> None:
         """Remove a preference by scope ID and key."""
         ...

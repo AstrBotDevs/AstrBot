@@ -631,9 +631,19 @@ class TestPlugin(Star):
     async def start(self):
         storage = self.context.storage
         assert await storage.has("z") and await storage.get("z", 42) is None
+        sizes = []
+        async for key, value in storage.iter_items():
+            sizes.append((key, len(value)))
+            if len(sizes) == 3:
+                break
+        assert sizes == [(str(i), 3 * 1024 * 1024) for i in range(3)]
+        for key, _ in sizes:
+            await storage.delete(key)
         await storage.set("a", {"enabled": True})
         assert await storage.keys() == ["a", "z"]
-        assert await storage.items() == [("a", {"enabled": True}), ("z", None)]
+        assert [item async for item in storage.iter_items()] == [
+            ("a", {"enabled": True}), ("z", None)
+        ]
         await storage.delete("a")
         assert not await storage.has("a") and await storage.count() == 1
         await storage.clear()
@@ -644,6 +654,9 @@ class TestPlugin(Star):
     with plugin_scope("astrbot/plugin_storage"):
         native = mock_context.storage
         await native.set("z", None)
+        # Each value fits in an SDK frame, but the full set exceeds 8 MiB.
+        for i in range(3):
+            await native.set(str(i), "x" * (3 * 1024 * 1024))
     with plugin_scope("other/plugin_storage"):
         other = mock_context.storage
         await other.set("z", "preserved")
@@ -651,8 +664,8 @@ class TestPlugin(Star):
     bridge = SDKTestPlugin(plugin_root, mock_context)
     try:
         await bridge.start()
-        assert await native.items() == [("saved", [1, 2])]
-        assert await other.items() == [("z", "preserved")]
+        assert [item async for item in native.iter_items()] == [("saved", [1, 2])]
+        assert [item async for item in other.iter_items()] == [("z", "preserved")]
     finally:
         await bridge.stop()
 

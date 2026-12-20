@@ -4,7 +4,7 @@
 
 进程内插件和 SDK 插件都通过 `self.context.storage` 持久化键值对。Core 按插件 ID 隔离数据，同一插件的所有会话共享这份数据。切换运行方式时，只要插件 ID 不变，就能继续读写原来的数据。
 
-SDK 通过默认授予的 `storage.kv` 权限调用 Core，每个方法发起一次 RPC。要按会话保存状态，可以把 SDK 的 `event.umo` 或下面进程内示例中的 `event.unified_msg_origin` 放进键名。
+SDK 通过默认授予的 `storage.kv` 权限调用 Core。要按会话保存状态，可以把 SDK 的 `event.umo` 或下面进程内示例中的 `event.unified_msg_origin` 放进键名。
 
 ```py
 from astrbot.api.event import AstrMessageEvent, filter
@@ -29,8 +29,10 @@ class Main(Star):
 | `await storage.has(key)` | 判断键是否存在。已存入 `None` 的键仍返回 `True`。 |
 | `await storage.clear()` | 清空当前插件的全部 KV 数据，涵盖所有会话。 |
 | `await storage.keys()` | 返回按键名升序排列的字符串列表。 |
-| `await storage.items()` | 返回按键名升序排列的 `(key, value)` 元组列表。 |
+| `async for key, value in storage.iter_items()` | 按键名升序遍历键值对，按需读取下一页。 |
 | `await storage.count()` | 返回键值对总数。 |
+
+SDK 每页发起一次 RPC，提前退出循环就不会请求下一页。需要完整列表时，可将 `await storage.items()` 改为 `[item async for item in storage.iter_items()]`。
 
 多个进程内插件共享 `Context`。请在插件作用域内获取 `self.context.storage`，例如在 `initialize()` 或消息处理器中。需要在其他回调中访问时，可以在 `initialize()` 中保存 `self.storage = self.context.storage`，回调中直接使用这个已绑定到当前插件的对象。
 

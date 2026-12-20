@@ -44,6 +44,11 @@ async def test_plugin_storage_shares_legacy_data_and_keeps_its_owner(
         assert await storage.has("z") and await storage.get("z", 42) is None
         assert not await storage.has("missing")
         assert await storage.get("missing", 42) == 42
+        # The empty key fills the first page. Resume after it even if it is deleted.
+        await storage.set("", "x" * (1024 * 1024))
+        entries = storage.iter_items()
+        assert (await anext(entries))[0] == ""
+        await storage.delete("")
         await storage.set("a", {"enabled": True})
         with pytest.raises(ValueError):
             await storage.set("a", {"invalid": b"bytes"})
@@ -53,13 +58,16 @@ async def test_plugin_storage_shares_legacy_data_and_keeps_its_owner(
         other = mock_context.storage
         await other.set("z", "other")
         assert await storage.keys() == ["a", "z"]
-        assert await storage.items() == [("a", {"enabled": True}), ("z", None)]
+        assert [item async for item in entries] == [
+            ("a", {"enabled": True}),
+            ("z", None),
+        ]
         assert await storage.count() == 2
         await storage.delete("a")
         assert await plugin.get_kv_data("a", None) is None
         await storage.clear()
         assert await storage.count() == 0 and not await storage.has("z")
-        assert await other.items() == [("z", "other")]
+        assert [item async for item in other.iter_items()] == [("z", "other")]
 
 
 @pytest.mark.asyncio
