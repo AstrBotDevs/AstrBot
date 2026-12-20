@@ -802,7 +802,7 @@ const {
   cancelActiveUpload,
   clearStaged,
   cleanupMediaCache,
-} = useMediaHandling();
+} = useMediaHandling({ contextKey: () => currSessionId.value });
 
 const { isDragging, dragEvents } = useDragUpload((files) => {
   if (isProviderWorkspace.value || isOnboardingWorkspace.value) return;

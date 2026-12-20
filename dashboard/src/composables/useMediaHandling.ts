@@ -1,4 +1,4 @@
-import { ref, shallowRef, computed } from 'vue';
+import { ref, shallowRef, computed, watch } from 'vue';
 import { fileApi } from '@/api/v1';
 import { useChunkedUpload } from '@/composables/useChunkedUpload';
 
@@ -30,11 +30,34 @@ export interface ActiveUploadView {
 interface UploadEntry {
     file: File;
     signature: string;
+    context: string;
     uploader: ReturnType<typeof useChunkedUpload>;
 }
 
-export function useMediaHandling() {
+interface MediaHandlingOptions {
+    contextKey?: () => string;
+}
+
+export function useMediaHandling(options: MediaHandlingOptions = {}) {
+    const contextKey = () => options.contextKey?.() ?? '';
+    const stagedFilesByContext = ref<Record<string, StagedFileInfo[]>>({});
     const stagedFiles = ref<StagedFileInfo[]>([]);
+    let currentContext = contextKey();
+    watch(contextKey, (nextContext) => {
+        stagedFilesByContext.value[currentContext] = stagedFiles.value;
+        currentContext = nextContext;
+        stagedFiles.value = stagedFilesByContext.value[nextContext] ?? [];
+    }, { flush: 'sync' });
+
+    function stagedForContext(context: string): StagedFileInfo[] {
+        if (context === currentContext) return stagedFiles.value;
+        let files = stagedFilesByContext.value[context];
+        if (!files) {
+            files = [];
+            stagedFilesByContext.value[context] = files;
+        }
+        return files;
+    }
     const mediaCache = ref<Record<string, string>>({});
     const pendingFileSignatures = new Set<string>();
     // shallowRef: entries hold uploader instances whose internal refs must
@@ -110,7 +133,7 @@ export function useMediaHandling() {
         }
     }
 
-    function stageUploaded(file: File, data: any, signature: string): StagedFileInfo {
+    function stageUploaded(file: File, data: any, signature: string, context: string): StagedFileInfo {
         const stagedFile = {
             attachment_id: data.attachment_id,
             filename: data.filename,
@@ -119,23 +142,24 @@ export function useMediaHandling() {
             type: data.type,
             signature
         };
-        stagedFiles.value.push(stagedFile);
+        stagedForContext(context).push(stagedFile);
         return stagedFile;
     }
 
     async function uploadStagedFile(file: File): Promise<StagedFileInfo | undefined> {
+        const context = contextKey();
         const signature = await getFileSignature(file);
         if (isDuplicateFile(signature)) return undefined;
 
         pendingFileSignatures.add(signature);
         try {
             if (file.size >= CHUNKED_UPLOAD_THRESHOLD) {
-                return await uploadChunkedStagedFile(file, signature);
+                return await uploadChunkedStagedFile(file, signature, context);
             }
             const formData = new FormData();
             formData.append('file', file);
             const response = await fileApi.upload(formData);
-            return stageUploaded(file, response.data.data, signature);
+            return stageUploaded(file, response.data.data, signature, context);
         } catch (err) {
             console.error('Error uploading file:', err);
             return undefined;
@@ -147,7 +171,7 @@ export function useMediaHandling() {
     // Large files go through the resumable chunked upload endpoints; a
     // failure keeps the session entry so the user can resume from the
     // last received chunk instead of starting over.
-    async function uploadChunkedStagedFile(file: File, signature: string): Promise<StagedFileInfo | undefined> {
+    async function uploadChunkedStagedFile(file: File, signature: string, context: string): Promise<StagedFileInfo | undefined> {
         const uploader = useChunkedUpload({
             initUpload: ({ filename, total_size }) =>
                 fileApi.initUpload({ filename, total_size, content_type: file.type }),
@@ -156,12 +180,12 @@ export function useMediaHandling() {
             abortUpload: fileApi.abortUpload,
             statusUpload: fileApi.statusUpload
         });
-        const entry: UploadEntry = { file, signature, uploader };
+        const entry: UploadEntry = { file, signature, context, uploader };
         activeUploads.value = [...activeUploads.value, entry];
         const result = await uploader.start(file);
         activeUploads.value = activeUploads.value.filter(e => e !== entry);
         if (result) {
-            return stageUploaded(file, result, signature);
+            return stageUploaded(file, result, signature, context);
         }
         if (uploader.status.value === 'error') {
             failedUploads.value = [...failedUploads.value, entry];
@@ -192,7 +216,7 @@ export function useMediaHandling() {
             }
             return undefined;
         }
-        return stageUploaded(entry.file, result, entry.signature);
+        return stageUploaded(entry.file, result, entry.signature, entry.context);
     }
 
     async function discardFailedUpload(index: number) {

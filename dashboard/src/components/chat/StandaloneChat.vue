@@ -318,7 +318,7 @@ const {
   removeFile,
   clearStaged,
   cleanupMediaCache,
-} = useMediaHandling();
+} = useMediaHandling({ contextKey: () => currSessionId.value });
 const {
   mode: recordingMode,
   busy: voiceBusy,
