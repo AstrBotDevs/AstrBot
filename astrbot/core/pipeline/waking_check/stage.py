@@ -1,6 +1,5 @@
-from collections.abc import AsyncGenerator
-
 from astrbot import logger
+from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.message.components import (
     At,
     AtAll,
@@ -13,14 +12,18 @@ from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.button_interaction import (
     BUTTON_ACTION_EXPIRED_MESSAGE,
     ButtonActionExpiredError,
-    decode_button_callback,
+    decode_button_callback_async,
 )
 from astrbot.core.star.filter.button_action import ButtonActionFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.filter.permission import PermissionTypeFilter
 from astrbot.core.star.filter.ui_action import UIActionFilter
 from astrbot.core.star.star import star_map
-from astrbot.core.star.star_handler import EventType, star_handlers_registry
+from astrbot.core.star.star_handler import (
+    EventType,
+    plugin_for_handler_module,
+    star_handlers_registry,
+)
 from astrbot.core.utils.session_waiter import FILTERS, USER_SESSIONS
 
 from ..context import PipelineContext
@@ -75,7 +78,7 @@ class WakingCheckStage(Stage):
     async def process(
         self,
         event: AstrMessageEvent,
-    ) -> None | AsyncGenerator[None, None]:
+    ) -> None:
         # ignore bot self message
         if (
             self.ignore_bot_self_message
@@ -87,7 +90,7 @@ class WakingCheckStage(Stage):
         interaction = event.get_button_interaction()
         if isinstance(interaction, ButtonInteraction) and interaction.callback_data:
             try:
-                decode_button_callback(interaction.callback_data)
+                await decode_button_callback_async(interaction.callback_data)
             except ButtonActionExpiredError:
                 event.stop_event()
                 await event.send(MessageChain().message(BUTTON_ACTION_EXPIRED_MESSAGE))
@@ -143,6 +146,8 @@ class WakingCheckStage(Stage):
                         ]
                 else:
                     event.message_str = message_str[len(wake_prefix) :].strip()
+                if wake_prefix:
+                    event.set_extra("_consumed_wake_prefix", wake_prefix)
                 break
         if not is_wake:
             # 检查是否有at消息 / at全体成员消息 / 引用了bot的消息
@@ -183,11 +188,13 @@ class WakingCheckStage(Stage):
         handlers_parsed_params = {}  # 注册了指令的 handler
 
         # 将 plugins_name 设置到 event 中
-        disabled_plugins = effective_config.get("disabled_plugins", [])
+        disabled_plugins = set(effective_config.get("disabled_plugins") or ())
         enabled_plugins_name = effective_config.get("plugin_set", ["*"])
         if disabled_plugins:
             from astrbot.core.star.star import star_registry
 
+            allowed = set(enabled_plugins_name)
+            allow_all = "*" in allowed
             enabled_plugins_name = [
                 plugin.name
                 for plugin in star_registry
@@ -196,10 +203,7 @@ class WakingCheckStage(Stage):
                     plugin.reserved
                     or (
                         plugin.name not in disabled_plugins
-                        and (
-                            "*" in enabled_plugins_name
-                            or plugin.name in enabled_plugins_name
-                        )
+                        and (allow_all or plugin.name in allowed)
                     )
                 )
             ]
@@ -208,13 +212,13 @@ class WakingCheckStage(Stage):
             event.plugins_name = None
         else:
             event.plugins_name = enabled_plugins_name
-        logger.debug(f"enabled_plugins_name: {enabled_plugins_name}")
+        logger.debug("enabled_plugins_name: %s", enabled_plugins_name)
 
         for handler in star_handlers_registry.get_handlers_by_event_type(
             EventType.AdapterMessageEvent,
             plugins_name=event.plugins_name,
         ):
-            plugin = star_map.get(handler.handler_module_path)
+            plugin = plugin_for_handler_module(handler.handler_module_path, star_map)
             ui_interaction = event.get_ui_interaction()
             if isinstance(ui_interaction, UIInteraction) and (
                 handler.handler_module_path != event.get_extra("ui_plugin_module")
@@ -257,7 +261,14 @@ class WakingCheckStage(Stage):
                     await event.send(
                         MessageEventResult()
                         .message(
-                            f"插件 {star_map[handler.handler_module_path].name}: {e}",
+                            translate(
+                                "plugin_filter_error",
+                                get_config_locale(effective_config),
+                                plugin=plugin.name
+                                if plugin
+                                else handler.handler_module_path,
+                                detail=str(e),
+                            ),
                         )
                         .use_markdown(False),
                     )
@@ -272,12 +283,16 @@ class WakingCheckStage(Stage):
                     if self.no_permission_reply:
                         await event.send(
                             MessageChain().message(
-                                f"您(ID: {event.get_sender_id()})的权限不足以使用此指令。通过 /sid 获取 ID 并请管理员添加。",
+                                translate(
+                                    "permission_denied",
+                                    get_config_locale(effective_config),
+                                    sender_id=event.get_sender_id(),
+                                ),
                             ),
                         )
                     logger.info(
                         f"User ID {event.get_sender_id()} lacks permission to trigger "
-                        f"{star_map[handler.handler_module_path].name}.",
+                        f"{plugin.name if plugin else handler.handler_module_path}.",
                     )
                     event.stop_event()
                     if event.is_wake:

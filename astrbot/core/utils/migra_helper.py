@@ -174,9 +174,14 @@ def _migrate_agent_runner_config(
         "runner_type": "local",
         "config": get_agent_runner_config_default("local"),
     }
+    historical_default = copy.deepcopy(default_local_agent_runner)
+    historical_default["config"]["misc"].pop("follow_up_mode", None)
+    historical_default["config"]["compression"].update(
+        max_turns=-1, trim_turns=1, overflow_strategy="llm_compress"
+    )
     default_root_inserted_before_migration = (
         legacy_version
-        and existing_agent_runner == default_local_agent_runner
+        and existing_agent_runner in (default_local_agent_runner, historical_default)
         and any(key in provider_settings for key in _LEGACY_AGENT_RUNNER_SETTING_KEYS)
     )
 
@@ -222,11 +227,6 @@ def _migrate_agent_runner_config(
                 ),
             }
             runner_config["compression"] = {
-                "max_turns": provider_settings.get("max_context_length", -1),
-                "trim_turns": provider_settings.get("dequeue_context_length", 1),
-                "overflow_strategy": provider_settings.get(
-                    "context_limit_reached_strategy", "llm_compress"
-                ),
                 "instruction": provider_settings.get("llm_compress_instruction", ""),
                 "keep_recent_ratio": provider_settings.get(
                     "llm_compress_keep_recent_ratio", 0.15
@@ -464,6 +464,20 @@ def migrate_config_on_load(config: dict[str, Any], config_path: Path) -> bool:
     if config.get("config_version", 0) < 6:
         config["config_version"] = 6
         changed = True
+    platforms = config.get("platform")
+    if isinstance(platforms, list):
+        for platform_config in platforms:
+            if not isinstance(platform_config, dict):
+                continue
+            if (
+                platform_config.get("type") in {"qq_official", "qq_official_webhook"}
+                and "use_markdown" in platform_config
+            ):
+                platform_config.pop("use_markdown")
+                changed = True
+            if "logo_token" in platform_config:
+                platform_config.pop("logo_token")
+                changed = True
     return changed
 
 
@@ -587,6 +601,15 @@ async def migra(
     from astrbot.core.db.migration.migra_webchat_session import (
         migrate_webchat_session,
     )
+    from astrbot.core.resource_settings import migrate_legacy_settings
+    from astrbot.core.skills.skill_manager import SKILLS_CONFIG_FILENAME
+
+    try:
+        await migrate_legacy_settings(
+            Path(get_astrbot_data_path()) / SKILLS_CONFIG_FILENAME
+        )
+    except Exception:
+        logger.exception("Could not migrate legacy resource settings")
 
     await migrate_agent_configs(db, list(acm.confs.values()))
 
