@@ -1410,7 +1410,11 @@
       "dashboard": {
         "trust_proxy_headers": {
           "description": "信任代理请求头获取客户端 IP",
-          "hint": "关闭时忽略 X-Forwarded-For/X-Real-IP，仅使用连接地址。"
+          "hint": "默认关闭。仅当 WebUI 只能经反向代理访问时才开启；开启后仅当直连对端属于“受信代理网段”时才采信 X-Forwarded-For/X-Real-IP，否则使用连接地址。"
+        },
+        "trusted_proxies": {
+          "description": "受信代理网段（CIDR 列表）",
+          "hint": "留空时不信任任何代理。请填写代理 IP（如 127.0.0.1）或代理专用网段的网络地址（如 192.0.2.0/24），不要填写整个内网。关闭信任时会保留有效条目，移除无效条目。"
         },
         "auth_rate_limit": {
           "enable": {
