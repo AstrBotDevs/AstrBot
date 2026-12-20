@@ -12,6 +12,8 @@ from .llm import _resolve_provider
 if TYPE_CHECKING:
     from astrbot.core.star.context import Context
 
+    from .tools import ToolRegisterService
+
 
 def _build_event(umo: Any, sdk_event: Any, context: Context) -> Any:
     """Build the agent event for a plugin-initiated run.
@@ -62,18 +64,18 @@ class AgentRunService:
     def __init__(
         self,
         context: Context,
-        module_path: str,
+        tools: ToolRegisterService,
         store: Any = None,
     ) -> None:
         """Initialize the service.
 
         Args:
             context: AstrBot star context.
-            module_path: Owner of the registered tools available to this agent.
+            tools: Tool registrations for the calling plugin.
             store: Optional asset store for content part resolution.
         """
         self._context = context
-        self._module_path = module_path
+        self._tools = tools
         self._store = store
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
@@ -90,15 +92,14 @@ class AgentRunService:
         from astrbot.core.agent.runners.tool_loop_agent_runner import (
             ToolLoopAgentRunner,
         )
-        from astrbot.core.agent.tool import ToolSet
         from astrbot.core.astr_agent_context import (
             AgentContextWrapper,
             AstrAgentContext,
         )
         from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
         from astrbot.core.provider.entities import ProviderRequest
-        from astrbot.core.provider.register import llm_tools
 
+        toolset = self._tools.resolve(payload.get("tools"))
         provider = await _resolve_provider(
             self._context.provider_manager,
             payload,
@@ -106,20 +107,6 @@ class AgentRunService:
         )
         if provider is None:
             raise NotFound("no chat provider available")
-
-        # A Runner can select only tools registered by its own bridge.
-        tool_names = payload.get("tools")
-        toolset: ToolSet | None = None
-        if tool_names:
-            toolset = ToolSet()
-            for name in tool_names:
-                tool = llm_tools.get_func(name)
-                if (
-                    tool is not None
-                    and tool.active
-                    and tool.handler_module_path == self._module_path
-                ):
-                    toolset.add_tool(tool)
 
         from ..convert import to_core_context_message
 

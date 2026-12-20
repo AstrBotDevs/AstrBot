@@ -20,14 +20,14 @@ from astrbot.core.agent.delta_buffer import (
     DeltaBuffer,
     validate_batching,
 )
-from astrbot.core.agent.tool import ToolSet
-from astrbot.core.provider.register import llm_tools
 from astrbot.core.utils.llm_metadata import LLM_METADATAS
 
 from ..convert import to_core_context_message, to_umo_string
 
 if TYPE_CHECKING:
     from astrbot.core.star.context import Context
+
+    from .tools import ToolRegisterService
 
 _KIND_TO_PROVIDER_TYPE = {
     ProviderKind.CHAT: "CHAT_COMPLETION",
@@ -112,18 +112,18 @@ class LLMGenerateService:
     capability_id = "llm.generate"
 
     def __init__(
-        self, context: Context, store: Any = None, *, module_path: str | None = None
+        self, context: Context, tools: ToolRegisterService, store: Any = None
     ) -> None:
         """Initialize the service.
 
         Args:
             context: AstrBot star context with the provider manager.
+            tools: Tool registrations for the calling plugin.
             store: Optional asset store for content part resolution.
-            module_path: Bridge module that owns the requested tools.
         """
         self._context = context
         self._store = store
-        self._module_path = module_path
+        self._tools = tools
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
         """Serve provider queries and chat completions."""
@@ -155,29 +155,13 @@ class LLMGenerateService:
                 ],
             }
         if operation == "generate":
+            tools = self._tools.resolve(payload.get("tools"))
             kwargs = await _text_chat_kwargs(
                 payload,
                 resolve_asset=self._store.resolve_input if self._store else None,
             )
-            names = payload.get("tools")
-            if names is not None:
-                if not isinstance(names, (list, tuple)) or not all(
-                    isinstance(name, str) and name for name in names
-                ):
-                    raise InvalidRequest("tools must contain nonempty tool names")
-                tools = ToolSet()
-                for name in names:
-                    tool = llm_tools.get_func(name)
-                    if (
-                        tool is None
-                        or not tool.active
-                        or self._module_path is None
-                        or tool.handler_module_path != self._module_path
-                    ):
-                        raise NotFound(f"active plugin tool not found: {name}")
-                    tools.add_tool(tool)
-                if not tools.empty():
-                    kwargs["func_tool"] = tools
+            if tools is not None:
+                kwargs["func_tool"] = tools
             provider = await self._resolve_chat_provider(payload)
             response = await provider.text_chat(**kwargs)
             return {
