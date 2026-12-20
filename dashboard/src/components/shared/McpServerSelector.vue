@@ -1,5 +1,7 @@
 <template>
-  <p class="text-body-2 text-medium-emphasis mb-4">{{ metadataTm(metadata.hint) }}</p>
+  <p class="text-body-2 text-medium-emphasis mb-4">
+    {{ fixedListCoversAll ? tm('mcpServers.profile.fixedList') : metadataTm(metadata.hint) }}
+  </p>
   <v-checkbox-btn
     v-if="!items.length"
     v-model="includeFutureServers"
@@ -11,6 +13,7 @@
   <ProfileResourceList
     v-model="selected"
     :items="items"
+    :all-selected="includeFutureServers"
     :placeholder="tm('mcpServers.searchPlaceholder')"
     :empty-text="tm('mcpServers.profile.empty')"
     :no-results="tm('mcpServers.noSearchResult')"
@@ -64,4 +67,8 @@ const items = computed(() => {
   }
   return rows
 })
+
+const fixedListCoversAll = computed(() =>
+  !includeFutureServers.value && items.value.length > 0 && selected.value.length === items.value.length
+)
 </script>

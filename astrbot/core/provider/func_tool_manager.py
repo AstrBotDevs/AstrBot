@@ -4,9 +4,12 @@ import asyncio
 import copy
 import json
 import os
+import tempfile
 import threading
 import urllib.parse
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+import weakref
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
@@ -314,6 +317,9 @@ class FunctionToolManager:
         self._timeout_warn_lock = threading.Lock()
         self._runtime_lock = asyncio.Lock()
         self._mcp_starting: set[str] = set()
+        self._mcp_change_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
         self._init_timeout_default = _resolve_timeout(
             timeout=None,
             env_name=MCP_INIT_TIMEOUT_ENV,
@@ -1094,7 +1100,15 @@ class FunctionToolManager:
         data_dir = get_astrbot_data_path()
         return os.path.join(data_dir, "mcp_server.json")
 
-    def load_mcp_config(self):
+    def load_mcp_config(self, *, strict: bool = False) -> dict:
+        """Read the MCP registry.
+
+        Args:
+            strict: Propagate read errors so edits cannot overwrite an unreadable file.
+
+        Returns:
+            Saved connections, or the default registry on first use.
+        """
         if not os.path.exists(self.mcp_config_path):
             # 配置文件不存在，创建默认配置
             os.makedirs(os.path.dirname(self.mcp_config_path), exist_ok=True)
@@ -1106,99 +1120,175 @@ class FunctionToolManager:
             with open(self.mcp_config_path, encoding="utf-8") as f:
                 return json.load(f)
         except Exception as e:
+            if strict:
+                raise
             logger.error(f"加载 MCP 配置失败: {e}")
             return DEFAULT_MCP_CONFIG
 
     def save_mcp_config(self, config: dict) -> bool:
         try:
-            with open(self.mcp_config_path, "w", encoding="utf-8") as f:
-                json.dump(config, f, ensure_ascii=False, indent=4)
+            # A failed write must leave the previous connections readable.
+            path = os.path.realpath(self.mcp_config_path)
+            fd, temp_path = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(config, f, ensure_ascii=False, indent=4)
+                os.replace(temp_path, path)
+            finally:
+                if os.path.exists(temp_path):
+                    os.unlink(temp_path)
             return True
         except Exception as e:
             logger.error(f"保存 MCP 配置失败: {e}")
             return False
+
+    @staticmethod
+    def validate_mcp_server_name(
+        servers: dict, name: str, old_name: str | None = None
+    ) -> None:
+        """Reject duplicate names and collisions in the model's tool namespace.
+
+        Args:
+            servers: Existing saved connections, including earlier batch entries.
+            name: Proposed new name.
+            old_name: The name being replaced during a rename.
+
+        Raises:
+            ValueError: Another server owns the name or namespace.
+        """
+        if name in servers:
+            raise ValueError(f"Server {name} already exists")
+        namespace = MCPTool.server_namespace(name)
+        for other, config in servers.items():
+            if other == old_name or not isinstance(config, dict):
+                continue
+            if MCPTool.server_namespace(other) == namespace:
+                raise ValueError(
+                    f"Server {other!r} already uses tool namespace {namespace!r}. "
+                    "Choose another server name."
+                )
+
+    @asynccontextmanager
+    async def edit_mcp_servers(
+        self, profile_lock: asyncio.Lock | None
+    ) -> AsyncIterator[dict[str, dict]]:
+        """Validate profile references and persist one registry snapshot together.
+
+        Args:
+            profile_lock: The dashboard's profile write lock, if applicable.
+
+        Yields:
+            Mutable saved connections. Perform network I/O outside this block.
+
+        Raises:
+            OSError: The changed registry could not be saved.
+        """
+        async with profile_lock or nullcontext():
+            original = self.load_mcp_config(strict=True)
+            updated = copy.deepcopy(original)
+            yield updated.setdefault("mcpServers", {})
+            if updated != original and not self.save_mcp_config(updated):
+                raise OSError("Failed to save MCP configuration")
+
+    async def apply_mcp_server(
+        self,
+        name: str,
+        config: dict | None,
+        *,
+        restart: bool = True,
+        timeout: float | None = None,
+    ) -> None:
+        """Apply a committed connection after any earlier change to the same name.
+
+        Args:
+            name: The saved server name.
+            config: The expected connection, or None for removal.
+            restart: Replace a running connection even if it is still connected.
+            timeout: Optional startup timeout in seconds.
+        """
+        async with self._mcp_change_locks.setdefault(name, asyncio.Lock()):
+            if self.load_mcp_config(strict=True)["mcpServers"].get(name) != config:
+                return
+            if config is None or not config.get("active", True):
+                await self.disable_mcp_server(name, timeout=10)
+                return
+            if name in self._mcp_server_runtime:
+                if not restart:
+                    return
+                await self.disable_mcp_server(name, timeout=10)
+                # Another request can commit a newer endpoint during shutdown.
+                if self.load_mcp_config(strict=True)["mcpServers"].get(name) != config:
+                    return
+            await self.enable_mcp_server(name, config, timeout=timeout)
+
+    async def _fetch_modelscope_servers(self, access_token: str) -> dict[str, dict]:
+        """Fetch usable connections without reading or changing local state."""
+        url = "https://www.modelscope.cn/openapi/v1/mcp/servers/operational"
+        headers = {
+            "Authorization": f"Bearer {access_token.strip()}",
+            "Content-Type": "application/json",
+        }
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url, headers=headers) as response:
+                    if response.status != 200:
+                        raise RuntimeError(
+                            f"ModelScope API 请求失败: HTTP {response.status}"
+                        )
+                    data = await response.json()
+        except aiohttp.ClientError as exc:
+            raise RuntimeError(f"网络连接错误: {exc!s}") from exc
+
+        incoming = {}
+        for server in data.get("data", {}).get("mcp_server_list", []):
+            name = server.get("name")
+            urls = server.get("operational_urls")
+            if name and urls and urls[0].get("url"):
+                incoming[name] = {
+                    "url": urls[0]["url"],
+                    "transport": "sse",
+                    "active": True,
+                    "provider": "modelscope",
+                }
+        return incoming
 
     async def sync_modelscope_mcp_servers(
         self,
         access_token: str,
         *,
         before_save: Callable[[set[str]], None] | None = None,
+        profile_lock: asyncio.Lock | None = None,
     ) -> None:
         """Synchronize available MCP servers from ModelScope.
 
         Args:
             access_token: ModelScope API token.
             before_save: Check all changed names before writing or enabling any server.
+            profile_lock: Coordinate the checks and save with profile writes.
         """
-        base_url = "https://www.modelscope.cn/openapi/v1"
-        url = f"{base_url}/mcp/servers/operational"
-        headers = {
-            "Authorization": f"Bearer {access_token.strip()}",
-            "Content-Type": "application/json",
-        }
+        incoming = await self._fetch_modelscope_servers(access_token)
+        if not incoming:
+            logger.warning("没有找到可用的 ModelScope MCP 服务器")
+            return
 
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(url, headers=headers) as response:
-                    if response.status == 200:
-                        data = await response.json()
-                        mcp_server_list = data.get("data", {}).get(
-                            "mcp_server_list",
-                            [],
-                        )
-                        local_mcp_config = copy.deepcopy(self.load_mcp_config())
+        async with self.edit_mcp_servers(profile_lock) as servers:
+            changed = set()
+            for name, config in incoming.items():
+                if name not in servers:
+                    self.validate_mcp_server_name(servers, name)
+                if servers.get(name) != config:
+                    changed.add(name)
+                    servers[name] = config
+            if changed and before_save:
+                before_save(changed)
 
-                        mcp_servers = local_mcp_config.setdefault("mcpServers", {})
-                        changed_names: set[str] = set()
-                        synced_servers: list[tuple[str, dict]] = []
-                        for server in mcp_server_list:
-                            server_name = server.get("name")
-                            if not server_name:
-                                continue
-                            operational_urls = server.get("operational_urls", [])
-                            if not operational_urls:
-                                continue
-                            url_info = operational_urls[0]
-                            server_url = url_info.get("url")
-                            if not server_url:
-                                continue
-                            # 添加到配置中(同名会覆盖)
-                            server_config = {
-                                "url": server_url,
-                                "transport": "sse",
-                                "active": True,
-                                "provider": "modelscope",
-                            }
-                            if mcp_servers.get(server_name) != server_config:
-                                changed_names.add(server_name)
-                            mcp_servers[server_name] = server_config
-                            synced_servers.append((server_name, server_config))
-
-                        if synced_servers:
-                            if changed_names and before_save:
-                                before_save(changed_names)
-                            self.save_mcp_config(local_mcp_config)
-                            tasks = []
-                            for name, config in synced_servers:
-                                tasks.append(
-                                    self.enable_mcp_server(
-                                        name=name,
-                                        config=config,
-                                    ),
-                                )
-                            await asyncio.gather(*tasks)
-                            logger.info(
-                                f"从 ModelScope 同步了 {len(synced_servers)} 个 MCP 服务器",
-                            )
-                        else:
-                            logger.warning("没有找到可用的 ModelScope MCP 服务器")
-                    else:
-                        raise Exception(
-                            f"ModelScope API 请求失败: HTTP {response.status}",
-                        )
-
-        except aiohttp.ClientError as e:
-            raise Exception(f"网络连接错误: {e!s}")
+        await asyncio.gather(
+            *(
+                self.apply_mcp_server(name, config, restart=name in changed)
+                for name, config in incoming.items()
+            )
+        )
+        logger.info(f"从 ModelScope 同步了 {len(incoming)} 个 MCP 服务器")
 
     def __str__(self) -> str:
         return str(self.func_list)

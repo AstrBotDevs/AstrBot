@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { computed, shallowReactive } from 'vue';
+import { computed, ref, shallowReactive } from 'vue';
 import { parse } from 'vue/compiler-sfc';
 
 test('selecting all servers includes future additions while saved lists stay explicit', () => {
@@ -24,6 +24,29 @@ test('selecting all servers includes future additions while saved lists stay exp
   );
 
   assert.deepEqual(selected.value, ['team']);
+  // Removing the last missing server leaves every row selected, but the
+  // profile must only gain access to future servers after selecting all.
+  props.modelValue = { mode: 'selected', servers: ['team', 'removed'] };
+  const list = readFileSync(new URL('../src/components/shared/ProfileResourceList.vue', import.meta.url), 'utf8');
+  const listScript = parse(list).descriptor.scriptSetup.content.replace(/^import .*$/gm, '');
+  const { toggle, toggleAll } = vm.runInNewContext(`${listScript}\n;({ toggle, toggleAll })`, {
+    computed, ref,
+    defineProps: () => ({
+      get modelValue() { return selected.value; },
+      get items() { return items.value; },
+      get allSelected() { return includeFutureServers.value; },
+    }),
+    defineEmits: () => (_event, value) => { selected.value = value; },
+    useModuleI18n: () => ({ tm: key => key }),
+  });
+  toggle('removed');
+  assert.deepEqual(structuredClone(props.modelValue), { mode: 'selected', servers: ['team'] });
+  toggleAll();
+  assert.equal(includeFutureServers.value, true);
+  toggleAll();
+  assert.equal(props.modelValue.mode, 'disabled');
+
+  props.modelValue = { mode: 'selected', servers: ['team'] };
   props.metadata = { options: ['team', 'personal'] };
   assert.deepEqual(selected.value, ['team']);
   selected.value = ['team', 'personal'];

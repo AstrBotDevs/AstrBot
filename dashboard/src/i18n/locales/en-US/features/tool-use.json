@@ -14,6 +14,7 @@
     "profile": {
       "empty": "No servers yet. Check “Select all” to include servers you add later.",
       "missing": "Server removed",
+      "fixedList": "This profile uses only the checked servers. Check “Select all” to include servers added later.",
       "deleteNotice": "Profiles keep the server names they selected. You'll be asked to confirm before reusing a selected name.",
       "confirmReuse": "The listed profiles still select these server names. Reusing them may give those profiles access to a different account. Continue?"
     },

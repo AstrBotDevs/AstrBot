@@ -1018,6 +1018,9 @@ class MCPTool(FunctionTool, Generic[TContext]):
         umo = getattr(getattr(agent, "event", None), "unified_msg_origin", None)
         if not umo or host is None or not self.active:
             return _profile_denied()
+        access = current_mcp_access.get()
+        if access is not None and not access():
+            return _profile_denied()
         servers = selected_mcp_servers(host.get_config(umo=umo).get("mcp"))
         if servers is not None and self.mcp_server_name not in servers:
             return _profile_denied()

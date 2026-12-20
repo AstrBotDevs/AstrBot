@@ -1148,12 +1148,20 @@ async def test_modelscope_sync_enables_only_synced_servers(monkeypatch):
     default_config = {"mcpServers": {}}
     manager = FunctionToolManager()
 
-    async def fake_enable_mcp_server(name, config):
+    async def fake_enable_mcp_server(name, config, **kwargs):
         enabled_servers.append((name, config))
 
-    monkeypatch.setattr(ftm.aiohttp, "ClientSession", lambda: FakeSession())
-    monkeypatch.setattr(manager, "load_mcp_config", lambda: default_config)
-    monkeypatch.setattr(manager, "save_mcp_config", saved_configs.append)
+    def save_config(config):
+        saved_configs.append(config)
+        return True
+
+    monkeypatch.setattr(ftm.aiohttp, "ClientSession", FakeSession)
+    monkeypatch.setattr(
+        manager,
+        "load_mcp_config",
+        lambda **kwargs: saved_configs[-1] if saved_configs else default_config,
+    )
+    monkeypatch.setattr(manager, "save_mcp_config", save_config)
     monkeypatch.setattr(manager, "enable_mcp_server", fake_enable_mcp_server)
 
     def reject_reuse(names):

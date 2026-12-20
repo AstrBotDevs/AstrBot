@@ -126,7 +126,7 @@ Manage connections and credentials under **Extensions → MCP Servers**. Open **
 ![Only personal is checked in the personal profile](./images/mcp-profile-en.png)
 
 - By default, the profile includes current and future servers. Click **Select all** or check the last remaining server to restore this behavior.
-- Select only some servers to keep a fixed list. Existing lists stay fixed until you change the selection, even if they cover all current servers.
+- Select only some servers to keep a fixed list. If removing a missing server leaves all current rows checked, **Select all** still shows a dash. Click **Select all** to include future servers.
 - Clear all checkboxes to disable MCP for this profile. Even before adding the first server, you can clear **Select all** and save to keep future servers unavailable to this profile.
 
 Checking a server leaves its global connection state and tool permissions unchanged. Before renaming a server through the API, remove it from any explicit profile lists and save.

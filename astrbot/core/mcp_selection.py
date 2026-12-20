@@ -12,7 +12,8 @@ if TYPE_CHECKING:
     from astrbot.core.star.context import Context
 
 
-# Concurrent calls share one MCP client, but never share a caller's access check.
+# SDK handoffs inherit a caller's denial. Authorized calls narrow the check to
+# the chosen server for the duration of transport retries.
 current_mcp_access: ContextVar[Callable[[], bool] | None] = ContextVar(
     "current_mcp_access", default=None
 )
@@ -84,6 +85,9 @@ def filter_mcp_tools(
 
     if not tools or not any(tool_ref(t).source == "mcp" for t in tools):
         return tools
+    allowed = current_mcp_access.get()
+    if allowed is not None and not allowed():
+        return ToolSet(tools=[t for t in tools if tool_ref(t).source != "mcp"])
     settings = context.get_config(umo=event.unified_msg_origin).get("mcp")
     manager = context.get_llm_tool_manager()
     available = {

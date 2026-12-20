@@ -16,6 +16,8 @@ from astrbot.api.agents import (
     SessionState,
     TurnStatus,
 )
+from astrbot.core.agent.agent import Agent
+from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.mcp_client import MCPTool
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import FunctionTool, ToolSet
@@ -901,6 +903,74 @@ async def test_disabled_profile_filters_caller_supplied_mcp_tools(
         )
     assert sdk.provider.text_chat.await_args.kwargs["func_tool"].names() == ["local"]
     assert supplied.names() == [tool.name, "local"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mismatch", ["event", "host"])
+async def test_tool_loop_agent_rejects_foreign_mcp_access(sdk, mismatch):
+    """A stale SDK context must not expose or dispatch another profile's tools."""
+    sdk.config["mcp"] = {"mode": "disabled"}
+    host, event = sdk.context, sdk.event
+    if mismatch == "event":
+        event = copy.copy(sdk.event)
+        event.unified_msg_origin = f"{sdk.event.unified_msg_origin}-previous"
+        host.get_config = lambda umo: (
+            {} if umo == event.unified_msg_origin else sdk.config
+        )
+    else:
+        host = copy.copy(sdk.context)
+        host.get_config = lambda umo: {}
+    client = SimpleNamespace(call_tool_with_reconnect=AsyncMock())
+    private = MCPTool(
+        SimpleNamespace(name="search", description="Search", inputSchema={}),
+        client,
+        "private",
+    )
+    local = FunctionTool(name="local", description="Local", parameters={})
+    sdk.manager.func_list = [private, local]
+    handoff = HandoffTool(Agent(name="delegate"))
+    handoff.provider_id = "model"
+    supplied = ToolSet([private, local, handoff])
+    sdk.provider.text_chat.side_effect = [
+        LLMResponse(
+            role="assistant",
+            tools_call_name=[handoff.name],
+            tools_call_ids=["delegate"],
+            tools_call_args=[{"input": "Search"}],
+        ),
+        LLMResponse(
+            role="assistant",
+            tools_call_name=[private.name],
+            tools_call_ids=["search"],
+            tools_call_args=[{}],
+        ),
+        LLMResponse(role="assistant", completion_text="Delegated"),
+        LLMResponse(role="assistant", completion_text="Done"),
+        LLMResponse(role="assistant", completion_text="Next turn"),
+    ]
+    await sdk.context.tool_loop_agent(
+        event=sdk.event,
+        chat_provider_id="model",
+        prompt="Search",
+        tools=supplied,
+        agent_context=AstrAgentContext(context=host, event=event),
+    )
+    client.call_tool_with_reconnect.assert_not_awaited()
+    calls = sdk.provider.text_chat.await_args_list
+    assert calls[0].kwargs["func_tool"].names() == ["local", handoff.name]
+    assert calls[1].kwargs["func_tool"].names() == ["local"]
+    assert supplied.names() == [private.name, "local", handoff.name]
+
+    # The denial ends with the turn. An explicit wrapper owns the next run.
+    await host.tool_loop_agent(
+        event=event,
+        chat_provider_id="model",
+        prompt="Search",
+        tools=supplied,
+        run_context=ContextWrapper(context=AstrAgentContext(context=host, event=event)),
+        agent_context=AstrAgentContext(context=sdk.context, event=sdk.event),
+    )
+    assert calls[-1].kwargs["func_tool"].names() == supplied.names()
 
 
 @pytest.mark.asyncio

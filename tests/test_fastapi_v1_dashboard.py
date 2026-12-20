@@ -26,6 +26,7 @@ import astrbot.dashboard.services.stat_service as stat_service
 from astrbot.core import file_token_service
 from astrbot.core.agent.mcp_client import MCPTool
 from astrbot.core.db import BaseDatabase
+from astrbot.core.provider.func_tool_manager import FunctionToolManager
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_manager import PluginManager
 from astrbot.core.utils import llm_metadata
@@ -133,8 +134,9 @@ class FakeDb:
         )
 
 
-class FakeLlmTools:
+class FakeLlmTools(FunctionToolManager):
     def __init__(self) -> None:
+        super().__init__()
         self.config = {
             "mcpServers": {
                 "demo-server": {
@@ -147,14 +149,17 @@ class FakeLlmTools:
                 },
             }
         }
-        self.mcp_server_runtime_view = {}
-        self.func_list = []
         self.enabled_servers: list[tuple[str, dict]] = []
         self.disabled_servers: list[str] = []
         self.tested_configs: list[dict] = []
-        self.synced_modelscope_tokens: list[str] = []
+        self.modelscope_tokens: list[str] = []
 
-    def load_mcp_config(self) -> dict:
+    @property
+    def mcp_server_runtime_view(self) -> dict:
+        """Let route tests simulate a connected server without opening a transport."""
+        return self._mcp_server_runtime
+
+    def load_mcp_config(self, *, strict: bool = False) -> dict:
         return copy.deepcopy(self.config)
 
     def save_mcp_config(self, config: dict) -> bool:
@@ -165,11 +170,11 @@ class FakeLlmTools:
         self.tested_configs.append(copy.deepcopy(config))
         return ["demo_tool"]
 
-    async def sync_modelscope_mcp_servers(
-        self, access_token: str, *, before_save
-    ) -> None:
-        before_save({"modelscope/demo"})
-        self.synced_modelscope_tokens.append(access_token)
+    async def _fetch_modelscope_servers(self, access_token: str) -> dict[str, dict]:
+        self.modelscope_tokens.append(access_token)
+        return {
+            "modelscope/demo": {"url": "https://example.com/replacement", "active": True}
+        }
 
     async def enable_mcp_server(
         self,
@@ -4415,7 +4420,10 @@ async def test_modelscope_sync_requires_confirmation_before_replacing_a_selected
         sync, json={"access_token": "token"}, headers=headers
     )
     assert blocked.status_code == 409
-    assert not tools.synced_modelscope_tokens
+    assert tools.config["mcpServers"]["modelscope/demo"]["url"] == (
+        "https://example.com/modelscope-demo"
+    )
+    assert not tools.enabled_servers
     saved = await asgi_client.post(
         sync,
         json={
@@ -4425,7 +4433,9 @@ async def test_modelscope_sync_requires_confirmation_before_replacing_a_selected
         headers=headers,
     )
     assert saved.status_code == 200
-    assert tools.synced_modelscope_tokens == ["token"]
+    replacement = tools.config["mcpServers"]["modelscope/demo"]
+    assert replacement["url"] == "https://example.com/replacement"
+    assert tools.enabled_servers == [("modelscope/demo", replacement)]
 
 
 @pytest.mark.asyncio
@@ -4463,24 +4473,36 @@ async def test_mcp_restart_uses_the_latest_connection(
     tools = fake_core_lifecycle.provider_manager.llm_tools
     path = "/api/v1/mcp/servers/by-name"
     headers = _jwt_headers()
-    disable = tools.disable_mcp_server
+    tools.mcp_server_runtime_view["demo-server"] = SimpleNamespace()
+    closing = asyncio.Event()
+    updated = asyncio.Event()
+    save = tools.save_mcp_config
 
-    async def edit_during_shutdown(name, *, timeout):
-        monkeypatch.setattr(tools, "disable_mcp_server", disable)
+    async def pause_shutdown(name, *, timeout):
+        closing.set()
+        await updated.wait()
+        tools.mcp_server_runtime_view.pop(name)
+
+    def save_config(config):
+        if closing.is_set():
+            updated.set()
+        return save(config)
+
+    async def edit(url):
         response = await asgi_client.put(
             path,
             headers=headers,
-            json={"server_name": name, "config": {"url": "https://example.test/new"}},
+            json={"server_name": "demo-server", "config": {"url": url}},
         )
         assert response.status_code == 200, response.text
 
-    monkeypatch.setattr(tools, "disable_mcp_server", edit_during_shutdown)
-    response = await asgi_client.put(
-        path,
-        headers=headers,
-        json={"server_name": "demo-server", "config": {"url": "https://example.test"}},
-    )
-    assert response.status_code == 200, response.text
+    monkeypatch.setattr(tools, "disable_mcp_server", pause_shutdown)
+    monkeypatch.setattr(tools, "save_mcp_config", save_config)
+    async with asyncio.timeout(5):
+        first = asyncio.create_task(edit("https://example.test"))
+        await closing.wait()
+        await edit("https://example.test/new")
+        await first
     current = tools.config["mcpServers"]["demo-server"]
     assert current["url"] == "https://example.test/new"
     assert tools.enabled_servers == [("demo-server", current)]
@@ -4548,7 +4570,7 @@ async def test_v1_safe_mcp_routes_accept_slash_server_names(
         headers=headers,
     )
     assert sync_response.status_code == 200
-    assert fake_tools.synced_modelscope_tokens == ["token"]
+    assert fake_tools.modelscope_tokens == ["token"]
 
 
 @pytest.mark.asyncio

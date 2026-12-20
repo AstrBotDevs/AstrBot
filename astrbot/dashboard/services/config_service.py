@@ -699,18 +699,18 @@ class ConfigProfileService:
                 status_code=403,
             )
         profile_config = copy.deepcopy(config or DEFAULT_CONFIG)
-        self._validate_profile_mcp(profile_config, DEFAULT_CONFIG, allow_mcp_change)
-        if "agent" in profile_config:
-            profile_config["agent"] = normalize_agent(profile_config["agent"])
-        errors, profile_config = validate_config(
-            profile_config, CONFIG_METADATA_2, is_core=True, runtime=self.runtime
-        )
-        if errors:
-            raise ValueError(f"Configuration validation failed: {errors}")
         from astrbot.dashboard.services.agent_config_service import AgentConfigService
 
         host = self.core_lifecycle
         async with host.agent_configs.lock:
+            self._validate_profile_mcp(profile_config, DEFAULT_CONFIG, allow_mcp_change)
+            if "agent" in profile_config:
+                profile_config["agent"] = normalize_agent(profile_config["agent"])
+            errors, profile_config = validate_config(
+                profile_config, CONFIG_METADATA_2, is_core=True, runtime=self.runtime
+            )
+            if errors:
+                raise ValueError(f"Configuration validation failed: {errors}")
             if profile_config.get("agent", {}).get("runtime") in host.agent_runtimes:
                 profile_config["agent"] = await AgentConfigService(
                     host.agent_configs, host.agent_runtimes, self.acm

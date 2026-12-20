@@ -15,8 +15,8 @@
           clearable
         />
         <v-checkbox-btn
-          :model-value="selectedCount === items.length"
-          :indeterminate="selectedCount > 0 && selectedCount < items.length"
+          :model-value="selectAllChecked"
+          :indeterminate="selectedCount > 0 && !selectAllChecked"
           :label="tm('pluginSetSelector.selectAll')"
           color="primary"
           density="compact"
@@ -68,6 +68,7 @@ import { useModuleI18n } from '@/i18n/composables'
 const props = defineProps({
   items: { type: Array, required: true },
   modelValue: { type: Array, default: () => [] },
+  allSelected: { type: Boolean, default: undefined },
   loading: Boolean,
   searchKeyword: { type: String, default: '' },
   placeholder: { type: String, required: true },
@@ -80,6 +81,8 @@ const { tm } = useModuleI18n('core.shared')
 const query = ref('')
 const selected = computed(() => new Set(props.modelValue))
 const selectedCount = computed(() => props.items.filter(item => selected.value.has(item.name)).length)
+// A fixed list can cover every current row without including future additions.
+const selectAllChecked = computed(() => props.allSelected ?? selectedCount.value === props.items.length)
 const visibleItems = computed(() => {
   const keywords = [props.searchKeyword, query.value]
     .map(keyword => String(keyword || '').trim().toLowerCase())
@@ -99,8 +102,7 @@ function toggle(name) {
 }
 
 function toggleAll() {
-  const all = selectedCount.value === props.items.length
-  emit('update:modelValue', all ? [] : props.items.map(item => item.name))
+  emit('update:modelValue', selectAllChecked.value ? [] : props.items.map(item => item.name))
 }
 </script>
 

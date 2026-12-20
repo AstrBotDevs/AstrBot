@@ -285,7 +285,7 @@ class Context:
             **kwargs: Additional keyword arguments. The kwargs will not be passed to the LLM directly for now, but can include:
                 stream: bool - whether to stream the LLM response
                 agent_hooks: BaseAgentRunHooks[AstrAgentContext] - hooks to run during agent execution
-                agent_context: AstrAgentContext - context to use for the agent
+                agent_context: AstrAgentContext - must match this Context and event for MCP access
                 run_context: ContextWrapper - reuse caller-owned state for this Context and event
 
                 other kwargs will be DIRECTLY passed to the runner.reset() method
@@ -303,14 +303,13 @@ class Context:
             AstrAgentContext,
         )
         from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
-        from astrbot.core.mcp_selection import filter_mcp_tools
+        from astrbot.core.mcp_selection import current_mcp_access, filter_mcp_tools
 
         prov = await self.provider_manager.get_provider_by_id(chat_provider_id)
         if not prov or not isinstance(prov, Provider):
             raise ProviderNotFoundError(f"Provider {chat_provider_id} not found")
 
         agent_hooks = kwargs.get("agent_hooks") or BaseAgentRunHooks[AstrAgentContext]()
-        agent_context = kwargs.get("agent_context")
 
         context_ = []
         for msg in contexts or []:
@@ -328,26 +327,22 @@ class Context:
             contexts=context_,
             system_prompt=system_prompt or "",
         )
-        if agent_context is None:
-            agent_context = AstrAgentContext(
-                context=self,
-                event=event,
-            )
         run_context = kwargs.get("run_context")
         if run_context is None:
+            agent_context = kwargs.get("agent_context")
+            if agent_context is None:
+                agent_context = AstrAgentContext(context=self, event=event)
             run_context = AgentContextWrapper(
                 context=agent_context,
                 tool_call_timeout=tool_call_timeout,
             )
-        elif (
-            not isinstance(run_context, ContextWrapper)
-            or run_context.context.context is not self
-            or run_context.context.event is not event
-        ):
-            raise ValueError("run_context must belong to this Context and event")
-        request.func_tool = filter_mcp_tools(
-            request.func_tool, run_context.context.context, run_context.context.event
+        agent = run_context.context if isinstance(run_context, ContextWrapper) else None
+        same_origin = (
+            getattr(agent, "context", None) is self
+            and getattr(agent, "event", None) is event
         )
+        if not same_origin and kwargs.get("run_context") is not None:
+            raise ValueError("run_context must belong to this Context and event")
         agent_runner = ToolLoopAgentRunner()
         tool_executor = FunctionToolExecutor()
 
@@ -358,25 +353,33 @@ class Context:
             for k, v in kwargs.items()
             if k not in ["stream", "agent_hooks", "agent_context", "run_context"]
         }
-        if request.func_tool and request.func_tool.get_tool("astrbot_file_read_tool"):
-            other_kwargs.setdefault(
-                "tool_result_overflow_dir", get_astrbot_system_tmp_path()
-            )
-            other_kwargs.setdefault(
-                "read_tool", request.func_tool.get_tool("astrbot_file_read_tool")
-            )
+        # Legacy SDK contexts may still run local tools. Keep MCP denied across
+        # nested handoffs, which can rebuild their own tool set from the registry.
+        token = None if same_origin else current_mcp_access.set(lambda: False)
+        try:
+            request.func_tool = filter_mcp_tools(request.func_tool, self, event)
+            if request.func_tool and (
+                read_tool := request.func_tool.get_tool("astrbot_file_read_tool")
+            ):
+                other_kwargs.setdefault(
+                    "tool_result_overflow_dir", get_astrbot_system_tmp_path()
+                )
+                other_kwargs.setdefault("read_tool", read_tool)
 
-        await agent_runner.reset(
-            provider=prov,
-            request=request,
-            run_context=run_context,
-            tool_executor=tool_executor,
-            agent_hooks=agent_hooks,
-            streaming=streaming,
-            **other_kwargs,
-        )
-        async for _ in agent_runner.step_until_done(max_steps):
-            pass
+            await agent_runner.reset(
+                provider=prov,
+                request=request,
+                run_context=run_context,
+                tool_executor=tool_executor,
+                agent_hooks=agent_hooks,
+                streaming=streaming,
+                **other_kwargs,
+            )
+            async for _ in agent_runner.step_until_done(max_steps):
+                pass
+        finally:
+            if token is not None:
+                current_mcp_access.reset(token)
         llm_resp = agent_runner.get_final_llm_resp()
         if not llm_resp:
             raise Exception("Agent did not produce a final LLM response")
