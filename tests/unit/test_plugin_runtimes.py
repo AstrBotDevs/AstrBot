@@ -86,10 +86,16 @@ async def test_mixed_plugin_runtime_lifecycle(manager: PluginManager):
         encoding="utf-8",
     )
     (directory / "main.py").write_text(
-        """from astrbot.api.event import filter
+        """from pathlib import Path
+from astrbot.api.event import filter
 from astrbot.api.star import Star
 
 class Main(Star):
+    async def initialize(self):
+        root = Path(__file__).parent / "skills"
+        root.mkdir(exist_ok=True)
+        (root / "SKILL.md").write_text("Native", encoding="utf-8")
+
     @filter.command("native")
     async def native(self, event):
         yield event.plain_result("native")
@@ -107,6 +113,9 @@ class TestPlugin(Star):
 """,
         capabilities=[{"id": "message.receive"}],
     )
+    nested = directory / "skills" / "reports"
+    nested.mkdir(parents=True)
+    (nested / "skill.md").write_text("Reports", encoding="utf-8")
     sdk = "sdk_bridge.sdk_provider"
     native = "data.plugins.native_consumer.main"
     handlers = star_handlers_registry.get_handlers_by_module_name
@@ -116,6 +125,8 @@ class TestPlugin(Star):
     provider, consumer = star_registry
     assert provider.runtime_kind is PluginRuntimeKind.SDK
     assert consumer.runtime_kind is PluginRuntimeKind.IN_PROCESS
+    assert consumer.skills == {"native_consumer": directory / "skills", "reports": nested}
+    assert provider.skills is None
     runner = manager.get_runtime_status(provider)["runner"]
     assert runner["transport"] == "stdio"
     assert runner["sdk_version"] == sdk_version
@@ -151,7 +162,9 @@ class TestPlugin(Star):
     (restarted_ping,) = handlers(sdk)
     assert restarted_ping is not ping
     await manager.turn_on_plugin(consumer.name)
+    (nested / "skill.md").unlink()
     assert await manager.reload(consumer.name) == (True, None)
+    assert star_map[native].skills == {"native_consumer": directory / "skills"}
     assert star_map[native].initialized and len(handlers(native)) == 1
     assert handlers(sdk) == [restarted_ping]
 
@@ -302,7 +315,9 @@ class Main(Star):
             release.set()
             assert await manager.context.get_event_queue().get() is True
             assert (
-                await resource_preferences.get_async("plugin", consumer.plugin_id, "ready")
+                await resource_preferences.get_async(
+                    "plugin", consumer.plugin_id, "ready"
+                )
                 is True
             )
             (ping,) = handlers("sdk_bridge.slow")
@@ -698,7 +713,9 @@ async def test_disabled_installation_tracks_entry_changes_and_owner(
     root = Path(manager.plugin_store_path) / "weather"
     root.mkdir()
     manifest = root / "metadata.yaml"
-    manifest.write_text("name: weather\nauthor: Alice\nversion: 1.0.0\ndesc: Test\n", "utf-8")
+    manifest.write_text(
+        "name: weather\nauthor: Alice\nversion: 1.0.0\ndesc: Test\n", "utf-8"
+    )
     marker = tmp_path / "imported"
     (root / "main.py").write_text(
         f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
@@ -879,7 +896,9 @@ async def test_automatic_sdk_runner_grouping(
     names = ["alpha", "beta", "other"]
     for name in names:
         capabilities = [{"id": "message.receive"}]
-        if name == "other":
+        if name == "alpha":
+            capabilities.append({"id": "skill.provide"})
+        elif name == "other":
             capabilities.append({"id": "plugin.reload"})
         write_sdk_plugin(
             Path(manager.plugin_store_path) / name,
@@ -939,11 +958,11 @@ class TestPlugin(Star):
             shared.timing = SupervisorTiming(base_backoff=0.05)
             for runtime in (a, b):
 
-                def publish(handshake, member=runtime):
-                    member._publish_connection(handshake)
+                async def publish(handshake, member=runtime):
+                    await member._publish_connection(handshake)
                     restarted.put_nowait(member)
 
-                runtime.session.on_restart = publish
+                runtime.session.on_connected = publish
             for count in (1, 2) if action == "crash" else (1,):
                 await shared.runner.abort()
                 if action == "retry":

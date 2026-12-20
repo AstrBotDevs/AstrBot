@@ -92,3 +92,48 @@ def test_list_skills_tolerates_unreadable_skills_root(monkeypatch, tmp_path: Pat
     monkeypatch.setattr(Path, "iterdir", fake_iterdir)
 
     assert mgr.list_skills() == []
+
+
+def test_sdk_skill_inventory_reads_only_granted_and_bounded_local_metadata(
+    monkeypatch, tmp_path: Path
+):
+    from astrbot.core.star import star
+    from astrbot.core.star.star import PluginRuntimeKind, StarMetadata
+
+    _isolate_data_paths(monkeypatch, tmp_path)
+    plugin = StarMetadata(
+        name="reports",
+        author="alice",
+        root_dir_name="installed",
+        runtime_kind=PluginRuntimeKind.SDK,
+        skills={},
+    )
+    monkeypatch.setattr(star, "star_registry", [plugin])
+    root = tmp_path / "plugins" / "installed" / "skills"
+    root.parent.mkdir()
+    (root.parent / "metadata.yaml").write_text(
+        "schema_version: 2\nruntime: {api: sdk}\n", encoding="utf-8"
+    )
+    _write_skill(root, "x" * 65, "Invalid name")
+    _write_skill(root, "large", "界" * 24000)
+    direct = root / "skill.md"
+    direct.write_text(
+        "---\ndescription: |\n  `First`\n  line\t" + ("x" * 1200) + "\n---\n",
+        encoding="utf-8",
+    )
+    manager = SkillManager(skills_root=str(tmp_path / "skills"))
+    (skill,) = manager.list_skills()
+    assert skill.name == "reports" and skill.plugin_id == "alice/reports"
+    assert skill.readonly and Path(skill.path) == direct
+    assert skill.description == ("First line " + "x" * 1200)[:1024]
+
+    # Local changes are visible without a sync. A closing delimiter beyond
+    # the byte budget must not admit a partial description.
+    direct.unlink()
+    (skill,) = manager.list_skills()
+    assert skill.name == "large" and skill.description == ""
+    plugin.skills = None
+    assert not manager.list_skills()
+    # A failed installation without a live registry entry is still an SDK plugin.
+    star.star_registry.clear()
+    assert not manager.list_skills()

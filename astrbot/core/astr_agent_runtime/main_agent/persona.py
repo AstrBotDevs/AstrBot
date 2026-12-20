@@ -25,6 +25,7 @@ from astrbot.core.skills.skill_manager import (
 )
 from astrbot.core.star import agent_capabilities as plugins
 from astrbot.core.star.context import Context
+from astrbot.core.star.star import PluginRuntimeKind
 
 from .config import MainAgentBuildConfig
 from .workspace import resolve_workspace_path
@@ -207,13 +208,30 @@ async def apply_skills(
             active_only=True, runtime=runtime, include_same_names=True
         )
         if plugin_skills is not None:
+            # An SDK reconnect may replace or withdraw a cached directory
+            # between authorization and prompt construction.
+            sdk_slots = {
+                p.root_dir_name
+                for p in plugins.star_registry
+                if getattr(p, "runtime_kind", None) == PluginRuntimeKind.SDK
+            }
+            authorized = {(s.plugin_name, s.resource_ref) for s in plugin_skills}
             skills = sorted(
-                [skill for skill in skills if skill.source_type != "plugin"]
-                + list(plugin_skills),
+                [
+                    s
+                    for s in skills
+                    if s.source_type != "plugin"
+                    or (
+                        s.plugin_name in sdk_slots
+                        and (s.plugin_name, s.resource_ref) in authorized
+                    )
+                ]
+                + [s for s in plugin_skills if s.plugin_name not in sdk_slots],
                 key=lambda skill: skill.name,
             )
         skills = plugins.filter_skills(skills, cfg)
     except Exception:
+        skills = []
         logger.exception("Failed to list skills while preparing LLM request.")
     workspace_skills: list[SkillInfo] = []
     if runtime == "local" and skill_manager:

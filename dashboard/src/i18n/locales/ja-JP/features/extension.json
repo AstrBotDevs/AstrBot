@@ -333,6 +333,7 @@
         "persona.read": {"title": "ペルソナ設定の読み取り", "description": "ペルソナの一覧、各ペルソナのシステムプロンプト、セッションで使用中のペルソナを確認します。"},
         "plugin.inspect": {"title": "プラグイン情報の確認", "description": "インストール済みプラグインの情報や読み込み・解除のイベントを確認します。"},
         "plugin.reload": {"title": "他のプラグインの再読み込み", "description": "管理者が指定したプラグインを再読み込みします。実行中のタスクが中断される場合があります。"},
+        "skill.provide": {"title": "エージェントにスキルを提供", "description": "エージェントの動作に影響する指示や関連ファイルを提供します。スクリプトの実行には別途権限が必要です。"},
         "render.image": {"title": "画像の生成", "description": "テキストや HTML テンプレートを画像に変換します。"},
         "service.call": {"title": "他のプラグインのサービス利用", "description": "他のプラグインが公開する機能を使い、データをやり取りします。"},
         "service.provide": {"title": "サービスの提供", "description": "他のプラグインが呼び出せる機能を公開します。"},

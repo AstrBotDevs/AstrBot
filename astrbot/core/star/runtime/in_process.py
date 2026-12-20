@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Self
 from astrbot.core import logger
 from astrbot.core.platform.register import unregister_platform_adapters_by_module
 from astrbot.core.provider.register import llm_tools
+from astrbot.core.skills.skill_manager import discover_local_skills
 from astrbot.core.utils.plugin_scope import plugin_scope
 
 from ..star import StarMetadata, star_map, star_registry
@@ -235,6 +236,9 @@ class InProcessPluginRuntime:
                 if spec not in views:
                     raise ValueError(f"Missing HTML entry for view {spec.name!r}.")
         metadata.views = views
+        metadata.skills = await asyncio.to_thread(
+            discover_local_skills, self.root, self.root.name
+        )
         if metadata.star_cls is not None:
             metadata.initialized = True
             metadata._activity.ready()

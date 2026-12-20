@@ -43,6 +43,7 @@ CAPABILITY_REGISTRY: MappingProxyType[str, Literal["basic", "special"]] = (
             "service.call": "basic",
             "service.provide": "basic",
             "session.locale": "basic",
+            "skill.provide": "basic",
             "speech.synthesize": "basic",
             "speech.transcribe": "basic",
             "storage.kv": "basic",

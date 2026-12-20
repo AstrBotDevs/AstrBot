@@ -113,7 +113,7 @@ def _list_local_skill_dirs(skills_root: Path) -> list[Path]:
 
 def _collect_sync_skill_dirs() -> list[tuple[PurePosixPath, Path]]:
     """Collect local and plugin-provided skills that should be synced."""
-    from astrbot.core.star.star import star_registry
+    from astrbot.core.star.star import PluginRuntimeKind, star_registry
 
     skills_root = Path(get_astrbot_skills_path())
     try:
@@ -122,8 +122,8 @@ def _collect_sync_skill_dirs() -> list[tuple[PurePosixPath, Path]]:
         logger.warning("[Computer] Failed to initialize skill manager: %s", exc)
         return []
 
-    active_plugin_root_names = {
-        plugin.root_dir_name
+    active_plugins = {
+        plugin.root_dir_name: plugin
         for plugin in star_registry
         if plugin.activated and plugin.root_dir_name
     }
@@ -136,14 +136,23 @@ def _collect_sync_skill_dirs() -> list[tuple[PurePosixPath, Path]]:
     ):
         if skill.source_type == "sandbox_only":
             continue
-        if (
-            skill.source_type == "plugin"
-            and skill.plugin_name not in active_plugin_root_names
-        ):
-            continue
         skill_md = Path(skill.path)
         if not skill_md.is_file():
             continue
+        if skill.source_type == "plugin":
+            plugin = active_plugins.get(skill.plugin_name)
+            if not plugin:
+                continue
+            # Never follow a linked SDK asset into another host directory
+            # when copying the complete Skill tree to a sandbox.
+            if plugin.runtime_kind == PluginRuntimeKind.SDK and (
+                not skill.active
+                or any(
+                    p.is_symlink() or p.is_junction()
+                    for p in skill_md.parent.rglob("*")
+                )
+            ):
+                continue
         destination = sandbox_skill_directory(skill.name, skill.resource_ref.source_id)
         sync_dirs.append((destination, skill_md.parent))
     return sync_dirs
@@ -390,11 +399,14 @@ def collect_skills() -> list[dict[str, str]]:
         if not skill_md.is_file():
             continue
         description = ""
-        try:
-            text = skill_md.read_text(encoding="utf-8")
-            description = parse_description(text)
-        except Exception:
-            description = ""
+        # Core gets plugin descriptions from the host inventory. Only
+        # standalone sandbox skills need YAML parsing in this process.
+        if plugin_dir is None:
+            try:
+                text = skill_md.read_text(encoding="utf-8")
+                description = parse_description(text)
+            except Exception:
+                description = ""
         entry = {{
             "name": skill_md.parent.name,
             "description": description,
@@ -518,9 +530,9 @@ async def _sync_skills_to_sandbox(booter: ComputerBooter) -> None:
 
     temp_dir = Path(get_astrbot_temp_path())
     temp_dir.mkdir(parents=True, exist_ok=True)
-    zip_base = temp_dir / "skills_bundle"
-    zip_path = zip_base.with_suffix(".zip")
+    # Plugin starts and sandbox boots can upload independent snapshots concurrently.
     bundle_root = temp_dir / f"skills_bundle_{uuid.uuid4().hex}"
+    zip_path = bundle_root.with_suffix(".zip")
 
     try:
         if sync_skill_dirs:
@@ -536,7 +548,7 @@ async def _sync_skills_to_sandbox(booter: ComputerBooter) -> None:
                 filenames = {entry.name for entry in target.iterdir()}
                 if "SKILL.md" not in filenames and "skill.md" in filenames:
                     (target / "skill.md").rename(target / "SKILL.md")
-            shutil.make_archive(str(zip_base), "zip", str(bundle_root))
+            shutil.make_archive(str(bundle_root), "zip", str(bundle_root))
             # Force forward slashes for sandbox compatibility.
             remote_zip = (Path(SANDBOX_SKILLS_ROOT) / "skills.zip").as_posix()
             logger.info("Uploading skills bundle to sandbox...")
@@ -745,11 +757,14 @@ async def sync_skills_to_active_sandboxes() -> None:
     logger.info(
         "[Computer] Syncing skills to %d active sandbox(es)", len(session_booter)
     )
-    for session_id, booter in list(session_booter.items()):
+    # Serialize refreshes with boot and reset, including in-flight boots that
+    # have selected a snapshot but have not yet published their session.
+    for session_id in set(session_booter).union(_session_locks):
         try:
-            if not await booter.available():
-                continue
-            await _sync_skills_to_sandbox(booter)
+            async with _session_locks.setdefault(session_id, asyncio.Lock()):
+                booter = session_booter.get(session_id)
+                if booter and await booter.available():
+                    await _sync_skills_to_sandbox(booter)
         except Exception as e:
             logger.warning(
                 "Failed to sync skills to sandbox for session %s: %s",

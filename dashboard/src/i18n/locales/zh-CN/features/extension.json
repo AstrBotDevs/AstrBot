@@ -333,6 +333,7 @@
         "persona.read": {"title": "读取人格设定", "description": "查看人格列表、各人格的系统提示词和会话当前使用的人格。"},
         "plugin.inspect": {"title": "查看插件信息", "description": "查看已安装插件的信息和加载、卸载事件。"},
         "plugin.reload": {"title": "重载其他插件", "description": "重新加载管理员指定的插件，可能中断正在运行的任务。"},
+        "skill.provide": {"title": "提供 Agent 技能", "description": "向 Agent 提供指令和配套文件，可能影响它的行为。运行脚本仍需已有的执行权限。"},
         "render.image": {"title": "渲染图片", "description": "将文字或网页模板转换为图片。"},
         "service.call": {"title": "调用其他插件的服务", "description": "使用其他插件公开的功能并与其交换数据。"},
         "service.provide": {"title": "提供插件服务", "description": "向其他插件公开可调用的功能。"},

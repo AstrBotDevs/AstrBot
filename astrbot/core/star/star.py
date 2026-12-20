@@ -16,6 +16,8 @@ star_map: dict[str, StarMetadata] = {}
 """key 是模块路径，__module__"""
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from packaging.specifiers import SpecifierSet
 
     from astrbot.core.message.interactive_ui import ViewSpec
@@ -124,6 +126,11 @@ class StarMetadata:
 
     _external: bool = field(default=False, repr=False, compare=False)
     """Whether the installation is a remote slot with no local plugin directory."""
+
+    skills: dict[str, Path] | None = field(default=None, repr=False, compare=False)
+    """Skill name to directory for this installation. None until the runtime
+    provides access, an empty mapping for an installation without Skills.
+    """
 
     _activity: PluginActivity = field(
         default_factory=PluginActivity, init=False, repr=False, compare=False

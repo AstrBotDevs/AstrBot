@@ -333,6 +333,7 @@
         "persona.read": {"title": "Read personas", "description": "View all personas, their system prompts and the active persona for a session."},
         "plugin.inspect": {"title": "Inspect plugins", "description": "View installed plugin details and load or unload events."},
         "plugin.reload": {"title": "Reload other plugins", "description": "Restart plugins approved by the administrator. This may interrupt running tasks."},
+        "skill.provide": {"title": "Provide agent skills", "description": "Supply instructions and files that can influence the agent. Scripts still require execution permission."},
         "render.image": {"title": "Render images", "description": "Convert text or HTML templates into images."},
         "service.call": {"title": "Call plugin services", "description": "Use services exposed by other plugins and exchange data with them."},
         "service.provide": {"title": "Provide plugin services", "description": "Expose functions for other plugins to call."},
