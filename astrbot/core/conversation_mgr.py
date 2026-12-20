@@ -24,7 +24,11 @@ from astrbot.core.agent.message import (
     dump_messages,
 )
 from astrbot.core.db import BaseDatabase
-from astrbot.core.db.conversation import ConversationConflictError, ConversationSnapshot
+from astrbot.core.db.conversation import (
+    ConversationConflictError,
+    ConversationSnapshot,
+    ConversationStore,
+)
 from astrbot.core.db.po import (
     Conversation,
     ConversationData,
@@ -119,6 +123,36 @@ class ConversationManager:
             )
         return writer
 
+    async def _append_writer(self, cid: str) -> ConversationEventWriter:
+        """Create a one-shot writer without rebuilding the conversation history.
+
+        Args:
+            cid: Explicit target conversation ID.
+
+        Returns:
+            A writer for one append, without an agent's working history.
+
+        Raises:
+            ValueError: The target ID is missing or inaccessible.
+        """
+        # Preserve custom writer factories and stores with their own read policy.
+        store = self.db.conversation_store
+        if (
+            getattr(self.create_event_writer, "__func__", None)
+            is not ConversationManager.create_event_writer
+            or type(store) is not ConversationStore
+        ):
+            return await self.create_event_writer(conversation_id=cid)
+        if not isinstance(cid, str) or not cid:
+            raise ValueError("Provide a nonempty cid explicitly")
+        snapshot = await store.read(cid, include_history=False)
+        if snapshot is None:
+            raise ValueError("Conversation is not accessible")
+        # A retry at or below the read position is already committed. Returning
+        # its ID must not restore a historical context that may have been pruned.
+        snapshot.context_seq = snapshot.revision.head_seq
+        return ConversationEventWriter(store, snapshot)
+
     async def append_message(
         self,
         content: str | list[ContentPart | dict],
@@ -150,7 +184,7 @@ class ConversationManager:
             raise ValueError("content must be text or a list of content parts")
         message = UserMessageSegment(content=content)
         serialized = dump_messages([message], include_temporary=True)[0]
-        writer = await self.create_event_writer(conversation_id=cid)
+        writer = await self._append_writer(cid)
         saved = await writer.append_message(serialized, event_id=message_id)
         return saved.event_id
 
@@ -191,7 +225,7 @@ class ConversationManager:
             raise ValueError("data must be a JSON object")
         if event_id is not None and (not isinstance(event_id, str) or not event_id):
             raise ValueError("event_id must be a nonempty string")
-        writer = await self.create_event_writer(conversation_id=cid)
+        writer = await self._append_writer(cid)
         saved = await writer.append(f"plugin.{event_type}", data, event_id=event_id)
         return saved.event_id
 
@@ -652,9 +686,7 @@ class ConversationManager:
         Raises:
             Exception: If the conversation with the given ID is not found
         """
-        snapshot = await self.db.conversation_store.read(cid)
-        if snapshot is None:
-            raise ValueError(f"Conversation with id {cid} not found")
+        writer = await self._append_writer(cid)
         messages = [
             dump_messages([m], include_temporary=True)[0]
             if isinstance(m, Message)
@@ -667,7 +699,7 @@ class ConversationManager:
                 {"type": "message.appended", "payload": {"message": message}}
                 for message in messages
             ],
-            expected_leaf=snapshot.revision.leaf_event_id,
+            expected_leaf=writer.leaf_event_id,
         )
 
     async def get_human_readable_context(
