@@ -1660,3 +1660,46 @@ async def test_telegram_streaming_edit_splits_overlong_updates(texts):
         1,
     ]
     assert "".join(visible.values()) == "".join(texts)
+
+
+@pytest.mark.asyncio
+async def test_telegram_group_streaming_replies_are_serialized():
+    TelegramPlatformEvent = _load_telegram_platform_event()
+    from astrbot.core.platform.message_type import MessageType
+
+    client = MagicMock()
+    active = 0
+    max_active = 0
+
+    async def fake_edit(user_name, message_thread_id, payload, generator):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        async for _ in generator:
+            pass
+        await asyncio.sleep(0.01)
+        active -= 1
+
+    events = []
+    for _ in range(2):
+        event = TelegramPlatformEvent(
+            "msg",
+            SimpleNamespace(group_id="123456", type=MessageType.GROUP_MESSAGE),
+            MagicMock(),
+            "session",
+            client,
+        )
+        event.get_message_type = lambda: MessageType.GROUP_MESSAGE
+        event._send_streaming_edit = fake_edit
+        events.append(event)
+
+    async def empty_generator():
+        if False:
+            yield None
+
+    await asyncio.gather(
+        events[0].send_streaming(empty_generator()),
+        events[1].send_streaming(empty_generator()),
+    )
+
+    assert max_active == 1

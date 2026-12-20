@@ -57,6 +57,18 @@ class TelegramPlatformEvent(AstrMessageEvent):
     # sendMessageDraft 的 draft_id 类级递增计数器
     _TELEGRAM_DRAFT_ID_MAX = 2_147_483_647
     _next_draft_id: int = 0
+    _stream_locks: dict[tuple[int, str, str | None], asyncio.Lock] = {}
+
+    @classmethod
+    def _get_stream_lock(
+        cls, client: Any, chat_id: str, message_thread_id: str | None
+    ) -> asyncio.Lock:
+        key = (id(client), chat_id, message_thread_id)
+        lock = cls._stream_locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            cls._stream_locks[key] = lock
+        return lock
 
     @classmethod
     def _allocate_draft_id(cls) -> int:
@@ -700,9 +712,11 @@ class TelegramPlatformEvent(AstrMessageEvent):
             )
         else:
             logger.info("[Telegram] 流式输出: 使用 edit_message_text fallback (群聊)")
-            await self._send_streaming_edit(
-                user_name, message_thread_id, payload, generator
-            )
+            lock = self._get_stream_lock(self.client, user_name, message_thread_id)
+            async with lock:
+                await self._send_streaming_edit(
+                    user_name, message_thread_id, payload, generator
+                )
 
         # 内联父类 send_streaming 的副作用（避免传入已消费的 generator）
         asyncio.create_task(
