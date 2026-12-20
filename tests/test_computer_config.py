@@ -70,6 +70,10 @@ def test_saving_local_permissions_enforces_linked_permissions(
         {"allow_execution": "false"},
         {"allow_network": 1},
         {"filesystem_scope": "none", "allow_execution": "true"},
+        {"shell_command_mode": "unknown"},
+        {"shell_command_blocklist": "echo"},
+        {"shell_command_blocklist": ["  "]},
+        {"shell_command_allowlist": [42]},
     ],
 )
 def test_local_permissions_reject_invalid_values(policy):

@@ -19,7 +19,7 @@ function setup(status, modelValue = {}, os = 'linux') {
   });
   const script = descriptor.script.content.replace('export const', 'const');
   const setupScript = descriptor.scriptSetup.content.replace(/^import .*$/gm, '');
-  const component = vm.runInContext(`${script}\n${setupScript}\n;({ policy, updatePermission, runtime, executionBlockedRoles, isolationFailureReason, executionUnavailableHint, permissionLocks })`, scope);
+  const component = vm.runInContext(`${script}\n${setupScript}\n;({ policy, updatePermission, runtime, executionBlockedRoles, isolationFailureReason, executionUnavailableHint, permissionLocks, shellFilters })`, scope);
   component.runtime.value = { os, sandbox: { status, backend: os === 'windows' ? 'appcontainer' : 'bubblewrap' } };
   return {
     component,
@@ -161,4 +161,22 @@ test('Windows startup failures retain saved workspace grants and identify AppCon
   assert.deepEqual(saved().admin, configured);
   component.runtime.value.sandbox.status = 'detected';
   assert.deepEqual(policy('admin'), configured);
+});
+
+test('switching Shell filters and disabling execution preserve both roles’ lists', () => {
+  const member = { shell_command_allowlist: ['pwd'] };
+  const { component, saved } = setup('detected', {
+    member,
+    admin: { shell_command_blocklist: ['echo'], shell_command_allowlist: ['git status'] },
+  });
+  const filter = () => component.shellFilters.value.admin;
+  assert.deepEqual(filter().entries, ['echo']);
+  component.updatePermission('admin', { shell_command_mode: 'allowlist' });
+  assert.deepEqual(filter().entries, ['git status']);
+  component.updatePermission('admin', { [filter().key]: ['pwd'] });
+  component.updatePermission('admin', { shell_command_mode: 'none', allow_execution: false });
+  assert.equal(filter().disabled, true);
+  assert.deepEqual(saved().admin.shell_command_allowlist, ['pwd']);
+  assert.deepEqual(saved().admin.shell_command_blocklist, ['echo']);
+  assert.deepEqual(saved().member, member);
 });

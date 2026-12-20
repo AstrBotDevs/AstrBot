@@ -30,6 +30,10 @@ AstrBot 内置 AI 支持让 Agent 通过执行代码、读写文件等方式访�
 
 当勾选 “允许执行代码” 时，AstrBot 会为 Agent 提供 `astrbot_execute_shell` 和 `astrbot_execute_python` 两个工具，以让 Agent 在本机环境中执行 Shell 和 Python 代码。
 
+在各角色的 **Shell 命令限制** 中选择 **黑名单** 或 **白名单**，点击 **编辑** 修改名单，确认后保存配置。两份名单分别保存。默认黑名单按不区分大小写的文本模式拦截命令，空名单不拦截；白名单要求整条命令完全匹配，区分大小写，空名单拒绝所有命令。选择 **不限制** 可停用名单。
+
+名单仅检查新启动的本地 Shell 命令，用于防止误操作，不限制 Python、脚本内部操作或已有会话的输入。如需隔离，请使用受限工作区或第三方沙箱。
+
 当勾选 “允许联网” 时，AstrBot 会让 Agent 在执行 Shell/Python 时可以访问网络；否则，Agent 执行 Shell/Python 时会被限制网络访问。
 
 > [!TIP]
@@ -71,6 +75,8 @@ AstrBot 为 Agent 提供的文件工具包括 `astrbot_file_read_tool`, `astrbot
 - 文件访问范围：工作区，允许执行代码：否
 - 文件访问范围：整个环境，允许执行代码：否
 - 文件访问范围：整个环境，允许执行代码：是
+
+![本地隔离不可用时的权限策略](./images/config-local-permissions-isolation-unavailable-zh.jpg)
 
 如果您发现您的环境未满足本机隔离的要求，您可以根据您的系统和环境参考下方的文档阅读，了解如何安装和配置。
 
