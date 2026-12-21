@@ -5,6 +5,7 @@ import httpx
 import pytest
 from google.genai import types
 from google.genai.client import AsyncClient
+from google.genai.errors import APIError
 
 import astrbot.core.message.components as Comp
 import astrbot.core.provider.sources.gemini_source as gemini_source
@@ -12,6 +13,7 @@ import astrbot.core.provider.sources.request_retry as request_retry
 from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
+from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.history import save_agent_history
 from astrbot.core.db.po import Conversation
 from astrbot.core.exceptions import EmptyModelOutputError
@@ -609,3 +611,52 @@ async def test_gemini_prepare_conversation_skips_undownloadable_images(
         await provider._prepare_conversation(
             {"messages": [{"role": "user", "content": [img]}]}
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("choice", ["auto", "required"])
+async def test_gemini_tool_rejection_reaches_caller(streaming, choice):
+    provider = _gemini_stream_provider()
+    provider.api_keys = ["unused"]
+    error = APIError(400, {"error": {"message": "Function calling is not enabled"}})
+    # Bound the regression: the original retry loop has no attempt limit.
+    query = AsyncMock(side_effect=[error, AssertionError("retried without tools")])
+    provider.client.models.generate_content = query
+    provider.client.models.generate_content_stream = query
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="lookup",
+                description="Look up a value",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+    )
+    contexts = [
+        {"role": "user", "content": "lookup"},
+        {
+            "role": "assistant",
+            "content": [],
+            "tool_calls": [
+                {"id": "call_1", "function": {"name": "lookup", "arguments": "{}"}}
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "done"},
+    ]
+    with pytest.raises(APIError, match="Function calling is not enabled") as exc_info:
+        if streaming:
+            async for _ in provider.text_chat_stream(
+                contexts=contexts, func_tool=tools, tool_choice=choice
+            ):
+                pytest.fail("unexpected output")
+        else:
+            await provider.text_chat(
+                contexts=contexts, func_tool=tools, tool_choice=choice
+            )
+    assert exc_info.value is error
+    query.assert_awaited_once()
+    request = query.await_args.kwargs
+    assert request["contents"][-1].parts[0].function_response.id == "call_1"
+    mode = request["config"].tool_config.function_calling_config.mode
+    assert mode == ("ANY" if choice == "required" else "AUTO")
