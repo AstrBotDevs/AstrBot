@@ -73,7 +73,9 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         Returns:
             A list of Responses API input items.
         """
-        sanitized_payload: dict[str, Any] = {"messages": copy.deepcopy(messages)}
+        sanitized_payload: dict[str, Any] = {
+            "messages": [dict(m) if isinstance(m, dict) else m for m in messages]
+        }
         self._sanitize_assistant_messages(sanitized_payload)
         messages = sanitized_payload["messages"]
 
@@ -265,7 +267,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         Returns:
             The Responses payload and its chat-format source context.
         """
-        context_query = copy.deepcopy(self._ensure_message_to_dicts(contexts))
+        context_query = [dict(m) for m in self._ensure_message_to_dicts(contexts)]
         if prompt is not None:
             context_query.append(
                 await self.assemble_context(
@@ -339,9 +341,6 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             if key not in self.default_params:
                 extra_body[key] = payloads.pop(key)
 
-        max_tokens = extra_body.pop("max_tokens", None)
-        if max_tokens is not None and "max_output_tokens" not in extra_body:
-            extra_body["max_output_tokens"] = max_tokens
         reasoning_effort = extra_body.pop("reasoning_effort", None)
         if reasoning_effort is not None and "reasoning" not in extra_body:
             extra_body["reasoning"] = {"effort": reasoning_effort}
@@ -417,9 +416,6 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             if key not in self.default_params:
                 extra_body[key] = payloads.pop(key)
 
-        max_tokens = extra_body.pop("max_tokens", None)
-        if max_tokens is not None and "max_output_tokens" not in extra_body:
-            extra_body["max_output_tokens"] = max_tokens
         reasoning_effort = extra_body.pop("reasoning_effort", None)
         if reasoning_effort is not None and "reasoning" not in extra_body:
             extra_body["reasoning"] = {"effort": reasoning_effort}

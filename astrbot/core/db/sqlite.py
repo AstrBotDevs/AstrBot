@@ -15,7 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, desc, func, or_, select, text, update
 
 from astrbot.core.db import BaseDatabase
-from astrbot.core.db.conversation import main_conversation_filter
+from astrbot.core.db.conversation import (
+    conversation_revision_columns,
+    main_conversation_filter,
+)
 from astrbot.core.db.migration.migra_conversation_events import migrate_conversations
 from astrbot.core.db.po import (
     ApiKey,
@@ -51,6 +54,16 @@ TxResult = T.TypeVar("TxResult")
 CRON_FIELD_NOT_SET = object()
 
 
+class _ConversationUpdatePayload(T.TypedDict):
+    changes: dict[str, str]
+    token_usage: T.NotRequired[int]
+
+
+def _escape_like(value: str) -> str:
+    """Escape a literal inside a LIKE pattern with a backslash escape character."""
+    return value.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
+
+
 def _webchat_session_title_match(keyword: str):
     """Build a correlated EXISTS condition matching WebChat session titles.
 
@@ -64,14 +77,11 @@ def _webchat_session_title_match(keyword: str):
     Returns:
         A SQLAlchemy EXISTS expression usable inside a conversation query.
     """
+    suffix = literal("!").concat(col(PlatformSession.session_id))
     return (
         select(1)
-        .where(col(PlatformSession.display_name).ilike(f"%{keyword}%"))
-        .where(
-            col(ConversationV3.umo).like(
-                literal("%!").concat(col(PlatformSession.session_id)),
-            )
-        )
+        .where(col(PlatformSession.display_name).icontains(keyword, autoescape=True))
+        .where(func.substr(col(ConversationV3.umo), -func.length(suffix)) == suffix)
         .exists()
     )
 
@@ -85,7 +95,8 @@ def _conversation_content_match(keyword: str):
     Returns:
         A correlated, parameterized SQLite expression.
     """
-    return text("""EXISTS (
+    json_keyword = json.dumps(keyword, ensure_ascii=True)[1:-1]
+    return text(r"""EXISTS (
         WITH branch AS (
             SELECT e.type, e.payload FROM conversation_events e
             JOIN conversation_events tip ON tip.conversation_ref = conversations_v3.id
@@ -120,13 +131,12 @@ def _conversation_content_match(keyword: str):
                 ) ELSE json_extract(body, '$.content') END AS content
             FROM raw_messages WHERE NOT coalesce(json_extract(body, '$._no_save'), 0)
         )
-        SELECT 1 FROM searchable WHERE metadata LIKE :pattern OR content LIKE :pattern
-            OR metadata LIKE :escaped OR content LIKE :escaped
+        SELECT 1 FROM searchable
+        WHERE metadata LIKE :pattern ESCAPE '\' OR content LIKE :pattern ESCAPE '\'
+            OR metadata LIKE :escaped ESCAPE '\' OR content LIKE :escaped ESCAPE '\'
     )""").bindparams(
-        bindparam("pattern", f"%{keyword}%", unique=True),
-        bindparam(
-            "escaped", f"%{json.dumps(keyword, ensure_ascii=True)[1:-1]}%", unique=True
-        ),
+        bindparam("pattern", f"%{_escape_like(keyword)}%", unique=True),
+        bindparam("escaped", f"%{_escape_like(json_keyword)}%", unique=True),
     )
 
 
@@ -183,6 +193,16 @@ class SQLiteDatabase(BaseDatabase):
                     "ON session_project_relations (project_id)"
                 )
             )
+            result = await conn.execute(text("PRAGMA table_info(cron_jobs)"))
+            cron_columns = {row[1] for row in result.fetchall()}
+            for column, sql_type in (
+                ("interval_seconds", "INTEGER"),
+                ("interval_anchor_at", "DATETIME"),
+            ):
+                if column not in cron_columns:
+                    await conn.execute(
+                        text(f"ALTER TABLE cron_jobs ADD COLUMN {column} {sql_type}")
+                    )
             # The table-level unique constraint already provides an index for UMO
             # lookups. Older schemas also created this redundant explicit index.
             await conn.execute(text("DROP INDEX IF EXISTS ix_umo_aliases_umo"))
@@ -525,9 +545,15 @@ class SQLiteDatabase(BaseDatabase):
             if search_query:
                 conditions.append(
                     or_(
-                        col(ConversationV3.title).ilike(f"%{search_query}%"),
-                        col(ConversationV3.umo).ilike(f"%{search_query}%"),
-                        col(ConversationV3.conversation_id).ilike(f"%{search_query}%"),
+                        col(ConversationV3.title).icontains(
+                            search_query, autoescape=True
+                        ),
+                        col(ConversationV3.umo).icontains(
+                            search_query, autoescape=True
+                        ),
+                        col(ConversationV3.conversation_id).icontains(
+                            search_query, autoescape=True
+                        ),
                         _conversation_content_match(search_query),
                         _webchat_session_title_match(search_query),
                     )
@@ -536,7 +562,9 @@ class SQLiteDatabase(BaseDatabase):
             if keyword_query:
                 conditions.append(
                     or_(
-                        col(ConversationV3.title).ilike(f"%{keyword_query}%"),
+                        col(ConversationV3.title).icontains(
+                            keyword_query, autoescape=True
+                        ),
                         _conversation_content_match(keyword_query),
                         _webchat_session_title_match(keyword_query),
                     )
@@ -559,11 +587,7 @@ class SQLiteDatabase(BaseDatabase):
                 # Match the whole UMO or its platform segment only, so an id
                 # like "astrbot" does not swallow platforms such as
                 # "astrbotweb". Escape LIKE wildcards inside the id itself.
-                escaped = (
-                    exclude_id.replace("\\", "\\\\")
-                    .replace("%", r"\%")
-                    .replace("_", r"\_")
-                )
+                escaped = _escape_like(exclude_id)
                 conditions.append(
                     not_(
                         or_(
@@ -579,7 +603,9 @@ class SQLiteDatabase(BaseDatabase):
                 )
             umo_query = str(kwargs.get("umo_query") or "").strip()
             if umo_query:
-                conditions.append(col(ConversationV3.umo).ilike(f"%{umo_query}%"))
+                conditions.append(
+                    col(ConversationV3.umo).icontains(umo_query, autoescape=True)
+                )
 
             if conditions:
                 base_query = base_query.where(*conditions)
@@ -588,13 +614,14 @@ class SQLiteDatabase(BaseDatabase):
             session_key = col(ConversationV3.umo)
             if group_by_session and kwargs.get("group_webchat"):
                 session_key = case(
-                    (ConversationV3.platform_id == "webchat", "webchat"),
+                    (col(ConversationV3.platform_id) == "webchat", "webchat"),
                     else_=literal("umo:").concat(session_key),
                 )
 
             # Get total count matching the filters
+            conversation_pk = col(ConversationV3.id)
             count_target = (
-                func.distinct(session_key) if group_by_session else ConversationV3.id
+                func.distinct(session_key) if group_by_session else conversation_pk
             )
             count_query = select(func.count(count_target))
             if conditions:
@@ -606,18 +633,18 @@ class SQLiteDatabase(BaseDatabase):
             offset = (page - 1) * page_size
             sort_by = kwargs.get("sort_by", "created_at")
             sort_order = kwargs.get("sort_order", "desc")
-            sort_column = (
+            sort_column = col(
                 ConversationV3.updated_at
                 if sort_by == "updated_at"
                 else ConversationV3.created_at
             )
             order = sort_column.asc if sort_order == "asc" else sort_column.desc
             tie_breaker = (
-                ConversationV3.id.asc if sort_order == "asc" else ConversationV3.id.desc
+                conversation_pk.asc if sort_order == "asc" else conversation_pk.desc
             )
             if group_by_session:
                 session_sort = func.max(sort_column).label("session_sort")
-                session_tie_breaker = func.max(ConversationV3.id).label(
+                session_tie_breaker = func.max(conversation_pk).label(
                     "session_tie_breaker"
                 )
                 session_query = select(
@@ -731,17 +758,26 @@ class SQLiteDatabase(BaseDatabase):
     async def update_conversation(
         self, cid, title=None, persona_id=None, content=None, token_usage=None
     ):
-        current = await self.get_conversation_by_id(cid)
-        if current is None:
+        async with self.get_db() as session:
+            row = (
+                await session.execute(
+                    select(ConversationV3.id, conversation_revision_columns()[1]).where(
+                        ConversationV3.conversation_id == cid,
+                        main_conversation_filter(),
+                    )
+                )
+            ).one_or_none()
+        if row is None:
             return None
-        changes = {}
+        _, leaf_event_id = row
+        changes: dict[str, str] = {}
         if title is not None:
             changes["title"] = title
         if persona_id is not None:
             changes["persona_id"] = persona_id
         drafts = []
         if changes or token_usage is not None:
-            payload = {"changes": changes}
+            payload: _ConversationUpdatePayload = {"changes": changes}
             if token_usage is not None:
                 payload["token_usage"] = token_usage
             drafts.append({"type": "conversation.updated", "payload": payload})
@@ -749,8 +785,7 @@ class SQLiteDatabase(BaseDatabase):
             cid,
             drafts,
             history=content,
-            expected_head=current.revision.head_seq,
-            expected_leaf=current.revision.leaf_event_id,
+            expected_leaf=leaf_event_id if content else NOT_GIVEN,
         )
         return await self.get_conversation_by_id(cid)
 
@@ -910,8 +945,11 @@ class SQLiteDatabase(BaseDatabase):
                         )
                         .scalar_subquery()
                     )
+                    event_payload = col(ConversationEvent.payload)
+                    event_type = col(ConversationEvent.type)
+                    event_seq = col(ConversationEvent.seq)
                     baseline_messages = func.json_each(
-                        ConversationEvent.payload, "$.messages"
+                        event_payload, "$.messages"
                     ).table_valued("key", "value")
                     baseline_role = (
                         select(
@@ -936,16 +974,16 @@ class SQLiteDatabase(BaseDatabase):
                         select(ConversationEvent.event_id)
                         .where(
                             ConversationEvent.conversation_ref == turn_conversation,
-                            ConversationEvent.seq
-                            > select(ConversationEvent.seq)
+                            event_seq
+                            > select(event_seq)
                             .where(ConversationEvent.event_id == turn_id)
                             .scalar_subquery(),
-                            ConversationEvent.payload["turn_id"].as_string() == turn_id,
+                            event_payload["turn_id"].as_string() == turn_id,
                             or_(
-                                (ConversationEvent.type == "message.appended")
+                                (event_type == "message.appended")
                                 & (
                                     func.coalesce(
-                                        ConversationEvent.payload[
+                                        event_payload[
                                             "include_in_context"
                                         ].as_boolean(),
                                         True,
@@ -953,26 +991,21 @@ class SQLiteDatabase(BaseDatabase):
                                 )
                                 & (
                                     ~func.coalesce(
-                                        ConversationEvent.payload["message"][
+                                        event_payload["message"][
                                             "_no_save"
                                         ].as_boolean(),
                                         False,
                                     )
                                 )
                                 & (
-                                    ConversationEvent.payload["message"][
-                                        "role"
-                                    ].as_string()
-                                    == role
+                                    event_payload["message"]["role"].as_string() == role
                                 ),
-                                (ConversationEvent.type == "context.rebased")
+                                (event_type == "context.rebased")
                                 & (baseline_role == role),
                             ),
                         )
                         .order_by(
-                            ConversationEvent.seq.asc()
-                            if role == "user"
-                            else ConversationEvent.seq.desc()
+                            event_seq.asc() if role == "user" else event_seq.desc()
                         )
                         .limit(1)
                     )
@@ -1120,7 +1153,7 @@ class SQLiteDatabase(BaseDatabase):
         async with self.get_db() as session:
             session: AsyncSession
             result = await session.execute(
-                select(func.count(PlatformMessageHistory.id)).where(
+                select(func.count(col(PlatformMessageHistory.id))).where(
                     PlatformMessageHistory.platform_id == platform_id,
                     PlatformMessageHistory.user_id == user_id,
                 )
@@ -2867,6 +2900,8 @@ class SQLiteDatabase(BaseDatabase):
         job_type: str,
         cron_expression: str | None,
         *,
+        interval_seconds: int | None = None,
+        interval_anchor_at: datetime | None = None,
         timezone: str | None = None,
         payload: dict | None = None,
         description: str | None = None,
@@ -2883,6 +2918,8 @@ class SQLiteDatabase(BaseDatabase):
                     name=name,
                     job_type=job_type,
                     cron_expression=cron_expression,
+                    interval_seconds=interval_seconds,
+                    interval_anchor_at=interval_anchor_at,
                     timezone=timezone,
                     payload=payload or {},
                     description=description,
@@ -2904,6 +2941,8 @@ class SQLiteDatabase(BaseDatabase):
         *,
         name: str | None | object = CRON_FIELD_NOT_SET,
         cron_expression: str | None | object = CRON_FIELD_NOT_SET,
+        interval_seconds: int | None | object = CRON_FIELD_NOT_SET,
+        interval_anchor_at: datetime | None | object = CRON_FIELD_NOT_SET,
         timezone: str | None | object = CRON_FIELD_NOT_SET,
         payload: dict | None | object = CRON_FIELD_NOT_SET,
         description: str | None | object = CRON_FIELD_NOT_SET,
@@ -2922,6 +2961,8 @@ class SQLiteDatabase(BaseDatabase):
                 for key, val in {
                     "name": name,
                     "cron_expression": cron_expression,
+                    "interval_seconds": interval_seconds,
+                    "interval_anchor_at": interval_anchor_at,
                     "timezone": timezone,
                     "payload": payload,
                     "description": description,

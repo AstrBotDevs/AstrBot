@@ -16,8 +16,10 @@ from google.genai.errors import APIError
 import astrbot.core.message.components as Comp
 from astrbot import logger
 from astrbot.api.provider import Provider
+from astrbot.core import astrbot_config
 from astrbot.core.agent.message import AudioURLPart, ContentPart, ImageURLPart, TextPart
 from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
 from astrbot.core.provider.func_tool_manager import ToolSet
@@ -34,13 +36,23 @@ from .chat_request import chat_request
 from .gemini_api_common import gemini_api_version
 from .request_retry import retry_provider_request
 
+GEMINI_3_FALLBACK_THINKING_LEVELS = ("MINIMAL", "LOW", "MEDIUM", "HIGH")
+GEMINI_3_THINKING_LEVELS = {
+    "gemini-3.1-pro-preview": ("LOW", "MEDIUM", "HIGH"),
+    "gemini-3.5-flash-lite": ("MINIMAL", "LOW", "MEDIUM", "HIGH"),
+    "gemini-3.8-flash": ("LOW", "MEDIUM", "HIGH"),
+}
+
 GEMINI_4_FALLBACK_THINKING_LEVELS = ("LOW", "MEDIUM", "HIGH", "XHIGH")
 
+GEMINI_HELIUM_THINKING_LEVELS = ("MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH")
 GEMINI_4_THINKING_LEVELS = {
     "gemini-4-carbon": ("LOW", "MEDIUM", "HIGH"),
     "gemini-4-argon": ("LOW", "MEDIUM", "HIGH"),
     "gemini-4-neon": ("LOW", "MEDIUM", "HIGH", "XHIGH"),
     "gemini-4-hydrogen": ("LOW", "MEDIUM", "HIGH", "XHIGH"),
+    "gemini-helium": GEMINI_HELIUM_THINKING_LEVELS,
+    "gemini-4-helium": GEMINI_HELIUM_THINKING_LEVELS,
 }
 
 _SERVER_SIDE_PART_ATTRS = (
@@ -51,14 +63,6 @@ _SERVER_SIDE_PART_ATTRS = (
 )
 
 _GEMINI_MODEL_ID_RE = re.compile(r"(?<![a-z0-9])gemini-\d.*")
-# Default-deny allow-list of thinking-capable Gemini 2.5 families (pro, flash,
-# flash-lite) with optional preview/exp and dated/revision suffixes. Non-thinking
-# 2.5 variants (image, tts, native-audio, computer-use) reject thinkingConfig
-# with 400 INVALID_ARGUMENT and must not match.
-_GEMINI_25_THINKING_MODEL_RE = re.compile(
-    r"gemini-2\.5-(?:flash-lite|flash|pro)"
-    r"(?:-preview|-exp)?(?:-\d{2,3}|-\d{2}-\d{2,4})?$"
-)
 
 
 def _normalize_gemini_model_name(model: str) -> str:
@@ -161,7 +165,11 @@ class ProviderGoogleGenAI(Provider):
             http_options=http_options,
         ).aio
         # Keep only AstrBot's UA across SDK versions that merge header case variants.
-        headers = self.client._api_client._http_options.headers
+        http_options = self.client._api_client._http_options
+        headers = http_options.headers
+        if headers is None:
+            headers = {}
+            http_options.headers = headers
         headers["user-agent"] = self.request_headers["User-Agent"]
         headers.pop("User-Agent", None)
 
@@ -238,7 +246,8 @@ class ProviderGoogleGenAI(Provider):
         """
         model = cast(str, payloads.get("model", self.get_model()))
         model_name = _normalize_gemini_model_name(model)
-        is_gemini_4 = model_name.startswith("gemini-4")
+        is_gemini_3 = re.match(r"gemini-3(?:[.-]|$)", model_name) is not None
+        is_gemini_4 = model_name.startswith("gemini-4") or model_name == "gemini-helium"
         if not modalities or is_gemini_4:
             modalities = ["TEXT"]
 
@@ -253,22 +262,12 @@ class ProviderGoogleGenAI(Provider):
             modalities = ["TEXT"]
 
         tool_list: list[types.Tool] | None = []
-        native_coderunner = self.provider_config.get("gm_native_coderunner", False)
-        native_search = self.provider_config.get("gm_native_search", False)
-        url_context = self.provider_config.get("gm_url_context", False)
-
-        if "gemini-2.0-lite" in model_name:
-            if native_coderunner or native_search or url_context:
-                logger.warning(
-                    "gemini-2.0-lite does not support native code execution, search, or URL context tools. These settings will be ignored.",
-                )
-        else:
-            if native_coderunner:
-                tool_list.append(types.Tool(code_execution=types.ToolCodeExecution()))
-            if native_search:
-                tool_list.append(types.Tool(google_search=types.GoogleSearch()))
-            if url_context:
-                tool_list.append(types.Tool(url_context=types.UrlContext()))
+        if self.provider_config.get("gm_native_coderunner", False):
+            tool_list.append(types.Tool(code_execution=types.ToolCodeExecution()))
+        if self.provider_config.get("gm_native_search", False):
+            tool_list.append(types.Tool(google_search=types.GoogleSearch()))
+        if self.provider_config.get("gm_url_context", False):
+            tool_list.append(types.Tool(url_context=types.UrlContext()))
 
         has_builtin_tool = bool(tool_list)
         if tools:
@@ -285,16 +284,14 @@ class ProviderGoogleGenAI(Provider):
         if has_func_decl:
             # Built-in tools + function calling on Gemini 3/4 require server-side
             # tool invocations and VALIDATED (or ANY) mode instead of AUTO.
-            combines_tools = has_builtin_tool and (
-                is_gemini_4 or model_name.startswith(("gemini-3-", "gemini-3."))
-            )
+            combines_tools = has_builtin_tool and (is_gemini_3 or is_gemini_4)
             if tool_choice == "required":
                 mode = types.FunctionCallingConfigMode.ANY
             elif combines_tools:
                 mode = types.FunctionCallingConfigMode.VALIDATED
             else:
                 mode = types.FunctionCallingConfigMode.AUTO
-            tool_config_kwargs = {
+            tool_config_values: dict[str, types.FunctionCallingConfig | bool] = {
                 "function_calling_config": types.FunctionCallingConfig(mode=mode),
             }
             if combines_tools:
@@ -303,14 +300,14 @@ class ProviderGoogleGenAI(Provider):
                     "include_server_side_tool_invocations"
                     in types.ToolConfig.model_fields
                 ):
-                    tool_config_kwargs["include_server_side_tool_invocations"] = True
+                    tool_config_values["include_server_side_tool_invocations"] = True
                 else:
                     logger.warning(
                         "Gemini built-in tool combination with function calling "
                         "requires google-genai>=1.68.0; the installed SDK does not "
                         "support it."
                     )
-            tool_config = types.ToolConfig(**tool_config_kwargs)
+            tool_config = types.ToolConfig.model_validate(tool_config_values)
 
         extra_body = self.provider_config.get("custom_extra_body")
         if extra_body is None:
@@ -319,48 +316,21 @@ class ProviderGoogleGenAI(Provider):
             raise ValueError("Gemini custom_extra_body must be a JSON object.")
 
         thinking_config = None
-        thinking_settings = self.provider_config.get("gm_thinking_config") or {}
-        if model_name in [
-            "gemini-2.5-pro",
-            "gemini-2.5-pro-preview",
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-preview",
-            "gemini-2.5-flash-lite",
-            "gemini-2.5-flash-lite-preview",
-            "gemini-robotics-er-1.5-preview",
-            "gemini-live-2.5-flash-preview-native-audio-09-2025",
-        ] or bool(_GEMINI_25_THINKING_MODEL_RE.fullmatch(model_name)):
-            # The thinkingBudget parameter, introduced with the Gemini 2.5 series
-            thinking_budget = thinking_settings.get("budget")
-            if thinking_budget is not None:
-                thinking_config = types.ThinkingConfig(
-                    thinking_budget=thinking_budget,
-                )
-        # TODO: Drop legacy models support.
-        # We have too much fragile legacy workaround here.
-        elif is_gemini_4 or model_name.startswith(("gemini-3-", "gemini-3.")):
-            thinking_level = (
-                extra_body.get("reasoning_effort")
+        if is_gemini_3 or is_gemini_4:
+            thinking_level = extra_body.get("reasoning_effort")
+            model_levels, fallback_levels = (
+                (GEMINI_4_THINKING_LEVELS, GEMINI_4_FALLBACK_THINKING_LEVELS)
                 if is_gemini_4
-                else thinking_settings.get("level")
+                else (GEMINI_3_THINKING_LEVELS, GEMINI_3_FALLBACK_THINKING_LEVELS)
             )
-
-            if is_gemini_4:
-                allowed_levels = next(
-                    (
-                        levels
-                        for model_id, levels in GEMINI_4_THINKING_LEVELS.items()
-                        if model_name == model_id
-                        or model_name.startswith(f"{model_id}-")
-                    ),
-                    GEMINI_4_FALLBACK_THINKING_LEVELS,
-                )
-
-            # Workaround. Recommended to drop support after Gemini 4 Neon release.
-            elif model_name.startswith(("gemini-3.7", "gemini-3.8")):
-                allowed_levels = ("LOW", "MEDIUM", "HIGH")
-            else:
-                allowed_levels = ("MINIMAL", "LOW", "MEDIUM", "HIGH")
+            allowed_levels = next(
+                (
+                    levels
+                    for model_id, levels in model_levels.items()
+                    if model_name == model_id or model_name.startswith(f"{model_id}-")
+                ),
+                fallback_levels,
+            )
             if isinstance(thinking_level, str) and (
                 thinking_level := thinking_level.strip().upper()
             ) not in {"", "AUTO"}:
@@ -375,53 +345,36 @@ class ProviderGoogleGenAI(Provider):
                         model_name,
                     )
 
-        parameter_aliases = {
-            "temperature": ("temperature",),
-            "max_output_tokens": ("max_output_tokens", "max_tokens", "maxOutputTokens"),
-            "top_p": ("top_p", "topP"),
-            "top_k": ("top_k", "topK"),
-            "frequency_penalty": ("frequency_penalty", "frequencyPenalty"),
-            "presence_penalty": ("presence_penalty", "presencePenalty"),
-            "stop_sequences": ("stop_sequences", "stop", "stopSequences"),
-            "response_logprobs": ("response_logprobs", "responseLogprobs"),
-            "logprobs": ("logprobs",),
-            "seed": ("seed",),
-        }
-        supported_keys = {
-            key for aliases in parameter_aliases.values() for key in aliases
-        }
-        if is_gemini_4:
-            supported_keys.add("reasoning_effort")
-        unsupported_keys = extra_body.keys() - supported_keys
-        if unsupported_keys:
-            raise ValueError(
-                "Unsupported Gemini custom_extra_body parameters: "
-                + ", ".join(sorted(unsupported_keys))
-            )
-
-        generation_config = {}
-        for field, aliases in parameter_aliases.items():
-            # Gemini 4 ignores these sampling controls and may reject invalid values.
-            # Needs refactor.
-            if is_gemini_4 and field in {"temperature", "top_p", "top_k"}:
-                continue
-            # Request parameters take precedence over model settings. Within
-            # either source, prefer SDK snake_case, then OpenAI, then camelCase.
+        sdk_fields = types.GenerateContentConfig.model_fields
+        legacy_aliases = {"max_output_tokens": "max_tokens", "stop_sequences": "stop"}
+        generation_config = extra_body.copy()
+        for name, field in sdk_fields.items():
+            aliases = (name, legacy_aliases.get(name), field.alias)
+            for alias in aliases[1:]:
+                if alias is not None and alias != name:
+                    generation_config.pop(alias, None)
+            # Request values override model settings regardless of spelling.
             for source in (payloads, extra_body):
                 for alias in aliases:
-                    if alias in source:
-                        generation_config[field] = source[alias]
+                    if alias is not None and alias in source:
+                        generation_config[name] = source[alias]
                         break
                 else:
                     continue
                 break
+        # Remove the AstrBot setting after preparing the SDK thinking config.
+        generation_config.pop("reasoning_effort", None)
 
+        # The adapter owns transport settings and expects a parsed SDK response.
+        if "should_return_http_response" in sdk_fields:
+            generation_config["should_return_http_response"] = None
         conversation_headers = build_conversation_headers(conversation_id)
-        return types.GenerateContentConfig(
-            **generation_config,
-            http_options=types.HttpOptions(headers=conversation_headers)
-            if conversation_headers
-            else None,
+        generation_config.update(
+            http_options=(
+                types.HttpOptions(headers=conversation_headers)
+                if conversation_headers
+                else None
+            ),
             system_instruction=system_instruction,
             response_modalities=modalities,
             tools=cast(types.ToolListUnion | None, tool_list),
@@ -432,6 +385,7 @@ class ProviderGoogleGenAI(Provider):
                 disable=True,
             ),
         )
+        return types.GenerateContentConfig(**generation_config)
 
     async def _prepare_conversation(self, payloads: dict) -> list[types.Content]:
         """准备 Gemini SDK 的 Content 列表"""
@@ -501,7 +455,9 @@ class ProviderGoogleGenAI(Provider):
 
         model = _normalize_gemini_model_name(payloads.get("model", ""))
         version = re.match(r"gemini-(\d+)(?:[.-]|$)", model)
-        native_tool_images = version is not None and int(version[1]) >= 3
+        native_tool_images = model == "gemini-helium" or (
+            version is not None and int(version[1]) >= 3
+        )
         # Parallel calls to the same tool may lack distinct call IDs. The runner
         # records the producing response's position when it reads each image.
         tool_responses: dict[int, types.FunctionResponse] = {}
@@ -802,7 +758,14 @@ class ProviderGoogleGenAI(Provider):
             and part.inline_data.mime_type.startswith("image/")
             for part in result_parts
         ):
-            chain.append(Comp.Plain("这是图片"))
+            chain.append(
+                Comp.Plain(
+                    translate(
+                        "gemini_image_fallback",
+                        locale=get_config_locale(astrbot_config),
+                    )
+                )
+            )
         server_side_parts: list[dict] = []
         for part in result_parts:
             # Skip thinking parts — their text is already captured via
@@ -876,6 +839,8 @@ class ProviderGoogleGenAI(Provider):
     ) -> LLMResponse:
         """非流式请求 Gemini API"""
         client = client if client is not None else self.client
+        if client is None:
+            raise RuntimeError("Gemini client is closed.")
         system_instruction = next(
             (msg["content"] for msg in payloads["messages"] if msg["role"] == "system"),
             None,
@@ -990,6 +955,8 @@ class ProviderGoogleGenAI(Provider):
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式请求 Gemini API"""
         client = client if client is not None else self.client
+        if client is None:
+            raise RuntimeError("Gemini client is closed.")
         system_instruction = next(
             (msg["content"] for msg in payloads["messages"] if msg["role"] == "system"),
             None,
@@ -1266,9 +1233,10 @@ class ProviderGoogleGenAI(Provider):
         system_prompt=None,
         tool_calls_result=None,
         model=None,
-        extra_user_content_parts=None,
         tool_choice: Literal["auto", "required"] = "auto",
         request_max_retries: int | None = None,
+        *,
+        extra_user_content_parts=None,
         **kwargs,
     ) -> AsyncGenerator[LLMResponse, None]:
         conversation_id = kwargs.pop("conversation_id", None)
@@ -1334,10 +1302,13 @@ class ProviderGoogleGenAI(Provider):
                 break
 
     async def get_models(self):
+        client = self.client
+        if client is None:
+            raise RuntimeError("Gemini client is closed.")
         try:
             models = await retry_provider_request(
                 "Gemini",
-                lambda: self.client.models.list(),
+                lambda: client.models.list(),
             )
             return [
                 m.name.replace("models/", "")

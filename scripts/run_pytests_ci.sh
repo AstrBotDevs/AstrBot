@@ -8,12 +8,11 @@ mkdir -p ./data/plugins ./data/config ./data/temp
 
 export TESTING="${TESTING:-true}"
 
-# Keep backward compatibility with existing test code that reads ZHIPU_API_KEY.
-if [[ -n "${OPENAI_API_KEY:-}" && -z "${ZHIPU_API_KEY:-}" ]]; then
-  export ZHIPU_API_KEY="$OPENAI_API_KEY"
+if [[ $# -eq 0 ]]; then
+  PYTEST_TARGETS=(./tests)
+else
+  PYTEST_TARGETS=("$@")
 fi
-
-PYTEST_TARGETS=("${@:-./tests}")
 
 echo "[ci] running tests: ${PYTEST_TARGETS[*]}"
 # Some tests may leave non-daemon worker threads alive (e.g. aiosqlite warning path),
@@ -25,7 +24,7 @@ import sys
 
 import pytest
 
-exit_code = int(pytest.main(sys.argv[1:]))
+exit_code = int(pytest.main(["--durations=25", *sys.argv[1:]]))
 sys.stdout.flush()
 sys.stderr.flush()
 os._exit(exit_code)

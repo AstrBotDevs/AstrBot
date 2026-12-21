@@ -5,6 +5,7 @@
 
 import json
 import os
+import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,18 @@ from astrbot.core.knowledge_base.retrieval.tokenizer import (
 
 if TYPE_CHECKING:
     from astrbot.core.db.vec_db.faiss_impl import FaissVecDB
+
+
+def _bm25_token(token: str) -> str:
+    """Fold case and Latin accents like the FTS5 unicode61 index."""
+    if token.isascii():
+        return token.lower()
+    return "".join(
+        unicodedata.normalize("NFD", char)[0]
+        if unicodedata.name(char, "").startswith("LATIN ")
+        else char
+        for char in token
+    ).lower()
 
 
 @dataclass
@@ -120,9 +133,17 @@ class SparseRetriever:
         kb_options: dict,
         query_tokens: list[str] | None = None,
     ) -> list[SparseResult]:
+        if query_tokens is None:
+            query_tokens = tokenize_text(query, self.hit_stopwords)
+        if not query_tokens:
+            return []
+
+        query_tokens = [_bm25_token(token) for token in query_tokens]
+        query_terms = set(query_tokens)
         top_k_sparse = 0
         results: list[SparseResult] = []
         tokenized_corpus: list[list[str]] = []
+        matching_indices: list[int] = []
         for kb_id in kb_ids:
             vec_db: FaissVecDB | None = kb_options.get(kb_id, {}).get("vec_db")
             if not vec_db:
@@ -130,6 +151,14 @@ class SparseRetriever:
             for doc in await vec_db.document_storage.get_documents(
                 metadata_filters={}, limit=None, offset=None
             ):
+                tokens = [
+                    _bm25_token(token)
+                    for token in tokenize_text(doc["text"], self.hit_stopwords)
+                ]
+                tokenized_corpus.append(tokens)
+                if query_terms.isdisjoint(tokens):
+                    continue
+                matching_indices.append(len(tokenized_corpus) - 1)
                 chunk_md = json.loads(doc["metadata"])
                 results.append(
                     SparseResult(
@@ -141,7 +170,6 @@ class SparseRetriever:
                         score=0.0,
                     )
                 )
-                tokenized_corpus.append(tokenize_text(doc["text"], self.hit_stopwords))
             top_k_sparse += kb_options.get(kb_id, {}).get("top_k_sparse", 50)
 
         if not results:
@@ -150,11 +178,7 @@ class SparseRetriever:
         from rank_bm25 import BM25Okapi
 
         bm25 = BM25Okapi(tokenized_corpus)
-        scores = bm25.get_scores(
-            query_tokens
-            if query_tokens is not None
-            else tokenize_text(query, self.hit_stopwords)
-        )
+        scores = bm25.get_batch_scores(query_tokens, matching_indices)
         for result, score in zip(results, scores):
             result.score = float(score)
 

@@ -343,12 +343,16 @@ class StatService:
                     platform_result = await session.execute(
                         select(PlatformStat)
                         .where(PlatformStat.timestamp >= window_start)
-                        .order_by(col(PlatformStat.timestamp)),
+                        .order_by(col(PlatformStat.timestamp), col(PlatformStat.id)),
                     )
-                    # Convert to (epoch_seconds, count, platform_id) tuples once.
                     rows = [
-                        (int(r.timestamp.timestamp()), r.count, r.platform_id)
-                        for r in platform_result.scalars().all()
+                        (
+                            int(row.timestamp.timestamp()),
+                            row.count,
+                            row.platform_id,
+                            row.platform_type,
+                        )
+                        for row in platform_result.scalars().all()
                     ]
                     total_messages = (
                         await session.execute(
@@ -367,8 +371,11 @@ class StatService:
                     message_time_based_stats.append([bucket_end, cnt])
 
                 per_platform: dict[str, int] = defaultdict(int)
-                for _, count, platform_id in rows:
+                platform_type_by_id: dict[str, str] = {}
+                for _, count, platform_id, platform_type in rows:
                     per_platform[platform_id] += count
+                    # The last row for an instance supplies its most recent type.
+                    platform_type_by_id[platform_id] = platform_type
                 result.update(
                     {
                         "message_count": total_messages,
@@ -376,6 +383,7 @@ class StatService:
                         "platform": [
                             {
                                 "name": platform_id,
+                                "platform_type": platform_type_by_id[platform_id],
                                 "count": count,
                                 "timestamp": int(window_start.timestamp()),
                             }
@@ -393,46 +401,46 @@ class StatService:
                     0, int(time.time()) - self.core_lifecycle.start_time
                 )
 
-            if "process" in requested:
-                process = psutil.Process()
-                process_cpu = await asyncio.to_thread(process.cpu_percent, 0.5)
-                cpu_percent = process_cpu / (psutil.cpu_count() or 1)
-                result.update(
-                    {
-                        "running": self.get_running_time_components(uptime_seconds),
-                        "start_time": self.core_lifecycle.start_time,
-                        "cpu_percent": round(cpu_percent, 1),
-                        "memory": {
-                            "process": process.memory_info().rss >> 20,
-                            "system": memory.total >> 20,
-                        },
-                        "thread_count": threading.active_count(),
-                    }
-                )
-
-            if "system" in requested:
-                try:
-                    # psutil's Windows extension requires a string rather than a Path.
-                    disk = await asyncio.to_thread(
-                        psutil.disk_usage, str(Path(get_astrbot_data_path()))
+                if "process" in requested:
+                    process = psutil.Process()
+                    process_cpu = await asyncio.to_thread(process.cpu_percent, 0.5)
+                    cpu_percent = process_cpu / (psutil.cpu_count() or 1)
+                    result.update(
+                        {
+                            "running": self.get_running_time_components(uptime_seconds),
+                            "start_time": self.core_lifecycle.start_time,
+                            "cpu_percent": round(cpu_percent, 1),
+                            "memory": {
+                                "process": process.memory_info().rss >> 20,
+                                "system": memory.total >> 20,
+                            },
+                            "thread_count": threading.active_count(),
+                        }
                     )
-                    disk_usage = {
-                        "used": disk.used,
-                        "total": disk.total,
-                        "percent": disk.percent,
+
+                if "system" in requested:
+                    try:
+                        # psutil's Windows extension requires a string rather than a Path.
+                        disk = await asyncio.to_thread(
+                            psutil.disk_usage, str(Path(get_astrbot_data_path()))
+                        )
+                        disk_usage = {
+                            "used": disk.used,
+                            "total": disk.total,
+                            "percent": disk.percent,
+                        }
+                    except OSError:
+                        disk_usage = None
+                    result["system"] = {
+                        "uptime_seconds": uptime_seconds,
+                        "cpu_percent": await asyncio.to_thread(psutil.cpu_percent, 0.1),
+                        "memory": {
+                            "used": memory.total - memory.available,
+                            "total": memory.total,
+                            "percent": memory.percent,
+                        },
+                        "disk": disk_usage,
                     }
-                except OSError:
-                    disk_usage = None
-                result["system"] = {
-                    "uptime_seconds": uptime_seconds,
-                    "cpu_percent": await asyncio.to_thread(psutil.cpu_percent, 0.1),
-                    "memory": {
-                        "used": memory.total - memory.available,
-                        "total": memory.total,
-                        "percent": memory.percent,
-                    },
-                    "disk": disk_usage,
-                }
 
             if "instances" in requested:
                 plugins = self.core_lifecycle.star_context.get_all_stars()

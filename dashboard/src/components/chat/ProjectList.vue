@@ -42,7 +42,7 @@
           @keydown.enter="handleProjectClick(project)"
           @keydown.space.prevent="handleProjectClick(project)"
         >
-          <span class="project-emoji">{{ project.emoji || "📁" }}</span>
+          <span class="project-emoji" aria-hidden="true">{{ project.emoji || "📁" }}</span>
           <span class="project-title-wrap">
             <span class="project-title">{{ project.title }}</span>
             <ChevronDown
