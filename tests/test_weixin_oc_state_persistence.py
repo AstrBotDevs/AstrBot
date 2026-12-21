@@ -48,7 +48,18 @@ async def test_save_account_state_uses_async_config_persistence(
     ]
     assert adapter._context_tokens_dirty is False
 
+    # Reloading the same row must revoke the old instance's write access.
+    await manager.reload(account)
+    adapter.token = "stale-token"
+    adapter._context_tokens_dirty = True
+    await adapter._save_account_state()
+    assert adapter._context_tokens_dirty is True
+    assert account["weixin_oc_token"] == "token"
+    save.assert_awaited_once_with()
+
     # Dashboard updates replace the config entry before terminating the old adapter.
+    adapter = manager.get_insts()[0]
+    assert isinstance(adapter, WeixinOCAdapter)
     replacement = {**account, "weixin_oc_token": "new-token"}
     astrbot_config["platform"][1] = replacement
     adapter._context_tokens_dirty = True
@@ -80,8 +91,8 @@ async def test_save_account_state_keeps_dirty_flag_for_concurrent_changes(update
         {"id": "weixin-test", "type": "weixin_oc"},
         {},
         asyncio.Queue(),
-        persist_account_state=persist,
     )
+    adapter.persist_state = persist
     adapter._context_tokens = {"user": "context-a"}
     adapter._context_tokens_dirty = True
 

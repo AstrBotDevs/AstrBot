@@ -7,7 +7,7 @@ import io
 import time
 import uuid
 from collections import deque
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypedDict, cast
@@ -31,11 +31,11 @@ from astrbot.api.platform import (
     AstrBotMessage,
     MessageMember,
     MessageType,
-    Platform,
     PlatformMetadata,
     register_platform_adapter,
 )
 from astrbot.core.platform.astr_message_event import MessageSesion
+from astrbot.core.platform.platform import StatefulPlatform
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.media_utils import (
     MEDIA_MIME_EXTENSIONS,
@@ -118,7 +118,7 @@ class WeixinOCReplyMeta:
     "个人微信",
     support_streaming_message=False,
 )
-class WeixinOCAdapter(Platform):
+class WeixinOCAdapter(StatefulPlatform[WeixinOCAccountState]):
     SESSION_TIMEOUT_ERRCODE = -14
     IMAGE_ITEM_TYPE = 2
     VOICE_ITEM_TYPE = 3
@@ -140,13 +140,9 @@ class WeixinOCAdapter(Platform):
         platform_config: dict,
         platform_settings: dict,
         event_queue: asyncio.Queue,
-        *,
-        persist_account_state: Callable[[WeixinOCAccountState], Awaitable[bool]]
-        | None = None,
     ) -> None:
         super().__init__(platform_config, event_queue)
 
-        self._persist_account_state = persist_account_state
         self.settings = platform_settings
         self.base_url: str = str(
             platform_config.get("weixin_oc_base_url", "https://ilinkai.weixin.qq.com")
@@ -605,9 +601,9 @@ class WeixinOCAdapter(Platform):
         }
         self.config.update(state)
         self._sync_client_state()
-        if self._persist_account_state is None:
+        if self.persist_state is None:
             return
-        committed = await self._persist_account_state(state)
+        committed = await self.persist_state(state)
         if committed and context_tokens_revision == self._context_tokens_revision:
             self._context_tokens_dirty = False
 
