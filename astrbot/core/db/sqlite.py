@@ -54,6 +54,11 @@ TxResult = T.TypeVar("TxResult")
 CRON_FIELD_NOT_SET = object()
 
 
+def _escape_like(value: str) -> str:
+    """Escape a literal inside a LIKE pattern with a backslash escape character."""
+    return value.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
+
+
 def _webchat_session_title_match(keyword: str):
     """Build a correlated EXISTS condition matching WebChat session titles.
 
@@ -67,14 +72,11 @@ def _webchat_session_title_match(keyword: str):
     Returns:
         A SQLAlchemy EXISTS expression usable inside a conversation query.
     """
+    suffix = literal("!").concat(col(PlatformSession.session_id))
     return (
         select(1)
-        .where(col(PlatformSession.display_name).ilike(f"%{keyword}%"))
-        .where(
-            col(ConversationV3.umo).like(
-                literal("%!").concat(col(PlatformSession.session_id)),
-            )
-        )
+        .where(col(PlatformSession.display_name).icontains(keyword, autoescape=True))
+        .where(func.substr(col(ConversationV3.umo), -func.length(suffix)) == suffix)
         .exists()
     )
 
@@ -88,7 +90,8 @@ def _conversation_content_match(keyword: str):
     Returns:
         A correlated, parameterized SQLite expression.
     """
-    return text("""EXISTS (
+    json_keyword = json.dumps(keyword, ensure_ascii=True)[1:-1]
+    return text(r"""EXISTS (
         WITH branch AS (
             SELECT e.type, e.payload FROM conversation_events e
             JOIN conversation_events tip ON tip.conversation_ref = conversations_v3.id
@@ -123,13 +126,12 @@ def _conversation_content_match(keyword: str):
                 ) ELSE json_extract(body, '$.content') END AS content
             FROM raw_messages WHERE NOT coalesce(json_extract(body, '$._no_save'), 0)
         )
-        SELECT 1 FROM searchable WHERE metadata LIKE :pattern OR content LIKE :pattern
-            OR metadata LIKE :escaped OR content LIKE :escaped
+        SELECT 1 FROM searchable
+        WHERE metadata LIKE :pattern ESCAPE '\' OR content LIKE :pattern ESCAPE '\'
+            OR metadata LIKE :escaped ESCAPE '\' OR content LIKE :escaped ESCAPE '\'
     )""").bindparams(
-        bindparam("pattern", f"%{keyword}%", unique=True),
-        bindparam(
-            "escaped", f"%{json.dumps(keyword, ensure_ascii=True)[1:-1]}%", unique=True
-        ),
+        bindparam("pattern", f"%{_escape_like(keyword)}%", unique=True),
+        bindparam("escaped", f"%{_escape_like(json_keyword)}%", unique=True),
     )
 
 
@@ -532,9 +534,15 @@ class SQLiteDatabase(BaseDatabase):
             if search_query:
                 conditions.append(
                     or_(
-                        col(ConversationV3.title).ilike(f"%{search_query}%"),
-                        col(ConversationV3.umo).ilike(f"%{search_query}%"),
-                        col(ConversationV3.conversation_id).ilike(f"%{search_query}%"),
+                        col(ConversationV3.title).icontains(
+                            search_query, autoescape=True
+                        ),
+                        col(ConversationV3.umo).icontains(
+                            search_query, autoescape=True
+                        ),
+                        col(ConversationV3.conversation_id).icontains(
+                            search_query, autoescape=True
+                        ),
                         _conversation_content_match(search_query),
                         _webchat_session_title_match(search_query),
                     )
@@ -543,7 +551,9 @@ class SQLiteDatabase(BaseDatabase):
             if keyword_query:
                 conditions.append(
                     or_(
-                        col(ConversationV3.title).ilike(f"%{keyword_query}%"),
+                        col(ConversationV3.title).icontains(
+                            keyword_query, autoescape=True
+                        ),
                         _conversation_content_match(keyword_query),
                         _webchat_session_title_match(keyword_query),
                     )
@@ -566,11 +576,7 @@ class SQLiteDatabase(BaseDatabase):
                 # Match the whole UMO or its platform segment only, so an id
                 # like "astrbot" does not swallow platforms such as
                 # "astrbotweb". Escape LIKE wildcards inside the id itself.
-                escaped = (
-                    exclude_id.replace("\\", "\\\\")
-                    .replace("%", r"\%")
-                    .replace("_", r"\_")
-                )
+                escaped = _escape_like(exclude_id)
                 conditions.append(
                     not_(
                         or_(
@@ -586,7 +592,9 @@ class SQLiteDatabase(BaseDatabase):
                 )
             umo_query = str(kwargs.get("umo_query") or "").strip()
             if umo_query:
-                conditions.append(col(ConversationV3.umo).ilike(f"%{umo_query}%"))
+                conditions.append(
+                    col(ConversationV3.umo).icontains(umo_query, autoescape=True)
+                )
 
             if conditions:
                 base_query = base_query.where(*conditions)
