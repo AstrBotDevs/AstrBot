@@ -14,6 +14,9 @@
         <div class="mb-4">
           {{ tm('dialogs.uninstall.message') }}
         </div>
+        <div v-if="external" class="text-body-2 text-medium-emphasis">
+          {{ tm('dialogs.uninstall.externalHint') }}
+        </div>
         
         <v-divider class="my-4"></v-divider>
         
@@ -43,7 +46,7 @@
           hide-details
         >
           <template v-slot:append>
-            <v-tooltip location="top">
+            <v-tooltip location="top" max-width="320">
               <template v-slot:activator="{ props }">
                 <v-icon v-bind="props" size="small" color="grey">mdi-information-outline</v-icon>
               </template>
@@ -96,6 +99,7 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  external: Boolean,
 });
 
 const emit = defineEmits(['update:modelValue', 'confirm', 'cancel']);

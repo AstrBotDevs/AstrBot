@@ -491,7 +491,7 @@ Backend handlers must still validate input. Do not trust paths, filenames, forma
 
 ## Troubleshooting {#debugging-tips}
 
-- View is missing: check that `views/<view_name>/index.html` exists, the plugin is enabled, and the plugin detail page has been refreshed.
+- If a view is missing, check that `views/<view_name>/index.html` exists and the plugin is enabled. After adding or renaming a view, reload the plugin and refresh its detail page.
 - Bridge is missing: make sure your script runs after the bridge SDK is injected; external `type="module"` scripts are recommended.
 - API is not matched: make sure the registered route includes the plugin name prefix, such as `/{PLUGIN_NAME}/stats`, while the View endpoint is `stats`.
 - Query or JSON is empty: pass GET values through `apiGet(endpoint, params)` and POST JSON through `apiPost(endpoint, body)`.

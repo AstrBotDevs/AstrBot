@@ -698,6 +698,8 @@ def fake_core_lifecycle():
 
     demo_plugin = StarMetadata(
         name="astrbot_plugin_demo",
+        module_path="data.plugins.astrbot_plugin_demo.main",
+        repo=None,
         author="demo",
         desc="Demo plugin",
         version="1.0.0",
@@ -713,7 +715,9 @@ def fake_core_lifecycle():
         if plugin_name == demo_plugin.name:
             demo_plugin.activated = True
 
-    async def reload_plugin(plugin_name: str | None = None):
+    async def reload_plugin(
+        plugin_name: str | None = None, *, config_only: bool = False
+    ):
         return True, f"reloaded {plugin_name or 'all'}"
 
     def validate_astrbot_version_specifier(version_spec: str):
@@ -758,6 +762,9 @@ def fake_core_lifecycle():
         platform_message_history_manager=SimpleNamespace(),
         plugin_manager=SimpleNamespace(
             context=SimpleNamespace(get_all_stars=lambda: [demo_plugin]),
+            get_runtime_status=lambda plugin: plugin._activity.snapshot(
+                plugin.runtime_kind, "ready"
+            ),
             failed_plugin_info=None,
             failed_plugin_dict={},
             turn_off_plugin=turn_off_plugin,
@@ -2387,6 +2394,7 @@ async def test_dashboard_alias_route_still_works_through_asgi_app(
 async def test_v1_plugins_accept_api_key(
     asgi_client: httpx.AsyncClient,
     fake_db: FakeDb,
+    fake_core_lifecycle,
 ):
     raw_key = "abk_fastapi_v1_plugin"
     fake_db.add_api_key(raw_key, scopes=["plugin"])
@@ -2400,6 +2408,17 @@ async def test_v1_plugins_accept_api_key(
     data = response.json()
     assert data["status"] == "ok"
     assert [item["name"] for item in data["data"]] == ["astrbot_plugin_demo"]
+
+    manager = fake_core_lifecycle.plugin_manager
+    manager.context.get_registered_star = Mock(return_value=None)
+    runtime = await asgi_client.get(
+        "/api/v1/plugins/astrbot_plugin_demo/runtime",
+        headers={"X-API-Key": raw_key},
+    )
+    assert runtime.status_code == 200
+    status = runtime.json()["data"]
+    assert status["kind"] == "in_process"
+    assert "runner" not in status
 
 
 @pytest.mark.asyncio
@@ -2482,6 +2501,92 @@ async def test_v1_plugin_validate_repo_uses_service(
         "url": "https://github.com/AstrBotDevs/astrbot-plugin-demo",
         "proxy": "https://proxy.example",
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("route", "runtime_kind"),
+    [
+        ("install/upload", "sdk"),
+        ("validate/upload", "in_process"),
+        ("validate/repo", "sdk"),
+    ],
+)
+async def test_plugin_install_is_bound_to_staging_and_single_use(
+    asgi_client, asgi_app, tmp_path, monkeypatch, route, runtime_kind
+):
+    """Keep both runtimes staged until an unexpired, single-use approval."""
+    from astrbot.core.star.star_tools import StarTools
+
+    monkeypatch.setattr(StarTools, "_context", None)
+    manager = PluginManager(SimpleNamespace(get_all_stars=lambda: []), {})
+    manager.plugin_store_path = str(tmp_path / "plugins")
+    manager.plugin_config_path = str(tmp_path / "config")
+    service = asgi_app.state.services.plugins
+    monkeypatch.setattr(service, "plugin_manager", manager)
+    metadata = "name: demo\nauthor: Local\ndesc: Demo\nversion: 1.0.0\n"
+    if runtime_kind == "sdk":
+        metadata += (
+            "schema_version: 2\n"
+            "runtime: {api: sdk, entrypoint: 'main:Star'}\n"
+            "capabilities: {optional: [{id: plugin.reload}]}\n"
+        )
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as package:
+        package.writestr("demo/metadata.yaml", metadata)
+        package.writestr("demo/main.py", "raise AssertionError('must never run')")
+    if route == "validate/repo":
+        async def download(_url, path):
+            Path(path).write_bytes(archive.getvalue())
+
+        monkeypatch.setattr(manager._updater, "_download_file", download)
+        request = {
+            "json": {
+                "repository": "https://github.com/example/demo",
+                "download_url": "https://example.com/demo.zip",
+                "stage": True,
+            }
+        }
+    else:
+        request = {"files": {"file": ("demo.zip", archive.getvalue())}}
+
+    endpoint = "/api/v1/plugins/install"
+    for action in ("cancel", "tamper", "expire"):
+        reply = await asgi_client.post(
+            f"/api/v1/plugins/{route}", headers=_jwt_headers(), **request
+        )
+        if route.startswith("validate/"):
+            assert reply.json()["status"] == "ok"
+        review = reply.json()["data"]["permission_review"]
+        assert review["runtime_kind"] == runtime_kind
+        assert not (tmp_path / "plugins" / "demo").exists()
+        token = review["token"]
+        pending = service._pending_installs[token]
+        staged = pending.package.package
+        assert staged.is_dir() and not manager.failed_plugin_dict
+        if runtime_kind == "sdk":
+            reload_cap = next(
+                c for c in review["capabilities"] if c["id"] == "plugin.reload"
+            )
+            assert not reload_cap["granted"]
+        else:
+            assert review["capabilities"] == []
+        if action == "tamper":
+            (staged / "main.py").write_text("pass", encoding="utf-8")
+        if action == "expire":
+            pending.timeout.cancel()
+            pending.timeout = asyncio.get_running_loop().call_at(0, lambda: None)
+        response = await asgi_client.post(
+            endpoint,
+            json={"token": token, "approve": action != "cancel"},
+            headers=_jwt_headers(),
+        )
+        assert response.json()["status"] == ("ok" if action == "cancel" else "error")
+        assert not staged.exists() and not (tmp_path / "plugins" / "demo").exists()
+        replay = await asgi_client.post(
+            endpoint, json={"token": token, "approve": True}, headers=_jwt_headers()
+        )
+        assert replay.json()["status"] == "error"
 
 
 @pytest.mark.asyncio
@@ -2615,7 +2720,10 @@ async def test_plugin_service_market_install_uses_registry_entry(
         proxy="",
         ignore_version_check=False,
         download_url="",
+        *,
+        preview=False,
     ):
+        assert not preview
         captured["repo_url"] = repo_url
         captured["proxy"] = proxy
         captured["ignore_version_check"] = ignore_version_check
@@ -3679,7 +3787,8 @@ async def test_v1_plugin_config_save_reports_reload_failure(
         [SimpleNamespace(name="demo", config=plugin_config)],
     )
 
-    async def reload_plugin(plugin_name):
+    async def reload_plugin(plugin_name, *, config_only):
+        assert config_only is True
         assert plugin_name == "demo"
         assert json.loads(config_path.read_text(encoding="utf-8-sig")) == {
             "endpoint": "new"

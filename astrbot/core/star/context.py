@@ -51,9 +51,8 @@ from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
 from astrbot.core.utils.plugin_kv_store import PluginStorage
 from astrbot.core.utils.plugin_scope import current_plugin_id
 
-from ..exceptions import ProviderNotFoundError
+from ..exceptions import EmptyModelOutputError, ProviderNotFoundError
 from .filter.command import CommandFilter
-from .filter.regex import RegexFilter
 from .plugin_service import PluginServiceRegistry
 from .star import StarMetadata, star_map, star_registry
 from .star_handler import EventType, StarHandlerMetadata, star_handlers_registry
@@ -294,8 +293,8 @@ class Context:
             The final LLMResponse after tool calls are completed.
 
         Raises:
-            ChatProviderNotFoundError: If the specified chat provider ID is not found
-            Exception: For other errors during LLM generation
+            ProviderNotFoundError: If the specified chat provider ID is not found.
+            EmptyModelOutputError: The agent did not produce a final response.
         """
         # Import here to avoid circular imports
         from astrbot.core.astr_agent_runtime.context import (
@@ -375,7 +374,7 @@ class Context:
             pass
         llm_resp = agent_runner.get_final_llm_resp()
         if not llm_resp:
-            raise Exception("Agent did not produce a final LLM response")
+            raise EmptyModelOutputError("Agent did not produce a final LLM response")
         return llm_resp
 
     async def get_current_chat_provider_id(self, umo: str) -> str:
@@ -931,14 +930,8 @@ class Context:
             异步处理函数会接收到额外的关键词参数：event: AstrMessageEvent, context: Context。
             该方法已弃用，请使用新的注册方式。
         """
-        md = StarHandlerMetadata(
-            event_type=EventType.OnLLMRequestEvent,
-            handler_full_name=func_obj.__module__ + "_" + func_obj.__name__,
-            handler_name=func_obj.__name__,
-            handler_module_path=func_obj.__module__,
-            handler=func_obj,
-            event_filters=[],
-            desc=desc,
+        md = StarHandlerMetadata.create(
+            EventType.OnLLMRequestEvent, func_obj, desc=desc
         )
         star_handlers_registry.append(md)
         self.provider_manager.llm_tools.add_func(name, func_args, desc, func_obj)
@@ -981,20 +974,14 @@ class Context:
         Note:
             推荐使用装饰器注册指令。该方法将在未来的版本中被移除。
         """
-        md = StarHandlerMetadata(
-            event_type=EventType.AdapterMessageEvent,
-            handler_full_name=awaitable.__module__ + "_" + awaitable.__name__,
-            handler_name=awaitable.__name__,
-            handler_module_path=awaitable.__module__,
-            handler=awaitable,
-            event_filters=[],
-            desc=desc,
+        md = StarHandlerMetadata.create(
+            EventType.AdapterMessageEvent, awaitable, desc=desc
         )
         if use_regex:
-            md.event_filters.append(RegexFilter(regex=command_name))
+            md.add_message_filters(regex=command_name)
         else:
-            md.event_filters.append(
-                CommandFilter(command_name=command_name, handler_md=md),
+            md.add_message_filters(
+                command=CommandFilter(command_name=command_name, handler_md=md)
             )
         star_handlers_registry.append(md)
 

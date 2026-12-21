@@ -16,8 +16,9 @@ from astrbot.core.agent.runners.dify.dify_agent_runner import DifyAgentRunner
 from astrbot.core.agent_input import matches_provider_wake_prefix
 from astrbot.core.astr_agent_runtime.history import ConversationHistoryObserver
 from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
+from astrbot.core.astr_agent_runtime.llm_stream import LLMStreamObservers
 from astrbot.core.conversation_mgr import ConversationManager
-from astrbot.core.message.components import Image, Record
+from astrbot.core.message.components import Image, Plain, Record
 from astrbot.core.message.message_event_result import (
     MessageChain,
     MessageEventResult,
@@ -59,22 +60,43 @@ async def run_third_party_agent(
     runner: "BaseAgentRunner",
     stream_to_general: bool = False,
     custom_error_message: str | None = None,
+    *,
+    stream_observers: LLMStreamObservers | None = None,
 ) -> AsyncGenerator[tuple[MessageChain, bool], None]:
-    """
-    运行第三方 agent runner 并转换响应格式
-    类似于 run_agent 函数，但专门处理第三方 agent runner
+    """Forward third-party runner output to the message pipeline.
+
+    Args:
+        runner: The initialized third-party runner.
+        stream_to_general: Deliver the final reply instead of live chunks.
+        custom_error_message: Optional replacement for runner errors.
+        stream_observers: Observers shared with the runner's response hooks.
+
+    Yields:
+        A message chain and whether it represents an error.
     """
     try:
         async for resp in runner.step_until_done(max_step=128):  # type: ignore[misc]
             if resp.type == "streaming_delta":
+                chain = resp.data["chain"]
+                if stream_observers is not None and stream_observers.active:
+                    text = "".join(
+                        c.text for c in chain.chain or () if isinstance(c, Plain)
+                    )
+                    if text:
+                        await stream_observers.publish(
+                            text, reasoning=chain.type == "reasoning"
+                        )
                 if stream_to_general:
                     continue
-                yield resp.data["chain"], False
+                yield chain, False
             elif resp.type == "llm_result":
                 if stream_to_general:
                     yield resp.data["chain"], False
             elif resp.type == "err":
                 yield resp.data["chain"], True
+        # Some runners finish without calling the final response hook.
+        if stream_observers is not None and stream_observers.active:
+            await stream_observers.finish()
     except Exception as e:
         logger.error(f"Third party agent runner error: {e}")
         err_msg = custom_error_message
@@ -195,18 +217,13 @@ class ThirdPartyAgentSubStage(Stage):
         *,
         runner: "BaseAgentRunner",
         event: AstrMessageEvent,
-        custom_error_message: str | None,
+        responses: AsyncGenerator[tuple[MessageChain, bool], None],
         close_runner_once: Callable[[], Awaitable[None]],
         mark_stream_consumed: Callable[[], None],
     ) -> AsyncGenerator[None, None]:
         aggregator = _RunnerResultAggregator()
 
         async def _stream_runner_chain() -> AsyncGenerator[MessageChain, None]:
-            responses = run_third_party_agent(
-                runner,
-                stream_to_general=False,
-                custom_error_message=custom_error_message,
-            )
             try:
                 mark_stream_consumed()
                 async for chain, is_error in responses:
@@ -245,15 +262,10 @@ class ThirdPartyAgentSubStage(Stage):
         *,
         runner: "BaseAgentRunner",
         event: AstrMessageEvent,
-        stream_to_general: bool,
-        custom_error_message: str | None,
+        responses: AsyncGenerator[tuple[MessageChain, bool], None],
     ) -> AsyncGenerator[None, None]:
         aggregator = _RunnerResultAggregator()
-        async for chain, is_error in run_third_party_agent(
-            runner,
-            stream_to_general=stream_to_general,
-            custom_error_message=custom_error_message,
-        ):
+        async for chain, is_error in responses:
             aggregator.add_chunk(chain, is_error)
             if is_error:
                 event.set_extra(THIRD_PARTY_RUNNER_ERROR_EXTRA_KEY, True)
@@ -382,6 +394,7 @@ class ThirdPartyAgentSubStage(Stage):
             and not event.platform_meta.support_streaming_message
         )
         streaming_used = streaming_response and not stream_to_general
+        stream_observers = LLMStreamObservers(event) if streaming_response else None
 
         runner_closed = False
         stream_consumed = False
@@ -393,6 +406,9 @@ class ThirdPartyAgentSubStage(Stage):
                 return
             runner_closed = True
             try:
+                # Successful runs already drained observers before on_llm_response.
+                if stream_observers is not None:
+                    await stream_observers.finish(cancel=True)
                 if event_writer and event_writer.turn_id:
                     final = runner.get_final_llm_resp()
                     status = (
@@ -442,11 +458,20 @@ class ThirdPartyAgentSubStage(Stage):
                     context=astr_agent_ctx,
                     tool_call_timeout=120,
                 ),
-                agent_hooks=MainAgentHooks(context_observer=context_observer),
+                agent_hooks=MainAgentHooks(
+                    context_observer=context_observer,
+                    stream_observers=stream_observers,
+                ),
                 provider_config=self.ctx.astrbot_config["agent"]["config"],
                 streaming=streaming_response,
             )
 
+            responses = run_third_party_agent(
+                runner,
+                stream_to_general=stream_to_general,
+                custom_error_message=custom_error_message,
+                stream_observers=stream_observers,
+            )
             if streaming_used:
                 stream_watchdog_task = _start_stream_watchdog(
                     timeout_sec=self.stream_consumption_close_timeout_sec,
@@ -456,7 +481,7 @@ class ThirdPartyAgentSubStage(Stage):
                 async for _ in self._handle_streaming_response(
                     runner=runner,
                     event=event,
-                    custom_error_message=custom_error_message,
+                    responses=responses,
                     close_runner_once=close_runner_once,
                     mark_stream_consumed=mark_stream_consumed,
                 ):
@@ -465,8 +490,7 @@ class ThirdPartyAgentSubStage(Stage):
                 async for _ in self._handle_non_streaming_response(
                     runner=runner,
                     event=event,
-                    stream_to_general=stream_to_general,
-                    custom_error_message=custom_error_message,
+                    responses=responses,
                 ):
                     yield
         finally:

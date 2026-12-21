@@ -1166,8 +1166,9 @@ class ConfigFileService:
             raise ValueError(f"格式校验未通过: {errors}")
         metadata.config.save_config(post_configs)
         try:
-            success, error_message = await self.core_lifecycle.plugin_manager.reload(
-                plugin_name
+            plugin_manager = self.core_lifecycle.plugin_manager
+            success, error_message = await plugin_manager.reload(
+                plugin_name, config_only=True
             )
         except Exception as exc:
             logger.exception(

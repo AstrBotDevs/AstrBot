@@ -2286,6 +2286,30 @@ paths:
         "200":
           $ref: "#/components/responses/Ok"
 
+  /api/v1/plugins/{plugin_id}/runtime:
+    get:
+      tags: [Plugins]
+      summary: Get plugin runtime status
+      description: Read a local snapshot by installation directory or registered name. Does not contact the plugin.
+      operationId: getPluginRuntime
+      x-astrbot-scope: plugin
+      parameters:
+        - $ref: "#/components/parameters/PluginId"
+      responses:
+        "200":
+          description: Current runtime state, or a plugin lookup error
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessEnvelope"
+                      - type: object
+                        properties:
+                          data:
+                            $ref: "#/components/schemas/PluginRuntimeStatus"
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+
   /api/v1/plugins/{plugin_id}/config:
     get:
       tags: [Plugins]
@@ -2499,7 +2523,7 @@ paths:
               $ref: "#/components/schemas/PluginUpdateRequest"
       responses:
         "200":
-          $ref: "#/components/responses/Ok"
+          $ref: "#/components/responses/PluginInstallResult"
 
   /api/v1/plugins/update:
     post:
@@ -2515,7 +2539,7 @@ paths:
               $ref: "#/components/schemas/PluginBatchUpdateRequest"
       responses:
         "200":
-          $ref: "#/components/responses/Ok"
+          $ref: "#/components/responses/PluginInstallResult"
 
   /api/v1/plugins/version-support/check:
     post:
@@ -2536,7 +2560,12 @@ paths:
   /api/v1/plugins/validate/repo:
     post:
       tags: [Plugins]
-      summary: Validate a plugin repository before installation
+      summary: Check a repository or stage a plugin for installation
+      description: |
+        By default, return repository metadata and AstrBot version compatibility
+        without retaining the package. Set stage to true for repository or
+        marketplace installs to receive data.permission_review for the exact
+        package. Submit its token to POST /api/v1/plugins/install.
       operationId: validatePluginRepo
       x-astrbot-scope: plugin
       requestBody:
@@ -2547,7 +2576,55 @@ paths:
               $ref: "#/components/schemas/PluginValidateRepoRequest"
       responses:
         "200":
-          $ref: "#/components/responses/Ok"
+          description: Repository metadata or a staged package awaiting confirmation
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessEnvelope"
+                      - type: object
+                        properties:
+                          data:
+                            oneOf:
+                              - $ref: "#/components/schemas/StagedPlugin"
+                              - type: object
+                                required: [name, version, astrbot_version_supported]
+                                properties:
+                                  name: {type: string}
+                                  version: {type: string}
+                                  author: {type: string}
+                                  repo: {type: string}
+                                  astrbot_version_supported: {type: boolean}
+                                  astrbot_support_message: {type: [string, "null"]}
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/plugins/validate/upload:
+    post:
+      tags: [Plugins]
+      summary: Validate and stage a plugin ZIP for installation
+      operationId: validatePluginUpload
+      x-astrbot-scope: plugin
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/PluginUploadInstallRequest"
+      responses:
+        "200":
+          description: A staged package awaiting confirmation
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/SuccessEnvelope"
+                      - type: object
+                        properties:
+                          data:
+                            $ref: "#/components/schemas/StagedPlugin"
+                  - $ref: "#/components/schemas/ErrorEnvelope"
 
   /api/v1/plugins/failed:
     get:
@@ -2595,6 +2672,36 @@ paths:
         "200":
           $ref: "#/components/responses/Ok"
 
+  /api/v1/plugins/install:
+    post:
+      tags: [Plugins]
+      summary: Approve or discard a staged plugin
+      description: |
+        Pass a single-use token from data.permission_review within ten minutes.
+        Set approve to true to install the validated package or false to discard it.
+      operationId: installPlugin
+      x-astrbot-scope: plugin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, approve]
+              properties:
+                token: {type: string, minLength: 1, maxLength: 128}
+                approve: {type: boolean}
+              additionalProperties: false
+      responses:
+        "200":
+          description: Installation result or cancellation acknowledgement
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+
   /api/v1/plugins/install/github:
     post:
       tags: [Plugins]
@@ -2609,7 +2716,7 @@ paths:
               $ref: "#/components/schemas/PluginRepositoryInstallRequest"
       responses:
         "200":
-          $ref: "#/components/responses/Ok"
+          $ref: "#/components/responses/PluginInstallResult"
   /api/v1/plugins/install/git:
     post:
       tags: [Plugins]
@@ -2624,7 +2731,7 @@ paths:
               $ref: "#/components/schemas/PluginRepositoryInstallRequest"
       responses:
         "200":
-          $ref: "#/components/responses/Ok"
+          $ref: "#/components/responses/PluginInstallResult"
   /api/v1/plugins/install/url:
     post:
       tags: [Plugins]
@@ -2639,7 +2746,7 @@ paths:
               $ref: "#/components/schemas/PluginUrlInstallRequest"
       responses:
         "200":
-          $ref: "#/components/responses/Ok"
+          $ref: "#/components/responses/PluginInstallResult"
 
   /api/v1/plugins/install/upload:
     post:
@@ -2655,7 +2762,7 @@ paths:
               $ref: "#/components/schemas/PluginUploadInstallRequest"
       responses:
         "200":
-          $ref: "#/components/responses/Ok"
+          $ref: "#/components/responses/PluginInstallResult"
 
   /api/v1/plugins/market:
     get:
@@ -5769,6 +5876,25 @@ components:
       bearerFormat: JWT
 
   responses:
+    PluginInstallResult:
+      description: |
+        A pending SDK installation returns status=error and data.permission_review.
+        In a batch, each pending result contains its own permission_review.
+        Submit a decision per token before treating that operation as successful.
+      content:
+        application/json:
+          schema:
+            anyOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - allOf:
+                  - $ref: "#/components/schemas/ErrorEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          permission_review:
+                            $ref: "#/components/schemas/PluginPermissionReview"
     Ok:
       description: Standard AstrBot success response
       content:
@@ -6090,6 +6216,117 @@ components:
     BotCleanupTarget:
       type: string
       enum: [custom_rules, preferences, routing, cron_jobs, conversations, message_history, traces, stats]
+    StagedPlugin:
+      type: object
+      description: The package is held for ten minutes. In-process plugins have an empty SDK permission list.
+      required: [permission_review]
+      properties:
+        permission_review:
+          $ref: "#/components/schemas/PluginPermissionReview"
+    PluginPermissionReview:
+      type: object
+      required: [token, name, author, version, previous_version, runtime_kind, capabilities]
+      properties:
+        runtime_kind: {type: string, enum: [in_process, sdk]}
+        token: {type: string}
+        name: {type: string}
+        author: {type: string}
+        version: {type: string}
+        previous_version: {type: [string, "null"]}
+        capabilities:
+          type: array
+          items:
+            type: object
+            required: [id, type, required, granted, added, targets]
+            properties:
+              id: {type: string}
+              type: {type: string, enum: [basic, special]}
+              required: {type: boolean}
+              granted: {type: boolean}
+              added: {type: boolean}
+              targets:
+                type: array
+                items: {type: string}
+
+    PluginRuntimeStatus:
+      type: object
+      description: Timestamps use Unix seconds. Durations use monotonic seconds. Counters reset on plugin reload.
+      required: [kind, state, started_at, uptime_seconds, calls, last_error]
+      properties:
+        kind:
+          type: string
+          enum: [in_process, sdk]
+        state:
+          type: string
+          enum: [starting, waiting_connection, waiting_dependency, ready, restarting, disconnected, circuit_open, stopped, failed]
+        started_at:
+          type: [number, "null"]
+        uptime_seconds:
+          type: [number, "null"]
+        calls:
+          type: object
+          required: [total, failed, cancelled, active, oldest]
+          properties:
+            total:
+              type: integer
+            failed:
+              type: integer
+            cancelled:
+              type: integer
+            active:
+              type: integer
+            oldest:
+              type: array
+              maxItems: 5
+              items:
+                type: object
+                required: [id, operation, elapsed_seconds]
+                properties:
+                  id:
+                    type: string
+                  operation:
+                    type: string
+                  elapsed_seconds:
+                    type: number
+        last_error:
+          type: [object, "null"]
+          required: [at, code]
+          properties:
+            at:
+              type: number
+            code:
+              type: string
+            operation:
+              type: string
+            invocation_id:
+              type: string
+        runner:
+          type: object
+          description: Present when a supervisor exists. Version information reflects the last verified connection.
+          required: [transport, protocol_version, sdk_version, supported_sdk_versions, last_heartbeat_at, missed_heartbeats, restart_count, next_retry_at, last_exit_code]
+          properties:
+            transport:
+              type: string
+              enum: [stdio, websocket]
+            protocol_version:
+              type: [integer, "null"]
+            sdk_version:
+              type: [string, "null"]
+              description: Version of the astrbot-sdk package reported by the Runner.
+            supported_sdk_versions:
+              type: string
+              description: PEP 440 range of astrbot-sdk package versions supported by Core.
+            last_heartbeat_at:
+              type: [number, "null"]
+            missed_heartbeats:
+              type: integer
+            restart_count:
+              type: integer
+              description: Successful restarts or redials since the first connection.
+            next_retry_at:
+              type: [number, "null"]
+            last_exit_code:
+              type: [integer, "null"]
     RuntimeInfo:
       type: object
       description: The AstrBot backend runtime, including when running inside a container. Values are captured at application startup.
@@ -6618,6 +6855,9 @@ components:
           nullable: true
         activated:
           type: boolean
+        external:
+          type: boolean
+          description: Whether the plugin runs on an external Runner that manages its own files.
         failed:
           type: boolean
           description: Whether the installed plugin failed to load. Disabled plugins can still have failed set to false.
@@ -6749,6 +6989,18 @@ components:
         url:
           type: string
         proxy:
+          type: string
+        stage:
+          type: boolean
+          default: false
+          description: Retain the validated package for confirmation instead of only inspecting metadata.
+        download_url:
+          type: string
+        install_method:
+          type: string
+        registry_url:
+          type: [string, "null"]
+        market_plugin_id:
           type: string
       additionalProperties: false
 

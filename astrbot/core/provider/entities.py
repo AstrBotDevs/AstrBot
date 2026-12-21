@@ -220,6 +220,12 @@ class ProviderRequest:
     """附加的上次请求后工具调用的结果。参考: https://platform.openai.com/docs/guides/function-calling#handling-function-calls"""
     model: str | None = None
     """模型名称，为 None 时使用提供商的默认模型"""
+    provider_id: str | None = field(default=None, init=False, compare=False)
+    """Provider selected for the request hook, before any retries."""
+    _provider_id_override: str | None = field(
+        default=None, init=False, compare=False, repr=False
+    )
+    """Explicit SDK selection. Legacy writes to provider_id remain informational."""
     _plugin_id: str | None = field(default=None, init=False, repr=False)
 
     def __repr__(self) -> str:
@@ -450,6 +456,19 @@ class TokenUsage:
             input_cached=self.input_cached - other.input_cached,
             output=self.output - other.output,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class LLMChunk:
+    """A read-only increment of the model's output.
+
+    Attributes:
+        delta: New response text, empty for a reasoning-only chunk.
+        reasoning_delta: New reasoning text when exposed by the model.
+    """
+
+    delta: str
+    reasoning_delta: str | None = None
 
 
 @dataclass

@@ -39,6 +39,10 @@ from astrbot.core.utils.session_lock import SessionLockManager
 DELETION_TIMEOUT_SECONDS = 35
 
 
+class ConversationNotFoundError(ValueError):
+    """The requested conversation is missing or inaccessible to the session."""
+
+
 class ConversationManager:
     """负责管理会话与 LLM 的对话，某个会话当前正在用哪个对话。"""
 
@@ -335,9 +339,11 @@ class ConversationManager:
 
         """
         async with self._selection_locks.acquire_lock(unified_msg_origin):
-            target = await self.db.get_conversation_by_id(conversation_id)
-            if target is None or target.user_id != unified_msg_origin:
-                raise ValueError("Conversation not found or inaccessible")
+            owner = await self.db.get_main_conversation_owner(conversation_id)
+            if owner is None or owner != unified_msg_origin:
+                raise ConversationNotFoundError(
+                    "Conversation not found or inaccessible"
+                )
             self.session_conversations[unified_msg_origin] = conversation_id
             await sp.session_put(unified_msg_origin, "sel_conv_id", conversation_id)
 
@@ -568,6 +574,8 @@ class ConversationManager:
         title: str | None = None,
         persona_id: str | None = None,
         token_usage: int | None = None,
+        *,
+        expected_revision: ConversationRevision | None = None,
     ) -> None:
         """更新会话的对话.
 
@@ -576,8 +584,22 @@ class ConversationManager:
             conversation_id (str): 对话 ID, 是 uuid 格式的字符串
             history (List[Dict]): 对话历史记录, 是一个字典列表, 每个字典包含 role 和 content 字段
             token_usage (int | None): token 使用量。None 表示不更新
+            expected_revision: Optional required event log revision for the write.
 
         """
+        if not conversation_id:
+            # 如果没有提供 conversation_id，则获取当前的
+            conversation_id = await self.get_curr_conversation_id(unified_msg_origin)
+        if conversation_id:
+            await self.db.update_conversation(
+                cid=conversation_id,
+                title=title,
+                persona_id=persona_id,
+                content=history,
+                token_usage=token_usage,
+                expected_revision=expected_revision,
+                return_result=False,
+            )
         if persona_id is not None:
             runtime = (
                 self.acm.get_conf(unified_msg_origin).get("agent", {}).get("runtime")
@@ -590,17 +612,6 @@ class ConversationManager:
                 else "agent.config.persona_id"
             )
             await update_overrides(unified_msg_origin, {path: persona_id or None})
-        if not conversation_id:
-            # 如果没有提供 conversation_id，则获取当前的
-            conversation_id = await self.get_curr_conversation_id(unified_msg_origin)
-        if conversation_id:
-            await self.db.update_conversation(
-                cid=conversation_id,
-                title=title,
-                persona_id=persona_id,
-                content=history,
-                token_usage=token_usage,
-            )
 
     @deprecated(reason="Use update_conversation() with the title parameter instead.")
     async def update_conversation_title(

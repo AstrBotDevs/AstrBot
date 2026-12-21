@@ -11,6 +11,7 @@ from astrbot.core.pipeline.context_utils import call_event_hook
 from astrbot.core.star.star_handler import EventType
 
 if TYPE_CHECKING:
+    from astrbot.core.astr_agent_runtime.llm_stream import LLMStreamObservers
     from astrbot.core.provider.entities import ProviderRequest
 
 
@@ -22,15 +23,18 @@ class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
         request: "ProviderRequest | None" = None,
         *,
         context_observer: ConversationHistoryObserver | None = None,
+        stream_observers: "LLMStreamObservers | None" = None,
     ) -> None:
         """Bind hooks to the prepared native request when one is available.
 
         Args:
             request: Native request with conversation and tool settings.
             context_observer: Host observer for plugin context mutations.
+            stream_observers: Third-party stream to drain before the final response.
         """
         self._request = request
         self._context_observer = context_observer
+        self._stream_observers = stream_observers
 
     @staticmethod
     def _is_subagent(run_context: ContextWrapper[AstrAgentContext]) -> bool:
@@ -60,6 +64,8 @@ class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
     async def on_llm_response(self, run_context, llm_response) -> None:
         if self._is_subagent(run_context):
             return
+        if self._stream_observers is not None:
+            await self._stream_observers.finish()
         if llm_response.reasoning_content:
             # we will use this in result_decorate stage to inject reasoning content to chain
             run_context.context.event.set_extra(

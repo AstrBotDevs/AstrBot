@@ -1202,3 +1202,66 @@ async def test_file_edit_still_decodes_escapes_when_the_text_does_not_match(
 
     assert "Replaced 1 occurrence" in result
     assert (workspace / "notes.txt").read_text(encoding="utf-8") == "alpha\ngamma\n"
+
+
+@pytest.mark.asyncio
+async def test_restricted_sdk_reads_require_a_live_authorized_skill(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+):
+    from astrbot.core.skills.skill_manager import SkillManager
+    from astrbot.core.star import star
+    from astrbot.core.star.star import PluginRuntimeKind, StarMetadata
+
+    _setup_local_fs_tools(monkeypatch, tmp_path)
+    assets = tmp_path.resolve() / "sdk_assets" / "alice" / "demo"
+    cache = assets / ".resources" / "slot"
+    active = cache / "skills" / "verified"
+    reference = active / "references" / "format.md"
+    blocked = (
+        assets / ".history" / "attachment.bin",
+        assets / "upload.bin",
+        cache / "views" / "page.html",
+        cache / "skills" / "stale" / "SKILL.md",
+        tmp_path / "plugins" / "remote" / "skills" / "SKILL.md",
+        tmp_path / "plugins" / "denied" / "skills" / "SKILL.md",
+    )
+    for path in (*blocked, active / "SKILL.md", reference):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("Skill content", encoding="utf-8")
+    remote = StarMetadata(
+        name="demo",
+        author="alice",
+        root_dir_name="remote",
+        runtime_kind=PluginRuntimeKind.SDK,
+        _external=True,
+        skills={"report": active},
+    )
+    denied = StarMetadata(
+        name="denied",
+        root_dir_name="denied",
+        runtime_kind=PluginRuntimeKind.SDK,
+    )
+    monkeypatch.setattr(star, "star_registry", [remote, denied])
+    manager = SkillManager(
+        skills_root=str(tmp_path / "skills"), plugins_root=str(tmp_path / "plugins")
+    )
+    (skill,) = manager.list_skills()
+    assert skill.plugin_id == "alice/demo" and skill.name == "report"
+
+    context = _make_context(role="member")
+    read = fs_tools.FileReadTool().call
+    context.context.plugin_skills = []
+    assert "Read access is restricted" in await read(context, path=str(reference))
+    context.context.plugin_skills = [skill]
+    assert await read(context, path=str(reference)) == "Skill content"
+    for path in blocked:
+        assert "Read access is restricted" in await read(context, path=str(path))
+    result = await fs_tools.FileWriteTool().call(
+        context, path=str(reference), content="Changed"
+    )
+    assert "Write access is restricted" in result
+    assert reference.read_text(encoding="utf-8") == "Skill content"
+
+    remote.skills = None
+    assert not manager.list_skills()
+    assert "Read access is restricted" in await read(context, path=str(reference))

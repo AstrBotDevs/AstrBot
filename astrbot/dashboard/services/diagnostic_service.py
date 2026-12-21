@@ -369,6 +369,7 @@ def collect_diagnostics(
         # silently including log text with an incomplete credential dictionary.
         for plugin in plugin_manager.context.get_all_stars():
             redactor.collect(getattr(plugin, "config", None))
+            runtime = plugin_manager.get_runtime_status(plugin)
             plugins.append(
                 {
                     "name": plugin.name,
@@ -376,7 +377,8 @@ def collect_diagnostics(
                     "version": plugin.version,
                     "repo": plugin.repo,
                     "enabled": plugin.activated,
-                    "loaded": getattr(plugin, "star_cls", None) is not None,
+                    "loaded": runtime["state"] == "ready",
+                    "runtime": runtime,
                     "builtin": plugin.reserved,
                 }
             )

@@ -27,6 +27,7 @@ from astrbot.core.star.plugin_service import (
     PluginServiceRegistry,
     ServiceUnavailableError,
 )
+from astrbot.core.star.runtime.base import is_plugin_llm_tool
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
 from astrbot.core.star.star_manager import (
@@ -75,6 +76,9 @@ def test_load_plugin_config_schema_reports_invalid_json(tmp_path: Path):
 
 
 class MockStar:
+    _external = False
+    runtime_kind = star_manager_module.PluginRuntimeKind.IN_PROCESS
+
     def __init__(self):
         self.root_dir_name = TEST_PLUGIN_DIR
         self.name = TEST_PLUGIN_NAME
@@ -431,6 +435,7 @@ def plugin_manager_pm(tmp_path, monkeypatch):
 
     # Patch paths to use tmp_path
     monkeypatch.setattr(pm, "plugin_store_path", str(plugin_dir))
+    monkeypatch.setattr(pm, "reserved_plugin_path", str(tmp_path / "reserved"))
     monkeypatch.setattr(
         "astrbot.core.star.star_manager.get_astrbot_plugin_path",
         lambda: str(plugin_dir),
@@ -461,6 +466,7 @@ async def resource_preferences(tmp_path, monkeypatch):
     monkeypatch.setattr(resource_settings, "sp", preferences)
     monkeypatch.setattr(command_management, "db_helper", database)
     monkeypatch.setattr(star_manager_module, "db_helper", database)
+    monkeypatch.setattr("astrbot.core.utils.plugin_kv_store.sp", preferences)
     try:
         yield preferences
     finally:
@@ -637,9 +643,6 @@ async def test_plugin_dependency_activation_and_provider_changes(
 
     monkeypatch.setattr(plugin_manager_pm, "context", mock_context)
     monkeypatch.setattr(star_manager_module, "sync_command_configs", AsyncMock())
-    monkeypatch.setattr(plugin_manager_pm, "_get_plugin_modules", lambda: [
-        {"pname": folder, "module": "main"} for folder in manifests
-    ])
     data = ModuleType("data")
     data.__path__ = [str(plugin_root.parent)]
     plugins = ModuleType("data.plugins")
@@ -1769,6 +1772,36 @@ async def test_reload_failed_plugin_dependency_install_flow(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["absolute", "directory_link", "metadata.yaml"])
+async def test_failed_reload_rejects_paths_outside_plugin(
+    plugin_manager_pm, tmp_path, monkeypatch, target
+):
+    manager = plugin_manager_pm
+    manager.plugin_config_path = str(tmp_path)
+    plugin = Path(manager.plugin_store_path) / TEST_PLUGIN_DIR
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    name = str(outside) if target == "absolute" else plugin.name
+    if target != "absolute":
+        link = plugin
+        if target == "metadata.yaml":
+            plugin.mkdir()
+            link, outside = plugin / target, outside / target
+            outside.touch()
+        try:
+            link.symlink_to(outside, target_is_directory=outside.is_dir())
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                pytest.skip("Windows symlink privilege is unavailable")
+            raise
+    manager.failed_plugin_dict[name] = {"error": "init failed"}
+    monkeypatch.setattr(manager, "load", AsyncMock(return_value=(True, None)))
+
+    success, _ = await manager.reload_failed_plugin(name)
+    assert not success and name in manager.failed_plugin_dict
+
+
+@pytest.mark.asyncio
 async def test_reload_star_only_loads_the_named_star(plugin_manager_pm, monkeypatch):
     context = Context.__new__(Context)
     context._star_manager = plugin_manager_pm
@@ -1821,7 +1854,9 @@ async def test_reload_star_loads_a_new_plugin_from_its_matching_directory(
         assert await context.reload_star(name) == (True, None)
         assert context.get_registered_star(name).star_cls is not None
     finally:
-        manager._purge_modules(root_dir_name=name)
+        if plugin := context.get_registered_star(name):
+            await manager._terminate_plugin(plugin)
+            await manager._unbind_plugin(name, plugin.module_path)
         _clear_star_runtime_state()
 
 
@@ -1919,11 +1954,9 @@ async def test_turn_plugin_toggles_llm_tools_from_plugin_child_module(
         SETTINGS_SCOPE, "legacy", "inactivated_llm_tools", [disabled_tool.name]
     )
 
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin.root_dir_name, "module": "main"}],
-    )
+    directory = Path(plugin_manager_pm.plugin_store_path) / plugin.root_dir_name
+    directory.mkdir(exist_ok=True)
+    (directory / "main.py").touch()
     monkeypatch.setattr(
         plugin_manager_pm,
         "_import_plugin_with_dependency_recovery",
@@ -1972,14 +2005,9 @@ def test_is_plugin_llm_tool_requires_module_boundary():
         handler_module_path="data.plugins.weather.main_extra.tools.search",
     )
 
-    assert PluginManager._is_plugin_llm_tool(plugin_tool, plugin_module_path) is True
-    assert (
-        PluginManager._is_plugin_llm_tool(child_module_tool, plugin_module_path) is True
-    )
-    assert (
-        PluginManager._is_plugin_llm_tool(prefixed_module_tool, plugin_module_path)
-        is False
-    )
+    assert is_plugin_llm_tool(plugin_tool, plugin_module_path) is True
+    assert is_plugin_llm_tool(child_module_tool, plugin_module_path) is True
+    assert is_plugin_llm_tool(prefixed_module_tool, plugin_module_path) is False
 
 
 @pytest.mark.asyncio
@@ -2116,7 +2144,6 @@ async def test_load_applies_manual_inactivation_to_non_plugin_tools(
         SETTINGS_SCOPE, "legacy", "inactivated_llm_tools", [manual_tool.name]
     )
 
-    monkeypatch.setattr(plugin_manager_pm, "_get_plugin_modules", lambda: [])
     monkeypatch.setattr(star_manager_module, "sync_command_configs", AsyncMock())
 
     try:
@@ -2183,7 +2210,7 @@ async def test_load_reports_unregistered_plugin_without_index_error(
 
     assert success is False
     assert error is not None
-    assert "未通过 Star 注册" in error
+    assert f"Plugin {plugin_name} did not register with Star" in error
     assert "list index out of range" not in error
     assert plugin_name in plugin_manager_pm.failed_plugin_dict
 
@@ -3266,7 +3293,7 @@ async def test_uninstall_plugin_reads_plugin_id_from_metadata(
     )
 
     async def mock_cleanup(
-        *, root_dir_name, plugin_label, plugin_id, delete_config, delete_data
+        *, root_dir_name, plugin_label, plugin_id, **_options
     ):
         cleanup_calls.append(
             {
@@ -3315,7 +3342,7 @@ async def test_uninstall_plugin_handles_disabled_plugin_with_plugin_id(
     )
 
     async def mock_cleanup(
-        *, root_dir_name, plugin_label, plugin_id, delete_config, delete_data
+        *, root_dir_name, plugin_label, plugin_id, **_options
     ):
         cleanup_calls.append(
             {
@@ -3338,6 +3365,24 @@ async def test_uninstall_plugin_handles_disabled_plugin_with_plugin_id(
 
 
 @pytest.mark.asyncio
+async def test_failed_uninstall_rejects_nested_installation_name(
+    plugin_manager_pm: PluginManager,
+):
+    manager = plugin_manager_pm
+    name = "other_plugin/nested"
+    nested = Path(manager.plugin_store_path) / name
+    manager.plugin_config_path = str(Path(manager.plugin_store_path).parent / "config")
+    nested.mkdir(parents=True)
+    manager.failed_plugin_dict[name] = {"error": "init failed"}
+
+    with pytest.raises(ValueError, match="Invalid plugin directory"):
+        await manager.uninstall_failed_plugin(name, delete_config=True, delete_data=True)
+
+    assert nested.is_dir()
+    assert name in manager.failed_plugin_dict
+
+
+@pytest.mark.asyncio
 async def test_uninstall_failed_plugin_passes_plugin_id_from_record(
     plugin_manager_pm: PluginManager, monkeypatch
 ):
@@ -3355,7 +3400,7 @@ async def test_uninstall_failed_plugin_passes_plugin_id_from_record(
     )
 
     async def mock_cleanup(
-        *, root_dir_name, plugin_label, plugin_id, delete_config, delete_data
+        *, root_dir_name, plugin_label, plugin_id, **_options
     ):
         cleanup_calls.append(
             {
@@ -3394,7 +3439,7 @@ async def test_uninstall_failed_plugin_without_plugin_id_in_record(
     )
 
     async def mock_cleanup(
-        *, root_dir_name, plugin_label, plugin_id, delete_config, delete_data
+        *, root_dir_name, plugin_label, plugin_id, **_options
     ):
         cleanup_calls.append(
             {
@@ -3488,11 +3533,9 @@ async def test_load_syncs_existing_metadata_activation_from_preferences(
     async def mock_sync_command_configs():
         return None
 
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin_name, "module": "main"}],
-    )
+    directory = Path(plugin_manager_pm.plugin_store_path) / plugin_name
+    directory.mkdir(exist_ok=True)
+    (directory / "main.py").touch()
     monkeypatch.setattr(
         plugin_manager_pm,
         "_import_plugin_with_dependency_recovery",
@@ -3678,11 +3721,9 @@ async def test_turn_on_plugin_after_deactivated_reload_reactivates_tools(
     original_func_list = llm_tools.func_list
     llm_tools.func_list = [plugin_tool]
     await resource_preferences.global_put("inactivated_plugins", [module_path])
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin_name, "module": "main"}],
-    )
+    directory = Path(plugin_manager_pm.plugin_store_path) / plugin_name
+    directory.mkdir(exist_ok=True)
+    (directory / "main.py").touch()
     monkeypatch.setattr(
         plugin_manager_pm,
         "_import_plugin_with_dependency_recovery",
@@ -3781,11 +3822,9 @@ async def test_repeated_deactivated_loads_bind_handlers_once_when_activated(
     async def mock_sync_command_configs():
         return None
 
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin_name, "module": "main"}],
-    )
+    directory = Path(plugin_manager_pm.plugin_store_path) / plugin_name
+    directory.mkdir(exist_ok=True)
+    (directory / "main.py").touch()
     monkeypatch.setattr(
         plugin_manager_pm,
         "_import_plugin_with_dependency_recovery",

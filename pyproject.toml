@@ -72,6 +72,7 @@ dependencies = [
   "pywin32>=306 ; sys_platform == 'win32'",
   "pyotp>=2.9.0",
   "reportlab>=5.0.0",
+  "uv>=0.9",
   "xlrd>=2.0.2",
   "opentelemetry-api>=1.45.1,<2",
   "opentelemetry-sdk>=1.45.1,<2",
@@ -79,6 +80,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+  "astrbot-sdk @ git+https://github.com/AstrBotDevs/astrbot-sdk.git@14365ecf98188eaab0ca087e74d4ae27a9480720",
   "commitizen>=4.9.1",
   "pytest>=9.1.0",
   "pytest-asyncio>=1.1.0",

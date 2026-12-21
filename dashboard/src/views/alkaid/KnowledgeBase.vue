@@ -432,6 +432,7 @@
 </template>
 
 <script>
+import { reviewPluginInstall } from '@/views/extension/reviewPluginInstall';
 import { pluginApi, pluginExtensionApi, providerApi } from '@/api/v1';
 import ConsoleDisplayer from '@/components/shared/ConsoleDisplayer.vue';
 import { useModuleI18n } from '@/i18n/composables';
@@ -689,7 +690,8 @@ export default {
             try {
                 const response = await pluginApi.update('astrbot_plugin_knowledge_base', {
                     proxy: this.getSelectedGitHubProxy()
-                });
+                }).then(reviewPluginInstall);
+                if (!response) return;
 
                 if (response.data.status === 'ok') {
                     this.showSnackbar(this.tm('messages.updateSuccess'), 'success');
@@ -714,7 +716,9 @@ export default {
                 repository: "https://github.com/lxfight/astrbot_plugin_knowledge_base",
                 proxy: this.getSelectedGitHubProxy()
             })
+                .then(reviewPluginInstall)
                 .then(response => {
+                    if (!response) return;
                     if (response.data.status === 'ok') {
                         this.checkPlugin();
                     } else {

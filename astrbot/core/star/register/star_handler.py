@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from functools import wraps
 from typing import Any
 
 import docstring_parser
 
 from astrbot.core import logger
 from astrbot.core.agent.agent import Agent
+from astrbot.core.agent.delta_buffer import (
+    DEFAULT_BATCHING,
+    Batching,
+    validate_batching,
+)
 from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.tool import FunctionTool
@@ -19,13 +25,9 @@ from ..filter.button_action import ButtonActionFilter
 from ..filter.command import CommandFilter
 from ..filter.command_group import CommandGroupFilter
 from ..filter.custom_filter import CustomFilterAnd, CustomFilterOr
-from ..filter.event_message_type import EventMessageType, EventMessageTypeFilter
+from ..filter.event_message_type import EventMessageType
 from ..filter.permission import PermissionType, PermissionTypeFilter
-from ..filter.platform_adapter_type import (
-    PlatformAdapterType,
-    PlatformAdapterTypeFilter,
-)
-from ..filter.regex import RegexFilter
+from ..filter.platform_adapter_type import PlatformAdapterType
 from ..filter.ui_action import UIActionFilter
 from ..star_handler import EventType, StarHandlerMetadata, star_handlers_registry
 
@@ -52,22 +54,12 @@ def get_handler_or_create(
     md = star_handlers_registry.get_handler_by_full_name(handler_full_name)
     if md:
         return md
-    md = StarHandlerMetadata(
-        event_type=event_type,
-        handler_full_name=handler_full_name,
-        handler_name=handler.__name__,
-        handler_module_path=handler.__module__,
-        handler=handler,
-        event_filters=[],
+    md = StarHandlerMetadata.create(
+        event_type,
+        handler,
+        desc=kwargs.pop("desc", (handler.__doc__ or "").strip()),
+        extras=kwargs,
     )
-
-    # 插件handler的附加额外信息
-    if handler.__doc__:
-        md.desc = handler.__doc__.strip()
-    if "desc" in kwargs:
-        md.desc = kwargs["desc"]
-        del kwargs["desc"]
-    md.extras_configs = kwargs
 
     if not dont_add:
         star_handlers_registry.append(md)
@@ -122,7 +114,7 @@ def register_command(
         )
         if new_command:
             new_command.init_handler_md(handler_md)
-            handler_md.event_filters.append(new_command)
+            handler_md.add_message_filters(command=new_command)
         return awaitable
 
     return decorator
@@ -270,7 +262,7 @@ def register_event_message_type(event_message_type: EventMessageType, **kwargs):
             EventType.AdapterMessageEvent,
             **kwargs,
         )
-        handler_md.event_filters.append(EventMessageTypeFilter(event_message_type))
+        handler_md.add_message_filters(message_types=event_message_type)
         return awaitable
 
     return decorator
@@ -332,9 +324,7 @@ def register_platform_adapter_type(
             EventType.AdapterMessageEvent,
             **kwargs,
         )
-        handler_md.event_filters.append(
-            PlatformAdapterTypeFilter(platform_adapter_type),
-        )
+        handler_md.add_message_filters(platforms=platform_adapter_type)
         return awaitable
 
     return decorator
@@ -349,7 +339,7 @@ def register_regex(regex: str | re.Pattern, **kwargs):
             EventType.AdapterMessageEvent,
             **kwargs,
         )
-        handler_md.event_filters.append(RegexFilter(regex))
+        handler_md.add_message_filters(regex=regex)
         return awaitable
 
     return decorator
@@ -495,6 +485,37 @@ def register_on_llm_request(**kwargs):
     def decorator(awaitable):
         _ = get_handler_or_create(awaitable, EventType.OnLLMRequestEvent, **kwargs)
         return awaitable
+
+    return decorator
+
+
+def register_on_llm_chunk(*, batching: Batching = DEFAULT_BATCHING, **kwargs):
+    """Observe streamed text and reasoning without replacing model output.
+
+    Args:
+        batching: Combine adjacent increments using light, moderate or heavy batching.
+        **kwargs: Handler registration options, including priority.
+
+    Returns:
+        A decorator for an async callback accepting an event and an LLMChunk.
+
+    Raises:
+        ValueError: If the batching profile is unknown.
+    """
+    validate_batching(batching)
+
+    def decorator(callback):
+        # One invocation owns the stream. Plugins receive one immutable chunk
+        # at a time, just like SDK handlers in their Runner.
+        @wraps(callback)
+        async def observe(self, event, chunks):
+            async for chunk in chunks:
+                await callback(self, event, chunk)
+
+        get_handler_or_create(
+            observe, EventType.OnLLMChunkEvent, batching=batching, **kwargs
+        )
+        return callback
 
     return decorator
 

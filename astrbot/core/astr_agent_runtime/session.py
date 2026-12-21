@@ -116,6 +116,7 @@ class NativeAgentSession(AgentSession):
         runner.run_context.context._runtime = self.runtime
         if self.is_main:
             self.runtime._active_main[self.umo] = turn
+        model = req.model or provider.get_model()
         metadata = {
             "user_prompt": req.prompt,
             "persona_id": event.get_extra("_trace_persona_id"),
@@ -124,14 +125,14 @@ class NativeAgentSession(AgentSession):
             "stream": runner.streaming,
             "chat_provider": {
                 "id": provider.provider_config.get("id", ""),
-                "model": provider.get_model(),
+                "model": model,
             },
         }
         event.trace.record("astr_agent_prepare", **metadata)
         turn.emit(
             TurnPrepared(
                 user_prompt=req.prompt or "",
-                model=provider.get_model(),
+                model=model,
                 provider_id=provider.provider_config.get("id"),
                 persona_id=event.get_extra("_trace_persona_id"),
                 tool_names=tuple(req.func_tool.names()) if req.func_tool else (),

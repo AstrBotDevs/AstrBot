@@ -16,6 +16,7 @@ from astrbot.core.db.po import (
     CommandConfig,
     CommandConflict,
     ConversationRead,
+    ConversationRevision,
     CronJob,
     Persona,
     PersonaFolder,
@@ -160,6 +161,18 @@ class BaseDatabase(abc.ABC):
         ...
 
     @abc.abstractmethod
+    async def get_main_conversation_owner(self, cid: str) -> str | None:
+        """Resolve ownership using the driver's normal conversation visibility rules.
+
+        Args:
+            cid: Public conversation ID.
+
+        Returns:
+            The owning UMO, or None if the conversation is inaccessible.
+        """
+        ...
+
+    @abc.abstractmethod
     async def get_conversation_by_id(self, cid: str) -> ConversationRead | None:
         """Get a specific conversation by its ID."""
         ...
@@ -227,8 +240,24 @@ class BaseDatabase(abc.ABC):
         persona_id: str | None = None,
         content: list[dict] | None = None,
         token_usage: int | None = None,
-    ) -> None:
-        """Update a conversation's history."""
+        *,
+        expected_revision: ConversationRevision | None = None,
+        return_result: bool = True,
+    ) -> ConversationRead | None:
+        """Update a conversation and optionally read back its full history.
+
+        Args:
+            cid: Public conversation ID.
+            title: New title, if provided.
+            persona_id: New persona, if provided.
+            content: Replacement history, if provided.
+            token_usage: Updated token count, if provided.
+            expected_revision: Optional required revision for this write.
+            return_result: Whether to load the updated conversation after writing.
+
+        Returns:
+            The updated conversation, or None if missing or not requested.
+        """
         ...
 
     @abc.abstractmethod
@@ -631,6 +660,22 @@ class BaseDatabase(abc.ABC):
         key: str | None = None,
     ) -> list[Preference]:
         """Get preferences, optionally filtered by scope, scope ID, or key."""
+        ...
+
+    @abc.abstractmethod
+    async def get_preferences_page(
+        self, scope: str, scope_id: str, after: str | None
+    ) -> tuple[list[tuple[str, T.Any]], bool]:
+        """Read a page of preferences ordered by key.
+
+        Args:
+            scope: Preference category.
+            scope_id: Owner within the category.
+            after: Exclusive lower bound, or None for the first page.
+
+        Returns:
+            Key-value pairs and whether another row exists.
+        """
         ...
 
     @abc.abstractmethod

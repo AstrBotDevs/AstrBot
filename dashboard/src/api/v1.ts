@@ -46,6 +46,8 @@ import {
   type PluginVersionSupportRequest,
   type PluginValidateRepoRequest,
   type PluginConfigFileDeleteRequest,
+  type PluginRuntimeStatus,
+  type StagedPlugin,
   type PluginSourceRequest,
   type ProviderConfigRequest,
   type PypiIndexTestRequest,
@@ -61,7 +63,7 @@ import {
   type UpdateAccountRequest,
   type UpdateRequest,
 } from './generated/openapi-v1';
-import { apiV1Client, fetchWithAuth, httpClient } from './http';
+import { apiV1Client, httpClient } from './http';
 
 openApiV1Client.setConfig({
   axios: httpClient,
@@ -1276,6 +1278,11 @@ export const pluginApi = {
       openApiV1.getPluginById({ query: { plugin_id: pluginId } }),
     );
   },
+  runtime(pluginId: string, signal?: AbortSignal) {
+    return typed<PluginRuntimeStatus>(
+      openApiV1.getPluginRuntime({ path: { plugin_id: pluginId }, signal }),
+    );
+  },
   reloadFailed(pluginId: string) {
     return typed<OpenConfig>(
       openApiV1.reloadFailedPlugin({ path: { plugin_id: pluginId } }),
@@ -1313,6 +1320,11 @@ export const pluginApi = {
       openApiV1.setPluginEnabledById({
         body: { plugin_id: pluginId, enabled },
       }),
+    );
+  },
+  install(token: string, approve: boolean) {
+    return typed<OpenConfig>(
+      openApiV1.installPlugin({ body: { token, approve } }),
     );
   },
   update(pluginId: string, body?: OpenConfig) {
@@ -1410,37 +1422,19 @@ export const pluginApi = {
       openApiV1.replacePluginSources({ body: { sources: sources as any } }),
     );
   },
-  async installUpload(formData: FormData) {
-    const response = await fetchWithAuth('/api/v1/plugins/install/upload', {
-      method: 'POST',
-      body: formData,
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      throw new Error(
-        data?.message || `Plugin upload failed (${response.status})`,
-      );
-    }
-    return { data } as AxiosResponse<ApiEnvelope<OpenConfig>>;
-  },
   installGithub(body: OpenConfig) {
     return typed<OpenConfig>(
       openApiV1.installPluginFromGithub({ body: body as any }),
     );
   },
-  installGit(body: OpenConfig) {
-    return typed<OpenConfig>(
-      openApiV1.installPluginFromGit({ body: body as any }),
-    );
-  },
-  installUrl(body: OpenConfig) {
-    return typed<OpenConfig>(
-      openApiV1.installPluginFromUrl({ body: body as any }),
-    );
-  },
   validateRepo(body: PluginValidateRepoRequest) {
     return typed<OpenConfig>(
       openApiV1.validatePluginRepo({ body }),
+    );
+  },
+  validateUpload(file: File) {
+    return typed<StagedPlugin>(
+      openApiV1.validatePluginUpload({ body: { file } }),
     );
   },
   bindSource(pluginId: string, body: OpenConfig) {

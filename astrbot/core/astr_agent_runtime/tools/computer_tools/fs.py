@@ -53,6 +53,7 @@ from astrbot.core.astr_agent_runtime.computer.local_file_security import (
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.output import prepare_tool_output
 from astrbot.core.message.components import File, Image
+from astrbot.core.skills.skill_manager import SkillInfo, iter_plugin_skill_roots
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_builtin_plugin_path,
     get_astrbot_plugin_path,
@@ -119,17 +120,28 @@ def _workspace_root(umo: str) -> Path:
     return (Path(get_astrbot_workspaces_path()) / normalized_umo).resolve(strict=False)
 
 
-def _plugin_skill_roots() -> tuple[Path, ...]:
-    roots: list[Path] = []
-    for plugins_root in (
-        Path(get_astrbot_plugin_path()),
-        Path(get_astrbot_builtin_plugin_path()),
-    ):
-        if not plugins_root.is_dir():
-            continue
+def _plugin_skill_roots(
+    plugin_skills: list[SkillInfo] | None = None,
+) -> tuple[Path, ...]:
+    """Restrict SDK reads to currently registered, session-authorized directories.
+
+    Args:
+        plugin_skills: Authorized contributions, or None for legacy callers.
+
+    Returns:
+        Read-only plugin roots. No parent of a cached SDK Skill is granted.
+    """
+    roots = [
+        directory.resolve(strict=False)
+        for _, _, directory in iter_plugin_skill_roots(
+            Path(get_astrbot_plugin_path()), plugin_skills
+        )
+    ]
+    builtin = Path(get_astrbot_builtin_plugin_path())
+    if builtin.is_dir():
         roots.extend(
             (plugin_dir / "skills").resolve(strict=False)
-            for plugin_dir in plugins_root.iterdir()
+            for plugin_dir in builtin.iterdir()
             if plugin_dir.is_dir() and (plugin_dir / "skills").is_dir()
         )
     return tuple(roots)
@@ -138,11 +150,21 @@ def _plugin_skill_roots() -> tuple[Path, ...]:
 def _read_allowed_roots(
     umo: str,
     current_workspace_root: Path | None = None,
+    plugin_skills: list[SkillInfo] | None = None,
 ) -> tuple[Path, ...]:
-    """Return roots readable by a workspace-scoped Local policy."""
+    """Return roots readable by a workspace-scoped Local policy.
+
+    Args:
+        umo: Session origin used to locate the default workspace.
+        current_workspace_root: Session or project workspace override.
+        plugin_skills: Authorized plugin contributions for the current agent.
+
+    Returns:
+        Roots available for reading, searching, and sandboxed execution.
+    """
     return (
         Path(get_astrbot_skills_path()).resolve(strict=False),
-        *_plugin_skill_roots(),
+        *_plugin_skill_roots(plugin_skills),
         current_workspace_root or _workspace_root(umo),
         Path(get_astrbot_system_tmp_path()).resolve(strict=False),
         Path(get_astrbot_temp_path()).resolve(strict=False),
@@ -267,6 +289,7 @@ def _normalize_rw_path(
     umo: str,
     write: bool = False,
     allow_installed_skill_write: bool = False,
+    read_roots: tuple[Path, ...] = (),
     current_workspace_root: Path | None = None,
 ) -> str:
     normalized_path = _resolve_tool_path(
@@ -285,7 +308,7 @@ def _normalize_rw_path(
                 include_installed_skills=allow_installed_skill_write,
             )
             if write
-            else _read_allowed_roots(umo, current_workspace_root)
+            else read_roots
         )
     if restricted and not _is_path_within_allowed_roots(
         normalized_path,
@@ -375,10 +398,20 @@ class FileReadTool(FunctionTool):
             await workspace_root_for_context(context) if local_env else None
         )
         try:
+            read_roots = (
+                _read_allowed_roots(
+                    context.context.event.unified_msg_origin,
+                    current_workspace_root,
+                    getattr(context.context, "plugin_skills", None),
+                )
+                if restricted
+                else ()
+            )
             normalized_path = (
                 _normalize_rw_path(
                     path,
                     restricted=restricted,
+                    read_roots=read_roots,
                     local_env=local_env,
                     umo=context.context.event.unified_msg_origin,
                     current_workspace_root=current_workspace_root,
@@ -402,10 +435,7 @@ class FileReadTool(FunctionTool):
             if restricted:
                 file_descriptor = open_file_in_allowed_roots(
                     normalized_path,
-                    _read_allowed_roots(
-                        context.context.event.unified_msg_origin,
-                        current_workspace_root,
-                    ),
+                    read_roots,
                     access="read",
                 )
             try:
@@ -787,6 +817,7 @@ class GrepTool(FunctionTool):
         path: str | None,
         *,
         restricted: bool,
+        read_roots: tuple[Path, ...],
         local_env: bool,
         umo: str,
         current_workspace_root: Path | None = None,
@@ -805,11 +836,7 @@ class GrepTool(FunctionTool):
         )
         if not normalized:
             if restricted:
-                return [
-                    str(root)
-                    for root in _read_allowed_roots(umo, current_workspace_root)
-                    if root.exists()
-                ]
+                return [str(root) for root in read_roots if root.exists()]
             if local_env:
                 return [str(current_workspace_root or _workspace_root(umo))]
             return ["."]
@@ -821,7 +848,7 @@ class GrepTool(FunctionTool):
                 if not _is_path_within_allowed_roots(
                     path,
                     umo=umo,
-                    allowed_roots=_read_allowed_roots(umo, current_workspace_root),
+                    allowed_roots=read_roots,
                     current_workspace_root=current_workspace_root,
                 )
             ]
@@ -866,10 +893,20 @@ class GrepTool(FunctionTool):
             await workspace_root_for_context(context) if local_env else None
         )
         try:
+            read_roots = (
+                _read_allowed_roots(
+                    context.context.event.unified_msg_origin,
+                    current_workspace_root,
+                    getattr(context.context, "plugin_skills", None),
+                )
+                if restricted
+                else ()
+            )
             search_paths = (
                 self._normalize_search_paths(
                     path,
                     restricted=restricted,
+                    read_roots=read_roots,
                     local_env=local_env,
                     umo=context.context.event.unified_msg_origin,
                     current_workspace_root=current_workspace_root,
@@ -898,10 +935,7 @@ class GrepTool(FunctionTool):
                     path_object = Path(search_path)
                     matching_roots = [
                         root
-                        for root in _read_allowed_roots(
-                            context.context.event.unified_msg_origin,
-                            current_workspace_root,
-                        )
+                        for root in read_roots
                         if path_object == root or path_object.is_relative_to(root)
                     ]
                     if not matching_roots:

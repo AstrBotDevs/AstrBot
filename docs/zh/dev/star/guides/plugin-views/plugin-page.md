@@ -8,7 +8,7 @@
 
 ## 创建视图文件 {#目录结构}
 
-将页面资源放在 `views/<view_name>/` 下。AstrBot 只扫描 `views/<view_name>/index.html`，没有 `index.html` 的目录会被忽略。
+将页面资源放在 `views/<view_name>/` 下。视图名只能包含英文字母、数字、下划线和连字符。AstrBot 在加载插件时扫描 `views/<view_name>/index.html`，将有入口文件但未在 `metadata.yaml` 中声明的视图注册为独立页面。新增、删除或重命名页面后，请重载插件。
 
 示例基于已有插件，`PLUGIN_NAME` 必须与 `metadata.yaml` 中的 `name` 一致。
 

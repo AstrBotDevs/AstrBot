@@ -346,6 +346,34 @@ async def my_custom_hook_1(
 >
 > 对于长期记忆、知识库、外部系统查询等内容量较大或不一定每轮都需要的信息，不建议全部塞进提示词。可以优先注册为 `llm_tool`，让模型在需要时调用；也可以先在插件中检索出本轮真正相关的少量摘要，再放入 `extra_user_content_parts`。
 
+#### LLM 流式输出时
+
+`on_llm_chunk` 按顺序观察主 Agent 的流式输出。只读的 `LLMChunk` 中，`delta` 是新增正文，`reasoning_delta` 是模型提供的新增推理内容，可能为 `None`。
+
+```python
+from astrbot.api import logger
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.provider import LLMChunk
+
+
+@filter.on_llm_chunk(batching="moderate")
+async def observe(self, event: AstrMessageEvent, chunk: LLMChunk) -> None:
+    if chunk.delta:
+        logger.debug(f"Received {len(chunk.delta)} text characters")
+```
+
+每段正文或推理的首个增量立即发出。后续增量达到数量上限或等待窗口到期时就发出。切换正文与推理、切换消息片段或结束时会先发出剩余内容。单个增量超过 1,024 个字符时直接发出。
+
+| `batching` | 每批正文增量上限 | 每批推理增量上限 | 等待窗口 |
+| --- | ---: | ---: | ---: |
+| `light` | 3 | 5 | 25 ms |
+| `moderate`（默认） | 9 | 15 | 60 ms |
+| `heavy` | 30 | 50 | 200 ms |
+
+需要及时更新界面时可选 `light`，只需定期统计输出时可选 `heavy`。每个钩子可以独立选择，省略参数等同于 `batching="moderate"`。SDK 的 `@hooks.llm_chunk()` 和 `context.llm.stream()` 也接受相同的参数。
+
+非流式请求和插件直接调用模型不会触发此钩子。流结束时不会再发送一次完整回复。各观察者独立按序处理，队列满时或模型请求结束时会等待处理完成。只需要最终回复时可使用 `on_llm_response`。
+
 #### LLM 请求完成时
 
 在 LLM 请求完成后，会触发 `on_llm_response` 钩子。
