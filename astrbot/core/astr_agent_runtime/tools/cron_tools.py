@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -10,8 +11,22 @@ from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
+from astrbot.core.astr_agent_runtime.permission_mode import (
+    WORKSPACE_MODES,
+    get_permission_mode,
+)
 from astrbot.core.cron.manager import CronJobSchedulingError
 from astrbot.core.platform.message_type import MessageType
+
+# Set by the approval gate for the one future_task call it approved; the
+# gate and the tool run in the same task, while concurrent calls (sub-agents
+# share the event) have their own context.
+# Job payload key recording that a scheduled task's creation or last edit was
+# approved, so its unattended runs use listed tools without asking.
+TOOL_APPROVAL_GRANT_KEY = "tool_approval_granted"
+TASK_APPROVAL_GRANTED: ContextVar[bool] = ContextVar(
+    "task_approval_granted", default=False
+)
 
 
 def _extract_job_session(job: Any) -> str | None:
@@ -133,7 +148,13 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                 "note": note,
                 "origin": "tool",
                 "allow_admin_role": get_agent_permissions(context).is_admin,
+                # Set by the approval gate when the user approved this task.
+                TOOL_APPROVAL_GRANT_KEY: TASK_APPROVAL_GRANTED.get(),
             }
+            if get_permission_mode(context.context.event) in WORKSPACE_MODES:
+                # Runs later with the same narrowed access as the ChatUI
+                # conversation it was created in.
+                payload["permission_mode"] = "workspace"
 
             tz_name = str(
                 context.context.context.get_config(
@@ -247,7 +268,18 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
             # The permission check above may have read an older schedule.
             # Leave omitted fields for the manager to resolve under its lock.
             updates: dict[str, Any] = {}
-            patch = {}
+            # An edit keeps unattended approval only if this edit was approved
+            # (by whoever edits it, e.g. a group admin).
+            patch: dict[str, Any] = {}
+            if TASK_APPROVAL_GRANTED.get():
+                patch[TOOL_APPROVAL_GRANT_KEY] = True
+            elif isinstance(job.payload, dict) and job.payload.get(
+                TOOL_APPROVAL_GRANT_KEY
+            ):
+                patch[TOOL_APPROVAL_GRANT_KEY] = False
+            # An edit may narrow the task's access but never widens it.
+            if get_permission_mode(context.context.event) in WORKSPACE_MODES:
+                patch["permission_mode"] = "workspace"
             if "name" in kwargs:
                 name = str(kwargs.get("name") or "").strip()
                 if not name:
