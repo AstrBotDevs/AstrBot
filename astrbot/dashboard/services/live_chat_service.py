@@ -146,11 +146,17 @@ class LiveChatService:
         jwt_secret = jwt_secret or self.config["dashboard"].get("jwt_secret")
         try:
             payload = jwt.decode(token, jwt_secret, algorithms=["HS256"])
-            return payload["username"]
         except jwt.ExpiredSignatureError as exc:
             raise LiveChatAuthError("Token expired") from exc
         except jwt.InvalidTokenError as exc:
             raise LiveChatAuthError("Invalid token") from exc
+
+        if "token_type" in payload:
+            raise LiveChatAuthError("Invalid token")
+        username = payload.get("username")
+        if not isinstance(username, str) or not username.strip():
+            raise LiveChatAuthError("Invalid token")
+        return username
 
     def create_session(self, username: str) -> LiveChatSession:
         session_id = f"webchat_live!{username}!{uuid.uuid4()}"

@@ -74,8 +74,6 @@ AstrBot 默认配置如下：
         "default_personality": "default",
         "persona_pool": ["*"],
         "prompt_prefix": "{{prompt}}",
-        "max_context_length": -1,
-        "dequeue_context_length": 1,
         "streaming_response": False,
         "show_tool_use_status": False,
         "streaming_segmented": False,
@@ -96,6 +94,7 @@ AstrBot 默认配置如下：
         "group_icl_enable": False,
         "group_message_max_cnt": 1000,
         "image_caption": False,
+        "image_caption_prompt": "",
         "active_reply": {
             "enable": False,
             "method": "possibility_reply",
@@ -164,6 +163,8 @@ AstrBot 默认配置如下：
 #### `platform_settings.unique_session`
 
 是否启用「隔离对话」。默认为 `false`。启用后，支持隔离的渠道会为每位群成员使用独立上下文；不支持隔离的渠道仍使用原有上下文。`/new` 和 `/reset` 的权限由[指令管理设置](../use/command.md)决定，默认跟随对话是否隔离。
+
+该开关同时会改写群消息的会话标识，但**仅对支持隔离的渠道生效**（不支持隔离的渠道不改写）：`session_id` 变为平台相关的复合 ID（如 QQ 上为 `发送者ID_群ID`，钉钉上仅为 `发送者ID`），`unified_msg_origin` 也随之变化。插件如需以群为单位存储或查询数据，应使用 `event.get_group_id()` 获取原始群号，详见[处理消息事件](./star/guides/listen-message-event.md)。
 
 #### `platform_settings.rate_limit`
 
@@ -362,14 +363,6 @@ SerpApi Google Search、Google News、Google Images Light、Google Finance 和 G
 
 用户提示词。可使用 `{{prompt}}` 作为用户输入的占位符。如果不输入占位符则代表添加在用户输入的前面。
 
-#### `provider_settings.max_context_length`
-
-当对话上下文超出这个数量时丢弃最旧的部分，一轮聊天记为 1 条。-1 为不限制。
-
-#### `provider_settings.dequeue_context_length`
-
-当触发上面提到的 `max_context_length` 限制时，每次丢弃的对话轮数。
-
 #### `provider_settings.streaming_response`
 
 是否启用流式响应。默认为 `false`。启用后，模型的回复会实时类似打字机的效果发送给用户。此配置项仅在 WebChat、Telegram、飞书平台生效。
@@ -442,6 +435,10 @@ Added in `v4.3.5`
 
 是否自动使用群聊图片转述模型生成图片描述并注入上下文。默认为 `false`。仅在群聊记录注入上下文开启时生效。请谨慎使用，因为这可能会增加大量的 API 调用和 token 开销。
 
+#### `provider_ltm_settings.image_caption_prompt`
+
+群聊图片转述模型使用的提示词。默认为空。留空时，WebUI 显示 `provider_settings.image_caption_prompt` 的当前值，模型使用该提示词描述群聊记录中的图片。
+
 #### `provider_ltm_settings.active_reply`
 
 - `enable`: 是否启用主动回复。默认为 `false`。
@@ -507,7 +504,7 @@ AstrBot API 的地址。用于渲染 Markdown 图片。当 `t2i_strategy` 为 `r
 
 ### `http_proxy`
 
-HTTP 代理。如 `http://localhost:7890`。Docker 部署时请填写 AstrBot 容器能访问到的地址，见 [Docker 部署](/deploy/astrbot/docker.md)。
+HTTP 代理。如 `http://localhost:7890`。Docker 部署时请填写 AstrBot 容器能访问到的地址，见 [Docker 部署](../deploy/astrbot/docker.md)。
 
 ### `no_proxy`
 
