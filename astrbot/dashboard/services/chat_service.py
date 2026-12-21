@@ -2242,7 +2242,22 @@ class ChatService:
         username: str,
         session_id: str,
         display_name,
+        pinned: bool | None = None,
     ) -> dict:
+        """Update the display name and pin of an owned session.
+
+        Args:
+            username: Dashboard username or API key identity.
+            session_id: Session to update.
+            display_name: New display name; None keeps the current one.
+            pinned: Whether the conversation is pinned; None keeps the state.
+
+        Returns:
+            An empty dict.
+
+        Raises:
+            ChatServiceError: The session is missing or owned by someone else.
+        """
         session = await self.db.get_platform_session_by_id(session_id)
         if not session:
             raise ChatServiceError(f"Session {session_id} not found")
@@ -2252,6 +2267,7 @@ class ChatService:
         await self.db.update_platform_session(
             session_id=session_id,
             display_name=display_name,
+            pinned=pinned,
         )
         return {}
 

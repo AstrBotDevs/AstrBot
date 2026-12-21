@@ -132,6 +132,10 @@ class ChatProjectRequest(OpenModel):
         default=None,
         description="Dashboard-only custom workspace path.",
     )
+    pinned: bool | None = Field(
+        default=None,
+        description="Whether the ChatUI lists the project before the others.",
+    )
 
 
 class ChatProjectSessionRequest(OpenModel):
@@ -145,6 +149,10 @@ class ChatSessionBatchDeleteRequest(OpenModel):
 
 class ChatSessionPatchRequest(OpenModel):
     display_name: str | None = None
+    pinned: bool | None = Field(
+        default=None,
+        description="Whether the ChatUI lists the conversation before the others.",
+    )
 
 
 class ChatMessagePatchRequest(OpenModel):
