@@ -61,13 +61,13 @@ AstrBot 是一个开源的一站式 Agent 聊天机器人平台，可接入主�
 
 ### 一键部署
 
-**macOS / Linux / WSL**
+macOS / Linux / WSL:
 
 ```bash
 curl -fsSL https://docs.astrbot.app/install.sh | bash
 ```
 
-**Windows（PowerShell）**
+Windows (PowerShell):
 
 ```powershell
 irm https://docs.astrbot.app/install.ps1 | iex

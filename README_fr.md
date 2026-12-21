@@ -60,13 +60,13 @@ Pour les utilisateurs qui souhaitent déployer AstrBot en un clic, le garder en 
 
 ### Déploiement en un clic
 
-**macOS / Linux / WSL**
+macOS / Linux / WSL:
 
 ```bash
 curl -fsSL https://docs.astrbot.app/install.sh | bash
 ```
 
-**Windows (PowerShell)**
+Windows (PowerShell):
 
 ```powershell
 irm https://docs.astrbot.app/install.ps1 | iex
