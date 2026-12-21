@@ -510,14 +510,11 @@ class AgentSession(ABC):
             raise ValueError("Agent input belongs to another UMO")
         # Check and retain the turn without yielding to another admission.
         if max_pending_turns is not None:
-            pending_turns = self.pending_turn_count
-            if self.active_turn is None and pending_turns:
-                # The oldest runnable turn is next in line for the idle
-                # execution slot. Do not charge it against the waiting limit,
-                # or a burst admitted before its task starts can reject a
-                # valid turn.
-                pending_turns -= 1
-            if pending_turns >= max_pending_turns:
+            # Reserve one slot for the upcoming execution when idle, so a burst
+            # admitted before the first task starts (or max_pending_turns=0)
+            # does not charge the active slot against the waiting limit.
+            capacity = max_pending_turns + int(self.active_turn is None)
+            if self.pending_turn_count >= capacity:
                 raise asyncio.QueueFull
         turn = AgentTurn(self, input)
         self._turns.add(turn)
@@ -526,6 +523,8 @@ class AgentSession(ABC):
             result = TurnResult(status=TurnStatus.CANCELLED, reason="cancelled")
             try:
                 async with self._execution_lock:
+                    if self._closed or turn.cancellation_requested:
+                        return result
                     self.active_turn = turn
                     turn.emit(TurnStarted())
                     async with self._execution_scope():
