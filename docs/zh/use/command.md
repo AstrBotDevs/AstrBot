@@ -181,7 +181,7 @@ DeerFlow 还会尝试删除旧的远端 thread。
 
 该插件提供插件管理、Provider 管理、模型切换、Persona 管理、对话列表管理等扩展指令，例如：
 
-- 普通用户默认可以用 `/plugin ls` 查看已安装的插件，用 `/plugin help` 查看帮助。启用（`/plugin on`）、停用（`/plugin off`）和安装（`/plugin get`）插件需要管理员权限。
+- `/plugin`：管理插件。所有用户默认可查看插件列表（`ls`）和帮助（`help`）。启用（`on`）、停用（`off`）和安装（`get`）插件需要管理员权限。
 - `/op`、`/deop`：添加或移除管理员。
 - `/model`：查看或切换模型。
 - `/history`：查看当前对话历史。
