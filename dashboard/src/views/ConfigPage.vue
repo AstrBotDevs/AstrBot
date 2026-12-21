@@ -202,6 +202,7 @@
   </v-snackbar>
 
   <DashboardTwoFactorDialog
+    v-if="configSavePendingPostData"
     v-model="configSave2faDialogVisible"
     :error-message="configSave2faError"
     :saving="configSave2faSaving"
@@ -527,14 +528,23 @@ export default {
       return true;
     },
     getConfigInfoList(abconf_id) {
-      const loadId = ++this.configLoadId;
+      // Supersede a pending load without remounting an active form.
+      if (!this.fetched) this.configLoadId += 1;
+      const loadId = this.configLoadId;
       const listId = ++this.configListId;
-      this.fetched = false;
       configProfileApi.list().then((res) => {
         // A later selection can supersede the target without invalidating a menu refresh.
         if (listId !== this.configListId) return;
         this.configInfoList = res.data.data.info_list;
         if (loadId !== this.configLoadId || !abconf_id) return;
+
+        // Keep the draft unless its profile was deleted.
+        if (
+          this.fetched && this.hasUnsavedChanges &&
+          this.configInfoList.some((item) => item.id === this.selectedConfigID)
+        ) {
+          return;
+        }
 
         const target = this.configInfoList.find((item) => item.id === abconf_id) ?? this.configInfoList[0];
         if (target) {
@@ -542,7 +552,7 @@ export default {
           this.getConfig(target.id);
         }
       }).catch((err) => {
-        if (loadId !== this.configLoadId) return;
+        if (listId !== this.configListId || loadId !== this.configLoadId) return;
         this.save_message = this.messages.loadError;
         this.save_message_snack = true;
         this.save_message_success = "error";
@@ -551,6 +561,7 @@ export default {
     getConfig(abconf_id) {
       // Switching away and back can leave two requests for the same profile in flight.
       const loadId = ++this.configLoadId;
+      this.resetConfigSave2fa();
       this.fetched = false;
       const request = this.isSystemConfig
         ? systemConfigApi.get()
@@ -621,9 +632,7 @@ export default {
         }
 
         if (res.data.status === "ok") {
-          this.configSavePendingPostData = null;
-          this.configSave2faDialogVisible = false;
-          this.configSave2faError = '';
+          this.resetConfigSave2fa();
           this.lastSavedConfigSnapshot = this.getConfigSnapshot(this.config_data);
           this.save_message = res.data.message || this.messages.saveSuccess;
           this.save_message_snack = true;
@@ -649,6 +658,7 @@ export default {
       if (!this.configSavePendingPostData || this.configSave2faSaving) {
         return;
       }
+      const loadId = this.configLoadId;
       this.configSave2faSaving = true;
       this.configSave2faError = '';
       const headers = {
@@ -661,7 +671,7 @@ export default {
           false,
         );
       } finally {
-        this.configSave2faSaving = false;
+        if (loadId === this.configLoadId) this.configSave2faSaving = false;
       }
     },
     handleConfigSave2faCancel() {
@@ -678,9 +688,14 @@ export default {
           // ignore parse errors
         }
       }
+      this.resetConfigSave2fa();
+    },
+    resetConfigSave2fa() {
       this.configSavePendingPostData = null;
-      this.configSave2faError = '';
       this.configSave2faDialogVisible = false;
+      this.configSave2faSaving = false;
+      this.configSave2faError = '';
+      this.configSave2faRotationHint = '';
     },
     _getConfigSaveRotationHint(postData) {
       const postedSecret = postData?.config?.dashboard?.totp?.secret;
