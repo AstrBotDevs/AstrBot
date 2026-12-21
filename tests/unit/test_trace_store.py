@@ -33,7 +33,7 @@ from astrbot.core.utils.telemetry import (
     bounded_attributes,
 )
 from astrbot.core.utils.trace import TraceSpan, trace_execution
-from astrbot.core.utils.trace_store import MAX_FRAME_BYTES, TraceStore
+from astrbot.core.utils.trace_store import MAX_FRAME_BYTES, TraceConfig, TraceStore
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def capture(monkeypatch):
             frames.append(json.loads(json.dumps(payload)))
             return True
 
-    monkeypatch.setattr(storage_module, "_trace_config", {"trace_enable": True})
+    monkeypatch.setattr(storage_module, "_trace_config", TraceConfig(enabled=True))
     monkeypatch.setattr(trace_module, "get_trace_store", lambda *_: CaptureStore())
     monkeypatch.setattr(trace_module, "_get_log_broker", lambda: None)
     return frames
@@ -310,13 +310,11 @@ async def test_concurrent_abandoned_spans_end(capture):
 
 
 def test_pause_preserves_completion(capture):
-    config: storage_module.TraceConfig = {"trace_enable": True}
-    storage_module.configure_tracing(config)
     trace = TraceSpan("message")
     with trace_execution(trace):
         trace.record("event_received")
         trace.record("handler_start", handler_full_name="test.handler")
-        config["trace_enable"] = False
+        storage_module.set_trace_enabled(False)
         trace.record("agent_start")
         trace.record("handler_end", handler_full_name="test.handler", status="success")
     count = len(capture)
@@ -332,19 +330,21 @@ def test_trace_store_follows_application_lifetime(tmp_path, monkeypatch):
     monkeypatch.setattr(storage_module, "_store", None)
     monkeypatch.setattr(storage_module, "_trace_config", None)
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
-    config: storage_module.TraceConfig = {
-        "trace_db_path": str(tmp_path / "history.db"),
-        "trace_enable": False,
-    }
+    settings = {"trace_db_path": str(tmp_path / "history.db"), "trace_enable": False}
+    config = TraceConfig.from_config(settings)
     try:
         with trace_execution(TraceSpan("offline")):
             assert not get_current_span().is_recording()
         storage_module.configure_tracing(config)
+        settings.update(trace_enable=True, trace_db_path="pending.db")
         with trace_execution(TraceSpan("disabled")):
             assert not get_current_span().is_recording()
         assert storage_module._store is None
 
-        config["trace_enable"] = True
+        storage_module.set_trace_enabled(True)
+        assert storage_module._store is None
+        history = storage_module.get_trace_store(TraceConfig.from_config(settings))
+        assert history.path == tmp_path / "history.db"
         trace = TraceSpan("active")
         with trace_execution(trace):
             trace.record("event_received")
@@ -383,9 +383,7 @@ def test_limits_preserve_completion(capture):
 @pytest.fixture
 def persisted(tmp_path, capture):
     """Create an isolated dedicated database."""
-    store = TraceStore(
-        tmp_path / "traces.db", {"trace_db_max_mb": 8, "trace_retention_days": 7}
-    )
+    store = TraceStore(TraceConfig(db_path=tmp_path / "traces.db", max_mb=1))
     yield store
     store.close()
 
@@ -559,7 +557,7 @@ def test_database_pages_filters_details_and_restart(persisted, capture):
     )
     assert persisted.get_trace("0" * 32) is None
     persisted.close()
-    restarted = TraceStore(persisted.path, persisted.config)
+    restarted = TraceStore(persisted.config)
     try:
         assert restarted.flush()
         detail = restarted.get_trace(traces[3].trace_id)
@@ -775,7 +773,6 @@ def test_capacity_prunes_complete_traces_with_cascade(persisted, capture):
         if index % 16 == 0:
             assert persisted.flush()
     assert persisted.flush()
-    persisted.config["trace_db_max_mb"] = 1
     with sqlite3.connect(persisted.path) as connection:
         connection.execute("PRAGMA foreign_keys=ON")
         persisted._prune(connection)
@@ -820,7 +817,7 @@ def test_foreign_database_is_not_modified(tmp_path):
     with sqlite3.connect(path) as connection:
         connection.execute("CREATE TABLE important(value TEXT)")
         connection.execute("INSERT INTO important VALUES ('keep')")
-    store = TraceStore(path, {})
+    store = TraceStore(TraceConfig(db_path=path))
     try:
         assert store._ready.wait(5)
         assert store._failed
@@ -892,7 +889,7 @@ def test_trace_usage_and_cleanup_preserve_running_traces(
 ):
     """Count all sidecars and clear history without removing active files."""
     path = tmp_path / relative_path
-    store = TraceStore(path, {})
+    store = TraceStore(TraceConfig(db_path=path))
     monkeypatch.setattr(storage_module, "get_trace_store", lambda *_: store)
     try:
         finished = TraceSpan("finished", message_outline="x" * 3000)

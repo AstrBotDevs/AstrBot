@@ -16,7 +16,7 @@ from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.utils import trace as trace_module
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.trace import trace_execution
-from astrbot.core.utils.trace_store import TraceStore
+from astrbot.core.utils.trace_store import TraceConfig, TraceStore
 
 
 @pytest.fixture
@@ -156,7 +156,7 @@ def test_event_completion_reaches_sqlite(event, frames, tmp_path, monkeypatch):
         tmp_path: Temporary database directory.
         monkeypatch: Pytest patch manager.
     """
-    store = TraceStore(tmp_path / "traces.db", {})
+    store = TraceStore(TraceConfig(db_path=tmp_path / "traces.db"))
     monkeypatch.setattr(trace_module, "get_trace_store", lambda *_: store)
     try:
         for frame in frames:

@@ -17,7 +17,7 @@ from astrbot.core.db.po import (
     UmoSender,
 )
 from astrbot.core.storage import sp
-from astrbot.core.utils.trace_store import get_trace_store
+from astrbot.core.utils.trace_store import TraceConfig, get_trace_store
 from astrbot.dashboard.schemas import BotCleanupTarget
 from astrbot.dashboard.services.session_management_service import (
     AVAILABLE_SESSION_RULE_KEYS,
@@ -181,6 +181,5 @@ async def delete_bot_data(
                 notify(bot_id)
 
     if "traces" in targets:
-        await asyncio.to_thread(
-            get_trace_store(core.astrbot_config).clear_history, platform_id=bot_id
-        )
+        store = get_trace_store(TraceConfig.from_config(core.astrbot_config))
+        await asyncio.to_thread(store.clear_history, platform_id=bot_id)

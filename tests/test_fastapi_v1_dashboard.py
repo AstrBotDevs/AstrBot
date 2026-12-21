@@ -4823,7 +4823,7 @@ async def test_v1_log_export_packs_log_files_and_memory_logs(
 async def test_diagnostic_export_time_range_filters_logs_and_persisted_traces(
     monkeypatch, tmp_path, asgi_app, asgi_client, redact
 ):
-    from astrbot.core.utils.trace_store import TraceStore
+    from astrbot.core.utils.trace_store import TraceConfig, TraceStore
 
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
     service = asgi_app.state.services.logs
@@ -4852,7 +4852,7 @@ async def test_diagnostic_export_time_range_filters_logs_and_persisted_traces(
     service.log_broker.log_cache.append({"type": "trace", "time": base + 1, "data": "selected"})
     path = logs_dir / "traces.db"
     service.config["trace_db_path"] = str(path)
-    store = TraceStore(path, {"trace_db_max_mb": 8})
+    store = TraceStore(TraceConfig(db_path=path, max_mb=8))
     monkeypatch.setattr(
         "astrbot.dashboard.services.log_service.get_trace_store", lambda *_: store
     )
@@ -5284,12 +5284,39 @@ async def test_diagnostic_export_redaction_failure_is_closed_and_unlocks(
 
 
 @pytest.mark.asyncio
+async def test_v1_trace_toggle_preserves_startup_storage(
+    asgi_client, asgi_app, monkeypatch
+):
+    """Start and pause recording without applying pending database settings."""
+    from astrbot.core.utils import trace_store
+
+    config = asgi_app.state.services.logs.config
+    monkeypatch.setattr(config, "save_config", lambda: None)
+    monkeypatch.setattr(trace_store, "_trace_config", trace_store.TraceConfig())
+    monkeypatch.setattr(trace_store, "_store", None)
+    config["trace_db_path"] = "pending.db"
+    for enabled in (True, False):
+        response = await asgi_client.put(
+            "/api/v1/trace/settings",
+            headers=_jwt_headers(),
+            json={"trace_enable": enabled},
+        )
+        assert response.status_code == 200
+        assert config["trace_enable"] is enabled
+        assert trace_store.is_trace_enabled() is enabled
+        assert trace_store.get_trace_config() == trace_store.TraceConfig(
+            enabled=enabled
+        )
+        assert trace_store._store is None
+
+
+@pytest.mark.asyncio
 async def test_v1_persistent_trace_routes(asgi_client, asgi_app, monkeypatch, tmp_path):
     """Verify durable history/detail validation and dashboard authentication."""
-    from astrbot.core.utils.trace_store import TraceStore
+    from astrbot.core.utils.trace_store import TraceConfig, TraceStore
     from astrbot.dashboard.services import log_service
 
-    store = TraceStore(tmp_path / "traces.db", {"trace_db_max_mb": 8})
+    store = TraceStore(TraceConfig(db_path=tmp_path / "traces.db", max_mb=8))
     monkeypatch.setattr(log_service, "get_trace_store", lambda *_: store)
     stamp = str(time.time_ns())
     trace_id = "a" * 32
