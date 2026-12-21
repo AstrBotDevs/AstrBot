@@ -45,9 +45,15 @@
     ]
   },
   "voice": {
-    "transcribing": "语音转述中",
-    "transcribe": "语音转述",
-    "sendAudio": "录制并发送语音",
+    "transcribing": "说完点 ✓，文字会填进输入框",
+    "transcribe": "转成文字",
+    "transcribeHint": "说完填进输入框，可以改好再发",
+    "menuHint": "转成文字或发送语音",
+    "holdHint": "按住 {key} 发送语音",
+    "noSttModel": "还没有语音转文字模型",
+    "sendAudio": "发送语音",
+    "sendAudioHint": "发送录音；开了语音识别会先转文字",
+    "sendAudioRecording": "说完点 ↑ 直接发送",
     "cancel": "取消录音",
     "finishTranscription": "结束并转写",
     "sttModel": "语音转述模型",
