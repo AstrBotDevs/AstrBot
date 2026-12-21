@@ -2,6 +2,7 @@ import asyncio
 import os
 import shutil
 import tempfile
+import uuid
 import zipfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -15,9 +16,11 @@ from astrbot.core.dashboard_assets import (
     _extract_package,
     _get_bundled_dist_path,
     _is_dist_compatible,
-    _is_dist_complete,
-    _read_dashboard_version,
     _should_use_bundled_dist,
+)
+from astrbot.core.dashboard_dist_validation import (
+    is_dist_complete,
+    read_dist_version,
 )
 from astrbot.core.desktop_runtime import is_desktop_managed_backend
 from astrbot.core.repository import GitHubRepository
@@ -347,26 +350,53 @@ class AstrBotUpdater(_RepoZipUpdater):
         ):
             return bundled_dist
 
-        if _should_use_bundled_dist(data_dist_path, VERSION):
+        if _should_use_bundled_dist(data_dist_path, VERSION, bundled_dist):
+            temporary = data_dist_path.with_name(
+                f"{data_dist_path.name}.{uuid.uuid4().hex}.tmp"
+            )
+            backup = data_dist_path.with_name(
+                f"{data_dist_path.name}.{uuid.uuid4().hex}.bak"
+            )
+            moved_existing = False
             try:
-                remove_dir(str(data_dist_path))
-                shutil.copytree(bundled_dist, data_dist_path)
+                shutil.copytree(bundled_dist, temporary)
+                if data_dist_path.exists():
+                    data_dist_path.replace(backup)
+                    moved_existing = True
+                temporary.replace(data_dist_path)
+                if moved_existing:
+                    remove_dir(str(backup))
                 return data_dist_path
             except Exception as exc:
+                if moved_existing and not data_dist_path.exists():
+                    try:
+                        backup.replace(data_dist_path)
+                    except Exception as rollback_error:
+                        logger.critical(
+                            "Dashboard replacement and rollback both failed. "
+                            "The previous Dashboard remains at %s: %s",
+                            backup,
+                            rollback_error,
+                        )
                 logger.warning(
                     "Failed to replace the managed Dashboard with bundled assets: %s",
                     exc,
                 )
                 return bundled_dist
+            finally:
+                if temporary.exists():
+                    remove_dir(str(temporary))
+                if backup.exists() and data_dist_path.exists():
+                    remove_dir(str(backup))
 
-        existing_version = _read_dashboard_version(data_dist_path)
+        existing_version = read_dist_version(data_dist_path)
         try:
             await _download_package(
                 version=f"v{VERSION}",
                 allow_insecure_ssl_fallback=False,
             )
         except Exception:
-            if not is_desktop_managed_backend() and _is_dist_complete(data_dist_path):
+            if not is_desktop_managed_backend() and is_dist_complete(data_dist_path):
                 logger.warning(
                     "Using existing standalone Dashboard %s because a compatible "
                     "package could not be prepared for v%s.",

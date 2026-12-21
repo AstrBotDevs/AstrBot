@@ -15,10 +15,11 @@ env/
 venv*/
 ENV/
 .conda/
-dashboard/
-!astrbot/dashboard/
-!astrbot/dashboard/dist/
-!astrbot/dashboard/dist/**
+# Generated dashboard artifacts are rebuilt inside Docker.
+dashboard/node_modules/
+dashboard/dist/
+dashboard/src/assets/mdi-subset/
+astrbot/dashboard/dist/
 data/
 tests/
 .ruff_cache/

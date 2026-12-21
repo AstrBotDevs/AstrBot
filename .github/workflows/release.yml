@@ -65,11 +65,13 @@ jobs:
       - name: Build dashboard dist
         shell: bash
         working-directory: dashboard
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           pnpm install --frozen-lockfile
           pnpm run build
-          echo "${{ steps.tag.outputs.tag }}" > dist/assets/version
-          zip -r "AstrBot-${{ steps.tag.outputs.tag }}-dashboard.zip" dist
+          echo "$TAG" > dist/assets/version
+          zip -r "AstrBot-${TAG}-dashboard.zip" dist
 
       - name: Build core package
         shell: bash
@@ -238,10 +240,34 @@ jobs:
 
       - name: Unpack dashboard dist into package tree
         shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           mkdir -p astrbot/dashboard/dist
-          unzip -q "${RUNNER_TEMP}/dashboard-artifact/AstrBot-${{ steps.tag.outputs.tag }}-dashboard.zip" -d "${RUNNER_TEMP}/dashboard-artifact/unpacked"
+          unzip -q "${RUNNER_TEMP}/dashboard-artifact/AstrBot-${TAG}-dashboard.zip" -d "${RUNNER_TEMP}/dashboard-artifact/unpacked"
           cp -r "${RUNNER_TEMP}/dashboard-artifact/unpacked/dist/." astrbot/dashboard/dist/
+          # The artifact was built for this exact ref; mark it fresh for the hatch hook.
+          if [ ! -f astrbot/dashboard/dist/assets/version ]; then
+            echo "Dashboard artifact is missing assets/version" >&2
+            exit 1
+          fi
+          touch astrbot/dashboard/dist/assets/version
+
+      - name: Verify tag matches project version
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.tag.outputs.tag }}
+        run: |
+          project_version="$(python3 - <<'PY'
+          import tomllib
+          with open("pyproject.toml", "rb") as f:
+              print("v" + tomllib.load(f)["project"]["version"])
+          PY
+          )"
+          if [ "$RELEASE_VERSION" != "$project_version" ]; then
+            echo "Release tag $RELEASE_VERSION does not match pyproject.toml version $project_version" >&2
+            exit 1
+          fi
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
@@ -249,7 +275,7 @@ jobs:
       - name: Build package
         shell: bash
         # Dashboard assets are already in astrbot/dashboard/dist/;
-        # ASTRBOT_BUILD_DASHBOARD is intentionally unset so the hatch hook skips npm.
+        # the hatch hook reuses them when they match the project version.
         run: uv build
 
       - name: Publish to PyPI

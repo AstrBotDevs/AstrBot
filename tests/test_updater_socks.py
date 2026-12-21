@@ -815,6 +815,52 @@ async def test_astrbot_updater_does_not_apply_unverified_packages(
     assert calls == ["download-dashboard", "download-core"]
 
 
+def _write_dashboard_dist(dist: Path, version: str, script: str) -> None:
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text(
+        '<script type="module" src="/assets/app.js"></script>',
+        encoding="utf-8",
+    )
+    (dist / "assets" / "app.js").write_text(script, encoding="utf-8")
+    (dist / "assets" / "version").write_text(version, encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_astrbot_updater_ensure_dashboard_refreshes_managed_assets_from_bundle(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    updater = AstrBotUpdater()
+    data_path = tmp_path / "data"
+    data_dist = data_path / "dist"
+    bundled_dist = tmp_path / "bundled-dist"
+    _write_dashboard_dist(data_dist, "v0.0.1", "export const old = true;")
+    _write_dashboard_dist(
+        bundled_dist,
+        f"v{core_updater.VERSION}",
+        "export const bundled = true;",
+    )
+
+    async def fail_download(**_kwargs) -> None:
+        raise AssertionError("download should not be used for a bundled refresh")
+
+    monkeypatch.setattr(core_updater, "get_astrbot_data_path", lambda: str(data_path))
+    monkeypatch.setattr(
+        core_updater,
+        "_get_bundled_dist_path",
+        lambda: bundled_dist,
+    )
+    monkeypatch.setattr(core_updater, "_download_package", fail_download)
+
+    assert await updater.ensure_dashboard() == data_dist
+    assert (data_dist / "assets" / "version").read_text(
+        encoding="utf-8"
+    ).strip() == f"v{core_updater.VERSION}"
+    assert (data_dist / "assets" / "app.js").read_text(
+        encoding="utf-8"
+    ) == "export const bundled = true;"
+
+
 @pytest.mark.asyncio
 async def test_astrbot_updater_ensure_dashboard_uses_compatible_managed_assets(
     monkeypatch: pytest.MonkeyPatch,

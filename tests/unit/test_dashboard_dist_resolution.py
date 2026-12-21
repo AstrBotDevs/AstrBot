@@ -10,6 +10,18 @@ from astrbot.core.dashboard_assets import resolve_dashboard_dist
 WARNING_FRAGMENT = "does not declare a version matching core"
 
 
+@pytest.fixture(autouse=True)
+def _isolate_dashboard_dirs(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "astrbot.core.dashboard_assets._get_bundled_dist_path",
+        lambda: tmp_path / "missing-bundled-dist",
+    )
+    monkeypatch.setattr(
+        "astrbot.core.dashboard_assets.get_astrbot_data_path",
+        lambda: str(tmp_path / "missing-data"),
+    )
+
+
 def _make_dist(root, version: str | None) -> str:
     assets = root / "assets"
     assets.mkdir(parents=True)

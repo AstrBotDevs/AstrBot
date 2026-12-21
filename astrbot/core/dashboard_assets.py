@@ -1,16 +1,20 @@
 """Dashboard asset discovery, compatibility, and package handling."""
 
-import re
 import shutil
 import tempfile
 import zipfile
+from importlib.resources import files
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 
 from astrbot.core import logger
 from astrbot.core.config.default import VERSION
+from astrbot.core.dashboard_dist_validation import (
+    is_dist_complete,
+    normalize_version,
+    read_dist_version,
+)
 from astrbot.core.desktop_runtime import is_desktop_managed_backend
-from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_path
+from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 from astrbot.core.utils.io import download_file, ensure_dir
 from astrbot.core.utils.version_comparator import VersionComparator
 
@@ -20,52 +24,14 @@ __all__ = [
 ]
 
 
-def _read_dashboard_version(dist_dir: str | Path) -> str | None:
-    """Read the version declared by a Dashboard dist directory.
-
-    Args:
-        dist_dir: Dashboard dist directory path.
-
-    Returns:
-        Version from ``assets/version``, or None when it cannot be read.
-    """
-    version_file = Path(dist_dir) / "assets" / "version"
-    try:
-        if version_file.exists():
-            return version_file.read_text(encoding="utf-8").strip()
-    except (OSError, UnicodeDecodeError) as exc:
-        logger.warning("Failed to read WebUI version from %s: %s", version_file, exc)
-    return None
-
-
 def _get_bundled_dist_path() -> Path:
     """Return the Dashboard dist bundled with the AstrBot package."""
-    return Path(get_astrbot_path()) / "astrbot" / "dashboard" / "dist"
-
-
-def _normalize_version(version: str) -> str:
-    """Normalize a Dashboard version for comparison.
-
-    Args:
-        version: Version with an optional ``v`` prefix.
-
-    Returns:
-        Version without the prefix.
-
-    Raises:
-        ValueError: If the value is not a supported semantic version.
-    """
-    version = version.strip()
-    if version[:1].lower() == "v":
-        version = version[1:]
-    if not re.match(
-        r"^[0-9]+(?:\.[0-9]+)*"
-        r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
-        r"(?:\+.+)?$",
-        version,
-    ):
-        raise ValueError(f"invalid dashboard version: {version!r}")
-    return version
+    bundled_dist = files("astrbot.dashboard").joinpath("dist")
+    if not isinstance(bundled_dist, Path):
+        raise RuntimeError(
+            "Bundled dashboard assets require a filesystem-backed installation."
+        )
+    return bundled_dist
 
 
 def _is_version_compatible(
@@ -86,8 +52,8 @@ def _is_version_compatible(
     try:
         return (
             VersionComparator.compare_version(
-                _normalize_version(dashboard_version),
-                _normalize_version(current_version),
+                normalize_version(dashboard_version),
+                normalize_version(current_version),
             )
             == 0
         )
@@ -106,68 +72,30 @@ def _is_dist_compatible(dist_dir: str | Path, current_version: str) -> bool:
         Whether the dist contains an index and a matching version.
     """
     dist_path = Path(dist_dir)
-    return _is_dist_complete(dist_path) and _is_version_compatible(
-        _read_dashboard_version(dist_path), current_version
+    return is_dist_complete(dist_path) and _is_version_compatible(
+        read_dist_version(dist_path), current_version
     )
 
 
-def _is_dist_complete(dist_dir: str | Path) -> bool:
-    """Check whether a Dashboard dist has a usable local entry bundle.
-
-    Args:
-        dist_dir: Dashboard dist directory path.
-
-    Returns:
-        Whether the index references a local JavaScript entry and every local
-        JavaScript or stylesheet entry exists inside the dist directory.
-    """
-    dist_path = Path(dist_dir)
-    index_path = dist_path / "index.html"
-    try:
-        index_html = index_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return False
-
-    entry_paths: list[Path] = []
-    for match in re.finditer(
-        r"\b(?:src|href)\s*=\s*[\"']([^\"']+)[\"']",
-        index_html,
-        flags=re.IGNORECASE,
-    ):
-        reference = match.group(1).strip()
-        if not reference or reference.startswith(("#", "//")):
-            continue
-        try:
-            parsed = urlsplit(reference)
-            if parsed.scheme or parsed.netloc:
-                continue
-            decoded_path = unquote(parsed.path).replace("\\", "/").lstrip("/")
-        except (UnicodeError, ValueError):
-            return False
-        if not decoded_path.lower().endswith((".js", ".css")):
-            continue
-        entry_path = Path(decoded_path)
-        if entry_path.is_absolute() or ".." in entry_path.parts:
-            return False
-        entry_paths.append(entry_path)
-
-    if not any(path.suffix.lower() == ".js" for path in entry_paths):
-        return False
-    return all((dist_path / path).is_file() for path in entry_paths)
-
-
-def _should_use_bundled_dist(user_dist: str | Path, current_version: str) -> bool:
+def _should_use_bundled_dist(
+    user_dist: str | Path,
+    current_version: str,
+    bundled_dist: str | Path | None = None,
+) -> bool:
     """Check whether bundled assets should replace a managed user dist.
 
     Args:
         user_dist: Managed Dashboard dist under the AstrBot data directory.
         current_version: Current AstrBot Core version.
+        bundled_dist: Optional already-resolved bundled Dashboard dist path.
 
     Returns:
         Whether the user dist is stale or incomplete and bundled assets match.
     """
     user_dist = Path(user_dist)
-    bundled_dist = _get_bundled_dist_path()
+    bundled_dist = (
+        Path(bundled_dist) if bundled_dist is not None else _get_bundled_dist_path()
+    )
     if not user_dist.exists() or not _is_dist_compatible(
         bundled_dist,
         current_version,
@@ -192,7 +120,7 @@ def resolve_dashboard_dist(webui_dir: str | Path | None = None) -> Path | None:
         if _is_dist_compatible(explicit_dist, VERSION):
             return explicit_dist
 
-        explicit_version = _read_dashboard_version(explicit_dist)
+        explicit_version = read_dist_version(explicit_dist)
         if is_desktop_managed_backend():
             logger.warning(
                 "Refusing the explicitly configured WebUI directory in "
@@ -216,13 +144,10 @@ def resolve_dashboard_dist(webui_dir: str | Path | None = None) -> Path | None:
 
     user_dist = Path(get_astrbot_data_path()) / "dist"
     bundled_dist = _get_bundled_dist_path()
-    user_version = _read_dashboard_version(user_dist)
+    user_version = read_dist_version(user_dist)
     if user_dist.exists() and _is_dist_compatible(user_dist, VERSION):
         return user_dist.absolute()
-    if _should_use_bundled_dist(user_dist, VERSION) or _is_dist_compatible(
-        bundled_dist,
-        VERSION,
-    ):
+    if _is_dist_compatible(bundled_dist, VERSION):
         logger.info("Using bundled dashboard dist: %s", bundled_dist)
         return bundled_dist
     if is_desktop_managed_backend():
@@ -265,21 +190,21 @@ async def get_dashboard_version(
         Version declared by the selected assets, or None when it cannot be read.
     """
     if dist_dir is not None:
-        return _read_dashboard_version(dist_dir)
+        return read_dist_version(dist_dir)
 
     user_dist = Path(get_astrbot_data_path()) / "dist"
     if user_dist.exists():
-        user_version = _read_dashboard_version(user_dist)
+        user_version = read_dist_version(user_dist)
         if _is_dist_compatible(user_dist, VERSION):
             return user_version
         bundled_dist = _get_bundled_dist_path()
         if _is_dist_compatible(bundled_dist, VERSION):
-            return _read_dashboard_version(bundled_dist)
+            return read_dist_version(bundled_dist)
         return user_version
 
     bundled_dist = _get_bundled_dist_path()
     if _is_dist_compatible(bundled_dist, VERSION):
-        return _read_dashboard_version(bundled_dist)
+        return read_dist_version(bundled_dist)
     return None
 
 
@@ -410,10 +335,10 @@ def _extract_package(
                 archive.extract(member, staging_root)
 
         staged_dist = staging_root / "dist"
-        if not _is_dist_complete(staged_dist):
+        if not is_dist_complete(staged_dist):
             raise RuntimeError("Downloaded Dashboard package is incomplete")
         if expected_version is not None and not _is_version_compatible(
-            _read_dashboard_version(staged_dist), expected_version
+            read_dist_version(staged_dist), expected_version
         ):
             raise RuntimeError(
                 "Downloaded Dashboard version does not match "

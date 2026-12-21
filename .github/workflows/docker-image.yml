@@ -44,24 +44,6 @@ jobs:
         if: github.event_name == 'schedule' && steps.check-commits.outputs.has_commits == 'false'
         run: exit 0
 
-      - name: Build Dashboard
-        run: |
-          dashboard_version=$(python3 - <<'PY'
-          import tomllib
-          with open("pyproject.toml", "rb") as f:
-              print("v" + tomllib.load(f)["project"]["version"])
-          PY
-          )
-          cd dashboard
-          npm install
-          npm run build
-          mkdir -p dist/assets
-          echo "$dashboard_version" > dist/assets/version
-          cd ..
-          mkdir -p astrbot/dashboard
-          rm -rf astrbot/dashboard/dist
-          cp -r dashboard/dist astrbot/dashboard/dist
-
       - name: Determine test image tags
         id: test-meta
         run: |
@@ -158,17 +140,22 @@ jobs:
           fi
           echo "version=$version" >> $GITHUB_OUTPUT
 
-      - name: Build Dashboard
+      - name: Verify tag matches project version
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.release-meta.outputs.version }}
         run: |
-          cd dashboard
-          npm install
-          npm run build
-          mkdir -p dist/assets
-          echo "${{ steps.release-meta.outputs.version }}" > dist/assets/version
-          cd ..
-          mkdir -p astrbot/dashboard
-          rm -rf astrbot/dashboard/dist
-          cp -r dashboard/dist astrbot/dashboard/dist
+          version="$RELEASE_VERSION"
+          project_version="$(python3 - <<'PY'
+          import tomllib
+          with open("pyproject.toml", "rb") as f:
+              print("v" + tomllib.load(f)["project"]["version"])
+          PY
+          )"
+          if [ "$version" != "$project_version" ]; then
+            echo "Release tag $version does not match pyproject.toml version $project_version" >&2
+            exit 1
+          fi
 
       - name: Set QEMU
         uses: docker/setup-qemu-action@v4.4.0
