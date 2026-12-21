@@ -119,8 +119,8 @@ class FollowUpTicket:
 
 
 @dataclass(slots=True)
-class _ContextUsageSnapshot:
-    """Bind reported usage to the exact context through the assistant tool call."""
+class ContextUsageSnapshot:
+    """Bind reported usage to a provider, message prefix and tool schema."""
 
     message_fingerprints: tuple[str, ...]
     context_tokens: int
@@ -340,7 +340,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         )
 
         self.provider = provider
-        self._context_usage_snapshot: _ContextUsageSnapshot | None = None
+        self.context_usage_snapshot: ContextUsageSnapshot | None = None
         self._primary_provider = provider
         self.fallback_providers: list[Provider] = []
         self._fallback_context_limits: dict[str, int] = {
@@ -1045,6 +1045,25 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             return self._light_tool_set or None
         return tool_set
 
+    def capture_context_usage(self, context_tokens: int) -> ContextUsageSnapshot:
+        """Bind a provider report to the current context before adding new input.
+
+        Args:
+            context_tokens: Reported usage including the assistant response.
+
+        Returns:
+            A snapshot that can be reused while the request prefix still matches.
+        """
+        fingerprints, schema = self._context_usage_fingerprints(
+            self.run_context.messages, self._func_tool_for_provider()
+        )
+        return ContextUsageSnapshot(
+            message_fingerprints=fingerprints,
+            context_tokens=context_tokens,
+            provider=self.provider,
+            tool_schema_fingerprint=schema,
+        )
+
     def _context_usage_fingerprints(
         self,
         messages: list[Message],
@@ -1406,7 +1425,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
         # Process request-time context before sending it to the provider.
         trusted_token_usage = 0
-        snapshot = self._context_usage_snapshot
+        snapshot = self.context_usage_snapshot
         if snapshot:
             message_fingerprints, tool_schema_fingerprint = (
                 self._context_usage_fingerprints(
@@ -1528,7 +1547,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 # Chunk responses have already continued above. A missing usage report
                 # means the latest context occupancy is unknown.
                 self.stats.current_context_tokens = 0
-                self._context_usage_snapshot = None
+                self.context_usage_snapshot = None
                 self._usage_prefix_length = None
                 if llm_response.usage:
                     # Usage includes the assistant response about to be appended.
@@ -1581,7 +1600,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         # 如果有工具调用，还需处理工具调用
         if llm_resp.tools_call_name:
             if self.tool_schema_mode == "skills_like":
-                self._context_usage_snapshot = None
+                self.context_usage_snapshot = None
                 self._usage_prefix_length = None
                 requery_resp, _ = await self._resolve_tool_exec(llm_resp)
                 if self._is_stop_requested():
@@ -1647,16 +1666,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 and llm_resp.usage.input > 0
             ):
                 # Reported usage already includes the assistant tool call.
-                fingerprints, schema = self._context_usage_fingerprints(
-                    self.run_context.messages, self._func_tool_for_provider()
-                )
-                self._context_usage_snapshot = _ContextUsageSnapshot(
-                    message_fingerprints=fingerprints,
-                    context_tokens=llm_resp.context_token_usage
+                self.context_usage_snapshot = self.capture_context_usage(
+                    llm_resp.context_token_usage
                     if llm_resp.context_token_usage is not None
-                    else llm_resp.usage.total,
-                    provider=self.provider,
-                    tool_schema_fingerprint=schema,
+                    else llm_resp.usage.total
                 )
 
             tool_call_result_blocks = []

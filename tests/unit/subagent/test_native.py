@@ -55,7 +55,11 @@ async def test_native_followup_preserves_internal_turn_boundaries_after_restore(
 
 
 @pytest.mark.asyncio
-async def test_native_followup_counts_new_input_beyond_reported_usage(environment):
+@pytest.mark.parametrize("restore", [False, True], ids=["live", "restored"])
+async def test_native_followup_counts_new_input_beyond_reported_usage(
+    environment, restore
+):
+    """Only a live matching snapshot can push a follow-up over the token limit."""
     env = environment
     env.provider.provider_config["max_context_tokens"] = 10_000
     env.provider.text_chat.return_value.usage = TokenUsage(input_other=8_200)
@@ -63,10 +67,22 @@ async def test_native_followup_counts_new_input_beyond_reported_usage(environmen
     agent_id = agent["agent_id"]
     await env.service.wait(env.root, [agent_id], 2000, "all")
 
+    if restore:
+        session = await env.native.open_session(
+            env.scope.umo,
+            session_id=agent["conversation_id"],
+            options={"profile": "subagent"},
+        )
+        await session.close()
+
     await env.service.send(env.root, agent_id, [{"type": "plain", "text": "Continue"}])
     await env.service.wait(env.root, [agent_id], 2000, "all")
     contexts = env.provider.text_chat.await_args.kwargs["contexts"]
-    assert "Our previous history conversation summary" in str(contexts)
+    if restore:
+        assert "Initial" in str(contexts)
+        assert "Our previous history conversation summary" not in str(contexts)
+    else:
+        assert "Our previous history conversation summary" in str(contexts)
     assert contexts[-1]["content"] == "Continue"
 
 
