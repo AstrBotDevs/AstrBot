@@ -126,17 +126,21 @@ After restart, AstrBot will reload or download WebUI files that match the curren
 
 ### Where Is the `data` Directory for AstrBot Installed via the Desktop Client?
 
-- Windows: `C:\Users\<your-username>\.astrbot`
-- macOS / Linux: `/Users/<your-username>/.astrbot` or `/home/<your-username>/.astrbot`
+By default, the `data` directory is at `.astrbot/data` under your home directory:
+
+- Windows: `C:\Users\<your-username>\.astrbot\data`
+- macOS / Linux: `/Users/<your-username>/.astrbot/data` or `/home/<your-username>/.astrbot/data`
 
 ### Where Is the `data` Directory for AstrBot Installed via AstrBot Launcher?
 
 If you are using an older version of AstrBot Launcher (PowerShell), the `data` directory is located in the same directory as the Launcher `.bat` script.
 
-If you are using a newer version of AstrBot Launcher (GUI), the `data` directory is located in the `.astrbot_launcher` directory under your home directory.
+If you are using a newer version of AstrBot Launcher (GUI), each instance has its own independent `data` directory; the default path is `instances/<instance-id>/core/data` under the Launcher data directory:
 
-- Windows: `C:\Users\<your-username>\.astrbot_launcher`
-- macOS / Linux: `/Users/<your-username>/.astrbot_launcher` or `/home/<your-username>/.astrbot_launcher`
+- Windows: `C:\Users\<your-username>\.astrbot_launcher\instances\<instance-id>\core\data`
+- macOS / Linux: `/Users/<your-username>/.astrbot_launcher/instances/<instance-id>/core/data` or `/home/<your-username>/.astrbot_launcher/instances/<instance-id>/core/data`
+
+`<instance-id>` is the directory name that the Launcher generates for each instance; you can find it under the `instances` directory. If you changed the data directory in the Launcher settings, replace `.astrbot_launcher` in the paths above with your custom directory while keeping the trailing `instances/<instance-id>/core/data`.
 
 ### Bot Cannot Chat in Group Conversations
 
