@@ -26,7 +26,10 @@ class _FakeAsyncAnthropic:
         ("https://api.anthropic.com/", "https://api.anthropic.com"),
         ("https://api.anthropic.com/v1", "https://api.anthropic.com"),
         ("https://api.anthropic.com/v1/", "https://api.anthropic.com"),
-        ("https://gateway.example.com/anthropic", "https://gateway.example.com/anthropic"),
+        (
+            "https://gateway.example.com/anthropic",
+            "https://gateway.example.com/anthropic",
+        ),
     ],
 )
 def test_anthropic_provider_normalizes_api_base(
@@ -303,6 +306,41 @@ async def test_text_chat_passes_through_list_system_prompt(monkeypatch):
     await provider.text_chat(prompt="hello", system_prompt=structured_system)
 
     assert captured_payloads["system"] == structured_system
+
+
+@pytest.mark.asyncio
+async def test_text_chat_keeps_persona_alongside_later_system_message(monkeypatch):
+    """File extract results arrive as a second system message; they must not
+    replace the persona, since Anthropic accepts only one system field."""
+    monkeypatch.setattr(anthropic_source, "AsyncAnthropic", _FakeAsyncAnthropic)
+
+    provider = anthropic_source.ProviderAnthropic(
+        provider_config={
+            "id": "anthropic-test",
+            "type": "anthropic_chat_completion",
+            "model": "claude-test",
+            "key": ["test-key"],
+        },
+        provider_settings={},
+    )
+
+    captured_payloads: dict[str, object] = {}
+
+    async def fake_query(payloads, tools, *, request_max_retries=None):
+        captured_payloads.update(payloads)
+        return LLMResponse(role="assistant", completion_text="ok")
+
+    monkeypatch.setattr(provider, "_query", fake_query)
+
+    await provider.text_chat(
+        prompt="What does the contract say?",
+        system_prompt="You are Miko.",
+        contexts=[{"role": "system", "content": "File Extract Results: 12 months."}],
+    )
+
+    assert captured_payloads["system"] == [
+        {"type": "text", "text": "You are Miko.\n\nFile Extract Results: 12 months."}
+    ]
 
 
 def test_anthropic_empty_output_raises_empty_model_output_error():
