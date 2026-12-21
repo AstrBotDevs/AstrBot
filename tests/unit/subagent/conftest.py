@@ -1,10 +1,12 @@
 import asyncio
 import copy
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
+import pytest
 import pytest_asyncio
 
 from astrbot.core.agent.config_store import AgentConfigStore
@@ -25,7 +27,6 @@ from astrbot.core.astr_agent_runtime.main_agent import subagent
 from astrbot.core.astr_agent_runtime.subagents.messages import format_agent_messages
 from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.astr_agent_runtime.subagents.store import SubAgentStore
-from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.platform_metadata import PlatformMetadata
@@ -88,11 +89,15 @@ class MemoryAgentRuntime(AgentRuntime):
         await asyncio.gather(*(handle.close() for handle in self.handles.values()))
 
 
+@pytest.fixture
+def temp_db_file(tmp_path: Path) -> Path:
+    """Keep the database outside data/ so the migration test can create data/config."""
+    return tmp_path / "agents.db"
+
+
 @pytest_asyncio.fixture
-async def environment(tmp_path, request):
+async def environment(database, request):
     """Bind real SDK tools, SQLite storage, native execution, and a foreign runner."""
-    db = SQLiteDatabase(str(tmp_path / "agents.db"))
-    await db.initialize()
     manager = FunctionToolManager()
     conversation = SimpleNamespace(
         cid="original",
@@ -101,12 +106,12 @@ async def environment(tmp_path, request):
         token_usage=0,
     )
     runtimes = {}
-    agent_configs = AgentConfigStore(db)
-    service = SubAgentService(SubAgentStore(db), runtimes)
+    agent_configs = AgentConfigStore(database)
+    service = SubAgentService(SubAgentStore(database), runtimes)
     context = Context(
         asyncio.Queue(),
         {},
-        db,
+        database,
         SimpleNamespace(llm_tools=manager),
         MagicMock(),
         SimpleNamespace(
@@ -237,7 +242,7 @@ async def environment(tmp_path, request):
         save_agent=save_agent,
         agent_configs=agent_configs,
         runtimes=runtimes,
-        db=db,
+        db=database,
         manager=manager,
         conversation=conversation,
         context=context,
@@ -256,4 +261,3 @@ async def environment(tmp_path, request):
         yield env
     finally:
         await service.close()
-        await db.engine.dispose()

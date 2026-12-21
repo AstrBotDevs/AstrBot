@@ -154,9 +154,6 @@ The default AstrBot configuration is as follows:
                 "skills": null
             },
             "compression": {
-                "max_turns": -1,
-                "trim_turns": 1,
-                "overflow_strategy": "llm_compress",
                 "instruction": "",
                 "keep_recent_ratio": 0.15,
                 "provider_id": "",
@@ -166,7 +163,8 @@ The default AstrBot configuration is as follows:
                 "max_steps": 128,
                 "tool_schema_mode": "full",
                 "tool_call_timeout": 120,
-                "sanitize_context_by_modalities": false
+                "sanitize_context_by_modalities": false,
+                "follow_up_mode": "steer"
             },
             "subagents": {
                 "enabled": false,
@@ -192,6 +190,7 @@ The default AstrBot configuration is as follows:
         "group_message_max_cnt": 1000,
         "image_caption": false,
         "image_caption_provider_id": "",
+        "image_caption_prompt": "",
         "group_message_history_enable": false,
         "group_message_history_max_cnt": 700,
         "active_reply": {
@@ -576,7 +575,7 @@ Agent Computer Use and sandbox settings:
 
 Model input image settings. `max_size` defaults to `1280` pixels (longest edge cap while keeping each encoded image strictly under 512 KiB). See [Model Input Images](../providers/image-formats.md).
 
-> `default_provider_id`, `default_personality`, `max_context_length`, `dequeue_context_length`, `max_agent_step`, and `tool_call_timeout` previously under `provider_settings` have moved to `agent.config` below; `streaming_segmented` has been replaced by `unsupported_streaming_strategy`.
+> `default_provider_id`, `default_personality`, `max_agent_step`, and `tool_call_timeout` previously under `provider_settings` have moved to `agent.config` below; `max_context_length` and `dequeue_context_length` have been removed along with turn-based truncation; `streaming_segmented` has been replaced by `unsupported_streaming_strategy`.
 
 ### `agent`
 
@@ -586,8 +585,8 @@ Agent execution mode and runtime configuration (legacy settings migrate here aut
 - `agent.config`: Configuration for the selected runtime. For `"astrbot"`, this includes:
   - `model`: `provider_id` (primary chat provider ID), `fallback_provider_ids`, `request_max_retries` (default `5`).
   - `persona`: `persona_id` (default `"default"`), `safety_mode` (default `true`), `safety_mode_strategy` (default `"system_prompt"`), `system_prompt`, `tools`, `skills`.
-  - `compression`: Context compression settings (`max_turns` default `-1`, `trim_turns` default `1`, `overflow_strategy` default `"llm_compress"`, `instruction`, `keep_recent_ratio` default `0.15`, `provider_id`, `fallback_max_tokens` default `128000`).
-  - `misc`: `max_steps` (default `128`), `tool_schema_mode` (default `"full"`), `tool_call_timeout` (seconds, default `120`), `sanitize_context_by_modalities` (default `false`).
+  - `compression`: Context compression settings (`instruction`, `keep_recent_ratio` default `0.15`, `provider_id`, `fallback_max_tokens` default `128000`).
+  - `misc`: `max_steps` (default `128`), `tool_schema_mode` (default `"full"`), `tool_call_timeout` (seconds, default `120`), `sanitize_context_by_modalities` (default `false`), `follow_up_mode` (default `"steer"`, or `"queue"`).
   - `subagents`: Subagent settings (`enabled` default `false`, `config_ids`, `max_concurrent_agents` default `3`, `task_timeout` default `600`).
 
 #### `provider_stt_settings`
@@ -647,6 +646,10 @@ Whether to automatically describe group chat images and inject the descriptions 
 #### `provider_ltm_settings.image_caption_provider_id`
 
 Group chat image caption provider ID, configured separately from the default image caption model.
+
+#### `provider_ltm_settings.image_caption_prompt`
+
+Prompt for captioning images in group chat history. Default is empty. If empty, the WebUI displays the current value of `provider_settings.image_caption_prompt` and the model uses it for captioning.
 
 #### `provider_ltm_settings.group_message_history_enable`
 

@@ -1,10 +1,12 @@
 # 插件配置
 
-在插件目录中定义 `_conf_schema.json`，AstrBot 会根据它生成 WebUI 配置表单，并把配置传给插件。
+在插件目录中定义 `config.schema.json`，AstrBot 会根据它生成 WebUI 配置表单，并把配置传给插件。
+
+旧插件可以继续使用 `_conf_schema.json`。两个文件同时存在时，AstrBot 只读取 `config.schema.json`。改名不会改变用户配置的保存位置。需要兼容仅支持旧文件名的 AstrBot 版本时，保留旧文件名即可。
 
 ## 最小示例
 
-在[插件模板](./simple.md)中添加 `_conf_schema.json`：
+在[插件模板](./simple.md)中添加 `config.schema.json`：
 
 ```json
 {
@@ -40,7 +42,7 @@ class GreetingPlugin(Star):
 
 ## 控件示例
 
-以下每个 JSON 示例都是一份完整的 `_conf_schema.json`。可以单独使用，也可以将需要的配置项合并到同一个文件中。
+以下每个 JSON 示例都是一份完整的 `config.schema.json`。可以单独使用，也可以将需要的配置项合并到同一个文件中。
 
 ### 单行文本 {#string}
 
@@ -529,4 +531,4 @@ self.config["greeting"] = "欢迎回来！"
 self.config.save_config()
 ```
 
-配置文件保存在 `data/config/<插件目录名>_config.json`。更新 `_conf_schema.json` 后重载插件，AstrBot 会为新增配置项补充默认值，并移除 Schema 中已删除的配置项。
+配置文件保存在 `data/config/<插件目录名>_config.json`。更新 `config.schema.json` 后重载插件，AstrBot 会为新增配置项补充默认值，并移除 Schema 中已删除的配置项。

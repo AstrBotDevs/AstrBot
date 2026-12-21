@@ -125,12 +125,13 @@ class _RecordEnricherFilter(logging.Filter):
         record.is_trace = record.name == "astrbot.trace"
         record.category = getattr(record, "category", None) or "system"
         context = _log_context.get()
-        context_is_active = context is not None and context.active
+        if context is not None and not context.active:
+            context = None
         record.platform_id = getattr(record, "platform_id", None) or (
-            context.platform_id if context_is_active else None
+            context.platform_id if context is not None else None
         )
         record.platform_type = getattr(record, "platform_type", None) or (
-            context.platform_type if context_is_active else None
+            context.platform_type if context is not None else None
         )
         span = get_current_span()
         # Copied task contexts can still reference a span after its execution ends.
@@ -346,11 +347,11 @@ class LogQueueHandler(logging.Handler):
                 "body": bounded_text(record.getMessage()),
                 **(
                     {
-                        "trace_id": record.trace_id,
+                        "trace_id": trace_id,
                         "span_id": getattr(record, "span_id", None),
                         "trace_flags": 1,
                     }
-                    if getattr(record, "trace_id", None)
+                    if (trace_id := getattr(record, "trace_id", None))
                     else {}
                 ),
                 "attributes": bounded_attributes(
@@ -620,6 +621,9 @@ class LogManager:
                 logging.getLogger(f"{PLUGIN_LOGGER_PREFIX}{name}")
                 for name in cls._plugin_logger_names
             )
+            # Both application entry points initialize the core logger here.
+            # Include Hypercorn so its records reach the dashboard broker too.
+            targets.append(cls.GetLogger("hypercorn.error"))
         for target in targets:
             cls._ensure_logger_enricher_filter(target)
 

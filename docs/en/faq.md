@@ -23,7 +23,7 @@ On first startup, the WebUI account is `astrbot` by default, and the default pas
 Set dashboard.host in data/cmd_config.json to enable remote access.
 ```
 
-`UiYVpZxnW8k22IWqf0ru5pOy` is the default password. After logging in with the initial password, you will be guided to set up your account.
+`UiYVpZxnW8k22IWqf0ru5pOy` is the default password. After logging in with the default password, you will be automatically taken to the account setup step.
 
 ### Forgot Dashboard Password
 
@@ -112,7 +112,7 @@ Solution:
 
 After restart, AstrBot will reload or download WebUI files that match the current version.
 
-## Bot Core Related
+## AstrBot Usage Related
 
 ### How to Let AstrBot Control My Mac / Windows / Linux Computer?
 
@@ -123,6 +123,24 @@ After restart, AstrBot will reload or download WebUI files that match the curren
 > [!TIP]
 > For security reasons, when runtime environment is set to `local`, AstrBot only allows AstrBot administrators to use computer capabilities by default.
 > You can select `sandbox` for the runtime environment, which allows all users to use computer capabilities (in an isolated sandbox). For more details, see [AstrBot Sandbox Environment](./use/astrbot-agent-sandbox.md)
+
+### Where Is the `data` Directory for AstrBot Installed via the Desktop Client?
+
+By default, the `data` directory is at `.astrbot/data` under your home directory:
+
+- Windows: `C:\Users\<your-username>\.astrbot\data`
+- macOS / Linux: `/Users/<your-username>/.astrbot/data` or `/home/<your-username>/.astrbot/data`
+
+### Where Is the `data` Directory for AstrBot Installed via AstrBot Launcher?
+
+If you are using an older version of AstrBot Launcher (PowerShell), the `data` directory is located in the same directory as the Launcher `.bat` script.
+
+If you are using a newer version of AstrBot Launcher (GUI), each instance has its own independent `data` directory; the default path is `instances/<instance-id>/core/data` under the Launcher data directory:
+
+- Windows: `C:\Users\<your-username>\.astrbot_launcher\instances\<instance-id>\core\data`
+- macOS / Linux: `/Users/<your-username>/.astrbot_launcher/instances/<instance-id>/core/data` or `/home/<your-username>/.astrbot_launcher/instances/<instance-id>/core/data`
+
+`<instance-id>` is the directory name that the Launcher generates for each instance; you can find it under the `instances` directory. If you changed the data directory in the Launcher settings, replace `.astrbot_launcher` in the paths above with your custom directory while keeping the trailing `instances/<instance-id>/core/data`.
 
 ### Bot Cannot Chat in Group Conversations
 

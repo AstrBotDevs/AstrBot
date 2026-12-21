@@ -6,11 +6,6 @@ declare module 'vue-router' {
   }
 }
 
-export const chatWorkspaceRoutes = [
-  { name: 'Models', path: 'models', meta: { chatWorkspace: 'providers' } },
-  { name: 'Onboarding', path: 'onboarding', meta: { chatWorkspace: 'onboarding' } },
-] as const;
-
 export const LAST_BOT_ROUTE_KEY = 'astrbot:last_bot_route';
 export const LAST_CHAT_ROUTE_KEY = 'astrbot:last_chat_route';
 

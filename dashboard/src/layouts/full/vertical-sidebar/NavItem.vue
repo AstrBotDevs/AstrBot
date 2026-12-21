@@ -228,6 +228,7 @@ const markIconFailed = (event) => {
 .sidebar-image-icon {
   flex: 0 0 auto;
   object-fit: contain;
+  border-radius: 10px;
 }
 
 .v-tooltip .v-overlay__content.plugin-page-hover-card {

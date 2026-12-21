@@ -197,11 +197,14 @@ class ProviderAnthropic(Provider):
             new_messages: 处理后的消息列表，去除系统提示
 
         """
-        system_prompt = ""
+        # Anthropic takes a single system field, so every system message
+        # (persona, file extract results, plugin additions) must be merged
+        # instead of letting the last one replace the others.
+        system_parts: list[str | list] = []
         new_messages = []
         for message in messages:
             if message["role"] == "system":
-                system_prompt = message["content"] or "<empty system prompt>"
+                system_parts.append(message["content"] or "<empty system prompt>")
             elif message["role"] == "assistant":
                 blocks = []
                 reasoning_content = ""
@@ -334,6 +337,16 @@ class ProviderAnthropic(Provider):
                     new_messages.append(message)
             else:
                 new_messages.append(message)
+
+        if all(isinstance(part, str) for part in system_parts):
+            system_prompt = "\n\n".join(system_parts)
+        else:
+            system_prompt = []
+            for part in system_parts:
+                if isinstance(part, str):
+                    system_prompt.append({"type": "text", "text": part})
+                else:
+                    system_prompt.extend(part)
 
         return system_prompt, new_messages
 
@@ -641,7 +654,9 @@ class ProviderAnthropic(Provider):
         assert isinstance(completion, Message)
         logger.debug(f"completion: {completion}")
 
-        if len(completion.content) == 0:
+        # Anthropic-compatible endpoints may answer HTTP 200 with a null
+        # content field instead of an empty list; `not` covers both.
+        if not completion.content:
             raise EmptyModelOutputError(
                 f"Anthropic completion is empty. completion_id={completion.id}"
             )

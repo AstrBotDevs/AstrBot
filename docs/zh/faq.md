@@ -127,19 +127,21 @@ astrbot password
 
 ### 通过 AstrBot 桌面客户端安装的 AstrBot，data 目录在哪？
 
-在家目录下的 `.astrbot` 目录下。
+默认路径为 `~/.astrbot/data`：
 
-- Windows: `C:\Users\你的用户名\.astrbot`
-- MacOS / Linux: `/Users/你的用户名/.astrbot` 或者 `/home/你的用户名/.astrbot`
+- Windows: `C:\Users\你的用户名\.astrbot\data`
+- MacOS / Linux: `/Users/你的用户名/.astrbot/data` 或者 `/home/你的用户名/.astrbot/data`
 
 ### 通过 AstrBot Launcher 安装的 AstrBot，data 目录在哪？
 
 如果是旧版本的 AstrBot Launcher（Powershell），data 目录就在 Launcher bat 脚本的同级目录下。
 
-如果是新版本的 AstrBot Launcher（可视化），data 目录在家目录下的 `.astrbot_launcher` 目录下。
+如果是新版本的 AstrBot Launcher（可视化），每个实例都有各自独立的 data 目录，默认路径为 Launcher 数据目录下的 `instances/<实例ID>/core/data`：
 
-- Windows: `C:\Users\你的用户名\.astrbot_launcher`
-- MacOS / Linux: `/Users/你的用户名/.astrbot_launcher` 或者 `/home/你的用户名/.astrbot_launcher`
+- Windows: `C:\Users\你的用户名\.astrbot_launcher\instances\<实例ID>\core\data`
+- MacOS / Linux: `/Users/你的用户名/.astrbot_launcher/instances/<实例ID>/core/data` 或者 `/home/你的用户名/.astrbot_launcher/instances/<实例ID>/core/data`
+
+其中 `<实例ID>` 是 Launcher 为每个实例生成的目录名，可在 `instances` 目录下查看。如果在 Launcher 的“数据目录”设置中修改过数据目录，请将上述路径中的 `.astrbot_launcher` 替换为自定义目录，并保留后面的 `instances/<实例ID>/core/data`。
 
 ### 机器人在群聊无法聊天
 

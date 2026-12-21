@@ -154,9 +154,6 @@ AstrBot 默认配置如下：
                 "skills": null
             },
             "compression": {
-                "max_turns": -1,
-                "trim_turns": 1,
-                "overflow_strategy": "llm_compress",
                 "instruction": "",
                 "keep_recent_ratio": 0.15,
                 "provider_id": "",
@@ -166,7 +163,8 @@ AstrBot 默认配置如下：
                 "max_steps": 128,
                 "tool_schema_mode": "full",
                 "tool_call_timeout": 120,
-                "sanitize_context_by_modalities": false
+                "sanitize_context_by_modalities": false,
+                "follow_up_mode": "steer"
             },
             "subagents": {
                 "enabled": false,
@@ -192,6 +190,7 @@ AstrBot 默认配置如下：
         "group_message_max_cnt": 1000,
         "image_caption": false,
         "image_caption_provider_id": "",
+        "image_caption_prompt": "",
         "group_message_history_enable": false,
         "group_message_history_max_cnt": 700,
         "active_reply": {
@@ -576,7 +575,7 @@ Agent 电脑使用与沙箱运行配置：
 
 模型输入图片配置，`max_size` 默认为 `1280`（像素，长边上限，同时保证单张图片严格小于 512 KiB）。详见 [模型输入图片处理](../providers/image-formats.md)。
 
-> 原 `provider_settings` 下的 `default_provider_id`、`default_personality`、`max_context_length`、`dequeue_context_length`、`max_agent_step` 和 `tool_call_timeout` 已迁移至下方的 `agent.config`；`streaming_segmented` 已由 `unsupported_streaming_strategy` 替代。
+> 原 `provider_settings` 下的 `default_provider_id`、`default_personality`、`max_agent_step` 和 `tool_call_timeout` 已迁移至下方的 `agent.config`；`max_context_length` 和 `dequeue_context_length` 已随按轮数截断策略一同移除；`streaming_segmented` 已由 `unsupported_streaming_strategy` 替代。
 
 ### `agent`
 
@@ -586,8 +585,8 @@ Agent 执行方式与运行时配置（旧版配置会在加载时自动迁移�
 - `agent.config`: 对应执行器的运行配置。当 `runtime` 为 `"astrbot"` 时包含：
   - `model`: `provider_id`（主对话模型 ID）、`fallback_provider_ids`（回退模型列表）、`request_max_retries`（请求最大重试次数，默认 `5`）。
   - `persona`: `persona_id`（默认人格 ID，默认 `"default"`）、`safety_mode`（健康模式，默认 `true`）、`safety_mode_strategy`（默认 `"system_prompt"`）、`system_prompt`、`tools`、`skills`。
-  - `compression`: 上下文压缩配置，`max_turns`（默认 `-1` 不限）、`trim_turns`（默认 `1`）、`overflow_strategy`（默认 `"llm_compress"`）、`instruction`、`keep_recent_ratio`（默认 `0.15`）、`provider_id`、`fallback_max_tokens`（默认 `128000`）。
-  - `misc`: `max_steps`（最大步数，默认 `128`）、`tool_schema_mode`（默认 `"full"`）、`tool_call_timeout`（工具调用超时秒数，默认 `120`）、`sanitize_context_by_modalities`（默认 `false`）。
+  - `compression`: 上下文压缩配置，`instruction`、`keep_recent_ratio`（默认 `0.15`）、`provider_id`、`fallback_max_tokens`（默认 `128000`）。
+  - `misc`: `max_steps`（最大步数，默认 `128`）、`tool_schema_mode`（默认 `"full"`）、`tool_call_timeout`（工具调用超时秒数，默认 `120`）、`sanitize_context_by_modalities`（默认 `false`）、`follow_up_mode`（生成中收到消息的处理方式，默认 `"steer"`，可选 `"queue"`）。
   - `subagents`: 子代理配置，`enabled`（默认 `false`）、`config_ids`（专用 Agent 配置 ID 列表）、`max_concurrent_agents`（单会话并发上限，默认 `3`）、`task_timeout`（超时秒数，默认 `600`）。
 
 #### `provider_stt_settings`
@@ -647,6 +646,10 @@ TTS 触发概率。默认为 `1.0`（始终触发），可设为 `0.0` 到 `1.0`
 #### `provider_ltm_settings.image_caption_provider_id`
 
 群聊图片转述模型 ID。用于群聊记录注入上下文的图片理解，与全局图片转述模型分开配置。
+
+#### `provider_ltm_settings.image_caption_prompt`
+
+群聊图片转述模型使用的提示词。默认为空。留空时，WebUI 显示 `provider_settings.image_caption_prompt` 的当前值，模型使用该提示词描述群聊记录中的图片。
 
 #### `provider_ltm_settings.group_message_history_enable`
 

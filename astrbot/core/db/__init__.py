@@ -87,6 +87,16 @@ class BaseDatabase(abc.ABC):
                 await session.execute(text("BEGIN"))
             yield session
 
+    @asynccontextmanager
+    async def write_transaction(self) -> T.AsyncGenerator[AsyncSession, None]:
+        """Open a transaction for database mutations.
+
+        Yields:
+            A native session committed on successful exit and rolled back on failure.
+        """
+        async with self.get_db() as session, session.begin():
+            yield session
+
     @deprecated(version="4.0.0", reason="Use get_platform_stats instead")
     @abc.abstractmethod
     def get_base_stats(self, offset_sec: int = 86400) -> Stats:
@@ -753,6 +763,8 @@ class BaseDatabase(abc.ABC):
         job_type: str,
         cron_expression: str | None,
         *,
+        interval_seconds: int | None = None,
+        interval_anchor_at: datetime.datetime | None = None,
         timezone: str | None = None,
         payload: dict | None = None,
         description: str | None = None,
@@ -772,6 +784,8 @@ class BaseDatabase(abc.ABC):
         *,
         name: str | None = None,
         cron_expression: str | None = None,
+        interval_seconds: int | None = None,
+        interval_anchor_at: datetime.datetime | None = None,
         timezone: str | None = None,
         payload: dict | None = None,
         description: str | None = None,
