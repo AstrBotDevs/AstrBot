@@ -80,7 +80,7 @@ python main.py
 
 如果一切顺利，你会看到 AstrBot 打印出的日志。
 
-如果没有报错，你会看到一条日志显示类似 `🌈 管理面板已启动，可访问` 并附带了几条链接。打开其中一个链接即可访问 AstrBot 管理面板。链接是 `http://localhost:6185`。
+如果没有报错，你会看到一条日志显示类似 `AstrBot v<版本号> WebUI is ready` 并附带了几条访问链接。打开其中一个链接即可访问 AstrBot 管理面板。链接是 `http://localhost:6185`。
 
 > [!TIP]
 > 如果你正在服务器上部署 AstrBot，需要将 `localhost` 替换为你的服务器 IP 地址。
