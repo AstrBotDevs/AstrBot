@@ -559,3 +559,87 @@ async def test_query_concatenates_multiple_text_blocks():
     response = await provider._query({"model": "claude-test", "messages": []}, None)
 
     assert response.completion_text == "Let me search. The answer is 42."
+
+
+@pytest.mark.asyncio
+async def test_non_stream_query_drops_custom_stream_and_keeps_json_parser():
+    provider = ProviderAnthropic(
+        provider_config={
+            "id": "anthropic-test",
+            "type": "anthropic_chat_completion",
+            "model": "claude-test",
+            "key": ["test-key"],
+            "custom_extra_body": {"stream": True, "custom_flag": True},
+        },
+        provider_settings={},
+    )
+    captured: dict[str, object] = {}
+
+    class FakeMessages:
+        async def create(self, **kwargs):
+            captured.update(kwargs)
+            return Message(
+                id="msg_1",
+                content=[TextBlock(text="ok", type="text")],
+                model="claude-test",
+                role="assistant",
+                stop_reason="end_turn",
+                stop_sequence=None,
+                type="message",
+                usage=Usage(input_tokens=1, output_tokens=1),
+            )
+
+    provider.client = SimpleNamespace(messages=FakeMessages())
+
+    response = await provider._query({"model": "claude-test", "messages": []}, None)
+
+    assert response.completion_text == "ok"
+    assert captured["stream"] is False
+    assert "stream" not in captured["extra_body"]
+    assert captured["extra_body"]["custom_flag"] is True
+
+
+@pytest.mark.asyncio
+async def test_stream_query_drops_custom_stream_and_keeps_stream_parser(monkeypatch):
+    import anthropic
+
+    from astrbot.core.exceptions import EmptyModelOutputError
+
+    provider = ProviderAnthropic(
+        provider_config={
+            "id": "anthropic-test",
+            "type": "anthropic_chat_completion",
+            "model": "claude-test",
+            "key": ["test-key"],
+            "custom_extra_body": {"stream": False, "custom_flag": True},
+        },
+        provider_settings={},
+    )
+    captured: dict[str, object] = {}
+
+    class FakeStream:
+        async def __aiter__(self):
+            if False:
+                yield None
+
+    class FakeStreamManager:
+        async def __aenter__(self):
+            return FakeStream()
+
+        async def __aexit__(self, *args):
+            return False
+
+    class FakeMessages:
+        def stream(self, **kwargs):
+            captured.update(kwargs)
+            return FakeStreamManager()
+
+    monkeypatch.setattr(anthropic, "AsyncMessageStream", FakeStream)
+    provider.client = SimpleNamespace(messages=FakeMessages())
+
+    with pytest.raises(EmptyModelOutputError):
+        async for _ in provider._query_stream({"model": "claude-test", "messages": []}, None):
+            pass
+
+    assert "stream" not in captured["extra_body"]
+    assert captured["extra_body"]["custom_flag"] is True
