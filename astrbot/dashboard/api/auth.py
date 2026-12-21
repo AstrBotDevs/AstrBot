@@ -398,9 +398,23 @@ async def _update_account(
     payload: AccountUpdateRequest,
     service: AuthService,
 ):
+    desktop_session = False
+    if token := _extract_dashboard_jwt(request):
+        try:
+            claims = jwt.decode(
+                token,
+                request.app.state.jwt_secret,
+                algorithms=["HS256"],
+            )
+        except jwt.InvalidTokenError:
+            claims = {}
+        desktop_session = claims.get("auth_source") == "desktop"
     return _auth_service_response(
         request,
-        await service.edit_account(_payload(payload)),
+        await service.edit_account(
+            _payload(payload),
+            desktop_session=desktop_session,
+        ),
     )
 
 

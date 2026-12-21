@@ -50,6 +50,7 @@ let dialog = ref(false);
 let accountWarning = ref(false);
 let accountWarningMd5 = ref(false);
 let accountWarningUpgrade = ref(false);
+const setPasswordWithoutCurrent = ref(false);
 let updateStatusDialog = ref(false);
 let aboutDialog = ref(false);
 const username = localStorage.getItem("user");
@@ -481,6 +482,7 @@ function getVersion() {
         data.version || "",
         data.dashboard_version || undefined,
       );
+      setPasswordWithoutCurrent.value = !!data.set_password_without_current;
       const { change_pwd_hint, md5_pwd_hint, password_upgrade_required } = data;
       if (change_pwd_hint || md5_pwd_hint || password_upgrade_required) {
         dialog.value = true;
@@ -1885,6 +1887,7 @@ onMounted(async () => {
 
           <v-form v-model="formValid" @submit.prevent="accountEdit">
             <v-text-field
+              v-if="!setPasswordWithoutCurrent"
               ref="currentPasswordInput"
               v-model="password"
               :append-inner-icon="showPassword ? 'mdi-eye-off' : 'mdi-eye'"
@@ -1910,7 +1913,13 @@ onMounted(async () => {
               variant="outlined"
               clearable
               @click:append-inner="showNewPassword = !showNewPassword"
-              @keydown.tab.shift.prevent="currentPasswordInput?.focus()"
+              @keydown.tab.shift="
+                (event: KeyboardEvent) => {
+                  if (!currentPasswordInput) return;
+                  event.preventDefault();
+                  currentPasswordInput.focus();
+                }
+              "
               @keydown.tab.exact.prevent="confirmPasswordInput?.focus()"
               prepend-inner-icon="mdi-lock-plus-outline"
               :hint="t('core.header.accountDialog.form.passwordHint')"
@@ -1954,7 +1963,13 @@ onMounted(async () => {
           </v-form>
 
           <div class="text-caption text-medium-emphasis mt-2">
-            {{ t("core.header.accountDialog.form.defaultCredentials") }}
+            {{
+              t(
+                setPasswordWithoutCurrent
+                  ? "core.header.accountDialog.form.noPasswordYet"
+                  : "core.header.accountDialog.form.defaultCredentials",
+              )
+            }}
           </div>
         </v-card-text>
 

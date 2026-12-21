@@ -142,6 +142,10 @@ class StatService:
                 "change_pwd_hint": False,
                 "md5_pwd_hint": False,
                 "password_upgrade_required": False,
+                "set_password_without_current": await is_password_change_required(
+                    self.db_helper,
+                    self.config,
+                ),
                 "runtime": self.runtime,
             }
         storage_upgraded = await is_password_storage_upgraded(
