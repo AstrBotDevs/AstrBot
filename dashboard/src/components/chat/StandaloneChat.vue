@@ -217,6 +217,7 @@
       v-model:transport-mode="transportMode"
       v-model:stt-provider="selectedSttProvider"
       :stt-providers="sttProviders"
+      hide-subagents
       @configure-stt="settingsOpen = false; router.push('/chat/models?type=speech_to_text')"
     />
 
