@@ -23,7 +23,7 @@
         @click="navigateToDetail(kb.kb_id)"
       >
         <template #title-prepend>
-          <span class="kb-list-emoji">{{ kb.emoji || '📚' }}</span>
+          <span class="kb-list-emoji" aria-hidden="true">{{ kb.emoji || '📚' }}</span>
         </template>
 
         <template #title-extra>

@@ -1,0 +1,250 @@
+"""Regression tests for fixed-interval scheduling, concurrency, and migration."""
+
+import asyncio
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
+
+import pytest
+import pytest_asyncio
+from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
+from pydantic import ValidationError
+
+from astrbot.core.astr_agent_runtime.tools.cron_tools import FutureTaskTool
+from astrbot.core.cron.manager import CronJobManager
+from astrbot.core.db.po import CronJob
+from astrbot.core.db.sqlite import SQLiteDatabase
+from astrbot.dashboard.api.cron import _payload_dict
+from astrbot.dashboard.schemas import CronJobRequest
+from astrbot.dashboard.services.cron_service import CronService, CronServiceError
+
+
+@pytest_asyncio.fixture
+async def interval_store(tmp_path):
+    db = SQLiteDatabase(str(tmp_path / "cron.db"))
+    await db.initialize()
+    mgr = CronJobManager(db)
+    await mgr.start(SimpleNamespace())
+    mgr.scheduler.pause()
+    svc = CronService(
+        SimpleNamespace(
+            cron_manager=mgr,
+            astrbot_config_mgr=SimpleNamespace(get_conf=lambda _: {"timezone": "UTC"}),
+        )
+    )
+    try:
+        yield db, mgr, svc
+    finally:
+        await asyncio.sleep(0)
+        await mgr.shutdown()
+        await db.engine.dispose()
+
+
+def test_interval_fire_times_dst_and_restart_phase():
+    mgr, anchor = CronJobManager(MagicMock()), datetime(2026, 3, 7, 14, tzinfo=UTC)
+    for sec in (40 * 60, 60 * 60, 24 * 3600):
+        job = CronJob(
+            name="R",
+            job_type="active_agent",
+            timezone="America/New_York",
+            interval_seconds=sec,
+            interval_anchor_at=anchor,
+        )
+        trig = mgr._build_trigger(job)
+        first = trig.get_next_fire_time(None, anchor)
+        assert isinstance(trig, IntervalTrigger) and first == anchor + timedelta(
+            seconds=sec
+        )
+        assert (trig.get_next_fire_time(first, first) - first).total_seconds() == sec
+        after = anchor + timedelta(seconds=sec * 10 + 1)
+        assert mgr._build_trigger(job).get_next_fire_time(
+            None, after
+        ) == anchor + timedelta(seconds=sec * 11)
+        if sec == 86400:
+            ny = ZoneInfo("America/New_York")
+            assert first.astimezone(ny).hour != anchor.astimezone(ny).hour
+
+
+@pytest.mark.asyncio
+async def test_interval_lifecycle_validation_and_transitions(interval_store):
+    db, mgr, svc = interval_store
+    for bad in (0, -60, True, 60.0, 61, 2**31):
+        with pytest.raises(ValidationError):
+            CronJobRequest(interval_seconds=bad)
+        with pytest.raises(CronServiceError):
+            await svc.create_job({"interval_seconds": bad, "enabled": False})
+    with pytest.raises(CronServiceError):
+        await svc.create_job(
+            {"interval_seconds": 2400, "cron_expression": "*/40 * * * *"}
+        )
+    assert await db.list_cron_jobs() == []
+
+    created = await svc.create_job({"name": "R", "interval_seconds": 2400})
+    jid, anchor = (
+        created["job_id"],
+        datetime.fromisoformat(created["interval_anchor_at"]),
+    )
+    assert mgr.get_next_run_time(jid) == anchor + timedelta(seconds=2400)
+
+    for patch in (
+        {"name": "N"},
+        {"enabled": False},
+        {"enabled": True},
+        {"interval_seconds": 2400},
+    ):
+        assert (await svc.update_job(jid, patch))["interval_anchor_at"] == created[
+            "interval_anchor_at"
+        ]
+
+    await mgr.shutdown()
+    await mgr.start(SimpleNamespace())
+    mgr.scheduler.pause()
+    assert mgr.get_next_run_time(jid) == anchor + timedelta(seconds=2400)
+
+    changed = await svc.update_job(jid, {"interval_seconds": 3600})
+    new_anchor = datetime.fromisoformat(changed["interval_anchor_at"])
+    assert new_anchor > anchor and mgr.get_next_run_time(jid) == new_anchor + timedelta(
+        hours=1
+    )
+
+    with pytest.raises(CronServiceError):
+        await svc.update_job(jid, {"interval_seconds": 61, "name": "Bad"})
+    assert (await db.get_cron_job(jid)).interval_seconds == 3600
+
+    assert _payload_dict(CronJobRequest(name="Only")) == {"name": "Only"}
+    clear = _payload_dict(
+        CronJobRequest(interval_seconds=None, cron_expression="0 9 * * *")
+    )
+    assert (await svc.update_job(jid, clear))["interval_anchor_at"] is None
+    assert isinstance(mgr.scheduler.get_job(jid).trigger, CronTrigger)
+
+    basic = await mgr.add_basic_job(
+        name="B", cron_expression="0 * * * *", handler=lambda: None, enabled=False
+    )
+    with pytest.raises(CronServiceError):
+        await svc.update_job(basic.job_id, {"interval_seconds": 600})
+
+
+@pytest.mark.asyncio
+async def test_concurrent_rename_and_running_oneshot_conversion(
+    interval_store, monkeypatch
+):
+    db, mgr, svc = interval_store
+    jid = (await svc.create_job({"name": "R", "interval_seconds": 2400}))["job_id"]
+    orig_get, read, resume = db.get_cron_job, asyncio.Event(), asyncio.Event()
+
+    async def pause_first_read(job_id):
+        job = await orig_get(job_id)
+        if not read.is_set():
+            read.set()
+            await resume.wait()
+        return job
+
+    monkeypatch.setattr(db, "get_cron_job", pause_first_read)
+    async with asyncio.timeout(5):
+        rename = asyncio.create_task(svc.update_job(jid, {"name": "Renamed"}))
+        try:
+            await read.wait()
+            changed = await svc.update_job(
+                jid, {"interval_seconds": 3600, "note": "New"}
+            )
+            next_run = mgr.get_next_run_time(jid)
+        finally:
+            resume.set()
+            await rename
+    monkeypatch.setattr(db, "get_cron_job", orig_get)
+
+    stored = await db.get_cron_job(jid)
+    assert (stored.name, stored.interval_seconds, stored.payload["note"]) == (
+        "Renamed",
+        3600,
+        "New",
+    )
+    assert mgr.get_next_run_time(jid) == next_run
+    assert stored.interval_anchor_at.replace(tzinfo=UTC) == datetime.fromisoformat(
+        changed["interval_anchor_at"]
+    )
+
+    # Running one-shot converted to an interval must not be deleted on completion.
+    once_id = (
+        await svc.create_job(
+            {"name": "O", "run_once": True, "run_at": "2099-01-01T00:00:00+00:00"}
+        )
+    )["job_id"]
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def fake_run(job, start_time):
+        entered.set()
+        await release.wait()
+
+    monkeypatch.setattr(mgr, "_run_active_agent_job", fake_run)
+    async with asyncio.timeout(5):
+        running = asyncio.create_task(mgr._run_job(once_id))
+        try:
+            await entered.wait()
+            await svc.update_job(
+                once_id, {"run_once": False, "run_at": "", "interval_seconds": 1800}
+            )
+        finally:
+            release.set()
+            await running
+
+    converted = await db.get_cron_job(once_id)
+    assert converted is not None and converted.interval_seconds == 1800
+    assert isinstance(mgr.scheduler.get_job(once_id).trigger, IntervalTrigger)
+
+
+@pytest.mark.asyncio
+async def test_future_task_tool_and_legacy_migration(interval_store, tmp_path):
+    db, mgr, _ = interval_store
+    job = await mgr.add_active_job(
+        name="R",
+        cron_expression=None,
+        payload={"session": "s", "sender_id": "u1", "note": "Hi"},
+        interval_seconds=2400,
+    )
+    anchor = (await db.get_cron_job(job.job_id)).interval_anchor_at
+    ctx = SimpleNamespace(
+        context=SimpleNamespace(
+            context=SimpleNamespace(cron_manager=mgr),
+            event=SimpleNamespace(unified_msg_origin="s", get_sender_id=lambda: "u1"),
+        )
+    )
+    tool = FutureTaskTool()
+    assert "Updated" in await tool.call(
+        ctx, action="edit", job_id=job.job_id, name="N", note="M"
+    )
+    stored = await db.get_cron_job(job.job_id)
+    assert stored.interval_seconds == 2400 and stored.interval_anchor_at == anchor
+    assert "Updated" in await tool.call(
+        ctx, action="edit", job_id=job.job_id, cron_expression="0 9 * * *"
+    )
+    stored = await db.get_cron_job(job.job_id)
+    assert stored.interval_seconds is None and stored.interval_anchor_at is None
+    assert isinstance(mgr.scheduler.get_job(job.job_id).trigger, CronTrigger)
+
+    path = tmp_path / "legacy.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(
+            "CREATE TABLE cron_jobs (id INTEGER PRIMARY KEY, job_id VARCHAR(64) NOT NULL UNIQUE, "
+            "name VARCHAR(255) NOT NULL, description TEXT, job_type VARCHAR(32) NOT NULL, "
+            "cron_expression VARCHAR(255), timezone VARCHAR(64), payload JSON, enabled BOOLEAN, "
+            "persistent BOOLEAN, run_once BOOLEAN, status VARCHAR(32), last_run_at DATETIME, "
+            "next_run_time DATETIME, last_error TEXT, created_at DATETIME, updated_at DATETIME);"
+            "INSERT INTO cron_jobs VALUES (1,'legacy','R',NULL,'active_agent','*/40 * * * *',"
+            "'UTC','{}',1,1,0,'scheduled',NULL,NULL,NULL,'2026-10-01 00:00:00','2026-10-01 00:00:00');"
+        )
+    legacy_db = SQLiteDatabase(str(path))
+    try:
+        await legacy_db.initialize()
+        await legacy_db.initialize()
+        legacy = await legacy_db.get_cron_job("legacy")
+        assert (
+            legacy.cron_expression == "*/40 * * * *" and legacy.interval_seconds is None
+        )
+        assert isinstance(CronJobManager(legacy_db)._build_trigger(legacy), CronTrigger)
+    finally:
+        await legacy_db.engine.dispose()

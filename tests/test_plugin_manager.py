@@ -20,6 +20,7 @@ from astrbot.api.star import ServiceRequirement, requires_services, service_cont
 from astrbot.core import resource_settings
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.resource_settings import SETTINGS_SCOPE
+from astrbot.core.star import command_management
 from astrbot.core.star import star_manager as star_manager_module
 from astrbot.core.star.context import Context
 from astrbot.core.star.plugin_service import (
@@ -458,6 +459,8 @@ async def resource_preferences(tmp_path, monkeypatch):
     preferences = SharedPreferences(database, json_storage_path=tmp_path / "old.json")
     monkeypatch.setattr(star_manager_module, "sp", preferences)
     monkeypatch.setattr(resource_settings, "sp", preferences)
+    monkeypatch.setattr(command_management, "db_helper", database)
+    monkeypatch.setattr(star_manager_module, "db_helper", database)
     try:
         yield preferences
     finally:
@@ -466,6 +469,34 @@ async def resource_preferences(tmp_path, monkeypatch):
 
 
 # --- Tests ---
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "filenames",
+    [
+        ("_conf_schema.json",),
+        ("config.schema.json",),
+        ("config.schema.json", "_conf_schema.json"),
+    ],
+)
+async def test_plugin_config_schema_precedence(
+    plugin_manager_pm, local_updater, resource_preferences, tmp_path, filenames
+):
+    """Load one schema without merging fields from a stale legacy file."""
+    pm = plugin_manager_pm
+    pm.plugin_config_path = str(tmp_path)
+    module_path = f"data.plugins.{TEST_PLUGIN_DIR}.main"
+    await resource_preferences.global_put("inactivated_plugins", [module_path])
+    for index, filename in enumerate(filenames):
+        schema = {f"field{index}": {"type": "string", "default": "hello"}}
+        (local_updater / filename).write_text(json.dumps(schema), encoding="utf-8")
+    _clear_star_runtime_state()
+    try:
+        assert await pm.load(specified_dir_name=TEST_PLUGIN_DIR) == (True, None)
+        assert star_manager_module.star_map[module_path].config == {"field0": "hello"}
+    finally:
+        _clear_star_runtime_state()
 
 
 @pytest.fixture
@@ -1486,6 +1517,7 @@ async def test_url_install_preparation_failure_preserves_existing_plugin(
 async def test_upload_update_reloads_runtime_and_preserves_activation(
     plugin_manager_pm: PluginManager,
     local_updater: Path,
+    resource_preferences,
     monkeypatch,
     tmp_path: Path,
     disabled: bool,
@@ -1521,10 +1553,9 @@ async def test_upload_update_reloads_runtime_and_preserves_activation(
         plugin_manager_pm, "plugin_config_path", str(tmp_path / "config")
     )
 
-    async def global_get(key, default=None):
-        if key == "inactivated_plugins":
-            return [module_path] if disabled else []
-        return default
+    await resource_preferences.global_put(
+        "inactivated_plugins", [module_path] if disabled else []
+    )
 
     async def import_plugin(*, path, **kwargs):
         if path not in sys.modules:
@@ -1537,13 +1568,6 @@ async def test_upload_update_reloads_runtime_and_preserves_activation(
             )
         return sys.modules[path]
 
-    async def sync_command_configs():
-        return None
-
-    monkeypatch.setattr(star_manager_module.sp, "global_get", global_get)
-    monkeypatch.setattr(
-        star_manager_module, "sync_command_configs", sync_command_configs
-    )
     monkeypatch.setattr(
         plugin_manager_pm, "_import_plugin_with_dependency_recovery", import_plugin
     )
@@ -1553,7 +1577,11 @@ async def test_upload_update_reloads_runtime_and_preserves_activation(
         )
         assert success, error
         old_plugin = star_manager_module.star_map[module_path]
-        assert old_plugin.star_cls_type.marker == "old"
+        if disabled:
+            assert old_plugin.version == "1.0.0"
+            assert module_path not in sys.modules
+        else:
+            assert old_plugin.star_cls_type.marker == "old"
 
         metadata["version"] = "2.0.0"
         metadata["astrbot_version"] = ">=999.0"
@@ -1591,10 +1619,24 @@ async def test_upload_update_reloads_runtime_and_preserves_activation(
         assert current_plugin is not old_plugin
         assert current_plugin.activated is (not disabled)
         assert (current_plugin.star_cls is None) is disabled
-        assert current_plugin.star_cls_type.marker == (
-            "old" if initialization_fails and not disabled else "new"
-        )
         assert len(star_manager_module.star_registry) == 1
+        assert plugin_manager_pm.failed_plugin_dict == {}
+        assert plugin_manager_pm.failed_plugin_info == ""
+        if disabled:
+            assert current_plugin.version == "2.0.0"
+            assert module_path not in sys.modules
+            # Simulate reaching the version required by the update before enabling.
+            monkeypatch.setattr(star_manager_module, "VERSION", "999.0")
+            if initialization_fails:
+                with pytest.raises(Exception, match="init failed"):
+                    await plugin_manager_pm.turn_on_plugin(TEST_PLUGIN_NAME)
+                return
+            await plugin_manager_pm.turn_on_plugin(TEST_PLUGIN_NAME)
+            current_plugin = star_manager_module.star_map[module_path]
+            assert current_plugin.initialized
+        assert current_plugin.star_cls_type.marker == (
+            "old" if initialization_fails else "new"
+        )
         assert (
             len(
                 star_manager_module.star_handlers_registry.get_handlers_by_module_name(
@@ -1603,10 +1645,82 @@ async def test_upload_update_reloads_runtime_and_preserves_activation(
             )
             == 1
         )
-        assert plugin_manager_pm.failed_plugin_dict == {}
-        assert plugin_manager_pm.failed_plugin_info == ""
     finally:
         sys.modules.pop(module_path, None)
+        _clear_star_runtime_state()
+
+
+@pytest.mark.asyncio
+async def test_disabled_plugin_defers_import_and_restores_settings_on_enable(
+    plugin_manager_pm, local_updater, resource_preferences, monkeypatch, tmp_path
+):
+    """First activation must honor saved command and legacy tool settings."""
+    _clear_star_runtime_state()
+    pm = plugin_manager_pm
+    prefs = resource_preferences
+    module_path = f"data.plugins.{TEST_PLUGIN_DIR}.main"
+    handler_name = f"{module_path}_hidden"
+    monkeypatch.syspath_prepend(tmp_path / "astrbot_root")
+    monkeypatch.setattr(pm.context, "stars", star_manager_module.star_registry)
+    monkeypatch.setattr(pm, "reserved_plugin_path", str(tmp_path / "reserved"))
+    monkeypatch.setattr(star_manager_module.llm_tools, "func_list", [])
+    (local_updater / "main.py").write_text(
+        """from astrbot.api.event import filter
+from astrbot.api.star import Star
+from astrbot.core.star.star_handler import EventType, star_handlers_registry
+
+class Main(Star):
+    async def initialize(self):
+        if self.context.fail_init:
+            raise RuntimeError("init failed")
+        self.dispatchable = star_handlers_registry.get_handlers_by_event_type(
+            EventType.AdapterMessageEvent
+        )
+
+    @filter.command("hidden")
+    async def hidden(self, event):
+        pass
+
+    @filter.llm_tool(name="lookup")
+    async def lookup(self, event):
+        return "ok"
+""",
+        encoding="utf-8",
+    )
+    await prefs.global_put("inactivated_plugins", [module_path])
+    await prefs.put_async(
+        SETTINGS_SCOPE, "legacy", "inactivated_llm_tools", ["lookup", "other"]
+    )
+    await prefs.db_helper.upsert_command_config(
+        handler_name, TEST_PLUGIN_NAME, module_path, "hidden", enabled=False
+    )
+    try:
+        assert await pm.load() == (True, None)
+        assert module_path not in sys.modules
+        assert await pm.reload(TEST_PLUGIN_NAME) == (True, None)
+        assert module_path not in sys.modules
+        assert not star_manager_module.star_map[module_path].activated
+
+        pm.context.fail_init = True
+        with pytest.raises(Exception, match="init failed"):
+            await pm.turn_on_plugin(TEST_PLUGIN_NAME)
+        assert await prefs.global_get("inactivated_plugins") == [module_path]
+        assert not star_manager_module.star_map[module_path].activated
+
+        pm.context.fail_init = False
+        await pm.turn_on_plugin(TEST_PLUGIN_NAME)
+        plugin = star_manager_module.star_map[module_path]
+        assert plugin.initialized
+        assert not plugin.star_cls.dispatchable
+        handlers = star_manager_module.star_handlers_registry
+        assert not handlers.get_handler_by_full_name(handler_name).enabled
+        (tool,) = star_manager_module.llm_tools.func_list
+        assert tool.name == "lookup" and tool.active
+        assert await prefs.get_async(
+            SETTINGS_SCOPE, "legacy", "inactivated_llm_tools"
+        ) == ["other"]
+    finally:
+        _clear_module_cache()
         _clear_star_runtime_state()
 
 
@@ -1869,9 +1983,11 @@ def test_is_plugin_llm_tool_requires_module_boundary():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("has_deferred_plugin", [False, True])
 async def test_migrate_legacy_plugin_tool_inactivation_state(
     plugin_manager_pm: PluginManager,
     resource_preferences,
+    has_deferred_plugin,
 ):
     active_plugin = star_manager_module.StarMetadata(
         name="active_plugin",
@@ -1882,6 +1998,12 @@ async def test_migrate_legacy_plugin_tool_inactivation_state(
         module_path="data.plugins.inactive_plugin.main",
     )
     star_manager_module.star_registry.extend([active_plugin, inactive_plugin])
+    if has_deferred_plugin:
+        pending = star_manager_module.StarMetadata(
+            module_path="data.plugins.pending.main", activated=False
+        )
+        pending.import_deferred = True
+        star_manager_module.star_registry.append(pending)
     active_tool = star_manager_module.FunctionTool(
         name="active_plugin_search",
         description="active plugin search",
@@ -1925,9 +2047,9 @@ async def test_migrate_legacy_plugin_tool_inactivation_state(
         ) == [user_tool.name]
         assert (
             await resource_preferences.global_get(
-                star_manager_module.PLUGIN_TOOL_STATE_MIGRATION_KEY
+                star_manager_module.PLUGIN_TOOL_STATE_MIGRATION_KEY, False
             )
-            is True
+            is (not has_deferred_plugin)
         )
         assert active_tool.active is True
         assert inactive_tool.active is False
@@ -3014,6 +3136,59 @@ async def test_ensure_plugin_requirements_does_not_mask_install_error_when_clean
         "Failed to remove the temporary plugin requirements file" in log
         for log in warning_logs
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.parametrize(
+    "delete_config,delete_data", [(False, False), (False, True), (True, False)]
+)
+async def test_uninstall_only_deletes_requested_command_configs(
+    plugin_manager_pm,
+    local_updater,
+    resource_preferences,
+    monkeypatch,
+    tmp_path,
+    failed,
+    delete_config,
+    delete_data,
+):
+    """Missing handlers must survive sync and unrelated plugin removals."""
+    _clear_star_runtime_state()
+    pm = plugin_manager_pm
+    db = resource_preferences.db_helper
+    monkeypatch.syspath_prepend(tmp_path / "astrbot_root")
+    monkeypatch.setattr(pm.context, "stars", star_manager_module.star_registry)
+    monkeypatch.setattr(pm, "reserved_plugin_path", str(tmp_path / "reserved"))
+    monkeypatch.setattr(pm, "plugin_config_path", str(tmp_path / "config"))
+    root = f"data.plugins.{TEST_PLUGIN_DIR}"
+    owned = {f"{root}.main", f"{root}.commands"}
+    other = f"{root}_extra.main"
+    for path in owned | {other}:
+        await db.upsert_command_config(f"{path}_run", TEST_PLUGIN_NAME, path, "run")
+    if failed:
+        (local_updater / "main.py").write_text(
+            "raise RuntimeError('broken')\n", encoding="utf-8"
+        )
+    else:
+        await resource_preferences.global_put("inactivated_plugins", [f"{root}.main"])
+
+    try:
+        success, _ = await pm.load()
+        assert success is not failed
+        assert {c.module_path for c in await db.get_command_configs()} == owned | {
+            other
+        }
+        uninstall = pm.uninstall_failed_plugin if failed else pm.uninstall_plugin
+        await uninstall(
+            TEST_PLUGIN_DIR, delete_config=delete_config, delete_data=delete_data
+        )
+        assert {c.module_path for c in await db.get_command_configs()} == (
+            {other} if delete_config else owned | {other}
+        )
+    finally:
+        _clear_module_cache()
+        _clear_star_runtime_state()
 
 
 # --- Tests for plugin_id KV cleanup logic ---
