@@ -156,7 +156,16 @@ async def test_valid_edit_and_disable_remain_supported(cron_store):
 
 
 @pytest.mark.parametrize(
-    "edit", ["reschedule", "recurring", "disable", "rename", "invalid", "none"]
+    "edit",
+    [
+        "reschedule",
+        "recurring",
+        "disable",
+        "disable_same_time",
+        "rename",
+        "invalid",
+        "none",
+    ],
 )
 @pytest.mark.asyncio
 async def test_running_one_shot_edit_preserves_saved_job(cron_store, edit):
@@ -197,6 +206,10 @@ async def test_running_one_shot_edit_preserves_saved_job(cron_store, edit):
                 "reschedule": {"run_at": "2099-02-01T00:00:00+00:00"},
                 "recurring": {"run_once": False, "cron_expression": "0 9 * * *"},
                 "disable": {"enabled": False},
+                "disable_same_time": {
+                    "enabled": False,
+                    "run_at": "2099-01-01T00:00:00+00:00",
+                },
                 "rename": {"name": "Renamed reminder"},
             }[edit]
             await service.update_job(job.job_id, payload)
@@ -218,7 +231,7 @@ async def test_running_one_shot_edit_preserves_saved_job(cron_store, edit):
             assert stored.run_once == saved.run_once
             assert stored.enabled == saved.enabled
             assert scheduled_job(manager, job.job_id) is new_schedule
-            if edit == "disable":
+            if edit in ("disable", "disable_same_time"):
                 assert stored.status == "dispatched"
                 assert stored.next_run_time is None
             else:

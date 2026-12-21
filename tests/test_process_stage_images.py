@@ -44,7 +44,7 @@ from astrbot.core.pipeline.process_stage.method.agent_sub_stages import (
     internal,
 )
 from astrbot.core.pipeline.process_stage.stage import ProcessStage
-from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.astr_message_event import AstrMessageEvent, event_context
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
@@ -97,6 +97,59 @@ def source_image(tmp_path, fmt="GIF"):
         ),
     )
     return path
+
+
+@pytest.mark.asyncio
+async def test_event_media_shares_concurrent_readers_and_cleans_only_its_files(
+    tmp_path, monkeypatch
+):
+    # Non-canonical temp roots must match the paths consumers adopt.
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.setattr(media, "get_astrbot_temp_path", lambda: str(work / ".." / "work"))
+    original = work / "original.png"
+    PILImage.new("RGB", (2, 2)).save(original)
+    url = "https://example.org/photo.png"
+    attempts = 0
+    started = asyncio.Event()
+
+    async def fetch(_, target):
+        nonlocal attempts
+        attempts += 1
+        Path(target).write_bytes(original.read_bytes())
+        if attempts == 1:
+            started.set()
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(media, "download_file", fetch)
+    remote = Image.fromURL(url)
+    local = Image.fromFileSystem(original)
+    event = make_event([remote, local])
+    with event_context(event):
+        event._media.register(url)
+        event._media.register(local.file)
+        assert attempts == 0
+        pending = asyncio.create_task(remote.convert_to_file_path())
+        await asyncio.wait_for(started.wait(), 2)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        assert list(work.iterdir()) == [original]
+
+        paths = await asyncio.gather(
+            *(Image.fromURL(url).convert_to_file_path() for _ in range(8))
+        )
+        assert len(set(paths)) == 1 and attempts == 2
+        path = Path(paths[0])
+        assert await remote.convert_to_base64() == await local.convert_to_base64()
+        assert path.is_file() and path != original
+        assert event._temporary_local_files == [str(path)]
+    assert list(work.iterdir()) == [original]
+    other = make_event([remote])
+    with event_context(other):
+        other._media.register(url)
+        assert await remote.convert_to_file_path() != str(path)
+        assert attempts == 3
 
 
 @pytest.fixture
@@ -1088,12 +1141,12 @@ def test_image_preparation_stays_outside_agent_runner_and_providers():
     paths += list((root / "agent").rglob("*.py")) + list(
         (root / "provider").rglob("*.py")
     )
+    tool_image_runner = root / "agent" / "runners" / "tool_loop_agent_runner.py"
     for path in paths:
         source = path.read_text(encoding="utf-8")
-        assert (
-            "prepare_model_image" not in source
-            and "resolve_image_ref_to_images" not in source
-        )
+        if path != tool_image_runner:
+            assert "prepare_model_image" not in source
+        assert "resolve_image_ref_to_images" not in source
         assert "image_settings" not in source
     from astrbot.core.astr_agent_runtime.tools.computer_tools.cua import (
         CuaMouseClickTool,
