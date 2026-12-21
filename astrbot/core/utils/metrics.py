@@ -4,9 +4,8 @@ import platform
 import socket
 import sys
 import uuid
-from collections.abc import Mapping
 from contextlib import suppress
-from typing import Any
+from typing import Any, TypedDict
 
 import aiohttp
 
@@ -15,8 +14,14 @@ from astrbot.core.config import VERSION
 from astrbot.core.storage import db_helper
 
 
+class MetricConfig(TypedDict, total=False):
+    """Live settings used to control metric uploads."""
+
+    disable_metrics: bool
+
+
 class Metric:
-    _config: Mapping[str, object] | None = None
+    _config: MetricConfig | None = None
     _iid_cache = None
     _has_uploaded_once = False
     _upload_interval_seconds = 10 * 60
@@ -28,7 +33,7 @@ class Metric:
     _lock_loop: asyncio.AbstractEventLoop | None = None
 
     @classmethod
-    def configure(cls, config: Mapping[str, object] | None) -> None:
+    def configure(cls, config: MetricConfig | None) -> None:
         """Bind the live upload preference for the running application.
 
         Args:

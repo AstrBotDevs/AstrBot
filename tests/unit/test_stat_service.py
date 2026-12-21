@@ -240,7 +240,7 @@ async def test_metric_uploads_require_startup_and_follow_live_settings(monkeypat
     monkeypatch.delenv("ASTRBOT_DISABLE_METRICS", raising=False)
 
     await metrics.Metric.upload(et="standalone")
-    config = {"disable_metrics": True}
+    config: metrics.MetricConfig = {"disable_metrics": True}
     metrics.Metric.configure(config)
     await metrics.Metric.upload(et="disabled")
     config["disable_metrics"] = False

@@ -2,17 +2,24 @@ import asyncio
 import traceback
 from asyncio import Queue
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from astrbot.core import logger
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.log import log_context
 from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
 from astrbot.core.utils.plugin_scope import plugin_scope
-from astrbot.core.utils.webhook_utils import ensure_platform_webhook_config
+from astrbot.core.utils.webhook_utils import (
+    WebhookConfig,
+    ensure_platform_webhook_config,
+)
 
 from .platform import Platform, PlatformStatus
 from .register import platform_cls_map
 from .sources.webchat.webchat_adapter import WebChatAdapter
+
+if TYPE_CHECKING:
+    from .sources.weixin_oc.weixin_oc_adapter import WeixinOCAccountState
 
 
 @dataclass
@@ -121,7 +128,6 @@ class PlatformManager:
         if self._shutting_down:
             return
         webchat_inst = WebChatAdapter({}, self.settings, self.event_queue)
-        webchat_inst.app_config = self.astrbot_config
         self.platform_insts.append(webchat_inst)
         self._start_platform_task("webchat", webchat_inst)
 
@@ -247,9 +253,30 @@ class PlatformManager:
             )
             return
         cls_type = platform_cls_map[platform_config["type"]]
-        inst: Platform = cls_type(platform_config, self.settings, self.event_queue)
-        inst.app_config = self.astrbot_config
-        self._inst_map[platform_config["id"]] = {
+        platform_id = platform_config["id"]
+        if platform_config["type"] == "weixin_oc":
+            # A dashboard edit can replace the row before the old adapter stops.
+            async def persist_account_state(state: "WeixinOCAccountState") -> bool:
+                current = self._inst_map.get(platform_id)
+                if current is None or current["inst"] is not inst:
+                    return False
+                if not any(
+                    row is platform_config for row in self.astrbot_config["platform"]
+                ):
+                    return False
+                platform_config.update(state)
+                return await self.astrbot_config.save_config_async()
+
+            inst: Platform = cls_type(
+                platform_config.copy(),
+                self.settings,
+                self.event_queue,
+                persist_account_state=persist_account_state,
+            )
+        else:
+            inst = cls_type(platform_config, self.settings, self.event_queue)
+        inst.webhook_config = WebhookConfig.from_config(self.astrbot_config)
+        self._inst_map[platform_id] = {
             "inst": inst,
             "client_id": inst.client_self_id,
         }

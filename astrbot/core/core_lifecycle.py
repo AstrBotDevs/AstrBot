@@ -17,6 +17,7 @@ import traceback
 from asyncio import Queue
 from functools import partial
 from pathlib import Path
+from typing import cast
 
 from astrbot.core import logger
 from astrbot.core.agent.config_store import AgentConfigStore
@@ -52,13 +53,17 @@ from astrbot.core.utils.event_loop_diagnostics import (
     create_event_loop_diagnostic_tasks,
 )
 from astrbot.core.utils.llm_metadata import update_llm_metadata
-from astrbot.core.utils.metrics import Metric
+from astrbot.core.utils.metrics import Metric, MetricConfig
 from astrbot.core.utils.migra_helper import migra
 from astrbot.core.utils.pip_installer import PipInstaller
 from astrbot.core.utils.plugin_scope import plugin_scope
 from astrbot.core.utils.t2i.renderer import HtmlRenderer
 from astrbot.core.utils.temp_dir_cleaner import TempDirCleaner
-from astrbot.core.utils.trace_store import close_trace_store, configure_tracing
+from astrbot.core.utils.trace_store import (
+    TraceConfig,
+    close_trace_store,
+    configure_tracing,
+)
 
 from .event_bus import EventBus
 
@@ -256,8 +261,9 @@ class AstrBotCoreLifecycle:
             set_callback_base_provider(
                 partial(self.astrbot_config.get, "callback_api_base", "")
             )
-            Metric.configure(self.astrbot_config)
-            configure_tracing(self.astrbot_config)
+            # Keep the original mapping so dashboard updates take effect immediately.
+            Metric.configure(cast(MetricConfig, self.astrbot_config))
+            configure_tracing(cast(TraceConfig, self.astrbot_config))
             await self._initialize_plugins_and_platforms()
         except (Exception, asyncio.CancelledError):
             await self._close_shared_services()

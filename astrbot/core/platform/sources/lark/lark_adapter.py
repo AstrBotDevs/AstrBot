@@ -928,7 +928,7 @@ class LarkPlatformAdapter(Platform):
             webhook_uuid = self.config.get("webhook_uuid")
             if webhook_uuid:
                 log_webhook_info(
-                    f"{self.meta().id}(飞书 Webhook)", webhook_uuid, self.app_config
+                    f"{self.meta().id}(飞书 Webhook)", webhook_uuid, self.webhook_config
                 )
             else:
                 logger.warning("[Lark] Webhook 模式已启用，但未配置 webhook_uuid")

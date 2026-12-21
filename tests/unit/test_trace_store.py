@@ -310,7 +310,7 @@ async def test_concurrent_abandoned_spans_end(capture):
 
 
 def test_pause_preserves_completion(capture):
-    config = {"trace_enable": True}
+    config: storage_module.TraceConfig = {"trace_enable": True}
     storage_module.configure_tracing(config)
     trace = TraceSpan("message")
     with trace_execution(trace):
@@ -332,7 +332,10 @@ def test_trace_store_follows_application_lifetime(tmp_path, monkeypatch):
     monkeypatch.setattr(storage_module, "_store", None)
     monkeypatch.setattr(storage_module, "_trace_config", None)
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
-    config = {"trace_db_path": str(tmp_path / "history.db"), "trace_enable": False}
+    config: storage_module.TraceConfig = {
+        "trace_db_path": str(tmp_path / "history.db"),
+        "trace_enable": False,
+    }
     try:
         with trace_execution(TraceSpan("offline")):
             assert not get_current_span().is_recording()

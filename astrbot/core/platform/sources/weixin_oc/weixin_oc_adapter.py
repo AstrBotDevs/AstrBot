@@ -7,10 +7,10 @@ import io
 import time
 import uuid
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, TypedDict, cast
 from urllib.parse import quote
 
 import qrcode as qrcode_lib
@@ -47,8 +47,13 @@ from .login_registration import poll_weixin_oc_login_once, request_weixin_oc_log
 from .weixin_oc_client import ILINK_BASE_INFO, WeixinOCClient
 from .weixin_oc_event import WeixinOCMessageEvent
 
-if TYPE_CHECKING:  # pragma: no cover - typing-only helper
-    pass
+
+class WeixinOCAccountState(TypedDict):
+    weixin_oc_token: str
+    weixin_oc_account_id: str
+    weixin_oc_sync_buf: str
+    weixin_oc_base_url: str
+    weixin_oc_context_tokens: dict[str, str]
 
 
 @dataclass
@@ -135,11 +140,15 @@ class WeixinOCAdapter(Platform):
         platform_config: dict,
         platform_settings: dict,
         event_queue: asyncio.Queue,
+        *,
+        persist_account_state: Callable[[WeixinOCAccountState], Awaitable[bool]]
+        | None = None,
     ) -> None:
         super().__init__(platform_config, event_queue)
 
+        self._persist_account_state = persist_account_state
         self.settings = platform_settings
-        self.base_url = str(
+        self.base_url: str = str(
             platform_config.get("weixin_oc_base_url", "https://ilinkai.weixin.qq.com")
         ).rstrip("/")
         self.qr_poll_interval = self._get_int_config(
@@ -572,7 +581,7 @@ class WeixinOCAdapter(Platform):
             self._context_tokens = self._normalize_context_tokens(raw_context_tokens)
 
     def _normalize_context_tokens(
-        self, raw_context_tokens: Mapping[object, object]
+        self, raw_context_tokens: Mapping[str, object]
     ) -> dict[str, str]:
         normalized_context_tokens: dict[str, str] = {}
         for user_id, context_token in raw_context_tokens.items():
@@ -584,32 +593,21 @@ class WeixinOCAdapter(Platform):
         return normalized_context_tokens
 
     async def _save_account_state(self) -> None:
-        normalized_context_tokens = self._normalize_context_tokens(self._context_tokens)
         context_tokens_revision = self._context_tokens_revision
-        self.config["weixin_oc_token"] = self.token or ""
-        self.config["weixin_oc_account_id"] = self.account_id or ""
-        self.config["weixin_oc_sync_buf"] = self._sync_buf
-        self.config["weixin_oc_base_url"] = self.base_url
-        self.config["weixin_oc_context_tokens"] = normalized_context_tokens
-
+        state: WeixinOCAccountState = {
+            "weixin_oc_token": self.token or "",
+            "weixin_oc_account_id": self.account_id or "",
+            "weixin_oc_sync_buf": self._sync_buf,
+            "weixin_oc_base_url": self.base_url,
+            "weixin_oc_context_tokens": self._normalize_context_tokens(
+                self._context_tokens
+            ),
+        }
+        self.config.update(state)
         self._sync_client_state()
-        if self.app_config is None:
+        if self._persist_account_state is None:
             return
-        for platform in self.app_config.get("platform", []):
-            if not isinstance(platform, dict):
-                continue
-            if platform.get("id") != self.config.get("id"):
-                continue
-            if platform.get("type") != self.config.get("type"):
-                continue
-            platform["weixin_oc_token"] = self.token or ""
-            platform["weixin_oc_account_id"] = self.account_id or ""
-            platform["weixin_oc_sync_buf"] = self._sync_buf
-            platform["weixin_oc_base_url"] = self.base_url
-            platform["weixin_oc_context_tokens"] = normalized_context_tokens
-            break
-
-        committed = await self.app_config.save_config_async()
+        committed = await self._persist_account_state(state)
         if committed and context_tokens_revision == self._context_tokens_revision:
             self._context_tokens_dirty = False
 
@@ -1174,7 +1172,7 @@ class WeixinOCAdapter(Platform):
             login_session.user_id = result["weixin_oc_user_id"] or None
             self.token = login_session.bot_token
             self.account_id = login_session.account_id
-            self.base_url = login_session.base_url
+            self.base_url = login_session.base_url or self.base_url
             await self._save_account_state()
 
     def submit_login_code(self, session_key: str, code: str) -> bool:

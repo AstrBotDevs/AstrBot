@@ -15,7 +15,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from queue import Empty, Full, Queue
-from typing import Any
+from typing import Any, TypedDict
 from weakref import WeakValueDictionary
 
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
@@ -24,6 +24,15 @@ logger = logging.getLogger("astrbot")
 QUEUE_BYTES = 128 * 1024 * 1024
 MAX_WAL_BYTES = 4 * 1024 * 1024
 MAX_FRAME_BYTES = 2 * 1024 * 1024
+
+
+class TraceConfig(TypedDict, total=False):
+    """Live recording and storage settings for local trace history."""
+
+    trace_enable: bool
+    trace_db_path: str
+    trace_db_max_mb: int
+    trace_retention_days: int
 
 
 @dataclass
@@ -679,10 +688,10 @@ class TraceStore:
 
 _store: TraceStore | None = None
 _store_lock = threading.Lock()
-_trace_config: Mapping[str, Any] | None = None
+_trace_config: TraceConfig | None = None
 
 
-def configure_tracing(config: Mapping[str, Any]) -> None:
+def configure_tracing(config: TraceConfig) -> None:
     """Bind live trace settings while keeping the SQLite writer lazy.
 
     Args:

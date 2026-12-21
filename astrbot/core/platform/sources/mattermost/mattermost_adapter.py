@@ -5,7 +5,6 @@ import time
 import uuid
 from collections import deque
 from typing import Any, cast
-from urllib.parse import urlparse
 
 import aiohttp
 
@@ -93,26 +92,16 @@ class MattermostPlatformAdapter(Platform):
             self.bot_username,
             self.bot_self_id,
         )
-        callback_base = str(
-            (self.app_config or {}).get("callback_api_base", "")
-        ).strip()
         webhook_uuid = str(self.config.get("webhook_uuid", "")).strip()
-        parsed_callback_base = urlparse(callback_base)
-        if (
-            self.config.get("unified_webhook_mode", False)
-            and parsed_callback_base.scheme in {"http", "https"}
-            and parsed_callback_base.netloc
-            and webhook_uuid
-        ):
-            self.client.action_callback_url = (
-                f"{callback_base.rstrip('/')}/api/platform/webhook/{webhook_uuid}"
-            )
-        else:
-            self.client.action_callback_url = ""
+        self.client.action_callback_url = (
+            self.webhook_config.get_callback_url(webhook_uuid)
+            if self.config.get("unified_webhook_mode", False)
+            else ""
+        )
 
         if self.client.action_callback_url:
             log_webhook_info(
-                f"{self.meta().id}(Mattermost)", webhook_uuid, self.app_config
+                f"{self.meta().id}(Mattermost)", webhook_uuid, self.webhook_config
             )
         else:
             logger.warning(

@@ -204,7 +204,7 @@ class QQOfficialWebhookPlatformAdapter(Platform):
             log_webhook_info(
                 f"{self.meta().id}(QQ 官方机器人 Webhook)",
                 webhook_uuid,
-                self.app_config,
+                self.webhook_config,
             )
             # 保持运行状态，等待 shutdown
             await self.webhook_helper.shutdown_event.wait()
