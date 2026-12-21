@@ -44,6 +44,13 @@ jobs:
         if: github.event_name == 'schedule' && steps.check-commits.outputs.has_commits == 'false'
         run: exit 0
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.13.0'
+          cache: "pnpm"
+          cache-dependency-path: dashboard/pnpm-lock.yaml
+
       - name: Build Dashboard
         run: |
           dashboard_version=$(python3 - <<'PY'
