@@ -20,12 +20,15 @@ async def require_system_scope(request: Request) -> AuthContext:
     return await require_scope(request, "system")
 
 
-def get_service(request: Request) -> CronService:
+async def get_service(request: Request) -> CronService:
     return request.app.state.services.cron
 
 
 def _payload_dict(payload: CronJobRequest) -> dict:
-    return payload.model_dump(exclude_none=True)
+    data = payload.model_dump(exclude_none=True)
+    if "interval_seconds" in payload.model_fields_set:
+        data["interval_seconds"] = payload.interval_seconds
+    return data
 
 
 def _raise_cron_error(exc: CronServiceError) -> None:

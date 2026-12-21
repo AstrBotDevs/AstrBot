@@ -31,6 +31,7 @@ from astrbot.core.message.message_event_result import MessageChain, MessageEvent
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.utils.active_event_registry import active_event_registry
+from astrbot.core.utils.media_utils import EventMediaStore
 from astrbot.core.utils.metrics import Metric
 from astrbot.core.utils.trace import TraceSpan
 
@@ -69,7 +70,7 @@ def event_context(event: "AstrMessageEvent") -> Iterator[None]:
         yield
     finally:
         try:
-            event.cleanup_temporary_local_files()
+            active_event_registry.cleanup_or_defer_temp_files(event)
         finally:
             try:
                 active_event_registry.unregister(event)
@@ -164,6 +165,7 @@ class AstrMessageEvent(abc.ABC):
         """是否在此消息事件中禁止默认的 LLM 请求"""
         self._temporary_local_files: list[str] = []
         """Temporary local files created during this event and safe to delete when it finishes."""
+        self._media = EventMediaStore()
 
         self.plugins_name: list[str] | None = None
         """该事件启用的插件名称列表。None 表示所有插件都启用。空列表表示没有启用任何插件。"""
@@ -368,6 +370,8 @@ class AstrMessageEvent(abc.ABC):
             self._temporary_local_files.remove(path)
 
     def cleanup_temporary_local_files(self) -> None:
+        if media := getattr(self, "_media", None):
+            media.clear()
         paths = list(self._temporary_local_files)
         self._temporary_local_files.clear()
         for path in paths:
@@ -416,7 +420,11 @@ class AstrMessageEvent(abc.ABC):
         Fallback仅支持 aiocqhttp。
         """
         asyncio.create_task(
-            Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name),
+            Metric.upload(
+                msg_event_tick=1,
+                adapter_name=self.platform_meta.name,
+                adapter_id=self.platform_meta.id,
+            ),
         )
         self._has_send_oper = True
 
@@ -631,6 +639,7 @@ class AstrMessageEvent(abc.ABC):
             Metric.upload(
                 msg_event_tick=1,
                 adapter_name=self.platform_meta.name,
+                adapter_id=self.platform_meta.id,
                 sid=sid,
             ),
         )
