@@ -1,7 +1,7 @@
 <template>
   <transition name="chat-panel">
-    <div v-if="isOpen" class="refs-sidebar chat-side-panel">
-      <div class="sidebar-header">
+    <div v-if="isOpen" class="refs-sidebar chat-side-panel d-flex flex-column">
+      <div class="sidebar-header d-flex justify-space-between align-center">
         <h3 class="sidebar-title">{{ tm("refs.title") }}</h3>
         <v-btn
           icon="mdi-close"
@@ -15,10 +15,10 @@
         <div
           v-for="(ref, index) in normalizedRefs"
           :key="ref.index || index"
-          class="ref-item"
+          class="ref-item d-flex align-start ga-3"
           @click="openLink(ref.url)"
         >
-          <div class="ref-item-icon">
+          <div class="ref-item-icon d-flex align-center justify-center">
             <img
               v-if="ref.favicon"
               :src="ref.favicon"
@@ -31,7 +31,7 @@
           </div>
           <div class="ref-item-content">
             <div class="ref-item-title">{{ ref.title }}</div>
-            <div class="ref-item-url">{{ formatUrl(ref.url) }}</div>
+            <div class="ref-item-url text-truncate">{{ formatUrl(ref.url) }}</div>
             <div v-if="ref.snippet" class="ref-item-snippet">
               {{ ref.snippet }}
             </div>
@@ -129,16 +129,11 @@ export default {
   margin-top: var(--chat-panel-top-offset, 0px);
   background: var(--chat-page-bg, rgb(var(--v-theme-surface)));
   border-left: 1px solid var(--chat-border, rgba(var(--v-border-color), 0.16));
-  display: flex;
-  flex-direction: column;
   flex-shrink: 0;
   color: rgb(var(--v-theme-on-surface));
 }
 
 .sidebar-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
   padding: 14px 16px 8px;
   flex-shrink: 0;
 }
@@ -159,9 +154,6 @@ export default {
 }
 
 .ref-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
   padding: 12px;
   margin-bottom: 8px;
   border-radius: 8px;
@@ -181,9 +173,6 @@ export default {
   height: 32px;
   border-radius: 50%;
   overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .ref-item-favicon {
@@ -220,9 +209,6 @@ export default {
   color: var(--v-theme-secondaryText);
   opacity: 0.7;
   margin-bottom: 6px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .ref-item-snippet {

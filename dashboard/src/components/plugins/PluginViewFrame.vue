@@ -672,7 +672,7 @@ watch(
 </script>
 
 <template>
-  <div class="plugin-view-page">
+  <div class="plugin-view-page d-flex flex-column">
     <div v-if="loading" class="plugin-view-state">
       <v-progress-circular indeterminate color="primary" />
       <span>{{ tm("status.loading") }}</span>
@@ -702,8 +702,6 @@ watch(
 .plugin-view-page {
   height: 100%;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
 }
 
 .plugin-view-frame {

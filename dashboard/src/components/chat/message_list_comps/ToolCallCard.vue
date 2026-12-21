@@ -1,18 +1,18 @@
 <template>
   <div class="tool-call-card" :class="{ expanded: isExpanded }">
-    <button class="tool-call-header" type="button" @click="toggleExpanded">
+    <button class="tool-call-header d-inline-flex align-center ga-2" type="button" @click="toggleExpanded">
       <component
         :is="toolCallIcon"
         :size="16"
         class="tool-call-icon"
         aria-hidden="true"
       />
-      <span class="tool-call-title">
+      <span class="tool-call-title text-truncate">
         {{ tm("actions.toolCallUsed", { name: displayToolName }) }}
       </span>
       <span class="tool-call-duration">{{ toolCallDuration }}</span>
       <!-- An interrupted call has no duration; it shows this instead. -->
-      <span v-if="interrupted" class="tool-call-interrupted">
+      <span v-if="interrupted" class="tool-call-interrupted d-inline-flex align-center">
         <TriangleAlert :size="14" aria-hidden="true" />
         {{ tm("toolStatus.interrupted") }}
       </span>
@@ -194,9 +194,6 @@ onUnmounted(() => {
   color: inherit;
   cursor: pointer;
   user-select: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
   font: inherit;
   text-align: left;
 }
@@ -223,14 +220,9 @@ onUnmounted(() => {
 
 .tool-call-title {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tool-call-interrupted {
-  display: inline-flex;
-  align-items: center;
   gap: 3px;
   flex-shrink: 0;
   font-size: 12px;

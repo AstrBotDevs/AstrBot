@@ -168,7 +168,7 @@ onMounted(async () => {
       <v-card-title>
         <div class="d-flex justify-space-between align-center w-100">
           <img width="80" src="/favicon.svg" alt="AstrBot Logo">
-          <div class="d-flex align-center gap-1">
+          <div class="d-flex align-center ga-1">
             <LanguageSwitcher />
             <v-divider vertical class="mx-1"
               style="height: 24px !important; opacity: 0.9 !important; align-self: center !important; border-color: rgba(var(--v-theme-primary), 0.45) !important;"></v-divider>

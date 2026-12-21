@@ -16,7 +16,7 @@
           type="button"
           :title="modelOnly ? (modelValue as string) || undefined : undefined"
         >
-          <span class="provider-trigger-copy">
+          <span class="provider-trigger-copy d-inline-flex align-baseline">
             <span class="provider-trigger-title">{{ triggerTitle }}</span>
           </span>
           <v-icon class="provider-trigger-chevron" size="18">
@@ -27,7 +27,7 @@
 
       <v-card class="provider-menu-card" elevation="0">
         <div class="provider-menu-body">
-          <div class="provider-search-row">
+          <div class="d-flex align-center ga-2 mb-2">
             <v-menu
               v-if="providerSources.length > 1"
               v-model="sourceMenuOpen"
@@ -121,7 +121,7 @@
                   {{ providerId }}
                 </v-list-item-title>
                 <template #append>
-                  <div class="selected-provider-actions">
+                  <div class="selected-provider-actions d-inline-flex align-center">
                     <v-btn
                       icon="mdi-arrow-up"
                       size="x-small"
@@ -218,7 +218,7 @@
                   {{ provider.id }}
                 </v-list-item-title>
                 <v-list-item-subtitle class="provider-subtitle">
-                  <span class="model-name">
+                  <span class="model-name text-truncate">
                     {{
                       provider.model || provider.type || provider.provider_type
                     }}
@@ -231,7 +231,7 @@
                         metadataForProvider(provider),
                       )
                     "
-                    class="meta-icons"
+                    class="meta-icons d-flex align-center ga-1"
                   >
                     <v-tooltip
                       v-for="item in capabilityBadges(provider)"
@@ -289,7 +289,7 @@
                   </span>
                 </v-list-item-subtitle>
                 <template #append>
-                  <div class="provider-menu-actions" @click.stop>
+                  <div class="provider-menu-actions d-inline-flex align-center" @click.stop>
                     <v-tooltip location="top">
                       <template #activator="{ props: testTooltipProps }">
                         <v-btn
@@ -404,7 +404,7 @@
     @click:outside="closeProviderDrawer"
   >
     <v-card class="provider-drawer-card" elevation="12">
-      <div class="provider-drawer-header">
+      <div class="provider-drawer-header d-flex align-center justify-space-between">
         <v-btn icon variant="text" @click="closeProviderDrawer">
           <v-icon>mdi-close</v-icon>
         </v-btn>
@@ -951,9 +951,7 @@ defineExpose({ getCurrentSelection });
 }
 
 .provider-trigger-copy {
-  display: inline-flex;
   min-width: 0;
-  align-items: baseline;
   gap: 10px;
 }
 
@@ -1039,13 +1037,6 @@ defineExpose({ getCurrentSelection });
   padding: 10px;
 }
 
-.provider-search-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
 .provider-search {
   flex: 1;
   min-width: 0;
@@ -1115,8 +1106,6 @@ defineExpose({ getCurrentSelection });
 }
 
 .selected-provider-actions {
-  display: inline-flex;
-  align-items: center;
   gap: 1px;
 }
 
@@ -1179,19 +1168,13 @@ defineExpose({ getCurrentSelection });
 
 .model-name {
   min-width: 0;
-  overflow: hidden;
   color: rgba(var(--v-theme-on-surface), 0.58);
   font-size: 12px;
   line-height: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .meta-icons {
-  display: flex;
   flex: 0 0 auto;
-  align-items: center;
-  gap: 4px;
   color: rgba(var(--v-theme-on-surface), 0.5);
 }
 
@@ -1219,8 +1202,6 @@ defineExpose({ getCurrentSelection });
 }
 
 .provider-menu-actions {
-  display: inline-flex;
-  align-items: center;
   gap: 2px;
 }
 
@@ -1260,9 +1241,6 @@ defineExpose({ getCurrentSelection });
 }
 
 .provider-drawer-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   padding: 16px 20px 12px;
 }
 

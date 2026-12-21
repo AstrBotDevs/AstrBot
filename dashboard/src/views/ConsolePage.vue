@@ -64,10 +64,10 @@ async function pipInstall() {
       v-model:hide-user-chat="hideUserChatEnabled"
     >
       <template #header-actions>
-        <div class="console-header-actions">
+        <div class="console-header-actions align-center d-flex flex-nowrap">
           <LogExportButton />
           <div
-            class="console-font-controls"
+            class="console-font-controls align-center d-flex"
             role="group"
             :aria-label="tm('fontSize.label')"
           >
@@ -178,16 +178,11 @@ async function pipInstall() {
 }
 
 .console-header-actions {
-  align-items: center;
-  display: flex;
   flex: 0 0 auto;
-  flex-wrap: nowrap;
   gap: 6px 14px;
 }
 
 .console-font-controls {
-  align-items: center;
-  display: flex;
   gap: 2px;
   white-space: nowrap;
 }

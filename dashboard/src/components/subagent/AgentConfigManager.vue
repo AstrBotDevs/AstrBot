@@ -1,7 +1,7 @@
 <template>
   <div class="dashboard-page subagent-page" :class="{ 'subagent-page--embedded': embedded }">
     <v-container fluid class="dashboard-shell pa-4 pa-md-6">
-      <header class="agent-header">
+      <header class="agent-header d-flex align-start ga-5">
         <div v-if="!embedded">
           <h1 class="dashboard-title">{{ tm('page.title') }}</h1>
           <p class="dashboard-subtitle">{{ tm('page.subtitle') }}</p>
@@ -184,7 +184,7 @@ onMounted(load);
 .subagent-page--embedded .agent-header { justify-content: flex-end; margin-bottom: 16px; }
 .agent-editor-fields { display: grid; gap: 20px; }
 .agent-editor { font-size: .875rem; }
-.agent-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; margin-bottom: 24px; }
+.agent-header { justify-content: space-between; margin-bottom: 24px; }
 .agent-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .agent-description { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .empty-state { text-align: center; padding: 48px 20px; }

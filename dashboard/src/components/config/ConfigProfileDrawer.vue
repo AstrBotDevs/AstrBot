@@ -37,7 +37,7 @@ function close() {
     @click:outside="close"
   >
     <v-card class="config-profile-drawer-card" elevation="12">
-      <div class="config-profile-drawer-header">
+      <div class="config-profile-drawer-header d-flex align-center justify-space-between">
         <div>
           <span class="config-profile-drawer-title">{{ tm('configProfileDrawer.title') }}</span>
         </div>
@@ -68,9 +68,6 @@ function close() {
 }
 
 .config-profile-drawer-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   padding: 4px 8px 4px 20px;
 }
 

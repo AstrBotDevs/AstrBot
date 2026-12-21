@@ -54,13 +54,13 @@
                     <div v-for="(kb, index) in kbCollections" :key="index" class="kb-card"
                         @click="openKnowledgeBase(kb)">
                         <div class="book-spine"></div>
-                        <div class="book-content">
-                            <div class="emoji-container">
+                        <div class="book-content d-flex flex-column align-center justify-center">
+                            <div class="emoji-container d-flex align-center justify-center">
                                 <span class="kb-emoji">{{ kb.emoji || '🙂' }}</span>
                             </div>
                             <div class="kb-name">{{ kb.collection_name }}</div>
                             <div class="kb-count">{{ kb.count || 0 }} {{ tm('list.knowledgeCount') }}</div>
-                            <div class="kb-actions">
+                            <div class="kb-actions d-flex ga-2">
                                 <v-btn icon variant="text" size="small" color="error" @click.stop="confirmDelete(kb)">
                                     <v-icon>mdi-delete</v-icon>
                                 </v-btn>
@@ -126,7 +126,7 @@
                         <div v-for="(category, catIndex) in emojiCategories" :key="catIndex" class="mb-4">
                             <div class="text-subtitle-2 mb-2">{{ tm(`emojiPicker.categories.${category.key}`) }}</div>
                             <div class="emoji-grid">
-                                <div v-for="(emoji, emojiIndex) in category.emojis" :key="emojiIndex" class="emoji-item"
+                                <div v-for="(emoji, emojiIndex) in category.emojis" :key="emojiIndex" class="emoji-item d-flex align-center justify-center"
                                     @click="selectEmoji(emoji)">
                                     {{ emoji }}
                                 </div>
@@ -411,7 +411,7 @@
                 <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{ tm('deleteDialog.title') }}</v-card-title>
                 <v-card-text>
                     <p>{{ tm('deleteDialog.confirmText', { name: deleteTarget.collection_name }) }}</p>
-                    <p class="text-red">{{ tm('deleteDialog.warning') }}</p>
+                    <p class="text-error">{{ tm('deleteDialog.warning') }}</p>
                 </v-card-text>
                 <v-card-actions>
                     <v-spacer></v-spacer>
@@ -1205,10 +1205,6 @@ export default {
 
 .book-content {
     flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
     padding: 20px;
     background: linear-gradient(145deg, #f5f7fa 0%, #e4e8f0 100%);
 }
@@ -1216,9 +1212,6 @@ export default {
 .emoji-container {
     width: 80px;
     height: 80px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
     background-color: var(--v-theme-background);
     border-radius: 50%;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
@@ -1256,9 +1249,6 @@ export default {
 .emoji-item {
     font-size: 24px;
     padding: 8px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
     cursor: pointer;
     border-radius: 4px;
     transition: background-color 0.2s ease;
@@ -1323,8 +1313,6 @@ export default {
     position: absolute;
     bottom: 10px;
     right: 10px;
-    display: flex;
-    gap: 8px;
     opacity: 0;
     transition: opacity 0.2s ease;
 }

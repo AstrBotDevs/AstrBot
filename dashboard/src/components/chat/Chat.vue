@@ -35,7 +35,7 @@
             class="chat-sidebar-brand-title Outfit"
           >
             <ChatUILogo v-if="!pairedNavigation" class="chat-sidebar-brand-logo" />
-            <span class="chat-sidebar-brand-copy">
+            <span class="chat-sidebar-brand-copy d-inline-flex align-baseline">
               <span class="chat-sidebar-brand-name">{{ pairedNavigation ? t("core.navigation.chat") : "AstrBot" }}</span>
               <span v-if="!sidebarNavigation" class="chat-sidebar-brand-mode">ChatUI</span>
             </span>
@@ -123,7 +123,7 @@
       <div
         v-if="!isSidebarCollapsed"
         ref="sidebarContent"
-        class="sidebar-content"
+        class="sidebar-content d-flex flex-column ga-0"
         @scroll.passive="loadMoreSessions"
       >
         <ProjectList
@@ -148,7 +148,7 @@
           <div class="sidebar-section-header">
             <button
               type="button"
-              class="session-section-toggle"
+              class="session-section-toggle d-inline-flex align-center ga-1"
               :aria-expanded="sessionsExpanded"
               @click="sessionsExpanded = !sessionsExpanded"
             >
@@ -180,7 +180,7 @@
             @keydown.enter="selectSession(session.session_id)"
             @keydown.space.prevent="selectSession(session.session_id)"
           >
-            <span class="session-title">{{ sessionTitle(session) }}</span>
+            <span class="session-title text-truncate">{{ sessionTitle(session) }}</span>
             <div class="session-actions" @click.stop>
               <v-btn
                 icon
@@ -314,7 +314,7 @@
         />
       </section>
 
-      <section v-else-if="isOnboardingWorkspace" class="onboarding-workspace-shell">
+      <section v-else-if="isOnboardingWorkspace" class="onboarding-workspace-shell d-flex flex-column">
         <OnboardingSetup
           @model-saved="handleOnboardingModelSaved"
           @session-created="handleOnboardingSessionCreated"
@@ -2578,8 +2578,6 @@ async function stopCurrentSession() {
 
 .chat-sidebar-brand-copy {
   min-width: 0;
-  display: inline-flex;
-  align-items: baseline;
   gap: 5px;
 }
 
@@ -2754,9 +2752,6 @@ async function stopCurrentSession() {
   flex: 1;
   overflow-y: auto;
   padding: 2px 16px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
 }
 
 .sidebar-section {
@@ -2774,9 +2769,6 @@ async function stopCurrentSession() {
 }
 
 .session-section-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   min-height: 36px;
   color: inherit;
   font: inherit;
@@ -2841,9 +2833,6 @@ async function stopCurrentSession() {
 .session-title {
   min-width: 0;
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 14px;
   font-weight: 500;
 }
@@ -2925,8 +2914,6 @@ async function stopCurrentSession() {
 .onboarding-workspace-shell {
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
   overflow: hidden;
 }
 

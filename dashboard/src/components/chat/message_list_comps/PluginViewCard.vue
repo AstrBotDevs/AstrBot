@@ -8,7 +8,7 @@
       sandbox="allow-scripts"
       :title="viewTitle()"
     />
-    <div v-else class="plugin-view-fallback">
+    <div v-else class="plugin-view-fallback pa-3">
       <p>{{ part.text }}</p>
       <span v-if="error" role="status">{{ tm("pluginView.unavailable") }}</span>
       <span v-else>{{ tm("pluginView.loading") }}</span>
@@ -202,9 +202,6 @@ iframe {
   margin: 0;
   height: 100%;
   min-height: 0;
-}
-.plugin-view-fallback {
-  padding: 12px;
 }
 .plugin-view-fallback span {
   opacity: 0.65;

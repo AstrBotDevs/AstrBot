@@ -40,7 +40,7 @@
               </v-tooltip>
               <div
                 v-else-if="executionBlockedRoles.includes(role)"
-                class="execution-blocked-pill"
+                class="execution-blocked-pill d-inline-flex align-center"
               >
                 <v-checkbox-btn
                   :model-value="policy(role, false).allow_execution"
@@ -392,8 +392,6 @@ const memberHasElevatedAccess = computed(() => {
 
 .execution-blocked-pill {
   --warning-readable: color-mix(in srgb, rgb(var(--v-theme-warning)) 50%, rgb(var(--v-theme-on-surface)));
-  display: inline-flex;
-  align-items: center;
   min-height: 30px;
   padding: 0 2px 0 4px;
   border: 1px solid rgba(var(--v-theme-warning), 0.35);

@@ -8,7 +8,7 @@
     @dragstart="handleDragStart"
     @dragend="handleDragEnd"
   >
-    <div class="persona-card-content">
+    <div class="persona-card-content d-flex align-start ga-3">
       <div class="persona-main">
         <div class="persona-name text-truncate">
           {{ personaDisplayName(persona) }}
@@ -64,7 +64,7 @@
       </v-menu>
     </div>
 
-    <div class="persona-meta">
+    <div class="persona-meta d-flex align-start flex-column">
       <div class="d-flex flex-wrap ga-1">
         <v-chip
           v-if="persona.begin_dialogs && persona.begin_dialogs.length > 0"
@@ -124,7 +124,7 @@
   </v-card>
 
   <!-- Custom Drag Preview -->
-  <div ref="dragPreview" class="drag-preview">
+  <div ref="dragPreview" class="drag-preview d-flex align-center">
     <v-icon size="small" class="mr-2">mdi-account</v-icon>
     <span class="text-subtitle-2">{{ personaDisplayName(persona) }}</span>
   </div>
@@ -280,9 +280,6 @@ export default defineComponent({
 }
 
 .persona-card-content {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
   padding: 16px 12px 6px 18px;
 }
 
@@ -309,9 +306,6 @@ export default defineComponent({
 }
 
 .persona-meta {
-  display: flex;
-  align-items: flex-start;
-  flex-direction: column;
   gap: 9px;
   padding: 4px 18px 16px;
 }
@@ -333,8 +327,6 @@ export default defineComponent({
   padding: 12px 20px;
   border-radius: 8px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  display: flex;
-  align-items: center;
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   z-index: 9999;
   pointer-events: none;

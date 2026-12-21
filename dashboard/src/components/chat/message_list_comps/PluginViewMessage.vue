@@ -2,7 +2,7 @@
   <button
     v-if="inWorkbench"
     type="button"
-    class="workbench-link"
+    class="workbench-link d-inline-flex align-center ga-2"
     @click="workbench?.open(part, action)"
   >
     <PanelsTopLeft :size="17" :stroke-width="1.6" />
@@ -47,9 +47,6 @@ onMounted(() => {
 
 <style scoped>
 .workbench-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
   max-width: calc(100% - 8px);
   margin: 8px 0;
   margin-inline-end: 8px;

@@ -10,7 +10,7 @@
           <v-list-item-title :class="compact ? 'text-caption font-weight-medium' : 'property-name'">
             <slot name="title" />
           </v-list-item-title>
-          <v-list-item-subtitle v-if="$slots.hint" :class="compact ? 'text-caption text-grey' : 'property-hint'">
+          <v-list-item-subtitle v-if="$slots.hint" :class="compact ? 'text-caption text-medium-emphasis' : 'property-hint'">
             <slot name="hint" />
           </v-list-item-subtitle>
         </v-list-item>

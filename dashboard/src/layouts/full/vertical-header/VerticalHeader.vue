@@ -1048,7 +1048,7 @@ onMounted(async () => {
 
     <!-- Pages register their contextual toolbar content through the
          headerContext store (e.g. the chat page's model selector and title). -->
-    <div class="app-header-context">
+    <div class="app-header-context d-flex align-center ga-2">
       <component :is="headerContext.component" v-if="headerContext.component" />
     </div>
 
@@ -1143,7 +1143,7 @@ onMounted(async () => {
             )
           "
         >
-          <div class="mobile-mode-switch-wrapper">
+          <div class="mobile-mode-switch-wrapper d-flex justify-center">
             <v-btn
               class="mobile-mode-switch-btn"
               variant="text"
@@ -1246,7 +1246,7 @@ onMounted(async () => {
               t("core.header.buttons.theme.title")
             }}</v-list-item-title>
             <template v-slot:append>
-              <span class="theme-group-current">
+              <span class="theme-group-current d-flex align-center">
                 <v-icon size="16">{{
                   customizer.themeMode === 'dark'
                     ? 'mdi-weather-night'
@@ -1334,7 +1334,7 @@ onMounted(async () => {
       <!-- Keep the Teleport destination mounted while ChatUI leaves or re-enters. -->
       <div v-show="isChatPath" id="chat-workbench-header" />
       <!-- Custom caption buttons on Windows, where the native title bar is disabled. -->
-      <div v-if="isWindowsDesktop" class="header-caption-btns">
+      <div v-if="isWindowsDesktop" class="header-caption-btns d-flex align-center">
         <v-btn
           class="caption-btn"
           variant="text"
@@ -1387,7 +1387,7 @@ onMounted(async () => {
         </v-card-title>
         <v-card-text>
           <v-container>
-            <div class="update-summary">
+            <div class="update-summary d-flex justify-space-between ga-4">
               <div>
                 <div class="text-caption text-medium-emphasis">
                   {{ t("core.header.updateDialog.currentVersion") }}
@@ -1492,7 +1492,7 @@ onMounted(async () => {
                   <div
                     v-for="stage in updateStageItems"
                     :key="stage.key"
-                    class="update-stage-row"
+                    class="d-flex align-start ga-3"
                   >
                     <v-icon
                       :icon="getStageStatusIcon(stage.progress.status)"
@@ -1515,7 +1515,7 @@ onMounted(async () => {
                         :color="getStageStatusColor(stage.progress.status)"
                         class="mt-2"
                       ></v-progress-linear>
-                      <div class="update-stage-meta">
+                      <div class="update-stage-meta d-flex justify-space-between ga-3">
                         <span>
                           {{ formatDownloadSize(stage.progress.downloaded) }} /
                           {{ formatDownloadSize(stage.progress.total) }}
@@ -1661,7 +1661,7 @@ onMounted(async () => {
 
             <div v-if="!installLoading" class="advanced-update-settings mt-5">
               <button
-                class="advanced-settings-toggle"
+                class="advanced-settings-toggle d-inline-flex align-center ga-1"
                 type="button"
                 @click="
                   showAdvancedUpdateSettings = !showAdvancedUpdateSettings
@@ -2205,8 +2205,6 @@ onMounted(async () => {
 }
 
 .theme-group-current {
-  display: flex;
-  align-items: center;
   opacity: 0.75;
 }
 
@@ -2216,8 +2214,6 @@ onMounted(async () => {
 }
 
 .mobile-mode-switch-wrapper {
-  display: flex;
-  justify-content: center;
   padding: 8px 12px 4px;
 }
 
@@ -2247,10 +2243,7 @@ onMounted(async () => {
 }
 
 .update-summary {
-  display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 16px;
 }
 
 .update-progress-panel,
@@ -2364,9 +2357,6 @@ onMounted(async () => {
 }
 
 .advanced-settings-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -2388,21 +2378,12 @@ onMounted(async () => {
   gap: 14px;
 }
 
-.update-stage-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-
 .update-stage-content {
   flex: 1;
   min-width: 0;
 }
 
 .update-stage-meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
   margin-top: 6px;
   color: rgba(var(--v-theme-on-surface), 0.62);
   font-size: 12px;
@@ -2481,9 +2462,6 @@ onMounted(async () => {
 
 /* Mount point for page-contextual toolbar content (see the template note). */
 .app-header-context {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   height: 100%;
   min-width: 0;
 }
@@ -2528,7 +2506,6 @@ html[data-astrbot-desktop-platform='macos'] .top-header.chat-mode-header.chat-mo
   right: auto !important;
   width: 100% !important;
 }
-
 
 .top-header .v-toolbar__content {
   padding-inline-end: 24px !important;
@@ -2632,8 +2609,6 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .
 }
 
 .header-caption-btns {
-  display: flex;
-  align-items: center;
   gap: 2px;
   margin-inline-start: 8px;
 }

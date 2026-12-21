@@ -330,8 +330,8 @@ function getSpecialSubtype(value) {
           <v-col cols="12" class="plugin-set-display">
             <div v-if="createSelectorModel(itemKey).value && createSelectorModel(itemKey).value.length > 0"
               class="selected-plugins-full-width">
-              <div class="plugins-header">
-                <small class="text-grey">{{ t('core.shared.pluginSetSelector.selectedPluginsLabel') }}</small>
+              <div class="mb-1">
+                <small class="text-medium-emphasis">{{ t('core.shared.pluginSetSelector.selectedPluginsLabel') }}</small>
               </div>
               <div class="d-flex flex-wrap ga-2 mt-2">
                 <v-chip v-for="plugin in (createSelectorModel(itemKey).value || [])" :key="plugin" size="small" label
@@ -356,7 +356,7 @@ function getSpecialSubtype(value) {
           v-if="hasVisibleEntriesAfter(getVisibleItemEntries(false), index)"></v-divider>
       </div>
 
-      <div v-if="hasCollapsedItems()" class="collapsed-config-section">
+      <div v-if="hasCollapsedItems()" class="w-100">
         <div class="collapsed-config-toggle-row">
           <span
             class="collapsed-config-toggle"
@@ -417,8 +417,8 @@ function getSpecialSubtype(value) {
                 <v-col cols="12" class="plugin-set-display">
                   <div v-if="createSelectorModel(itemKey).value && createSelectorModel(itemKey).value.length > 0"
                     class="selected-plugins-full-width">
-                    <div class="plugins-header">
-                      <small class="text-grey">{{ t('core.shared.pluginSetSelector.selectedPluginsLabel') }}</small>
+                    <div class="mb-1">
+                      <small class="text-medium-emphasis">{{ t('core.shared.pluginSetSelector.selectedPluginsLabel') }}</small>
                     </div>
                     <div class="d-flex flex-wrap ga-2 mt-2">
                       <v-chip v-for="plugin in (createSelectorModel(itemKey).value || [])" :key="plugin" size="small" label
@@ -615,10 +615,6 @@ function getSpecialSubtype(value) {
   padding: 12px;
 }
 
-.collapsed-config-section {
-  width: 100%;
-}
-
 .collapsed-config-toggle-row {
   padding: 8px 8px 4px;
 }
@@ -628,10 +624,6 @@ function getSpecialSubtype(value) {
   cursor: pointer;
   margin-left: 16px;
   font-size: 0.875rem;
-}
-
-.plugins-header {
-  margin-bottom: 4px;
 }
 
 @media (max-width: 600px) {

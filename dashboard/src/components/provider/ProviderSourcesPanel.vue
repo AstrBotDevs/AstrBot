@@ -1,11 +1,11 @@
 <template>
-  <div class="provider-sources-panel">
-    <div class="provider-sources-head">
+  <div class="provider-sources-panel d-flex flex-column">
+    <div class="provider-sources-head d-flex justify-space-between">
       <div class="provider-sources-head__copy">
         <h3 class="provider-sources-title">{{ title || tm('providerSources.title') }}</h3>
       </div>
 
-      <div class="provider-sources-controls">
+      <div class="provider-sources-controls d-flex align-center ga-2">
         <div class="provider-sources-mobile-select">
           <v-select
             :model-value="selectedSourceValue"
@@ -20,7 +20,7 @@
             @update:model-value="selectSourceByValue"
         >
             <template #selection="{ item }">
-              <div class="provider-source-select-value">
+              <div class="provider-source-select-value d-inline-flex align-center ga-2">
                 <v-avatar size="22" rounded="lg" class="provider-source-avatar">
                   <v-img
                     v-if="item.raw.source?.provider"
@@ -110,10 +110,10 @@
         </v-avatar>
 
         <div class="provider-source-item__content">
-          <div class="provider-source-item__title">
+          <div class="provider-source-item__title text-truncate">
             {{ getSourceDisplayName(source) }}
           </div>
-          <div class="provider-source-item__subtitle">
+          <div class="provider-source-item__subtitle text-truncate">
             {{ source.api_base || sourceBadge(source) }}
           </div>
         </div>
@@ -132,7 +132,7 @@
       </button>
     </div>
 
-    <div v-else-if="!loading" class="provider-sources-empty">
+    <div v-else-if="!loading" class="provider-sources-empty d-flex flex-column align-center justify-center ga-3">
       <v-icon size="44" color="grey-lighten-1">mdi-api-off</v-icon>
       <p class="provider-sources-empty__text">
         {{ emptyText || tm('providerSources.empty') }}
@@ -254,16 +254,12 @@ const selectSourceByValue = (value) => {
 .provider-sources-panel {
   height: 100%;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
   overflow: hidden;
 }
 
 .provider-sources-head {
-  display: flex;
   align-items: center;
   flex: 0 0 auto;
-  justify-content: space-between;
   gap: 12px;
   padding: 24px 20px 16px;
   position: relative;
@@ -281,9 +277,6 @@ const selectSourceByValue = (value) => {
 }
 
 .provider-sources-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
 }
 
@@ -311,9 +304,6 @@ const selectSourceByValue = (value) => {
 
 .provider-source-select-value {
   min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .provider-source-select-value span {
@@ -372,9 +362,6 @@ const selectSourceByValue = (value) => {
 }
 
 .provider-source-item__title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 14px;
   font-weight: 600;
 }
@@ -384,9 +371,6 @@ const selectSourceByValue = (value) => {
   color: rgba(var(--v-theme-on-surface), 0.54);
   font-size: 12px;
   line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .provider-source-item__actions {
@@ -401,11 +385,6 @@ const selectSourceByValue = (value) => {
 
 .provider-sources-empty {
   flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
   padding: 24px;
   text-align: center;
 }

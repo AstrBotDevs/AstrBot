@@ -105,7 +105,7 @@
       class="model-step onboarding-action-card model-test-card rounded-lg"
       :class="{ 'onboarding-action-card--disabled': !model || disabled }"
     >
-      <span v-if="testPassed" class="model-test-result" role="status">
+      <span v-if="testPassed" class="model-test-result d-inline-flex align-center ga-2" role="status">
         <v-icon icon="mdi-check-circle-outline" color="success" size="18" aria-hidden="true" />
         <span>{{ t('guide.testModelStep') }}</span>
         <span class="d-sr-only">{{ t('guide.testSuccess') }}</span>
@@ -476,9 +476,6 @@ defineExpose({ save });
 }
 
 .model-test-result {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
   padding-inline: 14px;
   font-size: 0.875rem;
 }

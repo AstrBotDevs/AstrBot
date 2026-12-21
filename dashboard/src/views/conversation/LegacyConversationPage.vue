@@ -8,7 +8,7 @@ const { tm } = useModuleI18n("features/conversation");
 
 <template>
   <div class="legacy-conversation-page">
-    <div class="legacy-switch">
+    <div class="legacy-switch align-center d-flex justify-end">
       <RouterLink v-slot="{ href, navigate }" custom :to="{ name: 'Conversation' }">
         <v-btn :href="href" size="small" variant="tonal" @click="navigate">
           {{ tm("workspace.newVersion") }}
@@ -25,9 +25,6 @@ const { tm } = useModuleI18n("features/conversation");
 }
 
 .legacy-switch {
-  align-items: center;
-  display: flex;
-  justify-content: flex-end;
   min-height: 42px;
 }
 </style>

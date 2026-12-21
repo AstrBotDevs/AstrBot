@@ -57,7 +57,7 @@ watch(
   <div class="data-workspace">
     <div class="data-tabs-scroll">
       <nav
-        class="data-tabs"
+        class="data-tabs align-center d-inline-flex"
         role="tablist"
         :aria-label="t('core.navigation.data')"
       >
@@ -109,8 +109,6 @@ watch(
 }
 
 .data-tabs {
-  align-items: center;
-  display: inline-flex;
   gap: 2px;
   min-width: max-content;
 }

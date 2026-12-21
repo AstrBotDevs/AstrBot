@@ -68,7 +68,7 @@
       />
     </template>
     <template v-else-if="itemMeta?._special === 'get_embedding_dim'">
-      <div class="d-flex align-center gap-2">
+      <div class="d-flex align-center ga-2">
         <ConfigNumberInput
           :model-value="modelValue"
           @update:model-value="emitUpdate"

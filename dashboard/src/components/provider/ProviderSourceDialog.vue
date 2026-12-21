@@ -65,8 +65,8 @@
           :class="`source-group--${group.id}`"
           :aria-label="tm(`providerSources.selector.${group.id}`)"
         >
-          <div class="source-group__heading">
-            <div class="source-group__label">
+          <div class="source-group__heading d-flex align-center justify-space-between">
+            <div class="source-group__label d-flex align-center">
               <h3>{{ tm(`providerSources.selector.${group.id}`) }}</h3>
               <v-tooltip
                 v-if="group.id === 'sponsors'"
@@ -85,7 +85,7 @@
                   />
                 </template>
                 <div class="sponsor-tooltip">
-                  <div class="sponsor-tooltip__title">
+                  <div class="sponsor-tooltip__title d-flex align-center">
                     <Heart :size="16" class="sponsor-tooltip__heart" aria-hidden="true" />
                     {{ tm('providerSources.selector.sponsorInfoTitle') }}
                   </div>
@@ -109,7 +109,7 @@
                 :aria-description="source.isSponsor ? source.subtitle : undefined"
                 @click="selectSource(source.value)"
               />
-              <span class="source-card__icon">
+              <span class="source-card__icon d-flex align-center justify-center">
                 <v-img
                   v-if="source.icon"
                   :src="source.icon"
@@ -120,7 +120,7 @@
                 />
                 <span v-else class="source-card__initial" aria-hidden="true">{{ source.label.charAt(0) }}</span>
               </span>
-              <span class="source-card__copy">
+              <span class="source-card__copy d-flex flex-column">
                 <a
                   v-if="source.isSponsor && source.website_url"
                   class="source-card__name source-card__link"
@@ -290,9 +290,6 @@ function selectSource(value) {
 }
 
 .source-group__heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   margin: 0 4px 14px;
 }
 
@@ -303,8 +300,6 @@ function selectSource(value) {
 }
 
 .source-group__label {
-  display: flex;
-  align-items: center;
   gap: 5px;
 }
 
@@ -331,8 +326,6 @@ function selectSource(value) {
 }
 
 .sponsor-tooltip__title {
-  display: flex;
-  align-items: center;
   gap: 6px;
   margin-bottom: 6px;
   font-weight: 600;
@@ -415,9 +408,6 @@ function selectSource(value) {
 }
 
 .source-card__icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
   flex: 0 0 24px;
   width: 24px;
   height: 24px;
@@ -430,8 +420,6 @@ function selectSource(value) {
 }
 
 .source-card__copy {
-  display: flex;
-  flex-direction: column;
   min-width: 0;
   gap: 5px;
 }

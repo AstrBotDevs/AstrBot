@@ -49,7 +49,7 @@
           error
         }}</v-alert>
         <template v-if="view === 'list'">
-          <div class="mapping-list-toolbar">
+          <div class="mapping-list-toolbar d-flex align-center ga-3">
             <v-text-field
               v-model="search"
               :placeholder="tm('search')"
@@ -158,7 +158,7 @@
           class="mapping-editor"
           :class="{ 'mapping-editor--split': view === 'target' }"
         >
-          <aside v-if="view === 'target'" class="mapping-picker">
+          <aside v-if="view === 'target'" class="mapping-picker d-flex flex-column">
             <UmoSelector
               :model-value="selectedUmos"
               multiple
@@ -682,9 +682,6 @@ watch(
   overflow-y: auto;
 }
 .mapping-list-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
   margin-bottom: 20px;
 }
 .mapping-list-toolbar .v-text-field {
@@ -719,8 +716,6 @@ watch(
   min-height: 0;
 }
 .mapping-picker {
-  display: flex;
-  flex-direction: column;
   min-height: 0;
   border-right: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   padding-right: 20px;

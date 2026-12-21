@@ -9,7 +9,7 @@
   >
     <v-card class="chat-settings">
       <aside class="settings-sidebar">
-        <div class="settings-sidebar-header">
+        <div class="settings-sidebar-header d-flex align-center ga-2">
           <v-btn
             icon="mdi-close"
             variant="text"
@@ -35,7 +35,7 @@
         </nav>
       </aside>
 
-      <div class="settings-main">
+      <div class="settings-main d-flex flex-column">
         <v-card-title class="text-h3 pa-4 pb-0 pl-6 settings-heading">
           {{ tm(`settings.${activeSection}`) }}
         </v-card-title>
@@ -243,9 +243,6 @@ const transportOptions = computed(() => [
 }
 
 .settings-sidebar-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   margin-bottom: 24px;
   font-size: 0.9rem;
   font-weight: 700;
@@ -288,8 +285,6 @@ const transportOptions = computed(() => [
 .settings-main {
   min-width: 0;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
 }
 
 .settings-heading {

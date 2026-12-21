@@ -48,7 +48,7 @@ onMounted(fetchTraceSettings);
 </script>
 
 <template>
-  <div class="trace-page">
+  <div class="trace-page d-flex flex-column">
     <div class="trace-body">
       <TraceDisplayer
         :recording-enabled="traceEnabled"
@@ -61,8 +61,6 @@ onMounted(fetchTraceSettings);
 
 <style scoped>
 .trace-page {
-  display: flex;
-  flex-direction: column;
   height: calc(100dvh - 112px);
   margin: 0 auto;
   max-width: 1560px;

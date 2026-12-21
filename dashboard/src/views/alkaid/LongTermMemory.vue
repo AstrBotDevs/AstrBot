@@ -59,21 +59,21 @@
                   <div>
                     <span class="text-truncate d-inline-block" style="max-width: 300px;">{{ result.text.substring(0, 30)
                       }}...</span>
-                    <span class="ms-2 text-caption text-grey">({{ tm('search.similarity') }}: {{ (result.score * 100).toFixed(1) }}%)</span>
+                    <span class="ms-2 text-caption text-medium-emphasis">({{ tm('search.similarity') }}: {{ (result.score * 100).toFixed(1) }}%)</span>
                   </div>
                 </v-expansion-panel-title>
                 <v-expansion-panel-text>
                   <div>
                     <div class="mb-2 text-body-1">{{ result.text }}</div>
                     <div class="d-flex">
-                      <span class="text-caption text-grey">{{ tm('factDialog.docId') }}: {{ result.doc_id }}</span>
+                      <span class="text-caption text-medium-emphasis">{{ tm('factDialog.docId') }}: {{ result.doc_id }}</span>
                     </div>
                   </div>
                 </v-expansion-panel-text>
               </v-expansion-panel>
             </v-expansion-panels>
           </div>
-          <div v-else-if="hasSearched" class="mt-3 text-center text-body-1 text-grey">
+          <div v-else-if="hasSearched" class="mt-3 text-center text-body-1 text-medium-emphasis">
             {{ tm('search.noResults') }}
           </div>
         </v-card>
@@ -179,14 +179,14 @@
                     <v-icon size="small" color="primary" class="mr-2">mdi-identifier</v-icon>
                     <div class="text-subtitle-2">{{ tm('factDialog.id') }}</div>
                   </div>
-                  <div class="text-body-2 text-grey pa-1">{{ selectedEdgeFactData.id }}</div>
+                  <div class="text-body-2 text-medium-emphasis pa-1">{{ selectedEdgeFactData.id }}</div>
                 </v-col>
                 <v-col cols="6">
                   <div class="d-flex align-center mb-2">
                     <v-icon size="small" color="primary" class="mr-2">mdi-file-document-outline</v-icon>
                     <div class="text-subtitle-2">{{ tm('factDialog.docId') }}</div>
                   </div>
-                  <div class="text-body-2 text-grey pa-1">{{ selectedEdgeFactData.doc_id }}</div>
+                  <div class="text-body-2 text-medium-emphasis pa-1">{{ selectedEdgeFactData.doc_id }}</div>
                 </v-col>
               </v-row>
               
@@ -197,14 +197,14 @@
                     <v-icon size="small" color="primary" class="mr-2">mdi-calendar-plus</v-icon>
                     <div class="text-subtitle-2">{{ tm('factDialog.createdAt') }}</div>
                   </div>
-                  <div class="text-body-2 text-grey pa-1">{{ formatTime(selectedEdgeFactData.created_at) }}</div>
+                  <div class="text-body-2 text-medium-emphasis pa-1">{{ formatTime(selectedEdgeFactData.created_at) }}</div>
                 </v-col>
                 <v-col cols="6">
                   <div class="d-flex align-center mb-2">
                     <v-icon size="small" color="primary" class="mr-2">mdi-calendar-edit</v-icon>
                     <div class="text-subtitle-2">{{ tm('factDialog.updatedAt') }}</div>
                   </div>
-                  <div class="text-body-2 text-grey pa-1">{{ formatTime(selectedEdgeFactData.updated_at) }}</div>
+                  <div class="text-body-2 text-medium-emphasis pa-1">{{ formatTime(selectedEdgeFactData.updated_at) }}</div>
                 </v-col>
               </v-row>
 

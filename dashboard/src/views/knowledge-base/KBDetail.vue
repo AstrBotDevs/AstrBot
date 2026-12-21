@@ -1,5 +1,5 @@
 <template>
-  <div class="kb-detail-page">
+  <div class="kb-detail-page w-100">
     <!-- 加载状态 -->
     <div v-if="loading" class="loading-container">
       <v-progress-circular indeterminate color="primary" size="64" />
@@ -247,10 +247,6 @@ watch(
 </script>
 
 <style scoped>
-.kb-detail-page {
-  width: 100%;
-}
-
 .kb-detail-page :deep(.v-card--variant-outlined) {
   background: rgb(var(--v-theme-surface));
 }

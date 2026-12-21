@@ -145,7 +145,7 @@ const getPermissionLabel = (permission?: string | null): string => {
         <td :colspan="toolHeaders.length + 1" class="pa-4">
           <div class="d-flex align-start ga-4">
             <v-icon size="20" color="primary">mdi-code-json</v-icon>
-            <div class="flex-1">
+            <div class="flex-1-1-0">
               <div class="text-subtitle-2 font-weight-medium mb-2">{{ tmTool('functionTools.parameters') }}</div>
               <div v-if="parameterEntries(item).length === 0" class="text-caption text-medium-emphasis">
                 {{ tmTool('functionTools.noParameters') }}

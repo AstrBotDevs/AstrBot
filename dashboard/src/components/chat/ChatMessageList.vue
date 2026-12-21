@@ -62,11 +62,11 @@
                     :icon="attachmentPresentation(part).icon"
                     size="24"
                   />
-                  <span class="sent-attachment-ext">
+                  <span class="sent-attachment-ext text-truncate">
                     {{ attachmentPresentation(part).label }}
                   </span>
                 </div>
-                <span class="sent-attachment-name">
+                <span class="sent-attachment-name text-truncate">
                   {{ attachmentName(part) }}
                 </span>
                 <v-btn
@@ -110,7 +110,7 @@
           >
             <MessageContentTransition :loading="messageContent(msg).isLoading">
               <template v-if="isEditingMessage(msg)">
-                <div class="inline-message-editor">
+                <div class="inline-message-editor d-flex flex-column">
                   <textarea
                     :value="editDraft"
                     class="inline-message-editor-input"
@@ -124,7 +124,7 @@
                     "
                     @keydown.esc="emit('cancelEdit')"
                   ></textarea>
-                  <div class="inline-message-editor-actions">
+                  <div class="inline-message-editor-actions d-flex justify-end">
                     <v-btn
                       class="inline-message-editor-action"
                       size="small"
@@ -1129,9 +1129,6 @@ function formatDuration(seconds: number) {
 
 .sent-attachment-ext {
   max-width: 58px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 10px;
   font-weight: 700;
   line-height: 12px;
@@ -1141,9 +1138,6 @@ function formatDuration(seconds: number) {
 .sent-attachment-name {
   min-width: 0;
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 13px;
   line-height: 18px;
 }
@@ -1191,8 +1185,6 @@ function formatDuration(seconds: number) {
 }
 
 .inline-message-editor {
-  display: flex;
-  flex-direction: column;
   gap: 6px;
   min-width: min(420px, 72vw);
 }
@@ -1213,8 +1205,6 @@ function formatDuration(seconds: number) {
 }
 
 .inline-message-editor-actions {
-  display: flex;
-  justify-content: flex-end;
   gap: 6px;
   margin-top: 2px;
 }

@@ -128,7 +128,7 @@
             </template>
 
             <template #item.content="{ item }">
-              <div class="chunk-content-preview">
+              <div class="chunk-content-preview text-truncate">
                 {{ item.content }}
               </div>
             </template>
@@ -171,7 +171,7 @@
             <div class="text-caption text-medium-emphasis">
               {{ t('chunks.showing') }} {{ (page - 1) * pageSize + 1 }} - {{ Math.min(page * pageSize, totalChunks) }} / {{ totalChunks }}
             </div>
-            <div class="d-flex align-center gap-2">
+            <div class="d-flex align-center ga-2">
               <v-select
                 v-model="pageSize"
                 :items="[10, 25, 50, 100]"
@@ -513,9 +513,6 @@ onMounted(() => {
 
 .chunk-content-preview {
   max-width: 400px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-size: 0.875rem;
   line-height: 1.5;
 }
@@ -528,10 +525,6 @@ onMounted(() => {
   word-break: break-word;
   line-height: 1.6;
   font-family: 'Consolas', 'Monaco', monospace;
-}
-
-.gap-2 {
-  gap: 8px;
 }
 
 /* 响应式设计 */

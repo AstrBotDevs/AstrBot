@@ -69,7 +69,7 @@ onMounted(async () => {
           <div class="setup-brand">
             <img width="80" src="/favicon.svg" alt="AstrBot Logo">
           </div>
-          <div class="d-flex align-center gap-1 flex-shrink-0">
+          <div class="d-flex align-center ga-1 flex-shrink-0">
             <LanguageSwitcher />
             <v-divider vertical class="mx-1"
               style="height: 24px !important; opacity: 0.9 !important; align-self: center !important; border-color: rgba(var(--v-theme-primary), 0.45) !important;"></v-divider>

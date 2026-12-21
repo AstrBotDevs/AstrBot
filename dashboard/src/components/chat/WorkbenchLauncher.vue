@@ -25,11 +25,11 @@ const { tm } = useModuleI18n("features/chat");
       v-for="view in views"
       :key="`${view.plugin_name}/${view.name}`"
       type="button"
-      class="view-choice"
+      class="view-choice d-flex align-start"
       @click="$emit('open', view)"
     >
       <PanelsTopLeft :size="20" :stroke-width="1.5" />
-      <span class="view-copy">
+      <span class="view-copy d-flex flex-column">
         <strong>{{ resolvePluginViewText(view.i18n, locale, view, "title") }}</strong>
         <span v-if="resolvePluginViewText(view.i18n, locale, view, 'description')">{{ resolvePluginViewText(view.i18n, locale, view, "description") }}</span>
         <small>{{ view.display_name }}</small>
@@ -57,8 +57,6 @@ p {
 }
 .view-choice {
   width: 100%;
-  display: flex;
-  align-items: flex-start;
   gap: 14px;
   padding: 18px 12px;
   text-align: start;
@@ -74,8 +72,6 @@ p {
 .view-copy {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
   gap: 6px;
 }
 .view-copy strong {

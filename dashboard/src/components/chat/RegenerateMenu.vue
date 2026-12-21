@@ -80,8 +80,8 @@
               {{ provider.id }}
             </v-list-item-title>
             <v-list-item-subtitle class="regenerate-model-subtitle">
-              <span class="regenerate-model-name">{{ provider.model }}</span>
-              <span class="regenerate-model-icons">
+              <span class="regenerate-model-name text-truncate">{{ provider.model }}</span>
+              <span class="regenerate-model-icons d-flex align-center ga-1">
                 <v-tooltip
                   v-for="item in capabilityBadges(provider)"
                   :key="item.key"
@@ -269,17 +269,11 @@ function metadataForProvider(provider: ProviderConfig) {
 
 .regenerate-model-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--chat-muted, rgba(var(--v-theme-on-surface), 0.62));
 }
 
 .regenerate-model-icons {
-  display: flex;
   flex: 0 0 auto;
-  align-items: center;
-  gap: 4px;
   color: var(--chat-muted, rgba(var(--v-theme-on-surface), 0.62));
 }
 

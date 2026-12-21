@@ -32,7 +32,7 @@
       >
         <header v-if="open" class="workbench-header">
           <div
-            class="workbench-tabs hidden-scrollbar"
+            class="workbench-tabs hidden-scrollbar d-flex ga-1"
             role="tablist"
             :aria-label="tm('workbench.title')"
           >
@@ -84,7 +84,7 @@
               </button>
             </div>
           </div>
-          <div class="workbench-controls">
+          <div class="workbench-controls d-flex ga-1 flex-shrink-0">
             <!-- Hidden when no plugin offers a view to add; a failed load keeps
                  it so the New workbench tab can retry. -->
             <button
@@ -348,11 +348,6 @@ async function navigateTabs(event: KeyboardEvent, id: string) {
   color: rgb(var(--v-theme-on-surface));
   -webkit-app-region: no-drag;
 }
-.workbench-controls {
-  display: flex;
-  flex-shrink: 0;
-  gap: 4px;
-}
 button {
   display: inline-flex;
   align-items: center;
@@ -376,8 +371,6 @@ button:focus-visible {
   background: rgba(var(--v-theme-on-surface), 0.08);
 }
 .workbench-tabs {
-  display: flex;
-  gap: 4px;
   min-width: 0;
   flex: 1;
   overflow-x: auto;

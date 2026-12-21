@@ -1,5 +1,5 @@
 <template>
-  <div class="base-folder-tree">
+  <div class="d-flex flex-column h-100">
     <!-- 搜索框 -->
     <v-text-field
       v-if="folderTree.length > 0"
@@ -302,12 +302,6 @@ export default defineComponent({
 </script>
 
 <style scoped>
-.base-folder-tree {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
 .tree-list {
   display: flex;
   flex-direction: column;

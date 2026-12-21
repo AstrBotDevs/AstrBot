@@ -1,8 +1,8 @@
 <template>
   <div class="config-workspace-shell">
     <div class="config-toolbar-header config-toolbar-header--profiles">
-      <div class="config-toolbar">
-        <div class="config-toolbar-controls">
+      <div class="config-toolbar d-flex align-center justify-start ga-4">
+        <div class="config-toolbar-controls d-flex align-center">
           <ConfigProfileMenu
             v-if="!isSystemConfig"
             :model-value="selectedConfigID || ''"
@@ -49,10 +49,10 @@
 
     <SessionMappingsDialog ref="mappingsDialogRef" :model-value="mappingsDialog" @update:model-value="onMappingsChange" />
 
-    <div class="config-page-shell">
+    <div class="config-page-shell d-flex flex-column align-center">
     <div
       v-if="selectedConfigID || isSystemConfig"
-      class="config-panel"
+      class="config-panel d-flex flex-column"
     >
 
       <v-slide-y-transition mode="out-in">
@@ -100,7 +100,7 @@
   <v-slide-y-reverse-transition>
     <div
       v-if="fetched && hasUnsavedChanges"
-      class="unsaved-changes-pill"
+      class="unsaved-changes-pill d-flex align-center ga-2"
       role="status"
       aria-live="polite"
     >
@@ -220,10 +220,10 @@
     @click:outside="closeTestChat"
   >
     <v-card class="test-chat-card" elevation="12">
-      <div class="test-chat-header">
+      <div class="test-chat-header d-flex align-center justify-space-between">
         <div>
           <span class="text-h6">测试配置</span>
-          <div v-if="selectedConfigInfo.name" class="text-caption text-grey">
+          <div v-if="selectedConfigInfo.name" class="text-caption text-medium-emphasis">
             {{ configDisplayName(selectedConfigInfo) }} ({{ testConfigId }})
           </div>
         </div>
@@ -1013,17 +1013,12 @@ export default {
 
 <style>
 .config-page-shell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   width: 100%;
   flex: 1;
   min-height: 0;
 }
 
 .config-panel {
-  display: flex;
-  flex-direction: column;
   align-items: stretch;
   width: min(100%, 940px);
   height: 100%;
@@ -1105,17 +1100,11 @@ export default {
 }
 
 .config-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 16px;
   width: 100%;
   padding: 0;
 }
 
 .config-toolbar-controls {
-  display: flex;
-  align-items: center;
   min-width: 0;
 }
 
@@ -1153,9 +1142,6 @@ export default {
   left: calc(var(--v-layout-left, 0px) + 32px);
   bottom: 52px;
   z-index: 1005;
-  display: flex;
-  align-items: center;
-  gap: 8px;
   max-width: min(440px, calc(100vw - var(--v-layout-left, 0px) - 160px));
   padding: 9px 14px 9px 12px;
   border-radius: 999px;
@@ -1251,9 +1237,6 @@ export default {
 }
 
 .test-chat-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   padding: 16px 20px 12px 20px;
 }
 

@@ -776,13 +776,13 @@ onBeforeUnmount(() => {
       class="detail-header"
       :class="{ 'detail-header--stuck': isHeaderStuck }"
     >
-      <button class="detail-back" type="button" @click="goBack">
+      <button class="detail-back d-inline-flex align-center ga-1" type="button" @click="goBack">
         <v-icon icon="mdi-chevron-left" size="20" />
         {{ backLabel }}
       </button>
     </div>
 
-    <div class="plugin-summary">
+    <div class="plugin-summary d-flex align-center">
       <img
         :src="logoSrc"
         alt=""
@@ -935,7 +935,7 @@ onBeforeUnmount(() => {
             <dd>
               <a
                 v-if="row.href"
-                class="fact-link"
+                class="fact-link d-inline-flex align-center ga-1"
                 :href="row.href"
                 :title="row.href"
                 target="_blank"
@@ -1011,7 +1011,7 @@ onBeforeUnmount(() => {
             <v-icon icon="mdi-link-variant" size="20" />
             {{ tm("detail.info.links") }}
           </h3>
-          <div class="resource-links">
+          <div class="d-flex flex-wrap ga-2">
             <a
               v-for="link in resourceLinks"
               :key="link.label"
@@ -1023,7 +1023,7 @@ onBeforeUnmount(() => {
             >
               <v-icon :icon="link.icon" size="18" />
               {{ link.label }}
-              <span class="resource-host">{{ link.host }}</span>
+              <span class="resource-host text-truncate">{{ link.host }}</span>
               <v-icon icon="mdi-arrow-top-right" size="16" />
             </a>
           </div>
@@ -1034,7 +1034,7 @@ onBeforeUnmount(() => {
             <v-icon icon="mdi-heart-outline" size="20" />
             {{ tm("detail.info.funding") }}
           </h3>
-          <div class="resource-links">
+          <div class="d-flex flex-wrap ga-2">
             <a
               v-for="(link, index) in fundingDisplay"
               :key="index"
@@ -1084,10 +1084,7 @@ onBeforeUnmount(() => {
 }
 
 .detail-back {
-  display: inline-flex;
-  align-items: center;
   min-height: 36px;
-  gap: 4px;
   margin-inline-start: -5px;
   font-weight: 500;
   font-size: 0.9375rem;
@@ -1099,8 +1096,6 @@ onBeforeUnmount(() => {
 }
 
 .plugin-summary {
-  display: flex;
-  align-items: center;
   gap: 18px;
   margin-bottom: 20px;
   overflow-wrap: anywhere;
@@ -1208,9 +1203,6 @@ onBeforeUnmount(() => {
 }
 
 .fact-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   color: inherit;
   text-decoration: none;
 }
@@ -1274,12 +1266,6 @@ onBeforeUnmount(() => {
   color: color-mix(in srgb, rgb(var(--v-theme-warning)), currentColor 45%);
 }
 
-.resource-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .resource-link {
   display: flex;
   align-items: center;
@@ -1295,9 +1281,6 @@ onBeforeUnmount(() => {
   font-size: 0.8125rem;
   color: var(--muted);
   margin-inline-start: auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   min-width: 0;
 }
 

@@ -1,5 +1,5 @@
 <template>
-  <div class="base-move-target-node">
+  <div class="w-100">
     <button
       type="button"
       class="folder-tree-row"
@@ -22,7 +22,7 @@
             : "mdi-folder-outline"
         }}
       </v-icon>
-      <span class="folder-tree-name">{{ folder.name }}</span>
+      <span class="folder-tree-name text-truncate">{{ folder.name }}</span>
     </button>
 
     <!-- 子文件夹 -->
@@ -92,10 +92,6 @@ export default defineComponent({
 </script>
 
 <style scoped>
-.base-move-target-node {
-  width: 100%;
-}
-
 .folder-tree-row {
   display: flex;
   align-items: center;
@@ -139,9 +135,6 @@ export default defineComponent({
 .folder-tree-name {
   min-width: 0;
   flex: 1;
-  overflow: hidden;
   font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 </style>

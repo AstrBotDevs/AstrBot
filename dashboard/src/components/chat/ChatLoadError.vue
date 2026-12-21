@@ -1,5 +1,5 @@
 <template>
-  <div class="chat-load-error" role="alert">
+  <div class="chat-load-error d-flex align-center ga-2" role="alert">
     <CircleAlert class="chat-load-error-icon" :size="16" aria-hidden="true" />
     <span class="chat-load-error-message">{{ message }}</span>
     <v-btn
@@ -27,9 +27,6 @@ const { tm } = useModuleI18n("features/chat");
 
 <style scoped>
 .chat-load-error {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   width: fit-content;
   max-width: 100%;
   padding: 1px 0;

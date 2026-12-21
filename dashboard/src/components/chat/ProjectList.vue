@@ -3,7 +3,7 @@
     <div class="sidebar-section-header">
       <button
         type="button"
-        class="project-section-toggle"
+        class="project-section-toggle d-inline-flex align-center ga-1"
         :aria-expanded="projectsExpanded"
         @click="projectsExpanded = !projectsExpanded"
       >
@@ -42,8 +42,8 @@
           @keydown.enter="handleProjectClick(project)"
           @keydown.space.prevent="handleProjectClick(project)"
         >
-          <span class="project-emoji" aria-hidden="true">{{ project.emoji || "📁" }}</span>
-          <span class="project-title-wrap">
+          <span class="project-emoji d-inline-flex align-center justify-center" aria-hidden="true">{{ project.emoji || "📁" }}</span>
+          <span class="project-title-wrap d-inline-flex align-center">
             <span class="project-title">{{ project.title }}</span>
             <ChevronDown
               v-if="isProjectExpanded(project.project_id)"
@@ -322,9 +322,6 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 }
 
 .project-section-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   min-height: 36px;
   color: inherit;
   font: inherit;
@@ -406,17 +403,12 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 .project-emoji {
   width: 18px;
   flex: 0 0 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   font-size: 15px;
 }
 
 .project-title-wrap {
   min-width: 0;
   flex: 1;
-  display: inline-flex;
-  align-items: center;
   gap: 3px;
 }
 

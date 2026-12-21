@@ -1,5 +1,5 @@
 <template>
-  <div class="provider-chat-panel">
+  <div class="provider-chat-panel d-flex flex-column">
     <div
       class="provider-workbench"
       :class="{ 'provider-workbench--borderless': !props.showBorder }"
@@ -24,7 +24,7 @@
       <div class="provider-workbench__main">
         <div v-if="selectedProviderSource" class="provider-config-shell">
           <div class="provider-config-header">
-            <div class="provider-config-identity">
+            <div class="provider-config-identity d-flex align-center">
               <v-avatar size="42" rounded="lg" class="provider-config-avatar">
                 <v-img
                   v-if="selectedProviderSource.provider"
@@ -356,8 +356,6 @@ async function confirmManualModel() {
   container: provider-workbench / inline-size;
   flex: 1;
   height: 100%;
-  display: flex;
-  flex-direction: column;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
@@ -425,8 +423,6 @@ async function confirmManualModel() {
 }
 
 .provider-config-identity {
-  display: flex;
-  align-items: center;
   gap: 14px;
   flex: 1;
   min-width: 0;

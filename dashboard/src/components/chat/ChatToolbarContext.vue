@@ -105,7 +105,7 @@ function onTitleMousemove(event: MouseEvent) {
     class="chat-toolbar-context"
     :class="{ 'chat-toolbar-context--onboarding': isOnboardingWorkspace }"
   >
-    <div v-if="isOnboardingWorkspace" class="chat-onboarding-brand Outfit">
+    <div v-if="isOnboardingWorkspace" class="chat-onboarding-brand Outfit d-inline-flex align-center">
       <ChatUILogo class="chat-onboarding-brand-logo" />
       <span class="chat-onboarding-brand-name">AstrBot</span>
     </div>
@@ -159,8 +159,6 @@ function onTitleMousemove(event: MouseEvent) {
 <style scoped>
 .chat-onboarding-brand {
   min-width: 0;
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
   color: rgb(var(--v-theme-on-surface));
   line-height: 1.05;

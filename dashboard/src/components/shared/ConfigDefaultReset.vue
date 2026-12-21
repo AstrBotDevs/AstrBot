@@ -36,7 +36,7 @@ function resetToDefault() {
 </script>
 
 <template>
-  <div class="config-default-reset">
+  <div class="d-flex align-center ga-1 w-100">
     <div class="config-default-reset__field">
       <slot></slot>
     </div>
@@ -57,13 +57,6 @@ function resetToDefault() {
 </template>
 
 <style scoped>
-.config-default-reset {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-}
-
 .config-default-reset__field {
   flex: 1;
   min-width: 0;

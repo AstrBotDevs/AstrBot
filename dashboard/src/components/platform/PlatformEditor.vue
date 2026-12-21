@@ -1,7 +1,7 @@
 <template>
-  <div class="bot-editor">
-    <div class="bot-editor__header">
-      <div class="bot-editor__headline">
+  <div class="bot-editor d-flex flex-column">
+    <div class="bot-editor__header d-flex ga-4 justify-space-between">
+      <div class="bot-editor__headline align-center d-flex ga-3">
         <img :src="platformIcon" class="bot-editor__icon" alt="bot logo" />
         <div class="bot-editor__headline-copy">
           <div class="bot-editor__title">{{ draft.id || platform.id }}</div>
@@ -14,7 +14,7 @@
         </div>
       </div>
 
-      <div class="bot-editor__actions">
+      <div class="bot-editor__actions d-flex ga-1">
         <v-btn
           v-if="runtimeStat?.error_count > 0"
           color="error"
@@ -59,7 +59,7 @@
 
     <v-divider />
 
-    <div v-if="loading" class="bot-editor__loading">
+    <div v-if="loading" class="bot-editor__loading align-center d-flex justify-center">
       <v-progress-circular indeterminate color="primary" />
     </div>
 
@@ -117,8 +117,8 @@
           {{ tm("workspace.routes.loadFailed") }}
         </v-alert>
 
-        <div class="route-default-card">
-          <div class="route-default-card__copy">
+        <div class="route-default-card d-flex ga-5 justify-space-between">
+          <div class="route-default-card__copy align-center d-flex ga-3">
             <v-icon size="22">mdi-robot-outline</v-icon>
             <div>
               <div class="route-default-card__title">
@@ -236,7 +236,7 @@
         </div>
 
         <div v-if="simpleBindings.length" class="route-bindings">
-          <div class="route-bindings__head">
+          <div class="route-bindings__head align-center d-flex ga-2">
             <span>{{ tm("workspace.routes.boundTitle") }}</span>
             <v-chip size="x-small" variant="tonal">
               {{
@@ -298,7 +298,7 @@
           </div>
         </div>
 
-        <div v-else class="route-bindings-empty">
+        <div v-else class="route-bindings-empty align-center d-flex justify-center">
           <v-icon size="28">mdi-routes</v-icon>
           <span>{{ tm("workspace.routes.noBindings") }}</span>
         </div>
@@ -306,7 +306,7 @@
         <v-expansion-panels variant="accordion" class="route-advanced">
           <v-expansion-panel elevation="0">
             <v-expansion-panel-title>
-              <div class="route-advanced__title">
+              <div class="route-advanced__title align-center d-flex ga-2">
                 <v-icon size="18">mdi-tune-variant</v-icon>
                 <span>{{ tm("workspace.routes.advanced") }}</span>
                 <v-chip
@@ -323,7 +323,7 @@
                 {{ tm("workspace.routes.advancedDescription") }}
               </p>
 
-              <div class="route-pattern-list">
+              <div class="route-pattern-list d-flex flex-column">
                 <div
                   v-for="(route, index) in advancedRoutes"
                   :key="route.key"
@@ -350,7 +350,7 @@
                     hide-details
                     class="route-pattern__config"
                   />
-                  <div class="route-pattern__actions">
+                  <div class="route-pattern__actions align-center d-flex">
                     <v-btn
                       icon="mdi-arrow-up"
                       size="x-small"
@@ -1052,9 +1052,7 @@ function showError(error) {
 
 <style scoped>
 .bot-editor {
-  display: flex;
   flex: 1;
-  flex-direction: column;
   min-height: 0;
   overflow: hidden;
 }
@@ -1062,19 +1060,13 @@ function showError(error) {
 .bot-editor__header {
   align-items: flex-start;
   background: rgb(var(--v-theme-surface));
-  display: flex;
   flex: 0 0 auto;
-  gap: 16px;
-  justify-content: space-between;
   padding: 18px 22px 14px;
   position: relative;
   z-index: 1;
 }
 
 .bot-editor__headline {
-  align-items: center;
-  display: flex;
-  gap: 12px;
   min-width: 0;
 }
 
@@ -1107,18 +1099,13 @@ function showError(error) {
 
 .bot-editor__actions {
   align-items: center;
-  display: flex;
   flex: 0 0 auto;
   flex-wrap: wrap;
-  gap: 4px;
   justify-content: flex-end;
 }
 
 .bot-editor__loading {
-  align-items: center;
-  display: flex;
   flex: 1;
-  justify-content: center;
 }
 
 .bot-editor__body {
@@ -1159,16 +1146,10 @@ function showError(error) {
   align-items: center;
   background: rgba(var(--v-theme-on-surface), 0.035);
   border-radius: 12px;
-  display: flex;
-  gap: 20px;
-  justify-content: space-between;
   padding: 14px 16px;
 }
 
 .route-default-card__copy {
-  align-items: center;
-  display: flex;
-  gap: 12px;
   min-width: 0;
 }
 
@@ -1225,11 +1206,8 @@ function showError(error) {
 }
 
 .route-bindings__head {
-  align-items: center;
-  display: flex;
   font-size: 13px;
   font-weight: 600;
-  gap: 8px;
   margin-bottom: 8px;
 }
 
@@ -1256,12 +1234,9 @@ function showError(error) {
 }
 
 .route-bindings-empty {
-  align-items: center;
   color: rgba(var(--v-theme-on-surface), 0.52);
-  display: flex;
   font-size: 13px;
   gap: 10px;
-  justify-content: center;
   margin-top: 18px;
   min-height: 82px;
   padding: 16px;
@@ -1287,11 +1262,8 @@ function showError(error) {
 }
 
 .route-advanced__title {
-  align-items: center;
-  display: flex;
   font-size: 13px;
   font-weight: 600;
-  gap: 8px;
 }
 
 .route-advanced__description {
@@ -1302,8 +1274,6 @@ function showError(error) {
 }
 
 .route-pattern-list {
-  display: flex;
-  flex-direction: column;
   gap: 10px;
   margin-bottom: 8px;
 }
@@ -1316,8 +1286,6 @@ function showError(error) {
 }
 
 .route-pattern__actions {
-  align-items: center;
-  display: flex;
   min-height: 40px;
 }
 

@@ -1,10 +1,10 @@
 <template>
-  <div class="logo-container">
-    <div class="logo-content">
-      <div class="logo-image">
+  <div class="logo-container d-flex justify-start align-center">
+    <div class="logo-content d-flex align-start">
+      <div class="logo-image d-flex justify-center align-center">
         <img width="80" src="/favicon.svg" alt="AstrBot Logo">
       </div>
-      <div class="logo-text">
+      <div class="logo-text d-flex flex-column align-start">
         <h2 
           v-html="formatTitle(title || t('core.header.logoTitle'))"
         ></h2>
@@ -40,26 +40,15 @@ const formatTitle = (title: string) => {
 
 <style scoped>
 .logo-container {
-  display: flex;
-  justify-content: flex-start;
-  align-items: center;
   width: 100%;
   margin-bottom: 10px;
 }
 
 .logo-content {
-  display: flex;
-  align-items: flex-start;
   gap: 16px;
   padding: 10px 0;
   max-width: 100%;
   overflow: visible;
-}
-
-.logo-image {
-  display: flex;
-  justify-content: center;
-  align-items: center;
 }
 
 .logo-image img {
@@ -67,9 +56,6 @@ const formatTitle = (title: string) => {
 }
 
 .logo-text {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
   min-width: 0;
   flex: 1;
 }

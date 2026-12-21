@@ -1,6 +1,6 @@
 <template>
-  <div class="persona-manager">
-    <div class="persona-page-header">
+  <div class="h-100">
+    <div class="persona-page-header d-flex justify-space-between ga-4">
       <div>
         <h1 class="text-h2 mb-1">
           {{ t("core.navigation.persona") }}
@@ -861,15 +861,8 @@ export default defineComponent({
 </script>
 
 <style scoped>
-.persona-manager {
-  height: 100%;
-}
-
 .persona-page-header {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
   padding: 12px 0 24px;
 }
 

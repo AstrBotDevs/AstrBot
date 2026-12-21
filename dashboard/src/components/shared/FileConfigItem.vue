@@ -1,6 +1,6 @@
 <template>
-  <div class="file-config-item">
-    <div class="d-flex align-center gap-2">
+  <div class="w-100">
+    <div class="d-flex align-center ga-2">
       <v-btn size="small" color="primary" variant="tonal" @click="dialog = true">
         {{ tm('fileUpload.button') }}
       </v-btn>
@@ -31,7 +31,7 @@
                 {{ getDisplayName(item.path) }}
               </v-list-item-title>
               <template #append>
-                <div class="d-flex align-center gap-1">
+                <div class="d-flex align-center ga-1">
                   <v-chip v-if="item.status !== 'ok'" size="x-small" :color="getStatusColor(item.status)"
                     variant="tonal">
                     {{ getStatusText(item.status) }}
@@ -349,10 +349,6 @@ watch(
 </script>
 
 <style scoped>
-.file-config-item {
-  width: 100%;
-}
-
 .file-dialog-card {
   height: 70vh;
   box-shadow: none;

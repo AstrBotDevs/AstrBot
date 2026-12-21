@@ -1,10 +1,10 @@
 <template>
   <div
     v-if="refs && refs.used && refs.used.length > 0"
-    class="refs-container"
+    class="refs-container d-flex align-center"
     @click="handleClick"
   >
-    <div class="refs-avatars">
+    <div class="refs-avatars d-flex align-center">
       <div
         v-for="(ref, refIdx) in refs.used.slice(0, 3)"
         :key="refIdx"
@@ -62,8 +62,6 @@ export default {
 
 <style scoped>
 .refs-container {
-  display: flex;
-  align-items: center;
   min-height: 24px;
   padding: 0 6px;
   border-radius: 8px;
@@ -79,8 +77,6 @@ export default {
 }
 
 .refs-avatars {
-  display: flex;
-  align-items: center;
   position: relative;
   min-height: 24px;
 }

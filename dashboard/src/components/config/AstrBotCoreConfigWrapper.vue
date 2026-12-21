@@ -75,7 +75,7 @@
         </section>
       </template>
 
-      <div v-if="visibleSections.length === 0" class="config-workspace__empty">
+      <div v-if="visibleSections.length === 0" class="config-workspace__empty d-flex flex-column align-center">
         <v-icon size="34">mdi-magnify-close</v-icon>
         <span>{{ tm('search.noResult') }}</span>
       </div>
@@ -372,9 +372,6 @@ export default {
 }
 
 .config-workspace__empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   gap: 10px;
   padding: 64px 24px;
   color: rgba(var(--v-theme-on-surface), 0.54);

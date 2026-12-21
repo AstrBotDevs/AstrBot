@@ -2,7 +2,7 @@
     <div class="ipython-tool-block" :class="{ compact: !showHeader }">
         <div v-if="displayExpanded" class="py-3 animate-fade-in">
             <!-- Code Section -->
-            <div class="code-section">
+            <div class="mb-3">
                 <div v-if="shikiReady && code" class="code-highlighted"
                     v-html="highlightedCode"></div>
                 <pre v-else class="code-fallback"
@@ -10,7 +10,7 @@
             </div>
 
             <!-- Result Section -->
-            <div v-if="result" class="result-section">
+            <div v-if="result" class="mt-3">
                 <div class="result-label">
                     {{ tm('ipython.output') }}:
                 </div>
@@ -124,15 +124,6 @@ onMounted(async () => {
     margin: 0;
 }
 
-.py-3 {
-    padding-top: 12px;
-    padding-bottom: 12px;
-}
-
-.code-section {
-    margin-bottom: 12px;
-}
-
 .code-highlighted {
     border-radius: 6px;
     overflow: hidden;
@@ -167,10 +158,6 @@ onMounted(async () => {
 
 .code-fallback.dark-theme {
     background-color: rgb(var(--v-theme-codeBg));
-}
-
-.result-section {
-    margin-top: 12px;
 }
 
 .result-label {

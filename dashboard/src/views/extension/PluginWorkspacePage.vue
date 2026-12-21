@@ -42,7 +42,7 @@ const activeTab = computed(() =>
   <div class="plugin-workspace">
     <div class="plugin-tabs-scroll">
       <nav
-        class="plugin-tabs"
+        class="plugin-tabs align-center d-inline-flex"
         role="tablist"
         :aria-label="t('core.navigation.extension')"
       >
@@ -98,8 +98,6 @@ const activeTab = computed(() =>
 }
 
 .plugin-tabs {
-  align-items: center;
-  display: inline-flex;
   gap: 2px;
   min-width: max-content;
 }

@@ -1,7 +1,7 @@
 <template>
   <transition name="chat-panel">
-    <aside v-if="modelValue" class="workspace-files-panel chat-side-panel">
-      <div class="workspace-toolbar">
+    <aside v-if="modelValue" class="workspace-files-panel chat-side-panel d-flex flex-column">
+      <div class="workspace-toolbar d-flex align-center ga-1">
         <div class="workspace-filter">
           <Search :size="17" />
           <input
@@ -18,7 +18,7 @@
             <X :size="15" />
           </button>
         </div>
-        <div class="workspace-files-actions">
+        <div class="workspace-files-actions d-flex align-center">
           <v-btn
             icon
             size="small"
@@ -104,7 +104,7 @@
               class="workspace-folder-icon"
             />
             <FileText v-else :size="16" class="workspace-file-icon" />
-            <span class="workspace-tree-name">{{ entry.name }}</span>
+            <span class="workspace-tree-name text-truncate">{{ entry.name }}</span>
             <span v-if="entry.type === 'file'" class="workspace-tree-size">
               {{ formatSize(entry.size) }}
             </span>
@@ -112,8 +112,8 @@
         </template>
       </div>
 
-      <section v-if="selectedFilePath" class="workspace-preview">
-        <header class="workspace-preview-header">
+      <section v-if="selectedFilePath" class="workspace-preview d-flex flex-column">
+        <header class="workspace-preview-header d-flex align-center justify-space-between ga-3">
           <div class="workspace-preview-path" :title="selectedFilePath">
             {{ selectedFilePath }}
           </div>
@@ -171,7 +171,7 @@
         width="calc(100% - 32px)"
       >
         <v-card class="workspace-dialog-preview">
-          <header class="workspace-dialog-preview-header">
+          <header class="workspace-dialog-preview-header d-flex align-center justify-space-between ga-3">
             <div class="workspace-preview-path" :title="selectedFilePath">
               {{ selectedFilePath }}
             </div>
@@ -530,31 +530,17 @@ function formatSize(size: number) {
   border-left: 1px solid var(--chat-border, rgba(var(--v-border-color), 0.14));
   background: var(--chat-page-bg, rgb(var(--v-theme-surface)));
   color: rgb(var(--v-theme-on-surface));
-  display: flex;
-  flex-direction: column;
   flex: 0 0 auto;
   min-width: 0;
-}
-
-.workspace-preview-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
 }
 
 .workspace-toolbar {
   min-height: 52px;
   padding: 8px 8px 8px 12px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .workspace-files-actions {
   min-width: 0;
-  display: flex;
-  align-items: center;
   flex: 0 0 auto;
   gap: 2px;
 }
@@ -682,10 +668,7 @@ function formatSize(size: number) {
 .workspace-tree-name {
   min-width: 0;
   flex: 1;
-  overflow: hidden;
   font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .workspace-tree-size {
@@ -697,8 +680,6 @@ function formatSize(size: number) {
 .workspace-preview {
   min-height: 0;
   flex: 1 1 58%;
-  display: flex;
-  flex-direction: column;
 }
 
 .workspace-preview-header {
@@ -763,10 +744,6 @@ function formatSize(size: number) {
   min-height: 56px;
   padding: 6px 10px 6px 20px;
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.1);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
 }
 
 .workspace-dialog-preview-content {

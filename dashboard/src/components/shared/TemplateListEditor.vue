@@ -1,5 +1,5 @@
 <template>
-  <div class="template-list-editor">
+  <div class="w-100">
     <div class="top-bar d-flex align-center justify-end mb-3">
       <v-menu transition="fade-transition">
         <template #activator="{ props: menuProps }">
@@ -76,7 +76,7 @@
           <div v-if="!getTemplate(entry)" class="px-4 py-2">
             <v-alert type="error" variant="tonal" density="compact">{{ t('core.common.templateList.missingTemplate') || '找不到对应模板，请删除后重新添加。' }}</v-alert>
           </div>
-          <div v-else class="template-entry-body">
+          <div v-else class="mt-1">
             <template v-for="(itemMeta, itemKey, metaIndex) in getTemplate(entry).items" :key="itemKey">
               <!-- Nested Object -->
               <div
@@ -434,10 +434,6 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
 </script>
 
 <style scoped>
-.template-list-editor {
-  width: 100%;
-}
-
 .entry-header {
   cursor: pointer;
   user-select: none;
@@ -465,10 +461,6 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
   font-size: 0.75rem;
   color: var(--v-theme-secondaryText);
   margin-top: 2px;
-}
-
-.template-entry-body {
-  margin-top: 4px;
 }
 
 .config-row {

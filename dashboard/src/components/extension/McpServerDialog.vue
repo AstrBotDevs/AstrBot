@@ -37,7 +37,7 @@
             <v-text-field v-if="auth === 'bearer'" v-model="token" :label="field('fields.bearerToken')"
               type="password" autocomplete="off" variant="outlined" :rules="[required('tokenRequired')]" />
           </template>
-          <button type="button" class="mcp-advanced-toggle"
+          <button type="button" class="mcp-advanced-toggle d-inline-flex align-center"
             :aria-expanded="showAdvanced" aria-controls="mcp-advanced-settings" @click="showAdvanced = !showAdvanced">
             <span>{{ field('fields.advanced') }}</span>
             <v-icon :icon="showAdvanced ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="16" aria-hidden="true" />
@@ -238,8 +238,6 @@ async function submit(action) {
 
 <style scoped>
 .mcp-advanced-toggle {
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
   min-height: 32px;
   padding: 0;

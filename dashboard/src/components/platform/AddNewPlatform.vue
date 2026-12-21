@@ -466,7 +466,7 @@
                     <AstrBotCoreConfigWrapper :metadata="selectedConfigMetadata" :config_data="selectedConfigData"
                       readonly="true" />
                   </div>
-                  <div v-else class="text-center py-4 text-grey">
+                  <div v-else class="text-center py-4 text-medium-emphasis">
                     <v-icon>mdi-information-outline</v-icon>
                     <p class="mt-2">无法加载配置文件预览</p>
                   </div>
@@ -495,7 +495,7 @@
                       :config_data="newConfigData"
                     />
                   </div>
-                  <div v-else class="text-center py-4 text-grey">
+                  <div v-else class="text-center py-4 text-medium-emphasis">
                     <v-icon>mdi-information-outline</v-icon>
                     <p class="mt-2">
                       {{ tm("createDialog.newConfigLoadFailed") }}
@@ -546,7 +546,7 @@
                   variant="outlined"
                 >
                   <template v-slot:item.source="{ item }">
-                    <div class="route-source-cell">
+                    <div class="route-source-cell d-flex flex-column align-start ga-1">
                       <div
                         class="d-flex align-center route-source-input-row"
                         :class="{
@@ -677,7 +677,7 @@
                         <v-icon>mdi-delete</v-icon>
                       </v-btn>
                     </div>
-                    <span v-else class="text-grey">-</span>
+                    <span v-else class="text-medium-emphasis">-</span>
                   </template>
                 </v-data-table>
                 <small class="ml-2 mt-2 d-block" style="color: grey">{{
@@ -1844,10 +1844,6 @@ export default {
 }
 
 .route-source-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
   min-width: 260px;
 }
 
@@ -1867,7 +1863,6 @@ export default {
 .route-source-mode-link:hover {
   text-decoration: underline;
 }
-
 
 .registration-inline {
   display: flex;

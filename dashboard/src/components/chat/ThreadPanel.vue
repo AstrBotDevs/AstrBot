@@ -1,9 +1,9 @@
 <template>
   <transition name="chat-panel">
-    <aside v-if="modelValue && thread" class="thread-panel chat-side-panel">
-      <div class="thread-panel-header">
+    <aside v-if="modelValue && thread" class="thread-panel chat-side-panel d-flex flex-column">
+      <div class="thread-panel-header d-flex align-center justify-space-between">
         <div class="thread-panel-title">{{ tm("thread.title") }}</div>
-        <div class="thread-panel-actions">
+        <div class="d-flex align-center ga-1">
           <v-btn
             icon="mdi-delete-outline"
             class="thread-delete-button"
@@ -33,7 +33,7 @@
         />
       </div>
 
-      <form class="thread-composer" @submit.prevent="send">
+      <form class="thread-composer d-flex align-end" @submit.prevent="send">
         <textarea
           v-model="draft"
           class="thread-input"
@@ -481,15 +481,10 @@ function scrollToBottom() {
     var(--chat-border, rgba(var(--v-theme-on-surface), 0.1));
   background: var(--chat-page-bg, rgb(var(--v-theme-surface)));
   color: rgb(var(--v-theme-on-surface));
-  display: flex;
-  flex-direction: column;
   flex-shrink: 0;
 }
 
 .thread-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   padding: 14px 16px 8px;
 }
 
@@ -498,12 +493,6 @@ function scrollToBottom() {
   font-weight: 600;
   line-height: 1.4;
   color: rgb(var(--v-theme-on-surface));
-}
-
-.thread-panel-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .thread-delete-button {
@@ -535,9 +524,7 @@ function scrollToBottom() {
 }
 
 .thread-composer {
-  display: flex;
   gap: 8px;
-  align-items: flex-end;
   padding: 12px;
   border-top: 1px solid rgba(var(--v-border-color), 0.14);
 }

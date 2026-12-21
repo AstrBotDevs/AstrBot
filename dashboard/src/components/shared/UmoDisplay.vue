@@ -6,7 +6,7 @@
       'umo-display--two-line': twoLineTitle,
     }"
   >
-    <div class="umo-display__main">
+    <div class="umo-display__main d-flex flex-column ga-1">
       <div
         class="umo-display__line"
         :title="showRawTitle ? displayNameTitle : displayName"
@@ -26,7 +26,7 @@
         >
       </div>
 
-      <div v-if="showPlatform && resolvedPlatform" class="umo-display__meta">
+      <div v-if="showPlatform && resolvedPlatform" class="umo-display__meta d-flex align-center ga-1">
         <PlatformLogo :platform-type="platformType || resolvedPlatform" />
         <span class="umo-display__platform">{{ resolvedPlatform }}</span>
         <v-chip
@@ -51,7 +51,7 @@
       </div>
     </div>
 
-    <div v-if="editable || showInfo" class="umo-display__actions">
+    <div v-if="editable || showInfo" class="umo-display__actions d-flex align-center">
       <v-btn
         v-if="editable"
         icon
@@ -201,11 +201,8 @@ export default {
 }
 
 .umo-display__main {
-  display: flex;
-  flex-direction: column;
   flex: 1 1 auto;
   min-width: 0;
-  gap: 4px;
 }
 
 .umo-display__line {
@@ -240,9 +237,7 @@ export default {
 }
 
 .umo-display__actions {
-  display: flex;
   flex: 0 0 auto;
-  align-items: center;
   gap: 2px;
 }
 
@@ -252,10 +247,7 @@ export default {
 }
 
 .umo-display__meta {
-  display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 4px;
   min-width: 0;
   color: rgba(var(--v-theme-on-surface), 0.62);
   font-size: 12px;

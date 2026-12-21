@@ -1,12 +1,12 @@
 <template>
   <div class="provider-models-panel" :class="{ 'provider-models-panel--select': isSelecting }">
-    <div class="provider-models-toolbar">
+    <div class="provider-models-toolbar d-flex justify-space-between ga-3">
       <div v-if="!isSelecting" class="provider-models-title-wrap">
         <h3 class="provider-models-title">{{ tm('models.title') }}</h3>
         <small class="provider-models-subtitle">{{ tm('models.available') }} {{ availableCount }}</small>
       </div>
 
-      <div class="provider-models-toolbar__actions">
+      <div class="provider-models-toolbar__actions d-flex ga-2">
         <v-text-field
           v-model="modelSearchProxy"
           density="compact"
@@ -474,10 +474,7 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 }
 
 .provider-models-toolbar {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   flex-wrap: nowrap;
 }
 
@@ -501,9 +498,7 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 }
 
 .provider-models-toolbar__actions {
-  display: flex;
   align-items: center;
-  gap: 8px;
   flex: 1;
   min-width: 0;
   justify-content: flex-end;

@@ -233,9 +233,9 @@ function toggleSidebar() {
     class="leftSidebar"
     :class="{ 'sidebar-page-navigation': customizer.chatNavigationInSidebar, 'navigation-rail': isRailSidebar, 'chat-navigation-rail': isChatNavigation }"
   >
-    <div class="sidebar-container">
+    <div class="sidebar-container d-flex flex-column h-100">
       <div class="dashboard-sidebar-brand" :class="{ collapsed: isRailSidebar }" data-tauri-drag-region>
-        <div class="dashboard-sidebar-brand-title Outfit">
+        <div class="dashboard-sidebar-brand-title Outfit d-flex align-center ga-2 flex-shrink-0">
           <button
             class="dashboard-sidebar-logo-button"
             type="button"
@@ -245,7 +245,7 @@ function toggleSidebar() {
           >
             <ChatUILogo class="dashboard-sidebar-brand-logo" />
           </button>
-          <span class="dashboard-sidebar-brand-copy">
+          <span class="dashboard-sidebar-brand-copy d-inline-flex align-baseline">
             <span class="dashboard-sidebar-brand-name">AstrBot</span>
           </span>
         </div>
@@ -296,7 +296,7 @@ function toggleSidebar() {
             @click="item.collapsible && toggleGroup(item.header)"
           >
             <span>{{ t(item.header) }}</span>
-            <span class="sidebar-group-header-actions">
+            <span class="d-inline-flex align-center ga-1">
               <v-tooltip
                 v-if="item.groupToggle"
                 location="right"
@@ -417,12 +417,6 @@ function toggleSidebar() {
   flex: 0 0 auto;
 }
 
-.sidebar-group-header-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .sidebar-group-header-icon {
   display: grid;
   place-items: center;
@@ -444,12 +438,6 @@ function toggleSidebar() {
 .sidebar-group-header-icon--active {
   color: rgb(var(--v-theme-primary));
   opacity: 1;
-}
-
-.sidebar-container {
-  display: flex;
-  height: 100%;
-  flex-direction: column;
 }
 
 /* The header draws across the whole width, above the full-height sidebar. */
@@ -510,10 +498,7 @@ function toggleSidebar() {
 }
 
 .dashboard-sidebar-brand-title {
-  display: flex;
   min-width: 0;
-  align-items: center;
-  gap: 8px;
   color: rgb(var(--v-theme-on-surface));
   line-height: 1.05;
 }
@@ -526,9 +511,7 @@ function toggleSidebar() {
 }
 
 .dashboard-sidebar-brand-copy {
-  display: inline-flex;
   min-width: 0;
-  align-items: baseline;
   gap: 6px;
 }
 
@@ -672,7 +655,6 @@ function toggleSidebar() {
   justify-content: space-between;
   padding: 0 16px 2px 17px;
 }
-.dashboard-sidebar-brand-title { flex-shrink: 0; }
 .dashboard-sidebar-logo-button {
   display: grid;
   place-items: center;

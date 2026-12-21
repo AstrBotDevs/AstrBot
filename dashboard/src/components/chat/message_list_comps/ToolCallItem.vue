@@ -1,7 +1,7 @@
 <template>
   <div class="tool-call-item">
     <button
-      class="tool-call-line"
+      class="tool-call-line d-inline-flex align-center ga-2"
       type="button"
       :aria-expanded="isExpanded"
       @click="toggleExpanded"
@@ -58,9 +58,6 @@ const toggleExpanded = () => {
   transition:
     color 0.2s ease,
     opacity 0.2s ease;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .tool-call-line:hover {

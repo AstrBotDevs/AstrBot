@@ -43,12 +43,12 @@
 
         <div v-else-if="skills.length === 0" class="text-center pa-8">
           <v-icon size="64" color="grey-lighten-1">mdi-folder-open</v-icon>
-          <p class="text-grey mt-4">{{ tm("skills.empty") }}</p>
-          <small class="text-grey">{{ tm("skills.emptyHint") }}</small>
+          <p class="text-medium-emphasis mt-4">{{ tm("skills.empty") }}</p>
+          <small class="text-medium-emphasis">{{ tm("skills.emptyHint") }}</small>
         </div>
 
         <div v-else class="pb-3">
-          <div class="skills-list-header">
+          <div class="skills-list-header d-flex flex-wrap ga-3">
             <h3 class="skills-list-title text-h3">
               {{ tm("status.installed") }}
             </h3>
@@ -66,7 +66,7 @@
                 class="skills-search-field"
               />
             </div>
-            <div class="skills-list-actions">
+            <div class="skills-list-actions align-center d-flex flex-wrap ga-2">
               <template v-if="batchSelectionEnabled">
                 <v-btn
                   variant="text"
@@ -118,7 +118,7 @@
 
           <div v-if="filteredSkills.length === 0" class="text-center pa-8">
             <v-icon size="64" color="grey-lighten-1">mdi-magnify</v-icon>
-            <p class="text-grey mt-4">{{ tm("skills.noSearchResult") }}</p>
+            <p class="text-medium-emphasis mt-4">{{ tm("skills.noSearchResult") }}</p>
           </div>
 
           <div v-else class="skills-list">
@@ -472,7 +472,7 @@
       </template>
     </v-container>
 
-    <div class="skills-fab-stack">
+    <div class="skills-fab-stack align-center d-flex flex-column ga-4">
       <v-tooltip :text="tm('skills.refresh')" location="left">
         <template #activator="{ props }">
           <v-btn
@@ -531,7 +531,7 @@
             {{ tm("skills.uploadHint") }}
           </p>
 
-          <div class="skills-upload-structure-note">
+          <div class="skills-upload-structure-note d-flex align-center">
             <v-icon size="18">mdi-information-outline</v-icon>
             <span>{{ tm("skills.structureRequirement") }}</span>
           </div>
@@ -570,7 +570,7 @@
             @dragleave.prevent="isUploadDragging = false"
             @drop.prevent="handleUploadDrop"
           >
-            <div class="skills-dropzone__icon">
+            <div class="skills-dropzone__icon d-flex align-center justify-center">
               <v-icon size="34">mdi-folder-zip-outline</v-icon>
             </div>
             <div class="text-h6 font-weight-medium">
@@ -592,7 +592,7 @@
             />
           </div>
 
-          <div v-if="uploadItems.length > 0" class="skills-upload-summary">
+          <div v-if="uploadItems.length > 0" class="skills-upload-summary d-flex flex-wrap ga-2">
             <v-chip
               size="small"
               variant="flat"
@@ -654,7 +654,7 @@
             <div
               v-for="item in uploadItems"
               :key="item.id"
-              class="skills-upload-row"
+              class="skills-upload-row d-flex justify-space-between ga-4"
             >
               <div class="skills-upload-row__meta">
                 <div class="skills-upload-row__name">{{ item.name }}</div>
@@ -813,8 +813,8 @@
 
         <v-card-text class="skill-editor-dialog__body">
           <div class="skill-editor">
-            <div class="skill-editor__files">
-              <div class="skill-editor__files-header">
+            <div class="skill-editor__files d-flex flex-column">
+              <div class="skill-editor__files-header align-center d-flex ga-2">
                 <v-btn
                   icon="mdi-arrow-up"
                   size="small"
@@ -833,7 +833,7 @@
                 color="primary"
               />
 
-              <div v-else class="skill-editor__file-list">
+              <div v-else class="skill-editor__file-list d-flex flex-column">
                 <button
                   v-for="entry in editorDialog.entries"
                   :key="`${entry.type}:${entry.path}`"
@@ -864,9 +864,9 @@
               </div>
             </div>
 
-            <div class="skill-editor__content">
-              <div class="skill-editor__content-header">
-                <div class="skill-editor__path">
+            <div class="skill-editor__content d-flex flex-column">
+              <div class="skill-editor__content-header align-center d-flex justify-space-between">
+                <div class="text-truncate">
                   {{ editorDialog.filePath || tm("skills.noFileSelected") }}
                 </div>
                 <v-chip
@@ -2244,21 +2244,11 @@ export default {
 
 .skills-list-header {
   align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
   margin-bottom: 16px;
 }
 
 .skills-list-title {
   margin: 0 auto 0 0;
-}
-
-.skills-list-actions {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .skills-search-wrap {
@@ -2340,11 +2330,7 @@ export default {
 }
 
 .skills-fab-stack {
-  align-items: center;
   bottom: 52px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
   position: fixed;
   right: 52px;
   z-index: 10000;
@@ -2409,17 +2395,12 @@ export default {
 .skill-editor__files {
   border: 1px solid rgba(128, 128, 128, 0.28);
   border-radius: 10px;
-  display: flex;
-  flex-direction: column;
   min-height: 0;
   overflow: hidden;
 }
 
 .skill-editor__files-header {
-  align-items: center;
   border-bottom: 1px solid rgba(128, 128, 128, 0.28);
-  display: flex;
-  gap: 8px;
   min-height: 44px;
   padding: 6px 10px;
 }
@@ -2431,8 +2412,6 @@ export default {
 }
 
 .skill-editor__file-list {
-  display: flex;
-  flex-direction: column;
   gap: 6px;
   overflow-y: auto;
   padding: 6px;
@@ -2466,23 +2445,12 @@ export default {
 }
 
 .skill-editor__content {
-  display: flex;
-  flex-direction: column;
   min-width: 0;
 }
 
 .skill-editor__content-header {
-  align-items: center;
-  display: flex;
   gap: 10px;
-  justify-content: space-between;
   min-height: 34px;
-}
-
-.skill-editor__path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .skill-editor__monaco {
@@ -2568,8 +2536,6 @@ export default {
 }
 
 .skills-upload-structure-note {
-  display: flex;
-  align-items: center;
   gap: 10px;
   margin-bottom: 18px;
   padding: 12px 14px;
@@ -2631,9 +2597,6 @@ export default {
 }
 
 .skills-dropzone__icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
   width: 66px;
   height: 66px;
   margin: 0 auto 18px;
@@ -2655,9 +2618,6 @@ export default {
 }
 
 .skills-upload-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
   margin-top: 18px;
 }
 
@@ -2693,9 +2653,6 @@ export default {
 }
 
 .skills-upload-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
   padding: 16px 18px;
 }
 

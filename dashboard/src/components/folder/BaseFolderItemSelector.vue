@@ -66,7 +66,7 @@
             </div>
 
             <!-- 右侧项目列表 -->
-            <div class="items-panel">
+            <div class="items-panel d-flex flex-column">
               <div
                 v-if="isCompactLayout && hasFolders"
                 class="mobile-folder-bar px-4 py-2"
@@ -221,7 +221,7 @@
                     <v-icon size="64" color="grey-lighten-2"
                       >mdi-folder-open-outline</v-icon
                     >
-                    <p class="text-grey mt-4 text-body-2">
+                    <p class="text-medium-emphasis mt-4 text-body-2">
                       {{
                         labels.emptyFolder || labels.noItems || "此文件夹为空"
                       }}
@@ -586,8 +586,6 @@ export default defineComponent({
 
 .items-panel {
   flex: 1;
-  display: flex;
-  flex-direction: column;
   min-width: 0;
   background-color: rgb(var(--v-theme-surface));
 }

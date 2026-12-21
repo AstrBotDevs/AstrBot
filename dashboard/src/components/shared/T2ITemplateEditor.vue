@@ -1,7 +1,7 @@
 <template>
   <v-dialog v-model="dialog" max-width="1400px" persistent scrollable>
     <template v-slot:activator="{ props }">
-      <div class="t2i-template-editor-trigger">
+      <div class="d-flex justify-end w-100">
         <v-btn
           v-bind="props"
           variant="tonal"
@@ -20,7 +20,7 @@
       <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center justify-space-between">
         <span>{{ tm('t2iTemplateEditor.dialogTitle') }}</span>
         <v-spacer></v-spacer>
-        <div class="d-flex align-center gap-2" style="width: 60%">
+        <div class="d-flex align-center ga-2" style="width: 60%">
           <v-text-field
             v-if="isCreatingNew"
             v-model="editingName"
@@ -170,7 +170,7 @@
       <v-card-actions class="px-6 py-4">
         <v-row no-gutters class="align-center">
           <v-col>
-            <div class="text-caption text-grey">
+            <div class="text-caption text-medium-emphasis">
               <v-icon size="16" class="mr-1">mdi-information</v-icon>
               {{ tm('t2iTemplateEditor.syntaxHint') }}
             </div>
@@ -607,12 +607,6 @@ defineExpose({
 </script>
 
 <style scoped>
-.t2i-template-editor-trigger {
-  display: flex;
-  justify-content: flex-end;
-  width: 100%;
-}
-
 .t2i-template-editor-button {
   min-height: 36px;
   border-radius: 10px;

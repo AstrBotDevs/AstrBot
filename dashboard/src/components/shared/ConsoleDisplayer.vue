@@ -76,7 +76,7 @@ const { tm } = useModuleI18n("features/console");
 
     <div class="console-body">
       <aside v-if="workspaceMode && filtersOpen" class="console-filter-panel">
-        <div class="console-filter-heading">
+        <div class="console-filter-heading align-center d-flex justify-space-between">
           <span>{{ tm("filters.title") }}</span>
           <v-btn
             v-if="hasActiveFilters"
@@ -94,7 +94,7 @@ const { tm } = useModuleI18n("features/console");
           <label
             v-for="(level, index) in logLevels"
             :key="level"
-            class="console-filter-option"
+            class="console-filter-option align-center d-flex"
           >
             <v-checkbox-btn
               v-model="selectedLevels"
@@ -880,11 +880,8 @@ export default {
 }
 
 .console-filter-heading {
-  align-items: center;
-  display: flex;
   font-size: 0.95rem;
   font-weight: 650;
-  justify-content: space-between;
   min-height: 32px;
 }
 
@@ -922,9 +919,7 @@ export default {
 }
 
 .console-filter-option {
-  align-items: center;
   cursor: pointer;
-  display: flex;
   font-size: 0.78rem;
   min-height: 30px;
 }

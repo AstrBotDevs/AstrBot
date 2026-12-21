@@ -9,7 +9,7 @@
 
     <Transition v-else name="widget-fold" mode="out-in">
       <div v-if="status === 'active'" key="active" class="widget-card__pane">
-        <div class="widget-card__header">
+        <div class="widget-card__header d-flex align-center ga-2">
           <v-icon :icon="icon" size="18" color="primary" />
           <h2>{{ title }}</h2>
         </div>
@@ -31,8 +31,8 @@
       </div>
 
       <div v-else key="receipt" class="widget-card__pane">
-        <div class="widget-receipt">
-          <div class="widget-receipt__info">
+        <div class="widget-receipt d-flex align-center justify-space-between ga-3">
+          <div class="widget-receipt__info d-flex align-center ga-2">
             <v-icon
               class="widget-receipt__icon"
               :icon="status === 'done' ? 'mdi-check-circle' : 'mdi-arrow-right-circle-outline'"
@@ -123,9 +123,6 @@ const emit = defineEmits<{ action: [] }>();
 }
 
 .widget-card__header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   padding: 14px 20px;
   border-bottom: 1px solid rgba(var(--v-theme-borderLight), 0.32);
 }
@@ -248,17 +245,10 @@ const emit = defineEmits<{ action: [] }>();
 }
 
 .widget-receipt {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   padding: 10px 16px;
 }
 
 .widget-receipt__info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
   font-size: 14px;
   color: rgba(var(--v-theme-on-surface), 0.82);

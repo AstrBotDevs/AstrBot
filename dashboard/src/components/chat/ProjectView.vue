@@ -1,12 +1,12 @@
 <template>
   <div class="project-sessions-container fade-in">
     <section class="project-header">
-      <div class="project-title-row">
+      <div class="project-title-row d-flex align-center">
         <span class="project-header-emoji" aria-hidden="true">
           {{ project?.emoji || "📁" }}
         </span>
         <div class="project-title-copy">
-          <h2 class="project-header-title">{{ project?.title }}</h2>
+          <h2 class="project-header-title text-truncate">{{ project?.title }}</h2>
           <p class="project-header-description" v-if="project?.description">
             {{ project.description }}
           </p>
@@ -14,7 +14,7 @@
       </div>
       <div
         v-if="workspaceSummary"
-        class="project-workspace-summary"
+        class="project-workspace-summary d-flex align-center ga-2"
         :title="workspaceSummary"
       >
         <FolderCog :size="15" />
@@ -31,7 +31,7 @@
           @click="$emit('selectSession', session.session_id)"
           class="project-session-item"
         >
-          <span class="project-session-copy">
+          <span class="project-session-copy d-flex flex-column">
             <span class="project-session-title">
               {{ session.display_name || tm("conversation.newConversation") }}
             </span>
@@ -65,7 +65,7 @@
           </span>
         </button>
       </div>
-      <div v-else class="no-sessions-in-project">
+      <div v-else class="no-sessions-in-project d-flex flex-column align-center justify-center">
         <MessageSquare :size="22" />
         <p>{{ tm("project.noSessions") }}</p>
       </div>
@@ -158,8 +158,6 @@ async function handleDeleteSession(session: Session) {
 }
 
 .project-title-row {
-  display: flex;
-  align-items: center;
   gap: 10px;
   min-width: 0;
 }
@@ -176,13 +174,10 @@ async function handleDeleteSession(session: Session) {
 
 .project-header-title {
   margin: 0;
-  overflow: hidden;
   color: rgb(var(--v-theme-on-surface));
   font-size: 28px;
   font-weight: 750;
   line-height: 1.12;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .project-header-description {
@@ -193,9 +188,6 @@ async function handleDeleteSession(session: Session) {
 }
 
 .project-workspace-summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   max-width: 100%;
   margin-top: 12px;
   color: rgba(var(--v-theme-on-surface), 0.52);
@@ -263,9 +255,7 @@ async function handleDeleteSession(session: Session) {
 
 .project-session-copy {
   min-width: 0;
-  display: flex;
   flex: 1;
-  flex-direction: column;
   gap: 2px;
 }
 
@@ -317,10 +307,6 @@ async function handleDeleteSession(session: Session) {
 }
 
 .no-sessions-in-project {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
   padding: 24px 0;
   color: rgba(var(--v-theme-on-surface), 0.52);
 }

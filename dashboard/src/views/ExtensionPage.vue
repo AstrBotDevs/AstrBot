@@ -415,7 +415,7 @@ const updateDialogPluginLogo = computed(() => {
     </v-col>
 
     <v-col v-if="activeTab === 'market'" cols="12" md="12">
-      <div class="d-flex align-center justify-center mt-4 mb-4 gap-4">
+      <div class="d-flex align-center justify-center mt-4 mb-4 ga-4">
         <v-btn
           variant="text"
           prepend-icon="mdi-book-open-variant"
@@ -707,8 +707,8 @@ const updateDialogPluginLogo = computed(() => {
           </v-alert>
         </div>
 
-        <div v-else-if="selectedMarketInstallPlugin" class="market-install-confirm">
-          <div class="market-install-confirm__header">
+        <div v-else-if="selectedMarketInstallPlugin" class="pa-2">
+          <div class="align-center d-flex ga-4">
             <img
               :src="installDialogPluginLogo"
               :alt="installDialogPluginName"
@@ -1249,8 +1249,8 @@ const updateDialogPluginLogo = computed(() => {
         }}
       </v-card-title>
       <v-card-text>
-        <div class="market-install-confirm">
-          <div class="market-install-confirm__header">
+        <div class="pa-2">
+          <div class="align-center d-flex ga-4">
             <img
               :src="updateDialogPluginLogo"
               :alt="updateDialogPluginName"
@@ -1381,16 +1381,6 @@ const updateDialogPluginLogo = computed(() => {
 .fab-button:hover {
   transform: translateY(-4px) scale(1.05);
   box-shadow: 0 12px 20px rgba(var(--v-theme-primary), 0.4);
-}
-
-.market-install-confirm {
-  padding: 8px;
-}
-
-.market-install-confirm__header {
-  align-items: center;
-  display: flex;
-  gap: 16px;
 }
 
 .market-install-confirm__logo {

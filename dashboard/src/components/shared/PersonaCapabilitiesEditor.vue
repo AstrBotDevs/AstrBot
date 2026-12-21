@@ -558,7 +558,7 @@ const upgradeReady = computed(
     </v-alert>
 
     <section v-for="field in fields" :key="field" class="persona-selection">
-      <h3 class="persona-selection__title">
+      <h3 class="persona-selection__title d-flex align-center ga-2">
         <v-icon size="18">{{
           field === "tools" ? "mdi-tools" : "mdi-lightning-bolt"
         }}</v-icon>
@@ -903,9 +903,6 @@ const upgradeReady = computed(
 }
 
 .persona-selection__title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   font-size: 0.95rem;
   font-weight: 600;
 }

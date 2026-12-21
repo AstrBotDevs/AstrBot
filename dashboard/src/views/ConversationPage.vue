@@ -82,7 +82,7 @@
                             </v-alert>
                         </template>
                         <template v-slot:header.umo_source>
-                            <div class="umo-header-cell">
+                            <div class="umo-header-cell d-flex align-center justify-space-between">
                                 <span>{{ tm('table.headers.umo') }}</span>
                                 <v-btn-toggle
                                     v-model="umoDisplayMode"
@@ -104,8 +104,8 @@
 
                         <template v-slot:item.title="{ item }">
                             <div class="conversation-title-cell">
-                                <div class="conversation-title-row">
-                                    <span class="conversation-title-text">{{ item.title || tm('status.noTitle') }}</span>
+                                <div class="conversation-title-row d-flex align-center">
+                                    <span class="conversation-title-text text-truncate">{{ item.title || tm('status.noTitle') }}</span>
                                     <v-btn
                                         icon
                                         variant="plain"
@@ -119,15 +119,15 @@
                                         <v-icon size="14">mdi-pencil</v-icon>
                                     </v-btn>
                                 </div>
-                                <span class="conversation-title-meta">{{ item.cid || tm('status.unknown') }}</span>
+                                <span class="conversation-title-meta text-truncate">{{ item.cid || tm('status.unknown') }}</span>
                             </div>
                         </template>
 
                         <template v-slot:item.umo_source="{ item }">
-                            <div class="umo-source-cell">
-                                <div class="umo-source-content">
+                            <div class="umo-source-cell d-flex align-center justify-space-between">
+                                <div class="umo-source-content d-flex align-center ga-1">
                                     <template v-if="umoDisplayMode === 'parsed'">
-                                        <div class="conversation-umo-stack">
+                                        <div class="conversation-umo-stack d-flex flex-column ga-1">
                                             <UmoDisplay v-if="hasConversationUmoReadableName(item)"
                                                 v-bind="getConversationUmoDisplayProps(item)" compact
                                                 :show-info="false" :show-platform="false" :show-meta="false"
@@ -168,7 +168,7 @@
                         </template>
 
                         <template v-slot:item.actions="{ item }">
-                            <div class="actions-wrapper">
+                            <div class="d-flex justify-end ga-2">
                                 <v-btn icon variant="plain" size="x-small" class="action-button"
                                     @click="viewConversation(item)" :disabled="actionLoading">
                                     <v-icon>mdi-eye</v-icon>
@@ -203,7 +203,7 @@
                     <!-- 分页控制 -->
                     <div class="d-flex justify-center py-3">
                         <!-- 每页大小选择器 -->
-                        <div class="d-flex justify-between align-center px-4 py-2 bg-grey-lighten-5">
+                        <div class="d-flex justify-space-between align-center px-4 py-2 bg-surface">
                             <div class="d-flex align-center">
                                 <span class="text-caption mr-2">{{ tm('pagination.itemsPerPage') }}:</span>
                                 <v-select v-model="pagination.page_size" :items="pageSizeOptions" variant="outlined"
@@ -229,8 +229,8 @@
         <v-dialog v-model="dialogView" max-width="900px" scrollable>
             <v-card class="conversation-detail-card" :class="{ 'conversation-detail-card--edit': isEditingHistory }">
                 <v-card-title class="text-h3 pa-4 pb-0 pl-6 conversation-detail-title">
-                    <div class="conversation-detail-heading">
-                        <span class="text-truncate">{{ selectedConversation?.title || tm('status.noTitle') }}</span>
+                    <div class="conversation-detail-heading d-flex flex-column">
+                        <span class="d-inline-block text-truncate">{{ selectedConversation?.title || tm('status.noTitle') }}</span>
                         <UmoDisplay v-if="selectedConversation?.user_id && hasConversationUmoReadableName(selectedConversation)"
                             v-bind="getConversationUmoDisplayProps(selectedConversation)" compact :show-info="false"
                             :show-platform="false" :show-meta="false" class="conversation-umo-display" />
@@ -1271,12 +1271,6 @@ export default {
 </script>
 
 <style>
-.actions-wrapper {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-}
-
 .action-button {
     border-radius: 8px;
     font-weight: 500;
@@ -1340,19 +1334,9 @@ export default {
 }
 
 .conversation-detail-heading {
-    display: flex;
-    flex-direction: column;
     gap: 6px;
     min-width: 0;
     width: 100%;
-}
-
-.text-truncate {
-    display: inline-block;
-    /* max-width: 100px; */
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .conversation-title-cell {
@@ -1362,8 +1346,6 @@ export default {
 }
 
 .conversation-title-row {
-    display: flex;
-    align-items: center;
     gap: 2px;
     min-width: 0;
 }
@@ -1372,9 +1354,6 @@ export default {
     display: inline-block;
     flex: 1;
     min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .conversation-inline-edit {
@@ -1388,15 +1367,9 @@ export default {
     display: block;
     color: rgba(var(--v-theme-on-surface), 0.58);
     font-size: 10px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .umo-header-cell {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     min-width: 0;
 }
 
@@ -1405,16 +1378,10 @@ export default {
 }
 
 .umo-source-cell {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     min-width: 0;
 }
 
 .umo-source-content {
-    display: flex;
-    align-items: center;
-    gap: 4px;
     flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
@@ -1425,9 +1392,6 @@ export default {
 }
 
 .conversation-umo-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
     min-width: 0;
     width: 100%;
 }

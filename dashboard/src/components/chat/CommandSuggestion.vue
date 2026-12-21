@@ -16,18 +16,18 @@
         @mousemove="handleMouseMove"
         @mouseleave="handleMouseLeave"
       >
-        <div class="command-suggestion-main">
-          <span class="command-name">{{ cmd.effective_command }}</span>
+        <div class="d-flex align-center justify-space-between ga-2">
+          <span class="command-name text-truncate">{{ cmd.effective_command }}</span>
           <span v-if="cmd.plugin_display_name" class="command-plugin">
             {{ cmd.plugin_display_name }}
           </span>
         </div>
-        <div v-if="cmd.description" class="command-description">
+        <div v-if="cmd.description" class="command-description text-truncate">
           {{ cmd.description }}
         </div>
       </div>
     </div>
-    <div class="command-suggestion-hint">
+    <div class="command-suggestion-hint d-flex ga-3">
       <span>↑↓ {{ tm("commandSuggestion.navigate") }}</span>
       <span>Enter {{ tm("commandSuggestion.select") }}</span>
       <span>Esc {{ tm("commandSuggestion.close") }}</span>
@@ -191,21 +191,11 @@ function handleMouseLeave() {
   background-color: rgba(255, 255, 255, 0.08);
 }
 
-.command-suggestion-main {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .command-name {
   font-family: "Fira Code", "Consolas", monospace;
   font-size: 13px;
   font-weight: 600;
   color: rgb(var(--v-theme-primary));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .command-plugin {
@@ -227,9 +217,6 @@ function handleMouseLeave() {
   font-size: 12px;
   color: #666;
   margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .is-dark .command-description {
@@ -237,8 +224,6 @@ function handleMouseLeave() {
 }
 
 .command-suggestion-hint {
-  display: flex;
-  gap: 12px;
   padding: 6px 12px;
   border-top: 1px solid #f0f0f0;
   font-size: 11px;

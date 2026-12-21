@@ -8,10 +8,10 @@
     >
       <!-- 引用预览区 -->
       <transition name="slideReply" @after-leave="handleReplyAfterLeave">
-        <div class="reply-preview" v-if="props.replyTo && !isReplyClosing">
-          <div class="reply-content">
+        <div class="reply-preview d-flex align-center justify-space-between ga-2" v-if="props.replyTo && !isReplyClosing">
+          <div class="reply-content d-flex align-center">
             <v-icon size="small" class="reply-icon">mdi-reply</v-icon>
-            "<span class="reply-text">{{ props.replyTo.selectedText }}</span
+            "<span class="reply-text text-truncate">{{ props.replyTo.selectedText }}</span
             >"
           </div>
           <v-btn
@@ -26,7 +26,7 @@
       </transition>
 
       <transition name="attachments">
-        <div class="attachments-preview" v-if="hasStagedAttachments">
+        <div class="attachments-preview d-flex align-center" v-if="hasStagedAttachments">
           <div
             v-for="(img, index) in stagedImagesUrl"
             :key="'img-' + index"
@@ -1237,14 +1237,10 @@ defineExpose({
 }
 
 .reply-preview {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   padding: 8px 16px;
   margin: 8px 8px 0 8px;
   background-color: rgba(var(--v-theme-primary), 0.06);
   border-radius: 12px;
-  gap: 8px;
   max-height: 500px;
   overflow: hidden;
 }
@@ -1295,8 +1291,6 @@ defineExpose({
 }
 
 .reply-content {
-  display: flex;
-  align-items: center;
   gap: 6px;
   flex: 1;
   min-width: 0;
@@ -1311,9 +1305,6 @@ defineExpose({
 .reply-text {
   font-size: 13px;
   color: var(--v-theme-secondaryText);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   flex: 1;
   min-width: 0;
 }
@@ -1324,12 +1315,10 @@ defineExpose({
 }
 
 .attachments-preview {
-  display: flex;
   gap: 10px;
   margin: 10px 12px 0;
   padding: 2px 2px 4px;
   flex-wrap: nowrap;
-  align-items: center;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;

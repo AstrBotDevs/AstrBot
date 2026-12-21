@@ -1,5 +1,5 @@
 <template>
-  <div class="base-folder-tree-node">
+  <div class="w-100">
     <div
       @click.stop="$emit('folder-click', folder.folder_id)"
       @contextmenu.prevent="handleContextMenu"
@@ -18,7 +18,7 @@
       <button
         v-if="hasChildren"
         type="button"
-        class="expand-btn"
+        class="expand-btn d-inline-flex align-center justify-center"
         @click.stop="toggleExpand"
       >
         <v-icon size="14">{{
@@ -162,10 +162,6 @@ export default defineComponent({
 </script>
 
 <style scoped>
-.base-folder-tree-node {
-  width: 100%;
-}
-
 .child-nodes {
   display: flex;
   flex-direction: column;
@@ -196,9 +192,6 @@ export default defineComponent({
 }
 
 .expand-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 22px;
   height: 22px;
   padding: 0;

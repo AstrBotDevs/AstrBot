@@ -3,7 +3,7 @@
     <v-container fluid class="pa-0">
       <div v-if="!embedded" class="provider-tabs-scroll">
         <div
-          class="provider-tabs"
+          class="provider-tabs align-center d-inline-flex"
           role="tablist"
           :aria-label="tm('providerTypes.title')"
         >
@@ -809,8 +809,6 @@ async function testSingleProvider(provider) {
 }
 
 .provider-tabs {
-  align-items: center;
-  display: inline-flex;
   gap: 2px;
   min-width: max-content;
 }

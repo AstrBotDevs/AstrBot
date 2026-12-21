@@ -188,7 +188,7 @@
           <!-- Template schema fields -->
           <div v-if="Object.keys(dialogTemplates).length" class="mt-4">
             <v-divider class="mb-3"></v-divider>
-            <div class="text-caption text-grey mb-2">{{ t('core.common.objectEditor.presets') }}</div>
+            <div class="text-caption text-medium-emphasis mb-2">{{ t('core.common.objectEditor.presets') }}</div>
             <div v-for="(template, templateKey) in dialogTemplates" :key="templateKey" class="template-field" :class="{ 'template-field-inactive': !isTemplateKeyAdded(templateKey) }">
               <ConfigFieldRow compact :label-columns="4">
                 <template #title>{{ getTemplateTitle(template, templateKey) }}</template>
@@ -261,7 +261,7 @@
 
           <!-- Regular key-value pairs (non-template) -->
           <div v-if="nonTemplatePairs.length > 0">
-            <div v-for="pair in nonTemplatePairs" :key="pair._id" class="key-value-pair">
+            <div v-for="pair in nonTemplatePairs" :key="pair._id" class="w-100">
               <ConfigFieldRow compact :label-columns="4">
                 <template #label>
                   <v-text-field
@@ -334,7 +334,7 @@
 
           <div v-if="localKeyValuePairs.length === 0 && Object.keys(dialogTemplates).length === 0" class="text-center py-8">
             <v-icon size="64" color="grey-lighten-1">mdi-code-json</v-icon>
-            <p class="text-grey mt-4">{{ t('core.common.objectEditor.noParams') }}</p>
+            <p class="text-medium-emphasis mt-4">{{ t('core.common.objectEditor.noParams') }}</p>
           </div>
         </v-card-text>
 
@@ -769,10 +769,6 @@ function resolveTemplateText(templateKey, attr, fallback) {
 </script>
 
 <style scoped>
-.key-value-pair {
-  width: 100%;
-}
-
 .template-field {
   transition: opacity 0.2s;
 }

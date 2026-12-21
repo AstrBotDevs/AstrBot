@@ -1,5 +1,5 @@
 <template>
-  <div class="standalone-chat" v-on="dragEvents">
+  <div class="standalone-chat d-flex flex-column" v-on="dragEvents">
     <transition name="drop-fade">
       <div v-if="isDragging" class="chat-drop-overlay">
         <div class="chat-drop-overlay-content">
@@ -17,7 +17,7 @@
         <div class="welcome-title">{{ tm("welcome.title") }}</div>
       </div>
 
-      <div v-else class="message-list">
+      <div v-else class="message-list d-flex flex-column">
         <div
           v-for="(msg, msgIndex) in activeMessages"
           :key="msg.id || `${msgIndex}-${msg.created_at || ''}`"
@@ -591,8 +591,6 @@ function closeImage() {
   --standalone-muted: rgba(var(--v-theme-on-surface), 0.62);
   height: 100%;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
   position: relative;
   background: rgb(var(--v-theme-background));
 }
@@ -659,8 +657,6 @@ function closeImage() {
 }
 
 .message-list {
-  display: flex;
-  flex-direction: column;
   gap: 18px;
   font-weight: 410;
 }

@@ -1,5 +1,5 @@
 <template>
-    <div class="settings-page">
+    <div class="settings-page d-flex flex-column">
         <header class="settings-page__header">
             <h1 class="settings-page__title">{{ tm('page.title') }}</h1>
         </header>
@@ -27,8 +27,8 @@
             <v-form ref="systemConfigForm" @submit.prevent>
                 <v-slide-y-reverse-transition>
                     <div v-if="systemConfigRestartRequired" class="system-config-restart-bar" role="status">
-                        <div class="system-config-restart-bar__inner">
-                            <div class="system-config-restart-bar__message">
+                        <div class="system-config-restart-bar__inner d-flex justify-space-between">
+                            <div class="system-config-restart-bar__message d-flex align-center ga-2">
                                 <v-icon size="18">mdi-alert-circle</v-icon>
                                 <span>{{ tm('systemConfig.restartRequired') }}</span>
                             </div>
@@ -65,11 +65,11 @@
                                 :class="{ 'system-config-group--with-cleanup': group.key === 'tempStorage' }"
                                 @focusout.capture="scheduleSystemConfigAutoSave"
                             >
-                                <div class="system-config-group__heading">
+                                <div class="system-config-group__heading d-flex justify-space-between">
                                     <div class="system-config-group__title">{{ group.title }}</div>
                                     <div
                                         v-if="group.key === 'runtime' && timezoneTimePreview"
-                                        class="timezone-time-preview"
+                                        class="timezone-time-preview d-flex flex-wrap"
                                     >
                                         <span
                                             class="timezone-time-preview__item"
@@ -122,7 +122,7 @@
                                     <div class="settings-item__subtitle">{{ tm('theme.subtitle') }}</div>
                                 </div>
                                 <div class="settings-item__control settings-item__control--wide">
-                                    <div class="color-controls">
+                                    <div class="color-controls d-flex align-center">
                                         <v-text-field
                                             v-model="primaryColor"
                                             type="color"
@@ -449,7 +449,7 @@
                                                     <td>{{ formatDate(item.last_used_at) }}</td>
                                                     <td>{{ formatDate(item.created_at) }}</td>
                                                     <td>
-                                                        <div class="api-key-actions">
+                                                        <div class="d-flex flex-wrap ga-2">
                                                             <v-btn
                                                                 v-if="!item.is_revoked"
                                                                 size="x-small"
@@ -1203,8 +1203,6 @@ onUnmounted(() => {
 .settings-page {
     --settings-border: rgba(17, 24, 39, 0.13);
     --settings-divider: rgba(17, 24, 39, 0.09);
-    display: flex;
-    flex-direction: column;
     width: min(100%, 940px);
     height: 100%;
     margin: 0 auto;
@@ -1438,9 +1436,7 @@ onUnmounted(() => {
 }
 
 .system-config-group__heading {
-    display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 10px;
     margin-bottom: 12px;
 }
@@ -1454,8 +1450,6 @@ onUnmounted(() => {
 }
 
 .timezone-time-preview {
-    display: flex;
-    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 5px;
     font-variant-numeric: tabular-nums;
@@ -1605,12 +1599,6 @@ onUnmounted(() => {
     word-break: break-all;
 }
 
-.api-key-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-
 .api-key-name-cell {
     display: grid;
     gap: 4px;
@@ -1651,10 +1639,8 @@ onUnmounted(() => {
 }
 
 .color-controls {
-    display: flex;
     flex-wrap: wrap;
     gap: 10px;
-    align-items: center;
     justify-content: flex-end;
 }
 
@@ -1695,9 +1681,7 @@ onUnmounted(() => {
 }
 
 .system-config-restart-bar__inner {
-    display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 16px;
     width: 100%;
     min-height: 48px;
@@ -1705,9 +1689,6 @@ onUnmounted(() => {
 }
 
 .system-config-restart-bar__message {
-    display: flex;
-    align-items: center;
-    gap: 8px;
     min-width: 0;
     color: rgba(var(--v-theme-on-surface), 0.78);
     font-size: 0.84rem;

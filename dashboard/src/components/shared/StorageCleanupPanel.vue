@@ -8,7 +8,7 @@
                         {{ tm('system.cleanup.panel.subtitle', { size: formatBytes(storageStatus.total_bytes || 0) }) }}
                     </div>
                 </div>
-                <div class="storage-cleanup-control">
+                <div class="storage-cleanup-control d-flex flex-wrap ga-2 align-center">
                     <v-chip size="small" variant="tonal" class="storage-cleanup-chip">
                         {{ formatBytes(storageStatus.total_bytes || 0) }}
                     </v-chip>
@@ -222,10 +222,6 @@ onMounted(() => {
 }
 
 .storage-cleanup-control {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    align-items: center;
     justify-content: flex-end;
     min-width: 0;
     justify-self: end;

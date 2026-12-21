@@ -1,6 +1,6 @@
 <template>
     <div class="proxy-selector">
-        <div class="proxy-selector__header">
+        <div class="d-flex flex-wrap align-center ga-2">
             <h5 class="proxy-selector__title">{{ tm('network.proxySelector.title') }}</h5>
             <v-btn
                 class="proxy-selector__test-button"
@@ -380,13 +380,6 @@ export default {
 .proxy-selector {
     width: 100%;
     min-width: 0;
-}
-
-.proxy-selector__header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
 }
 
 .proxy-selector__test-button {

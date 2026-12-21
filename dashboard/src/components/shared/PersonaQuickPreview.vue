@@ -7,7 +7,7 @@
           {{ tm("personaQuickPreview.editHint") }}
         </small>
       </div>
-      <div class="preview-save-state" aria-live="polite">
+      <div class="preview-save-state d-flex align-center ga-1" aria-live="polite">
         <template v-if="savingCapability">
           <v-progress-circular indeterminate size="14" width="2" class="mr-1" />
           {{ tm("personaQuickPreview.saving") }}
@@ -27,17 +27,17 @@
         color="primary"
         class="mr-2"
       />
-      <small class="text-grey">{{ tm("personaQuickPreview.loading") }}</small>
+      <small class="text-medium-emphasis">{{ tm("personaQuickPreview.loading") }}</small>
     </div>
 
     <div v-else-if="!modelValue" class="preview-empty">
-      <small class="text-grey">{{
+      <small class="text-medium-emphasis">{{
         tm("personaQuickPreview.noPersonaSelected")
       }}</small>
     </div>
 
     <div v-else-if="!personaData" class="preview-empty">
-      <small class="text-grey">{{
+      <small class="text-medium-emphasis">{{
         tm("personaQuickPreview.personaNotFound")
       }}</small>
     </div>
@@ -258,12 +258,9 @@ onBeforeUnmount(() => {
 }
 
 .preview-save-state {
-  display: flex;
-  align-items: center;
   min-height: 20px;
   color: rgb(var(--v-theme-on-surface));
   font-size: 0.74rem;
-  gap: 4px;
   opacity: 0.65;
 }
 

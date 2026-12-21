@@ -1,6 +1,6 @@
 <template>
     <div class="pypi-mirror">
-        <div class="pypi-mirror__header">
+        <div class="d-flex flex-wrap align-center ga-2">
             <h5 class="pypi-mirror__title">{{ tm('network.pypiMirror.label') }}</h5>
             <v-btn class="pypi-mirror__test-button" size="x-small" variant="tonal"
                 :loading="testing" @click="onTestClick">
@@ -292,13 +292,6 @@ export default {
 .pypi-mirror {
     width: 100%;
     min-width: 0;
-}
-
-.pypi-mirror__header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
 }
 
 .pypi-mirror__test-button {

@@ -64,7 +64,7 @@
         </div>
 
         <v-divider class="config-profile-menu__divider" />
-        <button type="button" class="config-profile-menu__manage" @click="openManager">
+        <button type="button" class="config-profile-menu__manage d-flex align-center" @click="openManager">
           <v-icon size="17">mdi-cog-outline</v-icon>
           <span>{{ tm('configManagement.manageConfigs') }}</span>
         </button>
@@ -268,8 +268,6 @@ function openManager() {
 }
 
 .config-profile-menu__manage {
-  display: flex;
-  align-items: center;
   gap: 9px;
   width: 100%;
   min-height: 40px;

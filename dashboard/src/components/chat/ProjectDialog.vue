@@ -5,7 +5,7 @@
                 {{ isEditing ? tm('project.edit') : tm('project.create') }}
             </v-card-title>
             <v-card-text class="project-dialog-content">
-                <div class="project-name-row">
+                <div class="project-name-row d-flex align-center">
                     <EmojiPicker v-model="form.emoji" />
                     <input
                         v-model="form.title"
@@ -18,7 +18,7 @@
                     />
                 </div>
 
-                <div class="project-field">
+                <div class="mt-4">
                     <label class="field-label" for="project-workspace-type">{{ tm('project.workspace.type') }}</label>
                     <v-menu location="bottom start" offset="6">
                         <template #activator="{ props: activatorProps }">
@@ -58,9 +58,9 @@
                     </v-menu>
                 </div>
 
-                <div v-if="form.workspace_type === 'custom'" class="project-field">
+                <div v-if="form.workspace_type === 'custom'" class="mt-4">
                     <label class="field-label" for="project-workspace-path">{{ tm('project.workspace.path') }}</label>
-                    <div class="workspace-path-row">
+                    <div class="d-flex align-center ga-2">
                         <input
                             id="project-workspace-path"
                             v-model="form.workspace_path"
@@ -71,7 +71,7 @@
                         <button
                             v-if="canPickWorkspaceDirectory"
                             type="button"
-                            class="folder-picker-button"
+                            class="folder-picker-button d-inline-flex align-center"
                             :disabled="props.saving"
                             @click.stop="handlePickWorkspaceDirectory"
                         >
@@ -84,7 +84,7 @@
                 <div class="more-settings">
                     <button
                         type="button"
-                        class="more-settings-toggle"
+                        class="more-settings-toggle d-flex align-center ga-1"
                         :aria-expanded="moreSettingsOpen"
                         @click="moreSettingsOpen = !moreSettingsOpen"
                     >
@@ -116,7 +116,7 @@
                     {{ props.errorMessage }}
                 </v-alert>
             </v-card-text>
-            <div class="project-dialog-actions">
+            <div class="project-dialog-actions d-flex justify-end ga-1">
                 <button type="button" class="dialog-action" :disabled="props.saving" @click="handleCancel">
                     {{ t('core.common.cancel') }}
                 </button>
@@ -322,8 +322,6 @@ function handleSave() {
 }
 
 .project-name-row {
-    display: flex;
-    align-items: center;
     height: 40px;
     border: 1px solid var(--project-border);
     border-radius: 10px;
@@ -366,10 +364,6 @@ function handleSave() {
 .project-path-input::placeholder,
 .project-description-input::placeholder {
     color: var(--project-muted);
-}
-
-.project-field {
-    margin-top: 16px;
 }
 
 .field-label {
@@ -453,12 +447,6 @@ function handleSave() {
     font-weight: 600;
 }
 
-.workspace-path-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
 .project-path-input {
     height: 40px;
     border: 1px solid var(--project-border);
@@ -472,9 +460,7 @@ function handleSave() {
 }
 
 .folder-picker-button {
-    display: inline-flex;
     flex: 0 0 auto;
-    align-items: center;
     gap: 6px;
     height: 40px;
     padding: 0 12px;
@@ -502,9 +488,6 @@ function handleSave() {
 }
 
 .more-settings-toggle {
-    display: flex;
-    align-items: center;
-    gap: 4px;
     padding: 0;
     border: 0;
     background: transparent;
@@ -550,9 +533,6 @@ function handleSave() {
 }
 
 .project-dialog-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 4px;
     padding: 16px 16px 16px;
 }
 

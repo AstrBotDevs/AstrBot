@@ -278,10 +278,6 @@ code.sub-command-code {
   background-color: rgba(var(--v-theme-info), 0.08) !important;
 }
 
-.cursor-pointer {
-  cursor: pointer;
-}
-
 .command-action-tooltip {
   display: inline-flex;
   height: 100%;

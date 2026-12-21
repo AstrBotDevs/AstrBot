@@ -1,5 +1,5 @@
 <template>
-  <div class="guide-welcome">
+  <div class="guide-welcome d-flex flex-column align-center justify-center ga-4">
     <div class="welcome-logo" aria-hidden="true">
       <svg class="welcome-star welcome-star--large" width="72" height="72" viewBox="0 0 512 512">
         <path class="welcome-trail" d="M204 278 L-180 670 L218 290 Z" />
@@ -46,7 +46,7 @@ onBeforeUnmount(() => celebrate?.reset());
 </script>
 
 <style scoped>
-.guide-welcome { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; width: 100%; min-height: 240px; padding: 32px 16px 20px; text-align: center; overflow-wrap: anywhere; overflow: clip; }
+.guide-welcome { width: 100%; min-height: 240px; padding: 32px 16px 20px; text-align: center; overflow-wrap: anywhere; overflow: clip; }
 .guide-welcome h2 { font-size: 28px; line-height: 1.4; font-weight: 600; letter-spacing: 0; }
 .guide-welcome h2:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 6px; }
 .guide-welcome h2, .guide-welcome p { animation: welcome-copy-in .35s ease-out .65s both; }

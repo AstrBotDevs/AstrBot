@@ -2,7 +2,7 @@
   <div class="kb-container">
     <div class="page-header">
       <div>
-        <h1 class="kb-page-title">
+        <h1 class="kb-page-title align-center d-flex flex-wrap">
           <button
             v-if="isDetailRoute"
             class="kb-page-title__parent"
@@ -16,7 +16,7 @@
           </template>
           <template v-if="isDetailRoute">
             <v-icon icon="mdi-chevron-right" size="24" class="mx-1" />
-            <span class="kb-page-title__current">{{ displayDetailTitle }}</span>
+            <span class="kb-page-title__current text-truncate">{{ displayDetailTitle }}</span>
           </template>
         </h1>
         <p class="text-body-2 text-medium-emphasis">{{ t('list.subtitle') }}</p>
@@ -71,9 +71,6 @@ const goToList = () => {
 }
 
 .kb-page-title {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
   font-size: 1.5rem;
   font-weight: 700;
   gap: 2px;
@@ -98,9 +95,6 @@ const goToList = () => {
 
 .kb-page-title__current {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 @media (max-width: 768px) {

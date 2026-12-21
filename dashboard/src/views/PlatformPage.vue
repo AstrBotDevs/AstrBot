@@ -4,8 +4,8 @@
       <div class="platform-content">
         <div class="platform-workbench">
           <aside class="platform-workbench__sidebar">
-            <div class="bot-list-panel">
-              <div class="bot-list-panel__head">
+            <div class="bot-list-panel d-flex flex-column">
+              <div class="bot-list-panel__head d-flex justify-space-between">
                 <h3 class="bot-list-panel__title">
                   {{ tm("workspace.listTitle") }}
                 </h3>
@@ -44,7 +44,7 @@
                   :placeholder="tm('workspace.selectHint')"
                 >
                   <template #selection="{ item }">
-                    <div class="bot-mobile-selection">
+                    <div class="bot-mobile-selection align-center d-flex ga-2">
                       <img
                         :src="getPlatformIconFor(item.raw.platform)"
                         class="bot-list-icon bot-list-icon--mobile"
@@ -90,7 +90,7 @@
                 >
                   <button
                     type="button"
-                    class="bot-list-item__main"
+                    class="bot-list-item__main align-center d-flex"
                     @click="selectedPlatformId = platform.id"
                   >
                     <img
@@ -99,8 +99,8 @@
                       alt="bot logo"
                     />
                     <div class="bot-list-item__copy">
-                      <div class="bot-list-item__title">{{ platform.id }}</div>
-                      <div class="bot-list-item__subtitle">
+                      <div class="bot-list-item__title text-truncate">{{ platform.id }}</div>
+                      <div class="bot-list-item__subtitle text-truncate align-center d-flex ga-1">
                         <span
                           class="bot-list-item__status-dot"
                           :class="getPlatformStatusClass(platform)"
@@ -110,7 +110,7 @@
                       </div>
                     </div>
                   </button>
-                  <div class="bot-list-item__actions">
+                  <div class="bot-list-item__actions align-center d-flex">
                     <v-btn
                       icon="mdi-delete-outline"
                       size="small"
@@ -651,8 +651,6 @@ function showError(error) {
 }
 
 .bot-list-panel {
-  display: flex;
-  flex-direction: column;
   height: 100%;
   min-height: 0;
   overflow: hidden;
@@ -660,10 +658,8 @@ function showError(error) {
 
 .bot-list-panel__head {
   align-items: center;
-  display: flex;
   flex: 0 0 auto;
   gap: 12px;
-  justify-content: space-between;
   padding: 20px 20px 12px;
   position: relative;
 }
@@ -695,9 +691,6 @@ function showError(error) {
 }
 
 .bot-mobile-selection {
-  align-items: center;
-  display: flex;
-  gap: 8px;
   min-width: 0;
 }
 
@@ -731,12 +724,10 @@ function showError(error) {
 }
 
 .bot-list-item__main {
-  align-items: center;
   background: transparent;
   border: 0;
   color: inherit;
   cursor: pointer;
-  display: flex;
   flex: 1;
   gap: 10px;
   min-width: 0;
@@ -764,23 +755,14 @@ function showError(error) {
 .bot-list-item__title {
   font-size: 14px;
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .bot-list-item__subtitle {
-  align-items: center;
   color: rgba(var(--v-theme-on-surface), 0.54);
-  display: flex;
   font-size: 12px;
-  gap: 4px;
   line-height: 1.4;
   margin-top: 4px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .bot-list-item__status-dot {
@@ -804,8 +786,6 @@ function showError(error) {
 }
 
 .bot-list-item__actions {
-  align-items: center;
-  display: flex;
   flex: 0 0 auto;
   opacity: 0;
   padding-right: 4px;

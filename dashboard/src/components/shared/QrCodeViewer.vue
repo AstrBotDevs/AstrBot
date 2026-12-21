@@ -1,5 +1,5 @@
 <template>
-  <div class="qr-code-viewer">
+  <div class="d-flex flex-column align-center ga-2">
     <img
       v-if="imageSrc"
       :src="imageSrc"
@@ -73,13 +73,6 @@ export default {
 </script>
 
 <style scoped>
-.qr-code-viewer {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-
 .qr-code-image {
   display: block;
   width: 180px;

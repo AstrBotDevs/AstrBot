@@ -10,7 +10,7 @@
         {{ errorMessage }}
       </v-alert>
 
-      <div v-if="loading && !baseStats" class="loading-wrap">
+      <div v-if="loading && !baseStats" class="loading-wrap d-flex justify-center">
         <v-progress-circular indeterminate color="grey-darken-1" />
       </div>
 
@@ -21,7 +21,7 @@
             :key="card.label"
             class="stat-card overview-card"
           >
-            <div class="card-icon">
+            <div class="card-icon align-center d-inline-flex justify-center">
               <v-icon size="88">{{ card.icon }}</v-icon>
             </div>
             <div class="card-label">{{ card.label }}</div>
@@ -29,11 +29,11 @@
           </section>
         </div>
 
-        <div class="section-toolbar">
+        <div class="section-toolbar d-flex ga-4">
           <div>
             <div class="section-title">{{ t('messageOverview.title') }}</div>
           </div>
-          <div class="range-switch">
+          <div class="range-switch d-inline-flex ga-2">
             <button
               v-for="option in rangeOptions"
               :key="`toolbar-${option.value}`"
@@ -53,8 +53,8 @@
               <div>
                 <div class="section-title">{{ t('messageTrend.title') }}</div>
               </div>
-              <div class="card-head-actions">
-                <div class="section-metric">
+              <div class="card-head-actions d-flex justify-end">
+                <div class="d-flex flex-column align-end ga-1">
                   <span class="metric-label">{{ t('messageTrend.totalMessages') }}</span>
                   <span class="metric-value">{{ formatNumber(baseStats?.message_count ?? 0) }}</span>
                 </div>
@@ -97,7 +97,7 @@
           </section>
         </div>
 
-        <div class="token-section-head">
+        <div class="token-section-head d-flex justify-space-between ga-4">
           <div>
             <div class="section-title">{{ t('modelCalls.title') }}</div>
           </div>
@@ -121,7 +121,7 @@
           <section class="token-side-column">
             <section class="stat-card token-total-card">
               <div class="card-label">{{ t('modelTotal.title', { range: rangeLabel }) }}</div>
-              <div class="token-total-value">{{ formatNumber(providerStats?.range_total_tokens ?? 0) }} <span style="font-size: 18px;">{{ t('units.tokens') }}</span></div>
+              <div class="token-total-value d-flex flex-wrap align-baseline ga-2">{{ formatNumber(providerStats?.range_total_tokens ?? 0) }} <span style="font-size: 18px;">{{ t('units.tokens') }}</span></div>
               <div class="card-note">{{ t('modelTotal.callCount', { count: formatNumber(providerStats?.range_total_calls ?? 0) }) }}</div>
               <div class="token-meta-list">
                 <div class="token-meta-item">
@@ -788,8 +788,6 @@ onBeforeUnmount(() => {
 }
 
 .loading-wrap {
-  display: flex;
-  justify-content: center;
   padding: 80px 0;
 }
 
@@ -841,12 +839,9 @@ onBeforeUnmount(() => {
 }
 
 .card-icon {
-  align-items: center;
   bottom: -20px;
   color: rgb(var(--v-theme-primary));
-  display: inline-flex;
   height: 96px;
-  justify-content: center;
   opacity: 0.09;
   pointer-events: none;
   position: absolute;
@@ -915,17 +910,13 @@ onBeforeUnmount(() => {
 }
 
 .section-toolbar {
-  display: flex;
   justify-content: space-between;
-  gap: 16px;
   align-items: center;
   margin-bottom: 16px;
 }
 
 .card-head-actions {
-  display: flex;
   align-items: flex-start;
-  justify-content: flex-end;
   gap: 14px;
   flex-wrap: wrap;
 }
@@ -946,13 +937,6 @@ onBeforeUnmount(() => {
   margin-top: 6px;
   color: var(--stats-muted);
   font-size: 13px;
-}
-
-.section-metric {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
 }
 
 .metric-label {
@@ -1010,16 +994,11 @@ onBeforeUnmount(() => {
 }
 
 .token-section-head {
-  display: flex;
-  justify-content: space-between;
   align-items: flex-end;
-  gap: 16px;
   margin-bottom: 16px;
 }
 
 .range-switch {
-  display: inline-flex;
-  gap: 8px;
   padding: 6px;
   border: 1px solid var(--stats-border);
   border-radius: 999px;
@@ -1075,10 +1054,6 @@ onBeforeUnmount(() => {
 
 .token-total-value {
   margin-top: 10px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 8px;
   font-size: clamp(32px, 3vw, 44px);
   line-height: 1.02;
   font-weight: 700;

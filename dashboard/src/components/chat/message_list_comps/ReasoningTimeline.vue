@@ -1,5 +1,5 @@
 <template>
-  <div v-if="timelineEntries.length" class="reasoning-timeline">
+  <div v-if="timelineEntries.length" class="d-flex flex-column ga-0 pt-0">
     <div
       v-for="entry in timelineEntries"
       :key="entry.key"
@@ -196,13 +196,6 @@ function parseJsonSafe(value: unknown) {
 </script>
 
 <style scoped>
-.reasoning-timeline {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  padding-top: 0;
-}
-
 .reasoning-timeline-item {
   padding-bottom: 2px;
 }

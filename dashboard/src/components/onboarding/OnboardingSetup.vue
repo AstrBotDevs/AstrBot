@@ -1,6 +1,6 @@
 <template>
   <section class="onboarding-chat conversation-stack">
-    <div v-if="!ready" class="onboarding-loading">
+    <div v-if="!ready" class="onboarding-loading d-flex align-center justify-center">
       <v-progress-circular indeterminate size="32" width="3" color="primary" />
     </div>
 
@@ -156,7 +156,7 @@
                   :summary="resolveSummaryText(entry)"
                 >
                   <p class="trial-hint">{{ tm('guide.trialHint') }}</p>
-                  <div class="starter-prompts">
+                  <div class="d-flex flex-wrap ga-2">
                     <button
                       v-for="(promptKey, chipIndex) in starterPromptKeys"
                       :key="promptKey"
@@ -317,7 +317,7 @@
                   variant="welcome"
                 >
                   <OnboardingWelcome />
-                  <div class="widget-welcome-actions">
+                  <div class="widget-welcome-actions d-flex align-center justify-center flex-wrap">
                     <v-btn
                       variant="tonal"
                       color="primary"
@@ -1062,9 +1062,6 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 
 .onboarding-loading {
   flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .messages-panel {
@@ -1201,12 +1198,6 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
   color: rgba(var(--v-theme-on-surface), 0.78);
 }
 
-.starter-prompts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .starter-chip {
   display: inline-flex;
   align-items: center;
@@ -1263,11 +1254,7 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 }
 
 .widget-welcome-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
   gap: 10px;
-  flex-wrap: wrap;
   padding: 0 18px 24px;
 }
 

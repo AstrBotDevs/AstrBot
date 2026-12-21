@@ -1,7 +1,7 @@
 <template>
   <div class="reasoning-block" :class="{ 'reasoning-block--dark': isDark }">
     <button
-      class="reasoning-header process-toggle"
+      class="reasoning-header process-toggle d-flex align-center ga-2"
       :aria-expanded="isExpanded"
       type="button"
       @click="
@@ -9,7 +9,7 @@
         visited = true;
       "
     >
-      <span class="reasoning-title">
+      <span class="reasoning-title text-truncate">
         <ThinkingIndicator v-if="isStreaming && !hasNonReasoningContent">
           {{ reasoningTitle }}
         </ThinkingIndicator>
@@ -120,9 +120,6 @@ const reasoningTitle = computed(() =>
   color: inherit;
   cursor: pointer;
   user-select: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
   font: inherit;
   font-size: 1rem;
   line-height: 1.7;
@@ -148,9 +145,6 @@ const reasoningTitle = computed(() =>
 
 .reasoning-title {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .reasoning-content {

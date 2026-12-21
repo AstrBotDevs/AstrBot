@@ -1,13 +1,13 @@
 <template>
   <section class="ai-config-panel">
-    <header class="ai-config-panel__header">
+    <header class="ai-config-panel__header d-flex justify-space-between">
       <div class="ai-config-panel__heading">
         <h2 class="ai-config-panel__title">{{ tm('aiSettings.title') }}</h2>
         <p class="ai-config-panel__subtitle">{{ currentRunner.summary }}</p>
       </div>
 
-      <div class="ai-config-panel__actions">
-        <label class="ai-enable-control">
+      <div class="ai-config-panel__actions d-flex align-center ga-1">
+        <label class="ai-enable-control d-flex align-center cursor-pointer">
           <v-switch
             v-model="aiEnabled"
             color="primary"
@@ -58,7 +58,7 @@
         </div>
 
         <template v-if="runnerType === 'astrbot'">
-          <div class="ai-config-tabs" role="tablist" :aria-label="runnerSettingsTitle">
+          <div class="ai-config-tabs d-flex align-center ga-1" role="tablist" :aria-label="runnerSettingsTitle">
             <button
               v-for="item in localTabs"
               :key="item.value"
@@ -119,7 +119,7 @@
       </section>
     </template>
 
-    <div v-else class="ai-disabled-state">
+    <div v-else class="ai-disabled-state d-flex align-center">
       <v-icon size="30">mdi-robot-off-outline</v-icon>
       <div>
         <div class="ai-disabled-state__title">{{ tm('aiSettings.disabled.title') }}</div>
@@ -404,9 +404,7 @@ function confirmRunnerChange() {
 }
 
 .ai-config-panel__header {
-  display: flex;
   align-items: flex-start;
-  justify-content: space-between;
   gap: 20px;
   margin-bottom: 30px;
 }
@@ -433,16 +431,7 @@ function confirmRunnerChange() {
 }
 
 .ai-config-panel__actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
   flex: 0 0 auto;
-}
-
-.ai-enable-control {
-  display: flex;
-  align-items: center;
-  cursor: pointer;
 }
 
 .ai-enable-control :deep(.v-switch) {
@@ -485,9 +474,6 @@ function confirmRunnerChange() {
 }
 
 .ai-config-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
   margin-bottom: 14px;
   overflow-x: auto;
 }
@@ -518,8 +504,6 @@ function confirmRunnerChange() {
 }
 
 .ai-disabled-state {
-  display: flex;
-  align-items: center;
   gap: 14px;
   min-height: 88px;
   padding: 16px 18px;

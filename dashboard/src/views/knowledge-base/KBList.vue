@@ -1,5 +1,5 @@
 <template>
-  <div class="kb-list-page">
+  <div class="w-100">
     <div v-if="loading && kbList.length === 0" class="loading-container">
       <v-progress-circular indeterminate color="primary" size="64" />
       <p class="mt-4 text-medium-emphasis">{{ t('list.loading') }}</p>
@@ -14,7 +14,7 @@
       </v-btn>
     </div>
 
-    <div v-else-if="kbList.length > 0" class="kb-list">
+    <div v-else-if="kbList.length > 0" class="d-flex flex-column ga-3">
       <OutlinedActionListItem
         v-for="kb in kbList"
         :key="kb.kb_id"
@@ -42,14 +42,14 @@
         </div>
 
         <div v-if="kb.init_error" class="kb-error-panel">
-            <div class="kb-error-title">
+            <div class="kb-error-title d-flex align-center ga-2">
               <v-icon size="16" color="error">mdi-close-circle</v-icon>
               <span>{{ t('list.initError') }}</span>
             </div>
             <div class="kb-error-detail" :title="kb.init_error">{{ kb.init_error }}</div>
         </div>
 
-        <div class="kb-stats" v-if="!kb.init_error">
+        <div class="kb-stats d-flex ga-4" v-if="!kb.init_error">
             <div class="stat-item">
               <v-icon size="small">mdi-file-document</v-icon>
               <span>{{ kb.doc_count || 0 }} {{ t('list.documents') }}</span>
@@ -109,7 +109,7 @@
       </v-btn>
     </div>
 
-    <div class="kb-fab-stack">
+    <div class="kb-fab-stack align-center d-flex flex-column ga-4">
       <v-tooltip :text="t('list.refresh')" location="left">
         <template #activator="{ props }">
           <v-btn
@@ -475,16 +475,6 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.kb-list-page {
-  width: 100%;
-}
-
-.kb-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 .kb-list-emoji {
   font-size: 1.25rem;
   line-height: 1;
@@ -510,8 +500,6 @@ onMounted(() => {
 }
 
 .kb-stats {
-  display: flex;
-  gap: 16px;
   margin-top: 6px;
 }
 
@@ -525,9 +513,6 @@ onMounted(() => {
 }
 
 .kb-error-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   font-size: 0.8rem;
   font-weight: 600;
   color: rgb(var(--v-theme-error));
@@ -563,11 +548,7 @@ onMounted(() => {
 }
 
 .kb-fab-stack {
-  align-items: center;
   bottom: 52px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
   position: fixed;
   right: 52px;
   z-index: 10000;

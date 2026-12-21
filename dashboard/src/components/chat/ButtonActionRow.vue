@@ -1,5 +1,5 @@
 <template>
-  <div class="button-action-row" role="group">
+  <div class="button-action-row d-flex ga-1" role="group">
     <template v-for="button in buttons" :key="button.id">
       <a
         v-if="button.action.type === 'url'"
@@ -104,9 +104,7 @@ const buttons = computed<MessageButton[]>(() => {
 
 <style scoped>
 .button-action-row {
-  display: flex;
   width: 100%;
-  gap: 4px;
   margin: 5px 0 1px;
 }
 

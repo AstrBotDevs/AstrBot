@@ -3,7 +3,7 @@
     class="session-workspace"
     :class="{ 'session-workspace--embedded': embedded }"
   >
-    <div v-if="!embedded" class="session-toolbar">
+    <div v-if="!embedded" class="session-toolbar d-flex align-center">
       <button
         type="button"
         class="session-picker"
@@ -12,11 +12,11 @@
         @click="pickerDialog = true"
       >
         <span class="session-picker__text">
-          <span class="session-picker__name"
+          <span class="session-picker__name d-flex align-center ga-2"
             ><strong>{{ details?.display_name || tm("chooseSession") }}</strong
             ><v-icon size="18">mdi-chevron-down</v-icon></span
           >
-          <span v-if="details" class="session-picker__source">{{
+          <span v-if="details" class="session-picker__source text-truncate">{{
             tm("inherits", { name: effectiveDetails.profile.name })
           }}</span>
         </span>
@@ -29,7 +29,7 @@
         @click:close="groupId = ''"
         >{{ activeGroup.name }}</v-chip
       >
-      <div class="session-toolbar__actions">
+      <div class="session-toolbar__actions d-flex align-center">
         <v-checkbox
           v-if="details"
           v-model="onlyOverrides"
@@ -181,11 +181,11 @@
           >
         </div>
       </div>
-      <footer v-if="!embedded" class="session-editor__footer">
-        <div v-if="dirty" class="session-save-state">
+      <footer v-if="!embedded" class="session-editor__footer d-flex align-center justify-space-between">
+        <div v-if="dirty" class="session-save-state d-flex align-center ga-2">
           <span class="save-dot" /><span>{{ tm("unsaved") }}</span>
         </div>
-        <div class="session-save-actions">
+        <div class="session-save-actions d-flex align-center ga-2">
           <v-btn variant="text" :disabled="!canReset" @click="resetAll">{{
             tm("resetAll")
           }}</v-btn>
@@ -953,8 +953,6 @@ onBeforeUnmount(() => {
   padding: 0 18px;
 }
 .session-toolbar {
-  display: flex;
-  align-items: center;
   gap: 12px;
   padding: 4px 8px 16px;
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.08);
@@ -977,9 +975,6 @@ onBeforeUnmount(() => {
   gap: 4px;
 }
 .session-picker__name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
 }
 .session-picker__name strong {
@@ -992,13 +987,8 @@ onBeforeUnmount(() => {
 .session-picker__source {
   font-size: 12px;
   color: rgba(var(--v-theme-on-surface), 0.6);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .session-toolbar__actions {
-  display: flex;
-  align-items: center;
   gap: 12px;
   margin-left: auto;
   flex-shrink: 0;
@@ -1046,9 +1036,6 @@ h2 {
   opacity: 0.65;
 }
 .session-editor__footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 16px;
   position: sticky;
   bottom: 0;
@@ -1058,9 +1045,6 @@ h2 {
   z-index: 2;
 }
 .session-save-state {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   color: rgb(var(--v-theme-primary));
   font-size: 12px;
 }
@@ -1072,9 +1056,6 @@ h2 {
 }
 .session-save-actions {
   margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
 }

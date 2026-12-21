@@ -43,7 +43,7 @@
                             @click="tempSelectedConfig = config.id"
                         >
                             <v-list-item-title>{{ configDisplayName(config) }}</v-list-item-title>
-                            <v-list-item-subtitle class="text-caption text-grey">
+                            <v-list-item-subtitle class="text-caption text-medium-emphasis">
                                 {{ config.id }}
                             </v-list-item-subtitle>
                             <template #append>

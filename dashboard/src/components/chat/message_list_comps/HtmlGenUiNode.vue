@@ -1,7 +1,7 @@
 <template>
   <div class="html-genui-node" :class="{ 'is-dark': isDark, 'is-loading': isLoading }">
-    <div class="html-genui-header">
-      <div class="html-genui-title">{{ panelTitle }}</div>
+    <div class="html-genui-header d-flex align-center justify-space-between ga-3">
+      <div class="html-genui-title text-truncate">{{ panelTitle }}</div>
       <div class="html-genui-toggle" role="tablist" aria-label="HTML GenUI view">
         <button
           class="html-genui-toggle-button"
@@ -184,10 +184,6 @@ function buildHeadExtras(dark: boolean) {
 }
 
 .html-genui-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   min-height: 42px;
   padding: 8px 10px 8px 12px;
   border-bottom: 1px solid rgba(128, 128, 128, 0.2);
@@ -196,13 +192,10 @@ function buildHeadExtras(dark: boolean) {
 
 .html-genui-title {
   min-width: 0;
-  overflow: hidden;
   color: rgba(var(--v-theme-on-surface), 0.84);
   font-size: 13px;
   font-weight: 600;
   line-height: 1.3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .html-genui-toggle {

@@ -16,7 +16,7 @@
         :items-per-page="pageSize" :page="page" :items-length="total"
         @update:page="onPageChange" @update:items-per-page="onItemsPerPageChange">
         <template #item.doc_name="{ item }">
-          <div class="d-flex align-center gap-2">
+          <div class="d-flex align-center ga-2">
             <v-icon :color="getFileColor(item.file_type)" class="mr-2">
               {{ getFileIcon(item.file_type) }}
             </v-icon>
@@ -100,7 +100,7 @@
                   <div v-for="(file, index) in selectedFiles" :key="index"
                     class="file-item pa-3 mb-2 rounded bg-surface-variant">
                     <div class="d-flex align-center justify-space-between">
-                      <div class="d-flex align-center gap-2">
+                      <div class="d-flex align-center ga-2">
                         <v-icon>{{ getFileIcon(file.name) }}</v-icon>
                         <div>
                           <div class="font-weight-medium">{{ file.name }}</div>

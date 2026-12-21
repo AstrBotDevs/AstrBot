@@ -340,7 +340,7 @@ const openMarketPluginDetail = (plugin) => {
     </v-tooltip>
 
     <div class="mt-4">
-      <div class="market-category-row">
+      <div class="market-category-row d-flex ga-2">
         <div
           class="market-category-chips"
           :class="{ 'is-expanded': categoryChipsExpanded }"
@@ -521,9 +521,7 @@ const openMarketPluginDetail = (plugin) => {
 }
 
 .market-category-row {
-  display: flex;
   align-items: center;
-  gap: 8px;
   margin-bottom: 10px;
 }
 

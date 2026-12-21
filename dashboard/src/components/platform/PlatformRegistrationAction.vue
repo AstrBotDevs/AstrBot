@@ -1,11 +1,11 @@
 <template>
-  <div v-if="action" class="platform-registration-panel">
+  <div v-if="action" class="platform-registration-panel d-flex flex-column align-start">
     <div class="registration-scan-title">
       {{ tm(action.scanTitleKey) }}
     </div>
 
-    <div class="registration-scan-content">
-      <div class="registration-qr-stage">
+    <div class="ml-2">
+      <div class="registration-qr-stage d-flex align-center justify-center">
         <div
           class="registration-qr-shell"
           :class="{ 'registration-qr-shell-created': flow.status === 'created' }"
@@ -17,13 +17,13 @@
             :size="150"
             :margin="1"
           />
-          <div v-else class="registration-qr-loading">
+          <div v-else class="registration-qr-loading d-flex align-center justify-center">
             <v-progress-circular indeterminate color="primary"></v-progress-circular>
           </div>
         </div>
 
-        <div v-if="flow.status === 'created'" class="registration-created-overlay">
-          <div class="registration-created-mark">
+        <div v-if="flow.status === 'created'" class="registration-created-overlay d-flex align-center justify-center">
+          <div class="registration-created-mark d-flex align-center justify-center">
             <v-icon size="58" color="white">mdi-check</v-icon>
           </div>
         </div>
@@ -403,9 +403,6 @@ export default {
 <style scoped>
 .platform-registration-panel {
   width: 320px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
 }
 
 .registration-scan-title {
@@ -417,17 +414,10 @@ export default {
   color: rgba(var(--v-theme-on-surface), 0.88);
 }
 
-.registration-scan-content {
-  margin-left: 8px;
-}
-
 .registration-qr-stage {
   position: relative;
   width: 190px;
   min-height: 190px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .registration-qr-shell {
@@ -451,9 +441,6 @@ export default {
 .registration-qr-loading {
   width: 160px;
   height: 160px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
   border-radius: 8px;
 }
@@ -461,18 +448,12 @@ export default {
 .registration-created-overlay {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   pointer-events: none;
 }
 
 .registration-created-mark {
   width: 86px;
   height: 86px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   border-radius: 50%;
   background: rgb(var(--v-theme-success));
 }

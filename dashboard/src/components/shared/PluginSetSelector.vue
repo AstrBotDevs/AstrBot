@@ -3,7 +3,7 @@
     <v-progress-linear v-if="loading" indeterminate color="primary" />
 
     <template v-else-if="pluginList.length > 0">
-      <div class="inline-plugin-selector__toolbar">
+      <div class="inline-plugin-selector__toolbar d-flex align-center justify-space-between">
         <v-text-field
           v-model="pluginSearchKeyword"
           class="inline-plugin-selector__search"
@@ -24,21 +24,21 @@
         />
       </div>
 
-      <div v-if="filteredPluginList.length > 0" class="inline-plugin-selector__list">
+      <div v-if="filteredPluginList.length > 0" class="inline-plugin-selector__list d-flex flex-column">
         <div
           v-for="plugin in filteredPluginList"
           :key="plugin.name"
-          class="inline-plugin-card"
+          class="inline-plugin-card d-flex align-center"
           @click="toggleInlinePlugin(plugin)"
         >
           <div class="inline-plugin-card__body">
-            <div class="inline-plugin-card__title-row">
-              <span class="inline-plugin-card__title">{{ pluginDisplayName(plugin) }}</span>
+            <div class="inline-plugin-card__title-row d-flex align-center ga-2">
+              <span class="inline-plugin-card__title text-truncate">{{ pluginDisplayName(plugin) }}</span>
               <span v-if="plugin.reserved" class="inline-plugin-card__preset">
                 {{ tm('pluginSetSelector.preset') }}
               </span>
             </div>
-            <div class="inline-plugin-card__description" :title="pluginDescription(plugin)">
+            <div class="inline-plugin-card__description text-truncate" :title="pluginDescription(plugin)">
               {{ pluginDescription(plugin) || tm('pluginSetSelector.noDescription') }}
             </div>
           </div>
@@ -149,7 +149,7 @@
 
             <div v-else class="text-center py-8">
               <v-icon size="64" color="grey-lighten-1">mdi-puzzle-outline</v-icon>
-              <p class="text-grey mt-4">{{ tm('pluginSetSelector.noPlugins') }}</p>
+              <p class="text-medium-emphasis mt-4">{{ tm('pluginSetSelector.noPlugins') }}</p>
             </div>
           </div>
         </div>
@@ -385,16 +385,11 @@ function cancelSelection() {
 }
 
 .inline-plugin-selector__list {
-  display: flex;
-  flex-direction: column;
   gap: 10px;
 }
 
 .inline-plugin-selector__toolbar {
-  display: flex;
   min-height: 34px;
-  align-items: center;
-  justify-content: space-between;
   gap: 16px;
   margin-bottom: 8px;
 }
@@ -423,9 +418,7 @@ function cancelSelection() {
 }
 
 .inline-plugin-card {
-  display: flex;
   min-height: 76px;
-  align-items: center;
   gap: 18px;
   padding: 13px 14px 13px 16px;
   border-radius: 12px;
@@ -444,20 +437,14 @@ function cancelSelection() {
 }
 
 .inline-plugin-card__title-row {
-  display: flex;
   min-width: 0;
-  align-items: center;
-  gap: 8px;
 }
 
 .inline-plugin-card__title {
-  overflow: hidden;
   color: rgb(var(--v-theme-on-surface));
   font-size: 0.94rem;
   font-weight: 740;
   line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .inline-plugin-card__preset {
@@ -472,13 +459,10 @@ function cancelSelection() {
 }
 
 .inline-plugin-card__description {
-  overflow: hidden;
   margin-top: 5px;
   color: rgba(var(--v-theme-on-surface), 0.54);
   font-size: 0.76rem;
   line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .inline-plugin-card :deep(.v-selection-control) {

@@ -19,7 +19,7 @@
             </div>
           </div>
 
-          <div class="cron-header-actions">
+          <div class="cron-header-actions d-flex align-center flex-wrap">
             <v-btn
               variant="text"
               color="primary"
@@ -51,11 +51,11 @@
             <v-icon size="64" color="grey-lighten-1">
               mdi-calendar-blank-outline
             </v-icon>
-            <p class="text-grey mt-4">{{ tm("table.empty") }}</p>
+            <p class="text-medium-emphasis mt-4">{{ tm("table.empty") }}</p>
           </div>
 
           <template v-else>
-            <div class="task-filter-bar">
+            <div class="task-filter-bar d-flex ga-3">
               <v-text-field
                 v-model="taskSearch"
                 :label="tm('filters.search')"
@@ -89,7 +89,7 @@
               <v-icon size="64" color="grey-lighten-1">
                 mdi-file-search-outline
               </v-icon>
-              <p class="text-grey mt-4">{{ tm("filters.noMatches") }}</p>
+              <p class="text-medium-emphasis mt-4">{{ tm("filters.noMatches") }}</p>
             </div>
 
             <div v-else class="task-list pb-3">
@@ -206,7 +206,7 @@
                   :key="platform.id"
                   class="platform-list-item"
                 >
-                  <div class="platform-name">
+                  <div class="platform-name text-truncate">
                     {{ platform.display_name || platform.name }}
                   </div>
                   <div class="platform-id">{{ platform.id }}</div>
@@ -1147,9 +1147,6 @@ onMounted(() => {
 }
 
 .cron-header-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -1158,9 +1155,7 @@ onMounted(() => {
 }
 
 .task-filter-bar {
-  display: flex;
   flex-wrap: wrap;
-  gap: 12px;
   align-items: center;
   margin-bottom: 14px;
 }
@@ -1217,7 +1212,6 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-
 .list-action-icon-btn {
   color: rgba(var(--v-theme-on-surface), 0.78);
 }
@@ -1254,9 +1248,6 @@ onMounted(() => {
   color: var(--dashboard-text);
   font-size: 14px;
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .platform-id {

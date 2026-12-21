@@ -6,11 +6,11 @@
     :ripple="false"
     @click="handleClick"
   >
-    <div class="outlined-action-list-item__main">
+    <div class="outlined-action-list-item__main d-flex justify-space-between">
       <div class="outlined-action-list-item__content">
-        <div class="outlined-action-list-item__header">
+        <div class="outlined-action-list-item__header align-center d-flex flex-wrap ga-2">
           <slot name="title-prepend"></slot>
-          <div class="outlined-action-list-item__title">
+          <div class="outlined-action-list-item__title text-truncate">
             {{ title }}
           </div>
           <slot name="title-extra"></slot>
@@ -21,11 +21,11 @@
 
       <div
         v-if="$slots.actions || $slots.control"
-        class="outlined-action-list-item__actions"
+        class="outlined-action-list-item__actions align-center d-flex"
       >
         <div
           v-if="$slots.actions"
-          class="outlined-action-list-item__hover-actions"
+          class="outlined-action-list-item__hover-actions align-center d-flex ga-1"
         >
           <slot name="actions"></slot>
         </div>
@@ -78,9 +78,7 @@ const handleClick = (event) => {
 
 .outlined-action-list-item__main {
   align-items: center;
-  display: flex;
   gap: 16px;
-  justify-content: space-between;
   min-height: 104px;
   padding: 16px;
 }
@@ -90,10 +88,6 @@ const handleClick = (event) => {
 }
 
 .outlined-action-list-item__header {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
   margin-bottom: 6px;
 }
 
@@ -101,23 +95,15 @@ const handleClick = (event) => {
   font-size: 1rem;
   font-weight: 700;
   line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .outlined-action-list-item__actions {
-  align-items: center;
-  display: flex;
   flex-shrink: 0;
   gap: 8px;
   margin-left: auto;
 }
 
 .outlined-action-list-item__hover-actions {
-  align-items: center;
-  display: flex;
-  gap: 4px;
   pointer-events: none;
   transition: opacity 0.16s ease;
 }

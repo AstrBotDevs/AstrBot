@@ -39,7 +39,7 @@ defineEmits(["toggle", "configure"]);
 
 <template>
   <div class="capability-list" role="group" :aria-label="title">
-    <div v-if="loading || items.length === 0" class="capability-list__empty">
+    <div v-if="loading || items.length === 0" class="capability-list__empty d-flex align-center justify-center">
       <v-progress-circular v-if="loading" indeterminate size="18" width="2" />
       <span v-else>{{ emptyText }}</span>
     </div>
@@ -76,7 +76,7 @@ defineEmits(["toggle", "configure"]);
         </v-list-item-subtitle>
 
         <template v-if="item.disabled || item.configurable" #append>
-          <div class="capability-list__actions">
+          <div class="d-flex align-center ga-1">
             <v-chip
               v-if="item.disabled"
               size="x-small"
@@ -138,12 +138,6 @@ defineEmits(["toggle", "configure"]);
   white-space: normal;
 }
 
-.capability-list__actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .capability-list__item :deep(.v-list-item-subtitle) {
   display: -webkit-box;
   overflow: hidden;
@@ -153,9 +147,6 @@ defineEmits(["toggle", "configure"]);
 }
 
 .capability-list__empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
   min-height: 96px;
   padding: 16px;
   color: rgb(var(--v-theme-on-surface));

@@ -1,6 +1,6 @@
 <template>
   <div class="welcome-page">
-    <header class="overview-header">
+    <header class="overview-header d-flex justify-space-between">
       <div>
         <h1 class="overview-greeting">{{ greetingText }} <span aria-hidden="true">{{ greetingEmoji }}</span></h1>
       </div>
@@ -17,7 +17,7 @@
         <div class="metric-content">
           <h2 class="metric-label">{{ tm(`metrics.${metric.key}`) }}</h2>
           <div class="metric-value" :title="metric.exact">{{ metric.value }}</div>
-          <div class="metric-comparison">
+          <div class="metric-comparison d-flex flex-wrap align-center">
             <span :class="metric.direction ? 'text-success' : 'text-medium-emphasis'">
               <v-icon v-if="metric.direction" size="18">{{ metric.direction > 0 ? 'mdi-arrow-up' : 'mdi-arrow-down' }}</v-icon>
               {{ metric.change }}
@@ -550,7 +550,7 @@ watch(computerAccessRuntime, async (value, oldValue) => {
 
 <style scoped>
 .welcome-page { max-width: 1560px; margin: 0 auto; padding: 24px 20px; }
-.overview-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+.overview-header { align-items: center; gap: 16px; margin-bottom: 24px; }
 .overview-greeting { font-size: clamp(22px, 2vw, 26px); line-height: 1.3; font-weight: 700; letter-spacing: -.4px; overflow-wrap: anywhere; }
 .overview-greeting span { display: inline-block; margin-inline-start: 8px; }
 .metrics-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
@@ -561,7 +561,7 @@ watch(computerAccessRuntime, async (value, oldValue) => {
 .metric-content { min-width: 0; }
 .metric-label { font-size: 14px; font-weight: 600; line-height: 1.5; }
 .metric-value { font-size: clamp(26px, 2.4vw, 30px); line-height: 1.25; font-weight: 700; margin: 6px 0; letter-spacing: -1px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.metric-comparison { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.metric-comparison { gap: 6px; font-size: 13px; }
 .overview-panels { display: grid; grid-template-columns: 1.08fr 1fr; gap: 20px; }
 .overview-panel { min-width: 0; padding: 20px; border: 1px solid rgba(var(--v-theme-primary), .08); border-radius: 18px; background: rgb(var(--v-theme-surface)); box-shadow: 0 3px 16px rgba(var(--v-theme-primary), .025); }
 .panel-header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }

@@ -1,5 +1,5 @@
 <template>
-  <section class="system-status-bar" :aria-label="tm('system.title')">
+  <section class="system-status-bar d-flex flex-wrap align-center" :aria-label="tm('system.title')">
     <span class="system-title">{{ tm('system.title') }}</span>
     <div v-for="item in systemItems" :key="item.key" class="system-metric" :class="`system-metric--${item.key}`" :title="systemUnavailable ? tm('system.unavailable') : tm('system.scope')">
       <component :is="item.icon" :size="18" aria-hidden="true" />
@@ -43,7 +43,7 @@ const systemItems = computed(() => {
 </script>
 
 <style scoped>
-.system-status-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 12px 16px; margin-bottom: 20px; border: 1px solid rgba(var(--v-theme-primary), .08); border-radius: 18px; background: rgb(var(--v-theme-surface)); font-size: 12px; }
+.system-status-bar { gap: 16px; padding: 12px 16px; margin-bottom: 20px; border: 1px solid rgba(var(--v-theme-primary), .08); border-radius: 18px; background: rgb(var(--v-theme-surface)); font-size: 12px; }
 .system-title { font-size: 13px; font-weight: 600; white-space: nowrap; }
 .system-metric { display: flex; align-items: center; gap: 6px; white-space: nowrap; border-inline-start: 1px solid rgba(var(--v-theme-on-surface), .08); padding-inline-start: 16px; flex: 1 0 auto; }
 .system-metric svg { color: rgba(var(--v-theme-on-surface), .55); flex-shrink: 0; }
