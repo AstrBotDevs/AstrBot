@@ -2167,11 +2167,12 @@ function removeThreadFromMessages(threadId: string) {
 
 async function handleFilesSelected(files: FileList | File[]) {
   const selectedFiles = Array.from(files || []);
+  const context = currSessionId.value;
   for (const file of selectedFiles) {
     if (file.type.startsWith("image/")) {
-      await processAndUploadImage(file);
+      await processAndUploadImage(file, context);
     } else {
-      await processAndUploadFile(file);
+      await processAndUploadFile(file, context);
     }
   }
 }

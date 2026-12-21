@@ -334,3 +334,77 @@ test("an upload started before the unsaved chat becomes a session lands in that 
     cleanup();
   }
 });
+
+test("an explicit upload context keeps a whole selection in the original chat", async () => {
+  const { media, context, waitForUpload, cleanup } = setupMediaHandling();
+  try {
+    const first = media.processAndUploadFile(
+      new File(["A"], "A.txt", { type: "text/plain" }),
+      "chat-a",
+    );
+    const resolveFirst = await waitForUpload();
+    context.value = "chat-b";
+    await nextTick();
+    resolveFirst({ data: { data: { attachment_id: "upload-A", filename: "A.txt", type: "file" } } });
+    await first;
+
+    const second = media.processAndUploadFile(
+      new File(["C"], "C.txt", { type: "text/plain" }),
+      "chat-a",
+    );
+    const resolveSecond = await waitForUpload();
+    resolveSecond({ data: { data: { attachment_id: "upload-C", filename: "C.txt", type: "file" } } });
+    await second;
+
+    assert.equal(media.stagedFiles.value.length, 0);
+    context.value = "chat-a";
+    await nextTick();
+    assert.deepEqual(
+      Array.from(media.stagedFiles.value, (item) => item.attachment_id),
+      ["upload-A", "upload-C"],
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("a new unsaved chat does not inherit a pending upload from the previous unsaved chat", async () => {
+  const { media, context, waitForUpload, cleanup } = setupMediaHandling();
+  try {
+    context.value = "";
+    await nextTick();
+    const uploadA = media.processAndUploadFile(
+      new File(["A"], "A.txt", { type: "text/plain" }),
+    );
+    const resolveA = await waitForUpload();
+
+    context.value = "chat-session1";
+    await nextTick();
+    media.renameContext("", "chat-session1");
+
+    context.value = "";
+    await nextTick();
+    const uploadB = media.processAndUploadFile(
+      new File(["B"], "B.txt", { type: "text/plain" }),
+    );
+    const resolveB = await waitForUpload();
+
+    resolveB({ data: { data: { attachment_id: "upload-B", filename: "B.txt", type: "file" } } });
+    await uploadB;
+    assert.deepEqual(
+      Array.from(media.stagedFiles.value, (item) => item.attachment_id),
+      ["upload-B"],
+    );
+
+    resolveA({ data: { data: { attachment_id: "upload-A", filename: "A.txt", type: "file" } } });
+    await uploadA;
+    context.value = "chat-session1";
+    await nextTick();
+    assert.deepEqual(
+      Array.from(media.stagedFiles.value, (item) => item.attachment_id),
+      ["upload-A"],
+    );
+  } finally {
+    cleanup();
+  }
+});

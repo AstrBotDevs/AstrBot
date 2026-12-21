@@ -64,15 +64,10 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
     function renameContext(oldContext: string, newContext: string) {
         if (oldContext === newContext) return;
         const pendingOld = pendingFileSignatures.get(oldContext);
-        if (pendingOld && pendingOld.size > 0) {
+        if (pendingOld) {
             const target = pendingFor(newContext);
             pendingOld.forEach(signature => target.add(signature));
             pendingFileSignatures.delete(oldContext);
-            contextAliases.set(oldContext, newContext);
-            aliasPendingCounts.set(oldContext, pendingOld.size);
-        } else {
-            contextAliases.delete(oldContext);
-            aliasPendingCounts.delete(oldContext);
         }
 
         const oldStaged = oldContext === currentContext
@@ -102,6 +97,9 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
             setFailed(newContext, [...failedFor(newContext), ...oldFailed]);
             setFailed(oldContext, []);
         }
+        activeUploadContexts.forEach(upload => {
+            if (upload.context === oldContext) upload.context = newContext;
+        });
     }
     const mediaCache = ref<Record<string, string>>({});
     const pendingFileSignatures = new Map<string, Set<string>>();
@@ -109,18 +107,7 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
     // stay intact (a deep ref() would unwrap them), so updates reassign.
     const failedUploads = shallowRef<Record<string, UploadEntry[]>>({});
     const activeUploads = shallowRef<Record<string, UploadEntry[]>>({});
-    const contextAliases = new Map<string, string>();
-    const aliasPendingCounts = new Map<string, number>();
-
-    function resolveContext(context: string): string {
-        let current = context;
-        const seen = new Set<string>();
-        while (contextAliases.has(current) && !seen.has(current)) {
-            seen.add(current);
-            current = contextAliases.get(current)!;
-        }
-        return current;
-    }
+    const activeUploadContexts = new Set<{ context: string }>();
 
     function pendingFor(context: string): Set<string> {
         let pending = pendingFileSignatures.get(context);
@@ -191,11 +178,10 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
     }
 
     function isDuplicateFile(signature: string, context: string) {
-        const resolved = resolveContext(context);
         return (
-            pendingFor(resolved).has(signature) ||
-            stagedForContext(resolved).some(file => file.signature === signature) ||
-            failedFor(resolved).some(entry => entry.signature === signature)
+            pendingFor(context).has(signature) ||
+            stagedForContext(context).some(file => file.signature === signature) ||
+            failedFor(context).some(entry => entry.signature === signature)
         );
     }
 
@@ -229,45 +215,46 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
         return stagedFile;
     }
 
-    async function uploadStagedFile(file: File): Promise<StagedFileInfo | undefined> {
-        const context = contextKey();
-        const signature = await getFileSignature(file);
-        if (isDuplicateFile(signature, context)) return undefined;
-
-        const targetContext = resolveContext(context);
-        pendingFor(targetContext).add(signature);
+    async function uploadStagedFile(
+        file: File,
+        contextOverride?: string,
+    ): Promise<StagedFileInfo | undefined> {
+        const uploadContext = { context: contextOverride ?? contextKey() };
+        activeUploadContexts.add(uploadContext);
         try {
-            if (file.size >= CHUNKED_UPLOAD_THRESHOLD) {
-                return await uploadChunkedStagedFile(file, signature, context);
-            }
-            const formData = new FormData();
-            formData.append('file', file);
-            const response = await fileApi.upload(formData);
-            return stageUploaded(file, response.data.data, signature, resolveContext(context));
-        } catch (err) {
-            console.error('Error uploading file:', err);
-            return undefined;
-        } finally {
-            const resolved = resolveContext(context);
-            const pending = pendingFor(resolved);
-            pending.delete(signature);
-            if (pending.size === 0) pendingFileSignatures.delete(resolved);
-            if (contextAliases.has(context)) {
-                const remaining = (aliasPendingCounts.get(context) ?? 1) - 1;
-                if (remaining <= 0) {
-                    contextAliases.delete(context);
-                    aliasPendingCounts.delete(context);
-                } else {
-                    aliasPendingCounts.set(context, remaining);
+            const signature = await getFileSignature(file);
+            if (isDuplicateFile(signature, uploadContext.context)) return undefined;
+
+            pendingFor(uploadContext.context).add(signature);
+            try {
+                if (file.size >= CHUNKED_UPLOAD_THRESHOLD) {
+                    return await uploadChunkedStagedFile(file, signature, uploadContext);
                 }
+                const formData = new FormData();
+                formData.append('file', file);
+                const response = await fileApi.upload(formData);
+                return stageUploaded(file, response.data.data, signature, uploadContext.context);
+            } catch (err) {
+                console.error('Error uploading file:', err);
+                return undefined;
+            } finally {
+                const pending = pendingFor(uploadContext.context);
+                pending.delete(signature);
+                if (pending.size === 0) pendingFileSignatures.delete(uploadContext.context);
             }
+        } finally {
+            activeUploadContexts.delete(uploadContext);
         }
     }
 
     // Large files go through the resumable chunked upload endpoints; a
     // failure keeps the session entry so the user can resume from the
     // last received chunk instead of starting over.
-    async function uploadChunkedStagedFile(file: File, signature: string, context: string): Promise<StagedFileInfo | undefined> {
+    async function uploadChunkedStagedFile(
+        file: File,
+        signature: string,
+        uploadContext: { context: string },
+    ): Promise<StagedFileInfo | undefined> {
         const uploader = useChunkedUpload({
             initUpload: ({ filename, total_size }) =>
                 fileApi.initUpload({ filename, total_size, content_type: file.type }),
@@ -276,11 +263,11 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
             abortUpload: fileApi.abortUpload,
             statusUpload: fileApi.statusUpload
         });
-        const entryContext = resolveContext(context);
+        const entryContext = uploadContext.context;
         const entry: UploadEntry = { file, signature, context: entryContext, uploader };
         setActive(entryContext, [...activeFor(entryContext), entry]);
         const result = await uploader.start(file);
-        const completedContext = resolveContext(context);
+        const completedContext = uploadContext.context;
         setActive(completedContext, activeFor(completedContext).filter(e => e !== entry));
         if (result) {
             return stageUploaded(file, result, signature, completedContext);
@@ -326,23 +313,24 @@ export function useMediaHandling(options: MediaHandlingOptions = {}) {
         await entry.uploader.cancel();
     }
 
-    async function processAndUploadImage(file: File) {
-        return uploadStagedFile(file);
+    async function processAndUploadImage(file: File, context?: string) {
+        return uploadStagedFile(file, context);
     }
 
-    async function processAndUploadFile(file: File) {
-        return uploadStagedFile(file);
+    async function processAndUploadFile(file: File, context?: string) {
+        return uploadStagedFile(file, context);
     }
 
     async function handlePaste(event: ClipboardEvent) {
         const items = event.clipboardData?.items;
         if (!items) return;
+        const context = contextKey();
 
         for (let i = 0; i < items.length; i++) {
             if (items[i].type.indexOf('image') !== -1) {
                 const file = items[i].getAsFile();
                 if (file) {
-                    await processAndUploadImage(file);
+                    await processAndUploadImage(file, context);
                 }
             }
         }
