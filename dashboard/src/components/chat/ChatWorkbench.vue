@@ -441,12 +441,12 @@ button:focus-visible {
 .resizing :deep(iframe) {
   pointer-events: none;
 }
-.chat-workbench.expanded.chat-panel-enter-active,
-.chat-workbench.expanded.chat-panel-leave-active {
-  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+.expanded.chat-panel-enter-active,
+.expanded.chat-panel-leave-active {
+  transition-property: transform;
 }
-.chat-workbench.expanded.chat-panel-enter-from,
-.chat-workbench.expanded.chat-panel-leave-to {
+.expanded.chat-panel-enter-from,
+.expanded.chat-panel-leave-to {
   margin-inline-end: 0;
   transform: translateX(100%);
 }
@@ -461,7 +461,7 @@ button:focus-visible {
   }
   .chat-workbench.chat-panel-enter-active,
   .chat-workbench.chat-panel-leave-active {
-    transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition-property: transform;
   }
   .chat-workbench.chat-panel-enter-from,
   .chat-workbench.chat-panel-leave-to {

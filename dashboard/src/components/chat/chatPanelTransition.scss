@@ -1,6 +1,5 @@
-/* All four panels are sibling components. The chat layout owns the transition
-   so switching between panels also works when one is leaving the DOM. */
-.chat-ui > :deep(.chat-side-panel) {
+/* Keep shared defaults below each panel's scoped full-screen overrides. */
+:where(.chat-ui > .chat-side-panel) {
   margin-inline-end: 0;
 
   &.chat-panel-enter-active,
