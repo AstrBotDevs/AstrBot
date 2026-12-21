@@ -2187,33 +2187,51 @@ async def test_skills_like_requery_signature_round_trips_to_gemini():
     """Replay the re-query's signature on its Gemini function call."""
     from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
 
+    gemini = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    gemini_origin = gemini.get_replay_origin()
     provider = RequeryMetadataProvider(
         LLMResponse(
             role="assistant",
             completion_text="选择工具",
             reasoning_signature=_SELECT_SIGNATURE,
+            replay_origin="v1:select-origin",
             tools_call_name=["test_tool"],
             tools_call_args=[{"query": "select"}],
             tools_call_ids=["call_selection"],
             tools_call_extra_content={
-                "call_selection": {"google": {"thought_signature": _SELECT_SIGNATURE}},
+                "call_selection": {
+                    "google": {
+                        "thought_signature": _SELECT_SIGNATURE,
+                        "replay_origin": "v1:select-origin",
+                    }
+                },
             },
         ),
         LLMResponse(
             role="assistant",
             completion_text="调用工具",
             reasoning_signature=_ACTUAL_SIGNATURE,
+            replay_origin=gemini_origin,
             tools_call_name=["test_tool"],
             tools_call_args=[{"query": "actual"}],
             tools_call_ids=["call_actual"],
             tools_call_extra_content={
-                "call_actual": {"google": {"thought_signature": _ACTUAL_SIGNATURE}},
+                "call_actual": {
+                    "google": {
+                        "thought_signature": _ACTUAL_SIGNATURE,
+                        "replay_origin": gemini_origin,
+                    }
+                },
             },
         ),
     )
     runner = await _run_skills_like_requery_step(provider, ["test_tool"])
+    recorded_think = next(
+        part for part in _recorded_tool_turn(runner).content if part.type == "think"
+    )
+    assert recorded_think.encrypted == _ACTUAL_SIGNATURE
+    assert recorded_think.replay_origin == gemini_origin
 
-    gemini = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
     contents = await gemini._prepare_conversation(
         {"messages": [msg.model_dump() for msg in runner.run_context.messages]}
     )
@@ -2231,6 +2249,87 @@ async def test_skills_like_requery_signature_round_trips_to_gemini():
     assert call.function_call.id == "call_actual"
     assert call.function_call.args == {"query": "actual"}
     assert call.thought_signature == b"actual-call"
+
+
+@pytest.mark.asyncio
+async def test_skills_like_requery_replaces_replay_origin_and_respects_fallback_model():
+    from astrbot.core.agent.message import ThinkPart, dump_messages, load_messages
+    from astrbot.core.provider.provider import normalize_replay_endpoint
+
+    # First response carries an origin; requery clears it to None.
+    provider = RequeryMetadataProvider(
+        LLMResponse(
+            role="assistant",
+            completion_text="select",
+            reasoning_content="first",
+            reasoning_signature="sig-first",
+            replay_origin="v1:first",
+            tools_call_name=["test_tool"],
+            tools_call_args=[{"query": "select"}],
+            tools_call_ids=["c1"],
+        ),
+        LLMResponse(
+            role="assistant",
+            completion_text="call",
+            reasoning_content="second",
+            reasoning_signature="sig-second",
+            replay_origin=None,
+            tools_call_name=["test_tool"],
+            tools_call_args=[{"query": "actual"}],
+            tools_call_ids=["c2"],
+        ),
+    )
+    runner = await _run_skills_like_requery_step(provider, ["test_tool"])
+    turn = _recorded_tool_turn(runner)
+    think = next(part for part in turn.content if part.type == "think")
+    assert think.encrypted == "sig-second"
+    assert think.replay_origin is None
+
+    # Fallback provider must not receive the primary request's model override on requery.
+    recorded_models: list[str | None] = []
+
+    class RecordingFallbackProvider(MockProvider):
+        async def text_chat(self, *args, **kwargs):
+            recorded_models.append(kwargs.get("model"))
+            return LLMResponse(
+                role="assistant",
+                completion_text="ok",
+                tools_call_name=["test_tool"],
+                tools_call_args=[{"query": "actual"}],
+                tools_call_ids=["c2"],
+            )
+
+    fallback = RecordingFallbackProvider()
+    runner.provider = fallback
+    runner.req.model = "primary-only-model"
+    assert runner.provider is not runner._primary_provider
+    await runner._resolve_tool_exec(
+        LLMResponse(
+            role="assistant",
+            tools_call_name=["test_tool"],
+            tools_call_args=[{"query": "select"}],
+            tools_call_ids=["c1"],
+        )
+    )
+    assert recorded_models == [None]
+
+    # dump_messages / load_messages omits replay_origin when None and preserves when set.
+    untagged = ThinkPart(think="plain")
+    tagged = ThinkPart(think="t", encrypted="sig", replay_origin="v1:abc")
+    dumped = dump_messages([Message(role="assistant", content=[untagged, tagged])])
+    assert "replay_origin" not in dumped[0]["content"][0]
+    assert dumped[0]["content"][1]["replay_origin"] == "v1:abc"
+    reloaded = load_messages(dumped)
+    assert reloaded[0].content[0].replay_origin is None
+    assert reloaded[0].content[1].replay_origin == "v1:abc"
+
+    # Endpoint normalization strips userinfo, query, fragment, default port, and trailing slash.
+    assert (
+        normalize_replay_endpoint(
+            "HTTPS://user:secret@Proxy.Example.COM:443/v1/openai/?key=tok#frag"
+        )
+        == "https://proxy.example.com/v1/openai"
+    )
 
 
 @pytest.mark.asyncio

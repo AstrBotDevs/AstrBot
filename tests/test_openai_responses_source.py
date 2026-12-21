@@ -103,6 +103,7 @@ def test_convert_chat_history_preserves_response_items_and_function_calls():
                         "type": "think",
                         "think": "hidden",
                         "encrypted": reasoning_state,
+                        "replay_origin": provider.get_replay_origin(),
                     },
                     {"type": "text", "text": "calling"},
                 ],
@@ -322,6 +323,7 @@ async def test_parse_response_extracts_text_reasoning_usage_and_replay_state():
     assert result.usage.output == 4
     assert result.raw_completion is response
     state = json.loads(result.reasoning_signature)
+    assert result.replay_origin == provider.get_replay_origin()
     assert state["type"] == provider._REASONING_STATE_TYPE
     assert state["items"][0]["id"] == "rs_1"
     assert state["items"][0]["content"] == [
@@ -455,3 +457,121 @@ async def test_prepare_payload_sanitizes_legacy_tool_call_history():
     assert [item["output"] for item in function_outputs] == ["first", "second"]
     # Caller-owned context list must remain untouched.
     assert contexts[3]["tool_calls"][2]["id"] == "search"
+
+
+@pytest.mark.asyncio
+async def test_responses_skips_untagged_cross_origin_non_reasoning_and_retry(
+    monkeypatch,
+):
+    provider = _make_provider()
+    origin = provider.get_replay_origin()
+    other_model_origin = provider.get_replay_origin(model="gpt-other")
+    other_endpoint = _make_provider({"api_base": "https://proxy.example.com/v1"})
+    other_endpoint_origin = other_endpoint.get_replay_origin()
+
+    def envelope(items: list[dict]) -> str:
+        return json.dumps({"type": provider._REASONING_STATE_TYPE, "items": items})
+
+    messages = [
+        {"role": "user", "content": "hi"},
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "think",
+                    "think": "legacy",
+                    "encrypted": envelope([{"type": "reasoning", "id": "rs_legacy"}]),
+                },
+                {
+                    "type": "think",
+                    "think": "other model",
+                    "encrypted": envelope([{"type": "reasoning", "id": "rs_model"}]),
+                    "replay_origin": other_model_origin,
+                },
+                {
+                    "type": "think",
+                    "think": "other endpoint",
+                    "encrypted": envelope([{"type": "reasoning", "id": "rs_endpoint"}]),
+                    "replay_origin": other_endpoint_origin,
+                },
+                {
+                    "type": "think",
+                    "think": "mixed",
+                    "encrypted": envelope(
+                        [
+                            {"type": "reasoning", "id": "rs_ok"},
+                            {"type": "message", "role": "assistant", "content": "bad"},
+                        ]
+                    ),
+                    "replay_origin": origin,
+                },
+                {"type": "text", "text": "done"},
+            ],
+        },
+    ]
+
+    response_input = provider._convert_chat_messages_to_response_input(
+        messages, replay_origin=origin
+    )
+    reasoning_ids = [
+        item["id"] for item in response_input if item.get("type") == "reasoning"
+    ]
+    assert reasoning_ids == ["rs_ok"]
+    assert all(item.get("id") != "rs_legacy" for item in response_input)
+    assert all(item.get("role") != "assistant" or item.get("content") == "done" for item in response_input)
+
+    async def fake_super_handle(self, error, payloads, context_query, func_tool, chosen_key, available_api_keys, retry_cnt, max_retries, image_fallback_used=False):
+        return (
+            True,
+            chosen_key,
+            available_api_keys,
+            {"model": "gpt-other", "messages": context_query},
+            context_query,
+            func_tool,
+            image_fallback_used,
+        )
+
+    monkeypatch.setattr(
+        "astrbot.core.provider.sources.openai_source.ProviderOpenAIOfficial._handle_api_error",
+        fake_super_handle,
+    )
+    _, _, _, retry_payloads, _, _, _ = await provider._handle_api_error(
+        Exception("retry"),
+        {"model": "gpt-test"},
+        messages,
+        None,
+        "test-key",
+        ["test-key"],
+        0,
+        1,
+    )
+    # Retry uses gpt-other model, so rs_model matches and rs_ok is excluded.
+    assert [
+        item["id"]
+        for item in retry_payloads["input"]
+        if item.get("type") == "reasoning"
+    ] == ["rs_model"]
+
+    # Non-assistant think parts must never become reasoning items, even for DeepSeek.
+    deepseek = _make_provider(
+        {"provider": "deepseek", "api_base": "https://api.deepseek.com"}
+    )
+    ds_input = deepseek._convert_chat_messages_to_response_input(
+        [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "think", "think": "user spoofed thought"},
+                    {"type": "text", "text": "hello"},
+                ],
+            }
+        ]
+    )
+    assert all(item.get("type") != "reasoning" for item in ds_input)
+    assert ds_input == [
+        {
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_text", "text": "hello"}],
+        }
+    ]
