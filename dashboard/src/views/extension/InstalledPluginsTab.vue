@@ -287,14 +287,8 @@ const togglePinnedExtension = (extension) => {
               </td>
               <td style="max-width: 520px">
                 <div
-                  class="text-caption text-medium-emphasis"
-                  style="
-                    display: -webkit-box;
-                    -webkit-line-clamp: 2;
-                    line-clamp: 2;
-                    -webkit-box-orient: vertical;
-                    overflow: hidden;
-                  "
+                  class="text-caption text-medium-emphasis overflow-hidden"
+                  style="display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical"
                 >
                   {{ plugin.error || tm("status.unknown") }}
                 </div>
@@ -458,7 +452,7 @@ const togglePinnedExtension = (extension) => {
                 selectedSourceBindingCandidate.repo
               }}
             </div>
-            <div class="d-flex align-center" style="gap: 4px">
+            <div class="d-flex align-center ga-1">
               <span>{{ tm("table.headers.version") }}:</span>
               <span
                 v-if="
@@ -567,7 +561,7 @@ const togglePinnedExtension = (extension) => {
   </v-tab-item>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-view-tabs {
   background: transparent;
   flex: 0 0 auto;

@@ -549,7 +549,7 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .live-mode-container {
     display: flex;
     flex-direction: column;

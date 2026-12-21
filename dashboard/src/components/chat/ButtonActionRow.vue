@@ -102,7 +102,7 @@ const buttons = computed<MessageButton[]>(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .button-action-row {
   width: 100%;
   margin: 5px 0 1px;

@@ -606,7 +606,7 @@ defineExpose({
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .t2i-template-editor-button {
   min-height: 36px;
   border-radius: 10px;
@@ -643,9 +643,7 @@ code {
   border-radius: 3px;
   font-size: 0.875em;
 }
-</style>
 
-<style>
 .v-theme--PurpleThemeDark .t2i-template-editor .preview-container {
   background-color: var(--astrbot-color-surface);
 }

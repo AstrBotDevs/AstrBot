@@ -22,7 +22,7 @@
         :style="{ overflowY: embedded ? 'visible' : 'auto' }"
       >
         <v-form ref="platformConfigForm" @submit.prevent>
-        <div class="d-flex align-start" style="width: 100%">
+        <div class="d-flex align-start w-100">
           <div v-if="!embedded">
             <v-icon icon="mdi-numeric-1-circle" class="mr-3"></v-icon>
           </div>
@@ -129,7 +129,7 @@
                     </div>
 
                     <div v-else-if="larkCreationMode === 'manual'" class="mt-2">
-                      <div class="platform-action-row">
+                      <div class="d-flex align-center flex-wrap ga-2">
                         <v-btn
                           color="info"
                           variant="tonal"
@@ -195,7 +195,7 @@
                       v-else-if="dingtalkCreationMode === 'manual'"
                       class="mt-2"
                     >
-                      <div class="platform-action-row">
+                      <div class="d-flex align-center flex-wrap ga-2">
                         <v-btn
                           color="info"
                           variant="tonal"
@@ -261,7 +261,7 @@
                       v-else-if="qqOfficialCreationMode === 'manual'"
                       class="mt-2"
                     >
-                      <div class="platform-action-row">
+                      <div class="d-flex align-center flex-wrap ga-2">
                         <v-btn
                           color="info"
                           variant="tonal"
@@ -305,7 +305,7 @@
                   </div>
 
                   <div v-else class="mt-2">
-                    <div class="platform-action-row">
+                    <div class="d-flex align-center flex-wrap ga-2">
                       <v-btn
                         color="info"
                         variant="tonal"
@@ -1821,19 +1821,13 @@ export default {
 };
 </script>
 
-<style>
-.v-select__selection-text {
+<style lang="scss" scoped>
+.v-select :deep(.v-select__selection-text) {
   font-size: var(--astrbot-font-size-sm);
 }
 
-.platform-action-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--astrbot-space-2);
-}
 
-.creation-mode-group .v-label {
+.creation-mode-group :deep(.v-label) {
   opacity: 0.9;
 }
 
@@ -1883,7 +1877,7 @@ export default {
   min-width: 0;
 }
 
-.platform-embedded .v-input,
+.platform-embedded :deep(.v-input),
 .platform-embedded .registration-inline,
 .platform-embedded .registration-platform-id-field {
   min-width: 0 !important;

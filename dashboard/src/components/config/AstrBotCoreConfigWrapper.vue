@@ -230,7 +230,7 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .config-workspace {
   --config-border: rgba(17, 24, 39, 0.13);
   --config-divider: rgba(17, 24, 39, 0.09);
@@ -294,7 +294,7 @@ export default {
 }
 
 .config-standard-section__heading {
-  margin-bottom: 22px;
+  margin-bottom: var(--astrbot-space-5-5);
 }
 
 .config-standard-section__title {
@@ -363,7 +363,7 @@ export default {
 
 .config-standard-section__groups :deep(.collapsed-config-toggle-row),
 :deep(.config-product-groups .collapsed-config-toggle-row) {
-  padding: 12px 16px 14px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-4) var(--astrbot-space-3-5);
 }
 
 .config-standard-section__groups :deep(.collapsed-config-toggle),
@@ -393,7 +393,7 @@ export default {
 @media (max-width: 720px) {
   .config-workspace {
     grid-template-columns: 1fr;
-    gap: 22px;
+    gap: var(--astrbot-space-5-5);
   }
 
   .config-workspace__nav {
@@ -417,4 +417,4 @@ export default {
 }
 </style>
 
-<style scoped src="@/styles/config-form.css"></style>
+<style lang="scss" scoped src="@/styles/config-form.scss"></style>

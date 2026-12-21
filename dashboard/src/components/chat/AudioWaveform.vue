@@ -86,7 +86,7 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .audio-waveform {
   height: 28px;
   min-width: 0;

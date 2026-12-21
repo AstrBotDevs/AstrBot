@@ -220,7 +220,7 @@ function selectSource(value) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .source-dialog {
   border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
   border-radius: 24px !important;
@@ -290,7 +290,7 @@ function selectSource(value) {
 }
 
 .source-group__heading {
-  margin: 0 4px 14px;
+  margin: 0 var(--astrbot-space-1) var(--astrbot-space-3-5);
 }
 
 .source-group__heading h3 {
@@ -312,7 +312,7 @@ function selectSource(value) {
 }
 
 :global(.v-tooltip > .v-overlay__content.sponsor-info-tooltip) {
-  padding: 14px 16px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
   border-radius: var(--astrbot-radius-lg);
   background: var(--astrbot-color-surface);

@@ -17,7 +17,7 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .persona-page {
   margin: 0 auto;
   max-width: 1200px;

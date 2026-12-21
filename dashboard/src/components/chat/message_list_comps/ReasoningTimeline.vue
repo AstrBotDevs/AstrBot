@@ -48,12 +48,7 @@
             :aria-expanded="Boolean(expandedThoughts[entry.key])"
             @click="expandedThoughts[entry.key] = !expandedThoughts[entry.key]"
           >
-            <ChevronRight
-              :size="22"
-              class="process-chevron"
-              :class="{ 'is-expanded': expandedThoughts[entry.key] }"
-              aria-hidden="true"
-            />
+            <ProcessChevron :size="22" :expanded="expandedThoughts[entry.key]" />
           </button>
         </div>
 
@@ -84,10 +79,9 @@
 
 <script setup lang="ts">
 import { computed, reactive } from "vue";
-import { MessageCircleMore, ChevronRight, CodeXml } from "@lucide/vue";
-import "@/components/chat/message_list_comps/processCollapse.css";
+import { MessageCircleMore, CodeXml } from "@lucide/vue";
+import ProcessChevron from "./ProcessChevron.vue";
 import MarkdownContent from "@/components/shared/MarkdownContent.vue";
-import "@/components/chat/chatMarkdown.css";
 import IPythonToolBlock from "@/components/chat/message_list_comps/IPythonToolBlock.vue";
 import ToolCallCard from "@/components/chat/message_list_comps/ToolCallCard.vue";
 import ToolCallItem from "@/components/chat/message_list_comps/ToolCallItem.vue";
@@ -195,7 +189,7 @@ function parseJsonSafe(value: unknown) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .reasoning-timeline-item {
   padding-bottom: var(--astrbot-space-0-5);
 }

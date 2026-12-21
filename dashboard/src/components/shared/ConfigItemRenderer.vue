@@ -504,7 +504,7 @@ function getSelectItems(itemMeta) {
 
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .config-field {
   margin-bottom: 0;
 }
@@ -546,7 +546,7 @@ function getSelectItems(itemMeta) {
 }
 
 .config-checkbox :deep(.v-icon) {
-  font-size: 18px;
+  font-size: var(--astrbot-font-size-xl);
 }
 
 .config-checkbox :deep(.v-label) {

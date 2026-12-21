@@ -250,7 +250,7 @@ const styleVars = computed(() => {
 
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 /* 注册 CSS 变量以支持动画插值 */
 @property --c1 {
     syntax: "<color>";

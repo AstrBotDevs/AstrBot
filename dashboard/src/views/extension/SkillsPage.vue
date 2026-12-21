@@ -19,7 +19,7 @@ const { tm } = useModuleI18n("features/extension");
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-section-page {
   margin: 0 auto;
   max-width: 1200px;

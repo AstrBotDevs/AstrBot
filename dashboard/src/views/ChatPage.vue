@@ -8,7 +8,7 @@ import Chat from '@/components/chat/Chat.vue'
     </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .chat-container {
     height: calc(100vh - 60px)
 }

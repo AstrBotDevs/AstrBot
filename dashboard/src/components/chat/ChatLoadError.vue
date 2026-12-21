@@ -25,7 +25,7 @@ const emit = defineEmits<{ retry: [] }>();
 const { tm } = useModuleI18n("features/chat");
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .chat-load-error {
   width: fit-content;
   max-width: 100%;

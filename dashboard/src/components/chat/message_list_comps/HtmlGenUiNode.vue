@@ -169,7 +169,7 @@ function buildHeadExtras(dark: boolean) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .html-genui-node {
   width: 100%;
   margin: var(--astrbot-space-3) 0;
@@ -185,7 +185,7 @@ function buildHeadExtras(dark: boolean) {
 
 .html-genui-header {
   min-height: 42px;
-  padding: 8px 10px 8px 12px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-2-5) var(--astrbot-space-2) var(--astrbot-space-3);
   border-bottom: 1px solid rgba(128, 128, 128, 0.2);
   background: rgba(128, 128, 128, 0.04);
 }
@@ -255,7 +255,7 @@ function buildHeadExtras(dark: boolean) {
   height: clamp(280px, 52vh, 620px);
   margin: 0;
   overflow: auto;
-  padding: 14px;
+  padding: var(--astrbot-space-3-5);
   background: rgba(var(--v-theme-on-surface), 0.035);
   color: rgba(var(--v-theme-on-surface), 0.86);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,

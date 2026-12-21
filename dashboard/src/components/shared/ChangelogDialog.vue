@@ -171,7 +171,7 @@ getCurrentVersion();
         </div>
         
         <!-- 更新日志内容 -->
-        <div style="max-height: 70vh; overflow-y: auto">
+        <div class="overflow-y-auto" style="max-height: 70vh">
           <div v-if="changelogLoading" class="text-center py-8">
             <v-progress-circular indeterminate color="primary"></v-progress-circular>
             <div class="mt-4">{{ t('core.navigation.changelogDialog.loading') }}</div>
@@ -179,7 +179,7 @@ getCurrentVersion();
           <v-alert v-else-if="changelogError" type="error" variant="tonal" border="start">
             {{ changelogError }}
           </v-alert>
-          <div v-else-if="changelogContent" class="changelog-content">
+          <div v-else-if="changelogContent" class="py-2">
             <MarkdownContent :content="changelogContent" base-url="https://github.com/AstrBotDevs/AstrBot" />
           </div>
         </div>
@@ -193,9 +193,3 @@ getCurrentVersion();
     </v-card>
   </v-dialog>
 </template>
-
-<style>
-.changelog-content {
-  padding: var(--astrbot-space-2) 0;
-}
-</style>

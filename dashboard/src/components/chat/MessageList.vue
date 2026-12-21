@@ -599,7 +599,7 @@ function formatDuration(seconds: number) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .message-list-root {
   container: chat-messages / inline-size;
   --chat-border: rgba(var(--v-border-color), 0.16);
@@ -623,7 +623,7 @@ function formatDuration(seconds: number) {
 .messages-list {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: var(--astrbot-space-5-5);
 }
 
 .message-row {
@@ -671,14 +671,14 @@ function formatDuration(seconds: number) {
 .message-bubble {
   max-width: 100%;
   border-radius: var(--astrbot-radius-md);
-  padding: 10px 14px;
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-3-5);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
 .message-bubble.user {
   color: var(--astrbot-color-text);
-  padding: 12px 18px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-4-5);
   font-size: 15px;
   border-radius: 1.5rem;
   background: rgba(var(--v-theme-primary), 0.12);
@@ -847,7 +847,7 @@ function formatDuration(seconds: number) {
 .stats-row {
   display: flex;
   justify-content: space-between;
-  gap: 14px;
+  gap: var(--astrbot-space-3-5);
   padding: var(--astrbot-space-0-5) 0;
   font-size: var(--astrbot-font-size-sm);
   line-height: 1.35;

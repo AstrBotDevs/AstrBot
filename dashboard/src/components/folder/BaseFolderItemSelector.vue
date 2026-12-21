@@ -544,7 +544,7 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .selector-dialog-card {
   border-radius: var(--astrbot-radius-lg);
   overflow: hidden;
@@ -552,7 +552,7 @@ export default defineComponent({
 
 .selector-dialog-title {
   min-height: auto;
-  padding: 20px 24px 12px;
+  padding: var(--astrbot-space-5) var(--astrbot-space-6) var(--astrbot-space-3);
   font-weight: var(--astrbot-weight-semibold);
 }
 
@@ -570,7 +570,7 @@ export default defineComponent({
 
 .folder-sidebar {
   width: 232px;
-  margin: 8px 0 8px 24px;
+  margin: var(--astrbot-space-2) 0 var(--astrbot-space-2) var(--astrbot-space-6);
   overflow-y: auto;
   flex-shrink: 0;
   border-radius: var(--astrbot-radius-md);
@@ -578,7 +578,7 @@ export default defineComponent({
 }
 
 .sidebar-header {
-  padding: 12px 16px 6px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-4) var(--astrbot-space-1-5);
   color: rgba(var(--v-theme-on-surface), 0.52);
   font-size: 0.72rem;
   font-weight: var(--astrbot-weight-medium);
@@ -623,7 +623,7 @@ export default defineComponent({
   display: flex;
   flex-direction: column;
   gap: var(--astrbot-space-0-5);
-  padding: 2px 8px 10px;
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-2) var(--astrbot-space-2-5);
 }
 
 .folder-tree-root {

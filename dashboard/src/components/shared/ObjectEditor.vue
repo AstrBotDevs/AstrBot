@@ -1,7 +1,7 @@
 <template>
   <div v-if="!inline" v-bind="$attrs" class="d-flex align-center justify-space-between">
     <div>
-      <span v-if="!modelValue || Object.keys(modelValue).length === 0" style="color: rgb(var(--v-theme-primaryText));">
+      <span v-if="!modelValue || Object.keys(modelValue).length === 0" class="text-primaryText">
         {{ t('core.common.objectEditor.noItems') }}
       </span>
       <div v-else class="d-flex flex-wrap ga-2">
@@ -155,7 +155,7 @@
           <template v-if="fieldHint" #hint>{{ fieldHint }}</template>
           <div class="d-flex align-center justify-space-between">
             <div>
-              <span v-if="customKeys.length === 0" style="color: rgb(var(--v-theme-primaryText));">
+              <span v-if="customKeys.length === 0" class="text-primaryText">
                 {{ t('core.common.objectEditor.noItems') }}
               </span>
               <div v-else class="d-flex flex-wrap ga-2">
@@ -184,7 +184,7 @@
       </v-card-title>
 
       <v-form ref="dialogForm" @submit.prevent>
-        <v-card-text class="pa-4" style="max-height: 400px; overflow-y: auto;">
+        <v-card-text class="pa-4 overflow-y-auto" style="max-height: 400px">
           <!-- Template schema fields -->
           <div v-if="Object.keys(dialogTemplates).length" class="mt-4">
             <v-divider class="mb-3"></v-divider>
@@ -768,7 +768,7 @@ function resolveTemplateText(templateKey, attr, fallback) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .template-field {
   transition: opacity 0.2s;
 }

@@ -461,7 +461,7 @@ function confirmSelection() {
 defineExpose({ openDialog });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .umo-selector {
   min-width: 0;
   width: 100%;

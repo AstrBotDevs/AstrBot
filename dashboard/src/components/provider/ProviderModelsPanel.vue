@@ -449,11 +449,11 @@ const isProviderTesting = (providerId) => props.testingProviders.includes(provid
 const isProviderSaving = (providerId) => props.savingProviders.includes(providerId)
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .provider-models-panel {
   container: provider-models / inline-size;
   display: grid;
-  gap: 18px;
+  gap: var(--astrbot-space-4-5);
 }
 
 .provider-models-panel--select {
@@ -521,7 +521,7 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 }
 
 .provider-models-section--available {
-  padding-top: 22px;
+  padding-top: var(--astrbot-space-5-5);
 }
 
 .provider-models-section__head {
@@ -554,7 +554,7 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
   align-items: center;
   justify-content: space-between;
   gap: var(--astrbot-space-3);
-  padding: 14px 16px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.07);
   border-radius: var(--astrbot-radius-lg);
   background: rgba(var(--v-theme-on-surface), 0.025);
@@ -575,7 +575,7 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 
 .provider-models-panel--select .provider-model-row__main {
   position: relative;
-  padding: 14px 16px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
   padding-inline-end: 44px;
 }
 
@@ -736,7 +736,7 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
     align-items: stretch;
     flex-direction: column;
     gap: var(--astrbot-space-2-5);
-    padding: 14px;
+    padding: var(--astrbot-space-3-5);
   }
 
   .provider-model-row__actions {

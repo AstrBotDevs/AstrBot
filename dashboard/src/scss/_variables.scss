@@ -121,6 +121,6 @@ $white: #fff !default;
 // cards
 $card-item-spacer-xy: var(--astrbot-space-5) var(--astrbot-space-6) !default;
 $card-text-spacer: var(--astrbot-space-6) !default;
-$card-title-size: 18px !default;
+$card-title-size: var(--astrbot-font-size-xl) !default;
 // Global Shadow
 $box-shadow: var(--astrbot-panel-shadow);

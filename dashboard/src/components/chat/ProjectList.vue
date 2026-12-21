@@ -305,7 +305,7 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .project-list-shell {
   margin-top: var(--astrbot-space-0-5);
 }

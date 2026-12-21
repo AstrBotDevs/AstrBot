@@ -137,7 +137,7 @@
                   </button>
                 </template>
                 <template v-slot:default="{ isActive }">
-                  <v-card style="padding: 16px;">
+                  <v-card class="pa-4">
                     <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center">
                       <span>{{ tm('mcpServers.status.availableTools') }}</span>
                     </v-card-title>
@@ -711,7 +711,7 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .mcp-list-header {
   align-items: center;
   margin-bottom: var(--astrbot-space-4);

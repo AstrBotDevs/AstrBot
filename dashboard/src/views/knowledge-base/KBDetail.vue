@@ -246,7 +246,7 @@ watch(
 )
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .kb-detail-page :deep(.v-card--variant-outlined) {
   background: var(--astrbot-color-surface);
 }

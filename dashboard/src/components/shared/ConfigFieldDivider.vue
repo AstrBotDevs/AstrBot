@@ -11,7 +11,7 @@ import { useTheme } from 'vuetify'
 const theme = useTheme()
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .config-field-divider {
   margin: 0 var(--astrbot-space-4);
   max-width: calc(100% - 32px);

@@ -301,7 +301,7 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .tree-list {
   display: flex;
   flex-direction: column;

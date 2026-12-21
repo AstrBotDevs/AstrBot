@@ -156,7 +156,7 @@ function onTitleMousemove(event: MouseEvent) {
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .chat-onboarding-brand {
   min-width: 0;
   gap: var(--astrbot-space-1-5);
@@ -173,7 +173,7 @@ function onTitleMousemove(event: MouseEvent) {
 }
 
 .chat-onboarding-brand-name {
-  font-size: 18px;
+  font-size: var(--astrbot-font-size-xl);
   font-weight: 800;
 }
 

@@ -45,7 +45,7 @@ onMounted(() => {
 onBeforeUnmount(() => celebrate?.reset());
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .guide-welcome { width: 100%; min-height: 240px; padding: 32px 16px 20px; text-align: center; overflow-wrap: anywhere; overflow: clip; }
 .guide-welcome h2 { font-size: 28px; line-height: 1.4; font-weight: var(--astrbot-weight-semibold); letter-spacing: 0; }
 .guide-welcome h2:focus-visible { outline: 2px solid var(--astrbot-color-primary); outline-offset: 6px; }

@@ -196,7 +196,7 @@ const getScoreColor = (score: number) => {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .retrieval-tab {
   animation: fadeIn 0.3s ease;
 }

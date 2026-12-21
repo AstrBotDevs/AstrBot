@@ -91,7 +91,7 @@ watch(
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .update-changelog {
   max-height: min(50dvh, 30rem);
   overflow: auto;

@@ -57,7 +57,6 @@
 </template>
 
 <script setup lang="ts">
-import "@/components/chat/chatPanelTransition.css";
 import { nextTick, provide, ref, watch } from "vue";
 import { streamViewAction, viewActionKey, workbenchKey } from "@/utils/chatViews";
 import { chatApi } from "@/api/v1";
@@ -471,7 +470,7 @@ function scrollToBottom() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .thread-panel {
   --chat-side-panel-width: 380px;
   width: var(--chat-side-panel-width);
@@ -485,7 +484,7 @@ function scrollToBottom() {
 }
 
 .thread-panel-header {
-  padding: 14px 16px 8px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4) var(--astrbot-space-2);
 }
 
 .thread-panel-title {
@@ -504,8 +503,8 @@ function scrollToBottom() {
 }
 
 .thread-selected-text {
-  margin: 4px 16px 12px;
-  padding: 12px 14px;
+  margin: var(--astrbot-space-1) var(--astrbot-space-4) var(--astrbot-space-3);
+  padding: var(--astrbot-space-3) var(--astrbot-space-3-5);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
   background: rgba(var(--v-theme-on-surface), 0.035);
   border-radius: 18px;
@@ -520,7 +519,7 @@ function scrollToBottom() {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 14px 12px;
+  padding: 0 var(--astrbot-space-3-5) var(--astrbot-space-3);
 }
 
 .thread-composer {
@@ -553,7 +552,7 @@ function scrollToBottom() {
 .thread-send-button {
   height: 40px;
   min-height: 40px;
-  padding: 0 14px;
+  padding: 0 var(--astrbot-space-3-5);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
   border-radius: var(--astrbot-radius-pill);
   color: var(--astrbot-color-on-surface);

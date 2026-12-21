@@ -436,7 +436,7 @@ watch(
 );
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .persona-form-card {
   overflow: hidden;
   border-radius: var(--astrbot-radius-lg);

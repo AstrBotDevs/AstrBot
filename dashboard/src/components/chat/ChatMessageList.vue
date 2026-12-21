@@ -979,7 +979,7 @@ function formatDuration(seconds: number) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .chat-message-list {
   container: chat-messages / inline-size;
   --chat-border: rgba(var(--v-border-color), 0.16);
@@ -995,7 +995,7 @@ function formatDuration(seconds: number) {
 .messages-list {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: var(--astrbot-space-5-5);
 }
 
 .message-row {
@@ -1030,7 +1030,7 @@ function formatDuration(seconds: number) {
   max-width: 100%;
   gap: var(--astrbot-space-2-5);
   margin-bottom: var(--astrbot-space-2);
-  padding: 2px 2px 4px;
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-0-5) var(--astrbot-space-1);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
@@ -1129,7 +1129,7 @@ function formatDuration(seconds: number) {
 
 .sent-attachment-ext {
   max-width: 58px;
-  font-size: 10px;
+  font-size: var(--astrbot-font-size-xxs);
   font-weight: var(--astrbot-weight-bold);
   line-height: 12px;
   color: var(--attachment-color);
@@ -1161,14 +1161,14 @@ function formatDuration(seconds: number) {
 
 .message-bubble {
   border-radius: var(--astrbot-radius-md);
-  padding: 10px 14px;
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-3-5);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
 .message-bubble.user {
   color: var(--astrbot-color-text);
-  padding: 12px 18px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-4-5);
   font-size: 15px;
   max-width: 100%;
   border-radius: var(--astrbot-radius-xl);
@@ -1211,7 +1211,7 @@ function formatDuration(seconds: number) {
 
 .inline-message-editor-action {
   min-height: 34px;
-  padding: 0 14px;
+  padding: 0 var(--astrbot-space-3-5);
   border-radius: 14px;
 }
 
@@ -1464,7 +1464,7 @@ function formatDuration(seconds: number) {
 }
 
 .variant-thread .messages-list {
-  gap: 14px;
+  gap: var(--astrbot-space-3-5);
 }
 
 .variant-thread .message-stack {
@@ -1517,7 +1517,7 @@ function formatDuration(seconds: number) {
 
 @media (max-width: 760px) {
   .messages-list {
-    gap: 18px;
+    gap: var(--astrbot-space-4-5);
   }
 
   .message-row.from-bot {
@@ -1561,7 +1561,7 @@ function formatDuration(seconds: number) {
   }
 
   .message-bubble.user {
-    padding: 10px 14px;
+    padding: var(--astrbot-space-2-5) var(--astrbot-space-3-5);
   }
 
   .inline-message-editor {

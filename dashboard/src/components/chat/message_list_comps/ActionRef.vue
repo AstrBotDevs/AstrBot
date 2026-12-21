@@ -60,7 +60,7 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .refs-container {
   min-height: 24px;
   padding: 0 var(--astrbot-space-1-5);
@@ -104,7 +104,7 @@ export default {
 }
 
 .ref-initial {
-  font-size: 10px;
+  font-size: var(--astrbot-font-size-xxs);
   font-weight: var(--astrbot-weight-semibold);
   color: white;
   user-select: none;

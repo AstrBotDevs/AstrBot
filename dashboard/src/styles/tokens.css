@@ -4,11 +4,13 @@
   --astrbot-font-cjk-mono: "PingFang SC", "PingFang TC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei";
   --astrbot-font-body: "Outfit", "Noto Sans", var(--astrbot-font-cjk-sans), sans-serif;
   --astrbot-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, "Roboto Mono", "Helvetica Neue", monospace;
+  --astrbot-font-size-xxs: 10px;
   --astrbot-font-size-xs: 11px;
   --astrbot-font-size-sm: 12px;
   --astrbot-font-size-md: 13px;
   --astrbot-font-size-body: 14px;
   --astrbot-font-size-lg: 16px;
+  --astrbot-font-size-xl: 18px;
   --astrbot-weight-medium: 500;
   --astrbot-weight-semibold: 600;
   --astrbot-weight-bold: 700;
@@ -20,8 +22,11 @@
   --astrbot-space-2: 8px;
   --astrbot-space-2-5: 10px;
   --astrbot-space-3: 12px;
+  --astrbot-space-3-5: 14px;
   --astrbot-space-4: 16px;
+  --astrbot-space-4-5: 18px;
   --astrbot-space-5: 20px;
+  --astrbot-space-5-5: 22px;
   --astrbot-space-6: 24px;
 
   --astrbot-radius-xs: 4px;

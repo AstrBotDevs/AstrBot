@@ -149,7 +149,7 @@
                                     <div v-if="checkResult?.backup_time && checkResult?.backup_time !== '未知'" class="mb-2">
                                         <strong>{{ t('features.settings.backup.import.version.backupTime') }}:</strong> {{ formatISODate(checkResult?.backup_time) }}
                                     </div>
-                                    <div class="mt-3" style="white-space: pre-line;">{{ versionAlertMessage }}</div>
+                                    <div class="mt-3 text-pre-line">{{ versionAlertMessage }}</div>
                                 </div>
                             </v-alert>
 
@@ -182,7 +182,7 @@
                                 <div v-for="(warning, idx) in checkResult.warnings" :key="idx">{{ warning }}</div>
                             </v-alert>
 
-                            <div class="d-flex justify-center align-center mt-4" style="gap: 16px;">
+                            <div class="d-flex justify-center align-center mt-4 ga-4">
                                 <v-btn
                                     color="grey-darken-1"
                                     variant="text"
@@ -884,7 +884,7 @@ const open = () => {
 defineExpose({ open })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .v-list-item {
     border-bottom: 1px solid rgba(0, 0, 0, 0.08);
 }

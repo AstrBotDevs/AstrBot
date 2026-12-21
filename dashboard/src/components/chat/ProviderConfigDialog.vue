@@ -32,7 +32,7 @@ const dialog = computed({
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .provider-config-dialog {
   width: 100%;
   height: 100%;

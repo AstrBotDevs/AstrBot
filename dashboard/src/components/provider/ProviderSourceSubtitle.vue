@@ -20,12 +20,12 @@ defineProps<{
 }>()
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .source-subtitle {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 14px;
+  gap: var(--astrbot-space-1) var(--astrbot-space-3-5);
 }
 
 .source-subtitle > span {

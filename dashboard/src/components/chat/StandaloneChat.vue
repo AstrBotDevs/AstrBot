@@ -586,7 +586,7 @@ function closeImage() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .standalone-chat {
   --standalone-muted: rgba(var(--v-theme-on-surface), 0.62);
   height: 100%;
@@ -639,7 +639,7 @@ function closeImage() {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px 22px 14px;
+  padding: var(--astrbot-space-5) var(--astrbot-space-5-5) var(--astrbot-space-3-5);
 }
 
 .standalone-state {
@@ -657,7 +657,7 @@ function closeImage() {
 }
 
 .message-list {
-  gap: 18px;
+  gap: var(--astrbot-space-4-5);
   font-weight: 410;
 }
 
@@ -685,13 +685,13 @@ function closeImage() {
 
 .message-bubble {
   border-radius: var(--astrbot-radius-md);
-  padding: 10px 14px;
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-3-5);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
 .message-bubble.user {
-  padding: 12px 18px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-4-5);
   border-radius: var(--astrbot-radius-xl);
   background: rgba(var(--v-theme-primary), 0.16);
 }

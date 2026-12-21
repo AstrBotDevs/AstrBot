@@ -448,7 +448,7 @@ onMounted(() => {
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .document-detail-page {
   padding: var(--astrbot-space-6);
   max-width: 1040px;

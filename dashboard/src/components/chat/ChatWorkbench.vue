@@ -159,7 +159,6 @@
 
 <script setup lang="ts">
 import { nextTick, ref, watch } from "vue";
-import "./chatPanelTransition.css";
 import { useDisplay } from "vuetify";
 import {
   File,
@@ -313,7 +312,7 @@ async function navigateTabs(event: KeyboardEvent, id: string) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .chat-workbench {
   --chat-side-panel-width: var(
     --astrbot-workbench-width,

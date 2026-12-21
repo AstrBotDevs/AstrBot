@@ -348,7 +348,7 @@ watch(
 )
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .file-dialog-card {
   height: 70vh;
   box-shadow: none;
@@ -360,7 +360,7 @@ watch(
 }
 
 .file-dialog-actions {
-  padding: 16px 24px 20px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-6) var(--astrbot-space-5);
 }
 
 .upload-hint {

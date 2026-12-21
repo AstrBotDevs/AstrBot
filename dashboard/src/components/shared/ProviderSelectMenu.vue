@@ -922,7 +922,7 @@ watch(providerDrawer, (isOpen, wasOpen) => {
 defineExpose({ getCurrentSelection });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .provider-select-menu {
   max-width: 100%;
 }
@@ -1022,15 +1022,11 @@ defineExpose({ getCurrentSelection });
 .provider-menu-card {
   width: min(420px, calc(100vw - 24px));
   overflow: hidden;
-  border: 1px solid var(--astrbot-color-divider);
-  border-radius: 14px !important;
   background: var(--astrbot-color-surface);
-  box-shadow: var(--astrbot-menu-shadow) !important;
 }
 
-:global(.v-overlay.v-menu .v-overlay__content > .provider-menu-card) {
+.v-overlay.v-menu .v-overlay__content > .provider-menu-card {
   border: 1px solid var(--astrbot-color-divider) !important;
-  box-shadow: var(--astrbot-menu-shadow) !important;
 }
 
 .provider-menu-body {
@@ -1088,7 +1084,7 @@ defineExpose({ getCurrentSelection });
 }
 
 .selected-provider-label {
-  padding: 2px 8px 6px;
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-2) var(--astrbot-space-1-5);
   color: rgba(var(--v-theme-on-surface), 0.55);
   font-size: var(--astrbot-font-size-sm);
 }
@@ -1196,7 +1192,7 @@ defineExpose({ getCurrentSelection });
   border-radius: var(--astrbot-radius-pill);
   background: var(--astrbot-color-hover);
   color: rgba(var(--v-theme-on-surface), 0.72);
-  font-size: 10px;
+  font-size: var(--astrbot-font-size-xxs);
   font-weight: 650;
   line-height: 16px;
 }
@@ -1241,7 +1237,7 @@ defineExpose({ getCurrentSelection });
 }
 
 .provider-drawer-header {
-  padding: 16px 20px 12px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-5) var(--astrbot-space-3);
 }
 
 .provider-drawer-content {
@@ -1298,4 +1294,4 @@ defineExpose({ getCurrentSelection });
 }
 </style>
 
-<style scoped src="@/styles/config-form.css"></style>
+<style lang="scss" scoped src="@/styles/config-form.scss"></style>

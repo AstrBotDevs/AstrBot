@@ -1,8 +1,8 @@
 <template>
-  <div class="d-flex align-center justify-space-between" style="gap: 8px;">
-    <div style="flex: 1; min-width: 0; overflow: hidden;">
+  <div class="d-flex align-center justify-space-between ga-2">
+    <div class="overflow-hidden" style="flex: 1; min-width: 0">
       <span v-if="!modelValue || (Array.isArray(modelValue) && modelValue.length === 0)" 
-            style="color: rgb(var(--v-theme-primaryText));">
+            class="text-primaryText">
         {{ tm('knowledgeBaseSelector.notSelected') }}
       </span>
       <div v-else class="d-flex flex-wrap ga-1">
@@ -19,7 +19,7 @@
         </v-chip>
       </div>
     </div>
-    <v-btn size="small" color="primary" variant="tonal" @click="openDialog" style="flex-shrink: 0;">
+    <v-btn size="small" color="primary" variant="tonal" @click="openDialog" class="flex-shrink-0">
       {{ buttonText || tm('knowledgeBaseSelector.buttonText') }}
     </v-btn>
   </div>
@@ -31,7 +31,7 @@
         {{ tm('knowledgeBaseSelector.dialogTitle') }}
       </v-card-title>
       
-      <v-card-text class="pa-0" style="max-height: 400px; overflow-y: auto;">
+      <v-card-text class="pa-0 overflow-y-auto" style="max-height: 400px">
         <v-progress-linear v-if="loading" indeterminate color="primary"></v-progress-linear>
         
         <!-- 知识库列表 -->
@@ -201,7 +201,7 @@ function goToKnowledgeBasePage() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .v-list-item {
   transition: all 0.2s ease;
 }

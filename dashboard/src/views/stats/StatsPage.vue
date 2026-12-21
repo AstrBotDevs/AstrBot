@@ -121,7 +121,7 @@
           <section class="token-side-column">
             <section class="stat-card token-total-card">
               <div class="card-label">{{ t('modelTotal.title', { range: rangeLabel }) }}</div>
-              <div class="token-total-value d-flex flex-wrap align-baseline ga-2">{{ formatNumber(providerStats?.range_total_tokens ?? 0) }} <span style="font-size: 18px;">{{ t('units.tokens') }}</span></div>
+              <div class="token-total-value d-flex flex-wrap align-baseline ga-2">{{ formatNumber(providerStats?.range_total_tokens ?? 0) }} <span style="font-size: var(--astrbot-font-size-xl);">{{ t('units.tokens') }}</span></div>
               <div class="card-note">{{ t('modelTotal.callCount', { count: formatNumber(providerStats?.range_total_calls ?? 0) }) }}</div>
               <div class="token-meta-list">
                 <div class="token-meta-item">
@@ -747,7 +747,7 @@ onBeforeUnmount(() => {
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .stats-page {
   --stats-bg: var(--astrbot-color-background);
   --stats-surface: var(--astrbot-color-surface);
@@ -834,7 +834,7 @@ onBeforeUnmount(() => {
 .overview-card {
   isolation: isolate;
   overflow: hidden;
-  padding: 20px 20px 18px;
+  padding: var(--astrbot-space-5) var(--astrbot-space-5) var(--astrbot-space-4-5);
   position: relative;
 }
 
@@ -898,7 +898,7 @@ onBeforeUnmount(() => {
 .system-card,
 .provider-list-card,
 .token-total-card {
-  padding: 22px;
+  padding: var(--astrbot-space-5-5);
 }
 
 .card-head {
@@ -906,7 +906,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   align-items: flex-start;
   gap: var(--astrbot-space-5);
-  margin-bottom: 18px;
+  margin-bottom: var(--astrbot-space-4-5);
 }
 
 .section-toolbar {
@@ -917,12 +917,12 @@ onBeforeUnmount(() => {
 
 .card-head-actions {
   align-items: flex-start;
-  gap: 14px;
+  gap: var(--astrbot-space-3-5);
   flex-wrap: wrap;
 }
 
 .card-head.compact {
-  margin-bottom: 14px;
+  margin-bottom: var(--astrbot-space-3-5);
 }
 
 .section-title {
@@ -950,7 +950,7 @@ onBeforeUnmount(() => {
 }
 
 .system-metric + .system-metric {
-  margin-top: 18px;
+  margin-top: var(--astrbot-space-4-5);
 }
 
 .system-row,
@@ -971,7 +971,7 @@ onBeforeUnmount(() => {
 .system-meta-list {
   margin-top: var(--astrbot-space-5);
   border-top: 1px solid var(--stats-border);
-  padding-top: 14px;
+  padding-top: var(--astrbot-space-3-5);
 }
 
 .stats-page.is-dark .system-meta-list {
@@ -1061,9 +1061,9 @@ onBeforeUnmount(() => {
 }
 
 .token-meta-list {
-  margin-top: 18px;
+  margin-top: var(--astrbot-space-4-5);
   border-top: 1px solid var(--stats-border);
-  padding-top: 14px;
+  padding-top: var(--astrbot-space-3-5);
   display: grid;
   gap: var(--astrbot-space-2-5);
 }
@@ -1233,7 +1233,7 @@ onBeforeUnmount(() => {
   .system-card,
   .provider-list-card,
   .token-total-card {
-    padding: 18px;
+    padding: var(--astrbot-space-4-5);
     border-radius: 14px;
   }
 }

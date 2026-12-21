@@ -675,7 +675,17 @@ watch(
 );
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+.v-btn-toggle .v-btn {
+  transition: all 0.3s ease !important;
+  opacity: 0.7;
+
+  &.v-btn--active {
+    opacity: 1;
+    font-weight: var(--astrbot-weight-semibold);
+  }
+}
+
 .mapping-card > .v-card-text {
   flex: 1;
   min-height: 0;

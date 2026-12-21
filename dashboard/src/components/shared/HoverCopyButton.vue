@@ -49,7 +49,7 @@ async function copy(event) {
 onBeforeUnmount(() => clearTimeout(resetTimer));
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .hover-copy-button {
   position: absolute;
   transition: none;

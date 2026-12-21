@@ -112,7 +112,7 @@ onMounted(async () => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .ipython-tool-block {
     margin-bottom: var(--astrbot-space-3);
     margin-top: var(--astrbot-space-1-5);

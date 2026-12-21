@@ -191,7 +191,7 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .umo-display {
   display: flex;
   align-items: center;

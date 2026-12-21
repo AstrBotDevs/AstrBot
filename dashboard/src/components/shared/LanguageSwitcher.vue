@@ -4,7 +4,7 @@
       <v-btn
         v-bind="activatorProps"
         :variant="props.variant === 'header' ? 'flat' : 'text'"
-        :color="props.variant === 'header' ? 'var(--v-theme-surface)' : undefined"
+        :color="props.variant === 'header' ? 'var(--astrbot-color-surface)' : undefined"
         :rounded="props.variant === 'header' ? 'sm' : undefined"
         icon
         size="small"
@@ -12,7 +12,7 @@
       >
         <v-icon 
           size="18"
-          :color="props.variant === 'default' ? 'rgb(var(--v-theme-primary))' : undefined"
+          :color="props.variant === 'default' ? 'var(--astrbot-color-primary)' : undefined"
         >
           mdi-translate
         </v-icon>
@@ -71,7 +71,7 @@ const changeLanguage = async (langCode: string) => {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .language-flag {
   font-size: var(--astrbot-font-size-lg);
   margin-right: var(--astrbot-space-2);

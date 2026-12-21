@@ -186,7 +186,7 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-view-card {
   margin: var(--astrbot-space-3) 0;
   overflow: hidden;

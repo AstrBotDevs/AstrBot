@@ -139,7 +139,7 @@ async function handleDeleteSession(session: Session) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .project-sessions-container {
   height: 100%;
   box-sizing: border-box;
@@ -154,7 +154,7 @@ async function handleDeleteSession(session: Session) {
   flex: 0 0 auto;
   width: var(--chat-content-width, 76%);
   max-width: var(--chat-content-max-width, 760px);
-  margin: 0 auto 18px;
+  margin: 0 auto var(--astrbot-space-4-5);
 }
 
 .project-title-row {
@@ -210,7 +210,7 @@ async function handleDeleteSession(session: Session) {
 .project-input-slot {
   flex: 0 0 auto;
   width: 100%;
-  padding-top: 18px;
+  padding-top: var(--astrbot-space-4-5);
 }
 
 .project-sessions-list {

@@ -62,7 +62,7 @@ const getPermissionLabel = (permission?: string | null): string => {
       </template>
 
       <template #item.description="{ item }">
-        <div class="text-body-2 text-medium-emphasis" style="max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="item.description">
+        <div class="text-body-2 text-medium-emphasis text-truncate" style="max-width: 320px" :title="item.description">
           {{ item.description || '-' }}
         </div>
       </template>
@@ -71,7 +71,7 @@ const getPermissionLabel = (permission?: string | null): string => {
         <v-chip v-if="item.registered === false" size="small" variant="tonal">
           {{ tmTool('functionTools.table.unregistered') }}
         </v-chip>
-        <div v-else class="text-body-2 text-medium-emphasis" style="max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="item.origin_name">
+        <div v-else class="text-body-2 text-medium-emphasis text-truncate" style="max-width: 180px" :title="item.origin_name">
           {{ item.origin_name || '-' }}
         </div>
       </template>
@@ -182,7 +182,7 @@ const getPermissionLabel = (permission?: string | null): string => {
   </v-card>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .param-table {
   border: 1px solid rgba(0, 0, 0, 0.06);
   border-radius: var(--astrbot-radius-md);

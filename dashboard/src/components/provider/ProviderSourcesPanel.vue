@@ -250,7 +250,7 @@ const selectSourceByValue = (value) => {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .provider-sources-panel {
   height: 100%;
   min-height: 0;
@@ -261,7 +261,7 @@ const selectSourceByValue = (value) => {
   align-items: center;
   flex: 0 0 auto;
   gap: var(--astrbot-space-3);
-  padding: 24px 20px 16px;
+  padding: var(--astrbot-space-6) var(--astrbot-space-5) var(--astrbot-space-4);
   position: relative;
 }
 
@@ -288,7 +288,7 @@ const selectSourceByValue = (value) => {
 }
 
 .provider-sources-mobile {
-  padding: 8px 20px 16px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-5) var(--astrbot-space-4);
 }
 
 .provider-sources-mobile-select {
@@ -318,7 +318,7 @@ const selectSourceByValue = (value) => {
   min-height: 0;
   overscroll-behavior: contain;
   overflow-y: auto;
-  padding: 6px 12px 16px;
+  padding: var(--astrbot-space-1-5) var(--astrbot-space-3) var(--astrbot-space-4);
   display: flex;
   flex-direction: column;
   gap: var(--astrbot-space-1);
@@ -428,7 +428,7 @@ const selectSourceByValue = (value) => {
 
 @container provider-workbench (max-width: 600px) {
   .provider-sources-head {
-    padding: 14px 20px;
+    padding: var(--astrbot-space-3-5) var(--astrbot-space-5);
     flex-direction: column;
     align-items: stretch;
     gap: var(--astrbot-space-2-5);

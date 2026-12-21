@@ -99,7 +99,7 @@ function selectEmoji(emoji: string) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .emoji-picker-trigger {
   display: inline-flex;
   align-items: center;
@@ -144,7 +144,7 @@ function selectEmoji(emoji: string) {
   border-radius: var(--astrbot-radius-xs);
   background: transparent;
   cursor: pointer;
-  font-size: 18px;
+  font-size: var(--astrbot-font-size-xl);
 }
 
 .emoji-category-tab:hover,

@@ -51,7 +51,7 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .folder-card {
     cursor: pointer;
     transition: all 0.2s ease;

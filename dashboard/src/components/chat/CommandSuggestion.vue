@@ -149,7 +149,7 @@ function handleMouseLeave() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .command-suggestion-panel {
   background: #ffffff;
   border: 1px solid #e0e0e0;
@@ -239,10 +239,7 @@ function handleMouseLeave() {
 .command-suggestion-hint span {
   white-space: nowrap;
 }
-</style>
 
-<!-- 非 scoped 样式：tooltip 通过 Teleport 渲染到 body，scoped 无法生效 -->
-<style>
 .command-tooltip {
   max-width: 360px;
   padding: var(--astrbot-space-2) var(--astrbot-space-3);

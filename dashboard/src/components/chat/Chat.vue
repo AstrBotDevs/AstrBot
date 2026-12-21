@@ -227,7 +227,7 @@
         </section>
       </div>
 
-      <div class="sidebar-footer">
+      <div class="sidebar-footer" :class="{ 'd-flex justify-center ga-2': isSidebarCollapsed }">
         <v-btn
           class="settings-btn"
           :class="{ 'icon-only': isSidebarCollapsed }"
@@ -2336,7 +2336,9 @@ async function stopCurrentSession() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "./chatPanelTransition";
+
 .chat-ui {
   /* Side panels live inside .chat-main, which already starts below the 40px
      window toolbar. Keep them flush with the content area's top edge. */
@@ -2436,8 +2438,7 @@ async function stopCurrentSession() {
   opacity: 0.35;
 }
 /* Follow the pointer without the drawer and page width animations. */
-.chat-sidebar.resizing,
-:global(.v-application:has(.chat-sidebar.resizing) .v-main) {
+.chat-sidebar.resizing {
   transition: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2450,10 +2451,6 @@ async function stopCurrentSession() {
   display: flex;
   flex-direction: column;
   height: 100%;
-}
-
-/* The header draws across the whole width, above the full-height chat sidebar. */
-:global(.chat-sidebar .v-navigation-drawer__content) {
   /* Seat the brand's top edge at the content area's top edge, fully below the toolbar. */
   padding-top: calc(var(--astrbot-toolbar-height, 42px) - 10px);
   box-sizing: border-box;
@@ -2461,22 +2458,22 @@ async function stopCurrentSession() {
 
 /* Off macOS the chat sidebar owns the top-left corner, so the brand sits in the
    toolbar band itself instead of clearing it. */
-:global(html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar .v-navigation-drawer__content) {
+html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar :deep(.v-navigation-drawer__content) {
   padding-top: var(--astrbot-space-1);
 }
 
-:global(html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar .chat-sidebar-brand) {
+html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar .chat-sidebar-brand {
   min-height: var(--astrbot-toolbar-height, 42px);
 }
 
 /* On macOS the chat sidebar stays transparent; the shared tint is painted behind it. */
-:global(html[data-astrbot-desktop-platform='macos'] .chat-sidebar) {
+html[data-astrbot-desktop-platform='macos'] .chat-sidebar {
   background: transparent !important;
 }
 
 /* A temporary (mobile) drawer floats above the page, so the vibrancy
    transparency would let content bleed through; keep it opaque instead. */
-:global(html[data-astrbot-desktop-platform='macos'] .chat-sidebar.v-navigation-drawer--temporary) {
+html[data-astrbot-desktop-platform='macos'] .chat-sidebar.v-navigation-drawer--temporary {
   background: var(--astrbot-chrome-bg, var(--astrbot-color-surface)) !important;
   box-shadow: var(--astrbot-drawer-shadow) !important;
   z-index: 1007 !important;
@@ -2484,23 +2481,8 @@ async function stopCurrentSession() {
 
 /* Off macOS the chat sidebar is opaque and owns the top-left corner: it must paint
    above the header's left zone so the brand stays visible in the toolbar band. */
-:global(html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar) {
+html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
   z-index: 1007 !important;
-}
-
-/* The dark chat sidebar uses its own palette; match the corner notch to it. */
-:global(html:not([data-astrbot-desktop-platform='macos']) .v-application.v-theme--PurpleThemeDark .v-main.chat-main) {
-  background-image: linear-gradient(
-    to right,
-    var(--astrbot-chrome-bg, #242424) 0 calc(var(--v-layout-left) + 12px),
-    transparent calc(var(--v-layout-left) + 12px) 100%
-  ) !important;
-}
-
-/* The chat header is in-flow, so the old absolute-header top offset is dead space;
-   drop it so the sub-header sits directly under the toolbar band. */
-:global(.chat-main) {
-  padding-top: 0 !important;
 }
 
 .sidebar-page-navigation .sidebar-top > :not(.chat-sidebar-brand),
@@ -2582,13 +2564,13 @@ async function stopCurrentSession() {
 }
 
 .chat-sidebar-brand-name {
-  font-size: 18px;
+  font-size: var(--astrbot-font-size-xl);
   font-weight: 800;
 }
 
 .chat-sidebar-brand-mode {
   color: var(--chat-muted);
-  font-size: 18px;
+  font-size: var(--astrbot-font-size-xl);
   font-weight: var(--astrbot-weight-medium);
 }
 
@@ -2733,11 +2715,6 @@ async function stopCurrentSession() {
   line-height: 20px;
 }
 
-.chat-sidebar.collapsed .sidebar-footer {
-  display: flex;
-  justify-content: center;
-}
-
 .new-chat-btn:hover,
 .settings-btn:hover {
   background: var(--chat-session-active-bg);
@@ -2751,7 +2728,7 @@ async function stopCurrentSession() {
 .sidebar-content {
   flex: 1;
   overflow-y: auto;
-  padding: 2px 16px 12px;
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-4) var(--astrbot-space-3);
 }
 
 .sidebar-section {
@@ -2885,13 +2862,13 @@ async function stopCurrentSession() {
 
 .sidebar-footer {
   margin-top: auto;
-  padding: 10px 16px 14px;
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-4) var(--astrbot-space-3-5);
 }
 
 .chat-sidebar.collapsed .sidebar-footer {
   width: 56px;
   box-sizing: border-box;
-  padding-inline: var(--astrbot-space-2-5);
+  padding: var(--astrbot-space-3) var(--astrbot-space-2-5) var(--astrbot-space-4-5);
 }
 
 .chat-main {
@@ -2902,7 +2879,6 @@ async function stopCurrentSession() {
   flex-direction: column;
   position: relative;
   box-sizing: border-box;
-  padding-top: 50px;
 }
 
 .provider-workspace-shell {
@@ -3062,7 +3038,7 @@ async function stopCurrentSession() {
 
 .thread-selection-button {
   min-height: 34px;
-  padding: 0 14px;
+  padding: 0 var(--astrbot-space-3-5);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
   border-radius: var(--astrbot-radius-pill);
   background: var(--astrbot-color-surface);
@@ -3078,7 +3054,7 @@ async function stopCurrentSession() {
   z-index: 3;
   isolation: isolate;
   background: transparent;
-  padding: 0 0 18px;
+  padding: 0 0 var(--astrbot-space-4-5);
 }
 
 .scroll-to-bottom {

@@ -1065,7 +1065,7 @@ defineExpose({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .input-area {
   padding: 0 var(--astrbot-space-4);
   background-color: transparent;
@@ -1238,7 +1238,7 @@ defineExpose({
 
 .reply-preview {
   padding: var(--astrbot-space-2) var(--astrbot-space-4);
-  margin: 8px 8px 0 8px;
+  margin: var(--astrbot-space-2) var(--astrbot-space-2) 0 var(--astrbot-space-2);
   background-color: rgba(var(--v-theme-primary), 0.06);
   border-radius: var(--astrbot-radius-lg);
   max-height: 500px;
@@ -1317,7 +1317,7 @@ defineExpose({
 .attachments-preview {
   gap: var(--astrbot-space-2-5);
   margin: var(--astrbot-space-2-5) var(--astrbot-space-3) 0;
-  padding: 2px 2px 4px;
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-0-5) var(--astrbot-space-1);
   flex-wrap: nowrap;
   overflow-x: auto;
   overflow-y: hidden;
@@ -1406,7 +1406,7 @@ defineExpose({
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10px;
+  font-size: var(--astrbot-font-size-xxs);
   font-weight: var(--astrbot-weight-bold);
   line-height: 12px;
   color: var(--attachment-color);

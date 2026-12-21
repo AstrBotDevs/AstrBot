@@ -15,14 +15,11 @@
         </ThinkingIndicator>
         <template v-else>{{ reasoningTitle }}</template>
       </span>
-      <ChevronRight
+      <ProcessChevron
         :size="20"
+        :expanded="isExpanded"
         :stroke-width="1.75"
-        aria-hidden="true"
-        class="reasoning-icon process-chevron"
-        :class="{
-          'is-expanded': isExpanded,
-        }"
+        class="align-self-center"
       />
     </button>
 
@@ -47,9 +44,8 @@
 </template>
 
 <script setup lang="ts">
-import "@/components/chat/message_list_comps/processCollapse.css";
 import { computed, ref, watch } from "vue";
-import { ChevronRight } from "@lucide/vue";
+import ProcessChevron from "./ProcessChevron.vue";
 import {
   reasoningActivityCounts,
   reasoningActivityTitle,
@@ -102,7 +98,9 @@ const reasoningTitle = computed(() =>
 );
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "./processCollapse";
+
 .reasoning-block {
   margin: var(--astrbot-space-1-5) 0;
   max-width: 100%;
@@ -113,17 +111,10 @@ const reasoningTitle = computed(() =>
 
 .reasoning-header {
   width: fit-content;
-  max-width: 100%;
-  border: 0;
-  padding: 0;
-  background: transparent;
   color: inherit;
-  cursor: pointer;
   user-select: none;
-  font: inherit;
   font-size: 1rem;
   line-height: 1.7;
-  text-align: left;
 }
 
 @media (min-width: 761px) {
@@ -131,16 +122,6 @@ const reasoningTitle = computed(() =>
     font-size: 0.9375rem;
     line-height: 1.75;
   }
-}
-
-.reasoning-header:hover {
-  color: rgba(var(--v-theme-on-surface), 0.88);
-}
-
-.reasoning-icon {
-  color: currentcolor;
-  flex-shrink: 0;
-  align-self: center;
 }
 
 .reasoning-title {

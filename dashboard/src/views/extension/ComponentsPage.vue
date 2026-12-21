@@ -14,7 +14,7 @@ const { tm } = useModuleI18n("features/extension");
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-section-page {
   padding: 0 var(--astrbot-space-3);
   width: 100%;

@@ -12,7 +12,6 @@
 <script setup lang="ts">
 import { computed, provide } from "vue";
 import MarkdownContent from "@/components/shared/MarkdownContent.vue";
-import "@/components/chat/chatMarkdown.css";
 
 const props = defineProps<{
   content: string;

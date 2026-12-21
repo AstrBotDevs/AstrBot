@@ -1,21 +1,17 @@
 <script setup lang="ts">
 import AuthLogin from '../authForms/AuthLogin.vue';
-import LanguageSwitcher from '@/components/shared/LanguageSwitcher.vue';
+import AuthAppearanceControls from './AuthAppearanceControls.vue';
 import { computed, onMounted, ref } from 'vue';
 import { useAuthStore } from '@/stores/auth';
 import { useRouter } from 'vue-router';
-import { useCustomizerStore } from "@/stores/customizer";
 import { useModuleI18n } from '@/i18n/composables';
-import { useTheme } from 'vuetify';
 import { authApi, publicApi, type PublicVersionData } from '@/api/v1';
 import { getPluginInstallReturnUrl } from '@/utils/pluginInstallLink.mjs';
 
 const cardVisible = ref(false);
 const router = useRouter();
 const authStore = useAuthStore();
-const customizer = useCustomizerStore();
 const { tm: t } = useModuleI18n('features/auth');
-const theme = useTheme();
 const authLoginRef = ref<InstanceType<typeof AuthLogin> | null>(null);
 const publicVersions = ref<PublicVersionData | null>(null);
 const versionDialogVisible = ref(false);
@@ -27,23 +23,6 @@ const logoTitle = computed(() => {
     return t('logo.totpTitle');
   }
   return t('logo.title');
-});
-
-const themeOptions = [
-  { mode: 'light'  as const, icon: 'mdi-white-balance-sunny', labelKey: 'theme.light'  },
-  { mode: 'dark'   as const, icon: 'mdi-weather-night',       labelKey: 'theme.dark'   },
-  { mode: 'system' as const, icon: 'mdi-sync',                labelKey: 'theme.system' },
-] as const;
-
-function setThemeMode(mode: 'light' | 'dark' | 'system') {
-  customizer.SET_THEME_MODE(mode);
-  theme.global.name.value = customizer.uiTheme;
-}
-
-const currentThemeIcon = computed(() => {
-  if (customizer.themeMode === 'dark') return 'mdi-weather-night';
-  if (customizer.themeMode === 'system') return 'mdi-sync';
-  return 'mdi-white-balance-sunny';
 });
 
 const versionValues = computed(() => {
@@ -168,63 +147,10 @@ onMounted(async () => {
       <v-card-title>
         <div class="d-flex justify-space-between align-center w-100">
           <img width="80" src="/favicon.svg" alt="AstrBot Logo">
-          <div class="d-flex align-center ga-1">
-            <LanguageSwitcher />
-            <v-divider vertical class="mx-1"
-              style="height: 24px !important; opacity: 0.9 !important; align-self: center !important; border-color: rgba(var(--v-theme-primary), 0.45) !important;"></v-divider>
-
-            <!-- 主题切换下拉菜单 -->
-            <v-menu
-              open-on-click
-              location="bottom center"
-              offset="6"
-            >
-              <template v-slot:activator="{ props: themeMenuProps }">
-                <v-btn
-                  v-bind="themeMenuProps"
-                  class="theme-toggle-btn"
-                  icon
-                  variant="text"
-                  size="small"
-                >
-                  <v-icon size="18" :color="'rgb(var(--v-theme-primary))'">
-                    {{ currentThemeIcon }}
-                  </v-icon>
-                  <v-tooltip activator="parent" location="top">
-                    {{ t('theme.title') }}
-                  </v-tooltip>
-                </v-btn>
-              </template>
-
-              <v-card
-                class="styled-menu-card"
-                style="min-width: 150px"
-                elevation="8"
-                rounded="lg"
-              >
-                <v-list density="compact" class="styled-menu-list pa-1">
-                  <v-list-item
-                    v-for="option in themeOptions"
-                    :key="option.mode"
-                    @click="setThemeMode(option.mode)"
-                    :class="{
-                      'styled-menu-item-active': customizer.themeMode === option.mode,
-                    }"
-                    class="styled-menu-item"
-                    rounded="md"
-                  >
-                    <template v-slot:prepend>
-                      <v-icon size="16" style="margin-right: 8px; opacity: 0.85;">{{ option.icon }}</v-icon>
-                    </template>
-                    <v-list-item-title>{{ t(option.labelKey) }}</v-list-item-title>
-                  </v-list-item>
-                </v-list>
-              </v-card>
-            </v-menu>
-          </div>
+          <AuthAppearanceControls />
         </div>
         <div class="ml-2" style="font-size: 26px;">{{ logoTitle }}</div>
-        <div v-if="authLoginRef?.stage !== 'totp' && authLoginRef?.stage !== 'recovery'" class="mt-2 ml-2" style="font-size: 14px; color: grey;">{{ t('logo.subtitle') }}</div>
+        <div v-if="authLoginRef?.stage !== 'totp' && authLoginRef?.stage !== 'recovery'" class="mt-2 ml-2" style="font-size: var(--astrbot-font-size-body); color: grey;">{{ t('logo.subtitle') }}</div>
       </v-card-title>
       <v-card-text>
         <AuthLogin ref="authLoginRef" />
@@ -286,7 +212,7 @@ onMounted(async () => {
   </div>
 </template>
 
-<style lang="scss">
+<style lang="scss" scoped>
 .login-page-container {
   background-color: rgb(var(--v-theme-containerBg));
   position: relative;
@@ -311,7 +237,7 @@ onMounted(async () => {
   gap: var(--astrbot-space-1) var(--astrbot-space-2);
   justify-content: center;
   line-height: 1.45;
-  padding: 0 14px 10px;
+  padding: 0 var(--astrbot-space-3-5) var(--astrbot-space-2-5);
   text-align: center;
   font-size: var(--astrbot-font-size-sm);
 }
@@ -347,7 +273,7 @@ onMounted(async () => {
 }
 
 .version-warning-block + .version-warning-block {
-  margin-top: 14px;
+  margin-top: var(--astrbot-space-3-5);
 }
 
 .version-warning-title {

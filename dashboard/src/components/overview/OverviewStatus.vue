@@ -100,10 +100,10 @@ onMounted(() => {
 onUnmounted(() => clearInterval(refreshTimer));
 </script>
 
-<style scoped>
-.overview-status { flex-shrink: 0; height: 32px; padding-inline: 14px; font-size: var(--astrbot-font-size-md); letter-spacing: 0; }
+<style lang="scss" scoped>
+.overview-status { flex-shrink: 0; height: 32px; padding-inline: var(--astrbot-space-3-5); font-size: var(--astrbot-font-size-md); letter-spacing: 0; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin-inline-end: 9px; }
-.bot-issue { padding: 18px; border: 1px solid rgba(var(--v-theme-error), .18); border-radius: var(--astrbot-radius-xl); margin-top: var(--astrbot-space-3); }
+.bot-issue { padding: var(--astrbot-space-4-5); border: 1px solid rgba(var(--v-theme-error), .18); border-radius: var(--astrbot-radius-xl); margin-top: var(--astrbot-space-3); }
 .issue-message, .issue-traceback { white-space: pre-wrap; overflow-wrap: anywhere; }
 .issue-traceback { margin-top: var(--astrbot-space-3); padding: var(--astrbot-space-3); background: rgba(var(--v-theme-on-surface), .04); border-radius: var(--astrbot-radius-md); font-size: var(--astrbot-font-size-sm); }
 summary { cursor: pointer; color: var(--astrbot-color-primary); }

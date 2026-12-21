@@ -434,9 +434,10 @@ async function test() {
 defineExpose({ save });
 </script>
 
-<style scoped src="./onboardingActionCard.css"></style>
+<style lang="scss" scoped>
+@use "./onboardingActionCard";
+@use "@/styles/config-form";
 
-<style scoped>
 .onboarding-model {
   display: grid;
   justify-items: start;
@@ -476,7 +477,7 @@ defineExpose({ save });
 }
 
 .model-test-result {
-  padding-inline: 14px;
+  padding-inline: var(--astrbot-space-3-5);
   font-size: 0.875rem;
 }
 
@@ -486,7 +487,7 @@ defineExpose({ save });
   flex: 1 1 auto;
   min-width: 0;
   justify-content: flex-start;
-  padding-inline: 14px;
+  padding-inline: var(--astrbot-space-3-5);
   color: inherit;
   font-weight: inherit;
 }

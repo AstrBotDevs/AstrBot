@@ -92,7 +92,7 @@ watch(
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .data-workspace {
   min-width: 0;
   width: 100%;
@@ -100,7 +100,7 @@ watch(
 
 .data-tabs-scroll {
   overflow-x: auto;
-  padding: 4px 12px 8px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-3) var(--astrbot-space-2);
   scrollbar-width: none;
 }
 

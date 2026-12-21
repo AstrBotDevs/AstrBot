@@ -59,7 +59,7 @@ onMounted(fetchTraceSettings);
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .trace-page {
   height: calc(100dvh - 112px);
   margin: 0 auto;

@@ -268,9 +268,9 @@ function getSpecialSubtype(value) {
 <template>
 
 
-  <v-card v-if="shouldShowSection()" style="margin-bottom: 16px; padding-bottom: 8px; background-color: rgb(var(--v-theme-background));"
+  <v-card v-if="shouldShowSection()" class="mb-4 pb-2" style="background-color: var(--astrbot-color-background)"
     rounded="md" variant="outlined">
-    <v-card-text class="config-section" v-if="metadata[metadataKey]?.type === 'object'" style="padding-bottom: 8px;">
+    <v-card-text class="config-section pb-2" v-if="metadata[metadataKey]?.type === 'object'">
       <v-list-item-title class="config-title">
         {{ translateIfKey(metadata[metadataKey]?.description) }}
       </v-list-item-title>
@@ -472,7 +472,7 @@ function getSpecialSubtype(value) {
 
 
 
-<style scoped>
+<style lang="scss" scoped>
 .config-section {
   margin-bottom: var(--astrbot-space-1);
 }
@@ -616,7 +616,7 @@ function getSpecialSubtype(value) {
 }
 
 .collapsed-config-toggle-row {
-  padding: 8px 8px 4px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-2) var(--astrbot-space-1);
 }
 
 .collapsed-config-toggle {

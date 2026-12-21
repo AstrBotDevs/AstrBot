@@ -44,7 +44,6 @@
 </template>
 
 <script>
-import "@/components/chat/chatPanelTransition.css";
 import { useModuleI18n } from "@/i18n/composables";
 
 export default {
@@ -121,7 +120,7 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .refs-sidebar {
   --chat-side-panel-width: 360px;
   width: var(--chat-side-panel-width);
@@ -134,7 +133,7 @@ export default {
 }
 
 .sidebar-header {
-  padding: 14px 16px 8px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4) var(--astrbot-space-2);
   flex-shrink: 0;
 }
 

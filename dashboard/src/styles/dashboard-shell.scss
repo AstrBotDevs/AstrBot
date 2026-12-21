@@ -1,0 +1,27 @@
+.dashboard-page {
+  min-height: 100%;
+  background: var(--astrbot-color-background);
+}
+
+.dashboard-shell {
+  max-width: 1560px;
+  margin: 0 auto;
+  color: var(--astrbot-color-on-surface);
+  font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.dashboard-title {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.2;
+  font-weight: var(--astrbot-weight-bold);
+  letter-spacing: 0;
+}
+
+.dashboard-subtitle {
+  margin: var(--astrbot-space-1) 0 0;
+  color: rgba(var(--v-theme-on-surface), 0.68);
+  font-size: 0.875rem;
+  line-height: 1.6;
+  max-width: 860px;
+}

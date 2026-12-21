@@ -16,7 +16,7 @@
       ></v-text-field>
     </div>
     <div v-else>
-      <span v-if="!modelValue || modelValue.length === 0" style="color: rgb(var(--v-theme-primaryText));">
+      <span v-if="!modelValue || modelValue.length === 0" class="text-primaryText">
         {{ t('core.common.list.noItems') }}
       </span>
       <div v-else class="d-flex flex-wrap ga-2">
@@ -79,7 +79,7 @@
         </div>
       </v-card-text>
 
-      <v-card-text class="pa-0" style="max-height: 400px; overflow-y: auto;">
+      <v-card-text class="pa-0 overflow-y-auto" style="max-height: 400px">
         <v-list v-if="localItems.length > 0" density="compact">
           <v-list-item
             v-for="(item, index) in localItems"
@@ -358,7 +358,7 @@ function cancelBatchImport() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .v-list-item {
   transition: all 0.2s ease;
 }

@@ -1054,7 +1054,7 @@ onBeforeUnmount(() => {
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-detail-page {
   margin: 0 auto;
   max-width: 1200px;
@@ -1096,7 +1096,7 @@ onBeforeUnmount(() => {
 }
 
 .plugin-summary {
-  gap: 18px;
+  gap: var(--astrbot-space-4-5);
   margin-bottom: var(--astrbot-space-5);
   overflow-wrap: anywhere;
 }
@@ -1180,7 +1180,7 @@ onBeforeUnmount(() => {
 .plugin-facts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px 20px;
+  gap: var(--astrbot-space-3-5) var(--astrbot-space-5);
   background: var(--soft-bg);
   border-radius: var(--astrbot-radius-card);
   padding: var(--astrbot-space-4) var(--astrbot-space-5);
@@ -1220,7 +1220,7 @@ onBeforeUnmount(() => {
 .contributors {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
-  gap: 14px 12px;
+  gap: var(--astrbot-space-3-5) var(--astrbot-space-3);
 }
 
 .contributors li,
@@ -1306,7 +1306,7 @@ a.contributor:hover,
   display: flex;
   align-items: center;
   gap: var(--astrbot-space-3);
-  padding: 14px 16px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
 }
 
 .handler-list:not(.handler-list--compact) .handler-row + .handler-row {

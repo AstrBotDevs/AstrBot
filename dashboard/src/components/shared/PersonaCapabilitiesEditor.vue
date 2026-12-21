@@ -889,11 +889,11 @@ const upgradeReady = computed(
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .persona-capabilities-editor {
   display: grid;
   min-width: 0;
-  gap: 14px;
+  gap: var(--astrbot-space-3-5);
 }
 
 .persona-selection {

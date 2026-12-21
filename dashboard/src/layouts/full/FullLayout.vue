@@ -144,6 +144,7 @@ onBeforeUnmount(() => {
 <template>
   <v-locale-provider>
     <v-app
+      class="dashboard-layout"
       :theme="useCustomizerStore().uiTheme"
       :class="[
         customizer.fontTheme,
@@ -176,7 +177,7 @@ onBeforeUnmount(() => {
           }"
         >
           <div
-            class="page-content"
+            class="page-content h-100 w-100"
             :class="{
               'page-content--locked': isViewportLockedRoute || isPluginViewRoute,
             }"
@@ -188,7 +189,7 @@ onBeforeUnmount(() => {
             <div
               v-if="shouldMountChat"
               v-show="isCurrentChatRoute"
-              style="height: 100%; width: 100%; overflow: hidden"
+              class="h-100 w-100 overflow-hidden"
             >
               <Chat :active="isCurrentChatRoute" />
             </div>
@@ -207,15 +208,11 @@ onBeforeUnmount(() => {
   </v-locale-provider>
 </template>
 
-<style scoped>
-.chat-main {
-  padding-top: 0 !important;
-}
-
+<style lang="scss" scoped>
 /* Keep the content offset and both drawers on the same motion curve. */
-:global(.sidebar-navigation-shell .v-main),
-:global(.sidebar-navigation-shell .v-navigation-drawer),
-:global(.sidebar-navigation-shell .app-header-context) {
+.sidebar-navigation-shell .v-main,
+.sidebar-navigation-shell :deep(.v-navigation-drawer),
+.sidebar-navigation-shell :deep(.app-header-context) {
   transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1),
     left 360ms cubic-bezier(0.22, 1, 0.36, 1),
     padding-left 360ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -223,29 +220,30 @@ onBeforeUnmount(() => {
     transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 @media (prefers-reduced-motion: reduce) {
-  :global(.sidebar-navigation-shell .v-main),
-  :global(.sidebar-navigation-shell .v-navigation-drawer),
-  :global(.sidebar-navigation-shell .app-header-context) { transition: none; }
+  .sidebar-navigation-shell .v-main,
+  .sidebar-navigation-shell :deep(.v-navigation-drawer),
+  .sidebar-navigation-shell :deep(.app-header-context) { transition: none; }
 }
 
 /* The header takes its own row in the flow, so the content area owns the remaining
    height and scrolls on its own instead of sliding under the header. */
-:global(html),
-:global(body) {
+:global(html:has(.dashboard-layout)),
+:global(body:has(.dashboard-layout)) {
   height: 100%;
   overflow: hidden;
 }
 
 /* The shell is sized with dynamic viewport units: the mobile browsers' URL/toolbar
    area is excluded, so the bottom of the shell is never painted underneath it. */
-:global(.v-application),
-:global(.v-application__wrap) {
+.dashboard-layout,
+.dashboard-layout :deep(.v-application__wrap) {
   height: 100dvh;
   min-height: 0;
   overflow: hidden;
 }
 
-:global(.v-main) {
+.v-main {
+  margin: 0;
   height: calc(100dvh - var(--astrbot-toolbar-height, 42px)) !important;
   padding-top: 0 !important;
   overflow: hidden !important;
@@ -255,8 +253,9 @@ onBeforeUnmount(() => {
 }
 
 /* Keep the card frame fixed while its content scrolls inside the rounded edges. */
-:global(.page-wrapper) {
+.page-wrapper {
   --astrbot-content-gap: var(--astrbot-space-1-5);
+  background: rgb(var(--v-theme-containerBg));
   height: calc(100dvh - var(--astrbot-toolbar-height, 42px) - var(--astrbot-content-gap)) !important;
   width: calc(100% - var(--astrbot-content-gap));
   min-height: 0;
@@ -267,22 +266,20 @@ onBeforeUnmount(() => {
   border-radius: var(--astrbot-radius-xl);
 }
 
-:global(.page-wrapper.onboarding-mode-container) {
+.page-wrapper.onboarding-mode-container {
   width: calc(100% - 2 * var(--astrbot-content-gap));
   margin: 0 auto;
 }
 
 /* Let the content fill the available width on small screens. */
 @media (max-width: 959.98px) {
-  :global(.page-wrapper) {
+  .page-wrapper {
     --astrbot-content-gap: 0px;
     border-radius: 0;
   }
 }
 
 .page-content {
-  height: 100%;
-  width: 100%;
   padding: var(--astrbot-space-2);
   overflow-x: hidden;
   overflow-y: auto;
@@ -300,25 +297,39 @@ onBeforeUnmount(() => {
 }
 
 /* Extend the sidebar surface behind every corner and the right/bottom gaps. */
-:global(html:not([data-astrbot-desktop-platform='macos']) .v-main) {
+html:not([data-astrbot-desktop-platform='macos']) .v-main {
   background: var(--astrbot-chrome-bg) !important;
 }
 
-:global(html[data-astrbot-desktop-platform='macos']),
-:global(html[data-astrbot-desktop-platform='macos'] body),
-:global(html[data-astrbot-desktop-platform='macos'] .v-application),
-:global(html[data-astrbot-desktop-platform='macos'] .v-application__wrap) {
+:global(html[data-astrbot-desktop-platform='macos']:has(.dashboard-layout)),
+:global(html[data-astrbot-desktop-platform='macos'] body:has(.dashboard-layout)),
+html[data-astrbot-desktop-platform='macos'] .dashboard-layout,
+html[data-astrbot-desktop-platform='macos'] .dashboard-layout :deep(.v-application__wrap) {
   background: transparent !important;
 }
 
 /* Keep the macOS tint continuous behind the sidebar and the card gaps. */
-:global(html[data-astrbot-desktop-platform='macos'] .v-main) {
+html[data-astrbot-desktop-platform='macos'] .v-main {
   background: var(--astrbot-vibrancy-tint, transparent) !important;
 }
 
+/* The dark chat sidebar uses its own palette; match the corner notch to it. */
+html:not([data-astrbot-desktop-platform='macos']) .v-application.v-theme--PurpleThemeDark .v-main.chat-main {
+  background-image: linear-gradient(
+    to right,
+    var(--astrbot-chrome-bg, #242424) 0 calc(var(--v-layout-left) + 12px),
+    transparent calc(var(--v-layout-left) + 12px) 100%
+  ) !important;
+}
+
+/* The content offset must follow the pointer while resizing the chat drawer. */
+.dashboard-layout:has(.chat-sidebar.resizing) .v-main {
+  transition: none !important;
+}
+
 /* Navigation lists inherit the shared shell background. */
-:global(.leftSidebar .v-list),
-:global(.chat-sidebar .v-list) {
+.dashboard-layout :deep(.leftSidebar .v-list),
+.dashboard-layout :deep(.chat-sidebar .v-list) {
   background: transparent !important;
 }
 </style>

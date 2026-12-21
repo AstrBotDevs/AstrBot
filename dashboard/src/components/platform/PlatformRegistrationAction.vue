@@ -400,7 +400,7 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .platform-registration-panel {
   width: 320px;
 }

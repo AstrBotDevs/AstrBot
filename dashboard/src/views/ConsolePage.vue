@@ -155,7 +155,7 @@ async function pipInstall() {
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .console-page {
   --console-workspace-card: #f5f6f7;
 
@@ -179,7 +179,7 @@ async function pipInstall() {
 
 .console-header-actions {
   flex: 0 0 auto;
-  gap: 6px 14px;
+  gap: var(--astrbot-space-1-5) var(--astrbot-space-3-5);
 }
 
 .console-font-controls {

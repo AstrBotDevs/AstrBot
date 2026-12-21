@@ -376,7 +376,7 @@ export default {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .proxy-selector {
     width: 100%;
     min-width: 0;

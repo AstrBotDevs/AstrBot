@@ -299,7 +299,7 @@ const records = computed(() =>
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .history-preview {
   display: flex;
   flex: 1;
@@ -411,7 +411,7 @@ const records = computed(() =>
 .show-earlier {
   display: block;
   width: 100%;
-  padding: 12px 18px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-4-5);
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.07);
   color: var(--astrbot-color-primary);
   font-size: var(--astrbot-font-size-sm);
@@ -426,7 +426,7 @@ const records = computed(() =>
   outline-offset: -2px;
 }
 .history-record {
-  padding: 16px 18px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-4-5);
 }
 .history-record--user {
   background: rgba(var(--v-theme-on-surface), 0.055);
@@ -442,7 +442,7 @@ const records = computed(() =>
 }
 .record-index {
   font-variant-numeric: tabular-nums;
-  font-size: 10px;
+  font-size: var(--astrbot-font-size-xxs);
 }
 .record-role {
   font-weight: 650;
@@ -460,7 +460,7 @@ const records = computed(() =>
 .record-call-id {
   margin-left: auto;
   font-family: monospace;
-  font-size: 10px;
+  font-size: var(--astrbot-font-size-xxs);
 }
 .record-body {
   font-size: var(--preview-font-size);
@@ -480,7 +480,7 @@ const records = computed(() =>
   display: inline-block;
   max-width: min(100%, 144px);
   max-height: 104px;
-  margin: 4px 6px 4px 0;
+  margin: var(--astrbot-space-1) var(--astrbot-space-1-5) var(--astrbot-space-1) 0;
   object-fit: contain;
   vertical-align: top;
   border-radius: var(--astrbot-radius-sm);
@@ -607,7 +607,7 @@ const records = computed(() =>
 
 @media (max-width: 600px) {
   .history-record {
-    padding: 14px;
+    padding: var(--astrbot-space-3-5);
   }
   .reading-toolbar {
     padding-inline: var(--astrbot-space-3);

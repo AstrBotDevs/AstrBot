@@ -177,8 +177,8 @@ async function remove() {
 onMounted(load);
 </script>
 
-<style scoped>
-@import "@/styles/dashboard-shell.css";
+<style lang="scss" scoped>
+@use "@/styles/dashboard-shell";
 
 .subagent-page--embedded { min-height: auto; background: transparent; }
 .subagent-page--embedded .agent-header { justify-content: flex-end; margin-bottom: var(--astrbot-space-4); }

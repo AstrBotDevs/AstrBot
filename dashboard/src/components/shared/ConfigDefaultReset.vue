@@ -56,7 +56,7 @@ function resetToDefault() {
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .config-default-reset__field {
   flex: 1;
   min-width: 0;

@@ -38,7 +38,7 @@ const formatTitle = (title: string) => {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .logo-container {
   width: 100%;
   margin-bottom: var(--astrbot-space-2-5);

@@ -164,7 +164,7 @@ async function deletePlatform() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .cleanup-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

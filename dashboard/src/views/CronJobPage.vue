@@ -1,5 +1,5 @@
 <template>
-  <div class="dashboard-page cron-page" :class="{ 'is-dark': isDark }">
+  <div class="dashboard-page cron-page">
     <v-container fluid class="dashboard-shell cron-shell pa-4 pa-md-6">
       <div class="cron-detail-width">
         <div class="cron-header mb-4 pb-4">
@@ -192,7 +192,7 @@
         </section>
 
         <v-dialog v-model="platformDialog" max-width="520">
-          <v-card class="dashboard-dialog-card">
+          <v-card>
             <v-card-title class="text-h3 pa-4 pb-0 pl-6">
               {{ tm("platformDialog.title") }}
             </v-card-title>
@@ -212,7 +212,7 @@
                   <div class="platform-id">{{ platform.id }}</div>
                 </div>
               </div>
-              <div v-else class="dashboard-empty platform-dialog-empty">
+              <div v-else class="platform-dialog-empty">
                 {{ tm("page.proactive.unsupported") }}
               </div>
             </v-card-text>
@@ -233,12 +233,12 @@
         </v-snackbar>
 
         <v-dialog v-model="createDialog" max-width="620">
-          <v-card class="dashboard-dialog-card">
+          <v-card>
             <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{
               dialogTitle
             }}</v-card-title>
             <v-card-text class="px-5 pb-2">
-              <div class="dashboard-form-grid dashboard-form-grid--single">
+              <div class="cron-form-grid ga-4">
                 <v-text-field
                   v-model="newJob.name"
                   :label="tm('form.name')"
@@ -395,7 +395,6 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { useTheme } from "vuetify";
 import { botApi, cronApi } from "@/api/v1";
 import { useModuleI18n } from "@/i18n/composables";
 import OutlinedActionListItem from "@/components/shared/OutlinedActionListItem.vue";
@@ -403,9 +402,6 @@ import StyledMenu from "@/components/shared/StyledMenu.vue";
 import UmoSelector from "@/components/shared/UmoSelector.vue";
 
 const { tm } = useModuleI18n("features/cron");
-const theme = useTheme();
-
-const isDark = computed(() => theme.global.current.value.dark);
 const loading = ref(false);
 const jobs = ref<any[]>([]);
 const taskSearch = ref("");
@@ -1117,8 +1113,8 @@ onMounted(() => {
 });
 </script>
 
-<style scoped>
-@import "@/styles/dashboard-shell.css";
+<style lang="scss" scoped>
+@use "@/styles/dashboard-shell";
 
 .cron-page {
   padding-bottom: 40px;
@@ -1157,7 +1153,7 @@ onMounted(() => {
 .task-filter-bar {
   flex-wrap: wrap;
   align-items: center;
-  margin-bottom: 14px;
+  margin-bottom: var(--astrbot-space-3-5);
 }
 
 .task-filter-bar :deep(.v-field) {
@@ -1198,7 +1194,7 @@ onMounted(() => {
 .task-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 18px;
+  gap: var(--astrbot-space-2-5) var(--astrbot-space-4-5);
   margin-top: var(--astrbot-space-1-5);
 }
 
@@ -1221,10 +1217,19 @@ onMounted(() => {
   color: var(--astrbot-color-on-surface);
 }
 
+.cron-form-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+}
+
+.platform-dialog-description,
+.platform-dialog-empty {
+  color: var(--astrbot-color-muted);
+  font-size: var(--astrbot-font-size-body);
+}
+
 .platform-dialog-description {
   margin: 0 0 var(--astrbot-space-4);
-  color: var(--dashboard-muted);
-  font-size: var(--astrbot-font-size-body);
   line-height: 1.7;
 }
 
@@ -1239,19 +1244,19 @@ onMounted(() => {
   gap: var(--astrbot-space-3);
   align-items: center;
   padding: var(--astrbot-space-2-5) var(--astrbot-space-3);
-  border: 1px solid var(--dashboard-border);
+  border: 1px solid var(--astrbot-color-outline);
   border-radius: var(--astrbot-radius-md);
 }
 
 .platform-name {
   min-width: 0;
-  color: var(--dashboard-text);
+  color: var(--astrbot-color-on-surface);
   font-size: var(--astrbot-font-size-body);
   font-weight: var(--astrbot-weight-semibold);
 }
 
 .platform-id {
-  color: var(--dashboard-muted);
+  color: var(--astrbot-color-muted);
   font-size: var(--astrbot-font-size-sm);
 }
 

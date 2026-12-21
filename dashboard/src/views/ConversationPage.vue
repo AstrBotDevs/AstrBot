@@ -67,7 +67,7 @@
 
                 <v-card-text class="pa-0">
                     <v-data-table v-model="selectedItems" :headers="tableHeaders" :items="conversations"
-                        :loading="listLoading" style="font-size: 12px;" density="comfortable" hide-default-footer
+                        :loading="listLoading" style="font-size: var(--astrbot-font-size-sm);" density="comfortable" hide-default-footer
                         class="elevation-0" :items-per-page="pagination.page_size"
                         :items-per-page-options="pageSizeOptions" show-select return-object
                         @update:options="handleTableOptions">
@@ -276,7 +276,7 @@
                     </div>
 
                     <!-- 预览模式 - 聊天界面 -->
-                    <div v-else class="conversation-messages-container" style="background-color: var(--astrbot-color-surface);">
+                    <div v-else class="conversation-messages-container">
                         <!-- 空对话提示 -->
                         <div v-if="conversationHistory.length === 0" class="text-center py-5">
                             <v-icon size="48" color="grey">mdi-chat-remove</v-icon>
@@ -1270,7 +1270,7 @@ export default {
 }
 </script>
 
-<style>
+<style lang="scss" scoped>
 .action-button {
     border-radius: var(--astrbot-radius-md);
     font-weight: var(--astrbot-weight-medium);
@@ -1292,28 +1292,22 @@ export default {
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
 }
 
-/* 聊天消息容器样式 */
 .conversation-messages-container {
     padding: var(--astrbot-space-2);
     border-radius: var(--astrbot-radius-md);
-    background-color: #f9f9f9;
-}
+    background-color: var(--astrbot-color-surface);
 
-/* 让 ToolCallCard 内部的 args/result 自然展开，由外层容器统一滚动，避免双滚动条 */
-.conversation-messages-container .detail-json,
-.conversation-messages-container .detail-result {
-    max-height: none;
-    overflow: visible;
-}
+    /* The history pane owns scrolling for expanded tool calls. */
+    :deep(.detail-json),
+    :deep(.detail-result) {
+        max-height: none;
+        overflow: visible;
+    }
 
-/* 历史回放无真实状态数据，隐藏 IPython 工具的"已完成"标签，与其它工具卡片保持一致 */
-.conversation-messages-container .tool-call-inline-status {
-    display: none;
-}
-
-/* 暗色模式下的聊天消息容器 */
-.v-theme--dark .conversation-messages-container {
-    background-color: #1e1e1e;
+    /* Historical messages have no live execution status. */
+    :deep(.tool-call-inline-status) {
+        display: none;
+    }
 }
 
 /* 对话详情卡片 */
@@ -1366,7 +1360,7 @@ export default {
 .conversation-title-meta {
     display: block;
     color: var(--astrbot-color-subtle);
-    font-size: 10px;
+    font-size: var(--astrbot-font-size-xxs);
 }
 
 .umo-header-cell {

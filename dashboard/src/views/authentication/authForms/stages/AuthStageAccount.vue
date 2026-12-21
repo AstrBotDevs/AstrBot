@@ -64,13 +64,13 @@ function onSubmit() {
       type="submit"
       color="secondary"
       block
-      class="login-btn mt-8"
+      class="auth-submit mt-8"
       variant="flat"
       size="large"
       :loading="props.loading"
       :disabled="props.loading || !props.username || !props.password"
     >
-      <span class="login-btn-text">{{ t("login") }}</span>
+      <span class="auth-submit-text">{{ t("login") }}</span>
     </v-btn>
   </form>
 </template>

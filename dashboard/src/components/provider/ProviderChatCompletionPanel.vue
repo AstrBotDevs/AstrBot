@@ -351,7 +351,7 @@ async function confirmManualModel() {
 
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .provider-chat-panel {
   container: provider-workbench / inline-size;
   flex: 1;
@@ -423,7 +423,7 @@ async function confirmManualModel() {
 }
 
 .provider-config-identity {
-  gap: 14px;
+  gap: var(--astrbot-space-3-5);
   flex: 1;
   min-width: 0;
 }
@@ -491,7 +491,7 @@ async function confirmManualModel() {
 }
 
 .provider-section.config-form :deep(.config-row) {
-  padding: 14px 0;
+  padding: var(--astrbot-space-3-5) 0;
 }
 
 .provider-section.config-form :deep(.property-name) {
@@ -602,7 +602,7 @@ async function confirmManualModel() {
   }
 
   .provider-config-title {
-    font-size: 18px;
+    font-size: var(--astrbot-font-size-xl);
   }
 
   .provider-config-header,
@@ -651,4 +651,4 @@ async function confirmManualModel() {
 }
 </style>
 
-<style scoped src="@/styles/config-form.css"></style>
+<style lang="scss" scoped src="@/styles/config-form.scss"></style>

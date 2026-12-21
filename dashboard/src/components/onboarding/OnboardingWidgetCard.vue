@@ -86,7 +86,7 @@ withDefaults(
 const emit = defineEmits<{ action: [] }>();
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .widget-card {
   width: 100%;
   max-width: 100%;
@@ -123,7 +123,7 @@ const emit = defineEmits<{ action: [] }>();
 }
 
 .widget-card__header {
-  padding: 14px 20px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-5);
   border-bottom: 1px solid rgba(var(--v-theme-borderLight), 0.32);
 }
 
@@ -135,7 +135,7 @@ const emit = defineEmits<{ action: [] }>();
 }
 
 .widget-card__body {
-  padding: 18px 20px;
+  padding: var(--astrbot-space-4-5) var(--astrbot-space-5);
   min-width: 0;
 }
 
@@ -153,7 +153,7 @@ const emit = defineEmits<{ action: [] }>();
   max-height: 360px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-block: 14px;
+  padding-block: var(--astrbot-space-3-5);
 }
 
 .widget-card__body--notice :deep(.astrbot-markdown),
@@ -192,7 +192,7 @@ const emit = defineEmits<{ action: [] }>();
 .widget-card :deep(.widget-card__body--reopened .astrbot-markdown h1),
 .widget-card :deep(.widget-card__body--reopened .astrbot-markdown h2) {
   font-size: 1.25rem;
-  margin-top: 14px;
+  margin-top: var(--astrbot-space-3-5);
   margin-bottom: var(--astrbot-space-2-5);
   padding-bottom: 0;
   border-bottom: 0;
@@ -215,7 +215,7 @@ const emit = defineEmits<{ action: [] }>();
   justify-content: flex-end;
   gap: var(--astrbot-space-2);
   flex-wrap: wrap;
-  padding: 12px 20px 14px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-5) var(--astrbot-space-3-5);
   border-top: 1px solid rgba(var(--v-theme-borderLight), 0.32);
 }
 
@@ -325,7 +325,7 @@ const emit = defineEmits<{ action: [] }>();
   .widget-card__header,
   .widget-card__body,
   .widget-card__footer {
-    padding-inline: 14px;
+    padding-inline: var(--astrbot-space-3-5);
   }
 
   .widget-card__body--notice {

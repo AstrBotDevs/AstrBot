@@ -211,7 +211,7 @@ const markIconFailed = (event) => {
   </v-tooltip>
 </template>
 
-<style>
+<style lang="scss" scoped>
 .dashboard-nav-item__title {
   font-size: var(--astrbot-font-size-body);
   font-weight: var(--astrbot-weight-medium);
@@ -231,13 +231,12 @@ const markIconFailed = (event) => {
   border-radius: 10px;
 }
 
-.v-tooltip .v-overlay__content.plugin-page-hover-card {
-  padding: 10px 14px;
+:global(.v-tooltip .v-overlay__content.plugin-page-hover-card) {
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-3-5);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
   border-radius: var(--astrbot-radius-lg);
   background: var(--astrbot-color-surface);
-  box-shadow:
-    var(--astrbot-popover-shadow);
+  box-shadow: var(--astrbot-popover-shadow);
   color: var(--astrbot-color-on-surface);
   opacity: 1 !important;
   transition: none !important;
@@ -256,13 +255,12 @@ const markIconFailed = (event) => {
   border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
   border-radius: var(--astrbot-radius-lg);
   background: var(--astrbot-color-surface);
-  box-shadow:
-    var(--astrbot-popover-shadow);
+  box-shadow: var(--astrbot-popover-shadow);
   color: var(--astrbot-color-on-surface);
   white-space: normal;
 }
 
-.v-overlay__content.plugin-page-mobile-menu {
+:global(.v-overlay__content.plugin-page-mobile-menu) {
   max-width: calc(100vw - 32px);
 }
 
@@ -360,7 +358,7 @@ const markIconFailed = (event) => {
   background: rgba(var(--v-theme-primary), 0.06);
 }
 
-.rail-group.v-list-group--open > .v-list-group__items {
+.rail-group.v-list-group--open > :deep(.v-list-group__items) {
   padding-bottom: var(--astrbot-space-0-5);
 }
 </style>

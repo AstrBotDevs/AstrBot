@@ -223,7 +223,7 @@ const transportOptions = computed(() => [
 ]);
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .chat-settings {
   --settings-border: rgba(var(--v-theme-on-surface), 0.13);
   --settings-divider: rgba(var(--v-theme-on-surface), 0.09);
@@ -308,7 +308,7 @@ const transportOptions = computed(() => [
 .settings-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(160px, 42%);
-  gap: 18px;
+  gap: var(--astrbot-space-4-5);
   align-items: center;
   min-height: 76px;
   padding: var(--astrbot-space-4);

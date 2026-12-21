@@ -42,7 +42,7 @@ const systemItems = computed(() => {
 
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .system-status-bar { gap: var(--astrbot-space-4); padding: var(--astrbot-space-3) var(--astrbot-space-4); margin-bottom: var(--astrbot-space-5); border: 1px solid rgba(var(--v-theme-primary), .08); border-radius: 18px; background: var(--astrbot-color-surface); font-size: var(--astrbot-font-size-sm); }
 .system-title { font-size: var(--astrbot-font-size-md); font-weight: var(--astrbot-weight-semibold); white-space: nowrap; }
 .system-metric { display: flex; align-items: center; gap: var(--astrbot-space-1-5); white-space: nowrap; border-inline-start: 1px solid rgba(var(--v-theme-on-surface), .08); padding-inline-start: var(--astrbot-space-4); flex: 1 0 auto; }

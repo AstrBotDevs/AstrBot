@@ -1,8 +1,6 @@
 @import './variables';
 @import 'vuetify/styles/main.sass';
 @import './override';
-@import './layout/container';
-@import './layout/sidebar';
 
 @import './components/VButtons';
 @import './components/VCard';
@@ -16,7 +14,13 @@
 @import './components/VScrollbar';
 @import './components/CodeBlockDark';
 
-@import './pages/dashboards';
+html {
+  overflow-y: auto;
+}
+
+body .Outfit {
+  font-family: $body-font-family !important;
+}
 
 html, body {
   overscroll-behavior-y: none;

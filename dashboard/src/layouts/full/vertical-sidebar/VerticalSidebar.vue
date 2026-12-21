@@ -264,7 +264,7 @@ function toggleSidebar() {
         </v-btn>
       </div>
 
-      <v-list :class="['dashboard-sidebar-list', 'listitem', 'flex-grow-1', { 'hidden-scrollbar': isRailSidebar }]" v-model:opened="openedItems" :open-strategy="'multiple'">
+      <v-list :class="['dashboard-sidebar-list', 'flex-grow-1', { 'hidden-scrollbar': isRailSidebar }]" v-model:opened="openedItems" :open-strategy="'multiple'">
         <v-list-item
           v-if="customizer.chatNavigationInSidebar"
           class="dashboard-nav-item sidebar-chat-entry"
@@ -361,15 +361,22 @@ function toggleSidebar() {
   
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 /* Match the shell's dynamic viewport sizing so the drawer's bottom (last nav entries
    and the Settings footer) stays above the mobile browsers' toolbar area. */
 .leftSidebar {
   top: 0 !important;
   height: 100dvh !important;
-  border-right: 0 !important;
+  border: 0 !important;
+  box-shadow: none !important;
   background: var(--astrbot-chrome-bg, var(--astrbot-color-surface)) !important;
   user-select: none;
+}
+
+@media (min-width: 1170px) {
+  .mini-sidebar .leftSidebar:hover {
+    box-shadow: var(--astrbot-panel-shadow) !important;
+  }
 }
 
 .leftSidebar :deep(.v-navigation-drawer__content) {
@@ -391,7 +398,7 @@ function toggleSidebar() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 10px 8px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-2-5) var(--astrbot-space-2);
   color: rgba(var(--v-theme-on-surface), 0.45);
   font-size: var(--astrbot-font-size-xs);
   font-weight: var(--astrbot-weight-semibold);
@@ -441,7 +448,7 @@ function toggleSidebar() {
 }
 
 /* The header draws across the whole width, above the full-height sidebar. */
-:global(.leftSidebar .sidebar-container) {
+.leftSidebar .sidebar-container {
   /* Seat the brand's top edge at the content area's top edge, fully below the toolbar. */
   padding-top: calc(var(--astrbot-toolbar-height, 42px) - 10px);
   box-sizing: border-box;
@@ -449,22 +456,22 @@ function toggleSidebar() {
 
 /* Off macOS the sidebar owns the top-left corner, so the brand sits in the toolbar
    band itself instead of clearing it. */
-:global(html:not([data-astrbot-desktop-platform='macos']) .leftSidebar .sidebar-container) {
+html:not([data-astrbot-desktop-platform='macos']) .leftSidebar .sidebar-container {
   padding-top: var(--astrbot-space-1);
 }
 
-:global(html:not([data-astrbot-desktop-platform='macos']) .leftSidebar .dashboard-sidebar-brand) {
+html:not([data-astrbot-desktop-platform='macos']) .leftSidebar .dashboard-sidebar-brand {
   min-height: var(--astrbot-toolbar-height, 42px);
 }
 
 /* The shared tint is painted behind the sidebar; avoid stacking another layer. */
-:global(html[data-astrbot-desktop-platform='macos'] .leftSidebar) {
+html[data-astrbot-desktop-platform='macos'] .leftSidebar {
   background: transparent !important;
 }
 
 /* A temporary (mobile) drawer floats above the page, so the vibrancy
    transparency would let content bleed through; keep it opaque instead. */
-:global(html[data-astrbot-desktop-platform='macos'] .leftSidebar.v-navigation-drawer--temporary) {
+html[data-astrbot-desktop-platform='macos'] .leftSidebar.v-navigation-drawer--temporary {
   background: var(--astrbot-chrome-bg, var(--astrbot-color-surface)) !important;
   box-shadow: var(--astrbot-drawer-shadow) !important;
   z-index: 1007 !important;
@@ -472,7 +479,7 @@ function toggleSidebar() {
 
 /* Off macOS the sidebar is opaque and owns the top-left corner: it must paint
    above the header's left zone so the brand stays visible in the toolbar band. */
-:global(html:not([data-astrbot-desktop-platform='macos']) .leftSidebar) {
+html:not([data-astrbot-desktop-platform='macos']) .leftSidebar {
   z-index: 1007 !important;
 }
 
@@ -482,7 +489,7 @@ function toggleSidebar() {
   align-items: center;
   justify-content: space-between;
   gap: var(--astrbot-space-2-5);
-  padding: 0 16px 2px 24px;
+  padding: 0 var(--astrbot-space-4) var(--astrbot-space-0-5) var(--astrbot-space-6);
 }
 
 /* Force the brand onto its own compositing layer: on the macOS vibrancy window
@@ -516,7 +523,7 @@ function toggleSidebar() {
 }
 
 .dashboard-sidebar-brand-name {
-  font-size: 18px;
+  font-size: var(--astrbot-font-size-xl);
   font-weight: 800;
 }
 
@@ -562,6 +569,17 @@ function toggleSidebar() {
   color: var(--astrbot-color-primary) !important;
 }
 
+.v-theme--PurpleThemeDark .leftSidebar :deep(.dashboard-nav-item) {
+  &:hover,
+  &.v-list-item--active {
+    &,
+    .v-list-item-title,
+    .v-icon {
+      color: var(--astrbot-color-primary) !important;
+    }
+  }
+}
+
 /* Expandable group headers stay un-highlighted even while the group is open. */
 .leftSidebar :deep(.dashboard-nav-item.v-list-group__header),
 .leftSidebar :deep(.dashboard-nav-item.v-list-group__header.v-list-item--active) {
@@ -580,6 +598,9 @@ function toggleSidebar() {
 }
 
 .sidebar-footer {
+  background: inherit;
+  font-size: var(--astrbot-font-size-md);
+  text-align: left;
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
@@ -609,7 +630,7 @@ function toggleSidebar() {
   font-size: var(--astrbot-font-size-body);
   font-weight: var(--astrbot-weight-medium);
   letter-spacing: 0;
-  margin-bottom: 0 !important;
+  margin-bottom: var(--astrbot-space-2) !important;
   text-transform: none;
 }
 
@@ -744,6 +765,9 @@ html[data-astrbot-desktop-platform] .chat-navigation-rail::after {
 }
 :global(.sidebar-rail-tooltip) { box-shadow: none !important; }
 @media (prefers-reduced-motion: reduce) {
-  .leftSidebar, .leftSidebar *, .leftSidebar :deep(*) { transition: none !important; }
+  .leftSidebar,
+  .leftSidebar :deep(*) {
+    transition: none !important;
+  }
 }
 </style>

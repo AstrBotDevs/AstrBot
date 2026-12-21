@@ -768,7 +768,7 @@ async function testSingleProvider(provider) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .provider-page {
   --provider-surface: var(--astrbot-color-surface);
   --provider-border: rgba(var(--v-theme-on-surface), 0.08);
@@ -800,7 +800,7 @@ async function testSingleProvider(provider) {
 .provider-tabs-scroll {
   flex: 0 0 auto;
   overflow-x: auto;
-  padding: 4px 12px 8px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-3) var(--astrbot-space-2);
   scrollbar-width: none;
 }
 
@@ -852,7 +852,7 @@ async function testSingleProvider(provider) {
   margin: 0 auto;
   max-width: 1200px;
   min-height: 0;
-  padding: 16px 12px 12px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-3) var(--astrbot-space-3);
   width: 100%;
 }
 
@@ -901,7 +901,7 @@ async function testSingleProvider(provider) {
   justify-content: space-between;
   align-items: flex-start;
   gap: var(--astrbot-space-4);
-  padding: 18px 22px 14px;
+  padding: var(--astrbot-space-4-5) var(--astrbot-space-5-5) var(--astrbot-space-3-5);
   position: relative;
   z-index: 1;
 }
@@ -943,7 +943,7 @@ async function testSingleProvider(provider) {
 }
 
 .provider-section {
-  padding: 18px 22px;
+  padding: var(--astrbot-space-4-5) var(--astrbot-space-5-5);
 }
 
 .provider-section--models {
@@ -1041,7 +1041,7 @@ async function testSingleProvider(provider) {
   }
 
   .provider-config-title {
-    font-size: 18px;
+    font-size: var(--astrbot-font-size-xl);
   }
 
   .provider-empty-state {
@@ -1051,4 +1051,4 @@ async function testSingleProvider(provider) {
 }
 </style>
 
-<style scoped src="@/styles/config-form.css"></style>
+<style lang="scss" scoped src="@/styles/config-form.scss"></style>

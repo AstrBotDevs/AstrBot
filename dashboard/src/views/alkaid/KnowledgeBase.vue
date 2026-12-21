@@ -1,6 +1,6 @@
 <template>
-    <div class="knowledge-base-view flex-grow-1" style="display: flex; flex-direction: column; height: 100%;">
-        <div style="flex-grow: 1; width: 100%; border: 1px solid #eee; border-radius: 8px; padding: 16px">
+    <div class="knowledge-base-view flex-grow-1 d-flex flex-column h-100">
+        <div class="flex-grow-1 w-100 pa-4" style="border: 1px solid #eee; border-radius: var(--astrbot-radius-md)">
             <v-banner lines="one">
                 <template v-slot:text>
                     建议您更换使用新版知识库功能。
@@ -13,7 +13,7 @@
                     <v-icon class="ml-2" size="small" color="grey"
                         @click="openUrl('https://docs.astrbot.app/use/knowledge-base.html')">mdi-information-outline</v-icon>
                 </h2>
-                <v-btn style="margin-top: 16px;" variant="tonal" color="primary" @click="installPlugin"
+                <v-btn class="mt-4" variant="tonal" color="primary" @click="installPlugin"
                     :loading="installing">
                     {{ tm('notInstalled.install') }}
                 </v-btn>
@@ -24,7 +24,7 @@
             <div v-else-if="kbCollections.length == 0" class="d-flex align-center justify-center flex-column"
                 style="flex-grow: 1; width: 100%; height: 100%;">
                 <h2>{{ tm('empty.title') }}</h2>
-                <v-btn style="margin-top: 16px;" variant="tonal" color="primary" @click="showCreateDialog = true">
+                <v-btn class="mt-4" variant="tonal" color="primary" @click="showCreateDialog = true">
                     {{ tm('empty.create') }}
                 </v-btn>
             </div>
@@ -79,7 +79,7 @@
                 <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{ tm('createDialog.title') }}</v-card-title>
                 <v-card-text>
 
-                    <div style="width: 100%; display: flex; align-items: center; justify-content: center;">
+                    <div class="w-100 d-flex align-center justify-center">
                         <span id="emoji-display" @click="showEmojiPicker = true">
                             {{ newKB.emoji || '🙂' }}
                         </span>
@@ -167,7 +167,7 @@
                         重排序模型: {{rerankProviderConfigs.
                             find(provider => provider.id === currentKB.rerank_provider_id)?.rerank_model || '未设置'}}
                     </v-chip>
-                    <small style="margin-left: 8px;">💡 使用方式: 在聊天页中输入 "/kb use {{ currentKB.collection_name }}"</small>
+                    <small class="ml-2">💡 使用方式: 在聊天页中输入 "/kb use {{ currentKB.collection_name }}"</small>
                 </div>
 
                 <v-card-text>
@@ -218,7 +218,7 @@
                                             </v-tooltip>
                                         </v-card-title>
                                         <v-card-text class="pa-4 pt-2">
-                                            <div class="d-flex flex-wrap" style="gap: 8px">
+                                            <div class="d-flex flex-wrap ga-2">
                                                 <v-text-field v-model="chunkSize"
                                                     :label="tm('upload.chunkSettings.chunkSizeLabel')" type="number"
                                                     :hint="tm('upload.chunkSettings.chunkSizeHint')" persistent-hint
@@ -1171,7 +1171,7 @@ export default {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .kb-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
@@ -1224,7 +1224,7 @@ export default {
 
 .kb-name {
     font-weight: bold;
-    font-size: 18px;
+    font-size: var(--astrbot-font-size-xl);
     margin-bottom: var(--astrbot-space-2);
     text-align: center;
     color: #333;
@@ -1357,9 +1357,7 @@ export default {
 .data-source-select :deep(.v-field__prepend-inner) {
     padding-right: var(--astrbot-space-3);
 }
-</style>
 
-<style>
 .v-theme--PurpleThemeDark .knowledge-base-view .book-content {
     background: linear-gradient(145deg, var(--astrbot-color-background) 0%, rgb(var(--v-theme-lightprimary)) 100%);
 }

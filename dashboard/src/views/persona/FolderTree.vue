@@ -221,7 +221,7 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .folder-tree {
     height: 100%;
     display: flex;

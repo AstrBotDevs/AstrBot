@@ -433,7 +433,7 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .entry-header {
   cursor: pointer;
   user-select: none;

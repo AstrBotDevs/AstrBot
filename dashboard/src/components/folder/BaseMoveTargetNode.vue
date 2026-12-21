@@ -91,7 +91,7 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .folder-tree-row {
   display: flex;
   align-items: center;

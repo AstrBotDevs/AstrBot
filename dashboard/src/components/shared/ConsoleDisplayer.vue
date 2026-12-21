@@ -773,7 +773,7 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .console-displayer-wrapper {
   height: 100%;
   display: flex;
@@ -875,7 +875,7 @@ export default {
   border-radius: var(--astrbot-radius-lg);
   flex: 0 0 238px;
   overflow-y: auto;
-  padding: 14px;
+  padding: var(--astrbot-space-3-5);
   width: 238px;
 }
 
@@ -960,7 +960,7 @@ export default {
   flex: 1 1 auto;
   height: auto;
   min-height: 0;
-  padding: 14px;
+  padding: var(--astrbot-space-3-5);
 }
 
 .console-displayer-wrapper--workspace .fullscreen-btn {

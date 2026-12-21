@@ -64,7 +64,7 @@ const configurationError = computed(() =>
 );
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .chat-error-card {
   --error-accent: var(--v-theme-error);
   display: flex;

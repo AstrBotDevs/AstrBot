@@ -135,7 +135,7 @@ const counts = new Intl.NumberFormat("en", {
   </PluginCard>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .notice {
   color: #965015;
 }

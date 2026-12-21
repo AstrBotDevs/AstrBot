@@ -150,7 +150,7 @@ const statusItems = [
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .system-plugin-checkbox {
   flex: none;
 }

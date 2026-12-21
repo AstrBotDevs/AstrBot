@@ -980,7 +980,7 @@ export default {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 #long-term-memory {
   height: 100%;
   max-height: 100%;
@@ -1017,7 +1017,7 @@ export default {
   height: 100%;
 }
 
-.d3-graph {
+#graph-container :deep(.d3-graph) {
   background-color: #f2f6f9;
 }
 
@@ -1061,14 +1061,12 @@ export default {
   font-size: var(--astrbot-font-size-sm);
 }
 
-</style>
 
-<style>
 .v-theme--PurpleThemeDark #long-term-memory #graph-container {
   background-color: var(--astrbot-color-background);
 }
 
-.v-theme--PurpleThemeDark #long-term-memory .d3-graph {
+.v-theme--PurpleThemeDark #long-term-memory :deep(.d3-graph) {
   background-color: var(--astrbot-color-background);
 }
 

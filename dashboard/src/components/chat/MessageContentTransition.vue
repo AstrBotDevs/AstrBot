@@ -17,7 +17,7 @@ import ThinkingIndicator from "@/components/chat/ThinkingIndicator.vue";
 defineProps<{ loading?: boolean }>();
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .message-content-transition {
   display: grid;
 }

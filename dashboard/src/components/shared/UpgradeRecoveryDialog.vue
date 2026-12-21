@@ -280,7 +280,7 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .upgrade-recovery-title {
   align-items: center;
   display: flex;

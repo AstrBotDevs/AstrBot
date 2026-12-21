@@ -254,7 +254,7 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .persona-card {
   background: var(--astrbot-color-surface);
   height: 100%;
@@ -280,7 +280,7 @@ export default defineComponent({
 }
 
 .persona-card-content {
-  padding: 16px 12px 6px 18px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-3) var(--astrbot-space-1-5) var(--astrbot-space-4-5);
 }
 
 .persona-main {
@@ -307,7 +307,7 @@ export default defineComponent({
 
 .persona-meta {
   gap: 9px;
-  padding: 4px 18px 16px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-4-5) var(--astrbot-space-4);
 }
 
 .persona-chip {

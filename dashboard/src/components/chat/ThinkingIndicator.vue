@@ -11,7 +11,7 @@ const { tm } = useModuleI18n("features/chat");
 const loadingVariant = Math.floor(Math.random() * 10);
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .thinking-indicator {
   display: block;
   width: fit-content;

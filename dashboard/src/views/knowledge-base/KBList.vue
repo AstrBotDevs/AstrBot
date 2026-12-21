@@ -474,7 +474,7 @@ onMounted(() => {
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .kb-list-emoji {
   font-size: 1.25rem;
   line-height: 1;

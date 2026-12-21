@@ -331,7 +331,7 @@ const memberHasElevatedAccess = computed(() => {
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .scope-hint {
   padding-top: var(--astrbot-space-1);
   white-space: normal;

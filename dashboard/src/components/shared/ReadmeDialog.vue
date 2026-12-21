@@ -183,8 +183,7 @@ const showActionArea = computed(() => {
 
         <div
           v-if="loading"
-          class="d-flex flex-column align-center justify-center"
-          style="height: 100%"
+          class="d-flex flex-column align-center justify-center h-100"
         >
           <v-progress-circular
             indeterminate
@@ -203,8 +202,7 @@ const showActionArea = computed(() => {
 
         <div
           v-else-if="error"
-          class="d-flex flex-column align-center justify-center"
-          style="height: 100%"
+          class="d-flex flex-column align-center justify-center h-100"
         >
           <v-icon size="64" color="error" class="mb-4"
             >mdi-alert-circle-outline</v-icon
@@ -228,8 +226,7 @@ const showActionArea = computed(() => {
 
         <div
           v-else-if="isEmpty"
-          class="d-flex flex-column align-center justify-center"
-          style="height: 100%"
+          class="d-flex flex-column align-center justify-center h-100"
         >
           <v-icon size="64" color="warning" class="mb-4"
             >mdi-file-question-outline</v-icon

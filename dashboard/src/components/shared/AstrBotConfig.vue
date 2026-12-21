@@ -529,7 +529,7 @@ function toggleSection() {
 
 
 
-<style scoped>
+<style lang="scss" scoped>
 .config-section {
   margin-bottom: var(--astrbot-space-3);
   transition: margin-bottom 0.3s cubic-bezier(0.4, 0, 0.2, 1);

@@ -290,7 +290,7 @@ const changePluginSource = () => {
   />
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .update-chip {
   color: #965015;
 }

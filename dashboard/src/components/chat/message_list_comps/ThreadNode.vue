@@ -46,7 +46,7 @@ function slotText(nodes: unknown[] = []): string {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .thread-node {
   padding: 0;
   border: 0;

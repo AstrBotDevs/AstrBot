@@ -942,7 +942,7 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .session-workspace--embedded {
   padding: 0 !important;
 }
@@ -950,11 +950,11 @@ onBeforeUnmount(() => {
 .session-workspace {
   max-width: 1200px;
   margin: 0 auto;
-  padding: 0 18px;
+  padding: 0 var(--astrbot-space-4-5);
 }
 .session-toolbar {
   gap: var(--astrbot-space-3);
-  padding: 4px 8px 16px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-2) var(--astrbot-space-4);
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.08);
   margin-bottom: var(--astrbot-space-2);
 }

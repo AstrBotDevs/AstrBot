@@ -236,7 +236,7 @@ async function submit(action) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .mcp-advanced-toggle {
   gap: var(--astrbot-space-1-5);
   min-height: 32px;

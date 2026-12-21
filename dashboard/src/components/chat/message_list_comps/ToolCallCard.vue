@@ -173,7 +173,7 @@ onUnmounted(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .tool-call-card {
   margin: var(--astrbot-space-1-5) 0;
   max-width: 100%;

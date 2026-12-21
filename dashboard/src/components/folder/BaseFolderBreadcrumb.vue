@@ -67,7 +67,7 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .base-folder-breadcrumb {
   font-size: var(--astrbot-font-size-body);
 }

@@ -698,7 +698,7 @@ watch(
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-view-page {
   height: 100%;
   min-height: 0;

@@ -1050,7 +1050,7 @@ function showError(error) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .bot-editor {
   flex: 1;
   min-height: 0;
@@ -1061,7 +1061,7 @@ function showError(error) {
   align-items: flex-start;
   background: var(--astrbot-color-surface);
   flex: 0 0 auto;
-  padding: 18px 22px 14px;
+  padding: var(--astrbot-space-4-5) var(--astrbot-space-5-5) var(--astrbot-space-3-5);
   position: relative;
   z-index: 1;
 }
@@ -1117,7 +1117,7 @@ function showError(error) {
 }
 
 .bot-editor__section {
-  padding: 20px 22px;
+  padding: var(--astrbot-space-5) var(--astrbot-space-5-5);
 }
 
 .bot-editor__section-head {
@@ -1146,7 +1146,7 @@ function showError(error) {
   align-items: center;
   background: rgba(var(--v-theme-on-surface), 0.035);
   border-radius: var(--astrbot-radius-lg);
-  padding: 14px 16px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
 }
 
 .route-default-card__copy {
@@ -1190,7 +1190,7 @@ function showError(error) {
 }
 
 .route-builder {
-  margin-top: 22px;
+  margin-top: var(--astrbot-space-5-5);
 }
 
 .route-builder__controls {
@@ -1202,7 +1202,7 @@ function showError(error) {
 }
 
 .route-bindings {
-  margin-top: 22px;
+  margin-top: var(--astrbot-space-5-5);
 }
 
 .route-bindings__head {
@@ -1237,7 +1237,7 @@ function showError(error) {
   color: rgba(var(--v-theme-on-surface), 0.52);
   font-size: var(--astrbot-font-size-md);
   gap: var(--astrbot-space-2-5);
-  margin-top: 18px;
+  margin-top: var(--astrbot-space-4-5);
   min-height: 82px;
   padding: var(--astrbot-space-4);
   text-align: center;
@@ -1245,7 +1245,7 @@ function showError(error) {
 
 .route-advanced {
   border-top: 1px solid rgba(var(--v-theme-on-surface), 0.07);
-  margin-top: 18px;
+  margin-top: var(--astrbot-space-4-5);
 }
 
 .route-advanced :deep(.v-expansion-panel) {
@@ -1270,7 +1270,7 @@ function showError(error) {
   color: var(--astrbot-color-subtle);
   font-size: var(--astrbot-font-size-sm);
   line-height: 1.6;
-  margin: 0 0 14px;
+  margin: 0 0 var(--astrbot-space-3-5);
 }
 
 .route-pattern-list {
@@ -1301,7 +1301,7 @@ function showError(error) {
   }
 
   .bot-editor__section {
-    padding: 18px 16px;
+    padding: var(--astrbot-space-4-5) var(--astrbot-space-4);
   }
 
   .route-builder__controls {

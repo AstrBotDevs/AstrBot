@@ -1379,7 +1379,7 @@ function changePage(nextPage: number) {
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .conversation-workspace {
   --workspace-card: #f5f6f7;
   --workspace-sheet: #f5f6f7;
@@ -1425,7 +1425,7 @@ function changePage(nextPage: number) {
 
 .workspace-grid {
   display: grid;
-  gap: 14px;
+  gap: var(--astrbot-space-3-5);
   grid-template-columns: minmax(220px, 252px) minmax(420px, 1fr);
   height: calc(100dvh - 154px);
   margin: 0 auto;
@@ -1450,7 +1450,7 @@ function changePage(nextPage: number) {
 
 .filter-panel {
   align-self: start;
-  padding: 18px;
+  padding: var(--astrbot-space-4-5);
 }
 
 .panel-heading {
@@ -1469,13 +1469,13 @@ function changePage(nextPage: number) {
 
 .filter-block {
   border-top: 1px solid var(--workspace-subtle);
-  margin-top: 18px;
-  padding-top: 18px;
+  margin-top: var(--astrbot-space-4-5);
+  padding-top: var(--astrbot-space-4-5);
 }
 
 .filter-block--first {
   border-top: 0;
-  margin-top: 14px;
+  margin-top: var(--astrbot-space-3-5);
   padding-top: 0;
 }
 
@@ -1632,7 +1632,7 @@ function changePage(nextPage: number) {
 
 .conversation-toolbar {
   min-height: 68px;
-  padding: 14px 18px 10px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4-5) var(--astrbot-space-2-5);
 }
 
 .toolbar-meta {
@@ -1665,7 +1665,7 @@ function changePage(nextPage: number) {
   color: var(--workspace-muted);
   font-size: 0.72rem;
   min-height: 36px;
-  padding: 0 14px;
+  padding: 0 var(--astrbot-space-3-5);
 }
 
 .conversation-list {
@@ -1859,7 +1859,7 @@ function changePage(nextPage: number) {
   display: flex;
   justify-content: space-between;
   min-height: 68px;
-  padding: 14px 14px 10px 18px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-3-5) var(--astrbot-space-2-5) var(--astrbot-space-4-5);
 }
 
 .preview-heading {
@@ -1889,7 +1889,7 @@ function changePage(nextPage: number) {
   display: grid;
   gap: var(--astrbot-space-2-5);
   grid-template-columns: 28px minmax(0, 1fr) 28px;
-  margin: 0 14px 12px;
+  margin: 0 var(--astrbot-space-3-5) var(--astrbot-space-3);
   min-height: 54px;
   padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
 }
@@ -1922,7 +1922,7 @@ function changePage(nextPage: number) {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 2px 6px 10px;
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-1-5) var(--astrbot-space-2-5);
 }
 
 .raw-data-card {

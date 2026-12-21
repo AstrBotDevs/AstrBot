@@ -104,7 +104,7 @@ const platformDetails = computed(() => {
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-platform-chip {
   cursor: pointer;
   padding-left: var(--astrbot-space-1-5) !important;

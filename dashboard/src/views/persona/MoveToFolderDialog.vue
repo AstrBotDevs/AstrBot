@@ -187,7 +187,7 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .folder-select-tree {
     max-height: 400px;
     overflow-y: auto;

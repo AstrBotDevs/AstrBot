@@ -831,7 +831,7 @@ onUnmounted(() => {
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .documents-tab {
   animation: fadeIn 0.3s ease;
 }

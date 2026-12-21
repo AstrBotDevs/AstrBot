@@ -548,7 +548,7 @@ watch(computerAccessRuntime, async (value, oldValue) => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .welcome-page { max-width: 1560px; margin: 0 auto; padding: var(--astrbot-space-6) var(--astrbot-space-5); }
 .overview-header { align-items: center; gap: var(--astrbot-space-4); margin-bottom: var(--astrbot-space-6); }
 .overview-greeting { font-size: clamp(22px, 2vw, 26px); line-height: 1.3; font-weight: var(--astrbot-weight-bold); letter-spacing: -.4px; overflow-wrap: anywhere; }
@@ -566,7 +566,7 @@ watch(computerAccessRuntime, async (value, oldValue) => {
 .overview-panel { min-width: 0; padding: var(--astrbot-space-5); border: 1px solid rgba(var(--v-theme-primary), .08); border-radius: 18px; background: var(--astrbot-color-surface); box-shadow: 0 3px 16px rgba(var(--v-theme-primary), .025); }
 .panel-header { display: flex; align-items: center; gap: var(--astrbot-space-3); margin-bottom: var(--astrbot-space-4); }
 .panel-heading { flex: 1; min-width: 0; }
-.panel-heading h2 { font-size: 18px; line-height: 1.4; font-weight: var(--astrbot-weight-bold); }
+.panel-heading h2 { font-size: var(--astrbot-font-size-xl); line-height: 1.4; font-weight: var(--astrbot-weight-bold); }
 .panel-heading p, .step-copy p, .resource-card p { color: var(--astrbot-color-muted); font-size: var(--astrbot-font-size-md); line-height: 1.6; margin: var(--astrbot-space-1) 0 0; }
 .panel-icon { width: 40px; height: 40px; }
 .onboarding-steps { list-style: none; padding: 0; margin: 0; }
@@ -579,13 +579,13 @@ watch(computerAccessRuntime, async (value, oldValue) => {
 .onboarding-step .v-btn { flex-shrink: 0; font-size: var(--astrbot-font-size-sm); letter-spacing: 0; }
 .resources-panel { display: flex; flex-direction: column; }
 .resources-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--astrbot-space-3); margin: auto 0; }
-.resource-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; padding: 18px 14px; border-radius: var(--astrbot-radius-xl); background: rgba(var(--v-theme-primary), .06); color: var(--astrbot-color-on-surface); text-decoration: none; transition: background .2s; }
+.resource-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; padding: var(--astrbot-space-4-5) var(--astrbot-space-3-5); border-radius: var(--astrbot-radius-xl); background: rgba(var(--v-theme-primary), .06); color: var(--astrbot-color-on-surface); text-decoration: none; transition: background .2s; }
 .resource-card:hover, .resource-card:focus-visible { background: rgba(var(--v-theme-primary), .13); }
 .resource-card:focus-visible { outline: 2px solid var(--astrbot-color-primary); outline-offset: 3px; }
 .resource-card--github { background: rgba(var(--v-theme-info), .06); }
 .resource-card--afdian { background: rgba(var(--v-theme-error), .05); }
 .resource-external { position: absolute; top: 12px; right: 12px; opacity: .65; }
-.resource-icon { margin: 6px 0 14px; color: var(--astrbot-color-primary); }
+.resource-icon { margin: var(--astrbot-space-1-5) 0 var(--astrbot-space-3-5); color: var(--astrbot-color-primary); }
 .resource-card--github .resource-icon { color: var(--astrbot-color-on-surface); }
 .resource-card--afdian .resource-icon { color: rgb(var(--v-theme-error)); }
 .resource-card h3 { font-size: 15px; font-weight: var(--astrbot-weight-semibold); }
@@ -593,7 +593,7 @@ watch(computerAccessRuntime, async (value, oldValue) => {
 .computer-access-help-list { margin: 0; padding-left: 1.25rem; }
 @media (max-width: 1200px) {
   .welcome-page { padding: var(--astrbot-space-6) var(--astrbot-space-4); }
-  .metric-card { padding: 18px; gap: var(--astrbot-space-3); }
+  .metric-card { padding: var(--astrbot-space-4-5); gap: var(--astrbot-space-3); }
   .metric-icon { width: 40px; height: 40px; }
   .overview-panels { grid-template-columns: 1fr; }
   .resources-grid { margin: 0; }
@@ -606,7 +606,7 @@ watch(computerAccessRuntime, async (value, oldValue) => {
   .metric-value { margin: var(--astrbot-space-1-5) 0; }
   .overview-panel { padding: var(--astrbot-space-4); border-radius: var(--astrbot-radius-xl); }
   .panel-header { flex-wrap: wrap; gap: var(--astrbot-space-3); margin-bottom: var(--astrbot-space-5); }
-  .panel-heading h2 { font-size: 18px; }
+  .panel-heading h2 { font-size: var(--astrbot-font-size-xl); }
   .onboarding-step { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: var(--astrbot-space-2) var(--astrbot-space-3); padding-block: var(--astrbot-space-3); }
   .onboarding-step .v-btn { grid-column: 2; justify-self: start; }
   .onboarding-step:not(:last-child)::after { top: 40px; bottom: -12px; }

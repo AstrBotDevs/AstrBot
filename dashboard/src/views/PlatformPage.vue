@@ -594,7 +594,7 @@ function showError(error) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .platform-page {
   --platform-border: rgba(var(--v-theme-on-surface), 0.08);
   --platform-surface: var(--astrbot-color-surface);
@@ -619,7 +619,7 @@ function showError(error) {
   margin: 0 auto;
   max-width: 1200px;
   min-height: 0;
-  padding: 16px 12px 12px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-3) var(--astrbot-space-3);
   width: 100%;
 }
 
@@ -660,7 +660,7 @@ function showError(error) {
   align-items: center;
   flex: 0 0 auto;
   gap: var(--astrbot-space-3);
-  padding: 20px 20px 12px;
+  padding: var(--astrbot-space-5) var(--astrbot-space-5) var(--astrbot-space-3);
   position: relative;
 }
 
@@ -708,7 +708,7 @@ function showError(error) {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 6px 12px 16px;
+  padding: var(--astrbot-space-1-5) var(--astrbot-space-3) var(--astrbot-space-4);
 }
 
 .bot-list-item {
@@ -731,7 +731,7 @@ function showError(error) {
   flex: 1;
   gap: var(--astrbot-space-2-5);
   min-width: 0;
-  padding: 10px 4px 10px 12px;
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-1) var(--astrbot-space-2-5) var(--astrbot-space-3);
   text-align: left;
 }
 
@@ -860,7 +860,7 @@ function showError(error) {
     align-items: stretch;
     flex-direction: column;
     gap: var(--astrbot-space-2-5);
-    padding: 16px 16px 8px;
+    padding: var(--astrbot-space-4) var(--astrbot-space-4) var(--astrbot-space-2);
   }
 
   .bot-list-panel__head :deep(.v-btn) {

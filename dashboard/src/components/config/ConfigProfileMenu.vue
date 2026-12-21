@@ -143,7 +143,7 @@ function openManager() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .config-profile-trigger {
   display: inline-flex;
   align-items: center;
@@ -196,15 +196,12 @@ function openManager() {
 .config-profile-menu {
   width: min(360px, calc(100vw - 24px));
   overflow: hidden;
-  border: 1px solid var(--astrbot-color-divider) !important;
-  border-radius: var(--astrbot-radius-menu) !important;
+  --astrbot-menu-shadow: var(--astrbot-menu-shadow-compact);
   background: var(--astrbot-color-surface);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.07) !important;
 }
 
-:global(.v-overlay.v-menu .v-overlay__content > .config-profile-menu) {
+.v-overlay.v-menu .v-overlay__content > .config-profile-menu {
   border: 1px solid var(--astrbot-color-divider) !important;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.07) !important;
 }
 
 .config-profile-menu__body {

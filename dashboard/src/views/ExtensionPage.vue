@@ -959,8 +959,7 @@ const updateDialogPluginLogo = computed(() => {
                     installUrlValidation.validating ||
                     installUrlValidation.status === 'valid'
                   "
-                  class="d-flex align-center text-caption text-medium-emphasis mb-4"
-                  style="gap: 8px"
+                  class="d-flex align-center text-caption text-medium-emphasis mb-4 ga-2"
                 >
                   <v-progress-circular
                     v-if="installUrlValidation.validating"
@@ -1353,7 +1352,7 @@ const updateDialogPluginLogo = computed(() => {
   </v-dialog>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-config-form {
   /* v-card-text padding, published for the fold headers so their hover highlight
      reaches the card edges. */
@@ -1430,12 +1429,10 @@ const updateDialogPluginLogo = computed(() => {
   overflow-x: auto;
   white-space: nowrap;
 }
-</style>
 
-<style>
 .v-theme--PurpleThemeDark .extension-page .plugin-handler-item {
   background-color: rgb(var(--v-theme-mcpCardBg));
 }
 </style>
 
-<style scoped src="@/styles/config-form.css"></style>
+<style lang="scss" scoped src="@/styles/config-form.scss"></style>

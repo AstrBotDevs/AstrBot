@@ -19,7 +19,7 @@ const icon = computed(() => getPlatformIcon(props.platformType));
 const failedIcon = ref("");
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .platform-logo {
   width: 16px;
   height: 16px;

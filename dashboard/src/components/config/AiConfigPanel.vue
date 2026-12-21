@@ -398,7 +398,7 @@ function confirmRunnerChange() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .ai-config-panel {
   min-width: 0;
 }
@@ -474,7 +474,7 @@ function confirmRunnerChange() {
 }
 
 .ai-config-tabs {
-  margin-bottom: 14px;
+  margin-bottom: var(--astrbot-space-3-5);
   overflow-x: auto;
 }
 
@@ -504,9 +504,9 @@ function confirmRunnerChange() {
 }
 
 .ai-disabled-state {
-  gap: 14px;
+  gap: var(--astrbot-space-3-5);
   min-height: 88px;
-  padding: 16px 18px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-4-5);
   border: 1px solid rgba(17, 24, 39, 0.13);
   border-radius: var(--astrbot-radius-card);
   color: rgba(var(--v-theme-on-surface), 0.5);
@@ -590,7 +590,7 @@ function confirmRunnerChange() {
 }
 
 .runner-dialog-acknowledgement {
-  margin-top: 14px;
+  margin-top: var(--astrbot-space-3-5);
 }
 
 .runner-dialog-acknowledgement__label {
@@ -607,7 +607,7 @@ function confirmRunnerChange() {
   .ai-config-panel__header {
     align-items: stretch;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--astrbot-space-3-5);
   }
 
   .ai-config-panel__actions {

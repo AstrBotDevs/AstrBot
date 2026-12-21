@@ -1046,9 +1046,9 @@ function close() {
 onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning.value);
 </script>
 
-<style scoped src="./onboardingActionCard.css"></style>
+<style lang="scss" scoped>
+@use "./onboardingActionCard";
 
-<style scoped>
 .onboarding-chat {
   flex: 1;
   min-height: 0;
@@ -1162,13 +1162,13 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 
 .message-bubble {
   border-radius: var(--astrbot-radius-md);
-  padding: 10px 14px;
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-3-5);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
 .message-bubble.user {
-  padding: 12px 18px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-4-5);
   font-size: 15px;
   border-radius: var(--astrbot-radius-xl);
   background: rgba(var(--v-theme-primary), 0.16);
@@ -1202,7 +1202,7 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
   display: inline-flex;
   align-items: center;
   gap: var(--astrbot-space-1-5);
-  padding: 8px 14px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-3-5);
   border: 1px solid rgba(var(--v-theme-primary), 0.22);
   border-radius: var(--astrbot-radius-pill);
   background: rgba(var(--v-theme-primary), 0.05);
@@ -1246,7 +1246,7 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 }
 
 .widget-card__body--reopened {
-  padding: 14px 20px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-5);
   max-height: 360px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1255,7 +1255,7 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 
 .widget-welcome-actions {
   gap: var(--astrbot-space-2-5);
-  padding: 0 18px 24px;
+  padding: 0 var(--astrbot-space-4-5) var(--astrbot-space-6);
 }
 
 /* Native ChatUI floating composer shell */
@@ -1268,7 +1268,7 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
   isolation: isolate;
   pointer-events: none;
   background: transparent;
-  padding: 0 0 18px;
+  padding: 0 0 var(--astrbot-space-4-5);
 }
 
 .composer-shell::before {
@@ -1461,7 +1461,7 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
   }
 
   .widget-card__body--reopened {
-    padding-inline: 14px;
+    padding-inline: var(--astrbot-space-3-5);
     max-height: min(360px, 46dvh);
   }
 }

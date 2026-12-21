@@ -45,7 +45,7 @@ onMounted(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .workbench-link {
   max-width: calc(100% - 8px);
   margin: var(--astrbot-space-2) 0;

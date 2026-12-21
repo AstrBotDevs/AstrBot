@@ -134,7 +134,7 @@ const getRowProps = ({ item }: { item: CommandItem }) => {
       </template>
 
       <template v-slot:item.description="{ item }">
-        <div class="text-body-2 text-medium-emphasis" style="max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="item.description">
+        <div class="text-body-2 text-medium-emphasis text-truncate" style="max-width: 280px" :title="item.description">
           {{ item.description || '-' }}
         </div>
       </template>
@@ -183,7 +183,7 @@ const getRowProps = ({ item }: { item: CommandItem }) => {
       <template v-slot:item.actions="{ item }">
         <div class="d-flex align-center">
           <v-btn-group density="default" variant="text" color="primary">
-            <span v-if="!item.enabled" class="command-action-tooltip">
+            <span v-if="!item.enabled" class="command-action-tooltip d-inline-flex h-100">
               <v-btn
                 icon
                 size="small"
@@ -195,7 +195,7 @@ const getRowProps = ({ item }: { item: CommandItem }) => {
               </v-btn>
               <v-tooltip activator="parent" location="top">{{ isPluginInactive(item) ? tm('tooltips.pluginInactive') : tm('tooltips.enable') }}</v-tooltip>
             </span>
-            <span v-else class="command-action-tooltip">
+            <span v-else class="command-action-tooltip d-inline-flex h-100">
               <v-btn
                 icon
                 size="small"
@@ -208,7 +208,7 @@ const getRowProps = ({ item }: { item: CommandItem }) => {
               <v-tooltip activator="parent" location="top">{{ isPluginInactive(item) ? tm('tooltips.pluginInactive') : tm('tooltips.disable') }}</v-tooltip>
             </span>
 
-            <span class="command-action-tooltip">
+            <span class="command-action-tooltip d-inline-flex h-100">
               <v-btn icon size="small" color="warning" :disabled="isPluginInactive(item)" @click="emit('rename', item)">
                 <v-icon size="22">mdi-pencil</v-icon>
               </v-btn>
@@ -234,7 +234,7 @@ const getRowProps = ({ item }: { item: CommandItem }) => {
   </v-card>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 code {
   background-color: rgba(var(--v-theme-primary), 0.1);
   padding: var(--astrbot-space-0-5) var(--astrbot-space-1-5);
@@ -247,40 +247,23 @@ code.sub-command-code {
   background-color: rgba(var(--v-theme-secondary), 0.1);
   color: var(--astrbot-color-secondary);
 }
-</style>
 
-<style>
-/* 冲突行高亮 */
-.v-data-table .conflict-row {
+.v-data-table :deep(.conflict-row) {
   background: linear-gradient(90deg, rgba(var(--v-theme-warning), 0.15) 0%, rgba(var(--v-theme-warning), 0.05) 100%) !important;
   border-left: 3px solid rgb(var(--v-theme-warning)) !important;
+
+  &:hover {
+    background: linear-gradient(90deg, rgba(var(--v-theme-warning), 0.25) 0%, rgba(var(--v-theme-warning), 0.1) 100%) !important;
+  }
 }
 
-.v-data-table .conflict-row:hover {
-  background: linear-gradient(90deg, rgba(var(--v-theme-warning), 0.25) 0%, rgba(var(--v-theme-warning), 0.1) 100%) !important;
-}
-
-/* 指令组行样式 */
-.v-data-table .group-row {
+.v-data-table :deep(.group-row),
+.v-data-table :deep(.sub-command-row) {
   background-color: rgba(var(--v-theme-info), 0.05);
-}
 
-.v-data-table .group-row:hover {
-  background-color: rgba(var(--v-theme-info), 0.08) !important;
-}
-
-/* 子指令行样式 */
-.v-data-table .sub-command-row {
-  background-color: rgba(var(--v-theme-info), 0.05);
-}
-
-.v-data-table .sub-command-row:hover {
-  background-color: rgba(var(--v-theme-info), 0.08) !important;
-}
-
-.command-action-tooltip {
-  display: inline-flex;
-  height: 100%;
+  &:hover {
+    background-color: rgba(var(--v-theme-info), 0.08) !important;
+  }
 }
 
 .v-btn-group .command-action-tooltip .v-btn {
@@ -288,30 +271,30 @@ code.sub-command-code {
   height: 100%;
 }
 
-.v-data-table .plugin-inactive-row,
-.v-data-table .plugin-inactive-row td,
-.v-data-table .plugin-inactive-row .v-data-table__td {
+.v-data-table :deep(.plugin-inactive-row),
+.v-data-table :deep(.plugin-inactive-row) td,
+.v-data-table :deep(.plugin-inactive-row) .v-data-table__td {
   background-color: var(--astrbot-color-hover) !important;
   color: rgba(var(--v-theme-on-surface), 0.72) !important;
 }
 
-.v-data-table .plugin-inactive-row:hover,
-.v-data-table .plugin-inactive-row:hover td,
-.v-data-table .plugin-inactive-row:hover .v-data-table__td {
+.v-data-table :deep(.plugin-inactive-row):hover,
+.v-data-table :deep(.plugin-inactive-row):hover td,
+.v-data-table :deep(.plugin-inactive-row):hover .v-data-table__td {
   background-color: rgba(var(--v-theme-on-surface), 0.09) !important;
 }
 
-.v-data-table .plugin-inactive-row .v-chip,
-.v-data-table .plugin-inactive-row code,
-.v-data-table .plugin-inactive-row .text-body-2,
-.v-data-table .plugin-inactive-row .text-subtitle-1 {
+.v-data-table :deep(.plugin-inactive-row) .v-chip,
+.v-data-table :deep(.plugin-inactive-row) code,
+.v-data-table :deep(.plugin-inactive-row) .text-body-2,
+.v-data-table :deep(.plugin-inactive-row) .text-subtitle-1 {
   color: rgba(var(--v-theme-on-surface), 0.72) !important;
   filter: grayscale(1);
   opacity: 1;
 }
 
-.v-data-table .plugin-inactive-row .command-action-tooltip,
-.v-data-table .plugin-inactive-row .v-chip.cursor-pointer.v-chip--disabled {
+.v-data-table :deep(.plugin-inactive-row) .command-action-tooltip,
+.v-data-table :deep(.plugin-inactive-row) .v-chip.cursor-pointer.v-chip--disabled {
   cursor: not-allowed !important;
 }
 </style>

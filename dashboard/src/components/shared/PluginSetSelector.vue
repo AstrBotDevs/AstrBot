@@ -70,13 +70,13 @@
     <!-- 顶部操作区域 -->
     <div class="d-flex align-center justify-space-between mb-2">
       <div class="flex-grow-1">
-        <span v-if="!modelValue || modelValue.length === 0" style="color: rgb(var(--v-theme-primaryText));">
+        <span v-if="!modelValue || modelValue.length === 0" class="text-primaryText">
           {{ selectionOnly ? configTm('overrides.emptyValue') : tm('pluginSetSelector.notSelected') }}
         </span>
-        <span v-else-if="isAllPlugins" style="color: rgb(var(--v-theme-primaryText));">
+        <span v-else-if="isAllPlugins" class="text-primaryText">
           {{ tm('pluginSetSelector.allPlugins') }}
         </span>
-        <span v-else style="color: rgb(var(--v-theme-primaryText));">
+        <span v-else class="text-primaryText">
           {{ tm('pluginSetSelector.selectedCount', { count: modelValue.length }) }}
         </span>
       </div>
@@ -117,7 +117,7 @@
           </v-radio-group>
 
           <!-- 自定义选择时显示插件列表 -->
-          <div v-if="selectionOnly || selectionMode === 'custom'" style="max-height: 300px; overflow-y: auto;">
+          <div v-if="selectionOnly || selectionMode === 'custom'" class="overflow-y-auto" style="max-height: 300px">
             <v-list v-if="pluginList.length > 0" density="compact">
               <v-list-item
                 v-for="plugin in pluginList"
@@ -375,7 +375,7 @@ function cancelSelection() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .v-list-item {
   transition: all 0.2s ease;
 }
@@ -419,7 +419,7 @@ function cancelSelection() {
 
 .inline-plugin-card {
   min-height: 76px;
-  gap: 18px;
+  gap: var(--astrbot-space-4-5);
   padding: 13px 14px 13px 16px;
   border-radius: var(--astrbot-radius-lg);
   background: rgba(var(--v-theme-on-surface), 0.045);

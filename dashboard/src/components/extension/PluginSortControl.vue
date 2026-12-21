@@ -75,7 +75,7 @@ const toggleOrder = () => {
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-sort-control {
   flex-wrap: wrap;
 }

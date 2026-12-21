@@ -184,7 +184,7 @@ onMounted(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .storage-cleanup-panel {
     margin: 0;
 }
@@ -200,7 +200,7 @@ onMounted(() => {
 .storage-cleanup-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(220px, 38%);
-    gap: 18px;
+    gap: var(--astrbot-space-4-5);
     align-items: center;
     min-height: 60px;
     padding: var(--astrbot-space-3) var(--astrbot-space-4);
@@ -242,7 +242,7 @@ onMounted(() => {
     .storage-cleanup-row {
         grid-template-columns: 1fr;
         align-items: stretch;
-        padding: 14px 16px;
+        padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
     }
 
     .storage-cleanup-control {

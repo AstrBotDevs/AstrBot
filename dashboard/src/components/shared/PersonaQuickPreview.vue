@@ -235,9 +235,9 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .persona-preview-card {
-  padding: 14px;
+  padding: var(--astrbot-space-3-5);
   border: 1px solid var(--astrbot-color-outline);
   border-radius: 10px;
   background: rgba(var(--v-theme-on-surface), 0.015);

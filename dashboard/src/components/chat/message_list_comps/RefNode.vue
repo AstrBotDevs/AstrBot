@@ -76,7 +76,7 @@ function slotText(nodes = []) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .ref-chip {
   margin: 0 var(--astrbot-space-0-5);
   cursor: pointer;

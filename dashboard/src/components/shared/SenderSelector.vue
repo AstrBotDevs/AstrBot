@@ -406,7 +406,7 @@ function confirmSelection() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .sender-selection {
   border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
 }

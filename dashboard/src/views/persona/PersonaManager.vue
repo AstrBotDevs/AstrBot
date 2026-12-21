@@ -860,7 +860,7 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .persona-page-header {
   align-items: center;
   padding: var(--astrbot-space-3) 0 var(--astrbot-space-6);

@@ -56,7 +56,7 @@ const handleClick = (event) => {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .outlined-action-list-item {
   background: var(--astrbot-color-surface);
   transition: background-color 0.16s ease;

@@ -30,7 +30,7 @@ defineProps({
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .config-row {
   margin: 0;
   align-items: center;

@@ -151,7 +151,7 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .base-folder-card {
   height: 100%;
   cursor: pointer;

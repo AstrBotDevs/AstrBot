@@ -161,7 +161,7 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .child-nodes {
   display: flex;
   flex-direction: column;

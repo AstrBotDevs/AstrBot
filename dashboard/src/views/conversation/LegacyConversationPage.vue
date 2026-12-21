@@ -19,7 +19,7 @@ const { tm } = useModuleI18n("features/conversation");
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .legacy-conversation-page {
   padding: 0 var(--astrbot-space-3) var(--astrbot-space-6);
 }

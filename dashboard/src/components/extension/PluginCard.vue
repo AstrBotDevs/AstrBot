@@ -83,7 +83,7 @@ const author = computed(() => {
   </v-card>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-card {
   container-type: inline-size;
   height: 100%;
@@ -110,7 +110,7 @@ const author = computed(() => {
   display: grid;
   grid-template-columns: 60px minmax(0, 1fr);
   grid-template-rows: 1fr auto;
-  gap: 14px;
+  gap: var(--astrbot-space-3-5);
   padding: var(--astrbot-space-4);
   height: 100%;
 }

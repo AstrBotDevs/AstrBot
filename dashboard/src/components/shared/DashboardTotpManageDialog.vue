@@ -80,7 +80,7 @@ const totpProvisioningUri = computed(() => {
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .totp-dialog-subtitle {
   font-size: 0.9rem;
   color: rgba(var(--v-theme-on-surface), 0.68);

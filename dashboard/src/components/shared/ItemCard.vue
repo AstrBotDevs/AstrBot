@@ -142,7 +142,7 @@ export default {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .item-card {
   background: var(--astrbot-color-surface);
   position: relative;

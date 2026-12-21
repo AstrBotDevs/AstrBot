@@ -1,0 +1,48 @@
+/* Login stages render their own fields inside the same form boundary. */
+.auth-form {
+  :deep(.input-field),
+  :deep(.pwd-input) {
+    .v-field__field {
+      padding-top: 5px;
+      padding-bottom: 5px;
+    }
+
+    .v-field__outline {
+      opacity: 0.7;
+    }
+
+    &:hover .v-field__outline {
+      opacity: 0.9;
+    }
+
+    .v-field--focused .v-field__outline {
+      opacity: 1;
+    }
+
+    .v-field__prepend-inner {
+      padding-right: var(--astrbot-space-2);
+      opacity: 0.7;
+    }
+  }
+
+  :deep(.auth-submit) {
+    height: 48px;
+    transition: all 0.3s ease;
+    letter-spacing: 0.5px;
+    border-radius: var(--astrbot-radius-md) !important;
+
+    &:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 5px 15px rgba(94, 53, 177, 0.2) !important;
+    }
+
+    .auth-submit-text {
+      font-size: 1.05rem;
+      font-weight: var(--astrbot-weight-medium);
+    }
+  }
+
+  .error-container .v-alert {
+    border-left-width: 4px !important;
+  }
+}

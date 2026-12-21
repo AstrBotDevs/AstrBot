@@ -39,7 +39,7 @@ const { tm } = useModuleI18n("features/chat");
   </section>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .workbench-launcher-page {
   height: 100%;
   overflow: auto;
@@ -57,8 +57,8 @@ p {
 }
 .view-choice {
   width: 100%;
-  gap: 14px;
-  padding: 18px 12px;
+  gap: var(--astrbot-space-3-5);
+  padding: var(--astrbot-space-4-5) var(--astrbot-space-3);
   text-align: start;
   border-radius: var(--astrbot-radius-control);
   color: inherit;

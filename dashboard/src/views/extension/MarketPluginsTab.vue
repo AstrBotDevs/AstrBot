@@ -340,7 +340,7 @@ const openMarketPluginDetail = (plugin) => {
     </v-tooltip>
 
     <div class="mt-4">
-      <div class="market-category-row d-flex ga-2">
+      <div class="market-category-row d-flex align-center">
         <div
           class="market-category-chips"
           :class="{ 'is-expanded': categoryChipsExpanded }"
@@ -474,7 +474,7 @@ const openMarketPluginDetail = (plugin) => {
   </v-tab-item>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-view-tabs {
   background: transparent;
   flex: 0 0 auto;
@@ -521,7 +521,7 @@ const openMarketPluginDetail = (plugin) => {
 }
 
 .market-category-row {
-  align-items: center;
+  gap: var(--astrbot-space-2);
   margin-bottom: var(--astrbot-space-2-5);
 }
 
@@ -623,10 +623,8 @@ const openMarketPluginDetail = (plugin) => {
   /* Small screens: categories keep the first line to themselves and the sort
      control drops to a second line, keeping its natural width. */
   .market-category-row {
-    align-items: center;
     flex-wrap: wrap;
-    column-gap: var(--astrbot-space-1-5);
-    row-gap: var(--astrbot-space-3);
+    gap: var(--astrbot-space-3) var(--astrbot-space-1-5);
   }
 
   .market-category-chips {

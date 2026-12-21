@@ -1,5 +1,5 @@
 <template>
-  <div class="config-workspace-shell">
+  <div class="config-workspace-shell d-flex flex-column h-100">
     <div class="config-toolbar-header config-toolbar-header--profiles">
       <div class="config-toolbar d-flex align-center justify-start ga-4">
         <div class="config-toolbar-controls d-flex align-center">
@@ -56,7 +56,7 @@
     >
 
       <v-slide-y-transition mode="out-in">
-        <v-form v-if="(selectedConfigID || isSystemConfig) && fetched" ref="configForm" :key="configContentKey" class="config-content" style="width: 100%;" @submit.prevent>
+        <v-form v-if="(selectedConfigID || isSystemConfig) && fetched" ref="configForm" :key="configContentKey" class="config-content w-100" @submit.prevent>
           <!-- 可视化编辑 -->
           <AstrBotCoreConfigWrapper
             :metadata="metadata"
@@ -124,7 +124,7 @@
             tm('editor.revertCode') }}</v-btn>
           <v-btn v-if="config_data_has_changed" style="margin-left: 16px;" size="small" variant="tonal" @click="applyStrConfig()">{{
             tm('editor.applyConfig') }}</v-btn>
-          <small style="margin-left: 16px;"><span aria-hidden="true">💡</span> {{ tm('editor.applyTip') }}</small>
+          <small class="ml-4"><span aria-hidden="true">💡</span> {{ tm('editor.applyTip') }}</small>
         </v-toolbar-items>
       </v-toolbar>
       <v-card-text class="pa-0">
@@ -160,7 +160,7 @@
             :subtitle="config.id"
           >
             <template v-slot:append>
-              <div class="d-flex align-center" style="gap: 8px;">
+              <div class="d-flex align-center ga-2">
                 <v-btn icon="mdi-content-copy" size="small" variant="text" color="primary"
                   @click="startCopyConfig(config)"></v-btn>
                 <v-btn icon="mdi-pencil" size="small" variant="text" color="warning"
@@ -185,7 +185,7 @@
           <v-text-field v-model="configFormData.name" :label="tm('configManagement.fillConfigName')" variant="outlined" class="mt-4 mb-4"
             hide-details></v-text-field>
 
-          <div class="d-flex justify-end mt-4" style="gap: 8px;">
+          <div class="d-flex justify-end mt-4 ga-2">
             <v-btn variant="text" @click="cancelConfigForm">{{ tm('buttons.cancel') }}</v-btn>
             <v-btn color="primary" variant="tonal" @click="saveConfigForm"
               :disabled="isConfigFormSaveDisabled">
@@ -1011,7 +1011,7 @@ export default {
 
 </script>
 
-<style>
+<style lang="scss" scoped>
 .config-page-shell {
   width: 100%;
   flex: 1;
@@ -1023,13 +1023,10 @@ export default {
   width: min(100%, 940px);
   height: 100%;
   min-height: 0;
-  padding: 0 18px 8px;
+  padding: 0 var(--astrbot-space-4-5) var(--astrbot-space-2);
 }
 
 .config-workspace-shell {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
   min-height: 0;
 }
 
@@ -1037,16 +1034,16 @@ export default {
   flex: 0 0 auto;
   width: min(100%, 940px);
   margin: var(--astrbot-space-2) auto var(--astrbot-space-6);
-  padding: 0 18px;
+  padding: 0 var(--astrbot-space-4-5);
 }
 
-.config-workspace-shell > .config-toolbar-header .config-profile-trigger {
+.config-workspace-shell > .config-toolbar-header :deep(.config-profile-trigger) {
   padding: var(--astrbot-space-2) 0;
   max-width: 220px;
   font-size: var(--astrbot-font-size-lg);
   font-weight: var(--astrbot-weight-semibold);
 }
-.config-workspace-shell > .config-toolbar-header .config-profile-trigger__title {
+.config-workspace-shell > .config-toolbar-header :deep(.config-profile-trigger__title) {
   font-size: var(--astrbot-font-size-lg);
   white-space: nowrap;
   overflow: hidden;
@@ -1070,30 +1067,30 @@ export default {
   overflow: hidden;
 }
 
-.config-panel .config-content .config-workspace {
+.config-content :deep(.config-workspace) {
   height: 100%;
   grid-template-rows: minmax(0, 1fr);
   align-items: stretch;
 }
 
-.config-panel .config-content .config-workspace__nav {
+.config-content :deep(.config-workspace__nav) {
   position: static;
   top: auto;
   height: 100%;
   overflow-y: auto;
 }
 
-.config-panel .config-content .config-workspace__main {
+.config-content :deep(.config-workspace__main) {
   height: 100%;
   overflow-y: auto;
 }
 
 @media (max-width: 720px) {
-  .config-panel .config-content .config-workspace {
+  .config-content :deep(.config-workspace) {
     grid-template-rows: auto minmax(0, 1fr);
   }
 
-  .config-panel .config-content .config-workspace__nav {
+  .config-content :deep(.config-workspace__nav) {
     height: auto;
     overflow-y: hidden;
   }
@@ -1114,7 +1111,7 @@ export default {
   min-width: 140px;
 }
 
-.config-toolbar :is(.v-field) {
+.config-toolbar :deep(.v-field) {
   border-radius: var(--astrbot-radius-control);
 }
 
@@ -1125,7 +1122,7 @@ export default {
   margin-left: 0;
 }
 
-.config-toolbar-separator :is(.v-divider) {
+.config-toolbar-separator :deep(.v-divider) {
   border-color: rgba(var(--v-theme-on-surface), 0.1);
   opacity: 1;
 }
@@ -1155,47 +1152,10 @@ export default {
   pointer-events: none;
 }
 
-/* 按钮切换样式优化 */
-.v-btn-toggle .v-btn {
-  transition: all 0.3s ease !important;
-}
-
-.v-btn-toggle .v-btn:not(.v-btn--active) {
-  opacity: 0.7;
-}
-
-.v-btn-toggle .v-btn.v-btn--active {
-  opacity: 1;
-  font-weight: var(--astrbot-weight-semibold);
-}
-
-/* 冲突消息样式 */
-.text-warning code {
-  background-color: rgba(255, 193, 7, 0.1);
-  color: #e65100;
-  padding: var(--astrbot-space-0-5) var(--astrbot-space-1);
-  border-radius: var(--astrbot-radius-xs);
-  font-size: 0.8rem;
-  font-weight: var(--astrbot-weight-medium);
-}
-
-.text-warning strong {
-  color: #f57c00;
-}
-
-.text-warning small {
-  color: #6c757d;
-  font-style: italic;
-}
-
 @media (max-width: 767px) {
-  .v-container {
-    padding: var(--astrbot-space-1);
-  }
-
   .config-panel {
     width: 100%;
-    padding: 0 14px 8px;
+    padding: 0 var(--astrbot-space-3-5) var(--astrbot-space-2);
   }
 
   .config-toolbar {
@@ -1237,7 +1197,7 @@ export default {
 }
 
 .test-chat-header {
-  padding: 16px 20px 12px 20px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-5) var(--astrbot-space-3) var(--astrbot-space-5);
 }
 
 .test-chat-content {

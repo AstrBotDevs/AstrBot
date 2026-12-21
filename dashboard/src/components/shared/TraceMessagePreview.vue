@@ -39,7 +39,7 @@ onBeforeUnmount(() => observer?.disconnect());
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .trace-message-preview { min-width: 0; }
 .trace-message-text { font: inherit; line-height: 1.5; margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .trace-message-text.is-collapsed { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }

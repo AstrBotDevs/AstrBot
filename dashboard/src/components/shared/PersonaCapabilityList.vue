@@ -109,7 +109,7 @@ defineEmits(["toggle", "configure"]);
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .capability-list {
   min-width: 0;
   overflow: hidden;

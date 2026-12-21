@@ -53,7 +53,7 @@ function close() {
   </v-overlay>
 </template>
 
-<style>
+<style lang="scss" scoped>
 .config-profile-drawer-overlay {
   align-items: stretch;
   justify-content: flex-end;
@@ -68,11 +68,11 @@ function close() {
 }
 
 .config-profile-drawer-header {
-  padding: 4px 8px 4px 20px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-2) var(--astrbot-space-1) var(--astrbot-space-5);
 }
 
 .config-profile-drawer-title {
-  font-size: 18px;
+  font-size: var(--astrbot-font-size-xl);
   font-weight: var(--astrbot-weight-semibold);
   line-height: 26px;
 }
@@ -80,6 +80,6 @@ function close() {
 .config-profile-drawer-content {
   flex: 1;
   overflow-y: auto;
-  padding: 16px 16px 24px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-4) var(--astrbot-space-6);
 }
 </style>

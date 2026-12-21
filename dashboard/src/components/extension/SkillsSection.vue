@@ -2235,7 +2235,7 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .skills-list {
   display: grid;
   gap: var(--astrbot-space-3);
@@ -2377,12 +2377,12 @@ export default {
 
 .skill-editor-dialog__body {
   min-height: 0;
-  padding: 16px 22px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-5-5);
 }
 
 .skill-editor-dialog__actions {
   border-top: 1px solid var(--astrbot-color-border);
-  padding: 12px 22px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-5-5);
 }
 
 .skill-editor {
@@ -2502,7 +2502,7 @@ export default {
 }
 
 .skills-upload-dialog__description--body {
-  margin: 0 0 14px;
+  margin: 0 0 var(--astrbot-space-3-5);
   font-size: 15px;
   line-height: 1.6;
 }
@@ -2537,8 +2537,8 @@ export default {
 
 .skills-upload-structure-note {
   gap: var(--astrbot-space-2-5);
-  margin-bottom: 18px;
-  padding: 12px 14px;
+  margin-bottom: var(--astrbot-space-4-5);
+  padding: var(--astrbot-space-3) var(--astrbot-space-3-5);
   border-radius: var(--astrbot-radius-xl);
   border: 1px solid rgba(var(--v-theme-primary), 0.18);
   background: rgba(var(--v-theme-surface), 0.96);
@@ -2550,7 +2550,7 @@ export default {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--astrbot-space-3);
-  margin-bottom: 18px;
+  margin-bottom: var(--astrbot-space-4-5);
 }
 
 .skills-upload-capability {
@@ -2558,7 +2558,7 @@ export default {
   align-items: center;
   gap: var(--astrbot-space-2-5);
   min-height: 52px;
-  padding: 0 14px;
+  padding: 0 var(--astrbot-space-3-5);
   border-radius: var(--astrbot-radius-xl);
   border: 1px solid rgba(var(--v-theme-primary), 0.16);
   background: rgba(var(--v-theme-surface), 0.96);
@@ -2599,7 +2599,7 @@ export default {
 .skills-dropzone__icon {
   width: 66px;
   height: 66px;
-  margin: 0 auto 18px;
+  margin: 0 auto var(--astrbot-space-4-5);
   border-radius: var(--astrbot-radius-card);
   background: rgba(var(--v-theme-primary), 0.15);
   color: rgba(var(--v-theme-primary), 0.96);
@@ -2618,7 +2618,7 @@ export default {
 }
 
 .skills-upload-summary {
-  margin-top: 18px;
+  margin-top: var(--astrbot-space-4-5);
 }
 
 .skills-upload-summary__chip {
@@ -2646,14 +2646,14 @@ export default {
 }
 
 .skills-upload-list__header {
-  padding: 14px 18px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4-5);
   border-bottom: 1px solid rgba(var(--v-theme-primary), 0.14);
   color: var(--astrbot-color-text);
   font-weight: var(--astrbot-weight-semibold);
 }
 
 .skills-upload-row {
-  padding: 16px 18px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-4-5);
 }
 
 .skills-upload-row + .skills-upload-row {
@@ -2726,7 +2726,7 @@ export default {
 
 .skills-upload-empty {
   margin-top: var(--astrbot-space-4);
-  padding: 20px 18px;
+  padding: var(--astrbot-space-5) var(--astrbot-space-4-5);
   border-radius: var(--astrbot-radius-card);
   border: 1px dashed rgba(var(--v-theme-primary), 0.24);
   background: rgba(var(--v-theme-surface), 0.94);

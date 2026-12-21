@@ -53,7 +53,7 @@ const goToList = () => {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .kb-container {
   margin: 0 auto;
   max-width: 1040px;

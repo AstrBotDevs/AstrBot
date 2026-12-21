@@ -1199,7 +1199,7 @@ onUnmounted(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .settings-page {
     --settings-border: rgba(17, 24, 39, 0.13);
     --settings-divider: rgba(17, 24, 39, 0.09);
@@ -1316,7 +1316,7 @@ onUnmounted(() => {
 }
 
 .settings-section__heading {
-    margin-bottom: 22px;
+    margin-bottom: var(--astrbot-space-5-5);
 }
 
 .settings-section__title {
@@ -1346,7 +1346,7 @@ onUnmounted(() => {
 .settings-item {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(180px, 34%);
-    gap: 18px;
+    gap: var(--astrbot-space-4-5);
     align-items: center;
     min-height: 60px;
     padding: var(--astrbot-space-3) var(--astrbot-space-4);
@@ -1363,7 +1363,7 @@ onUnmounted(() => {
 }
 
 .settings-item--stack > .settings-item__label {
-    margin-bottom: 14px;
+    margin-bottom: var(--astrbot-space-3-5);
 }
 
 .settings-item--proxy {
@@ -1487,7 +1487,7 @@ onUnmounted(() => {
 }
 
 .system-config-group :deep(.collapsed-config-toggle-row) {
-    padding: 12px 18px 14px;
+    padding: var(--astrbot-space-3) var(--astrbot-space-4-5) var(--astrbot-space-3-5);
     border-top: 1px solid var(--settings-divider);
 }
 
@@ -1535,7 +1535,7 @@ onUnmounted(() => {
 
 .api-key-panel :deep(.v-btn) {
     min-height: 36px;
-    padding: 0 14px;
+    padding: 0 var(--astrbot-space-3-5);
     font-size: 0.84rem;
 }
 
@@ -1546,7 +1546,7 @@ onUnmounted(() => {
 }
 
 .api-key-scope-item {
-    padding: 8px 14px;
+    padding: var(--astrbot-space-2) var(--astrbot-space-3-5);
     border-bottom: 1px solid var(--settings-divider);
 }
 
@@ -1685,7 +1685,7 @@ onUnmounted(() => {
     gap: var(--astrbot-space-4);
     width: 100%;
     min-height: 48px;
-    padding: 8px 12px 8px 16px;
+    padding: var(--astrbot-space-2) var(--astrbot-space-3) var(--astrbot-space-2) var(--astrbot-space-4);
 }
 
 .system-config-restart-bar__message {
@@ -1718,7 +1718,7 @@ onUnmounted(() => {
     }
 
     .settings-page__header {
-        margin-bottom: 22px;
+        margin-bottom: var(--astrbot-space-5-5);
     }
 
     .settings-page__title {
@@ -1728,7 +1728,7 @@ onUnmounted(() => {
     .settings-layout {
         grid-template-columns: 1fr;
         grid-template-rows: auto minmax(0, 1fr);
-        gap: 22px;
+        gap: var(--astrbot-space-5-5);
     }
 
     .settings-nav {
@@ -1764,7 +1764,7 @@ onUnmounted(() => {
     .settings-item {
         gap: var(--astrbot-space-3);
         align-items: stretch;
-        padding: 14px 16px;
+        padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
     }
 
     .settings-item__control {
@@ -1793,7 +1793,7 @@ onUnmounted(() => {
     .system-config-restart-bar__inner {
         align-items: center;
         gap: var(--astrbot-space-2);
-        padding: 8px 10px 8px 12px;
+        padding: var(--astrbot-space-2) var(--astrbot-space-2-5) var(--astrbot-space-2) var(--astrbot-space-3);
     }
 
     .system-config-restart-bar__message {
@@ -1802,4 +1802,4 @@ onUnmounted(() => {
 }
 </style>
 
-<style scoped src="@/styles/config-form.css"></style>
+<style lang="scss" scoped src="@/styles/config-form.scss"></style>

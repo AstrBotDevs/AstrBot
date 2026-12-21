@@ -68,7 +68,7 @@ defineExpose({ open });
 </script>
 
 
-<style scoped>
+<style lang="scss" scoped>
 .message-text {
   margin-bottom: var(--astrbot-space-2);
   line-height: 1.5;
@@ -82,7 +82,7 @@ defineExpose({ open });
 }
 
 .hint-item {
-  color: var(--v-theme-secondaryText, #666);
+  color: var(--astrbot-color-text-secondary);
   font-size: var(--astrbot-font-size-sm);
   opacity: 0.7;
 }

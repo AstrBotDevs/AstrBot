@@ -301,7 +301,7 @@ function handleSave() {
 
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .project-dialog-card {
     --project-border: rgba(var(--v-theme-on-surface), 0.13);
     --project-divider: rgba(var(--v-theme-on-surface), 0.09);
@@ -484,7 +484,7 @@ function handleSave() {
 }
 
 .more-settings {
-    margin-top: 14px;
+    margin-top: var(--astrbot-space-3-5);
 }
 
 .more-settings-toggle {
@@ -533,7 +533,7 @@ function handleSave() {
 }
 
 .project-dialog-actions {
-    padding: 16px 16px 16px;
+    padding: var(--astrbot-space-4) var(--astrbot-space-6) var(--astrbot-space-6);
 }
 
 .dialog-action {
@@ -541,7 +541,7 @@ function handleSave() {
     height: 36px;
     padding: 0 var(--astrbot-space-3);
     border: 0;
-    border-radius: var(--astrbot-radius-md);
+    border-radius: var(--astrbot-radius-pill);
     background: transparent;
     color: var(--astrbot-color-on-surface);
     cursor: pointer;

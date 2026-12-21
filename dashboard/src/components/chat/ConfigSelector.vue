@@ -320,7 +320,7 @@ onMounted(async () => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .config-list {
     max-height: 360px;
     overflow-y: auto;

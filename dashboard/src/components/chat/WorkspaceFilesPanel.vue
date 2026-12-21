@@ -217,7 +217,6 @@
 </template>
 
 <script setup lang="ts">
-import "@/components/chat/chatPanelTransition.css";
 import { computed, ref, watch } from "vue";
 import { useTheme } from "vuetify";
 import {
@@ -521,7 +520,7 @@ function formatSize(size: number) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .workspace-files-panel {
   --chat-side-panel-width: clamp(340px, 29vw, 440px);
   width: var(--chat-side-panel-width);
@@ -536,7 +535,7 @@ function formatSize(size: number) {
 
 .workspace-toolbar {
   min-height: 52px;
-  padding: 8px 8px 8px 12px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-2) var(--astrbot-space-2) var(--astrbot-space-3);
 }
 
 .workspace-files-actions {
@@ -603,7 +602,7 @@ function formatSize(size: number) {
   min-height: 0;
   flex: 1 1 auto;
   overflow: auto;
-  padding: 2px 8px 10px;
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-2) var(--astrbot-space-2-5);
   display: flex;
   flex-direction: column;
   gap: var(--astrbot-space-0-5);
@@ -674,7 +673,7 @@ function formatSize(size: number) {
 .workspace-tree-size {
   flex: 0 0 auto;
   color: rgba(var(--v-theme-on-surface), 0.42);
-  font-size: 10px;
+  font-size: var(--astrbot-font-size-xxs);
 }
 
 .workspace-preview {
@@ -684,7 +683,7 @@ function formatSize(size: number) {
 
 .workspace-preview-header {
   min-height: 40px;
-  padding: 4px 8px 4px 14px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-2) var(--astrbot-space-1) var(--astrbot-space-3-5);
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.08);
 }
 
@@ -713,7 +712,7 @@ function formatSize(size: number) {
   flex: 1;
   margin: 0;
   overflow: auto;
-  padding: 12px 14px 20px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-3-5) var(--astrbot-space-5);
   background: rgba(var(--v-theme-on-surface), 0.025);
   color: var(--astrbot-color-on-surface);
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
@@ -742,7 +741,7 @@ function formatSize(size: number) {
 
 .workspace-dialog-preview-header {
   min-height: 56px;
-  padding: 6px 10px 6px 20px;
+  padding: var(--astrbot-space-1-5) var(--astrbot-space-2-5) var(--astrbot-space-1-5) var(--astrbot-space-5);
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.1);
 }
 
