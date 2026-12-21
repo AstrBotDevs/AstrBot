@@ -76,6 +76,39 @@ async def test_queued_cancellation_does_not_release_an_earlier_turn():
 
 
 @pytest.mark.asyncio
+async def test_bounded_turn_admission_keeps_order_and_reuses_cancelled_slot():
+    session = RecordingSession()
+    try:
+        first = await session.run_turn(make_input("first"), max_pending_turns=2)
+        assert await asyncio.wait_for(session.entered.get(), 1) is first
+
+        results = await asyncio.gather(
+            session.run_turn(make_input("second"), max_pending_turns=2),
+            session.run_turn(make_input("third"), max_pending_turns=2),
+            session.run_turn(make_input("overflow"), max_pending_turns=2),
+            return_exceptions=True,
+        )
+        second, third, overflow = results
+        assert isinstance(overflow, asyncio.QueueFull)
+        assert session.pending_turn_count == 2
+        assert session.active_turn is first
+
+        await second.cancel()
+        assert session.pending_turn_count == 1
+        replacement = await session.run_turn(
+            make_input("replacement"), max_pending_turns=2
+        )
+        session.release.set()
+        assert (await first.result()).text == "first"
+        assert (await third.result()).text == "third"
+        assert (await replacement.result()).text == "replacement"
+        assert session.saved == [first.id, third.id, replacement.id]
+        assert session.pending_turn_count == 0
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
 async def test_close_cancels_active_and_queued_turns_without_deleting_history():
     session = RecordingSession()
     first = await session.run_turn(make_input())
@@ -90,16 +123,21 @@ async def test_close_cancels_active_and_queued_turns_without_deleting_history():
 
 
 @pytest.mark.asyncio
-async def test_steering_cannot_cross_sender_or_permission_boundaries():
+async def test_steering_allows_other_senders_within_session_permissions():
     session = RecordingSession()
     turn = await session.run_turn(make_input())
     await session.entered.get()
     session.steer_turn = lambda target, input: (
         asyncio.get_running_loop().create_future()
     )
-    assert turn.steer(make_input(sender="bob")) is None
     assert turn.steer(make_input(role=AgentRole.ADMIN)) is None
-    receipt = turn.steer(make_input())
+    other_session = make_input(sender="bob")
+    other_session.event.unified_msg_origin = "test:GroupMessage:other"
+    assert turn.steer(other_session) is None
+    other_plugins = make_input(sender="bob")
+    other_plugins.event.plugins_name = ["other_plugin"]
+    assert turn.steer(other_plugins) is None
+    receipt = turn.steer(make_input(sender="bob"))
     assert receipt is not None
     receipt.set_result(False)
     session.release.set()

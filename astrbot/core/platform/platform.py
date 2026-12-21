@@ -140,8 +140,11 @@ class Platform(abc.ABC):
 
         异步方法。
         """
+        metadata = self.meta()
         asyncio.create_task(
-            Metric.upload(msg_event_tick=1, adapter_name=self.meta().name)
+            Metric.upload(
+                msg_event_tick=1, adapter_name=metadata.name, adapter_id=metadata.id
+            )
         )
 
     def commit_event(self, event: AstrMessageEvent) -> None:

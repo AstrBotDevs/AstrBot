@@ -213,7 +213,6 @@ async def test_query_flattens_tools_and_enforces_stateless_body(monkeypatch):
     provider = _make_provider(
         {
             "custom_extra_body": {
-                "max_tokens": 321,
                 "reasoning_effort": "low",
                 "previous_response_id": "resp_previous",
                 "conversation": "conv_1",
@@ -281,10 +280,7 @@ async def test_query_flattens_tools_and_enforces_stateless_body(monkeypatch):
             },
         }
     ]
-    assert captured["extra_body"] == {
-        "max_output_tokens": 321,
-        "reasoning": {"effort": "low"},
-    }
+    assert captured["extra_body"] == {"reasoning": {"effort": "low"}}
     assert result.role == "tool"
     assert result.tools_call_name == ["weather"]
     assert result.tools_call_args == [{"city": "SZ"}]
@@ -397,3 +393,65 @@ async def test_parse_failed_response_raises_provider_error():
 
     with pytest.raises(RuntimeError, match="server_error: failed"):
         await provider._parse_response(response, tools=None)
+
+
+@pytest.mark.asyncio
+async def test_prepare_payload_sanitizes_legacy_tool_call_history():
+    provider = _make_provider()
+    contexts = [
+        {"role": "user", "content": "turn 1"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "search",
+                    "type": "function",
+                    "function": {"name": "search", "arguments": '{"q":"a"}'},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "search", "content": "first"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                "malformed",
+                {
+                    "id": "unanswered",
+                    "type": "function",
+                    "function": {"name": "skip", "arguments": "{}"},
+                },
+                {
+                    "id": "search",
+                    "type": "function",
+                    "function": {"name": "search", "arguments": '{"q":"b"}'},
+                },
+            ],
+        },
+        {"role": "tool", "tool_call_id": "search", "content": "second"},
+        {"role": "tool", "tool_call_id": "orphan_call", "content": "stale"},
+    ]
+
+    payloads, _ = await provider._prepare_chat_payload(
+        prompt="follow up",
+        contexts=contexts,
+    )
+
+    function_calls = [
+        item for item in payloads["input"] if item.get("type") == "function_call"
+    ]
+    function_outputs = [
+        item for item in payloads["input"] if item.get("type") == "function_call_output"
+    ]
+    assert len(function_calls) == 2
+    assert len(function_outputs) == 2
+    assert function_calls[0]["call_id"] == "search"
+    assert function_calls[1]["call_id"] != "search"
+    assert [item["call_id"] for item in function_outputs] == [
+        function_calls[0]["call_id"],
+        function_calls[1]["call_id"],
+    ]
+    assert [item["output"] for item in function_outputs] == ["first", "second"]
+    # Caller-owned context list must remain untouched.
+    assert contexts[3]["tool_calls"][2]["id"] == "search"

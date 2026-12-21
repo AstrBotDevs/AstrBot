@@ -28,7 +28,7 @@ class AstrBotMessage:
 
     type: MessageType  # Message type
     self_id: str  # Bot's identification ID
-    session_id: str  # Session ID. Depends on the unique_session setting.
+    session_id: str  # Session ID. Holds the raw adapter value; the event's session_id is rewritten when Isolate Conversation is enabled.
     message_id: str  # Message ID
     group_id: str = ""  # Group ID, empty if it's a private chat
     sender: MessageMember  # Sender
@@ -41,6 +41,11 @@ class AstrBotMessage:
 ```
 
 Here, `raw_message` is the **raw message object** from the messaging platform adapter.
+
+> [!WARNING]
+> When users enable **Isolate Conversation** (`platform_settings.unique_session`), the `session_id` of group messages is rewritten to a platform-specific composite ID, and `unified_msg_origin` changes along with it. On QQ (`aiocqhttp`), for example, `default:GroupMessage:987654321` becomes `default:GroupMessage:123456789_987654321` (`sender ID_group ID`). The format is not consistent across platforms: Lark (`lark`) uses `sender ID%group ID`.
+> If your plugin needs to store or query data per group, use `event.get_group_id()` to get the raw group ID instead of relying on `session_id` or parsing `unified_msg_origin`. Otherwise the same session is identified differently depending on whether the setting is enabled, and lookups will fail.
+> The rewrite only happens on platforms that register an isolated-session ID builder; on all others (for example Telegram or Discord) `session_id` stays unchanged. The built value differs per platform: QQ, Slack and Matrix produce `sender ID_group ID`, Lark produces `sender ID%group ID`, Misskey produces `session ID_sender ID`, while **DingTalk returns only the `sender ID` with no group component**. Do not assume that `session_id` contains a group ID on every platform.
 
 ### Message Chain
 
@@ -442,9 +447,9 @@ async def on_llm_tool_respond(
 
 #### On Agent Done
 
-The built-in tool-loop runner triggers `on_agent_done` once when a run exits, including normal completion, provider errors, unexpected exceptions, cancellation and step-budget exhaustion. It does not confirm that conversation history has been saved. Check `run_context.run_end_reason` (`completed`, `error`, `cancelled`, or `max_steps`) and `run_context.run_error` (an error description or `None`). Forced termination of the process cannot run cleanup hooks.
+The built-in runner calls `on_agent_done` once when execution exits, including errors, cancellation, and step-limit exhaustion. Read `run_context.run_end_reason` (`completed`, `error`, `cancelled`, or `max_steps`) and `run_context.run_error` for the outcome. This hook does not confirm history persistence.
 
-`resp` can be `None` if execution exits without a final response. Guard access to it. A user stop may supply a synthetic interruption response. `on_llm_response` is not dispatched for cleanup without a model reply or for a synthetic interruption; normal response handling precedes `on_agent_done`. To modify a reply before delivery, use `on_llm_response`.
+`resp` may be `None` or an interruption response. To modify a model reply before delivery, use `on_llm_response`.
 
 ```python
 from astrbot.api.event import filter, AstrMessageEvent
@@ -467,7 +472,7 @@ async def on_agent_done(
         print(resp.completion_text)
 ```
 
-> You cannot use yield to send messages here. If needed, use `event.send()` directly. Stopping an event does not prevent the remaining `on_agent_done` cleanup handlers from running. Session plugin selection and activation filters still apply.
+> Use `event.send()` to send messages here; `yield` is not supported. Stopping the event does not skip the remaining cleanup handlers.
 
 #### Before Sending Message
 

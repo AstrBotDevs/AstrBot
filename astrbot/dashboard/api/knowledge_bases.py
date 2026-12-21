@@ -31,7 +31,7 @@ legacy_router = APIRouter(
 )
 
 
-def get_service(request: Request) -> KnowledgeBaseService:
+async def get_service(request: Request) -> KnowledgeBaseService:
     return request.app.state.services.knowledge_bases
 
 

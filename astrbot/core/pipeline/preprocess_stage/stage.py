@@ -2,7 +2,6 @@ import asyncio
 import random
 import re
 import traceback
-from collections.abc import AsyncGenerator
 from pathlib import Path
 
 from astrbot.core import logger
@@ -98,7 +97,7 @@ class PreProcessStage(Stage):
     async def process(
         self,
         event: AstrMessageEvent,
-    ) -> None | AsyncGenerator[None, None]:
+    ) -> None:
         """在处理事件之前的预处理"""
         # 平台特异配置：platform_specific.<platform>.pre_ack_emoji
         supported = {"telegram", "lark", "discord"}
@@ -249,7 +248,7 @@ class PreProcessStage(Stage):
                         result = await stt_provider.get_text(audio_url=path)
                         if result:
                             suffix = " (referenced message)" if is_reply else ""
-                            logger.info(f"Speech-to-text{suffix} result: " + result)
+                            logger.info("Speech-to-text%s succeeded", suffix)
                             return Plain(result)
                         break
                     except FileNotFoundError:
@@ -259,7 +258,7 @@ class PreProcessStage(Stage):
                         )
                         await asyncio.sleep(0.5)
                         continue
-                    except BaseException as e:
+                    except Exception as e:
                         logger.error(traceback.format_exc())
                         suffix = " (referenced message)" if is_reply else ""
                         logger.error(f"Speech-to-text{suffix} failed: {e}")
@@ -283,5 +282,3 @@ class PreProcessStage(Stage):
                             plain_comp = await _stt_record(reply_comp, is_reply=True)
                             if plain_comp:
                                 component.chain[idx] = plain_comp
-                                event.message_str += plain_comp.text
-                                event.message_obj.message_str += plain_comp.text

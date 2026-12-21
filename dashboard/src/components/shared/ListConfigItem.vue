@@ -3,9 +3,11 @@
     <div v-if="isSingleItemMode" class="flex-grow-1 d-flex align-center ga-2">
       <v-text-field
         v-model="singleItemValue"
-        :type="secretInputType"
+        :class="{ 'config-secret-masked': secret && !secretVisible }"
         :append-inner-icon="secretToggleIcon"
-        :autocomplete="secret ? 'new-password' : undefined"
+        :autocomplete="secret ? 'off' : undefined"
+        :autocapitalize="secret ? 'off' : undefined"
+        :spellcheck="secret ? false : undefined"
         @click:append-inner="secretVisible = !secretVisible"
         hide-details
         variant="outlined"
@@ -43,9 +45,11 @@
         <div class="d-flex align-center ga-2">
           <v-text-field 
             v-model="newItem" 
-            :type="secretInputType"
+            :class="{ 'config-secret-masked': secret && !secretVisible }"
             :append-inner-icon="secretToggleIcon"
-            :autocomplete="secret ? 'new-password' : undefined"
+            :autocomplete="secret ? 'off' : undefined"
+            :autocapitalize="secret ? 'off' : undefined"
+            :spellcheck="secret ? false : undefined"
             @click:append-inner="secretVisible = !secretVisible"
             :label="t('core.common.list.addItemPlaceholder')" 
             @keyup.enter="addItem" 
@@ -89,9 +93,11 @@
             <v-text-field 
               v-else
               v-model="editItem" 
-              :type="secretInputType"
+              :class="{ 'config-secret-masked': secret && !secretVisible }"
               :append-inner-icon="secretToggleIcon"
-              :autocomplete="secret ? 'new-password' : undefined"
+              :autocomplete="secret ? 'off' : undefined"
+              :autocapitalize="secret ? 'off' : undefined"
+              :spellcheck="secret ? false : undefined"
               @click:append-inner="secretVisible = !secretVisible"
               hide-details 
               variant="outlined" 
@@ -150,9 +156,11 @@
       <v-card-text>
         <v-textarea
           v-model="batchImportText"
-          :class="{ 'secret-textarea': secret && !secretVisible }"
+          :class="{ 'config-secret-masked': secret && !secretVisible }"
           :append-inner-icon="secretToggleIcon"
-          :autocomplete="secret ? 'new-password' : undefined"
+          :autocomplete="secret ? 'off' : undefined"
+          :autocapitalize="secret ? 'off' : undefined"
+          :spellcheck="secret ? false : undefined"
           @click:append-inner="secretVisible = !secretVisible"
           :label="t('core.common.list.batchImportLabel')"
           :placeholder="t('core.common.list.batchImportPlaceholder')"
@@ -223,7 +231,6 @@ const showBatchImport = ref(false)
 const batchImportText = ref('')
 const secretVisible = ref(false)
 const isSingleItemMode = computed(() => (props.modelValue?.length ?? 0) <= 1 && props.preferSingleItem)
-const secretInputType = computed(() => props.secret && !secretVisible.value ? 'password' : 'text')
 const secretToggleIcon = computed(() => {
   if (!props.secret) return undefined
   return secretVisible.value ? 'mdi-eye-off-outline' : 'mdi-eye-outline'
@@ -370,9 +377,5 @@ function cancelBatchImport() {
 
 .v-chip {
   margin: 2px;
-}
-
-.secret-textarea :deep(textarea) {
-  -webkit-text-security: disc;
 }
 </style>

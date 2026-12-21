@@ -1,5 +1,4 @@
-from datetime import datetime
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -8,15 +7,11 @@ from pydantic.dataclasses import dataclass
 
 from astrbot import logger
 from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-from astrbot.core.astr_agent_runtime.tools.registry import builtin_tool
 from astrbot.core.cron.manager import CronJobSchedulingError
 from astrbot.core.platform.message_type import MessageType
-
-_CRON_TOOL_CONFIG = {
-    "provider_settings.proactive_capability.add_cron_tools": True,
-}
 
 
 def _extract_job_session(job: Any) -> str | None:
@@ -50,7 +45,6 @@ def _parse_run_at(run_at: Any) -> datetime | None:
     return datetime.fromisoformat(str(run_at))
 
 
-@builtin_tool(config=_CRON_TOOL_CONFIG)
 @dataclass
 class FutureTaskTool(FunctionTool[AstrAgentContext]):
     name: str = "future_task"
@@ -61,8 +55,8 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
         "Use action='list' to inspect existing tasks. "
         "Use action='delete' to remove a task by job_id. "
         "Group members can list all tasks in the current group, including their creators. "
-        "Only task creators can edit tasks. Group members can delete only their own tasks, "
-        "while AstrBot admins can also delete other members' tasks in the current group."
+        "Regular members can edit or delete their own tasks. "
+        "AstrBot admins can edit or delete any task in the current group."
     )
     parameters: dict = Field(
         default_factory=lambda: {
@@ -130,11 +124,15 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
             except Exception:
                 return "error: run_at must be ISO datetime, e.g., 2026-02-02T08:00:00+08:00"
 
+            is_targetless = getattr(context.context.event, "targetless", False) is True
             payload = {
-                "session": context.context.event.unified_msg_origin,
+                "session": ""
+                if is_targetless
+                else context.context.event.unified_msg_origin,
                 "sender_id": context.context.event.get_sender_id(),
                 "note": note,
                 "origin": "tool",
+                "allow_admin_role": get_agent_permissions(context).is_admin,
             }
 
             # Timezone is a system setting; profiles may retain a stale default.
@@ -172,7 +170,7 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                 # has no tz-aware column type), so restore the UTC label
                 # before converting to the display timezone.
                 if next_run.tzinfo is None:
-                    next_run = next_run.replace(tzinfo=dt_timezone.utc)
+                    next_run = next_run.replace(tzinfo=UTC)
                 next_run = (
                     next_run.astimezone(tzinfo) if tzinfo else next_run.astimezone()
                 )
@@ -195,11 +193,11 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
         event = context.context.event
         current_umo = event.unified_msg_origin
         current_sender_id = str(event.get_sender_id())
-        if action == "edit":
+        if action in ("edit", "delete"):
             job_id = kwargs.get("job_id")
             if not job_id:
-                return "error: job_id is required when action=edit."
-            if not any(
+                return f"error: job_id is required when action={action}."
+            if action == "edit" and not any(
                 key in kwargs
                 for key in ("name", "note", "run_once", "cron_expression", "run_at")
             ):
@@ -208,15 +206,22 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
             job = await cron_mgr.db.get_cron_job(str(job_id))
             if not job:
                 return f"error: cron job {job_id} not found."
-            if not _job_belongs_to_current_sender(job, current_umo, current_sender_id):
-                same_session = _extract_job_session(job) == current_umo
+            same_session = _extract_job_session(job) == current_umo
+            can_manage = _job_belongs_to_current_sender(
+                job, current_umo, current_sender_id
+            ) or (
+                same_session
+                and event.get_message_type() == MessageType.GROUP_MESSAGE
+                and event.is_admin()
+            )
+            if not can_manage:
                 if same_session and not _extract_job_sender(job):
                     # Dashboard / legacy rows have a session but no member as
                     # their creator, so blaming another member would be wrong.
                     return (
                         f"error: cron job {job_id} has no chat member as its creator "
                         "(it was created outside this chat, e.g. from the dashboard), "
-                        "so you cannot edit it here."
+                        f"so you cannot {action} it here."
                     )
                 if (
                     same_session
@@ -224,17 +229,23 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                 ):
                     return (
                         f"error: cron job {job_id} was created by another member of "
-                        "this group chat, so you cannot edit it. Only the member who "
-                        "created it can edit it; tell the user to ask that member."
+                        f"this group chat, so you cannot {action} it. Only the member who "
+                        f"created it or an AstrBot admin can {action} it; tell the user "
+                        "to ask that member."
                     )
                 return (
                     f"error: cron job {job_id} was not created by you, so you cannot "
-                    "edit it. Only whoever created it can edit it."
+                    f"{action} it. Only whoever created it can {action} it."
                 )
 
-            payload = dict(job.payload) if isinstance(job.payload, dict) else {}
+            if action == "delete":
+                await cron_mgr.delete_job(str(job_id))
+                return f"Deleted cron job {job_id}."
 
+            # The permission check above may have read an older schedule.
+            # Leave omitted fields for the manager to resolve under its lock.
             updates: dict[str, Any] = {}
+            patch = {}
             if "name" in kwargs:
                 name = str(kwargs.get("name") or "").strip()
                 if not name:
@@ -245,42 +256,25 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                 note = str(kwargs.get("note") or "").strip()
                 if not note:
                     return "error: note cannot be empty when action=edit."
-                payload["note"] = note
+                patch["note"] = note
                 updates["description"] = note
 
-            current_run_at = payload.get("run_at")
-            run_once = (
-                bool(kwargs["run_once"]) if "run_once" in kwargs else bool(job.run_once)
-            )
-            cron_expression = (
-                str(kwargs.get("cron_expression") or "").strip()
-                if "cron_expression" in kwargs
-                else job.cron_expression
-            )
-            cron_expression = cron_expression or None
-
-            try:
-                run_at_dt = (
-                    _parse_run_at(kwargs.get("run_at"))
-                    if "run_at" in kwargs
-                    else _parse_run_at(current_run_at)
+            if "run_at" in kwargs:
+                try:
+                    run_at_dt = _parse_run_at(kwargs["run_at"])
+                except (ValueError, TypeError):
+                    return "error: run_at must be ISO datetime, e.g., 2026-02-02T08:00:00+08:00"
+                patch["run_at"] = run_at_dt.isoformat() if run_at_dt else None
+            if patch:
+                updates["payload_patch"] = patch
+            if "run_once" in kwargs:
+                updates["run_once"] = bool(kwargs["run_once"])
+            if "cron_expression" in kwargs:
+                updates["cron_expression"] = (
+                    str(kwargs["cron_expression"] or "").strip() or None
                 )
-            except Exception:
-                return "error: run_at must be ISO datetime, e.g., 2026-02-02T08:00:00+08:00"
-
-            if run_once:
-                if run_at_dt is None:
-                    return "error: run_at is required when run_once=true."
-                cron_expression = None
-                payload["run_at"] = run_at_dt.isoformat()
-            else:
-                if not cron_expression:
-                    return "error: cron_expression is required when run_once=false."
-                payload.pop("run_at", None)
-
-            updates["run_once"] = run_once
-            updates["cron_expression"] = cron_expression
-            updates["payload"] = payload
+            if updates.get("run_once") or updates.get("cron_expression"):
+                updates["interval_seconds"] = None
 
             try:
                 job = await cron_mgr.update_job(str(job_id), **updates)
@@ -289,47 +283,6 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
             if not job:
                 return f"error: cron job {job_id} not found."
             return f"Updated future task {job.job_id} ({job.name})."
-
-        if action == "delete":
-            job_id = kwargs.get("job_id")
-            if not job_id:
-                return "error: job_id is required when action=delete."
-            job = await cron_mgr.db.get_cron_job(str(job_id))
-            if not job:
-                return f"error: cron job {job_id} not found."
-            same_session = _extract_job_session(job) == current_umo
-            can_delete = _job_belongs_to_current_sender(
-                job, current_umo, current_sender_id
-            ) or (
-                same_session
-                and event.get_message_type() == MessageType.GROUP_MESSAGE
-                and event.is_admin()
-            )
-            if not can_delete:
-                if same_session and not _extract_job_sender(job):
-                    # Dashboard / legacy rows have a session but no member as
-                    # their creator, so blaming another member would be wrong.
-                    return (
-                        f"error: cron job {job_id} has no chat member as its creator "
-                        "(it was created outside this chat, e.g. from the dashboard), "
-                        "so you cannot delete it here."
-                    )
-                if (
-                    same_session
-                    and event.get_message_type() == MessageType.GROUP_MESSAGE
-                ):
-                    return (
-                        f"error: cron job {job_id} was created by another member of "
-                        "this group chat, so you cannot delete it. Only the member who "
-                        "created it or an AstrBot admin can delete it; tell the user "
-                        "to ask that member."
-                    )
-                return (
-                    f"error: cron job {job_id} was not created by you, so you cannot "
-                    "delete it. Only whoever created it can delete it."
-                )
-            await cron_mgr.delete_job(str(job_id))
-            return f"Deleted cron job {job_id}."
 
         if action == "list":
             all_jobs = await cron_mgr.list_jobs()
@@ -378,7 +331,7 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                     # no tz-aware column type), so restore the UTC label
                     # before converting to the display timezone.
                     if next_run.tzinfo is None:
-                        next_run = next_run.replace(tzinfo=dt_timezone.utc)
+                        next_run = next_run.replace(tzinfo=UTC)
                     next_run = (
                         next_run.astimezone(tzinfo) if tzinfo else next_run.astimezone()
                     )
