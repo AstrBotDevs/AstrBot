@@ -1,7 +1,6 @@
 <script setup>
 import MarketPluginCard from "@/components/extension/MarketPluginCard.vue";
 import PluginSortControl from "@/components/extension/PluginSortControl.vue";
-import defaultPluginIcon from "/favicon.svg";
 import { computed, ref, watch } from "vue";
 import { normalizeTextInput } from "@/utils/inputValue";
 
@@ -416,7 +415,6 @@ const openMarketPluginDetail = (plugin) => {
         >
           <MarketPluginCard
             :plugin="plugin"
-            :default-plugin-icon="defaultPluginIcon"
             :show-plugin-full-name="showPluginFullName"
             @install="handleInstallPlugin"
             @open="openMarketPluginDetail"
@@ -464,7 +462,6 @@ const openMarketPluginDetail = (plugin) => {
             >
               <MarketPluginCard
                 :plugin="plugin"
-                :default-plugin-icon="defaultPluginIcon"
                 :show-plugin-full-name="showPluginFullName"
                 @install="handleInstallPlugin"
                 @open="openMarketPluginDetail"
