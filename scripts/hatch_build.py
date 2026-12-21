@@ -54,7 +54,7 @@ class CustomBuildHook(BuildHookInterface):
             )
 
         # ── Build the Vue/Vite dashboard ──────────────────────────────────────
-        print("[hatch_build] Building Vue dashboard (npm run build)...")
+        print("[hatch_build] Building Vue dashboard (pnpm run build)...")
         subprocess.run(
             ["pnpm", "run", "build"],
             cwd=dashboard_src,
