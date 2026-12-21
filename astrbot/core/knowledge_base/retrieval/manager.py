@@ -3,6 +3,7 @@
 协调稠密检索、稀疏检索和 Rerank,提供统一的检索接口
 """
 
+import asyncio
 import re
 import time
 import weakref
@@ -262,23 +263,18 @@ class RetrievalManager:
         top_m_final: int = 5,
         dense_weight: float | None = None,
     ) -> list[RetrievalResult]:
-        """混合检索
-
-        流程:
-        1. 稠密检索 (向量相似度)
-        2. 稀疏检索 (BM25)
-        3. 结果融合 (RRF)
-        4. Rerank 重排序
+        """Run dense and sparse searches concurrently, then fuse and optionally rerank.
 
         Args:
-            query: 查询文本
-            kb_ids: 知识库 ID 列表
-            top_m_final: 最终返回数量
-            enable_rerank: 是否启用 Rerank
+            query: Search text.
+            kb_ids: Knowledge bases to search.
+            kb_id_helper_map: Loaded knowledge bases keyed by ID.
+            top_k_fusion: Maximum number of candidates after fusion.
+            top_m_final: Maximum number of results to return.
+            dense_weight: Optional override for the dense retrieval weight.
 
         Returns:
-            List[RetrievalResult]: 检索结果列表
-
+            Ranked passages with document metadata.
         """
         if not kb_ids:
             return []
@@ -302,28 +298,29 @@ class RetrievalManager:
 
         kb_ids = new_kb_ids
 
-        # 1. 稠密检索
-        time_start = time.time()
-        dense_results = await self._dense_retrieve(
-            query=query,
-            kb_ids=kb_ids,
-            kb_options=kb_options,
+        start = time.perf_counter()
+        dense_task = asyncio.create_task(
+            self._dense_retrieve(query=query, kb_ids=kb_ids, kb_options=kb_options)
         )
-        time_end = time.time()
+        sparse_task = asyncio.create_task(
+            self.sparse_retriever.retrieve(
+                query=query, kb_ids=kb_ids, kb_options=kb_options
+            )
+        )
+        try:
+            dense_results, sparse_results = await asyncio.gather(
+                dense_task, sparse_task
+            )
+        except BaseException:
+            # gather propagates the first error without stopping the other search.
+            dense_task.cancel()
+            sparse_task.cancel()
+            await asyncio.gather(dense_task, sparse_task, return_exceptions=True)
+            raise
         logger.debug(
-            f"Dense retrieval across {len(kb_ids)} bases took {time_end - time_start:.2f}s and returned {len(dense_results)} results.",
-        )
-
-        # 2. 稀疏检索
-        time_start = time.time()
-        sparse_results = await self.sparse_retriever.retrieve(
-            query=query,
-            kb_ids=kb_ids,
-            kb_options=kb_options,
-        )
-        time_end = time.time()
-        logger.debug(
-            f"Sparse retrieval across {len(kb_ids)} bases took {time_end - time_start:.2f}s and returned {len(sparse_results)} results.",
+            f"Hybrid retrieval across {len(kb_ids)} bases took "
+            f"{time.perf_counter() - start:.2f}s and returned "
+            f"{len(dense_results)} dense and {len(sparse_results)} sparse results.",
         )
 
         # 3. 结果融合
