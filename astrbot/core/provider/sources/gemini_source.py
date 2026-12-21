@@ -775,14 +775,11 @@ class ProviderGoogleGenAI(Provider):
             if part.text and not part.thought:
                 chain.append(Comp.Plain(part.text))
 
-            if (
-                part.function_call
-                and part.function_call.name is not None
-                and part.function_call.args is not None
-            ):
+            if part.function_call and part.function_call.name is not None:
                 llm_response.role = "tool"
                 llm_response.tools_call_name.append(part.function_call.name)
-                llm_response.tools_call_args.append(part.function_call.args)
+                # Gemini omits `args` for tools declared without parameters.
+                llm_response.tools_call_args.append(part.function_call.args or {})
                 # function_call.id might be None, use name as fallback
                 tool_call_id = part.function_call.id or part.function_call.name
                 llm_response.tools_call_ids.append(tool_call_id)

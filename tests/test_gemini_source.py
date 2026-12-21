@@ -609,3 +609,45 @@ async def test_gemini_prepare_conversation_skips_undownloadable_images(
         await provider._prepare_conversation(
             {"messages": [{"role": "user", "content": [img]}]}
         )
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_keeps_tool_call_without_args(
+    streaming_provider, monkeypatch
+):
+    """Gemini omits `args` for a tool declared with no parameters.
+
+    The SDK then yields FunctionCall(name=..., args=None); the call must still
+    be dispatched with empty arguments instead of being dropped.
+    """
+    tool_call = types.FunctionCall(name="get_current_time", id="call-1")
+    assert tool_call.args is None
+
+    responses = await _drain_gemini_stream(
+        streaming_provider,
+        monkeypatch,
+        [_gemini_stream_chunk(types.Part(function_call=tool_call))],
+    )
+
+    final = responses[-1]
+    assert final.tools_call_name == ["get_current_time"]
+    assert final.tools_call_args == [{}]
+    assert final.tools_call_ids == ["call-1"]
+
+
+def test_gemini_non_stream_keeps_tool_call_without_args(provider):
+    candidate = types.Candidate(
+        content=types.ModelContent(
+            parts=[
+                types.Part(
+                    function_call=types.FunctionCall(name="get_current_time", id="c1")
+                )
+            ]
+        )
+    )
+    llm_response = LLMResponse(role="assistant")
+
+    provider._process_content_parts(candidate, llm_response)
+
+    assert llm_response.tools_call_name == ["get_current_time"]
+    assert llm_response.tools_call_args == [{}]
