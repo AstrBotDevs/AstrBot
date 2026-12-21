@@ -568,6 +568,17 @@ class ProviderOpenAIOfficial(Provider):
 
         self.reasoning_key = "reasoning_content"
 
+    def _get_replay_endpoint(self) -> str:
+        """Return the effective OpenAI-compatible endpoint URL for replay origin scoping."""
+        client = getattr(self, "client", None)
+        base_url = getattr(client, "base_url", None) if client is not None else None
+        if base_url:
+            return str(base_url)
+        return str(
+            (getattr(self, "provider_config", None) or {}).get("api_base")
+            or "https://api.openai.com/v1"
+        )
+
     def _ollama_disable_thinking_enabled(self) -> bool:
         value = self.provider_config.get("ollama_disable_thinking", False)
         if isinstance(value, str):
@@ -783,7 +794,11 @@ class ProviderOpenAIOfficial(Provider):
         removed_tool_messages = 0
         for msg_index, msg in enumerate([*cleaned, removed_assistant]):
             role = msg.get("role") if isinstance(msg, dict) else None
-            if role != "tool" and pending_tool_call_ids:
+            if (
+                role != "tool"
+                and pending_tool_call_ids
+                and pending_assistant is not None
+            ):
                 # An assistant tool call requires a corresponding tool result.
                 # Remove unanswered calls before the next message or end of input,
                 # and mark their original IDs unresolved so a delayed result cannot
@@ -920,7 +935,15 @@ class ProviderOpenAIOfficial(Provider):
 
         logger.debug(f"completion: {completion}")
 
-        llm_response = await self._parse_openai_completion(completion, tools)
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
+        llm_response = await self._parse_openai_completion(
+            completion,
+            tools,
+            replay_origin=replay_origin,
+        )
 
         return llm_response
 
@@ -1106,7 +1129,15 @@ class ProviderOpenAIOfficial(Provider):
         except Exception as e:
             logger.error("get_final_completion error: " + str(e))
             return
-        yield await self._parse_openai_completion(final_completion, tools)
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
+        yield await self._parse_openai_completion(
+            final_completion,
+            tools,
+            replay_origin=replay_origin,
+        )
 
     def _extract_reasoning_content(
         self,
@@ -1244,7 +1275,11 @@ class ProviderOpenAIOfficial(Provider):
         return str(raw_content) if raw_content is not None else ""
 
     async def _parse_openai_completion(
-        self, completion: ChatCompletion, tools: ToolSet | None
+        self,
+        completion: ChatCompletion,
+        tools: ToolSet | None,
+        *,
+        replay_origin: str | None = None,
     ) -> LLMResponse:
         """Parse OpenAI ChatCompletion into LLMResponse"""
         llm_response = LLMResponse("assistant")
@@ -1327,6 +1362,17 @@ class ProviderOpenAIOfficial(Provider):
                     # Preserve extra tool-call metadata such as thought signatures.
                     extra_content = getattr(tool_call, "extra_content", None)
                     if extra_content is not None:
+                        if isinstance(extra_content, dict) and isinstance(
+                            extra_content.get("google"), dict
+                        ):
+                            origin = replay_origin or self.get_replay_origin()
+                            extra_content = {
+                                **extra_content,
+                                "google": {
+                                    **extra_content["google"],
+                                    "replay_origin": origin,
+                                },
+                            }
                         tool_call_extra_content_dict[tool_call.id] = extra_content
 
             llm_response.role = "tool"
@@ -1415,8 +1461,26 @@ class ProviderOpenAIOfficial(Provider):
 
     def _finally_convert_payload(self, payloads: dict) -> None:
         """Finally convert the payload. Such as think part conversion, tool inject."""
-        model = payloads.get("model", "").lower()
+        raw_custom_extra_body = (getattr(self, "provider_config", None) or {}).get(
+            "custom_extra_body"
+        )
+        extra_body = (
+            dict(raw_custom_extra_body)
+            if isinstance(raw_custom_extra_body, dict)
+            else None
+        )
+        if extra_body is not None:
+            self._unwrap_nested_extra_body(extra_body)
+        effective_model = self._resolve_replay_model(
+            payloads.get("model"),
+            extra_body=extra_body,
+        )
+        model = effective_model.lower()
         is_gemini = "gemini" in model
+        replay_origin = self.get_replay_origin(
+            model=effective_model,
+            extra_body=extra_body,
+        )
         _deepseek_v4_markers = ("deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v4")
         is_deepseek_v4_reasoning = (
             any(marker in model for marker in _deepseek_v4_markers)
@@ -1435,6 +1499,46 @@ class ProviderOpenAIOfficial(Provider):
         }
         is_mimo_reasoning = model in mimo_reasoning_models
         for message in payloads.get("messages", []):
+            if message.get("role") == "assistant" and isinstance(
+                message.get("tool_calls"), list
+            ):
+                new_tool_calls: list | None = None
+                for tc_idx, tc in enumerate(message["tool_calls"]):
+                    if not isinstance(tc, dict):
+                        continue
+                    extra_content = tc.get("extra_content")
+                    if (
+                        not isinstance(extra_content, dict)
+                        or "google" not in extra_content
+                    ):
+                        continue
+                    if new_tool_calls is None:
+                        new_tool_calls = list(message["tool_calls"])
+                    google_extra = extra_content.get("google")
+                    new_extra = {
+                        k: v for k, v in extra_content.items() if k != "google"
+                    }
+                    if (
+                        is_gemini
+                        and isinstance(google_extra, dict)
+                        and google_extra.get("replay_origin") == replay_origin
+                    ):
+                        clean_google = {
+                            k: v
+                            for k, v in google_extra.items()
+                            if k not in {"replay_origin", "server_parts"}
+                        }
+                        if clean_google:
+                            new_extra["google"] = clean_google
+                    new_tc = dict(tc)
+                    if new_extra:
+                        new_tc["extra_content"] = new_extra
+                    else:
+                        new_tc.pop("extra_content", None)
+                    new_tool_calls[tc_idx] = new_tc
+                if new_tool_calls is not None:
+                    message["tool_calls"] = new_tool_calls
+
             if message.get("role") == "assistant" and isinstance(
                 message.get("content"), list
             ):

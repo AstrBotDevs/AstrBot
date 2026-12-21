@@ -205,13 +205,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             logger.error(f"Error in on_llm_response hook: {e}", exc_info=True)
 
         parts = []
-        if llm_resp.reasoning_content or llm_resp.reasoning_signature:
-            parts.append(
-                ThinkPart(
-                    think=llm_resp.reasoning_content or "",
-                    encrypted=llm_resp.reasoning_signature,
-                )
-            )
+        if think_part := llm_resp.to_think_part():
+            parts.append(think_part)
         history_text = (
             llm_resp.result_chain.get_plain_text(with_other_comps_mark=True)
             if llm_resp.result_chain
@@ -631,13 +626,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 parts = []
                 if final is not None:
                     self._sanitize_malformed_tool_calls(final)
-                    if final.reasoning_content or final.reasoning_signature:
-                        parts.append(
-                            ThinkPart(
-                                think=final.reasoning_content or "",
-                                encrypted=final.reasoning_signature,
-                            )
-                        )
+                    if think_part := final.to_think_part():
+                        parts.append(think_part)
                     if final.completion_text:
                         parts.append(TextPart(text=final.completion_text))
                 else:
@@ -1213,9 +1203,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         if key != "message"
                     },
                 }
-            await self._conversation_event_sink(AgentResponse("context.appended", data))
-            if event is not None:
+                # The writer now owns this ID, even if its acknowledgement
+                # is lost. Finalization must not reuse it for a _no_save copy.
                 self._pending_assistant_event = None
+            await self._conversation_event_sink(AgentResponse("context.appended", data))
 
     def _context_response(
         self, reason="legacy_replace", origin="unknown"
@@ -1533,16 +1524,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     )
                     llm_resp.reasoning_content = requery_resp.reasoning_content
                     llm_resp.reasoning_signature = requery_resp.reasoning_signature
+                    llm_resp.replay_origin = requery_resp.replay_origin
 
             # Persist the assistant decision before any tool side effects.
             parts = []
-            if llm_resp.reasoning_content or llm_resp.reasoning_signature:
-                parts.append(
-                    ThinkPart(
-                        think=llm_resp.reasoning_content or "",
-                        encrypted=llm_resp.reasoning_signature,
-                    )
-                )
+            if think_part := llm_resp.to_think_part():
+                parts.append(think_part)
             if llm_resp.completion_text:
                 parts.append(TextPart(text=llm_resp.completion_text))
             if len(parts) == 0:
@@ -2041,6 +2028,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     # Tools without a Python handler (such as MCP tools) accept all args.
                     valid_params = func_tool_args
 
+                # Keep hook edits local to execution and preserve the recorded call.
+                valid_params = copy.deepcopy(valid_params)
+
                 try:
                     await self.agent_hooks.on_tool_start(
                         self.run_context,
@@ -2215,12 +2205,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 self._tool_schema_param_set, tool_names
             )
             if param_subset.tools and tool_names:
+                is_primary = self.provider is self._primary_provider
+                requery_model = self.req.model if is_primary else None
                 contexts = self._build_tool_requery_context(tool_names)
                 requery_resp = None
                 async for recorded in self._recorded_responses(
                     {
                         "func_tool": param_subset,
-                        "model": self.req.model,
+                        "model": requery_model,
                         "session_id": self.req.session_id,
                         "extra_user_content_parts": self.req.extra_user_content_parts,
                         # tool_choice="required",
@@ -2253,7 +2245,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     async for recorded in self._recorded_responses(
                         {
                             "func_tool": param_subset,
-                            "model": self.req.model,
+                            "model": requery_model,
                             "session_id": self.req.session_id,
                             "extra_user_content_parts": self.req.extra_user_content_parts,
                             # tool_choice="required",
@@ -2380,7 +2372,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         try:
             executor = self._iter_tool_executor_results(
                 self.tool_executor.execute(
-                    tool=tool, run_context=self.run_context, **arguments
+                    tool=tool, run_context=self.run_context, **copy.deepcopy(arguments)
                 )
             )
             async for item in executor:

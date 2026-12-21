@@ -18,7 +18,7 @@ result = await run.result()
 
 `run_turn()` submits a turn without waiting for completion. Turns in the same session execute serially. `await run.result()` waits for execution, history persistence, and output handling. AstrBot sends replies by default; do not send `result.text` again.
 
-Pass `conversation_id=cid` to target an existing conversation that belongs to `umo`. Omitting it uses the current conversation.
+Pass `conversation_id=cid` to target an existing conversation that belongs to `umo`. Omitting it uses the current conversation. (`session_id` remains as a deprecated alias for `conversation_id`; using it emits `DeprecationWarning`, and passing both with differing values raises `ValueError`.)
 
 Use `await run.cancel()` to stop execution. Cancelling a result waiter does not stop the turn.
 

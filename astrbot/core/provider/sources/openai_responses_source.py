@@ -60,6 +60,8 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
     def _convert_chat_messages_to_response_input(
         self,
         messages: list[dict],
+        *,
+        replay_origin: str | None = None,
     ) -> list[dict]:
         """Convert AstrBot's OpenAI chat history to Responses input items.
 
@@ -69,10 +71,12 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
 
         Args:
             messages: AstrBot context in OpenAI Chat Completions format.
+            replay_origin: Expected replay origin fingerprint for this request.
 
         Returns:
             A list of Responses API input items.
         """
+        expected_origin = replay_origin or self.get_replay_origin()
         sanitized_payload: dict[str, Any] = {
             "messages": [dict(m) if isinstance(m, dict) else m for m in messages]
         }
@@ -124,9 +128,13 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                         continue
                     part_type = part.get("type")
                     if part_type == "think":
+                        if role != "assistant":
+                            continue
                         serialized_state = part.get("encrypted")
                         restored_items: list[dict] = []
-                        if isinstance(serialized_state, str):
+                        if part.get("replay_origin") == expected_origin and isinstance(
+                            serialized_state, str
+                        ):
                             try:
                                 state = json.loads(serialized_state)
                             except json.JSONDecodeError:
@@ -140,6 +148,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                                     item
                                     for item in state["items"]
                                     if isinstance(item, dict)
+                                    and item.get("type") == "reasoning"
                                 ]
                         if restored_items:
                             reasoning_items.extend(restored_items)
@@ -292,9 +301,14 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         if self._context_contains_image(context_query):
             context_query = await self._materialize_context_image_parts(context_query)
 
+        effective_model = model or self.get_model()
+        replay_origin = self.get_replay_origin(model=effective_model)
         payloads: dict[str, Any] = {
-            "input": self._convert_chat_messages_to_response_input(context_query),
-            "model": model or self.get_model(),
+            "input": self._convert_chat_messages_to_response_input(
+                context_query,
+                replay_origin=replay_origin,
+            ),
+            "model": effective_model,
             "store": False,
         }
         if system_prompt:
@@ -352,6 +366,10 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads["store"] = False
         extra_body = self._drop_custom_stream(extra_body, streaming=False)
 
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
         async with chat_request(
             self,
             "OpenAI Responses",
@@ -376,7 +394,11 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             )
 
         logger.debug("response: %s", response)
-        return await self._parse_response(response, tools)
+        return await self._parse_response(
+            response,
+            tools,
+            replay_origin=replay_origin,
+        )
 
     async def _query_stream(
         self,
@@ -428,6 +450,10 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads["store"] = False
         extra_body = self._drop_custom_stream(extra_body, streaming=True)
 
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
         async with chat_request(
             self,
             "OpenAI Responses",
@@ -506,7 +532,11 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 raise EmptyModelOutputError(
                     f"Responses stream ended without a terminal event. response_id={response_id}"
                 )
-        yield await self._parse_response(event_response, tools)
+        yield await self._parse_response(
+            event_response,
+            tools,
+            replay_origin=replay_origin,
+        )
 
     def _extract_response_usage(self, response: Response) -> TokenUsage | None:
         """Normalize an upstream Responses API usage report.
@@ -532,6 +562,8 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         self,
         response: Response,
         tools: ToolSet | None,
+        *,
+        replay_origin: str | None = None,
     ) -> LLMResponse:
         """Normalize a Responses API response into AstrBot's LLM response.
 
@@ -626,6 +658,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         if reasoning_parts:
             llm_response.reasoning_content = "\n".join(reasoning_parts)
         if serialized_reasoning_items:
+            llm_response.replay_origin = replay_origin or self.get_replay_origin()
             llm_response.reasoning_signature = json.dumps(
                 {
                     "type": self._REASONING_STATE_TYPE,
@@ -701,8 +734,10 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             image_fallback_used,
         ) = result
         retry_payloads.pop("messages", None)
+        replay_origin = self.get_replay_origin(model=retry_payloads.get("model"))
         retry_payloads["input"] = self._convert_chat_messages_to_response_input(
-            context_query
+            context_query,
+            replay_origin=replay_origin,
         )
         retry_payloads["store"] = False
         return (

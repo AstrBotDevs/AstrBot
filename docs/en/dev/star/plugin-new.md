@@ -59,6 +59,8 @@ desc: Look up the weather and return a three-day forecast.
 #   - telegram
 #   - discord
 # astrbot_version: ">=4.16,<5"
+# dependencies:
+#   zhangsan/astrbot_plugin_foo: ">=1,<2"
 
 # contributors:
 #   - name: Alice
@@ -86,6 +88,7 @@ desc: Look up the weather and return a three-day forecast.
 #     target: plugin_page
 #     title: Weather Forecast
 #     description: View the weather forecast for the next three days
+#     icon: views/forecast/icon.svg
 ```
 
 | Field | Required | Description |
@@ -102,6 +105,7 @@ desc: Look up the weather and return a three-day forecast.
 | `social_link` | No | HTTPS URL for the author's or project's homepage. |
 | `support_platforms` | No | List of [supported platform adapter IDs](#declare-supported-platforms). |
 | `astrbot_version` | No | [AstrBot version range](#declare-astrbot-version-range) required by the plugin. |
+| `dependencies` | No | Required [AstrBot plugins and version ranges](#declare-astrbot-plugin-dependencies). |
 | `contributors` | No | Contributors shown in order on the plugin details page. Each entry needs a `name` and can include a public email address and an HTTPS homepage. The page shows `author` when there are no valid contributors. |
 | `links` | No | HTTPS links related to the project. Specify one URL per funding platform. Use `funding.custom` for additional URLs. |
 | `views` | No | List of [plugin view](./guides/plugin-views/index.md) declarations. |
@@ -214,6 +218,16 @@ You can use AstrBot's hot reload feature to streamline the development process.
 After modifying the plugin code, open `Extensions → Plugins` in the AstrBot WebUI, find your plugin, and click the refresh icon (`Reload Extension`) on its card.
 
 If the plugin fails to load, find its card marked `Failed to load` under `Installed`. After fixing the issue, click the refresh icon on the card to reload it.
+
+To load or reload a plugin programmatically from plugin code (v4.30.4+), call `await self.context.reload_star(star_name)`:
+
+```python
+ok, err = await self.context.reload_star("astrbot_plugin_example")
+if not ok:
+    logger.error(f"Failed to reload plugin: {err}")
+```
+
+Pass the exact `name` declared in the target plugin's `metadata.yaml`. If the plugin has not been loaded yet, AstrBot attempts a first load; in that case, its directory name under `data/plugins/` must match `name`.
 
 ### Declare AstrBot Plugin Dependencies
 

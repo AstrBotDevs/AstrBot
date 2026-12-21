@@ -2893,3 +2893,126 @@ async def test_custom_extra_body_stream_cannot_override_call_mode(streaming):
         assert provider.provider_config["custom_extra_body"] == raw_custom
     finally:
         await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_openai_stamps_and_filters_google_extra_content_without_mutation():
+    from types import SimpleNamespace
+
+    provider = _make_provider({"model": "gemini-3.8-flash"})
+    non_gemini = _make_provider({"model": "gpt-4o"})
+    try:
+        origin = provider.get_replay_origin(model="gemini-3.8-flash")
+        other_origin = provider.get_replay_origin(model="gemini-2.5-pro")
+
+        completion = SimpleNamespace(
+            id="chatcmpl_1",
+            usage=None,
+            choices=[
+                SimpleNamespace(
+                    finish_reason="tool_calls",
+                    message=SimpleNamespace(
+                        content=None,
+                        reasoning_content=None,
+                        tool_calls=[
+                            SimpleNamespace(
+                                id="call_1",
+                                type="function",
+                                function=SimpleNamespace(
+                                    name="lookup", arguments='{"q":"a"}'
+                                ),
+                                extra_content={
+                                    "google": {"thought_signature": "c2ln"},
+                                    "vendor": "keep",
+                                },
+                            )
+                        ],
+                    ),
+                )
+            ],
+        )
+        from astrbot.core.agent.tool import ToolSet
+
+        parsed = await provider._parse_openai_completion(
+            completion,
+            ToolSet(),
+            replay_origin=origin,
+        )
+        assert parsed.tools_call_extra_content["call_1"]["google"]["replay_origin"] == origin
+
+        shared_google = {
+            "thought_signature": "c2ln",
+            "server_parts": [{"text": "srv"}],
+            "replay_origin": origin,
+        }
+        shared_tool_call = {
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "lookup", "arguments": "{}"},
+            "extra_content": {"google": shared_google, "vendor": "keep"},
+        }
+        other_tool_call = {
+            "id": "call_2",
+            "type": "function",
+            "function": {"name": "lookup", "arguments": "{}"},
+            "extra_content": {
+                "google": {
+                    "thought_signature": "old",
+                    "replay_origin": other_origin,
+                }
+            },
+        }
+        shared_history = [
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [shared_tool_call, other_tool_call],
+            }
+        ]
+
+        # Non-Gemini target strips google bucket while keeping vendor key and not mutating source.
+        non_gemini_payload, _ = await non_gemini._prepare_chat_payload(
+            prompt=None, contexts=shared_history, model="gpt-4o"
+        )
+        assert non_gemini_payload["messages"][0]["tool_calls"][0]["extra_content"] == {
+            "vendor": "keep"
+        }
+        assert "extra_content" not in non_gemini_payload["messages"][0]["tool_calls"][1]
+        assert "google" in shared_tool_call["extra_content"]
+        assert "replay_origin" in shared_google
+
+        # Matching Gemini target strips internal replay_origin and server_parts on wire,
+        # drops mismatched google bucket, and preserves shared history untouched.
+        gemini_payload, _ = await provider._prepare_chat_payload(
+            prompt=None, contexts=shared_history, model="gemini-3.8-flash"
+        )
+        assert gemini_payload["messages"][0]["tool_calls"][0]["extra_content"] == {
+            "google": {"thought_signature": "c2ln"},
+            "vendor": "keep",
+        }
+        assert "extra_content" not in gemini_payload["messages"][0]["tool_calls"][1]
+        assert "replay_origin" in shared_google
+        assert "server_parts" in shared_google
+
+        # Nested extra_body.model override must be unwrapped before origin filtering.
+        nested_override = {
+            "provider": "google",
+            "model": "gemini-3.8-flash",
+            "custom_extra_body": {"extra_body": {"model": "gpt-4o"}},
+        }
+        nested_snapshot = copy.deepcopy(nested_override["custom_extra_body"])
+        nested_provider = _make_provider(nested_override)
+        try:
+            nested_payload, _ = await nested_provider._prepare_chat_payload(
+                prompt=None, contexts=shared_history, model="gemini-3.8-flash"
+            )
+            assert nested_payload["messages"][0]["tool_calls"][0]["extra_content"] == {
+                "vendor": "keep"
+            }
+            assert "extra_content" not in nested_payload["messages"][0]["tool_calls"][1]
+            assert nested_provider.provider_config["custom_extra_body"] == nested_snapshot
+        finally:
+            await nested_provider.terminate()
+    finally:
+        await provider.terminate()
+        await non_gemini.terminate()
