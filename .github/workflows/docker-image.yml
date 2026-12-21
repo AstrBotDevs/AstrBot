@@ -53,8 +53,8 @@ jobs:
           PY
           )
           cd dashboard
-          npm install
-          npm run build
+          pnpm install --frozen-lockfile
+          pnpm run build
           mkdir -p dist/assets
           echo "$dashboard_version" > dist/assets/version
           cd ..
@@ -161,8 +161,8 @@ jobs:
       - name: Build Dashboard
         run: |
           cd dashboard
-          npm install
-          npm run build
+          pnpm install --frozen-lockfile
+          pnpm run build
           mkdir -p dist/assets
           echo "${{ steps.release-meta.outputs.version }}" > dist/assets/version
           cd ..

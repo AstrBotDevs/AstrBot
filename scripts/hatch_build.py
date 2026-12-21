@@ -48,7 +48,7 @@ class CustomBuildHook(BuildHookInterface):
         if not (dashboard_src / "node_modules").exists():
             print("[hatch_build] Installing dashboard Node dependencies...")
             subprocess.run(
-                ["npm", "install"],
+                ["pnpm", "install", "--frozen-lockfile"],
                 cwd=dashboard_src,
                 check=True,
             )
@@ -56,7 +56,7 @@ class CustomBuildHook(BuildHookInterface):
         # ── Build the Vue/Vite dashboard ──────────────────────────────────────
         print("[hatch_build] Building Vue dashboard (npm run build)...")
         subprocess.run(
-            ["npm", "run", "build"],
+            ["pnpm", "run", "build"],
             cwd=dashboard_src,
             check=True,
         )
