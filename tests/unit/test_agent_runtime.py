@@ -129,6 +129,26 @@ async def test_idle_session_does_not_count_first_turn_as_pending_wait():
 
 
 @pytest.mark.asyncio
+async def test_idle_admission_exempts_next_runnable_turn_after_cancel_request():
+    session = RecordingSession()
+    try:
+        first = await session.run_turn(make_input("first"), max_pending_turns=1)
+        first.request_stop()
+        second = await session.run_turn(make_input("second"), max_pending_turns=1)
+        third = await session.run_turn(make_input("third"), max_pending_turns=1)
+        with pytest.raises(asyncio.QueueFull):
+            await session.run_turn(make_input("overflow"), max_pending_turns=1)
+        assert await asyncio.wait_for(session.entered.get(), 1) is second
+        session.release.set()
+        assert (await first.result()).status == TurnStatus.CANCELLED
+        assert (await second.result()).text == "second"
+        assert (await third.result()).text == "third"
+        assert session.saved == [second.id, third.id]
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
 async def test_close_cancels_active_and_queued_turns_without_deleting_history():
     session = RecordingSession()
     first = await session.run_turn(make_input())
