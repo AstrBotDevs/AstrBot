@@ -13,6 +13,7 @@ from astrbot import logger
 from astrbot.core.agent.message import (
     AssistantMessageSegment,
     ContentPart,
+    ThinkPart,
     ToolCall,
     ToolCallMessageSegment,
 )
@@ -470,6 +471,8 @@ class LLMResponse:
     """The reasoning content extracted from the LLM, if any."""
     reasoning_signature: str | None = None
     """The signature of the reasoning content, if any."""
+    replay_origin: str | None = None
+    """Opaque origin fingerprint scoping provider replay state."""
 
     raw_completion: (
         ChatCompletion | Response | GenerateContentResponse | AnthropicMessage | None
@@ -508,6 +511,7 @@ class LLMResponse:
         is_chunk: bool = False,
         id: str | None = None,
         usage: TokenUsage | None = None,
+        replay_origin: str | None = None,
     ) -> None:
         """初始化 LLMResponse
 
@@ -538,6 +542,7 @@ class LLMResponse:
         self.tools_call_extra_content = tools_call_extra_content
         self.reasoning_content = reasoning_content
         self.reasoning_signature = reasoning_signature
+        self.replay_origin = replay_origin
         self.raw_completion = raw_completion
         self.is_chunk = is_chunk
 
@@ -563,6 +568,21 @@ class LLMResponse:
             self.result_chain.chain.insert(0, Comp.Plain(value))
         else:
             self._completion_text = value
+
+    def to_think_part(self) -> ThinkPart | None:
+        """Convert reasoning text and signature into a history ``ThinkPart``.
+
+        Returns:
+            A ``ThinkPart`` carrying ``replay_origin`` only when an encrypted
+            signature is present, or ``None`` when neither text nor signature exists.
+        """
+        if not self.reasoning_content and not self.reasoning_signature:
+            return None
+        return ThinkPart(
+            think=self.reasoning_content or "",
+            encrypted=self.reasoning_signature,
+            replay_origin=self.replay_origin if self.reasoning_signature else None,
+        )
 
     @deprecated(reason="Use to_openai_tool_calls_model instead.")
     def to_openai_tool_calls(self) -> list[dict]:
