@@ -1302,7 +1302,7 @@ class ChatService:
                         display_at = run.user_message_created_at + timedelta(
                             microseconds=1
                         )
-                        async with self.db.get_db() as session, session.begin():
+                        async with self.db.write_transaction() as session:
                             await session.execute(
                                 update(PlatformMessageHistory)
                                 .where(
