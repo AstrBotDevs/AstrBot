@@ -20,6 +20,7 @@ from astrbot.core.agent.runtime import AgentTurn, TurnResult, TurnStatus
 from astrbot.core.agent_output_content import content_from_chain
 from astrbot.core.astr_agent_runtime.history import ConversationHistoryObserver
 from astrbot.core.astr_agent_runtime.runner import AgentRunner, _watch_agent_stop_signal
+from astrbot.core.llm_error_messages import classify_provider_failure
 from astrbot.core.provider.provider import Provider
 
 if TYPE_CHECKING:
@@ -63,8 +64,10 @@ async def create_native_runner(
     from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
     from astrbot.core.utils.llm_metadata import LLM_METADATAS
 
-    def _resolve_max_context_tokens(candidate: "Provider") -> int:
-        model_info = LLM_METADATAS.get(candidate.get_model())
+    def _resolve_max_context_tokens(
+        candidate: "Provider", model: str | None = None
+    ) -> int:
+        model_info = LLM_METADATAS.get(model or candidate.get_model())
         limit = model_info.get("limit") if isinstance(model_info, dict) else None
         for value in (
             candidate.provider_config.get("max_context_tokens"),
@@ -75,7 +78,8 @@ async def create_native_runner(
                 return value
         return 0
 
-    max_context_tokens = _resolve_max_context_tokens(provider)
+    # Use the model selected for this request, not the provider's default.
+    max_context_tokens = _resolve_max_context_tokens(provider, request.model)
     resolved_fallbacks = (
         fallback_providers
         if fallback_providers is not None
@@ -227,7 +231,10 @@ async def execute_native_loop(
         if error
         else TurnStatus.COMPLETED,
         content=content if not error else (),
-        error=RuntimeErrorInfo(code="provider_error", message=response.completion_text)
+        error=RuntimeErrorInfo(
+            code=classify_provider_failure(response.completion_text),
+            message=response.completion_text,
+        )
         if error and response is not None
         else None,
         reason=runner.run_context.run_end_reason or "completed",

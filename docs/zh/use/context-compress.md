@@ -49,7 +49,7 @@ AstrBot 会在**每次向模型发送请求之前**检查上下文，包括 Agen
 
 更多模型配置方法见[对话模型](../providers/llm.md)。
 
-当 `max_context_tokens` 为 `0` 时，AstrBot 会尝试根据模型 ID，从内置的 [MODELS.DEV](https://models.dev/) 元数据中获取窗口大小。如果无法识别，则使用「上下文窗口兜底值」，默认 `128000`。因此，设为 `0` 并不等于关闭压缩，也不保证 AstrBot 能识别所有自定义模型名称。
+当 `max_context_tokens` 为 `0` 时，AstrBot 会尝试根据本次请求实际使用的模型 ID（在对话中换了模型时，按换后的模型），从内置的 [MODELS.DEV](https://models.dev/) 元数据中获取窗口大小。如果无法识别，则使用「上下文窗口兜底值」，默认 `128000`。因此，设为 `0` 并不等于关闭压缩，也不保证 AstrBot 能识别所有自定义模型名称。
 
 对未识别的模型，最好填写准确的 `max_context_tokens`，而不是依赖默认兜底值。
 

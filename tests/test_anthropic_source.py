@@ -559,3 +559,40 @@ async def test_query_concatenates_multiple_text_blocks():
     response = await provider._query({"model": "claude-test", "messages": []}, None)
 
     assert response.completion_text == "Let me search. The answer is 42."
+
+
+@pytest.mark.asyncio
+async def test_assemble_context_explains_unreceived_audio():
+    from astrbot.core.provider.modalities import AUDIO_NOT_RECEIVED_HINT
+
+    message = await _provider().assemble_context("what was said?", audio_urls=["a.wav"])
+
+    assert message["content"] == [
+        {"type": "text", "text": "what was said?"},
+        {"type": "text", "text": AUDIO_NOT_RECEIVED_HINT},
+    ]
+
+    # Audio alone gets the hint only, without a bare placeholder before it.
+    message = await _provider().assemble_context("", audio_urls=["a.wav"])
+
+    assert message["content"] == [{"type": "text", "text": AUDIO_NOT_RECEIVED_HINT}]
+
+
+def test_prepare_payload_explains_audio_in_the_current_message_only():
+    from astrbot.core.provider.modalities import AUDIO_NOT_RECEIVED_HINT
+
+    audio = {"type": "audio_url", "audio_url": {"url": "a.wav"}}
+    _, messages = _provider()._prepare_payload(
+        [
+            {"role": "user", "content": [audio]},
+            {"role": "assistant", "content": "I cannot hear that."},
+            {"role": "user", "content": [{"type": "text", "text": "and this?"}, audio]},
+        ]
+    )
+
+    # Older turns keep a short placeholder; the model is told once per message.
+    assert messages[0]["content"] == [{"type": "text", "text": "[Audio Attachment]"}]
+    assert messages[-1]["content"] == [
+        {"type": "text", "text": "and this?"},
+        {"type": "text", "text": AUDIO_NOT_RECEIVED_HINT},
+    ]
