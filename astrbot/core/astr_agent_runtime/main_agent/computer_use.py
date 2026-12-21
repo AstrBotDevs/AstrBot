@@ -8,36 +8,7 @@ import platform
 from astrbot.core import logger
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-    AnnotateExecutionTool,
-    BrowserBatchExecTool,
-    BrowserExecTool,
-    CreateSkillCandidateTool,
-    CreateSkillPayloadTool,
-    CuaKeyboardTypeTool,
-    CuaMouseClickTool,
-    CuaScreenshotTool,
-    EvaluateSkillCandidateTool,
-    ExecuteShellTool,
-    FileDownloadTool,
-    FileEditTool,
-    FileReadTool,
-    FileUploadTool,
-    FileWriteTool,
-    GetExecutionHistoryTool,
-    GetSkillPayloadTool,
-    GrepTool,
-    ListSkillCandidatesTool,
-    ListSkillReleasesTool,
-    LocalExecuteShellTool,
-    LocalPythonTool,
-    PromoteSkillCandidateTool,
-    PythonTool,
-    RollbackSkillReleaseTool,
-    RunBrowserSkillTool,
-    ShellSessionTool,
-    SyncSkillReleaseTool,
-)
+from astrbot.core.astr_agent_runtime.tools.computer_tools import build_computer_tools
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.context import Context
@@ -69,13 +40,8 @@ def _apply_local_env_tools(req: ProviderRequest) -> str:
     """
     if req.func_tool is None:
         req.func_tool = ToolSet()
-    req.func_tool.add_tool(LocalExecuteShellTool())
-    req.func_tool.add_tool(ShellSessionTool())
-    req.func_tool.add_tool(LocalPythonTool())
-    req.func_tool.add_tool(FileReadTool())
-    req.func_tool.add_tool(FileWriteTool())
-    req.func_tool.add_tool(FileEditTool())
-    req.func_tool.add_tool(GrepTool())
+    for tool in build_computer_tools("local").values():
+        req.func_tool.add_tool(tool)
     return f"## Shell and sessions\n{_build_local_mode_prompt()}\n"
 
 
@@ -164,23 +130,18 @@ def _apply_sandbox_tools(
         os.environ["SHIPYARD_ENDPOINT"] = ep
         os.environ["SHIPYARD_ACCESS_TOKEN"] = at
 
-    req.func_tool.add_tool(ExecuteShellTool())
-    req.func_tool.add_tool(PythonTool())
-    req.func_tool.add_tool(FileUploadTool())
-    req.func_tool.add_tool(FileDownloadTool())
-    req.func_tool.add_tool(FileReadTool())
-    req.func_tool.add_tool(FileWriteTool())
-    req.func_tool.add_tool(FileEditTool())
-    req.func_tool.add_tool(GrepTool())
+    tools = build_computer_tools("sandbox", booter, session_id=session_id)
+    for tool in tools.values():
+        req.func_tool.add_tool(tool)
+
     if booter == "shipyard_neo":
-        # Neo-specific path rule: filesystem tools operate relative to sandbox
-        # workspace root. Do not prepend "/workspace".
-        runtime_prompt += (
-            "\n## Shipyard Neo File Path Rule\n"
-            "When using sandbox filesystem tools (upload/download/read/write/list/delete), "
-            "always pass paths relative to the sandbox workspace root. "
-            "Example: use `baidu_homepage.png` instead of `/workspace/baidu_homepage.png`.\n"
-        )
+        if "astrbot_file_read_tool" in tools:
+            runtime_prompt += (
+                "\n## Shipyard Neo File Path Rule\n"
+                "When using sandbox filesystem tools (upload/download/read/write/list/delete), "
+                "always pass paths relative to the sandbox workspace root. "
+                "Example: use `baidu_homepage.png` instead of `/workspace/baidu_homepage.png`.\n"
+            )
 
         runtime_prompt += (
             "\n## Neo Skill Lifecycle Workflow\n"
@@ -194,55 +155,35 @@ def _apply_sandbox_tools(
             "To update an existing skill, create a new payload/candidate and promote a new release version; avoid patching old local folders directly.\n"
         )
 
-        # Determine sandbox capabilities from an already-booted session.
-        # If no session exists yet (first request), capabilities is None
-        # and we register all tools conservatively.
-        from astrbot.core.astr_agent_runtime.computer.computer_client import (
-            session_booter,
-        )
-
-        sandbox_capabilities: list[str] | None = None
-        existing_booter = session_booter.get(session_id)
-        if existing_booter is not None:
-            sandbox_capabilities = getattr(existing_booter, "capabilities", None)
-
-        # Browser tools: only register if profile supports browser
-        # (or if capabilities are unknown because sandbox hasn't booted yet)
-        if sandbox_capabilities is None or "browser" in sandbox_capabilities:
-            req.func_tool.add_tool(BrowserExecTool())
-            req.func_tool.add_tool(BrowserBatchExecTool())
-            req.func_tool.add_tool(RunBrowserSkillTool())
-
-        # Neo-specific tools (always available for shipyard_neo)
-        req.func_tool.add_tool(GetExecutionHistoryTool())
-        req.func_tool.add_tool(AnnotateExecutionTool())
-        req.func_tool.add_tool(CreateSkillPayloadTool())
-        req.func_tool.add_tool(GetSkillPayloadTool())
-        req.func_tool.add_tool(CreateSkillCandidateTool())
-        req.func_tool.add_tool(ListSkillCandidatesTool())
-        req.func_tool.add_tool(EvaluateSkillCandidateTool())
-        req.func_tool.add_tool(PromoteSkillCandidateTool())
-        req.func_tool.add_tool(ListSkillReleasesTool())
-        req.func_tool.add_tool(RollbackSkillReleaseTool())
-        req.func_tool.add_tool(SyncSkillReleaseTool())
-
     if booter == "cua":
-        runtime_prompt += (
-            "\n## CUA Desktop Control\n"
-            "Use `astrbot_execute_shell` with `background=true` to launch GUI apps. "
-            'Use Firefox for browser tasks, for example `firefox "https://example.com"`. '
-            "After each visible step, call `astrbot_cua_screenshot` with "
-            "`send_to_user=true` and `return_image_to_llm=true` so the user can "
-            "monitor progress. When typing, inspect the screenshot first and confirm "
-            "the target field is focused and empty or safe to append to. Use "
-            "`astrbot_cua_mouse_click` for coordinates and `astrbot_cua_keyboard_type` "
-            "for text input; use text=`\\n` for Enter.\n"
-        )
-        req.func_tool.add_tool(CuaScreenshotTool())
-        req.func_tool.add_tool(CuaMouseClickTool())
-        req.func_tool.add_tool(CuaKeyboardTypeTool())
+        runtime_prompt += "\n## CUA Desktop Control\n"
+        if "astrbot_execute_shell" in tools:
+            runtime_prompt += (
+                "Use `astrbot_execute_shell` with `background=true` to launch GUI apps. "
+                'Use Firefox for browser tasks, for example `firefox "https://example.com"`. '
+            )
+        if "astrbot_cua_screenshot" in tools:
+            runtime_prompt += (
+                "After each visible step, call `astrbot_cua_screenshot` with "
+                "`send_to_user=true` and `return_image_to_llm=true` so the user can "
+                "monitor progress. "
+            )
+        if "astrbot_cua_mouse_click" in tools:
+            runtime_prompt += "Use `astrbot_cua_mouse_click` for coordinates. "
+        if "astrbot_cua_keyboard_type" in tools:
+            if "astrbot_cua_screenshot" in tools:
+                runtime_prompt += (
+                    "When typing, inspect the screenshot first and confirm "
+                    "the target field is focused and empty or safe to append to. "
+                )
+            runtime_prompt += "Use `astrbot_cua_keyboard_type` for text input; use text=`\\n` for Enter.\n"
 
-    return f"{runtime_prompt}\n## Sandbox\n{SANDBOX_MODE_PROMPT}\n"
+    sandbox_prompt = (
+        SANDBOX_MODE_PROMPT
+        if "astrbot_execute_shell" in tools and "astrbot_execute_ipython" in tools
+        else "You have access to a sandboxed environment."
+    )
+    return f"{runtime_prompt}\n## Sandbox\n{sandbox_prompt}\n"
 
 
 async def apply_computer_use(
@@ -261,7 +202,9 @@ async def apply_computer_use(
     """
     runtime_prompt = ""
     if config.computer_use_runtime == "sandbox":
-        runtime_prompt = _apply_sandbox_tools(config, req, req.session_id)
+        runtime_prompt = _apply_sandbox_tools(
+            config, req, agent_context.event.unified_msg_origin
+        )
     elif config.computer_use_runtime == "local":
         runtime_prompt = _apply_local_env_tools(req)
         runtime_prompt += "\n## Workspace\n" + await get_workspace_instructions(

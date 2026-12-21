@@ -25,7 +25,7 @@ import win32process
 import win32security
 from win32com.shell import shell, shellcon
 
-from astrbot.api import logger
+from astrbot.core import logger
 
 from .base import ProcessSandbox, SandboxRunResult, SandboxSpec, SandboxTimeoutError
 

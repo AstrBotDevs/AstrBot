@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -26,7 +26,7 @@ def test_custom_workspace_accepts_existing_directory(tmp_path, monkeypatch):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     monkeypatch.setattr(
-        "astrbot.core.workspace.get_astrbot_workspaces_path",
+        "astrbot.core.workspace.resolver.get_astrbot_workspaces_path",
         lambda: str(tmp_path),
     )
 
@@ -44,7 +44,7 @@ def test_custom_workspace_accepts_existing_directory(tmp_path, monkeypatch):
 def test_custom_workspace_rejects_missing_path(tmp_path, monkeypatch):
     """Custom workspace paths should reject missing directories."""
     monkeypatch.setattr(
-        "astrbot.core.workspace.get_astrbot_workspaces_path",
+        "astrbot.core.workspace.resolver.get_astrbot_workspaces_path",
         lambda: str(tmp_path),
     )
 
@@ -60,7 +60,7 @@ def test_custom_workspace_rejects_missing_path(tmp_path, monkeypatch):
 def test_custom_workspace_rejects_file_path(tmp_path, monkeypatch):
     """Custom workspace paths should reject regular files."""
     monkeypatch.setattr(
-        "astrbot.core.workspace.get_astrbot_workspaces_path",
+        "astrbot.core.workspace.resolver.get_astrbot_workspaces_path",
         lambda: str(tmp_path),
     )
     file_path = tmp_path / "workspace.txt"
@@ -80,7 +80,7 @@ def test_custom_workspace_relative_path_uses_astrbot_workspaces(tmp_path, monkey
     relative_workspace = tmp_path / "relative-workspace"
     relative_workspace.mkdir()
     monkeypatch.setattr(
-        "astrbot.core.workspace.get_astrbot_workspaces_path",
+        "astrbot.core.workspace.resolver.get_astrbot_workspaces_path",
         lambda: str(tmp_path),
     )
 
@@ -102,7 +102,7 @@ def test_custom_workspace_rejects_relative_path_traversal(tmp_path, monkeypatch)
     outside_workspace.mkdir()
     workspaces_root.mkdir()
     monkeypatch.setattr(
-        "astrbot.core.workspace.get_astrbot_workspaces_path",
+        "astrbot.core.workspace.resolver.get_astrbot_workspaces_path",
         lambda: str(workspaces_root),
     )
 
@@ -118,7 +118,7 @@ def test_custom_workspace_rejects_relative_path_traversal(tmp_path, monkeypatch)
 def test_custom_workspace_rejects_workspaces_root(tmp_path, monkeypatch):
     """Custom workspace paths must not expose the entire workspaces root."""
     monkeypatch.setattr(
-        "astrbot.core.workspace.get_astrbot_workspaces_path",
+        "astrbot.core.workspace.resolver.get_astrbot_workspaces_path",
         lambda: str(tmp_path),
     )
 
@@ -140,7 +140,7 @@ def test_custom_workspace_accepts_absolute_path_outside_workspaces(
     outside_workspace.mkdir()
     workspaces_root.mkdir()
     monkeypatch.setattr(
-        "astrbot.core.workspace.get_astrbot_workspaces_path",
+        "astrbot.core.workspace.resolver.get_astrbot_workspaces_path",
         lambda: str(workspaces_root),
     )
 
@@ -204,7 +204,7 @@ async def test_api_key_project_rejects_workspace_path_without_custom_type():
 @pytest.mark.asyncio
 async def test_api_key_project_defaults_to_managed_project_workspace():
     """API key projects should default to a managed per-project workspace."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     project = SimpleNamespace(
         project_id="project-1",
         title="Managed project",
@@ -273,7 +273,7 @@ def test_dashboard_project_resolves_absolute_custom_workspace(tmp_path, monkeypa
     workspaces_root.mkdir()
     custom_root.mkdir()
     monkeypatch.setattr(
-        "astrbot.core.workspace.get_astrbot_workspaces_path",
+        "astrbot.core.workspace.resolver.get_astrbot_workspaces_path",
         lambda: str(workspaces_root),
     )
     project = SimpleNamespace(
@@ -301,11 +301,11 @@ def test_api_key_project_runtime_rejects_root_outside_workspaces(
     workspaces_root.mkdir()
     external_root.mkdir()
     monkeypatch.setattr(
-        "astrbot.core.workspace.get_astrbot_workspaces_path",
+        "astrbot.core.workspace.resolver.get_astrbot_workspaces_path",
         lambda: str(workspaces_root),
     )
     monkeypatch.setattr(
-        "astrbot.core.workspace.project_workspace_root",
+        "astrbot.core.workspace.resolver.project_workspace_root",
         lambda _project_id: external_root,
     )
     project = SimpleNamespace(
@@ -334,7 +334,7 @@ async def test_api_key_custom_workspace_cannot_expose_external_files(
     external_root.mkdir()
     (external_root / "secret.txt").write_text("secret", encoding="utf-8")
     monkeypatch.setattr(
-        "astrbot.core.workspace.get_astrbot_workspaces_path",
+        "astrbot.core.workspace.resolver.get_astrbot_workspaces_path",
         lambda: str(workspaces_root),
     )
     project = SimpleNamespace(
@@ -414,7 +414,7 @@ async def session_workspace_service(tmp_path, monkeypatch):
         Project service and the project whose session files are being browsed.
     """
     monkeypatch.setattr(
-        "astrbot.core.workspace.get_astrbot_workspaces_path", lambda: str(tmp_path)
+        "astrbot.core.workspace.resolver.get_astrbot_workspaces_path", lambda: str(tmp_path)
     )
     db = SQLiteDatabase(str(tmp_path / "sessions.db"))
     try:

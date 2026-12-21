@@ -20,20 +20,8 @@ from astrbot.core.agent.tool_executor import BaseFunctionToolExecutor
 from astrbot.core.agent_wakeup import wake_main_agent
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-    CuaKeyboardTypeTool,
-    CuaMouseClickTool,
-    CuaScreenshotTool,
-    ExecuteShellTool,
-    FileDownloadTool,
-    FileEditTool,
-    FileReadTool,
-    FileUploadTool,
-    FileWriteTool,
-    GrepTool,
-    LocalExecuteShellTool,
-    LocalPythonTool,
-    PythonTool,
     ShellSessionTool,
+    build_computer_tools,
 )
 from astrbot.core.message.components import Image
 from astrbot.core.message.interactive_ui import ViewResult, emit_view
@@ -226,62 +214,16 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                     yield r
             return
 
-    @classmethod
+    @staticmethod
     def _get_runtime_computer_tools(
-        cls,
         runtime: str,
         booter: str | None = None,
+        *,
+        session_id: str | None = None,
     ) -> dict[str, FunctionTool]:
-        booter = "" if booter is None else str(booter).lower()
-        if runtime == "sandbox":
-            shell_tool = ExecuteShellTool()
-            python_tool = PythonTool()
-            upload_tool = FileUploadTool()
-            download_tool = FileDownloadTool()
-            read_tool = FileReadTool()
-            write_tool = FileWriteTool()
-            edit_tool = FileEditTool()
-            grep_tool = GrepTool()
-            tools = {
-                shell_tool.name: shell_tool,
-                python_tool.name: python_tool,
-                upload_tool.name: upload_tool,
-                download_tool.name: download_tool,
-                read_tool.name: read_tool,
-                write_tool.name: write_tool,
-                edit_tool.name: edit_tool,
-                grep_tool.name: grep_tool,
-            }
-            if booter == "cua":
-                screenshot_tool = CuaScreenshotTool()
-                mouse_click_tool = CuaMouseClickTool()
-                keyboard_type_tool = CuaKeyboardTypeTool()
-                tools.update(
-                    {
-                        screenshot_tool.name: screenshot_tool,
-                        mouse_click_tool.name: mouse_click_tool,
-                        keyboard_type_tool.name: keyboard_type_tool,
-                    }
-                )
-            return tools
-        if runtime == "local":
-            shell_tool = LocalExecuteShellTool()
-            shell_session_tool = ShellSessionTool()
-            python_tool = LocalPythonTool()
-            read_tool = FileReadTool()
-            write_tool = FileWriteTool()
-            edit_tool = FileEditTool()
-            grep_tool = GrepTool()
-            return {
-                shell_tool.name: shell_tool,
-                shell_session_tool.name: shell_session_tool,
-                python_tool.name: python_tool,
-                read_tool.name: read_tool,
-                write_tool.name: write_tool,
-                edit_tool.name: edit_tool,
-                grep_tool.name: grep_tool,
-            }
-        return {}
+        return build_computer_tools(
+            runtime, booter, session_id=session_id, for_handoff=True
+        )
 
     @classmethod
     def _build_handoff_toolset(
@@ -316,6 +258,7 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
         runtime_computer_tools = cls._get_runtime_computer_tools(
             runtime,
             provider_settings.get("sandbox", {}).get("booter"),
+            session_id=event.unified_msg_origin,
         )
 
         # Keep persona semantics aligned with the main agent: tools=None means

@@ -6,10 +6,10 @@ from typing import Any
 from shipyard import FileSystemComponent as ShipyardFileSystemComponent
 from shipyard import ShipyardClient, Spec
 
-from astrbot.api import logger
+from astrbot.core import logger
 
-from ..olayer import FileSystemComponent, PythonComponent, ShellComponent
-from .base import ComputerBooter
+from ..base import ComputerBooter
+from ..components import FileSystemComponent, PythonComponent, ShellComponent
 from .shell_background import build_detached_shell_command
 from .shipyard_search_file_util import search_files_via_shell
 
@@ -225,6 +225,8 @@ class ShipyardFileSystemWrapper:
 
 
 class ShipyardBooter(ComputerBooter):
+    provider_name = "shipyard"
+
     def __init__(
         self,
         endpoint_url: str,

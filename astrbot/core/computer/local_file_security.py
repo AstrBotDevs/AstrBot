@@ -5,6 +5,8 @@ from __future__ import annotations
 import errno
 import os
 import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -65,66 +67,9 @@ def open_file_in_allowed_roots(
             root, parts, access=access, create_parents=create_parents
         )
 
-    if (
-        not hasattr(os, "O_DIRECTORY")
-        or not hasattr(os, "O_NOFOLLOW")
-        or os.open not in os.supports_dir_fd
-        or os.mkdir not in os.supports_dir_fd
-    ):
-        raise RuntimeError(
-            "Race-resistant restricted file access is unavailable on this platform."
-        )
-
-    directory_flags = (
-        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
-    )
-    try:
-        directory_fd = os.open(root, directory_flags)
-    except OSError as exc:
-        if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
-            raise PermissionError(
-                f"Access denied: restricted root changed or is a symbolic link: {root}."
-            ) from exc
-        raise
-
-    try:
-        for component in parts[:-1]:
-            try:
-                next_directory_fd = os.open(
-                    component,
-                    directory_flags,
-                    dir_fd=directory_fd,
-                )
-            except FileNotFoundError:
-                if not create_parents:
-                    raise
-                try:
-                    os.mkdir(component, mode=0o755, dir_fd=directory_fd)
-                except FileExistsError:
-                    pass
-                try:
-                    next_directory_fd = os.open(
-                        component,
-                        directory_flags,
-                        dir_fd=directory_fd,
-                    )
-                except OSError as exc:
-                    if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
-                        raise PermissionError(
-                            "Access denied: restricted path changed or contains a "
-                            f"symbolic link: {path}."
-                        ) from exc
-                    raise
-            except OSError as exc:
-                if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
-                    raise PermissionError(
-                        "Access denied: restricted path changed or contains a "
-                        f"symbolic link: {path}."
-                    ) from exc
-                raise
-            os.close(directory_fd)
-            directory_fd = next_directory_fd
-
+    with checked_parent_directory(
+        root, relative_path, create_parents=create_parents
+    ) as directory_fd:
         if access == "read":
             file_flags = os.O_RDONLY
         elif access == "write":
@@ -188,5 +133,91 @@ def open_file_in_allowed_roots(
                 f"Blocked path: {path}."
             )
         return file_fd
+
+
+@contextmanager
+def checked_parent_directory(
+    root: Path, relative_path: Path, *, create_parents: bool
+) -> Iterator[int]:
+    """Pin a POSIX parent directory for a descriptor-relative file operation.
+
+    Args:
+        root: Trusted absolute workspace root.
+        relative_path: Path to a file under that root.
+        create_parents: Create missing directories on the way to the file.
+
+    Yields:
+        An open directory descriptor. The caller must use only the basename
+        of the file relative to this handle.
+
+    Raises:
+        PermissionError: The path is unsafe or contains a symbolic link.
+        RuntimeError: The platform cannot safely open relative paths.
+    """
+    parts = relative_path.parts
+    if not parts or relative_path.is_absolute() or ".." in parts:
+        raise PermissionError(f"Invalid workspace path: {relative_path}.")
+    path = str(root / relative_path)
+    if (
+        not hasattr(os, "O_DIRECTORY")
+        or not hasattr(os, "O_NOFOLLOW")
+        or os.open not in os.supports_dir_fd
+        or os.mkdir not in os.supports_dir_fd
+    ):
+        raise RuntimeError(
+            "Race-resistant restricted file access is unavailable on this platform."
+        )
+
+    directory_flags = (
+        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    )
+    try:
+        directory_fd = os.open(root, directory_flags)
+    except OSError as exc:
+        if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+            raise PermissionError(
+                f"Access denied: restricted root changed or is a symbolic link: {root}."
+            ) from exc
+        raise
+
+    try:
+        for component in parts[:-1]:
+            try:
+                next_directory_fd = os.open(
+                    component,
+                    directory_flags,
+                    dir_fd=directory_fd,
+                )
+            except FileNotFoundError:
+                if not create_parents:
+                    raise
+                try:
+                    os.mkdir(component, mode=0o755, dir_fd=directory_fd)
+                except FileExistsError:
+                    pass
+                try:
+                    next_directory_fd = os.open(
+                        component,
+                        directory_flags,
+                        dir_fd=directory_fd,
+                    )
+                except OSError as exc:
+                    if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+                        raise PermissionError(
+                            "Access denied: restricted path changed or contains a "
+                            f"symbolic link: {path}."
+                        ) from exc
+                    raise
+            except OSError as exc:
+                if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+                    raise PermissionError(
+                        "Access denied: restricted path changed or contains a "
+                        f"symbolic link: {path}."
+                    ) from exc
+                raise
+            os.close(directory_fd)
+            directory_fd = next_directory_fd
+
+        yield directory_fd
     finally:
         os.close(directory_fd)

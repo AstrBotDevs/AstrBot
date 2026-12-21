@@ -20,7 +20,7 @@ from packaging.version import InvalidVersion, Version
 from sqlmodel import col, func, select
 
 from astrbot.core import DEMO_MODE, logger
-from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
+from astrbot.core.computer.process_sandbox import (
     get_process_sandbox_status,
 )
 from astrbot.core.config import VERSION

@@ -135,14 +135,14 @@ async def test_native_runtime_owns_computer_initialization_and_shutdown(
     environment, monkeypatch
 ):
     from astrbot.core.astr_agent_runtime import runtime as native_runtime
-    from astrbot.core.astr_agent_runtime.computer import computer_client
+    from astrbot.core.computer import computer_client
 
     env = environment
     order = []
     setup = MagicMock(side_effect=lambda: order.append("setup"))
     monkeypatch.setitem(
         sys.modules,
-        "astrbot.core.astr_agent_runtime.computer.process_sandbox.windows_setup",
+        "astrbot.core.computer.process_sandbox.windows_setup",
         SimpleNamespace(initialize_windows_sandbox=setup),
     )
     monkeypatch.setattr(native_runtime, "sys", SimpleNamespace(platform="win32"))

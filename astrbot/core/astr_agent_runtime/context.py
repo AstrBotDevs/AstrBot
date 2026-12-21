@@ -9,6 +9,7 @@ from astrbot.core.agent.runtime import (
     AgentTurn,
 )
 from astrbot.core.agent.tool import ToolSet
+from astrbot.core.computer import Computer
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.skills.skill_manager import SkillInfo
 from astrbot.core.star.context import Context
@@ -38,6 +39,13 @@ class AstrAgentContext:
     """Whether runtime-managed tools may deliver messages to platforms."""
     _output_turn: AgentTurn | None = None
     """Turn collecting prepared tool output, retained across native handoffs."""
+
+    @property
+    def computer(self) -> Computer:
+        """Return a lazy view that rechecks this input's permissions on use."""
+        from .computer_access import computer_for_context
+
+        return computer_for_context(ContextWrapper(context=self))
 
     def __post_init__(self) -> None:
         """Resolve legacy SDK callers through the same authorization boundary."""

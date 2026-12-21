@@ -15,16 +15,15 @@ from astrbot.api import logger
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
-from astrbot.core.astr_agent_runtime.computer.computer_client import get_booter
-from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-from astrbot.core.astr_agent_runtime.tools.computer_tools.fs import _remote_basename
-from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
+from astrbot.core.astr_agent_runtime.computer_access import (
     get_local_permission_policy,
     is_local_runtime,
-    workspace_root,
     workspace_root_for_context,
 )
+from astrbot.core.astr_agent_runtime.context import AstrAgentContext
+from astrbot.core.astr_agent_runtime.tools.computer_tools.fs import _remote_basename
 from astrbot.core.astr_agent_runtime.tools.output import prepare_tool_output
+from astrbot.core.computer.computer_client import get_booter
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.message_type import MessageType
@@ -32,6 +31,7 @@ from astrbot.core.utils.astrbot_path import (
     get_astrbot_system_tmp_path,
     get_astrbot_temp_path,
 )
+from astrbot.core.workspace import default_workspace_root
 
 
 def _file_send_allowed_roots(
@@ -40,7 +40,7 @@ def _file_send_allowed_roots(
 ) -> tuple[Path, ...]:
     roots = []
     if umo:
-        roots.append(current_workspace_root or workspace_root(umo))
+        roots.append(current_workspace_root or default_workspace_root(umo))
     roots.extend(
         [
             Path(get_astrbot_temp_path()).resolve(strict=False),
@@ -151,7 +151,9 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
         if not os.path.isabs(path):
             unified_msg_origin = context.context.event.unified_msg_origin
             if unified_msg_origin:
-                ws_path = current_workspace_root or workspace_root(unified_msg_origin)
+                ws_path = current_workspace_root or default_workspace_root(
+                    unified_msg_origin
+                )
                 try:
                     ws_candidate = (ws_path / path).resolve(strict=False)
                     if ws_candidate.is_file() and ws_candidate.is_relative_to(ws_path):

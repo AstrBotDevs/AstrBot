@@ -8,10 +8,15 @@ from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
 from typing import Any
 
-from astrbot.api import logger
+from astrbot.core import logger
 
-from ..olayer import FileSystemComponent, GUIComponent, PythonComponent, ShellComponent
-from .base import ComputerBooter
+from ..base import ComputerBooter
+from ..components import (
+    FileSystemComponent,
+    GUIComponent,
+    PythonComponent,
+    ShellComponent,
+)
 from .cua_defaults import CUA_CONFIG_KEYS, CUA_DEFAULT_CONFIG
 from .shipyard_search_file_util import search_files_via_shell
 
@@ -726,6 +731,8 @@ class _CuaRuntime:
 
 
 class CuaBooter(ComputerBooter):
+    provider_name = "cua"
+
     def __init__(
         self,
         image: str = CUA_DEFAULT_CONFIG["image"],

@@ -14,16 +14,18 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from astrbot.core.agent.run_context import ContextWrapper
-from astrbot.core.astr_agent_runtime.computer import process_sandbox
-from astrbot.core.astr_agent_runtime.computer.booters import local
-from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
+from astrbot.core.astr_agent_runtime import computer_access as util
+from astrbot.core.astr_agent_runtime.tools.computer_tools import python, shell
+from astrbot.core.computer import process_sandbox
+from astrbot.core.computer.process_sandbox import (
     SandboxSpec,
     bubblewrap,
     create_process_sandbox,
     seatbelt,
     unix,
 )
-from astrbot.core.astr_agent_runtime.tools.computer_tools import fs, python, shell
+from astrbot.core.computer.providers import local
+from astrbot.core.workspace import storage
 from astrbot.dashboard.services import stat_service
 
 requires_local_sandbox = pytest.mark.skipif(
@@ -409,25 +411,23 @@ async def test_local_execution_obeys_file_tool_roots(
     secret = tmp_path / "data" / "private.txt"
     secret.write_text("outside content", encoding="utf-8")
     (workspace / "outside-link").symlink_to(secret)
-    monkeypatch.setattr(fs, "get_astrbot_skills_path", lambda: str(installed))
+    monkeypatch.setattr(storage, "get_astrbot_skills_path", lambda: str(installed))
     monkeypatch.setattr(
-        fs, "get_astrbot_plugin_path", lambda: str(plugin.parent.parent)
+        storage, "get_astrbot_plugin_path", lambda: str(plugin.parent.parent)
     )
     monkeypatch.setattr(
-        fs, "get_astrbot_builtin_plugin_path", lambda: str(builtin.parent.parent)
+        storage, "get_astrbot_builtin_plugin_path", lambda: str(builtin.parent.parent)
     )
-    monkeypatch.setattr(fs, "get_astrbot_temp_path", lambda: str(temporary))
-    monkeypatch.setattr(fs, "get_astrbot_system_tmp_path", lambda: str(system_temp))
+    monkeypatch.setattr(storage, "get_astrbot_temp_path", lambda: str(temporary))
+    monkeypatch.setattr(
+        storage, "get_astrbot_system_tmp_path", lambda: str(system_temp)
+    )
     monkeypatch.setattr(local, "get_astrbot_system_tmp_path", lambda: str(system_temp))
     monkeypatch.setattr(
-        shell, "workspace_root_for_context", AsyncMock(return_value=workspace)
-    )
-    monkeypatch.setattr(
-        python, "workspace_root_for_context", AsyncMock(return_value=workspace)
+        util, "workspace_root_for_context", AsyncMock(return_value=workspace)
     )
     booter = local.LocalBooter()
-    monkeypatch.setattr(shell, "get_booter", AsyncMock(return_value=booter))
-    monkeypatch.setattr(python, "get_local_booter", lambda: booter)
+    monkeypatch.setattr(util, "get_booter", AsyncMock(return_value=booter))
     config = {
         "admins_id": ["test-user"] if role == "admin" else [],
         "provider_settings": {
@@ -439,7 +439,7 @@ async def test_local_execution_obeys_file_tool_roots(
                     "allow_network": False,
                 }
             },
-        }
+        },
     }
     event = SimpleNamespace(
         role=role,
@@ -452,9 +452,9 @@ async def test_local_execution_obeys_file_tool_roots(
         ),
         tool_call_timeout=20,
     )
-    readable = fs._read_allowed_roots(event.unified_msg_origin, workspace)
-    writable = fs._write_allowed_roots(
-        event.unified_msg_origin, workspace, include_installed_skills=role == "admin"
+    readable = storage.read_allowed_roots(workspace)
+    writable = storage.write_allowed_roots(
+        workspace, include_installed_skills=role == "admin"
     )
     code = f"""
 import runpy

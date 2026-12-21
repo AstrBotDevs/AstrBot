@@ -6,12 +6,12 @@ from typing import Any
 from astrbot.api import FunctionTool
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import ToolExecResult
-from astrbot.core.astr_agent_runtime.computer.computer_client import get_booter
-from astrbot.core.astr_agent_runtime.computer.neo_skill_sync import NeoSkillSyncManager
-from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
+from astrbot.core.astr_agent_runtime.computer_access import (
     check_admin_permission,
 )
+from astrbot.core.astr_agent_runtime.context import AstrAgentContext
+from astrbot.core.computer.computer_client import get_booter
+from astrbot.core.computer.neo_skill_sync import NeoSkillSyncManager
 
 
 def _to_jsonable(model_like: Any) -> Any:

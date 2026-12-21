@@ -22,26 +22,26 @@ if sys.version_info < (3, 14):
     import python_ripgrep
     from python_ripgrep import search
 
-from astrbot.api import logger
-from astrbot.core.astr_agent_runtime.computer.file_read_utils import (
+from astrbot.core import logger
+from astrbot.core.computer.file_read_utils import (
     detect_text_encoding,
     read_local_text_range_sync,
 )
-from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
+from astrbot.core.computer.process_sandbox import (
     SandboxProcess,
     SandboxSpec,
     SandboxTimeoutError,
     create_process_sandbox,
 )
-from astrbot.core.astr_agent_runtime.computer.windows_job import WindowsProcessJob
+from astrbot.core.computer.windows_job import WindowsProcessJob
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_root,
     get_astrbot_system_tmp_path,
 )
 from astrbot.core.utils.runtime_env import resolve_windows_shell
 
-from ..olayer import FileSystemComponent, PythonComponent, ShellComponent
-from .base import ComputerBooter
+from ..base import ComputerBooter
+from ..components import FileSystemComponent, PythonComponent, ShellComponent
 from .shipyard_search_file_util import _truncate_long_lines
 
 _BLOCKED_COMMAND_PATTERNS = [
@@ -1403,6 +1403,8 @@ class LocalFileSystemComponent(FileSystemComponent):
 
 
 class LocalBooter(ComputerBooter):
+    provider_name = "local"
+
     def __init__(self) -> None:
         self._fs = LocalFileSystemComponent()
         self._python = LocalPythonComponent()

@@ -16,6 +16,12 @@ import mcp
 from astrbot.core.agent.context.token_counter import EstimateTokenCounter
 from astrbot.core.agent.message import Message
 from astrbot.core.agent.tool import ToolExecResult
+from astrbot.core.computer import Computer
+from astrbot.core.computer.file_read_utils import (
+    detect_text_encoding,
+    read_local_text_range,
+)
+from astrbot.core.computer.local_file_security import open_file_in_allowed_roots
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.media_utils import (
     IMAGE_COMPRESS_DEFAULT_MAX_SIZE,
@@ -23,33 +29,13 @@ from astrbot.core.utils.media_utils import (
     IMAGE_COMPRESS_DEFAULT_QUALITY,
     _compress_image_sync,
 )
-
-from .booters.base import ComputerBooter
-from .local_file_security import open_file_in_allowed_roots
+from astrbot.core.workspace import LocalWorkspaceStorage, WorkspaceStorage
 
 _MAX_FILE_READ_BYTES = 128 * 1024
 _MAX_FILE_READ_TOKENS = 25_000
 _MAX_TEXT_FILE_FULL_READ_BYTES = 256 * 1024
 _FILE_SNIFF_BYTES = 512
 _TOKEN_COUNTER = EstimateTokenCounter()
-_TEXT_ENCODINGS = (
-    "utf-8-sig",
-    "utf-8",
-    "gb18030",
-    "utf-16",
-    "utf-16-le",
-    "utf-16-be",
-    "utf-32",
-    "utf-32-le",
-    "utf-32-be",
-)
-_UTF_BOMS = (
-    b"\xef\xbb\xbf",
-    b"\xff\xfe",
-    b"\xfe\xff",
-    b"\xff\xfe\x00\x00",
-    b"\x00\x00\xfe\xff",
-)
 _ZIP_MAGIC_PREFIXES = (
     b"PK\x03\x04",
     b"PK\x05\x06",
@@ -149,119 +135,13 @@ print(
 """.strip()
 
 
-def _looks_like_text(decoded: str) -> bool:
-    if not decoded:
-        return True
-
-    disallowed = 0
-    printable = 0
-    for char in decoded:
-        if char in "\n\r\t\f\b":
-            printable += 1
-            continue
-        if char.isprintable():
-            printable += 1
-        code = ord(char)
-        if (0 <= code < 32) or (127 <= code < 160):
-            disallowed += 1
-
-    total = max(len(decoded), 1)
-    return disallowed / total <= 0.02 and printable / total >= 0.85
-
-
-def detect_text_encoding(sample: bytes) -> str | None:
-    if not sample:
-        return "utf-8"
-
-    if b"\x00" in sample and not sample.startswith(_UTF_BOMS):
-        odd_bytes = sample[1::2]
-        even_bytes = sample[0::2]
-        odd_zero_ratio = odd_bytes.count(0) / max(len(odd_bytes), 1)
-        even_zero_ratio = even_bytes.count(0) / max(len(even_bytes), 1)
-        if odd_zero_ratio < 0.8 and even_zero_ratio < 0.8:
-            return None
-
-    for encoding in _TEXT_ENCODINGS:
-        try:
-            decoded = sample.decode(encoding)
-        except UnicodeDecodeError as exc:
-            # Probe samples can end in the middle of a multibyte sequence.
-            # When the decode failure only happens at the sample tail, trim a few
-            # bytes and retry so UTF-8 text is not misclassified as binary.
-            if exc.start >= len(sample) - 4:
-                decoded = ""
-                for trim_bytes in range(1, min(4, len(sample)) + 1):
-                    try:
-                        decoded = sample[:-trim_bytes].decode(encoding)
-                        break
-                    except UnicodeDecodeError:
-                        continue
-                if not decoded:
-                    continue
-            else:
-                continue
-        if _looks_like_text(decoded):
-            return encoding
-
-    return None
-
-
-def read_local_text_range_sync(
-    path: str,
-    *,
-    encoding: str,
-    offset: int | None,
-    limit: int | None,
-    file_descriptor: int | None = None,
-) -> str:
-    lines: list[str] = []
-    start = 0 if offset is None else offset
-    end = None if limit is None else start + limit
-    # Normalize CRLF with universal newlines for both paths and safe handles.
-    if file_descriptor is None:
-        file_obj = open(path, encoding=encoding)
-    else:
-        file_obj = os.fdopen(
-            os.dup(file_descriptor),
-            mode="r",
-            encoding=encoding,
-        )
-        file_obj.seek(0)
-    with file_obj:
-        for index, line in enumerate(file_obj):
-            if index < start:
-                continue
-            if end is not None and index >= end:
-                break
-            lines.append(line)
-    return "".join(lines)
-
-
-async def read_local_text_range(
-    path: str,
-    *,
-    encoding: str,
-    offset: int | None,
-    limit: int | None,
-    file_descriptor: int | None = None,
-) -> str:
-    return await to_thread(
-        read_local_text_range_sync,
-        path,
-        encoding=encoding,
-        offset=offset,
-        limit=limit,
-        file_descriptor=file_descriptor,
-    )
-
-
 async def _exec_python_json(
-    booter: ComputerBooter,
+    computer: Computer,
     script: str,
     *,
     action: str,
 ) -> dict:
-    result = await booter.python.exec(script)
+    result = await computer.python(script)
     data = result.get("data") if isinstance(result.get("data"), dict) else {}
     if not isinstance(data, dict):
         raise RuntimeError(f"{action} failed: invalid result format")
@@ -713,20 +593,32 @@ async def _read_local_supported_document_result(
 
 
 async def read_file_tool_result(
-    booter: ComputerBooter,
+    computer: Computer,
     *,
-    local_mode: bool,
+    storage: WorkspaceStorage,
     path: str,
     offset: int | None,
     limit: int | None,
-    workspace_dir: str | None = None,
     local_file_descriptor: int | None = None,
 ) -> ToolExecResult:
-    if local_mode:
+    """Read a checked local file or probe the remote workspace through its kernel.
+
+    Args:
+        computer: Caller-scoped computer for remote probes.
+        storage: Storage used to resolve and check the file.
+        path: Resolved path in the corresponding storage namespace.
+        offset: Zero-based first line.
+        limit: Maximum line count.
+        local_file_descriptor: Checked handle for a restricted local read.
+
+    Returns:
+        Model-ready text or image content.
+    """
+    if isinstance(storage, LocalWorkspaceStorage):
         probe_payload = await _probe_local_file(path, local_file_descriptor)
     else:
         probe_payload = await _exec_python_json(
-            booter,
+            computer,
             _build_probe_script(path),
             action="file probe",
         )
@@ -735,7 +627,7 @@ async def read_file_tool_result(
     size_bytes = int(probe_payload.get("size_bytes", 0) or 0)
     probe = _probe_file(sample, size_bytes=size_bytes)
 
-    if local_mode:
+    if isinstance(storage, LocalWorkspaceStorage):
         try:
             parsed_document = await _parse_local_supported_document(
                 path,
@@ -749,7 +641,7 @@ async def read_file_tool_result(
             return await _read_local_supported_document_result(
                 path=path,
                 parsed_document=parsed_document,
-                workspace_dir=workspace_dir,
+                workspace_dir=str(storage.root),
                 offset=offset,
                 limit=limit,
                 restricted=local_file_descriptor is not None,
@@ -759,14 +651,14 @@ async def read_file_tool_result(
         return "Error reading file: binary files are not supported by this tool."
 
     if probe.kind == "image":
-        if local_mode:
+        if isinstance(storage, LocalWorkspaceStorage):
             image_payload = await _read_local_image_base64(
                 path,
                 local_file_descriptor,
             )
         else:
             image_payload = await _exec_python_json(
-                booter,
+                computer,
                 _build_image_read_script(path),
                 action="image read",
             )
@@ -794,7 +686,7 @@ async def read_file_tool_result(
         if validation_error := _validate_full_text_read_request(probe):
             return validation_error
 
-    if local_mode:
+    if isinstance(storage, LocalWorkspaceStorage):
         content = await read_local_text_range(
             path,
             encoding=probe.encoding or "utf-8",
@@ -804,7 +696,7 @@ async def read_file_tool_result(
         )
     else:
         text_payload = await _exec_python_json(
-            booter,
+            computer,
             _build_text_read_script(
                 path,
                 encoding=probe.encoding or "utf-8",
@@ -815,6 +707,11 @@ async def read_file_tool_result(
         )
         content = str(text_payload.get("content", "") or "")
 
+    return format_read_text(content)
+
+
+def format_read_text(content: str) -> str:
+    """Apply the same response budget to native and Python-assisted reads."""
     if not content:
         return "No content found at the requested line offset."
 

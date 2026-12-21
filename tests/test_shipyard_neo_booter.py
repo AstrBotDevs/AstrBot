@@ -39,7 +39,7 @@ def _make_sandbox_mock(statuses: list[str], *, delete_side_effect=None):
 
 class TestWaitUntilReady:
     def _make_booter(self):
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+        from astrbot.core.computer.providers.shipyard_neo import (
             ShipyardNeoBooter,
         )
 
@@ -102,7 +102,7 @@ class TestWaitUntilReady:
             return original_time() + 200
 
         with patch(
-            "astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo.asyncio.get_running_loop"
+            "astrbot.core.computer.providers.shipyard_neo.asyncio.get_running_loop"
         ) as mock_loop:
             mock_loop.return_value.time = _fake_time
 
@@ -133,7 +133,7 @@ class TestWaitUntilReady:
 
 class TestShutdown:
     def _make_booter(self):
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+        from astrbot.core.computer.providers.shipyard_neo import (
             ShipyardNeoBooter,
         )
 
@@ -244,8 +244,8 @@ class TestGetBooterRebuild:
     @pytest.mark.asyncio
     async def test_stale_neo_booter_calls_shutdown_with_delete(self, monkeypatch):
         """A stale ShipyardNeoBooter gets shutdown(delete_sandbox=True) on eviction."""
-        from astrbot.core.astr_agent_runtime.computer import computer_client
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+        from astrbot.core.computer import computer_client
+        from astrbot.core.computer.providers.shipyard_neo import (
             ShipyardNeoBooter,
         )
 
@@ -264,7 +264,7 @@ class TestGetBooterRebuild:
 
         monkeypatch.setitem(computer_client.session_booter, "session-1", stale)
 
-        from astrbot.core.astr_agent_runtime.computer.computer_client import get_booter
+        from astrbot.core.computer.computer_client import get_booter
 
         # get_booter should evict stale and rebuild.
         # We need to mock the entire rebuild path so it doesn't actually
@@ -284,7 +284,7 @@ class TestGetBooterRebuild:
         with (
             patch.object(ShipyardNeoBooter, "boot", _fake_boot),
             patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client._sync_skills_to_sandbox",
+                "astrbot.core.computer.computer_client._sync_skills_to_sandbox",
                 AsyncMock(),
             ),
         ):
@@ -299,7 +299,7 @@ class TestGetBooterRebuild:
     @pytest.mark.asyncio
     async def test_stale_non_neo_booter_calls_plain_shutdown(self, monkeypatch):
         """Non-neo booter (e.g. shipyard) → plain shutdown() without delete_sandbox."""
-        from astrbot.core.astr_agent_runtime.computer import computer_client
+        from astrbot.core.computer import computer_client
 
         ctx = self._make_fake_context(booter_type="shipyard")
 
@@ -327,15 +327,15 @@ class TestGetBooterRebuild:
 
         with (
             patch(
-                "astrbot.core.astr_agent_runtime.computer.booters.shipyard.ShipyardBooter",
+                "astrbot.core.computer.providers.shipyard.ShipyardBooter",
                 _FakeShipyardBooter,
             ),
             patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client._sync_skills_to_sandbox",
+                "astrbot.core.computer.computer_client._sync_skills_to_sandbox",
                 AsyncMock(),
             ),
         ):
-            from astrbot.core.astr_agent_runtime.computer.computer_client import (
+            from astrbot.core.computer.computer_client import (
                 get_booter,
             )
 
@@ -350,8 +350,8 @@ class TestGetBooterRebuild:
 class TestPersistentNeoWorkspace:
     @pytest.mark.asyncio
     async def test_persist_reuse_heal_and_reset(self, monkeypatch):
-        from astrbot.core.astr_agent_runtime.computer import computer_client
-        from astrbot.core.astr_agent_runtime.computer.booters import shipyard_neo as mod
+        from astrbot.core.computer import computer_client
+        from astrbot.core.computer.providers import shipyard_neo as mod
 
         store: dict[tuple[str, str], object] = {}
         for name, fn in (
@@ -448,7 +448,7 @@ class TestPersistentNeoWorkspace:
             SandboxCommand,
         )
         from astrbot.builtin_stars.builtin_commands.main import Main
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+        from astrbot.core.computer.providers.shipyard_neo import (
             _normalize_neo_path,
         )
         from astrbot.core.star.filter.command import CommandFilter

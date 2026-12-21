@@ -137,7 +137,7 @@ class AstrAgentRuntime(AgentRuntime):
             for config in self.context.astrbot_config_mgr.confs.values()
         ):
             try:
-                from .computer.process_sandbox.windows_setup import (
+                from astrbot.core.computer.process_sandbox.windows_setup import (
                     initialize_windows_sandbox,
                 )
 
@@ -282,7 +282,7 @@ class AstrAgentRuntime(AgentRuntime):
 
     async def close(self) -> None:
         """Stop all sessions before releasing the runtime's host services."""
-        from .computer.computer_client import shutdown_local_booter
+        from astrbot.core.computer.computer_client import shutdown_local_booter
 
         self._closed = True
         async with self._opening:
