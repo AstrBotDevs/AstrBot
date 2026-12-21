@@ -122,12 +122,12 @@ ignore = [
 ]
 
 [tool.pyright]
-typeCheckingMode = "basic"
+typeCheckingMode = "standard"
+include = ["astrbot", "tests"]
 pythonVersion = "3.12"
-reportMissingTypeStubs = false
-reportMissingImports = false
-include = ["astrbot"]
-exclude = ["dashboard", "node_modules", "dist", "data", "tests"]
+venvPath = "."
+venv = ".venv"
+reportMissingModuleSource = "none"
 
 [tool.hatch.metadata]
 allow-direct-references = true
