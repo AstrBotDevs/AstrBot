@@ -211,8 +211,8 @@
 
     <v-textarea
       v-else-if="itemMeta?.type === 'text'"
-      :model-value="modelValue"
-      @update:model-value="emitUpdate"
+      v-model="textValue"
+      @blur="textEdited = false"
       variant="outlined"
       rows="3"
       class="config-field"
@@ -344,6 +344,22 @@ const { t } = useI18n()
 const { getRaw } = useModuleI18n('features/config-metadata')
 const { configText } = usePluginI18n()
 const numericRequired = computed(() => !props.itemMeta?.omit_when_empty && props.itemMeta?.required !== false)
+
+// Keep the inherited prompt editable without saving it as a group override.
+const textEdited = ref(false)
+const textValue = computed({
+  get() {
+    if (props.configKey === 'provider_ltm_settings.image_caption_prompt' && !textEdited.value
+      && (typeof props.modelValue !== 'string' || !props.modelValue.trim())) {
+      return props.configRoot?.provider_settings?.image_caption_prompt ?? ''
+    }
+    return props.modelValue
+  },
+  set(value) {
+    textEdited.value = true
+    emitUpdate(value)
+  }
+})
 
 const singleProviderType = computed(() => {
   switch (props.itemMeta?._special) {

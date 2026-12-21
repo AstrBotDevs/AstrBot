@@ -50,9 +50,11 @@ Search by plugin name or a keyword describing the feature you want. The **Catego
 - **AstrBot version requirements**: whether your installed version is compatible.
 - **Configuration and dependencies**: whether it needs an API key, external service, additional program, or particular deployment environment.
 
-If the description is incomplete, open the repository and read its README and usage documentation. Stars, downloads, and update dates can help you browse, but they do not replace compatibility checks or usage instructions.
+If the description is incomplete, click the GitHub icon on the market card to open the repository and read its README and usage documentation. Stars, downloads, and update dates can help you browse, but they do not replace compatibility checks or usage instructions.
 
-In the detail page's **Info** section, **Contributors** shows the people credited on the plugin and any public email addresses or homepages they provide. If no contributors are listed, **Author** shows the publisher. The section also shows links to the plugin homepage, issue tracker, documentation, community, and funding pages when available.
+Click a card to open its details. The former **Documentation** section is now under **Overview**. Select **Plugin Handlers** to see commands, tools, and hooks, or **Changelog** to review version changes. Tabs without content are hidden. If the overview or changelog fails to load, select **Retry** to reload that document. Select **Back to Installed** or **Back to Plugin Market** to return to the list.
+
+On the **Info** tab, click a contributor’s name to visit their public homepage or the envelope icon to send email when available. If no contributors are listed, **Author** shows the publisher. If the plugin provides one link, click its domain in the summary. Multiple links appear under **Related links**. Funding links appear separately.
 
 ### 3. Install and check that it loads
 
@@ -62,7 +64,7 @@ If the plugin card is marked **Failed to load**, read the error on the card and 
 
 ### 4. Configure the plugin
 
-If configuration is required, click the gear icon (**Configure**) on the plugin card, fill in the parameters described by its author, and save. External integrations may need an API key, service URL, or subscription target.
+If configuration is required, open **Installed**, click **Configure** at the bottom right of the plugin card, fill in the parameters described by its author, and save. External integrations may need an API key, service URL, or subscription target.
 
 Skip this step if the plugin has no additional settings. Credentials requested by a plugin belong in its configuration, rather than unrelated model settings.
 
@@ -94,7 +96,7 @@ For authors, **Submit My Extension** at the bottom of the market opens the [Astr
 
 You can manually install a plugin that is not listed in the market, or a specific package supplied by its author. Click the **Install (+)** button in the lower-right corner of the installed plugins or market page.
 
-The WebUI blocks installation when the plugin's declared AstrBot version range excludes your current version. The marketplace disables the install button. For repository links and ZIP uploads, the WebUI shows the required version after reading the plugin metadata.
+The WebUI blocks installation when the plugin's declared AstrBot version range excludes your current version. The market card shows **Incompatible version** in place of **Install**. For repository links and ZIP uploads, the WebUI shows the required version after reading the plugin metadata.
 
 ### Install from a URL
 
@@ -120,7 +122,7 @@ The following settings control different things:
 
 | Location | What it controls |
 | --- | --- |
-| Extensions → Plugins → the plugin's gear icon | The plugin's own parameters, such as service URLs, credentials, and feature switches. These are typically shared across the AstrBot instance; a plugin may implement more specific settings itself. |
+| Extensions → Plugins → Installed → Configure | The plugin's own parameters, such as service URLs, credentials, and feature switches. These are typically shared across the AstrBot instance; a plugin may implement more specific settings itself. |
 | Config → select a profile → Plugin | Which plugins that profile can use. By default, it uses all plugins that have not been closed; you can select a subset. Save the profile after changes. |
 | The persona's capabilities settings | Which tools and skills the current persona can use. For plugins with AI tools, check that the relevant tool is allowed here. |
 | Extensions → Handlers | Registered commands, function tools, and other handlers. Commands can have their own enabled state, name, and permission settings. |
@@ -135,9 +137,9 @@ On the **Installed** page, you can:
 
 | Action | When to use it |
 | --- | --- |
-| Update | Click the update icon on the card, then click **Confirm Update**. The dialog shows the target version's changelog when the marketplace provides one. To update all eligible plugins together, choose **Update All Plugins**. The confirmation button shows progress while the update runs. Back up configuration and data for important plugins. |
+| Update | Click **Update to** followed by the target version at the bottom of the card, then click **Confirm Update**. The dialog shows the target version's changelog when the marketplace provides one. To update all eligible plugins together, choose **Update All Plugins**. The confirmation button shows progress while the update runs. Back up configuration and data for important plugins. |
 | Reload | Load the existing code again, for example after fixing dependencies or editing code. Reloading does not download a new version. |
-| Open / Close plugin | Use the switch on the card to activate or stop the plugin. Close it when you temporarily do not need it, keeping its files for later use. |
+| Open / Close plugin | Use the switch at the top right of the card to activate or stop the plugin. Close it when you temporarily do not need it, keeping its files for later use. |
 | Handlers | Inspect the commands, tools, and other handlers registered by the plugin. |
 | Delete | Uninstall a plugin. The dialog lets you separately choose whether to also delete its configuration and persistent data. |
 

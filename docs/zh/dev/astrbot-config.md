@@ -74,8 +74,6 @@ AstrBot 默认配置如下：
         "default_personality": "default",
         "persona_pool": ["*"],
         "prompt_prefix": "{{prompt}}",
-        "max_context_length": -1,
-        "dequeue_context_length": 1,
         "streaming_response": False,
         "show_tool_use_status": False,
         "streaming_segmented": False,
@@ -96,6 +94,7 @@ AstrBot 默认配置如下：
         "group_icl_enable": False,
         "group_message_max_cnt": 1000,
         "image_caption": False,
+        "image_caption_prompt": "",
         "active_reply": {
             "enable": False,
             "method": "possibility_reply",
@@ -364,14 +363,6 @@ SerpApi Google Search、Google News、Google Images Light、Google Finance 和 G
 
 用户提示词。可使用 `{{prompt}}` 作为用户输入的占位符。如果不输入占位符则代表添加在用户输入的前面。
 
-#### `provider_settings.max_context_length`
-
-当对话上下文超出这个数量时丢弃最旧的部分，一轮聊天记为 1 条。-1 为不限制。
-
-#### `provider_settings.dequeue_context_length`
-
-当触发上面提到的 `max_context_length` 限制时，每次丢弃的对话轮数。
-
 #### `provider_settings.streaming_response`
 
 是否启用流式响应。默认为 `false`。启用后，模型的回复会实时类似打字机的效果发送给用户。此配置项仅在 WebChat、Telegram、飞书平台生效。
@@ -443,6 +434,10 @@ Added in `v4.3.5`
 #### `provider_ltm_settings.image_caption`
 
 是否自动使用群聊图片转述模型生成图片描述并注入上下文。默认为 `false`。仅在群聊记录注入上下文开启时生效。请谨慎使用，因为这可能会增加大量的 API 调用和 token 开销。
+
+#### `provider_ltm_settings.image_caption_prompt`
+
+群聊图片转述模型使用的提示词。默认为空。留空时，WebUI 显示 `provider_settings.image_caption_prompt` 的当前值，模型使用该提示词描述群聊记录中的图片。
 
 #### `provider_ltm_settings.active_reply`
 

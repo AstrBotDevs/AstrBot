@@ -74,8 +74,6 @@ The default AstrBot configuration is as follows:
         "default_personality": "default",
         "persona_pool": ["*"],
         "prompt_prefix": "{{prompt}}",
-        "max_context_length": -1,
-        "dequeue_context_length": 1,
         "streaming_response": False,
         "show_tool_use_status": False,
         "streaming_segmented": False,
@@ -96,6 +94,7 @@ The default AstrBot configuration is as follows:
         "group_icl_enable": False,
         "group_message_max_cnt": 1000,
         "image_caption": False,
+        "image_caption_prompt": "",
         "active_reply": {
             "enable": False,
             "method": "possibility_reply",
@@ -364,14 +363,6 @@ ID of the default personality to use. Configure personalities in the WebUI.
 
 User prompt. You can use `{{prompt}}` as a placeholder for user input. If no placeholder is provided, it's prepended to the user input.
 
-#### `provider_settings.max_context_length`
-
-When the conversation context exceeds this number, the oldest parts are discarded. One round of chat counts as 1. -1 means no limit.
-
-#### `provider_settings.dequeue_context_length`
-
-The number of conversation rounds to discard each time the `max_context_length` limit is triggered.
-
 #### `provider_settings.streaming_response`
 
 Whether to enable streaming responses. Default is `false`. When enabled, the model's reply is sent to the user in real-time with a typewriter effect. This only takes effect on WebChat, Telegram, and Lark platforms.
@@ -443,6 +434,10 @@ Maximum number of group chat messages retained for context injection. Default is
 #### `provider_ltm_settings.image_caption`
 
 Whether to automatically describe group chat images and inject the descriptions into context. Default is `false`. This only applies when group chat record injection is enabled. Use with caution as it can significantly increase API calls and token usage.
+
+#### `provider_ltm_settings.image_caption_prompt`
+
+Prompt for captioning images in group chat history. Default is empty. If empty, the WebUI displays the current value of `provider_settings.image_caption_prompt` and the model uses it for captioning.
 
 #### `provider_ltm_settings.active_reply`
 

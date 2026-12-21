@@ -354,7 +354,7 @@ class MarkdownChunker(BaseChunker):
     def _find_fenced_code_ranges(text: str) -> list[tuple[int, int]]:
         """找到所有围栏代码块的 (start, end) 范围"""
         ranges: list[tuple[int, int]] = []
-        fence_pattern = re.compile(r"^(`{3,}|~{3,})", re.MULTILINE)
+        fence_pattern = re.compile(r"^(`{3,}|~{3,})(.*)", re.MULTILINE)
         matches = list(fence_pattern.finditer(text))
 
         i = 0
@@ -368,7 +368,12 @@ class MarkdownChunker(BaseChunker):
             for j in range(i + 1, len(matches)):
                 close_match = matches[j]
                 close_fence = close_match.group(1)
-                if close_fence[0] == fence_char and len(close_fence) >= fence_len:
+                # Only an opening fence can have an info string.
+                if (
+                    close_fence[0] == fence_char
+                    and len(close_fence) >= fence_len
+                    and not close_match.group(2).strip(" \t\r")
+                ):
                     ranges.append((open_match.start(), close_match.end()))
                     i = j + 1
                     break
