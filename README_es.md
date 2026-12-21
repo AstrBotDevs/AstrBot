@@ -61,13 +61,13 @@ Para usuarios que desean desplegar AstrBot con un clic, mantenerlo en línea las
 
 ### Despliegue en un clic
 
-**macOS / Linux / WSL**
+macOS / Linux / WSL:
 
 ```bash
 curl -fsSL https://docs.astrbot.app/install.sh | bash
 ```
 
-**Windows (PowerShell)**
+Windows (PowerShell):
 
 ```powershell
 irm https://docs.astrbot.app/install.ps1 | iex
@@ -115,6 +115,7 @@ Conecta AstrBot a tu plataforma de chat favorita.
 |---------|---------------|
 | QQ | Oficial |
 | Implementación del protocolo OneBot v11 | Oficial |
+| WeChat personal | Oficial |
 | Telegram | Oficial |
 | Wecom y Wecom AI Bot | Oficial |
 | Cuentas oficiales de WeChat | Oficial |
@@ -182,12 +183,16 @@ Puedes contribuir revisando issues o ayudando con la revisión de pull requests.
 
 ### Entorno de desarrollo
 
-AstrBot usa `ruff` para el formateo y linting de código.
+AstrBot usa `uv` para gestionar dependencias y `ruff` para el formateo y linting de código.
 
 ```bash
 git clone https://github.com/AstrBotDevs/AstrBot
+cd AstrBot
+uv sync --group dev
 pip install pre-commit
 pre-commit install
+uv run ruff format .
+uv run ruff check .
 ```
 
 
@@ -195,7 +200,7 @@ pre-commit install
 
 ### Grupos de QQ
 
-Tenemos más de 15 grupos de chat; consulta la [comunidad](https://docs.astrbot.app/community.html) para obtener más información.
+Tenemos más de 18 grupos de chat; consulta la [comunidad](https://docs.astrbot.app/community.html) para obtener más información.
 
 ### Servidor de Discord
 

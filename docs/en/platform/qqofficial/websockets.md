@@ -28,7 +28,7 @@ Proactive message push: Supported.
 
 #### Add to a Group Chat
 
-Open the created QQ bot profile page (mobile QQ -> Contacts -> Bots tab). You can find `Add to group chat` near the bottom. Currently, the bot can only be added to groups where you are the group owner.
+Open the created QQ bot profile page (mobile QQ -> Contacts -> Bots tab). You can find `Add to group chat` near the bottom. Currently, you need to be a group administrator or owner to add the bot to a group chat.
 
 #### Set Message Access Scope and Proactive Speaking
 

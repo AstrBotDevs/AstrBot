@@ -60,13 +60,13 @@ AstrBot — это универсальная платформа Agent-чатб�
 
 ### Развёртывание в один клик
 
-**macOS / Linux / WSL**
+macOS / Linux / WSL:
 
 ```bash
 curl -fsSL https://docs.astrbot.app/install.sh | bash
 ```
 
-**Windows (PowerShell)**
+Windows (PowerShell):
 
 ```powershell
 irm https://docs.astrbot.app/install.ps1 | iex
@@ -114,6 +114,7 @@ irm https://docs.astrbot.app/install.ps1 | iex
 |---------|---------------|
 | QQ | Официальная |
 | Реализация протокола OneBot v11 | Официальная |
+| Личный WeChat | Официальная |
 | Telegram | Официальная |
 | Приложение WeChat Work и интеллектуальный бот WeChat Work | Официальная |
 | Официальные аккаунты WeChat | Официальная |
@@ -183,19 +184,23 @@ Issues и Pull Request всегда приветствуются! Не стес�
 
 ### Среда разработки
 
-AstrBot использует `ruff` для форматирования и линтинга кода.
+AstrBot использует `uv` для управления зависимостями и `ruff` для форматирования и линтинга кода.
 
 ```bash
 git clone https://github.com/AstrBotDevs/AstrBot
+cd AstrBot
+uv sync --group dev
 pip install pre-commit
 pre-commit install
+uv run ruff format .
+uv run ruff check .
 ```
 
 ## 🌍 Сообщество
 
 ### Группы QQ
 
-У нас более 15 групп для общения; подробности см. на странице [Сообщество](https://docs.astrbot.app/community.html).
+У нас более 18 групп для общения; подробности см. на странице [Сообщество](https://docs.astrbot.app/community.html).
 
 ### Сервер Discord
 

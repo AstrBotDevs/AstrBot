@@ -149,6 +149,7 @@
       "rawData": "原始数据",
       "copyRawData": "复制原始数据",
       "messageCount": "{count} 条消息",
+      "showEarlier": "显示更早的 {count} 条消息",
       "markdown": "渲染 Markdown",
       "fontSize": "正文字号",
       "smallerText": "缩小字号",

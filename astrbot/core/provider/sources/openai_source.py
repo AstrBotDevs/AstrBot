@@ -805,7 +805,11 @@ class ProviderOpenAIOfficial(Provider):
         removed_tool_messages = 0
         for msg_index, msg in enumerate([*cleaned, removed_assistant]):
             role = msg.get("role") if isinstance(msg, dict) else None
-            if role != "tool" and pending_tool_call_ids:
+            if (
+                role != "tool"
+                and pending_tool_call_ids
+                and pending_assistant is not None
+            ):
                 # An assistant tool call requires a corresponding tool result.
                 # Remove unanswered calls before the next message or end of input,
                 # and mark their original IDs unresolved so a delayed result cannot
