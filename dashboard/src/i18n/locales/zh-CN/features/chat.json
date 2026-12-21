@@ -72,6 +72,7 @@
   },
   "actions": {
     "scrollToBottom": "回到底部",
+    "resizeSidebar": "调整侧边栏宽度",
     "copy": "复制",
     "regenerate": "重新生成",
     "retry": "重试",
@@ -119,6 +120,7 @@
     "llmService": "LLM 服务",
     "speechToText": "语音转文本",
     "editDisplayName": "编辑会话名称",
+    "renameTitleHint": "双击或按 Enter 重命名",
     "displayName": "会话名称",
     "displayNameUpdated": "会话名称已更新",
     "displayNameUpdateFailed": "更新会话名称失败",
@@ -308,6 +310,10 @@
     "connection": {
       "title": "连接出现问题",
       "description": "请检查网络连接，稍后重新尝试。"
+    },
+    "ffmpegNotFound": {
+      "title": "未找到 FFmpeg",
+      "description": "请在 AstrBot 运行环境中安装 FFmpeg 并确保其位于 PATH 中，然后重试。"
     },
     "generic": {
       "title": "这次回复未能完成",

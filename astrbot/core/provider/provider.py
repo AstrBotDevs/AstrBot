@@ -216,8 +216,10 @@ class Provider(AbstractProvider):
         return dicts
 
     async def test(self, timeout: float = 45.0) -> None:
+        # Health checks must fail fast on a single attempt rather than silently
+        # retrying against failing or rate-limited upstreams.
         await asyncio.wait_for(
-            self.text_chat(prompt="REPLY `PONG` ONLY"),
+            self.text_chat(prompt="REPLY `PONG` ONLY", request_max_retries=1),
             timeout=timeout,
         )
 

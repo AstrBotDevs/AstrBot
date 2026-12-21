@@ -58,7 +58,7 @@ class TraceStore:
         """Queue an immutable snapshot without blocking message processing.
 
         Args:
-            payload: A trace summary with a span update or event.
+            payload: A trace summary with an optional span update or event.
             owner: Live trace object, held weakly until execution finishes.
 
         Returns:

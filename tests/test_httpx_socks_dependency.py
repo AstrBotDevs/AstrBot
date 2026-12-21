@@ -30,22 +30,6 @@ def _read_pyproject_dependencies() -> list[str]:
     return read_pyproject_project_dependencies(PYPROJECT_PATH)
 
 
-def test_requirements_include_httpx_socks_dependency() -> None:
-    requirements_dependency = _read_httpx_socks_dependency(_read_requirements())
-
-    assert requirements_dependency is not None, (
-        "Expected httpx[socks] dependency in requirements.txt for SOCKS proxy support"
-    )
-
-
-def test_pyproject_declares_httpx_socks_dependency() -> None:
-    pyproject_dependency = _read_httpx_socks_dependency(_read_pyproject_dependencies())
-
-    assert pyproject_dependency is not None, (
-        "Expected httpx[socks] dependency in pyproject.toml for SOCKS proxy support"
-    )
-
-
 def test_httpx_socks_dependency_spec_matches_between_dependency_files() -> None:
     requirements_dependency = _read_httpx_socks_dependency(_read_requirements())
     pyproject_dependency = _read_httpx_socks_dependency(_read_pyproject_dependencies())

@@ -137,8 +137,8 @@ class AstrBotConfigManager:
             if binding is None:
                 binding = self.sp.get(BINDING_KEY, {}, scope="umo", scope_id=umo) or {}
             conf_id = binding.get("profile_id")
-        if conf_id is None:
-            conf_id = self.ucr.get_conf_id_for_umop(umo)
+        if not isinstance(conf_id, str) or conf_id not in self.confs:
+            conf_id = self.ucr.get_conf_id_for_umop(umo, self.confs)
         if conf_id:
             meta = abconf_data.get(conf_id)
             if meta and isinstance(meta, dict):

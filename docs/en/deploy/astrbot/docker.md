@@ -40,7 +40,7 @@ docker compose -f compose-with-shipyard.yml up -d
 docker pull soulter/shipyard-ship:latest
 ```
 
-For configuration and usage details, see the [Agent Sandbox Environment](/en/use/astrbot-agent-sandbox.md) documentation.
+For configuration and usage details, see the [Agent Sandbox Environment](../../use/astrbot-agent-sandbox.md) documentation.
 :::
 
 

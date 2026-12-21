@@ -71,6 +71,7 @@ async def test_sidebar_plugin_list_excludes_chat_views(
     manager = SimpleNamespace(
         plugin_store_path=tmp_path.parent,
         context=SimpleNamespace(get_all_stars=lambda: [plugin]),
+        failed_plugin_dict={},
     )
     pages = PluginPageService(manager, config={})
     service = PluginService(None, manager)
