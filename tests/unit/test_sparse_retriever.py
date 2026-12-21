@@ -117,6 +117,34 @@ async def test_sparse_retriever_falls_back_to_bm25_when_fts5_is_unavailable():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("query", "text", "expected"),
+    [
+        ("apple", "apple", ["hit"]),
+        ("aPple", "APPLE", ["hit"]),
+        ("e", "É", ["hit"]),
+        ("kiwi", "apple", []),
+        ("か", "が", []),
+    ],
+)
+async def test_bm25_fallback_requires_a_token_match_even_when_idf_is_zero(
+    query, text, expected
+):
+    class TwoChunks(FallbackStorage):
+        async def get_documents(self, metadata_filters, limit, offset):
+            return [make_doc("miss", "orange"), make_doc("hit", text)]
+
+    vec_db = SimpleNamespace(document_storage=TwoChunks())
+    results = await SparseRetriever(kb_db=None).retrieve(
+        query=query,
+        kb_ids=["kb-1"],
+        kb_options={"kb-1": {"vec_db": vec_db, "top_k_sparse": 1}},
+    )
+
+    assert [result.chunk_id for result in results] == expected
+
+
+@pytest.mark.asyncio
 async def test_sparse_retriever_preserves_per_kb_fts_ranks():
     large_storage = StaticFTSStorage(
         [
