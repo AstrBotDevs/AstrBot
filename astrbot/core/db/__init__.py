@@ -1,12 +1,19 @@
 import abc
 import datetime
+import threading
 import typing as T
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import cached_property
 
 from deprecated import deprecated
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from astrbot.core.db.chat_usage_writer import ChatUsageWriter
 from astrbot.core.db.po import (
@@ -40,6 +47,23 @@ class BaseDatabase(abc.ABC):
     DATABASE_URL = ""
 
     def __init__(self) -> None:
+        from astrbot.core.db.conversation import ConversationStore
+
+        self._engine: AsyncEngine | None = None
+        self._engine_lock = threading.Lock()
+        self.conversation_store = ConversationStore(self)
+        self.chat_usage_writer = ChatUsageWriter(self)
+
+    @property
+    def engine(self) -> AsyncEngine:
+        """Create one engine on first use, after the host selects its data root."""
+        if self._engine is None:
+            with self._engine_lock:
+                if self._engine is None:
+                    self._engine = self._create_engine()
+        return self._engine
+
+    def _create_engine(self) -> AsyncEngine:
         # SQLite only supports a single writer at a time.  Without a busy
         # timeout the driver raises "database is locked" instantly when a
         # second write is attempted.  Setting timeout=30 tells SQLite to
@@ -47,17 +71,17 @@ class BaseDatabase(abc.ABC):
         # write bursts from concurrent agent/metrics/session operations.
         is_sqlite = "sqlite" in self.DATABASE_URL
         connect_args = {"timeout": 30} if is_sqlite else {}
-        self.engine = create_async_engine(
+        return create_async_engine(
             self.DATABASE_URL,
             echo=False,
             future=True,
             connect_args=connect_args,
         )
-        from astrbot.core.db.conversation import ConversationStore
 
-        self.conversation_store = ConversationStore(self)
-        self.chat_usage_writer = ChatUsageWriter(self)
-        self.AsyncSessionLocal = async_sessionmaker(
+    @cached_property
+    def AsyncSessionLocal(self) -> async_sessionmaker[AsyncSession]:
+        """Bind the session factory to the same engine as schema initialization."""
+        return async_sessionmaker(
             self.engine,
             class_=AsyncSession,
             expire_on_commit=False,

@@ -13,10 +13,11 @@ import zipfile
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
-from astrbot.core import LogBroker, logger
+from astrbot.core import logger
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.config.default import VERSION
 from astrbot.core.dashboard_assets import get_dashboard_version
+from astrbot.core.log import LogBroker
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_temp_path
 from astrbot.core.utils.storage_cleaner import StorageCleaner
 from astrbot.core.utils.trace_store import get_trace_store

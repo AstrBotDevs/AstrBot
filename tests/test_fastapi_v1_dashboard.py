@@ -47,6 +47,7 @@ from astrbot.dashboard.services.plugin_service import (
     PluginServiceError,
 )
 from astrbot.dashboard.services.skills_service import SkillArchive, SkillsServiceError
+from astrbot.dashboard.services.update_service import UpdateServiceError
 
 JWT_SECRET = "fastapi-v1-test-secret-with-32-bytes"
 
@@ -732,6 +733,7 @@ def fake_core_lifecycle():
     return SimpleNamespace(
         astrbot_config=config,
         astrbot_updater=FakeAstrBotUpdater(),
+        pip_installer=SimpleNamespace(install=AsyncMock()),
         start_time=1234567890,
         astrbot_config_mgr=SimpleNamespace(
             confs={"default": config}, default_conf=config
@@ -806,6 +808,29 @@ def _jwt_headers() -> dict[str, str]:
         algorithm="HS256",
     )
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.mark.asyncio
+async def test_dashboard_demo_mode_applies_to_all_mutation_guards(
+    monkeypatch, fake_core_lifecycle, fake_db
+):
+    monkeypatch.setenv("DEMO_MODE", " T ")
+    app = create_dashboard_asgi_app(
+        core_lifecycle=fake_core_lifecycle, db=fake_db, jwt_secret=JWT_SECRET
+    )
+    monkeypatch.delenv("DEMO_MODE")
+    services = app.state.services
+
+    account = await services.auth.edit_account({})
+    assert account.status == "error" and "demo mode" in account.message
+    with pytest.raises(PluginServiceError, match="demo mode"):
+        await services.plugins.set_plugin_enabled({"name": "demo"}, enabled=False)
+    with pytest.raises(SkillsServiceError, match="demo mode"):
+        await services.skills.upload_skill(None)
+    with pytest.raises(stat_service.StatServiceError, match="demo mode"):
+        await services.stats.restart_core()
+    with pytest.raises(UpdateServiceError, match="demo mode"):
+        await services.updates.install_pip_package({"package": "demo"})
 
 
 @pytest.mark.asyncio
@@ -4047,7 +4072,7 @@ async def test_v1_platform_logo_refreshes_stale_tokens_and_supports_repeated_rea
         support_streaming_message=False,
         support_proactive_message=False,
     )
-    monkeypatch.setattr(file_token_service, "staged_files", {})
+    monkeypatch.setattr(file_token_service._default_service, "staged_files", {})
     monkeypatch.setattr(config_service, "platform_registry", [platform])
     monkeypatch.setitem(config_service.platform_cls_map, platform.name, FakePlatform)
     monkeypatch.setattr(
@@ -4112,7 +4137,7 @@ async def test_v1_plugin_logo_supports_repeated_reads(
 ):
     logo_file = tmp_path / "logo.png"
     PILImage.new("RGB", (1, 1), "red").save(logo_file)
-    monkeypatch.setattr(file_token_service, "staged_files", {})
+    monkeypatch.setattr(file_token_service._default_service, "staged_files", {})
     plugin_service = asgi_app.state.services.plugins
     plugin = SimpleNamespace(logo_path=str(logo_file))
     logo_url = await plugin_service.resolve_plugin_logo_url(

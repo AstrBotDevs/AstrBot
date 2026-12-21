@@ -121,6 +121,7 @@ class PlatformManager:
         if self._shutting_down:
             return
         webchat_inst = WebChatAdapter({}, self.settings, self.event_queue)
+        webchat_inst.app_config = self.astrbot_config
         self.platform_insts.append(webchat_inst)
         self._start_platform_task("webchat", webchat_inst)
 
@@ -247,6 +248,7 @@ class PlatformManager:
             return
         cls_type = platform_cls_map[platform_config["type"]]
         inst: Platform = cls_type(platform_config, self.settings, self.event_queue)
+        inst.app_config = self.astrbot_config
         self._inst_map[platform_config["id"]] = {
             "inst": inst,
             "client_id": inst.client_self_id,

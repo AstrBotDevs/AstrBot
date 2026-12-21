@@ -19,7 +19,6 @@ from astrbot.core.utils.migra_helper import migrate_config_on_load
 
 from .default import DEFAULT_CONFIG, DEFAULT_VALUE_MAP
 
-ASTRBOT_CONFIG_PATH = os.path.join(get_astrbot_data_path(), "cmd_config.json")
 DASHBOARD_INITIAL_PASSWORD_ENV = "ASTRBOT_DASHBOARD_INITIAL_PASSWORD"
 DASHBOARD_RESET_PASSWORD_ENV = "ASTRBOT_RESET_DASHBOARD_PASSWORD"
 logger = logging.getLogger("astrbot")
@@ -44,11 +43,14 @@ class AstrBotConfig(dict):
 
     def __init__(
         self,
-        config_path: str = ASTRBOT_CONFIG_PATH,
+        config_path: str | None = None,
         default_config: dict = DEFAULT_CONFIG,
         schema: dict | None = None,
     ) -> None:
         super().__init__()
+
+        if config_path is None:
+            config_path = str(Path(get_astrbot_data_path()) / "cmd_config.json")
 
         # 调用父类的 __setattr__ 方法，防止保存配置时将此属性写入配置文件
         object.__setattr__(self, "config_path", config_path)

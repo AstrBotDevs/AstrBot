@@ -6,7 +6,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.utils.metrics import Metric
@@ -15,6 +15,9 @@ from .astr_message_event import AstrMessageEvent
 from .astrbot_message import AstrBotMessage
 from .message_session import MessageSesion
 from .platform_metadata import PlatformMetadata
+
+if TYPE_CHECKING:
+    from astrbot.core.config import AstrBotConfig
 
 
 class PlatformStatus(Enum):
@@ -36,6 +39,9 @@ class PlatformError:
 
 
 class Platform(abc.ABC):
+    app_config: "AstrBotConfig | None" = None
+    """Live host settings, attached by PlatformManager before the adapter runs."""
+
     def __init__(self, config: dict, event_queue: Queue) -> None:
         super().__init__()
         # 平台配置

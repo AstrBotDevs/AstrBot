@@ -679,13 +679,32 @@ class TraceStore:
 
 _store: TraceStore | None = None
 _store_lock = threading.Lock()
+_trace_config: Mapping[str, Any] | None = None
+
+
+def configure_tracing(config: Mapping[str, Any]) -> None:
+    """Bind live trace settings while keeping the SQLite writer lazy.
+
+    Args:
+        config: Settings shared with the dashboard for this application run.
+    """
+    global _trace_config
+    with _store_lock:
+        _trace_config = config
+
+
+def is_trace_enabled() -> bool:
+    """Return whether the running application is recording new traces."""
+    config = _trace_config
+    return config is not None and bool(config.get("trace_enable", False))
 
 
 def get_trace_store(config: Mapping[str, Any] | None = None) -> TraceStore:
     """Get the process-wide dedicated writer.
 
     Args:
-        config: Global configuration, or None to resolve it lazily.
+        config: Explicit settings. Defaults to the running application's settings
+            or the standard trace path and retention limits outside the host.
 
     Returns:
         The local trace store.
@@ -694,9 +713,7 @@ def get_trace_store(config: Mapping[str, Any] | None = None) -> TraceStore:
     with _store_lock:
         if _store is None:
             if config is None:
-                from astrbot.core import astrbot_config
-
-                config = astrbot_config
+                config = _trace_config if _trace_config is not None else {}
             path = Path(config.get("trace_db_path") or "logs/traces.db")
             if not path.is_absolute():
                 path = Path(get_astrbot_data_path()) / path
@@ -706,6 +723,11 @@ def get_trace_store(config: Mapping[str, Any] | None = None) -> TraceStore:
 
 
 def close_trace_store() -> None:
-    """Flush an initialized trace store without creating a new one."""
-    if _store is not None:
-        _store.close()
+    """Unbind trace settings and drain the writer if it was started."""
+    global _store, _trace_config
+    with _store_lock:
+        _trace_config = None
+        if _store is not None:
+            _store.close()
+            atexit.unregister(_store.close)
+            _store = None

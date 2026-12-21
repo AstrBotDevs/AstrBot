@@ -4,16 +4,19 @@ import platform
 import socket
 import sys
 import uuid
+from collections.abc import Mapping
 from contextlib import suppress
 from typing import Any
 
 import aiohttp
 
-from astrbot.core import db_helper, logger
+from astrbot.core import logger
 from astrbot.core.config import VERSION
+from astrbot.core.storage import db_helper
 
 
 class Metric:
+    _config: Mapping[str, object] | None = None
     _iid_cache = None
     _has_uploaded_once = False
     _upload_interval_seconds = 10 * 60
@@ -24,17 +27,23 @@ class Metric:
     _lock: asyncio.Lock | None = None
     _lock_loop: asyncio.AbstractEventLoop | None = None
 
-    @staticmethod
-    def _is_disabled() -> bool:
-        """检查是否禁用指标上传（配置或环境变量）"""
-        if os.environ.get("ASTRBOT_DISABLE_METRICS", "0") == "1":
-            return True
-        try:
-            from astrbot.core import astrbot_config
+    @classmethod
+    def configure(cls, config: Mapping[str, object] | None) -> None:
+        """Bind the live upload preference for the running application.
 
-            return astrbot_config.get("disable_metrics", False)
-        except (ImportError, AttributeError, KeyError):
-            return False
+        Args:
+            config: Live settings, or None to disable uploads at shutdown.
+        """
+        cls._config = config
+
+    @classmethod
+    def _is_disabled(cls) -> bool:
+        config = cls._config
+        return (
+            config is None
+            or os.environ.get("ASTRBOT_DISABLE_METRICS") == "1"
+            or bool(config.get("disable_metrics", False))
+        )
 
     @staticmethod
     def get_installation_id():

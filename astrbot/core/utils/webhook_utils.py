@@ -1,27 +1,29 @@
 import os
 import uuid
+from collections.abc import Mapping
+from typing import Any
 
-from astrbot.core import astrbot_config, logger
+from astrbot.core import logger
 from astrbot.core.config.default import WEBHOOK_SUPPORTED_PLATFORMS
 
 
-def _get_callback_api_base() -> str:
+def _get_callback_api_base(config: Mapping[str, Any]) -> str:
     try:
-        return astrbot_config.get("callback_api_base", "").rstrip("/")
+        return config.get("callback_api_base", "").rstrip("/")
     except Exception as e:
         logger.error(f"获取 callback_api_base 失败: {e!s}")
         return ""
 
 
-def _get_dashboard_port() -> int:
+def _get_dashboard_port(config: Mapping[str, Any]) -> int:
     try:
-        return astrbot_config.get("dashboard", {}).get("port", 6185)
+        return config.get("dashboard", {}).get("port", 6185)
     except Exception as e:
         logger.error(f"获取 dashboard 端口失败: {e!s}")
         return 6185
 
 
-def _is_dashboard_ssl_enabled() -> bool:
+def _is_dashboard_ssl_enabled(config: Mapping[str, Any]) -> bool:
     env_ssl = os.environ.get("DASHBOARD_SSL_ENABLE") or os.environ.get(
         "ASTRBOT_DASHBOARD_SSL_ENABLE"
     )
@@ -29,21 +31,25 @@ def _is_dashboard_ssl_enabled() -> bool:
         return env_ssl.strip().lower() in {"1", "true", "yes", "on"}
 
     try:
-        return bool(astrbot_config.get("dashboard", {}).get("ssl", {}).get("enable"))
+        return bool(config.get("dashboard", {}).get("ssl", {}).get("enable"))
     except Exception as e:
         logger.error(f"获取 dashboard SSL 配置失败: {e!s}")
         return False
 
 
-def log_webhook_info(platform_name: str, webhook_uuid: str) -> None:
+def log_webhook_info(
+    platform_name: str, webhook_uuid: str, app_config: Mapping[str, Any] | None = None
+) -> None:
     """打印美观的 webhook 信息日志
 
     Args:
         platform_name: 平台名称
         webhook_uuid: webhook 的 UUID
+        app_config: Host settings for the public URL and dashboard listener.
     """
 
-    callback_base = _get_callback_api_base()
+    config = app_config or {}
+    callback_base = _get_callback_api_base(config)
 
     if not callback_base:
         callback_base = "http(s)://<your-astrbot-domain>"
@@ -53,13 +59,13 @@ def log_webhook_info(platform_name: str, webhook_uuid: str) -> None:
 
     callback_base = callback_base.rstrip("/")
     webhook_url = f"{callback_base}/api/platform/webhook/{webhook_uuid}"
-    scheme = "https" if _is_dashboard_ssl_enabled() else "http"
+    scheme = "https" if _is_dashboard_ssl_enabled(config) else "http"
 
     display_log = (
         "\n====================\n"
         f"🔗 机器人平台 {platform_name} 已启用统一 Webhook 模式\n"
         f"📍 Webhook 回调地址: \n"
-        f"   ➜  {scheme}://<your-ip>:{_get_dashboard_port()}/api/platform/webhook/{webhook_uuid}\n"
+        f"   ➜  {scheme}://<your-ip>:{_get_dashboard_port(config)}/api/platform/webhook/{webhook_uuid}\n"
         f"   ➜  {webhook_url}\n"
         "====================\n"
     )

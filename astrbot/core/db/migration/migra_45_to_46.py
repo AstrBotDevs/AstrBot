@@ -1,5 +1,6 @@
-from astrbot.api import logger, sp
+from astrbot.api import logger
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
+from astrbot.core.storage import sp
 from astrbot.core.umop_config_router import UmopConfigRouter
 
 

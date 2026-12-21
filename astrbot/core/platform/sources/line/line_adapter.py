@@ -139,7 +139,7 @@ class LinePlatformAdapter(Platform):
     async def run(self) -> None:
         webhook_uuid = self.config.get("webhook_uuid")
         if webhook_uuid:
-            log_webhook_info(f"{self.meta().id}(LINE)", webhook_uuid)
+            log_webhook_info(f"{self.meta().id}(LINE)", webhook_uuid, self.app_config)
         else:
             logger.warning("[LINE] webhook_uuid 为空，统一 Webhook 可能无法接收消息。")
         await self.shutdown_event.wait()

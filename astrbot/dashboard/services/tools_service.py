@@ -4,7 +4,7 @@ import asyncio
 import traceback
 from typing import Any
 
-from astrbot.core import logger, sp
+from astrbot.core import logger
 from astrbot.core.agent.mcp_client import MCPTool, validate_mcp_stdio_config
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.resource_settings import (
@@ -16,6 +16,7 @@ from astrbot.core.resource_settings import (
     write_legacy_setting,
 )
 from astrbot.core.star import star_map
+from astrbot.core.storage import sp
 
 
 class ToolsServiceError(Exception):

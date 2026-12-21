@@ -6,7 +6,7 @@ import pytest
 
 from astrbot.core.config import AstrBotConfig
 from astrbot.core.config.default import DEFAULT_CONFIG
-from astrbot.core.message.components import Plain
+from astrbot.core.message.components import Image, Plain
 from astrbot.core.message.message_event_result import (
     MessageEventResult,
     ResultContentType,
@@ -155,6 +155,30 @@ async def test_default_reply_segmentation(
     result = event.get_result()
     assert result is not None
     assert result.chain == [Plain(text) for text in expected]
+
+
+@pytest.mark.asyncio
+async def test_reply_uses_context_renderer_and_profile_endpoint(
+    segmented_reply_context: PipelineContext,
+):
+    config = segmented_reply_context.astrbot_config
+    config.update(t2i=True, t2i_word_threshold=50, t2i_endpoint="https://profile.test")
+    image_url = "https://profile.test/reply.png"
+    render = AsyncMock(return_value=image_url)
+    segmented_reply_context.plugin_manager.context.html_renderer.render_t2i = render
+    event = _event("image-reply")
+    event.set_result(MessageEventResult().message("x" * 60))
+    decorate = ResultDecorateStage()
+    await decorate.initialize(segmented_reply_context)
+
+    async for _ in decorate.process(event):
+        pass
+
+    result = event.get_result()
+    assert result is not None
+    assert result.chain == [Image.fromURL(image_url)]
+    assert render.await_args is not None
+    assert render.await_args.kwargs["endpoint"] == "https://profile.test"
 
 
 @pytest.mark.asyncio

@@ -35,7 +35,6 @@ from astrbot.api.platform import (
     PlatformMetadata,
     register_platform_adapter,
 )
-from astrbot.core import astrbot_config
 from astrbot.core.platform.astr_message_event import MessageSesion
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.media_utils import (
@@ -593,7 +592,10 @@ class WeixinOCAdapter(Platform):
         self.config["weixin_oc_base_url"] = self.base_url
         self.config["weixin_oc_context_tokens"] = normalized_context_tokens
 
-        for platform in astrbot_config.get("platform", []):
+        self._sync_client_state()
+        if self.app_config is None:
+            return
+        for platform in self.app_config.get("platform", []):
             if not isinstance(platform, dict):
                 continue
             if platform.get("id") != self.config.get("id"):
@@ -607,8 +609,7 @@ class WeixinOCAdapter(Platform):
             platform["weixin_oc_context_tokens"] = normalized_context_tokens
             break
 
-        self._sync_client_state()
-        committed = await astrbot_config.save_config_async()
+        committed = await self.app_config.save_config_async()
         if committed and context_tokens_revision == self._context_tokens_revision:
             self._context_tokens_dirty = False
 

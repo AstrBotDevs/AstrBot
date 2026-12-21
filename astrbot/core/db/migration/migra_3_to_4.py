@@ -1,14 +1,16 @@
 import datetime
 import json
+from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from astrbot.api import logger, sp
+from astrbot.api import logger
 from astrbot.core.config import AstrBotConfig
-from astrbot.core.config.default import DB_PATH
 from astrbot.core.db.po import PlatformMessageHistory
 from astrbot.core.platform.astr_message_event import MessageSesion
+from astrbot.core.storage import sp
+from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 from .. import BaseDatabase
 from .shared_preferences_v3 import sp as sp_v3
@@ -45,7 +47,7 @@ async def migration_conversation_table(
     platform_id_map: dict[str, dict[str, str]],
 ) -> None:
     db_helper_v3 = SQLiteV3DatabaseV3(
-        db_path=DB_PATH.replace("data_v4.db", "data_v3.db"),
+        db_path=str(Path(get_astrbot_data_path()) / "data_v3.db"),
     )
     conversations, total_cnt = db_helper_v3.get_all_conversations(
         page=1,
@@ -101,7 +103,7 @@ async def migration_platform_table(
     platform_id_map: dict[str, dict[str, str]],
 ) -> None:
     db_helper_v3 = SQLiteV3DatabaseV3(
-        db_path=DB_PATH.replace("data_v4.db", "data_v3.db"),
+        db_path=str(Path(get_astrbot_data_path()) / "data_v3.db"),
     )
     secs_from_2023_4_10_to_now = (
         datetime.datetime.now(datetime.UTC)
@@ -181,7 +183,7 @@ async def migration_webchat_data(
 ) -> None:
     """迁移 WebChat 的历史记录到新的 PlatformMessageHistory 表中"""
     db_helper_v3 = SQLiteV3DatabaseV3(
-        db_path=DB_PATH.replace("data_v4.db", "data_v3.db"),
+        db_path=str(Path(get_astrbot_data_path()) / "data_v3.db"),
     )
     conversations, total_cnt = db_helper_v3.get_all_conversations(
         page=1,

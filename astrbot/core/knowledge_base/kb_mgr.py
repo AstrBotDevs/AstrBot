@@ -2,7 +2,7 @@ from pathlib import Path
 
 from sqlalchemy.exc import IntegrityError  # type: ignore
 
-from astrbot.core import astrbot_config, logger
+from astrbot.core import logger
 from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.provider.manager import ProviderManager
 from astrbot.core.utils.astrbot_path import get_astrbot_knowledge_base_path
@@ -359,7 +359,9 @@ class KnowledgeBaseManager:
 
         """
         resolved_locale = (
-            locale if locale is not None else get_config_locale(astrbot_config)
+            locale
+            if locale is not None
+            else get_config_locale(self.provider_manager.acm.default_conf)
         )
         lines = [translate("kb_context_header", locale=resolved_locale)]
 

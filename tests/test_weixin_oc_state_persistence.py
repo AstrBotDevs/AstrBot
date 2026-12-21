@@ -2,7 +2,6 @@ import asyncio
 
 import pytest
 
-from astrbot.core.platform.sources.weixin_oc import weixin_oc_adapter
 from astrbot.core.platform.sources.weixin_oc.weixin_oc_adapter import WeixinOCAdapter
 
 
@@ -31,9 +30,8 @@ async def test_save_account_state_uses_async_config_persistence(monkeypatch):
         calls=calls,
     )
 
-    monkeypatch.setattr(weixin_oc_adapter, "astrbot_config", config)
-
     adapter = object.__new__(WeixinOCAdapter)
+    monkeypatch.setattr(adapter, "app_config", config)
     adapter.config = {"id": "weixin-test", "type": "weixin_oc"}
     adapter.token = "token"
     adapter.account_id = "account"
@@ -72,9 +70,8 @@ async def test_save_account_state_keeps_dirty_flag_for_new_context_token(monkeyp
             ]
         }
     )
-    monkeypatch.setattr(weixin_oc_adapter, "astrbot_config", config)
-
     adapter = object.__new__(WeixinOCAdapter)
+    monkeypatch.setattr(adapter, "app_config", config)
     adapter.config = {"id": "weixin-test", "type": "weixin_oc"}
     adapter.token = "token"
     adapter.account_id = "account"
@@ -127,9 +124,8 @@ async def test_save_account_state_keeps_dirty_flag_after_context_token_aba(
             ]
         }
     )
-    monkeypatch.setattr(weixin_oc_adapter, "astrbot_config", config)
-
     adapter = object.__new__(WeixinOCAdapter)
+    monkeypatch.setattr(adapter, "app_config", config)
     adapter.config = {"id": "weixin-test", "type": "weixin_oc"}
     adapter.token = "token"
     adapter.account_id = "account"

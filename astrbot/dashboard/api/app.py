@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
 from fastapi import FastAPI, Request
@@ -7,10 +8,9 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 
-from astrbot.core import DEMO_MODE, LogBroker
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db import BaseDatabase
-from astrbot.core.log import LogManager
+from astrbot.core.log import LogBroker, LogManager
 from astrbot.dashboard.responses import ApiError, error
 from astrbot.dashboard.services.agent_config_service import AgentConfigService
 from astrbot.dashboard.services.api_key_service import ApiKeyService
@@ -48,7 +48,6 @@ from astrbot.dashboard.services.tools_service import ToolsService
 from astrbot.dashboard.services.update_service import (
     UpdateService,
     call_get_dashboard_version,
-    call_pip_install,
 )
 
 from .api_keys import legacy_router as legacy_api_keys_router
@@ -102,11 +101,13 @@ def create_dashboard_asgi_app(
     app.state.db = db
     app.state.jwt_secret = jwt_secret
     app.state.dashboard_static_folder = static_folder
+    demo_mode = os.getenv("DEMO_MODE", "").strip().lower() in {"true", "1", "t"}
     log_broker = getattr(core_lifecycle, "log_broker", None) or LogBroker()
     stats = StatService(
         db,
         core_lifecycle,
         core_lifecycle.astrbot_config,
+        demo_mode=demo_mode,
         dashboard_static_folder=static_folder,
     )
     chat_service = ChatService(db, core_lifecycle)
@@ -116,7 +117,7 @@ def create_dashboard_asgi_app(
         config_files=ConfigFileService(core_lifecycle),
         config_routes=ConfigRoutingService(core_lifecycle),
         api_keys=ApiKeyService(db),
-        auth=AuthService(db, core_lifecycle.astrbot_config),
+        auth=AuthService(db, core_lifecycle.astrbot_config, demo_mode=demo_mode),
         backups=BackupService(db, core_lifecycle),
         chat=chat_service,
         chat_projects=ChatUIProjectService(db),
@@ -136,14 +137,16 @@ def create_dashboard_asgi_app(
         platforms=PlatformService(core_lifecycle),
         providers=ProviderConfigService(core_lifecycle),
         personas=PersonaService(core_lifecycle),
-        plugins=PluginService(core_lifecycle, core_lifecycle.plugin_manager),
+        plugins=PluginService(
+            core_lifecycle, core_lifecycle.plugin_manager, demo_mode=demo_mode
+        ),
         plugin_pages=PluginPageService(
             core_lifecycle.plugin_manager,
             core_lifecycle=core_lifecycle,
         ),
         open_api=OpenApiService(db, core_lifecycle),
         sessions=SessionManagementService(core_lifecycle, db),
-        skills=SkillsService(core_lifecycle),
+        skills=SkillsService(core_lifecycle, demo_mode=demo_mode),
         stats=stats,
         agent_configs=AgentConfigService(
             core_lifecycle.agent_configs,
@@ -156,8 +159,8 @@ def create_dashboard_asgi_app(
             core_lifecycle.astrbot_updater,
             core_lifecycle,
             get_dashboard_version_func=call_get_dashboard_version,
-            pip_install_func=call_pip_install,
-            demo_mode=DEMO_MODE,
+            pip_installer=core_lifecycle.pip_installer,
+            demo_mode=demo_mode,
             clear_site_data_headers=CLEAR_SITE_DATA_HEADERS,
             dashboard_static_folder=static_folder,
         ),

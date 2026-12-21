@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
-from astrbot.core import astrbot_config, logger
+from astrbot.core import logger
 from astrbot.core.agent.message import TextPart
 from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.message.components import File, Reply
@@ -306,7 +306,7 @@ async def prepare_input_content(
             else None
         )
         locale = get_config_locale(
-            effective_cfg if isinstance(effective_cfg, Mapping) else astrbot_config
+            effective_cfg if isinstance(effective_cfg, Mapping) else {}
         )
         try:
             await _apply_file_extract(event, req, config, locale=locale)

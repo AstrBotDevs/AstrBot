@@ -9,12 +9,12 @@ from uuid import uuid4
 
 import astrbot.core.message.components as Comp
 from astrbot import logger
-from astrbot.core import sp
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import (
     LLMResponse,
     ProviderRequest,
 )
+from astrbot.core.storage import sp
 from astrbot.core.utils.config_number import coerce_int_config
 
 from ...hooks import BaseAgentRunHooks

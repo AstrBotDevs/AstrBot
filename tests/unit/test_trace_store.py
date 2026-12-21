@@ -25,6 +25,7 @@ from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.utils import trace as trace_module
+from astrbot.core.utils import trace_store as storage_module
 from astrbot.core.utils.migra_helper import migrate_config_on_load
 from astrbot.core.utils.storage_cleaner import StorageCleaner
 from astrbot.core.utils.telemetry import (
@@ -45,7 +46,7 @@ def capture(monkeypatch):
             frames.append(json.loads(json.dumps(payload)))
             return True
 
-    monkeypatch.setitem(trace_module.astrbot_config, "trace_enable", True)
+    monkeypatch.setattr(storage_module, "_trace_config", {"trace_enable": True})
     monkeypatch.setattr(trace_module, "get_trace_store", lambda *_: CaptureStore())
     monkeypatch.setattr(trace_module, "_get_log_broker", lambda: None)
     return frames
@@ -308,12 +309,14 @@ async def test_concurrent_abandoned_spans_end(capture):
     assert all(span["status"]["code"] == 2 for span in ended)
 
 
-def test_pause_preserves_completion(capture, monkeypatch):
+def test_pause_preserves_completion(capture):
+    config = {"trace_enable": True}
+    storage_module.configure_tracing(config)
     trace = TraceSpan("message")
     with trace_execution(trace):
         trace.record("event_received")
         trace.record("handler_start", handler_full_name="test.handler")
-        monkeypatch.setitem(trace_module.astrbot_config, "trace_enable", False)
+        config["trace_enable"] = False
         trace.record("agent_start")
         trace.record("handler_end", handler_full_name="test.handler", status="success")
     count = len(capture)
@@ -322,6 +325,34 @@ def test_pause_preserves_completion(capture, monkeypatch):
     assert len(capture) == count
     assert capture[-1]["trace"]["state"] == "completed"
     assert capture[-1]["trace"]["span_count"] == 2
+
+
+def test_trace_store_follows_application_lifetime(tmp_path, monkeypatch):
+    """Create a writer only for enabled traces and allow offline history reads."""
+    monkeypatch.setattr(storage_module, "_store", None)
+    monkeypatch.setattr(storage_module, "_trace_config", None)
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    config = {"trace_db_path": str(tmp_path / "history.db"), "trace_enable": False}
+    try:
+        with trace_execution(TraceSpan("offline")):
+            assert not get_current_span().is_recording()
+        storage_module.configure_tracing(config)
+        with trace_execution(TraceSpan("disabled")):
+            assert not get_current_span().is_recording()
+        assert storage_module._store is None
+
+        config["trace_enable"] = True
+        trace = TraceSpan("active")
+        with trace_execution(trace):
+            trace.record("event_received")
+        storage_module.close_trace_store()
+        assert not storage_module.is_trace_enabled()
+        history = storage_module.get_trace_store(config)
+        assert history.path == tmp_path / "history.db"
+        detail = history.get_trace(trace.trace_id)
+        assert detail is not None and detail["trace"]["state"] == "completed"
+    finally:
+        storage_module.close_trace_store()
 
 
 def test_limits_preserve_completion(capture):
@@ -857,8 +888,6 @@ def test_trace_usage_and_cleanup_preserve_running_traces(
     tmp_path, capture, monkeypatch, relative_path
 ):
     """Count all sidecars and clear history without removing active files."""
-    from astrbot.core.utils import trace_store as storage_module
-
     path = tmp_path / relative_path
     store = TraceStore(path, {})
     monkeypatch.setattr(storage_module, "get_trace_store", lambda *_: store)

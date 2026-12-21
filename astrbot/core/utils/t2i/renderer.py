@@ -1,9 +1,7 @@
-from astrbot.core.log import LogManager
+from astrbot import logger
 
 from .local_strategy import LocalRenderStrategy
 from .network_strategy import NetworkRenderStrategy
-
-logger = LogManager.GetLogger(log_name="astrbot")
 
 
 class HtmlRenderer:

@@ -1,8 +1,9 @@
 import os
 
-from astrbot.api import logger, sp
+from astrbot.api import logger
 from astrbot.core.config import AstrBotConfig
 from astrbot.core.db import BaseDatabase
+from astrbot.core.storage import sp
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 from .migra_3_to_4 import (

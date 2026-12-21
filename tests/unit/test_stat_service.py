@@ -36,7 +36,9 @@ def _make_service(db) -> StatService:
     core_lifecycle.star_context.get_all_stars.return_value = []
     core_lifecycle.platform_manager.get_insts.return_value = []
     core_lifecycle.start_time = int(time.time()) - 100
-    return StatService(db_helper=db, core_lifecycle=core_lifecycle, config={})
+    return StatService(
+        db_helper=db, core_lifecycle=core_lifecycle, config={}, demo_mode=False
+    )
 
 
 @pytest.mark.parametrize(
@@ -227,6 +229,30 @@ async def test_get_stat_aggregates_platform_stats(temp_db):
         "daily_usage",
         "system",
     }
+
+
+@pytest.mark.asyncio
+async def test_metric_uploads_require_startup_and_follow_live_settings(monkeypatch):
+    """Keep usage data local before startup and when uploads are disabled."""
+    uploads = asyncio.Queue()
+    monkeypatch.setattr(metrics.Metric, "_config", None)
+    monkeypatch.setattr(metrics.Metric, "_add_pending_metrics", uploads.put)
+    monkeypatch.delenv("ASTRBOT_DISABLE_METRICS", raising=False)
+
+    await metrics.Metric.upload(et="standalone")
+    config = {"disable_metrics": True}
+    metrics.Metric.configure(config)
+    await metrics.Metric.upload(et="disabled")
+    config["disable_metrics"] = False
+    await metrics.Metric.upload(et="enabled")
+    monkeypatch.setenv("ASTRBOT_DISABLE_METRICS", "1")
+    await metrics.Metric.upload(et="environment")
+    monkeypatch.delenv("ASTRBOT_DISABLE_METRICS")
+    metrics.Metric.configure(None)
+    await metrics.Metric.upload(et="shutdown")
+
+    assert uploads.get_nowait() == {"et": "enabled"}
+    assert uploads.empty()
 
 
 @pytest.mark.asyncio

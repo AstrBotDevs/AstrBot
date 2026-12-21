@@ -34,7 +34,7 @@ def frames(monkeypatch):
     store.append.side_effect = lambda packet, **kwargs: (
         captured.append(json.loads(json.dumps(packet))) or True
     )
-    monkeypatch.setitem(trace_module.astrbot_config, "trace_enable", True)
+    monkeypatch.setattr(trace_module, "is_trace_enabled", lambda: True)
     monkeypatch.setattr(trace_module, "get_trace_store", lambda *_: store)
     monkeypatch.setattr(trace_module, "_get_log_broker", lambda: None)
     return captured

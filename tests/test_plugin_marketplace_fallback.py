@@ -22,7 +22,7 @@ async def serve(handler):
 
 
 def make_service(urls, cache_file):
-    service = PluginService(None, None)
+    service = PluginService(None, None, demo_mode=False)
     service.build_registry_source = lambda custom_url: RegistrySource(
         urls=urls,
         cache_file=str(cache_file),

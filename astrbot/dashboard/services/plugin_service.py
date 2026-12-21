@@ -16,8 +16,7 @@ from typing import Any
 import aiohttp
 import certifi
 
-from astrbot.api import sp
-from astrbot.core import DEMO_MODE, file_token_service, logger
+from astrbot.core import file_token_service, logger
 from astrbot.core.astr_agent_runtime.computer.computer_client import (
     sync_skills_to_active_sandboxes,
 )
@@ -40,6 +39,7 @@ from astrbot.core.star.star_manager import (
     PluginManager,
     PluginVersionUnsupportedError,
 )
+from astrbot.core.storage import sp
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_temp_path
 
 PLUGIN_UPDATE_CONCURRENCY = 3
@@ -90,9 +90,12 @@ class PluginService:
         self,
         core_lifecycle,
         plugin_manager: PluginManager,
+        *,
+        demo_mode: bool,
     ) -> None:
         self.core_lifecycle = core_lifecycle
         self.plugin_manager = plugin_manager
+        self.demo_mode = demo_mode
         self.translated_event_type = {
             EventType.AdapterMessageEvent: "平台消息下发时",
             EventType.OnLLMRequestEvent: "LLM 请求时",
@@ -111,9 +114,8 @@ class PluginService:
     def _payload(data: object) -> dict[str, Any]:
         return data if isinstance(data, dict) else {}
 
-    @staticmethod
-    def _ensure_not_demo() -> None:
-        if DEMO_MODE:
+    def _ensure_not_demo(self) -> None:
+        if self.demo_mode:
             raise PluginServiceError(
                 "You are not permitted to do this operation in demo mode"
             )

@@ -13,31 +13,15 @@ import runtime_bootstrap  # noqa: E402
 
 runtime_bootstrap.initialize_runtime_bootstrap()
 
-DASHBOARD_RESET_PASSWORD_ENV = "ASTRBOT_RESET_DASHBOARD_PASSWORD"
-
-
-def _apply_startup_env_flags(argv: list[str]) -> None:
-    """Apply startup flags that must take effect before core imports.
-
-    Args:
-        argv: Command-line arguments excluding the executable name.
-    """
-
-    if "-h" in argv or "--help" in argv:
-        return
-
-    startup_parser = argparse.ArgumentParser(add_help=False)
-    startup_parser.add_argument("--reset-password", action="store_true")
-    startup_args, _ = startup_parser.parse_known_args(argv)
-    if startup_args.reset_password:
-        os.environ[DASHBOARD_RESET_PASSWORD_ENV] = "1"
-
-
-_apply_startup_env_flags(sys.argv[1:])
-
-from astrbot.core import LogBroker, LogManager, db_helper, logger  # noqa: E402
+from astrbot.core import logger  # noqa: E402
+from astrbot.core.config.astrbot_config import (  # noqa: E402
+    DASHBOARD_RESET_PASSWORD_ENV,
+    AstrBotConfig,
+)
 from astrbot.core.dashboard_assets import resolve_dashboard_dist  # noqa: E402
 from astrbot.core.initial_loader import InitialLoader  # noqa: E402
+from astrbot.core.log import LogManager  # noqa: E402
+from astrbot.core.storage import db_helper  # noqa: E402
 from astrbot.core.updater import AstrBotUpdater  # noqa: E402
 from astrbot.core.utils.astrbot_path import (  # noqa: E402
     get_astrbot_config_path,
@@ -128,8 +112,14 @@ async def check_dashboard_files(webui_dir: str | None = None):
     return str(resolved_dist)
 
 
-async def main_async(webui_dir_arg: str | None) -> None:
-    """主异步入口"""
+async def main_async(webui_dir_arg: str | None, config: AstrBotConfig) -> None:
+    """Start the application with the configuration loaded by the entry point.
+
+    Args:
+        webui_dir_arg: Optional WebUI directory supplied on the command line.
+        config: Startup configuration, including any initial dashboard password.
+    """
+    log_broker = LogManager.initialize(config)
     # 检查仪表板文件
     webui_dir = await check_dashboard_files(webui_dir_arg)
     if webui_dir is None:
@@ -138,17 +128,20 @@ async def main_async(webui_dir_arg: str | None) -> None:
             "Check the network connection or specify the --webui-dir argument manually."
         )
 
-    db = db_helper
-
     # 打印 logo
     logger.info(logo_tmpl)
 
-    core_lifecycle = InitialLoader(db, log_broker)
+    core_lifecycle = InitialLoader(db_helper, log_broker, config)
     core_lifecycle.webui_dir = webui_dir
     await core_lifecycle.start()
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> None:
+    """Apply startup options before loading the configuration.
+
+    Args:
+        argv: Command-line arguments, defaulting to the process arguments.
+    """
     parser = argparse.ArgumentParser(description="AstrBot")
     parser.add_argument(
         "--webui-dir",
@@ -164,13 +157,14 @@ if __name__ == "__main__":
             "startup logs"
         ),
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.reset_password:
+        os.environ[DASHBOARD_RESET_PASSWORD_ENV] = "1"
 
     check_env()
+    config = AstrBotConfig()
+    asyncio.run(main_async(args.webui_dir, config))
 
-    # 启动日志代理
-    log_broker = LogBroker()
-    LogManager.set_queue_handler(logger, log_broker)
 
-    # 只使用一次 asyncio.run()
-    asyncio.run(main_async(args.webui_dir))
+if __name__ == "__main__":
+    main()

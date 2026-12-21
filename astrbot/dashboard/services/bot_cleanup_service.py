@@ -4,7 +4,6 @@ import asyncio
 
 from sqlmodel import col, delete, func, select
 
-from astrbot.core import sp
 from astrbot.core.config_bindings import BINDING_KEY
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db.po import (
@@ -17,6 +16,7 @@ from astrbot.core.db.po import (
     UmoAlias,
     UmoSender,
 )
+from astrbot.core.storage import sp
 from astrbot.core.utils.trace_store import get_trace_store
 from astrbot.dashboard.schemas import BotCleanupTarget
 from astrbot.dashboard.services.session_management_service import (
