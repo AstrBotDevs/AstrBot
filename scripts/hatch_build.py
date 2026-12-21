@@ -8,7 +8,7 @@ Usage:
     ASTRBOT_BUILD_DASHBOARD=1 uv build
 
 When enabled, this hook:
-1. Runs `npm run build` inside the `dashboard/` directory.
+1. Runs `pnpm run build` inside the `dashboard/` directory.
 2. Copies the resulting `dashboard/dist/` tree into
    `astrbot/dashboard/dist/` so the static assets are shipped
    inside the Python wheel.
