@@ -219,6 +219,44 @@ async def test_filtered_conversations_summary_skips_content_and_applies_filters(
 
 
 @pytest.mark.asyncio
+async def test_conversation_search_treats_like_wildcards_literally(database):
+    for cid, name, progress in [
+        ("doc_id", "file_name", "100%"),
+        ("docXid", "fileXname", "1000"),
+    ]:
+        session_id = f"session-{name}"
+        await database.create_platform_session(
+            creator="user", session_id=session_id, display_name=f"Upload {progress}"
+        )
+        await database.create_conversation(
+            cid=cid,
+            platform_id="webchat",
+            user_id=f"webchat:FriendMessage:webchat!user!{session_id}",
+            title=f"Report {progress}",
+            content=[
+                {"role": "user", "content": rf"Open {name} at C:\{progress}"},
+                {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": f'路径 "{name}"'}],
+                },
+            ],
+        )
+
+    for filters in [
+        {"keyword_query": "open file_name"},
+        {"keyword_query": r"C:\100%"},
+        {"keyword_query": '路径 "file_name"'},
+        {"keyword_query": "Report 100%"},
+        {"keyword_query": "Upload 100%"},
+        {"search_query": "doc_id", "platform_ids": ["webchat", "qq"]},
+        {"umo_query": "file_name"},
+    ]:
+        matches, total = await database.get_filtered_conversations(**filters)
+        assert total == 1, filters
+        assert [item.conversation_id for item in matches] == ["doc_id"]
+
+
+@pytest.mark.asyncio
 async def test_filtered_conversations_can_paginate_complete_session_groups(
     tmp_path: Path,
 ):
