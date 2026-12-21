@@ -54,6 +54,11 @@ TxResult = T.TypeVar("TxResult")
 CRON_FIELD_NOT_SET = object()
 
 
+class _ConversationUpdatePayload(T.TypedDict):
+    changes: dict[str, str]
+    token_usage: T.NotRequired[int]
+
+
 def _escape_like(value: str) -> str:
     """Escape a literal inside a LIKE pattern with a backslash escape character."""
     return value.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
@@ -603,13 +608,14 @@ class SQLiteDatabase(BaseDatabase):
             session_key = col(ConversationV3.umo)
             if group_by_session and kwargs.get("group_webchat"):
                 session_key = case(
-                    (ConversationV3.platform_id == "webchat", "webchat"),
+                    (col(ConversationV3.platform_id) == "webchat", "webchat"),
                     else_=literal("umo:").concat(session_key),
                 )
 
             # Get total count matching the filters
+            conversation_pk = col(ConversationV3.id)
             count_target = (
-                func.distinct(session_key) if group_by_session else ConversationV3.id
+                func.distinct(session_key) if group_by_session else conversation_pk
             )
             count_query = select(func.count(count_target))
             if conditions:
@@ -621,18 +627,18 @@ class SQLiteDatabase(BaseDatabase):
             offset = (page - 1) * page_size
             sort_by = kwargs.get("sort_by", "created_at")
             sort_order = kwargs.get("sort_order", "desc")
-            sort_column = (
+            sort_column = col(
                 ConversationV3.updated_at
                 if sort_by == "updated_at"
                 else ConversationV3.created_at
             )
             order = sort_column.asc if sort_order == "asc" else sort_column.desc
             tie_breaker = (
-                ConversationV3.id.asc if sort_order == "asc" else ConversationV3.id.desc
+                conversation_pk.asc if sort_order == "asc" else conversation_pk.desc
             )
             if group_by_session:
                 session_sort = func.max(sort_column).label("session_sort")
-                session_tie_breaker = func.max(ConversationV3.id).label(
+                session_tie_breaker = func.max(conversation_pk).label(
                     "session_tie_breaker"
                 )
                 session_query = select(
@@ -758,14 +764,14 @@ class SQLiteDatabase(BaseDatabase):
         if row is None:
             return None
         _, leaf_event_id = row
-        changes = {}
+        changes: dict[str, str] = {}
         if title is not None:
             changes["title"] = title
         if persona_id is not None:
             changes["persona_id"] = persona_id
         drafts = []
         if changes or token_usage is not None:
-            payload = {"changes": changes}
+            payload: _ConversationUpdatePayload = {"changes": changes}
             if token_usage is not None:
                 payload["token_usage"] = token_usage
             drafts.append({"type": "conversation.updated", "payload": payload})
@@ -933,8 +939,11 @@ class SQLiteDatabase(BaseDatabase):
                         )
                         .scalar_subquery()
                     )
+                    event_payload = col(ConversationEvent.payload)
+                    event_type = col(ConversationEvent.type)
+                    event_seq = col(ConversationEvent.seq)
                     baseline_messages = func.json_each(
-                        ConversationEvent.payload, "$.messages"
+                        event_payload, "$.messages"
                     ).table_valued("key", "value")
                     baseline_role = (
                         select(
@@ -959,16 +968,16 @@ class SQLiteDatabase(BaseDatabase):
                         select(ConversationEvent.event_id)
                         .where(
                             ConversationEvent.conversation_ref == turn_conversation,
-                            ConversationEvent.seq
-                            > select(ConversationEvent.seq)
+                            event_seq
+                            > select(event_seq)
                             .where(ConversationEvent.event_id == turn_id)
                             .scalar_subquery(),
-                            ConversationEvent.payload["turn_id"].as_string() == turn_id,
+                            event_payload["turn_id"].as_string() == turn_id,
                             or_(
-                                (ConversationEvent.type == "message.appended")
+                                (event_type == "message.appended")
                                 & (
                                     func.coalesce(
-                                        ConversationEvent.payload[
+                                        event_payload[
                                             "include_in_context"
                                         ].as_boolean(),
                                         True,
@@ -976,26 +985,21 @@ class SQLiteDatabase(BaseDatabase):
                                 )
                                 & (
                                     ~func.coalesce(
-                                        ConversationEvent.payload["message"][
+                                        event_payload["message"][
                                             "_no_save"
                                         ].as_boolean(),
                                         False,
                                     )
                                 )
                                 & (
-                                    ConversationEvent.payload["message"][
-                                        "role"
-                                    ].as_string()
-                                    == role
+                                    event_payload["message"]["role"].as_string() == role
                                 ),
-                                (ConversationEvent.type == "context.rebased")
+                                (event_type == "context.rebased")
                                 & (baseline_role == role),
                             ),
                         )
                         .order_by(
-                            ConversationEvent.seq.asc()
-                            if role == "user"
-                            else ConversationEvent.seq.desc()
+                            event_seq.asc() if role == "user" else event_seq.desc()
                         )
                         .limit(1)
                     )
@@ -1143,7 +1147,7 @@ class SQLiteDatabase(BaseDatabase):
         async with self.get_db() as session:
             session: AsyncSession
             result = await session.execute(
-                select(func.count(PlatformMessageHistory.id)).where(
+                select(func.count(col(PlatformMessageHistory.id))).where(
                     PlatformMessageHistory.platform_id == platform_id,
                     PlatformMessageHistory.user_id == user_id,
                 )
