@@ -401,46 +401,46 @@ class StatService:
                     0, int(time.time()) - self.core_lifecycle.start_time
                 )
 
-            if "process" in requested:
-                process = psutil.Process()
-                process_cpu = await asyncio.to_thread(process.cpu_percent, 0.5)
-                cpu_percent = process_cpu / (psutil.cpu_count() or 1)
-                result.update(
-                    {
-                        "running": self.get_running_time_components(uptime_seconds),
-                        "start_time": self.core_lifecycle.start_time,
-                        "cpu_percent": round(cpu_percent, 1),
-                        "memory": {
-                            "process": process.memory_info().rss >> 20,
-                            "system": memory.total >> 20,
-                        },
-                        "thread_count": threading.active_count(),
-                    }
-                )
-
-            if "system" in requested:
-                try:
-                    # psutil's Windows extension requires a string rather than a Path.
-                    disk = await asyncio.to_thread(
-                        psutil.disk_usage, str(Path(get_astrbot_data_path()))
+                if "process" in requested:
+                    process = psutil.Process()
+                    process_cpu = await asyncio.to_thread(process.cpu_percent, 0.5)
+                    cpu_percent = process_cpu / (psutil.cpu_count() or 1)
+                    result.update(
+                        {
+                            "running": self.get_running_time_components(uptime_seconds),
+                            "start_time": self.core_lifecycle.start_time,
+                            "cpu_percent": round(cpu_percent, 1),
+                            "memory": {
+                                "process": process.memory_info().rss >> 20,
+                                "system": memory.total >> 20,
+                            },
+                            "thread_count": threading.active_count(),
+                        }
                     )
-                    disk_usage = {
-                        "used": disk.used,
-                        "total": disk.total,
-                        "percent": disk.percent,
+
+                if "system" in requested:
+                    try:
+                        # psutil's Windows extension requires a string rather than a Path.
+                        disk = await asyncio.to_thread(
+                            psutil.disk_usage, str(Path(get_astrbot_data_path()))
+                        )
+                        disk_usage = {
+                            "used": disk.used,
+                            "total": disk.total,
+                            "percent": disk.percent,
+                        }
+                    except OSError:
+                        disk_usage = None
+                    result["system"] = {
+                        "uptime_seconds": uptime_seconds,
+                        "cpu_percent": await asyncio.to_thread(psutil.cpu_percent, 0.1),
+                        "memory": {
+                            "used": memory.total - memory.available,
+                            "total": memory.total,
+                            "percent": memory.percent,
+                        },
+                        "disk": disk_usage,
                     }
-                except OSError:
-                    disk_usage = None
-                result["system"] = {
-                    "uptime_seconds": uptime_seconds,
-                    "cpu_percent": await asyncio.to_thread(psutil.cpu_percent, 0.1),
-                    "memory": {
-                        "used": memory.total - memory.available,
-                        "total": memory.total,
-                        "percent": memory.percent,
-                    },
-                    "disk": disk_usage,
-                }
 
             if "instances" in requested:
                 plugins = self.core_lifecycle.star_context.get_all_stars()

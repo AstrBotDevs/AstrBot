@@ -38,15 +38,14 @@ class XinferenceRerankProvider(RerankProvider):
         self.model_uid = None
 
     async def initialize(self) -> None:
-        if self.api_key:
-            logger.info("Xinference Rerank: Using API key for authentication.")
-            self.client = Client(self.base_url, api_key=self.api_key)
-        else:
-            logger.info("Xinference Rerank: No API key provided.")
-            self.client = Client(self.base_url)
-        self.client._headers.update(self.request_headers)
-
         try:
+            if self.api_key:
+                logger.info("Xinference Rerank: Using API key for authentication.")
+                self.client = Client(self.base_url, api_key=self.api_key)
+            else:
+                logger.info("Xinference Rerank: No API key provided.")
+                self.client = Client(self.base_url)
+            self.client._headers.update(self.request_headers)
             running_models = await self.client.list_models()
             for uid, model_spec in running_models.items():
                 if model_spec.get("model_name") == self.model_name:
@@ -77,11 +76,7 @@ class XinferenceRerankProvider(RerankProvider):
                 )
 
         except Exception as e:
-            logger.error(f"Failed to initialize Xinference model: {e}")
-            logger.debug(
-                f"Xinference initialization failed with exception: {e}",
-                exc_info=True,
-            )
+            logger.error(f"Failed to initialize Xinference model: {type(e).__name__}")
             self.model = None
 
     async def rerank(
@@ -92,30 +87,17 @@ class XinferenceRerankProvider(RerankProvider):
     ) -> list[RerankResult]:
         if not self.model:
             raise RuntimeError("Xinference rerank model is not initialized")
-        try:
-            response = await self.model.rerank(documents, query, top_n)
-            results = response.get("results", [])
-            logger.debug(f"Rerank API response: {response}")
-
-            if not results:
-                logger.warning(
-                    f"Rerank API returned an empty list. Original response: {response}",
-                )
-
-            return [
-                RerankResult(
-                    index=result["index"],
-                    relevance_score=result["relevance_score"],
-                )
-                for result in results
-            ]
-        except Exception as e:
-            # An empty list reads as a legitimate empty rerank to the caller,
-            # which would overwrite the fused candidates with nothing (#10000).
-            # Propagate so the retrieval manager keeps the unreranked results.
-            logger.error(f"Xinference rerank failed: {e}")
-            logger.debug(f"Xinference rerank failed with exception: {e}", exc_info=True)
-            raise
+        response = await self.model.rerank(documents, query, top_n)
+        results = response.get("results", [])
+        if not results:
+            logger.warning("Xinference rerank returned no results")
+        return [
+            RerankResult(
+                index=result["index"],
+                relevance_score=result["relevance_score"],
+            )
+            for result in results
+        ]
 
     async def terminate(self) -> None:
         """关闭客户端会话"""
@@ -124,4 +106,4 @@ class XinferenceRerankProvider(RerankProvider):
             try:
                 await self.client.close()
             except Exception as e:
-                logger.error(f"Failed to close Xinference client: {e}", exc_info=True)
+                logger.error(f"Failed to close Xinference client: {type(e).__name__}")

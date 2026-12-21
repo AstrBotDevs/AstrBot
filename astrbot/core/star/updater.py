@@ -26,10 +26,9 @@ from astrbot.core.utils.astrbot_path import (
 )
 from astrbot.core.utils.io import ensure_dir, remove_dir
 
-from ..star.star import StarMetadata
 from ..zip_updater import _RepoZipUpdater
+from .star import PLUGIN_METADATA_FILENAMES, StarMetadata
 
-PLUGIN_METADATA_FILENAMES = ("metadata.yaml", "metadata.yml")
 PLUGIN_METADATA_REQUIRED_FIELDS = ("name", "desc", "version", "author")
 PLUGIN_METADATA_MAX_BYTES = 1024 * 1024
 PLUGIN_REPOSITORY_TIMEOUT_SECONDS = 15
