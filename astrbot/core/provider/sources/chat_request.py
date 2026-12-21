@@ -15,6 +15,7 @@ from time import monotonic
 from typing import TYPE_CHECKING
 
 from astrbot.core import db_helper
+from astrbot.core.config.runtime import current_message_config
 from astrbot.core.db.po import ChatRequestStat
 from astrbot.core.platform.astr_message_event import current_message_event
 from astrbot.core.provider.entities import TokenUsage
@@ -73,6 +74,14 @@ async def chat_request[T](
     )
     provider_id = provider.provider_config.get("id") or "default"
     plugin_id = current_plugin_id.get()
+    if max_attempts is None:
+        scope = current_message_config.get()
+        if scope is not None and scope.active:
+            agent = scope.config.get("agent")
+            agent_cfg = agent.get("config") if isinstance(agent, dict) else None
+            model_cfg = agent_cfg.get("model") if isinstance(agent_cfg, dict) else None
+            if isinstance(model_cfg, dict):
+                max_attempts = model_cfg.get("request_max_retries")
 
     @asynccontextmanager
     async def attempt():

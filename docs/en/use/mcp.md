@@ -10,7 +10,7 @@ For example, a paper-search server lets the Agent respond to “Find recent pape
 - Choose an MCP server and read its instructions for the transport, configuration, dependencies, and access token requirements.
 - Check that it provides the **tools** you need. This integration primarily makes MCP tools available to the AstrBot Agent.
 
-MCP works alongside [plugins](/en/use/plugin) and [Skills](/en/use/skills): plugins extend AstrBot's commands and message handling; MCP connects tools provided by independent services; Skills supply reusable task workflows.
+MCP works alongside [plugins](./plugin.md) and [Skills](./skills.md): plugins extend AstrBot's commands and message handling; MCP connects tools provided by independent services; Skills supply reusable task workflows.
 
 ## Choose a Connection Method
 
@@ -141,7 +141,7 @@ Open **Extensions → Manage Handlers → Function Tools** to manage the enabled
 
 ![An MCP tool and unregistered saved entries in Function Tools](./images/mcp-saved-settings-en.png)
 
-**Connected means the service is reachable; it does not guarantee the model will call a tool.** Tool use depends on the model, persona, task, and tool descriptions. External tools such as MCP searches do not require Computer Use. Configure an [execution environment and permissions](/en/use/astrbot-agent-sandbox) only when AstrBot itself needs to execute code or access files.
+**Connected means the service is reachable; it does not guarantee the model will call a tool.** Tool use depends on the model, persona, task, and tool descriptions. External tools such as MCP searches do not require Computer Use. Configure an [execution environment and permissions](./astrbot-agent-sandbox.md) only when AstrBot itself needs to execute code or access files.
 
 ## Manage and Sync Servers
 

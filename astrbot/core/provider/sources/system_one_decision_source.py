@@ -30,6 +30,8 @@ from .request_retry import retry_provider_request
 _DEFAULT_TOTAL_TIMEOUT = 5.0
 _DEFAULT_MAX_CONCURRENCY = 4
 _RESPONSE_SUMMARY_CHARS = 500
+# Allow half a six-decimal unit per probability and one ULP for the floating-point sum.
+_PROBABILITY_ROUNDING_ERROR = 0.5e-6
 
 
 def _summarize_response(value: Any) -> str:
@@ -267,7 +269,8 @@ class SystemOneDecisionProvider(DecisionProvider):
                     and isinstance(legend, Mapping)
                     and dict(legend) == expected_legend
                     and set(probabilities) == set(expected_legend)
-                    and math.isclose(sum(probabilities.values()), 1.0)
+                    and abs(math.fsum(probabilities.values()) - 1.0)
+                    <= len(probabilities) * _PROBABILITY_ROUNDING_ERROR + math.ulp(1.0)
                 ):
                     summary = _summarize_response(raw_answer)
                     logger.warning(
@@ -310,7 +313,8 @@ class SystemOneDecisionProvider(DecisionProvider):
                     and valid_numbers
                     and set(probabilities) == set(question.criteria)
                     and choice in question.criteria
-                    and math.isclose(sum(probabilities.values()), 1.0)
+                    and abs(math.fsum(probabilities.values()) - 1.0)
+                    <= len(probabilities) * _PROBABILITY_ROUNDING_ERROR + math.ulp(1.0)
                     and math.isclose(probabilities[choice], max(probabilities.values()))
                 ):
                     summary = _summarize_response(raw_answer)

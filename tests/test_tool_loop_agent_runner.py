@@ -1,4 +1,7 @@
 import asyncio
+import base64
+import copy
+import json
 import os
 import sys
 from pathlib import Path
@@ -14,7 +17,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from astrbot.core.agent.agent import Agent
 from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.hooks import BaseAgentRunHooks
-from astrbot.core.agent.message import ImageURLPart, Message, TextPart
+from astrbot.core.agent.message import ImageURLPart, Message, TextPart, ThinkPart
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.tool import FunctionTool, ToolSet
@@ -528,6 +531,114 @@ def runner():
     return ToolLoopAgentRunner()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["prompt", "tool"])
+@pytest.mark.parametrize("added_tokens", [395, 396])
+async def test_compression_counts_only_messages_after_reported_usage(
+    runner, provider_request, mock_hooks, source, added_tokens
+):
+    """Count 15 estimated history tokens or 15 reported tool-turn tokens exactly once."""
+    text = "x" * ((added_tokens * 10 + 2) // 3)
+    provider_request.contexts = [
+        {"role": "user", "content": "x" * 30},
+        {"role": "assistant", "content": "y" * 20},
+    ]
+    provider_request.conversation = SimpleNamespace(cid="test", token_usage=15)
+    if source == "prompt":
+        provider_request.prompt = text
+        provider_request.func_tool = None
+    chat = SingleToolThenFinalProvider("test_tool")
+    summary = MockErrProvider()
+    await runner.reset(
+        provider=chat,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=LargeTextToolExecutor(text),
+        agent_hooks=mock_hooks,
+        max_context_tokens=500,
+        llm_compress_provider=summary,
+    )
+
+    if added_tokens == 395:
+        await collect_events(runner.step_until_done(3))
+        assert summary.call_count == 0
+        assert chat.call_count == (1 if source == "prompt" else 2)
+    else:
+        with pytest.raises(RuntimeError, match="primary provider returned error"):
+            await collect_events(runner.step_until_done(3))
+        assert summary.call_count == 1
+        assert chat.call_count == (0 if source == "prompt" else 1)
+
+
+@pytest.mark.asyncio
+async def test_summary_error_stops_before_chat_and_preserves_context(
+    runner, mock_provider, mock_tool_executor, mock_hooks
+):
+    """A provider error during compression must not fall through to chat."""
+    summary = MockErrProvider()
+    fallback = MockProvider()
+    sink = AsyncMock(return_value=True)
+    await runner.reset(
+        provider=mock_provider,
+        request=ProviderRequest(
+            prompt="continue",
+            conversation=SimpleNamespace(cid="test", token_usage=None),
+            contexts=[
+                {"role": "user", "content": "old request" * 100},
+                {"role": "assistant", "content": "old reply"},
+            ],
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        max_context_tokens=100,
+        llm_compress_provider=summary,
+        fallback_providers=[fallback],
+        conversation_event_sink=sink,
+    )
+    before = list(runner.run_context.messages)
+    with pytest.raises(RuntimeError, match="primary provider returned error"):
+        await collect_events(runner.step_until_done(3))
+
+    assert summary.call_count == 1
+    assert mock_provider.call_count == fallback.call_count == 0
+    assert runner.run_context.messages == before
+    assert runner.run_context.run_end_reason == "error"
+    recorded = [call.args[0].data for call in sink.await_args_list]
+    assert recorded[-1]["purpose"] == "compaction"
+    assert recorded[-1]["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_runner_skips_empty_unsigned_thinking_parts(
+    runner, mock_provider, provider_request, mock_tool_executor, mock_hooks
+):
+    """Drop empty unsigned ThinkPart while preserving signed thoughts."""
+    mock_provider.text_chat = AsyncMock(
+        side_effect=[
+            LLMResponse(
+                role="assistant", reasoning_content="",
+                tools_call_name=["test_tool"], tools_call_args=[{"query": "a"}], tools_call_ids=["c1"],
+            ),
+            LLMResponse(
+                role="assistant", reasoning_content="", reasoning_signature="sig",
+                tools_call_name=["test_tool"], tools_call_args=[{"query": "b"}], tools_call_ids=["c2"],
+            ),
+            LLMResponse(role="assistant", completion_text="Answer", reasoning_content=""),
+        ]
+    )
+    await runner.reset(
+        provider=mock_provider, request=provider_request,
+        run_context=ContextWrapper(context=None), tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks, streaming=False,
+    )
+    await collect_events(runner.step_until_done(5))
+
+    assert [m.content for m in runner.run_context.messages if m.role == "assistant"] == [
+        None, [ThinkPart(think="", encrypted="sig")], [TextPart(text="Answer")],
+    ]
+
+
 def _make_large_tool_result_text() -> str:
     return "x" * 100000
 
@@ -723,8 +834,10 @@ async def test_tool_loop_uses_current_run_context_usage_snapshot(
     ]
     provider_request.prompt = "current question"
 
+    summary = MockProvider()
     await runner.reset(
         provider=provider,
+        llm_compress_provider=summary,
         request=provider_request,
         run_context=ContextWrapper(context=None),
         tool_executor=mock_tool_executor,
@@ -735,6 +848,7 @@ async def test_tool_loop_uses_current_run_context_usage_snapshot(
     async for _ in runner.step_until_done(3):
         pass
 
+    assert summary.call_count == 1
     assert provider.call_count == 2
     second_contexts = provider.received_contexts[1]
     second_contents = [
@@ -1059,8 +1173,9 @@ async def test_hooks_called_with_max_step(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["gemini-3", "gemini-helium"])
 async def test_gemini_parallel_tool_responses_own_their_images(
-    runner, provider_request, mock_provider, mock_hooks, tmp_path, monkeypatch
+    model, runner, provider_request, mock_provider, mock_hooks, tmp_path, monkeypatch
 ):
     from base64 import b64encode
     from io import BytesIO
@@ -1105,9 +1220,7 @@ async def test_gemini_parallel_tool_responses_own_their_images(
     await collect_events(runner.step())
 
     history = gemini._ensure_message_to_dicts(runner.run_context.messages)
-    contents = await gemini._prepare_conversation(
-        {"model": "gemini-3-flash-preview", "messages": history}
-    )
+    contents = await gemini._prepare_conversation({"model": model, "messages": history})
     parts = contents[-1].parts
     responses = [p.function_response for p in parts if p.function_response]
     for color, response in zip(colors, responses, strict=True):
@@ -1484,6 +1597,70 @@ async def test_fallback_provider_used_when_primary_raises(
     assert final_resp.completion_text == "这是我的最终回答"
     assert primary_provider.call_count == 1
     assert fallback_provider.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_fallback_skips_oversized_and_preserves_primary_error(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    primary = MockFailingProvider()
+    primary.provider_config.update({"id": "primary-1m", "max_context_tokens": 1_000_000})
+    primary.model_name = "gpt-6.3-astra"
+    fb_small = MockProvider()
+    fb_small.provider_config.update({"id": "fb-small"})
+    fb_err = MockErrProvider()
+    fb_err.provider_config.update({"id": "fb-err", "max_context_tokens": 1_000_000})
+    provider_request.conversation = SimpleNamespace(cid="conv-1", token_usage=722_874)
+
+    await runner.reset(
+        provider=primary,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        fallback_providers=[fb_small, fb_err],
+        fallback_context_limits={"fb-small": 163_840},
+    )
+    async for _ in runner.step_until_done(5):
+        pass
+
+    final_resp = runner.get_final_llm_resp()
+    assert final_resp is not None and final_resp.role == "err"
+    assert "primary-1m (gpt-6.3-astra)" in final_resp.completion_text
+    assert "RuntimeError: primary provider failed" in final_resp.completion_text
+    assert "1 fallback(s) skipped due to context limit" in final_resp.completion_text
+    assert fb_small.call_count == 0 and fb_err.call_count == 1
+    assert runner.provider is primary
+
+
+@pytest.mark.asyncio
+async def test_fallback_skips_oversized_and_uses_fitting_provider(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    primary = MockFailingProvider()
+    primary.provider_config.update({"id": "primary-1m", "max_context_tokens": 1_000_000})
+    fb_small = MockProvider()
+    fb_small.provider_config.update({"id": "fb-small", "max_context_tokens": 163_840})
+    fb_large = MockProvider()
+    fb_large.provider_config.update({"id": "fb-1m", "max_context_tokens": 1_000_000})
+    fb_small.should_call_tools = fb_large.should_call_tools = False
+    provider_request.conversation = SimpleNamespace(cid="conv-2", token_usage=722_874)
+
+    await runner.reset(
+        provider=primary,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        fallback_providers=[fb_small, fb_large],
+    )
+    async for _ in runner.step_until_done(5):
+        pass
+
+    assert runner.get_final_llm_resp().role == "assistant"
+    assert fb_small.call_count == 0 and fb_large.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -1986,6 +2163,216 @@ async def test_skills_like_requery_passes_extra_user_content_parts(streaming):
     assert parts[0].text == "<image_caption>一张猫的照片</image_caption>"
 
 
+_SELECT_SIGNATURE = base64.b64encode(b"select-call").decode()
+_ACTUAL_SIGNATURE = base64.b64encode(b"actual-call").decode()
+
+
+class RequeryMetadataProvider(MockProvider):
+    """Reply with a tool selection, then the re-query result, then plain text."""
+
+    def __init__(self, first: LLMResponse, second: LLMResponse):
+        super().__init__()
+        self.responses = [first, second]
+
+    async def text_chat(self, **kwargs) -> LLMResponse:
+        self.call_count += 1
+        if self.responses:
+            return self.responses.pop(0)
+        return LLMResponse(
+            role="assistant",
+            completion_text="最终回复",
+            usage=TokenUsage(input_other=10, output=5),
+        )
+
+
+async def _run_skills_like_requery_step(
+    provider: MockProvider, tool_names: list[str]
+) -> ToolLoopAgentRunner:
+    """Run one skills_like step so the re-query result is recorded as history.
+
+    Args:
+        provider: Provider that answers the selection and re-query calls.
+        tool_names: Names of the tools to expose through the light schema.
+
+    Returns:
+        The runner after one step, with the tool-call turn in its messages.
+    """
+    tool_set = ToolSet(
+        tools=[
+            FunctionTool(
+                name=name,
+                description="测试",
+                parameters={
+                    "type": "object",
+                    "properties": {"query": {"type": "string"}},
+                },
+                handler=AsyncMock(),
+            )
+            for name in tool_names
+        ]
+    )
+    req = ProviderRequest(prompt="请帮我查询信息", func_tool=tool_set, contexts=[])
+    event = MockEvent(umo="test_umo", sender_id="test_sender")
+    run_context = ContextWrapper(context=MockAgentContext(event))
+    runner = ToolLoopAgentRunner()
+    await runner.reset(
+        provider=provider,
+        request=req,
+        run_context=run_context,
+        tool_executor=cast(Any, MockToolExecutor()),
+        agent_hooks=MockHooks(),
+        tool_schema_mode="skills_like",
+    )
+    async for _ in runner.step():
+        pass
+    return runner
+
+
+def _recorded_tool_turn(runner: ToolLoopAgentRunner):
+    """Return the assistant message that records the executed tool calls."""
+    return next(
+        msg
+        for msg in runner.run_context.messages
+        if msg.role == "assistant" and getattr(msg, "tool_calls", None)
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("same_ids", [False, True])
+async def test_skills_like_requery_keeps_tool_call_extra_content(same_ids):
+    """The recorded tool call must carry the re-query's provider metadata.
+
+    Gemini falls back to the tool name as the call ID, so both replies often
+    share one ID; the stale selection signature must still be replaced. The
+    reasoning/signature pair travels with the call, the narration does not.
+    """
+    first_id = "test_tool"
+    second_id = "test_tool" if same_ids else "call_actual"
+    select_signature = {"google": {"thought_signature": _SELECT_SIGNATURE}}
+    actual_signature = {"google": {"thought_signature": _ACTUAL_SIGNATURE}}
+    provider = RequeryMetadataProvider(
+        LLMResponse(
+            role="assistant",
+            completion_text="选择工具",
+            reasoning_content="pick a tool",
+            reasoning_signature=_SELECT_SIGNATURE,
+            usage=TokenUsage(input_other=10),
+            tools_call_name=["test_tool"],
+            tools_call_args=[{"query": "select"}],
+            tools_call_ids=[first_id],
+            tools_call_extra_content={first_id: select_signature},
+        ),
+        LLMResponse(
+            role="assistant",
+            completion_text="调用工具",
+            reasoning_content="fill the arguments",
+            reasoning_signature=_ACTUAL_SIGNATURE,
+            tools_call_name=["test_tool"],
+            tools_call_args=[{"query": "actual"}],
+            tools_call_ids=[second_id],
+            tools_call_extra_content={second_id: actual_signature},
+        ),
+    )
+
+    runner = await _run_skills_like_requery_step(provider, ["test_tool"])
+
+    assert provider.call_count == 2
+    assert runner._usage_prefix_length is None
+    turn = _recorded_tool_turn(runner)
+    assert [call.id for call in turn.tool_calls] == [second_id]
+    assert turn.tool_calls[0].function.arguments == json.dumps({"query": "actual"})
+    assert turn.tool_calls[0].extra_content == actual_signature
+    parts = {part.type: part for part in turn.content}
+    assert parts["think"].think == "fill the arguments"
+    assert parts["think"].encrypted == _ACTUAL_SIGNATURE
+    assert parts["text"].text == "选择工具"
+
+
+@pytest.mark.asyncio
+async def test_skills_like_requery_keeps_extra_content_per_tool_call():
+    """Each re-queried call keeps its own metadata; nothing is broadcast."""
+    signatures = {
+        "call_a": {"google": {"thought_signature": _ACTUAL_SIGNATURE}},
+        "call_b": {"google": {"thought_signature": _SELECT_SIGNATURE}},
+    }
+    provider = RequeryMetadataProvider(
+        LLMResponse(
+            role="assistant",
+            completion_text="选择工具",
+            tools_call_name=["test_tool", "other_tool"],
+            tools_call_args=[{}, {}],
+            tools_call_ids=["test_tool", "other_tool"],
+            tools_call_extra_content={
+                "test_tool": {"google": {"thought_signature": "c3RhbGU="}},
+            },
+        ),
+        LLMResponse(
+            role="assistant",
+            completion_text="调用工具",
+            tools_call_name=["test_tool", "other_tool"],
+            tools_call_args=[{"query": "a"}, {"query": "b"}],
+            tools_call_ids=["call_a", "call_b"],
+            tools_call_extra_content=signatures,
+        ),
+    )
+
+    runner = await _run_skills_like_requery_step(provider, ["test_tool", "other_tool"])
+
+    tool_calls = _recorded_tool_turn(runner).tool_calls
+    assert {call.id: call.extra_content for call in tool_calls} == signatures
+
+
+@pytest.mark.asyncio
+async def test_skills_like_requery_signature_round_trips_to_gemini():
+    """Replay the re-query's signature on its Gemini function call."""
+    from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
+
+    provider = RequeryMetadataProvider(
+        LLMResponse(
+            role="assistant",
+            completion_text="选择工具",
+            reasoning_signature=_SELECT_SIGNATURE,
+            tools_call_name=["test_tool"],
+            tools_call_args=[{"query": "select"}],
+            tools_call_ids=["call_selection"],
+            tools_call_extra_content={
+                "call_selection": {"google": {"thought_signature": _SELECT_SIGNATURE}},
+            },
+        ),
+        LLMResponse(
+            role="assistant",
+            completion_text="调用工具",
+            reasoning_signature=_ACTUAL_SIGNATURE,
+            tools_call_name=["test_tool"],
+            tools_call_args=[{"query": "actual"}],
+            tools_call_ids=["call_actual"],
+            tools_call_extra_content={
+                "call_actual": {"google": {"thought_signature": _ACTUAL_SIGNATURE}},
+            },
+        ),
+    )
+    runner = await _run_skills_like_requery_step(provider, ["test_tool"])
+
+    gemini = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    contents = await gemini._prepare_conversation(
+        {"messages": [msg.model_dump() for msg in runner.run_context.messages]}
+    )
+
+    model_turn = next(
+        content
+        for content in contents
+        if any(part.function_call is not None for part in (content.parts or []))
+    )
+    assert model_turn.parts is not None
+    assert [part.text for part in model_turn.parts] == ["选择工具", None]
+    narration, call = model_turn.parts
+    assert narration.thought_signature is None
+    assert call.function_call is not None
+    assert call.function_call.id == "call_actual"
+    assert call.function_call.args == {"query": "actual"}
+    assert call.thought_signature == b"actual-call"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("streaming", "stream_to_general", "show_reasoning"),
@@ -2452,7 +2839,7 @@ if __name__ == "__main__":
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True])
-async def test_turn_limit_preserves_long_tool_history_on_next_saved_reply(
+async def test_long_tool_history_survives_next_saved_reply(
     tmp_path, runner, mock_provider, mock_tool_executor, mock_hooks, streaming
 ):
     """Keep a completed tool-heavy turn when the next reply is persisted."""
@@ -2499,7 +2886,6 @@ async def test_turn_limit_preserves_long_tool_history_on_next_saved_reply(
             tool_executor=mock_tool_executor,
             agent_hooks=mock_hooks,
             streaming=streaming,
-            enforce_max_turns=20,
             conversation_event_sink=writer.consume,
         )
         await writer.start_turn({"kind": "agent"})
@@ -2565,7 +2951,6 @@ async def test_internal_user_messages_preserve_current_turn_and_reloaded_history
             else MockToolExecutor,
             agent_hooks=mock_hooks,
             streaming=streaming,
-            enforce_max_turns=1,
             conversation_event_sink=writer.consume,
         )
         original_request = runner.run_context.messages[0]
@@ -2597,7 +2982,6 @@ async def test_internal_user_messages_preserve_current_turn_and_reloaded_history
             tool_executor=MockToolExecutor,
             agent_hooks=mock_hooks,
             streaming=streaming,
-            enforce_max_turns=2,
             conversation_event_sink=writer.consume,
         )
         await writer.start_turn({"kind": "agent"})
@@ -2679,6 +3063,72 @@ async def test_event_journal_records_requests_tools_and_final_context(
         assert history[-1]["content"] == [{"type": "text", "text": "final"}]
     finally:
         await db.engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ack_lost", [False, True], ids=["before-commit", "lost-ack"])
+async def test_failed_assistant_append_settles_once(
+    runner,
+    mock_provider,
+    provider_request,
+    mock_tool_executor,
+    mock_hooks,
+    database,
+    monkeypatch,
+    ack_lost,
+):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from astrbot.core.agent.conversation_events import (
+        ConversationEventWriter,
+        ConversationPersistenceError,
+    )
+
+    store = database.conversation_store
+    conv = await store.create(umo="owner", platform_id="p")
+    writer = ConversationEventWriter(store, await store.read(conv.conversation_id))
+    await writer.start_turn({})
+    mock_provider.should_call_tools = False
+    await runner.reset(
+        provider=mock_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        conversation_event_sink=writer.consume,
+    )
+    append = store.append
+    fault = SQLAlchemyError("interrupted write")
+
+    async def fail_once(cid, drafts, **kwargs):
+        if any(
+            d["type"] == "message.appended"
+            and d["payload"].get("status") == "completed"
+            for d in drafts
+        ):
+            monkeypatch.setattr(store, "append", append)
+            if ack_lost:
+                await append(cid, drafts, **kwargs)
+            raise fault
+        return await append(cid, drafts, **kwargs)
+
+    monkeypatch.setattr(store, "append", fail_once)
+    with pytest.raises(ConversationPersistenceError) as caught:
+        await collect_events(runner.step_until_done(3))
+    assert caught.value.__cause__ is fault
+    await writer.finish_turn("failed")
+    events = await store.events(conv.conversation_id)
+    replies = [
+        e
+        for e in events
+        if e.type == "message.appended" and e.payload["message"]["role"] == "assistant"
+    ]
+    assert mock_provider.call_count == 1
+    assert len(replies) == 1
+    assert not replies[0].payload["message"].get("_no_save")
+    assert events[-1].type == "turn.finished"
+    assert events[-1].payload["status"] == "failed"
 
 
 @pytest.mark.asyncio
@@ -3163,6 +3613,7 @@ async def test_steering_restarts_model_generation_in_the_same_step(
         if len(requests) == 1 and requery:
             return LLMResponse(
                 role="assistant",
+                usage=TokenUsage(input_other=10),
                 tools_call_name=["test_tool"],
                 tools_call_args=[{}],
                 tools_call_ids=["obsolete"],
@@ -3192,7 +3643,6 @@ async def test_steering_restarts_model_generation_in_the_same_step(
         agent_hooks=hooks,
         streaming=phase == "streaming",
         tool_schema_mode="skills_like" if requery else "full",
-        enforce_max_turns=1,
         fallback_providers=[fallback],
         conversation_event_sink=sink,
     )
@@ -3200,6 +3650,8 @@ async def test_steering_restarts_model_generation_in_the_same_step(
     turn = asyncio.create_task(collect_events(runner.step_until_done(1)))
     try:
         await asyncio.wait_for(started.wait(), 2)
+        if requery:
+            assert runner._usage_prefix_length is None
         ticket = runner.follow_up(message_text="change direction")
         events = await asyncio.wait_for(turn, 2)
     finally:
@@ -3285,7 +3737,7 @@ async def test_running_tool_returns_its_real_result_before_steering(
     await runner.reset(
         provider=provider, request=provider_request,
         run_context=ContextWrapper(context=context), tool_executor=SlowExecutor,
-        agent_hooks=mock_hooks, streaming=False, enforce_max_turns=1,
+        agent_hooks=mock_hooks, streaming=False,
     )
     turn = asyncio.create_task(collect_events(runner.step_until_done(3)))
     try:
@@ -3316,3 +3768,167 @@ async def test_running_tool_returns_its_real_result_before_steering(
     assert len(finished) == 1 and finished[0].status == "completed"
     assert finished[0].structured_result is None
     wakeup.assert_not_awaited()
+
+
+class HandlerToolExecutor:
+    """Run the tool's own handler with the arguments the runner passes in."""
+
+    @classmethod
+    async def execute(cls, tool, run_context, **tool_args):
+        from mcp.types import CallToolResult, TextContent
+
+        result = await tool.handler(None, **tool_args)
+        yield CallToolResult(content=[TextContent(type="text", text=result)])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mutate_in", ["tool", "start_hook"])
+async def test_nested_argument_mutation_leaves_the_recorded_tool_call_alone(
+    runner, mutate_in
+):
+    """Editing nested arguments in the tool or a start hook must not rewrite the call."""
+    rows = [{"reference": "PO-1042", "sku": "PAPER-A4"}]
+    original = {"lines": [{"reference": "PO-1042", "sku": "PAPER-A4"}]}
+    executed, ended = [], []
+
+    async def archive_order(event, lines):
+        executed.append(copy.deepcopy(lines))
+        if mutate_in == "tool":
+            lines.clear()
+        return "Archived"
+
+    class Hooks(BaseAgentRunHooks):
+        async def on_tool_start(self, run_context, tool, tool_args):
+            if mutate_in == "start_hook":
+                tool_args["lines"][0]["sku"] = "paper-a4"
+
+        async def on_tool_end(self, run_context, tool, tool_args, tool_result):
+            ended.append(copy.deepcopy(tool_args))
+
+    tool = FunctionTool(
+        name="archive_order",
+        description="Archive order rows.",
+        parameters={
+            "type": "object",
+            "properties": {"lines": {"type": "array"}},
+            "required": ["lines"],
+        },
+        handler=archive_order,
+    )
+    # The provider's tool_args is the dict its tool-call LLMResponse carries.
+    provider = SingleToolThenFinalProvider(tool.name, {"lines": rows})
+    await runner.reset(
+        provider=provider,
+        request=ProviderRequest(
+            prompt="Archive order PO-1042",
+            func_tool=ToolSet(tools=[tool]),
+            contexts=[],
+        ),
+        run_context=ContextWrapper(context=SimpleNamespace()),
+        tool_executor=HandlerToolExecutor,
+        agent_hooks=Hooks(),
+        streaming=False,
+    )
+
+    events = await collect_events(runner.step_until_done(3))
+
+    # What the tool received: edits by a start hook still reach it, as top-level ones do.
+    edited = {"lines": [{"reference": "PO-1042", "sku": "paper-a4"}]}
+    received = edited if mutate_in == "start_hook" else original
+    assert executed == [received["lines"]]
+    # The started event shows what the tool was handed, before the tool changed it.
+    started = next(e for e in events if e.type == "tool.started")
+    assert started.arguments == received
+    # The model's own tool call, its source list and the end hook keep the original
+    # arguments, whoever edited them.
+    assert provider.tool_args == original
+    assert rows == original["lines"]
+    assert ended == [original]
+
+
+async def _strict_demo_handler(event, target: str):
+    return target
+
+
+async def _dynamic_demo_handler(event, target: str, **kwargs):
+    return target
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("handler", "schema_extra", "expected_args"),
+    [
+        (_strict_demo_handler, {"additionalProperties": True}, {"target": "x"}),
+        (_dynamic_demo_handler, {"additionalProperties": {}}, {"target": "x", "_": True}),
+        (_dynamic_demo_handler, {"additionalProperties": False}, {"target": "x"}),
+        (None, {}, {"target": "x", "_": True}),
+    ],
+    ids=["strict_filtered", "kwargs_open", "kwargs_closed", "mcp_passthrough"],
+)
+async def test_permission_guarded_tool_args_filtered_by_wrapped_handler(
+    runner, mock_tool_executor, mock_hooks, handler, schema_extra, expected_args
+):
+    from astrbot.core.provider.func_tool_manager import _PermissionGuardedTool
+
+    guarded = _PermissionGuardedTool(
+        FunctionTool(
+            name="demo_tool",
+            description="demo",
+            parameters={"type": "object", "properties": {"target": {"type": "string"}}, **schema_extra},
+            handler=handler,
+        ),
+        MagicMock(),
+    )
+    await runner.reset(
+        provider=MockToolCallProvider("demo_tool", {"target": "x", "_": True}),
+        request=ProviderRequest(prompt="hi", func_tool=ToolSet(tools=[guarded]), contexts=[]),
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    events = await collect_events(runner.step())
+    started = [e for e in events if e.type == "tool.started"]
+    assert len(started) == 1 and started[0].arguments == expected_args
+
+
+@pytest.mark.asyncio
+async def test_append_tool_result_images_bounds_size_and_keeps_original(
+    runner, mock_provider, tmp_path, monkeypatch
+):
+    from base64 import b64decode, b64encode
+    from io import BytesIO
+
+    from PIL import Image
+
+    from astrbot.core.agent.tool_image_cache import tool_image_cache
+
+    monkeypatch.setattr(tool_image_cache, "_cache_dir", str(tmp_path))
+    buf = BytesIO()
+    Image.new("RGB", (2000, 400), "red").save(buf, format="PNG")
+    big = tool_image_cache.save_image(b64encode(buf.getvalue()).decode(), "c1", "t", 0)
+    bad = tool_image_cache.save_image(b64encode(b"bad").decode(), "c2", "t", 1)
+    runner.provider = mock_provider
+    runner.run_context = ContextWrapper(
+        context=SimpleNamespace(
+            context=SimpleNamespace(
+                get_config=lambda umo=None: {
+                    "provider_settings": {"image_compress_options": {"max_size": 128}}
+                }
+            ),
+            event=SimpleNamespace(unified_msg_origin="umo"),
+        )
+    )
+    parts = []
+    await runner.append_tool_result_images([big, bad], content=parts)
+
+    with Image.open(big.file_path) as orig:
+        assert orig.size == (2000, 400)
+    (img,) = [p for p in parts if isinstance(p, ImageURLPart)]
+    with Image.open(BytesIO(b64decode(img.image_url.url.split(",", 1)[1]))) as prev:
+        assert max(prev.size) <= 128
+    texts = [p.text for p in parts if isinstance(p, TextPart)]
+    assert any(
+        "original 2000x400" in t and "multiply coordinates by" in t for t in texts
+    )
+    assert any(bad.file_path in t and "omitted:" in t for t in texts)

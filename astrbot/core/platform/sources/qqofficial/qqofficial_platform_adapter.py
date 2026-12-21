@@ -9,12 +9,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import aiohttp
 import botpy
+import botpy.errors
 import botpy.message
 from botpy import Client
-from botpy.connection import ConnectionState
+from botpy.connection import ConnectionSession, ConnectionState
 from botpy.gateway import BotWebSocket
 from botpy.interaction import Interaction
+from botpy.robot import Robot, Token
 from botpy.types.message import MarkdownPayload
 
 from astrbot import logger
@@ -46,6 +49,8 @@ from astrbot.core.utils.media_utils import MediaResolver
 from ...register import register_platform_adapter
 from .qqofficial_group_info import get_qq_group
 from .qqofficial_message_event import QQOfficialMessageEvent
+
+LOGIN_RETRY_DELAY = 5
 
 # remove logger handler
 for handler in logging.root.handlers[:]:
@@ -226,7 +231,7 @@ class ManagedBotWebSocket(BotWebSocket):
 class botClient(Client):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._shutting_down = False
+        self.shutdown_event = asyncio.Event()
         self._active_websockets: set[ManagedBotWebSocket] = set()
 
     def set_platform(self, platform: QQOfficialPlatformAdapter) -> None:
@@ -234,20 +239,47 @@ class botClient(Client):
 
     @property
     def is_shutting_down(self) -> bool:
-        return self._shutting_down or self.is_closed()
+        return self.shutdown_event.is_set() or self.is_closed()
+
+    async def _bot_login(self, token: Token) -> None:
+        """Validate login responses before botpy constructs its session pool."""
+        # botpy 1.2.1 can return None after a timeout or connection reset.
+        user = await self.http.login(token)
+        if user is None:
+            raise botpy.errors.ServerError("No response from /users/@me")
+
+        gateway = await self.api.get_ws_url()
+        if gateway is None:
+            raise botpy.errors.ServerError("No response from /gateway/bot")
+
+        self._ws_ap = gateway
+        self._connection = ConnectionSession(
+            max_async=gateway["session_start_limit"]["max_concurrency"],
+            connect=self.bot_connect,
+            dispatch=self.ws_dispatch,
+            loop=self.loop,
+            api=self.api,
+        )
+        self._connection.state.robot = Robot(user)
+
+    async def on_ready(self) -> None:
+        """Clear the login error once the gateway accepts the session."""
+        if not self.is_shutting_down:
+            self.platform.clear_errors()
 
     # 收到群消息
     async def on_group_at_message_create(
         self, message: botpy.message.GroupMessage
     ) -> None:
-        await self.on_group_message_create(message)
+        await self.on_group_message_create(message, force_group_mention=True)
 
     async def on_group_message_create(
-        self, message: botpy.message.GroupMessage
+        self, message: botpy.message.GroupMessage, *, force_group_mention: bool = False
     ) -> None:
         abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
             message,
             MessageType.GROUP_MESSAGE,
+            force_group_mention=force_group_mention,
             bot=self,
         )
         abm.group_id = cast(str, message.group_openid)
@@ -317,7 +349,7 @@ class botClient(Client):
         if self.is_shutting_down:
             return
 
-        self._shutting_down = True
+        self.shutdown_event.set()
         await asyncio.gather(
             *(websocket.close() for websocket in list(self._active_websockets)),
             return_exceptions=True,
@@ -396,14 +428,21 @@ class QQOfficialPlatformAdapter(Platform):
                 session.session_id.rsplit("_", 1)[-1],
             )
 
+        msg_id = self._session_last_message_id.get(session.session_id)
         message_chains = QQOfficialMessageEvent._split_message_chain_by_media(
             message_chain
         )
-        if len(message_chains) > 1:
-            for split_message_chain in message_chains:
-                await self._send_by_session_common(session, split_message_chain)
-            return
+        for chunk in message_chains:
+            await QQOfficialPlatformAdapter._send_session_chunk(
+                self, session, chunk, msg_id
+            )
 
+    async def _send_session_chunk(
+        self,
+        session: MessageSesion,
+        message_chain: MessageChain,
+        msg_id: str | None,
+    ) -> None:
         (
             plain_text,
             image_base64,
@@ -412,7 +451,10 @@ class QQOfficialPlatformAdapter(Platform):
             video_file_source,
             file_source,
             file_name,
-        ) = await QQOfficialMessageEvent._parse_to_qqofficial(message_chain)
+        ) = await QQOfficialMessageEvent._parse_to_qqofficial(
+            message_chain,
+            allow_at_everyone=session.message_type == MessageType.GROUP_MESSAGE,
+        )
         keyboard = None
         if any(isinstance(part, ActionRow) for part in message_chain.chain):
             keyboard = await asyncio.to_thread(
@@ -444,7 +486,6 @@ class QQOfficialPlatformAdapter(Platform):
             return
 
         # 主动推送不需要 msg_id，见 https://github.com/AstrBotDevs/AstrBot/issues/7904
-        msg_id = self._session_last_message_id.get(session.session_id)
         scene = self._session_scene.get(session.session_id)
         allow_group_proactive_send = (
             session.message_type == MessageType.GROUP_MESSAGE
@@ -962,6 +1003,7 @@ class QQOfficialPlatformAdapter(Platform):
         | botpy.message.C2CMessage,
         message_type: MessageType,
         *,
+        force_group_mention: bool = False,
         bot: Client | None = None,
     ) -> AstrBotMessage:
         """Parse a QQ message and optionally enrich its group before event creation.
@@ -969,6 +1011,7 @@ class QQOfficialPlatformAdapter(Platform):
         Args:
             message: Incoming QQ message with preserved raw payload fields.
             message_type: AstrBot message type for this event.
+            force_group_mention: Treat a GROUP_AT_MESSAGE_CREATE event as a bot mention.
             bot: Authenticated client used for cached QQ group metadata lookups.
 
         Returns:
@@ -1075,11 +1118,18 @@ class QQOfficialPlatformAdapter(Platform):
                     for mention in mentions
                     if getattr(mention, "id", None) is not None
                 }
-                msg.extend(
-                    QQOfficialPlatformAdapter._parse_ordered_mentions(
-                        message.content, mention_names
-                    )
+                components = QQOfficialPlatformAdapter._parse_ordered_mentions(
+                    message.content, mention_names
                 )
+                # QQ may signal a bot mention without including an inline tag.
+                if (force_group_mention or bot_mentions) and not any(
+                    isinstance(component, At) and component.qq == abm.self_id
+                    for component in components
+                ):
+                    msg.append(
+                        At(qq=abm.self_id, name=mention_names.get(abm.self_id, ""))
+                    )
+                msg.extend(components)
                 if not msg:
                     msg.append(Plain(""))
             else:
@@ -1142,8 +1192,31 @@ class QQOfficialPlatformAdapter(Platform):
             abm.self_id = "qq_official"
         return abm
 
-    def run(self):
-        return self.client.start(appid=self.appid, secret=self.secret)
+    async def run(self) -> None:
+        """Retry network failures before botpy's WebSocket reconnect loop starts."""
+        while not self.client.is_shutting_down:
+            try:
+                await self.client.start(appid=self.appid, secret=self.secret)
+                return
+            except aiohttp.ClientSSLError:
+                raise
+            except (aiohttp.ClientError, TimeoutError, botpy.errors.ServerError) as exc:
+                if self.client.is_shutting_down:
+                    return
+                error = str(exc) or type(exc).__name__
+                if not self.last_error:
+                    self.record_error(error)
+                logger.warning(
+                    "[QQOfficial] Login failed: %s. Retrying in %s seconds.",
+                    error,
+                    LOGIN_RETRY_DELAY,
+                )
+                try:
+                    await asyncio.wait_for(
+                        self.client.shutdown_event.wait(), timeout=LOGIN_RETRY_DELAY
+                    )
+                except TimeoutError:
+                    continue
 
     def get_client(self) -> botClient:
         return self.client
