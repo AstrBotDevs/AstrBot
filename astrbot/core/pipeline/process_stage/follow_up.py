@@ -30,6 +30,12 @@ class FollowUpCapture:
     target_run_id: str | None = None
 
 
+@dataclass(slots=True)
+class FollowUpOrderReservation:
+    umo: str
+    order_seq: int
+
+
 def _get_follow_up_order_state(umo: str) -> dict[str, object]:
     state = _FOLLOW_UP_ORDER_STATE.get(umo)
     if state is None:
@@ -76,6 +82,21 @@ def _allocate_follow_up_order(umo: str) -> int:
     return seq
 
 
+def reserve_follow_up_order(umo: str) -> FollowUpOrderReservation | None:
+    """Reserve a platform turn behind unresolved follow-up inputs.
+
+    Args:
+        umo: Conversation origin used by the existing follow-up order state.
+
+    Returns:
+        A reservation when earlier ordered inputs remain unsettled; otherwise None.
+    """
+    state = _FOLLOW_UP_ORDER_STATE.get(umo)
+    if state is None or not state["statuses"]:
+        return None
+    return FollowUpOrderReservation(umo, _allocate_follow_up_order(umo))
+
+
 async def _mark_follow_up_consumed(umo: str, seq: int) -> None:
     state = _FOLLOW_UP_ORDER_STATE.get(umo)
     if not state:
@@ -94,7 +115,13 @@ async def _mark_follow_up_consumed(umo: str, seq: int) -> None:
             _FOLLOW_UP_ORDER_STATE.pop(umo, None)
 
 
-async def _activate_and_wait_follow_up_turn(umo: str, seq: int) -> None:
+async def activate_and_wait_follow_up_turn(umo: str, seq: int) -> None:
+    """Wait for earlier inputs admitted by the internal Agent stage.
+
+    Args:
+        umo: Conversation origin.
+        seq: Reserved position in this conversation.
+    """
     state = _FOLLOW_UP_ORDER_STATE.get(umo)
     if not state:
         return
@@ -115,7 +142,13 @@ async def _activate_and_wait_follow_up_turn(umo: str, seq: int) -> None:
             await condition.wait()
 
 
-async def _finish_follow_up_turn(umo: str, seq: int) -> None:
+async def finish_follow_up_turn(umo: str, seq: int) -> None:
+    """Release an ordered turn, including when its caller was cancelled.
+
+    Args:
+        umo: Conversation origin.
+        seq: Reserved position in this conversation.
+    """
     state = _FOLLOW_UP_ORDER_STATE.get(umo)
     if not state:
         return
@@ -189,7 +222,7 @@ async def prepare_follow_up_capture(capture: FollowUpCapture) -> tuple[bool, boo
     if await capture.receipt:
         await _mark_follow_up_consumed(capture.umo, capture.order_seq)
         return True, False
-    await _activate_and_wait_follow_up_turn(capture.umo, capture.order_seq)
+    await activate_and_wait_follow_up_turn(capture.umo, capture.order_seq)
     return False, True
 
 
@@ -208,6 +241,6 @@ async def finalize_follow_up_capture(
             pass
 
     if activated:
-        await _finish_follow_up_turn(capture.umo, capture.order_seq)
+        await finish_follow_up_turn(capture.umo, capture.order_seq)
     elif not consumed_marked:
         await _mark_follow_up_consumed(capture.umo, capture.order_seq)
