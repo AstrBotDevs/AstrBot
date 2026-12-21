@@ -518,7 +518,6 @@ class GreetingPlugin(Star):
 | `condition` | 条件显示映射（如 `{"enable": true}`），满足条件时才显示该配置项或分组 |
 | `readonly` | 设为 `true` 时以只读/禁用状态展示（仅对带 `options` 的单选/多选下拉框以及 `umo` / `sender_id` 选择器生效） |
 | `show_key` | 设为 `true` 时在配置项标题旁显示原始键名 |
-| `full_width` | 设为 `true` 时在 WebUI 中占满整行宽度显示 |
 
 `description`、`hint` 和选项的 `labels`、`subtitles` 支持[插件国际化](./plugin-i18n.md)。
 

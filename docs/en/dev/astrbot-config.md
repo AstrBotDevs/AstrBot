@@ -277,6 +277,7 @@ The default AstrBot configuration is as follows:
     "plugin_set": ["*"],
     "kb_names": [],
     "kb_fusion_top_k": 20,
+    "kb_dense_weight": 0.9,
     "kb_final_top_k": 5,
     "kb_agentic_mode": false,
     "disable_builtin_commands": false,
@@ -519,7 +520,7 @@ User prompt. You can use `{{prompt}}` as a placeholder for user input. If no pla
 
 #### `provider_settings.streaming_response`
 
-Whether to enable streaming responses. Default is `false`. When enabled, platforms supporting streaming output (such as WebChat, Telegram, Lark, Discord, DingTalk, WeCom AI Bot, Slack, and Mattermost) stream or incrementally update replies in real time.
+Enables streaming responses. Defaults to `false`. How replies appear depends on the platform adapter. For example, WebChat can display a reply as it arrives, while DingTalk buffers the entire reply and sends it once.
 
 #### `provider_settings.show_tool_use_status`
 
@@ -734,7 +735,7 @@ List of addresses that bypass the proxy. Default is `["localhost", "127.0.0.1", 
 
 AstrBot WebUI configuration.
 
-Please do not modify `password`, `pbkdf2_password`, or `jwt_secret` manually. New instances create the admin account through the first-run setup page in WebUI, storing passwords as PBKDF2 hashes (legacy upgrades retain migration flags). To reset a forgotten password, run `astrbot password` or `python main.py --reset-password`.
+Please do not modify `password`, `pbkdf2_password`, or `jwt_secret` manually. By default, you [sign in to the WebUI](../use/webui.md#login-and-first-run-setup) with the initial password before setting your administrator username and a new password. To reset a forgotten password, run `astrbot password` or `python main.py --reset-password`.
 
 - `enable`: Whether to enable the AstrBot WebUI. Default is `true`.
 - `username`: Username for the AstrBot WebUI.
@@ -859,9 +860,12 @@ Per-profile/session exclusion list for non-reserved plugins. Filters handlers, t
 
 List of enabled plugins. `*` means all available plugins are enabled. Default is `["*"]`.
 
-### `kb_names` / `kb_fusion_top_k` / `kb_final_top_k` / `kb_agentic_mode`
+### `kb_names` / `kb_fusion_top_k` / `kb_dense_weight` / `kb_final_top_k` / `kb_agentic_mode`
 
-Default knowledge base retrieval settings: `kb_names` is the list of associated knowledge base names (default `[]`); `kb_fusion_top_k` is the fusion retrieval result count (default `20`); `kb_final_top_k` is the final returned result count (default `5`); `kb_agentic_mode` enables Agentic knowledge base retrieval (default `false`).
+- `kb_names` lists the associated knowledge bases (default `[]`).
+- `kb_fusion_top_k` sets the number of results at the fusion stage (default `20`). `kb_final_top_k` sets the number of results returned (default `5`).
+- `kb_dense_weight` sets the weight of dense retrieval from `0` to `1` (default `0.9`). Sparse retrieval uses the remaining weight, `1 - kb_dense_weight`.
+- `kb_agentic_mode` enables agentic knowledge base retrieval (default `false`).
 
 ### `disable_builtin_commands`
 

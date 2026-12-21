@@ -277,6 +277,7 @@ AstrBot 默认配置如下：
     "plugin_set": ["*"],
     "kb_names": [],
     "kb_fusion_top_k": 20,
+    "kb_dense_weight": 0.9,
     "kb_final_top_k": 5,
     "kb_agentic_mode": false,
     "disable_builtin_commands": false,
@@ -519,7 +520,7 @@ SerpApi Google Search、Google News、Google Images Light、Google Finance 和 G
 
 #### `provider_settings.streaming_response`
 
-是否启用流式响应。默认为 `false`。启用后，支持流式输出的消息平台（如 WebChat、Telegram、飞书、Discord、钉钉、企业微信智能机器人、Slack、Mattermost）会实时分段更新或输出模型回复。
+是否启用流式响应。默认为 `false`。启用后，回复的显示方式取决于平台适配器。例如，WebChat 可以逐步显示回复，钉钉则会收齐内容后一次发送。
 
 #### `provider_settings.show_tool_use_status`
 
@@ -734,7 +735,7 @@ HTTP 代理。如 `http://localhost:7890`。Docker 部署时请填写 AstrBot �
 
 AstrBot WebUI 配置。
 
-请不要随意修改 `password`、`pbkdf2_password` 或 `jwt_secret`。新版实例在首次访问 WebUI 时通过引导页创建管理员账户，密码以 PBKDF2 哈希保存（旧版本迁入的配置会保留兼容迁移标记）。如忘记密码，可使用 `astrbot password` 或 `python main.py --reset-password` 重置。
+请不要随意修改 `password`、`pbkdf2_password` 或 `jwt_secret`。默认情况下，需先用初始密码[登录 WebUI](../use/webui.md#登录与首次引导)，再设置管理员账号和新密码。如忘记密码，可使用 `astrbot password` 或 `python main.py --reset-password` 重置。
 
 - `enable`: 是否启用 AstrBot WebUI。默认为 `true`。
 - `username`: AstrBot WebUI 用户名。
@@ -859,9 +860,12 @@ AstrBot API 的基础地址。用于文件服务和插件回调等功能。如 `
 
 已启用的插件列表。`*` 表示启用所有可用的插件。默认为 `["*"]`。
 
-### `kb_names` / `kb_fusion_top_k` / `kb_final_top_k` / `kb_agentic_mode`
+### `kb_names` / `kb_fusion_top_k` / `kb_dense_weight` / `kb_final_top_k` / `kb_agentic_mode`
 
-知识库检索默认配置：`kb_names` 为默认关联的知识库名称列表（默认 `[]`）；`kb_fusion_top_k` 为融合检索阶段结果数（默认 `20`）；`kb_final_top_k` 为最终返回结果数（默认 `5`）；`kb_agentic_mode` 为是否启用 Agentic 知识库检索（默认 `false`）。
+- `kb_names` 指定关联的知识库名称列表（默认 `[]`）。
+- `kb_fusion_top_k` 控制融合检索阶段的结果数（默认 `20`），`kb_final_top_k` 控制最终返回的结果数（默认 `5`）。
+- `kb_dense_weight` 设置稠密检索的权重，范围为 `0` 到 `1`，默认 `0.9`。稀疏检索的权重为 `1 - kb_dense_weight`。
+- `kb_agentic_mode` 控制是否启用 Agentic 知识库检索（默认 `false`）。
 
 ### `disable_builtin_commands`
 

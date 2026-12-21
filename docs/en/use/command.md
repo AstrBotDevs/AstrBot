@@ -181,7 +181,7 @@ You can search for and install it directly from the Plugin Marketplace.
 
 This plugin provides extended commands for plugin management, Provider management, model switching, Persona management, and conversation management. Examples include:
 
-- `/plugin`: View, enable, disable, or install plugins.
+- By default, anyone can list installed plugins with `/plugin ls` and view help with `/plugin help`. Enabling (`/plugin on`), disabling (`/plugin off`), and installing (`/plugin get`) plugins require admin permission.
 - `/op`, `/deop`: Add or remove admins.
 - `/model`: View or switch models.
 - `/history`: View current conversation history.

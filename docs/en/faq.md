@@ -8,7 +8,7 @@ Download `AstrBot-vxxxxx-dashboard.zip` from the [release](https://github.com/As
 
 ### First Login Account and Random Password
 
-On first startup, the WebUI account is `astrbot` by default, and the default password is randomly generated (it is not a fixed hardcoded value). Check the startup logs and log in with the random initial password shown there:
+The default WebUI username is `astrbot`. Unless you preset a password during deployment, AstrBot generates a random initial password on first startup. The following log shows an example.
 
 ```text
 [00:27:40.590] [Core] [INFO] [dashboard.server:523]:
@@ -23,7 +23,7 @@ On first startup, the WebUI account is `astrbot` by default, and the default pas
 Set dashboard.host in data/cmd_config.json to enable remote access.
 ```
 
-`UiYVpZxnW8k22IWqf0ru5pOy` is the default password. After logging in with the default password, you will be automatically taken to the account setup step.
+Sign in with your instance's initial password, then follow the prompts to [set your administrator username and a new password](./use/webui.md#login-and-first-run-setup).
 
 ### Forgot Dashboard Password
 
@@ -148,7 +148,9 @@ If you are using a newer version of AstrBot Launcher (GUI), each instance has it
 
 ### No Permission to Execute Admin Commands
 
-1. `/name`, `/provider`, and `/dashboard_update` are built-in admin commands (and with the `builtin_commands_extension` plugin installed, `/op`, `/deop`, `/persona`, `/llm`, `/plugin`, `/model`, `/groupnew`, and similar commands also require admin permission). Get a user's ID with `/sid`, then open `Config`, select your bot's profile, add the ID under `Access Control → Administrators → Administrator IDs`, and click `Save Configuration` in the bottom-right corner.
+The built-in commands `/name`, `/provider`, and `/dashboard_update` require admin permission. With `builtin_commands_extension` installed, admin commands also include `/op`, `/deop`, `/persona`, `/llm`, `/model`, `/groupnew`, `/plugin on`, `/plugin off`, and `/plugin get`. By default, anyone can use `/plugin ls` and `/plugin help`.
+
+To add an administrator, get the user's ID with `/sid`. Open **Config**, select your bot's profile, add the ID under **Access Control → Administrators → Administrator IDs**, and click **Save Configuration**.
 
 ### Chinese Characters Garbled When Locally Rendering Markdown Images (t2i)
 

@@ -56,7 +56,11 @@ After starting AstrBot, you can access the admin panel by visiting `http://local
 
 ## Login and First-Run Setup
 
-When you open a new instance for the first time, follow the setup page to create an administrator account, or sign in with the random initial password from the startup logs (default username is usually `astrbot`) and change it promptly. After account setup, a guided flow walks you through configuring models, messaging platforms, and common features; you can reopen it anytime under `System Settings → Maintenance`.
+For your first sign-in, use the default username `astrbot` and the `Initial password` from the first startup log. If you set `ASTRBOT_DASHBOARD_INITIAL_PASSWORD` during deployment, use that password. After signing in, follow the prompts to set your administrator username and a new password.
+
+The WebUI opens account setup without asking for the initial password only when it listens on a loopback address (`127.0.0.1`, `localhost`, or `::1`) and you explicitly enable `ASTRBOT_DASHBOARD_SKIP_DEFAULT_PASSWORD_AUTH`.
+
+After account setup, the wizard guides you through configuring models, messaging platforms, and common features. You can reopen it under **System Settings → Maintenance**.
 
 ## Overview
 
@@ -300,10 +304,7 @@ Modify the `port` in the `dashboard` configuration in the data/cmd_config.json f
 
 ## Forgot Password
 
-Modify the `password` in the `dashboard` configuration in the data/cmd_config.json file and delete the entire password key-value pair.
-
-> [!TIP]
-> For more details, see [FAQ - Forgot Dashboard Password](../faq.md#forgot-dashboard-password).
+Follow the [password reset instructions for your deployment](../faq.md#forgot-dashboard-password). If you use the AstrBot CLI, run `astrbot password` in the AstrBot working directory and restart AstrBot.
 
 ## ChatUI workbench
 

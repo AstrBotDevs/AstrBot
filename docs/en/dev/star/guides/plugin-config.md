@@ -518,7 +518,6 @@ Every field requires a `type`. Add these optional properties as needed:
 | `condition` | Conditional visibility map (e.g. `{"enable": true}`); shows the field or section only when matched |
 | `readonly` | Set to `true` to render as read-only/disabled (supported by `options` select/autocomplete controls and `umo` / `sender_id` selectors) |
 | `show_key` | Set to `true` to display the raw config key beside the field title |
-| `full_width` | Set to `true` to render the field across the full row width in the WebUI |
 
 `description`, `hint`, and option `labels` and `subtitles` support [plugin localization](./plugin-i18n.md).
 
