@@ -79,6 +79,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+  "pyright>=1.1.414",
   "commitizen>=4.9.1",
   "pytest>=9.1.0",
   "pytest-asyncio>=1.1.0",
