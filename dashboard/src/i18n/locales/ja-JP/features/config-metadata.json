@@ -302,11 +302,13 @@
             "Brave",
             "Firecrawl",
             "Exa",
-            "AnySearch"
+            "AnySearch",
+            "Context.dev"
           ],
           "subtitles": [
             "Google のウェブ・ニュース・画像・学術・金融検索",
             "DeepSeek 公式検索 API",
+            "",
             "",
             "",
             "",
@@ -327,6 +329,10 @@
         "websearch_brave_key": {
           "description": "Brave Search API Key",
           "hint": "複数の Key を追加してローテーションできます。"
+        },
+        "websearch_context_dev_key": {
+          "description": "Context.dev API Key",
+          "hint": "API キーが必要です。複数のキーを追加してローテーションできます。"
         },
         "websearch_firecrawl_key": {
           "description": "Firecrawl API Key",

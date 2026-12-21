@@ -19,6 +19,7 @@ WEB_SEARCH_TOOL_NAMES = [
     "tavily_extract_web_page",
     "web_search_bocha",
     "web_search_brave",
+    "web_search_context_dev",
     "web_search_firecrawl",
     "firecrawl_extract_web_page",
     "web_search_exa",
@@ -106,6 +107,7 @@ _DEEPSEEK_RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({401, 402, 429})
 _TAVILY_KEY_ROTATOR = _KeyRotator("websearch_tavily_key", "Tavily")
 _BOCHA_KEY_ROTATOR = _KeyRotator("websearch_bocha_key", "BoCha")
 _BRAVE_KEY_ROTATOR = _KeyRotator("websearch_brave_key", "Brave")
+_CONTEXT_DEV_KEY_ROTATOR = _KeyRotator("websearch_context_dev_key", "Context.dev")
 _FIRECRAWL_KEY_ROTATOR = _KeyRotator("websearch_firecrawl_key", "Firecrawl")
 _EXA_KEY_ROTATOR = _KeyRotator("websearch_exa_key", "Exa")
 _ANYSEARCH_KEY_ROTATOR = _KeyRotator("websearch_anysearch_key", "AnySearch")
@@ -1399,6 +1401,122 @@ class BraveWebSearchTool(FunctionTool[AstrAgentContext]):
 
 
 @pydantic_dataclass
+class ContextDevWebSearchTool(FunctionTool[AstrAgentContext]):
+    name: str = "web_search_context_dev"
+    description: str = "Search the public web for pages and summaries with Context.dev."
+    parameters: dict = Field(
+        default_factory=lambda: {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Search query, up to 500 characters.",
+                    "maxLength": 500,
+                },
+            },
+            "required": ["query"],
+        }
+    )
+
+    async def call(self, context, **kwargs) -> ToolExecResult:
+        """Search the web using the current AstrBot profile's Context.dev keys.
+
+        Args:
+            context: Runtime context for the current conversation.
+            **kwargs: Tool arguments containing the search query.
+
+        Returns:
+            Citation-ready results or an error message.
+        """
+        _, provider_settings, _ = _get_runtime(context)
+        configured_keys = provider_settings.get("websearch_context_dev_key")
+        keys = (
+            [
+                key.strip()
+                for key in configured_keys
+                if isinstance(key, str) and key.strip()
+            ]
+            if isinstance(configured_keys, list)
+            else []
+        )
+        if not keys:
+            return "Error: Context.dev API key is not configured in AstrBot."
+
+        query = kwargs.get("query")
+        query = query.strip() if isinstance(query, str) else ""
+        if not 1 <= len(query) <= 500:
+            return "Error: Context.dev requires a search query of 1 to 500 characters."
+
+        result_limit = 5
+        settings = {"websearch_context_dev_key": keys}
+        tried_keys: set[str] = set()
+        try:
+            async with aiohttp.ClientSession(trust_env=True) as session:
+                for _ in range(len(set(keys))):
+                    key = await _CONTEXT_DEV_KEY_ROTATOR.get(settings, tried_keys)
+                    async with session.post(
+                        "https://api.context.dev/v1/search",
+                        json={
+                            "query": query,
+                            "index": {"id": "web"},
+                            "limit": result_limit,
+                        },
+                        headers={"Authorization": f"Bearer {key}"},
+                        timeout=aiohttp.ClientTimeout(total=20),
+                        allow_redirects=False,
+                    ) as response:
+                        if response.status == 401:
+                            continue
+                        if response.status != 200:
+                            return f"Error: Context.dev web search failed (HTTP {response.status})."
+                        data = await response.json()
+                        break
+                else:
+                    return "Error: Context.dev rejected the configured API keys (HTTP 401)."
+        except (aiohttp.ClientError, TimeoutError, ValueError):
+            return "Error: Context.dev web search could not read the API response."
+
+        rows = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            return "Error: Context.dev web search returned an invalid response."
+        results = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            title, url, snippet = (
+                row.get("title"),
+                row.get("url"),
+                row.get("description"),
+            )
+            if not (
+                isinstance(title, str)
+                and isinstance(url, str)
+                and isinstance(snippet, str)
+            ):
+                continue
+            if "\\" in url or any(
+                char.isspace() or ord(char) < 32 or ord(char) == 127 for char in url
+            ):
+                continue
+            try:
+                parsed = urlsplit(url)
+                if (
+                    parsed.scheme not in {"http", "https"}
+                    or not parsed.hostname
+                    or parsed.username is not None
+                    or parsed.port == 0
+                    or any(char in parsed.netloc for char in "%<>^|")
+                ):
+                    continue
+            except ValueError:
+                continue
+            results.append(SearchResult(title=title, url=url, snippet=snippet))
+            if len(results) == result_limit:
+                break
+        return _search_result_payload(results)
+
+
+@pydantic_dataclass
 class FirecrawlWebSearchTool(FunctionTool[AstrAgentContext]):
     name: str = "web_search_firecrawl"
     description: str = (
@@ -2276,6 +2394,7 @@ __all__ = [
     "BaiduWebSearchTool",
     "BochaWebSearchTool",
     "BraveWebSearchTool",
+    "ContextDevWebSearchTool",
     "DeepSeekFetchWebPageTool",
     "DeepSeekWebSearchTool",
     "ExaGetContentsTool",

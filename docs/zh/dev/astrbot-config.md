@@ -64,6 +64,7 @@ AstrBot 默认配置如下：
         "websearch_tavily_key": [],
         "websearch_bocha_key": [],
         "websearch_brave_key": [],
+        "websearch_context_dev_key": [],
         "websearch_deepseek_key": [],
         "websearch_serpapi_key": [],
         "web_search_link": False,
@@ -295,7 +296,7 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 
 #### `provider_settings.websearch_provider`
 
-网页搜索提供商类型。默认为 `tavily`。目前支持 `serpapi`、`deepseek`、`tavily`、`bocha`、`baidu_ai_search`、`brave`、`firecrawl`、`exa`、`anysearch`。
+网页搜索提供商类型。默认为 `tavily`。目前支持 `serpapi`、`deepseek`、`tavily`、`bocha`、`baidu_ai_search`、`brave`、`firecrawl`、`exa`、`anysearch`、`context_dev`。
 
 - `serpapi`：使用 SerpApi Google Search、Google News、Google Images Light、Google Finance 和 Google Scholar。
 - `deepseek`：使用 DeepSeek Search API。
@@ -306,6 +307,7 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 - `firecrawl`：使用 Firecrawl Search API。
 - `exa`：使用 Exa Search API。
 - `anysearch`：使用 AnySearch API。
+- `context_dev`：使用 Context.dev 网页搜索 API。
 
 #### `provider_settings.websearch_tavily_key`
 
@@ -318,6 +320,10 @@ BoCha 搜索引擎的 API Key 列表。使用 `bocha` 作为网页搜索提供�
 #### `provider_settings.websearch_brave_key`
 
 Brave 搜索引擎的 API Key 列表。使用 `brave` 作为网页搜索提供商时需要填写。
+
+#### `provider_settings.websearch_context_dev_key`
+
+Context.dev API Key 列表。使用 `context_dev` 作为网页搜索提供商时需要填写。每个 Key 都必须具备搜索权限（`data:execute`）。多个 Key 会轮询使用，收到 HTTP 401 时会尝试下一个 Key；权限不足、额度用尽或触发限流时不会重试。
 
 #### `provider_settings.websearch_firecrawl_key`
 

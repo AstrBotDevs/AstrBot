@@ -27,7 +27,7 @@
 
 ## 选择搜索提供商
 
-当前支持以下九种接入方式。先选一个完成配置即可，无需同时申请所有服务。
+先选择以下任一提供商完成配置即可，无需同时申请所有服务。
 
 | 提供商 | Key 申请入口 | AstrBot 提供的能力 |
 | --- | --- | --- |
@@ -40,8 +40,11 @@
 | <span id="firecrawl">Firecrawl</span> | [Firecrawl](https://firecrawl.dev/) | 网页搜索、按 URL 提取网页正文 |
 | <span id="exa">Exa</span> | [Exa 控制台](https://dashboard.exa.ai/) | 关键词或语义搜索、按 URL 获取正文，支持域名、日期等筛选 |
 | <span id="anysearch">AnySearch</span> | [AnySearch 控制台](https://anysearch.com/console/api-keys) | 通用搜索，以及学术、代码文档、金融、法律等垂直领域检索 |
+| <span id="context-dev">Context.dev</span> | [Context.dev API Key 管理](https://www.context.dev/dashboard/api-keys) | 网页搜索，返回标题、链接和摘要 |
 
 AnySearch 的 Key 留空时会使用匿名模式，服务提供每日免费额度。其他提供商需要填写相应的 Key。服务的额度、收费、可用地区和授权方式以各自官网为准。
+
+如需使用 Context.dev，请在「网页搜索提供商」中选择 `Context.dev`，并为当前配置文件填写 Context.dev API Key。每个 Key 都必须具备搜索权限；如使用受限 Key，请开启 [Data APIs: Use (`data:execute`)](https://docs.context.dev/account/api-keys.md#choose-permissions)。模型调用该工具时，AstrBot 会向 Context.dev 发送搜索词。该提供商支持网页搜索，不支持读取指定 URL 的正文。
 
 DeepSeek Search API 的配置与专属示例见 [网页搜索 → DeepSeek Search API](./websearch/deepseek.md)，包含 Key 获取、搜索筛选、网页正文提取和账号限速说明。
 

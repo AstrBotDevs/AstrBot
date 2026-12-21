@@ -64,6 +64,7 @@ The default AstrBot configuration is as follows:
         "websearch_tavily_key": [],
         "websearch_bocha_key": [],
         "websearch_brave_key": [],
+        "websearch_context_dev_key": [],
         "websearch_deepseek_key": [],
         "websearch_serpapi_key": [],
         "web_search_link": False,
@@ -295,7 +296,7 @@ Whether to enable AstrBot's built-in web search capability. Default is `false`. 
 
 #### `provider_settings.websearch_provider`
 
-Web search provider type. Default is `tavily`. Currently supports `serpapi`, `deepseek`, `tavily`, `bocha`, `baidu_ai_search`, `brave`, `firecrawl`, `exa`, and `anysearch`.
+Web search provider type. Default is `tavily`. Currently supports `serpapi`, `deepseek`, `tavily`, `bocha`, `baidu_ai_search`, `brave`, `firecrawl`, `exa`, `anysearch`, and `context_dev`.
 
 - `serpapi`: Uses SerpApi Google Search, Google News, Google Images Light, Google Finance, and Google Scholar.
 - `deepseek`: Uses the DeepSeek Search API.
@@ -306,6 +307,7 @@ Web search provider type. Default is `tavily`. Currently supports `serpapi`, `de
 - `firecrawl`: Uses the Firecrawl Search API.
 - `exa`: Uses the Exa Search API.
 - `anysearch`: Uses the AnySearch API.
+- `context_dev`: Uses the Context.dev web search API.
 
 #### `provider_settings.websearch_tavily_key`
 
@@ -318,6 +320,10 @@ API Key list for the BoCha search engine. Required when using `bocha` as the web
 #### `provider_settings.websearch_brave_key`
 
 API Key list for the Brave search engine. Required when using `brave` as the web search provider.
+
+#### `provider_settings.websearch_context_dev_key`
+
+Context.dev API key list. Required when using `context_dev` as the web search provider. Every key must permit search (`data:execute`). Multiple keys rotate, and HTTP 401 tries the next configured key. Permission, quota, and rate limit failures are not retried.
 
 #### `provider_settings.websearch_firecrawl_key`
 

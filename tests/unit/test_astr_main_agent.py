@@ -637,6 +637,20 @@ class TestApplyKb:
 class TestRuntimeToolInjection:
     """Tests for runtime tool injection paths."""
 
+    @pytest.mark.parametrize("enabled", [False, True])
+    def test_context_dev_registers_only_when_enabled(self, mock_event, enabled):
+        req = ProviderRequest()
+        mock_event.get_platform_name.return_value = "webchat"
+
+        instructions = web_search_build.apply_web_search(
+            req, {"web_search": enabled, "websearch_provider": "context_dev"}, mock_event
+        )
+
+        assert (req.func_tool.names() if req.func_tool else []) == (
+            ["web_search_context_dev"] if enabled else []
+        )
+        assert (web_search_build.WEB_SEARCH_CITATION_PROMPT in instructions) is enabled
+
     @pytest.mark.asyncio
     async def test_serpapi_injects_all_search_tools(self, mock_event, mock_context):
         """Verify all configured SerpApi tools reach the model request."""

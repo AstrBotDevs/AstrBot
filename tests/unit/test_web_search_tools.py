@@ -678,6 +678,144 @@ def _context_with_provider_settings(provider_settings):
     return SimpleNamespace(context=agent_context)
 
 
+@pytest.mark.asyncio
+async def test_context_dev_maps_citable_results_after_invalid_key(monkeypatch):
+    responses = iter(
+        [
+            _FakeFirecrawlResponse(status=401),
+            _FakeFirecrawlResponse(
+                json_data={
+                    "results": [
+                        {
+                            "title": "Example Domain",
+                            "url": "https://example.com/",
+                            "description": "Documentation example.",
+                            "published_at": None,
+                            "entities": [],
+                        },
+                    ],
+                    "next_cursor": None,
+                    "request_id": "fixture-request",
+                }
+            ),
+        ]
+    )
+    requests = []
+
+    def post(url, **kwargs):
+        requests.append((url, kwargs))
+        return next(responses)
+
+    session = _FakeAnysearchSession(None)
+    monkeypatch.setattr(session, "post", post)
+    monkeypatch.setattr(tools.aiohttp, "ClientSession", lambda **kwargs: session)
+    monkeypatch.setattr(tools._CONTEXT_DEV_KEY_ROTATOR, "index", 0)
+    context = _context_with_provider_settings(
+        {"websearch_context_dev_key": [None, 42, " fixture-expired ", "fixture-working"]}
+    )
+
+    output = await tools.ContextDevWebSearchTool().call(context, query="Example Domain")
+
+    assert [kwargs["headers"]["Authorization"] for _, kwargs in requests] == [
+        "Bearer fixture-expired",
+        "Bearer fixture-working",
+    ]
+    for url, kwargs in requests:
+        assert url == "https://api.context.dev/v1/search"
+        assert kwargs["json"] == {
+            "query": "Example Domain",
+            "index": {"id": "web"},
+            "limit": 5,
+        }
+        assert kwargs["allow_redirects"] is False
+    (result,) = json.loads(output)["results"]
+    assert result == {
+        "title": "Example Domain",
+        "url": "https://example.com/",
+        "snippet": "Documentation example.",
+        "index": result["index"],
+    }
+    assert result["index"].endswith(".1")
+
+
+@pytest.mark.asyncio
+async def test_context_dev_drops_malformed_citations_and_caps_results(monkeypatch):
+    valid = {
+        "title": "Example",
+        "url": "https://example.com",
+        "description": "Example page.",
+    }
+    good = [{**valid, "url": f"https://example.com/{i}"} for i in range(6)]
+    invalid_urls = [
+        "javascript:void(0)",
+        "https:///missing-host",
+        "https://user:password@example.com",
+        "https://@example.com",
+        "https://[unclosed",
+        "https://example.com:65536",
+        "https://exa mple.com",
+        "https://example.com\\foo",
+        "https://exa%00mple.com",
+    ]
+    rows = [
+        None,
+        {**valid, "title": 42},
+        {**valid, "description": {"text": "not a string"}},
+        {**valid, "url": ["https://example.com"]},
+        *[{**valid, "url": url} for url in invalid_urls],
+        *good,
+    ]
+    response = _FakeFirecrawlResponse(json_data={"results": rows})
+    session = _FakeAnysearchSession(response)
+    monkeypatch.setattr(session, "post", lambda url, **kwargs: response)
+    monkeypatch.setattr(tools.aiohttp, "ClientSession", lambda **kwargs: session)
+    context = _context_with_provider_settings({"websearch_context_dev_key": ["fixture"]})
+
+    output = await tools.ContextDevWebSearchTool().call(context, query="Example Domain")
+
+    assert [row["url"] for row in json.loads(output)["results"]] == [
+        row["url"] for row in good[:5]
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keys", [None, "fixture-not-a-list", [], [None, " "]])
+async def test_context_dev_missing_key_does_not_send_query(monkeypatch, keys):
+    def no_session(**kwargs):
+        pytest.fail("An unauthenticated search must not reach Context.dev.")
+
+    monkeypatch.setattr(tools.aiohttp, "ClientSession", no_session)
+    context = _context_with_provider_settings({"websearch_context_dev_key": keys})
+
+    output = await tools.ContextDevWebSearchTool().call(context, query="Example Domain")
+
+    assert output == "Error: Context.dev API key is not configured in AstrBot."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [302, 402, 403, 429, 503])
+async def test_context_dev_http_error_does_not_retry_or_expose_body(monkeypatch, status):
+    requests = 0
+
+    def post(url, **kwargs):
+        nonlocal requests
+        requests += 1
+        return _FakeFirecrawlResponse(status=status, text_data="fixture-sensitive-body")
+
+    session = _FakeAnysearchSession(None)
+    monkeypatch.setattr(session, "post", post)
+    monkeypatch.setattr(tools.aiohttp, "ClientSession", lambda **kwargs: session)
+    monkeypatch.setattr(tools._CONTEXT_DEV_KEY_ROTATOR, "index", 0)
+    context = _context_with_provider_settings(
+        {"websearch_context_dev_key": ["fixture-key", "fixture-unused"]}
+    )
+
+    output = await tools.ContextDevWebSearchTool().call(context, query="Example Domain")
+
+    assert output == f"Error: Context.dev web search failed (HTTP {status})."
+    assert requests == 1
+
+
 # --- Tavily tool tests ---
 
 

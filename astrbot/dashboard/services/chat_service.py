@@ -342,6 +342,7 @@ def extract_web_search_refs(accumulated_text: str, accumulated_parts: list) -> d
         "web_search_tavily",
         "web_search_bocha",
         "web_search_brave",
+        "web_search_context_dev",
         "web_search_deepseek",
         "web_search_serpapi",
         "news_search_serpapi",

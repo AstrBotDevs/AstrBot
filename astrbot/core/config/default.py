@@ -152,6 +152,7 @@ DEFAULT_CONFIG = {
         "websearch_tavily_key": [],
         "websearch_bocha_key": [],
         "websearch_brave_key": [],
+        "websearch_context_dev_key": [],
         "websearch_baidu_app_builder_key": "",
         "websearch_firecrawl_key": [],
         "websearch_exa_key": [],
@@ -3888,6 +3889,7 @@ CONFIG_METADATA_3 = {
                             "firecrawl",
                             "exa",
                             "anysearch",
+                            "context_dev",
                         ],
                         "labels": [
                             "SerpApi",
@@ -3899,10 +3901,12 @@ CONFIG_METADATA_3 = {
                             "Firecrawl",
                             "Exa",
                             "AnySearch",
+                            "Context.dev",
                         ],
                         "subtitles": [
                             "Google 网页、新闻、图片、学术和财经搜索",
                             "DeepSeek 官方搜索接口",
+                            "",
                             "",
                             "",
                             "",
@@ -3956,6 +3960,17 @@ CONFIG_METADATA_3 = {
                         "secret": True,
                         "condition": {
                             "provider_settings.websearch_provider": "firecrawl",
+                            "provider_settings.web_search": True,
+                        },
+                    },
+                    "provider_settings.websearch_context_dev_key": {
+                        "description": "Context.dev API Key",
+                        "type": "list",
+                        "items": {"type": "string"},
+                        "hint": "需要 API Key。可添加多个 Key 进行轮询。",
+                        "secret": True,
+                        "condition": {
+                            "provider_settings.websearch_provider": "context_dev",
                             "provider_settings.web_search": True,
                         },
                     },

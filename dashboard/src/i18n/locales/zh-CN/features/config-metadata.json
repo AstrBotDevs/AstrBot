@@ -230,11 +230,13 @@
             "Brave",
             "Firecrawl",
             "Exa",
-            "AnySearch"
+            "AnySearch",
+            "Context.dev"
           ],
           "subtitles": [
             "Google 网页、新闻、图片、学术和财经搜索",
             "DeepSeek 官方搜索接口",
+            "",
             "",
             "",
             "",
@@ -255,6 +257,10 @@
         "websearch_brave_key": {
           "description": "Brave Search API Key",
           "hint": "可添加多个 Key 进行轮询。"
+        },
+        "websearch_context_dev_key": {
+          "description": "Context.dev API Key",
+          "hint": "需要 API Key。可添加多个 Key 进行轮询。"
         },
         "websearch_firecrawl_key": {
           "description": "Firecrawl API Key",

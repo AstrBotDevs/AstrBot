@@ -214,11 +214,13 @@
             "Brave",
             "Firecrawl",
             "Exa",
-            "AnySearch"
+            "AnySearch",
+            "Context.dev"
           ],
           "subtitles": [
             "Google web, news, image, scholar, and finance search",
             "Official DeepSeek search API",
+            "",
             "",
             "",
             "",
@@ -239,6 +241,10 @@
         "websearch_brave_key": {
           "description": "Brave Search API Key",
           "hint": "Multiple keys can be added for rotation."
+        },
+        "websearch_context_dev_key": {
+          "description": "Context.dev API Key",
+          "hint": "An API key is required. Multiple keys can be added for rotation."
         },
         "websearch_firecrawl_key": {
           "description": "Firecrawl API Key",

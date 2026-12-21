@@ -6,6 +6,7 @@ from astrbot.core.astr_agent_runtime.tools.web_search_tools import (
     BaiduWebSearchTool,
     BochaWebSearchTool,
     BraveWebSearchTool,
+    ContextDevWebSearchTool,
     DeepSeekFetchWebPageTool,
     DeepSeekWebSearchTool,
     ExaGetContentsTool,
@@ -29,6 +30,7 @@ WEB_SEARCH_CITATION_TOOL_NAMES = frozenset(
         "web_search_tavily",
         "web_search_bocha",
         "web_search_brave",
+        "web_search_context_dev",
         "web_search_exa",
         "web_search_anysearch",
         "web_search_deepseek",
@@ -77,6 +79,8 @@ def apply_web_search(
             req.func_tool.add_tool(BochaWebSearchTool())
         elif provider == "brave":
             req.func_tool.add_tool(BraveWebSearchTool())
+        elif provider == "context_dev":
+            req.func_tool.add_tool(ContextDevWebSearchTool())
         elif provider == "firecrawl":
             req.func_tool.add_tool(FirecrawlWebSearchTool())
             req.func_tool.add_tool(FirecrawlExtractWebPageTool())

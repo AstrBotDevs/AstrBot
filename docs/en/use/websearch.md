@@ -27,7 +27,7 @@ These settings belong to the selected profile. Changing `default` does not enabl
 
 ## Choose a search provider
 
-AstrBot supports nine providers. Configure one to start; you do not need an account with every service.
+Configure one provider to start; you do not need an account with every service.
 
 | Provider | Get a key | Capabilities available in AstrBot |
 | --- | --- | --- |
@@ -40,8 +40,11 @@ AstrBot supports nine providers. Configure one to start; you do not need an acco
 | <span id="firecrawl">Firecrawl</span> | [Firecrawl](https://firecrawl.dev/) | Web search and page content extraction from a URL |
 | <span id="exa">Exa</span> | [Exa dashboard](https://dashboard.exa.ai/) | Keyword or semantic search, page contents, and filters such as domain and date |
 | <span id="anysearch">AnySearch</span> | [AnySearch console](https://anysearch.com/console/api-keys) | General search and specialized retrieval for research, code documentation, finance, legal information, and other domains |
+| <span id="context-dev">Context.dev</span> | [Context.dev API keys](https://www.context.dev/dashboard/api-keys) | Web search with result titles, links, and summaries |
 
 AnySearch uses anonymous mode with a daily free quota when its key list is empty. Other providers require their own keys. Check each service's website for current quotas, pricing, regional availability, and authorization requirements.
+
+To use Context.dev, select `Context.dev` from `Web Search Provider` and enter a Context.dev API key for the profile. Every configured key must permit search. For a restricted key, grant [Data APIs: Use (`data:execute`)](https://docs.context.dev/account/api-keys.md#choose-permissions). When the model uses this tool, AstrBot sends the search query to Context.dev. This provider searches the web; it does not read a specific URL.
 
 See [Web Search → DeepSeek Search API](./websearch/deepseek.md) for API keys, setup, search filters, page extraction, account rate limits, and examples.
 

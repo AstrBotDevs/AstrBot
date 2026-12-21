@@ -302,11 +302,13 @@
                         "Brave",
                         "Firecrawl",
                         "Exa",
-                        "AnySearch"
+                        "AnySearch",
+                        "Context.dev"
                     ],
                     "subtitles": [
                         "Веб-поиск, новости, изображения, научные публикации и финансы Google",
                         "Официальный поисковый API DeepSeek",
+                        "",
                         "",
                         "",
                         "",
@@ -327,6 +329,10 @@
                 "websearch_brave_key": {
                     "description": "API-ключ Brave Search",
                     "hint": "Можно добавить несколько ключей для ротации."
+                },
+                "websearch_context_dev_key": {
+                    "description": "API-ключ Context.dev",
+                    "hint": "Требуется API-ключ. Можно добавить несколько ключей для ротации."
                 },
                 "websearch_firecrawl_key": {
                     "description": "API-ключ Firecrawl",
