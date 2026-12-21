@@ -60,13 +60,13 @@ AstrBot 是一個開源的一站式 Agent 聊天機器人平台，可接入主�
 
 ### 一鍵部署
 
-**macOS / Linux / WSL**
+macOS / Linux / WSL:
 
 ```bash
 curl -fsSL https://docs.astrbot.app/install.sh | bash
 ```
 
-**Windows（PowerShell）**
+Windows (PowerShell):
 
 ```powershell
 irm https://docs.astrbot.app/install.ps1 | iex
@@ -200,7 +200,7 @@ uv run ruff check .
 
 ### QQ 群組
 
-我們有 15 個以上的交流群，詳情請參閱[社群](https://docs.astrbot.app/community.html)。
+我們有 18 個以上的交流群，詳情請參閱[社群](https://docs.astrbot.app/community.html)。
 
 ### Discord 群組
 

@@ -60,13 +60,13 @@ AstrBot をワンクリックで 24 時間稼働させたいものの、サー�
 
 ### ワンクリックデプロイ
 
-**macOS / Linux / WSL**
+macOS / Linux / WSL:
 
 ```bash
 curl -fsSL https://docs.astrbot.app/install.sh | bash
 ```
 
-**Windows（PowerShell）**
+Windows (PowerShell):
 
 ```powershell
 irm https://docs.astrbot.app/install.ps1 | iex
@@ -201,7 +201,7 @@ uv run ruff check .
 
 ### QQ グループ
 
-15 以上のチャットグループがあります。詳細は[コミュニティ](https://docs.astrbot.app/community.html)をご覧ください。
+18 以上のチャットグループがあります。詳細は[コミュニティ](https://docs.astrbot.app/community.html)をご覧ください。
 
 ### Discord サーバー
 
