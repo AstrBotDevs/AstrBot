@@ -777,25 +777,6 @@ class TelegramPlatformEvent(AstrMessageEvent):
             nonlocal delta
             delta += t
 
-        async def _flush_oversized_segments() -> None:
-            nonlocal delta, message_id, current_content, last_edit_time
-            while len(delta) > self.MAX_MESSAGE_LENGTH:
-                segment = delta[: self.MAX_MESSAGE_LENGTH]
-                if message_id is not None:
-                    await self.client.edit_message_text(
-                        text=segment,
-                        chat_id=payload["chat_id"],
-                        message_id=message_id,
-                    )
-                else:
-                    msg = await self.client.send_message(
-                        text=segment, **cast(Any, payload)
-                    )
-                    message_id = msg.message_id
-                current_content = segment
-                delta = delta[self.MAX_MESSAGE_LENGTH :]
-                message_id = None
-                last_edit_time = asyncio.get_running_loop().time()
             text_changed.set()  # 唤醒发送循环
 
         try:
@@ -860,6 +841,25 @@ class TelegramPlatformEvent(AstrMessageEvent):
         def _append_text(t: str) -> None:
             nonlocal delta
             delta += t
+
+        async def _flush_oversized_segments() -> None:
+            nonlocal delta, message_id, current_content
+            while len(delta) > self.MAX_MESSAGE_LENGTH:
+                segment = delta[: self.MAX_MESSAGE_LENGTH]
+                if message_id is not None:
+                    await self.client.edit_message_text(
+                        text=segment,
+                        chat_id=payload["chat_id"],
+                        message_id=message_id,
+                    )
+                else:
+                    msg = await self.client.send_message(
+                        text=segment, **cast(Any, payload)
+                    )
+                    message_id = msg.message_id
+                current_content = segment
+                delta = delta[self.MAX_MESSAGE_LENGTH :]
+                message_id = None
 
         async for chain in generator:
             if not isinstance(chain, MessageChain):
