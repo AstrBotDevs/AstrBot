@@ -38,8 +38,8 @@ class Document(BaseDocModel, table=True):
     text: str = Field(nullable=False)
     metadata_: str | None = Field(default=None, sa_column=Column("metadata", Text))
     # Retain the legacy local timestamps without reinterpreting them as UTC.
-    created_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=False))
-    updated_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=False))
+    created_at: datetime | None = Field(default=None, sa_type=DateTime)
+    updated_at: datetime | None = Field(default=None, sa_type=DateTime)
 
 
 class DocumentStorage:
@@ -338,10 +338,10 @@ class DocumentStorage:
             import json
 
             documents = []
-            for doc_id, text, metadata in zip(doc_ids, texts, metadatas):
+            for doc_id, doc_text, metadata in zip(doc_ids, texts, metadatas):
                 document = Document(
                     doc_id=doc_id,
-                    text=text,
+                    text=doc_text,
                     metadata_=json.dumps(metadata),
                     created_at=datetime.now(),
                     updated_at=datetime.now(),

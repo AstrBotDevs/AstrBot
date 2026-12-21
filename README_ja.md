@@ -60,13 +60,13 @@ AstrBot をワンクリックで 24 時間稼働させたいものの、サー�
 
 ### ワンクリックデプロイ
 
-**macOS / Linux / WSL**
+macOS / Linux / WSL:
 
 ```bash
 curl -fsSL https://docs.astrbot.app/install.sh | bash
 ```
 
-**Windows（PowerShell）**
+Windows (PowerShell):
 
 ```powershell
 irm https://docs.astrbot.app/install.ps1 | iex
@@ -114,6 +114,7 @@ AstrBot をよく使うチャットプラットフォームに接続できます
 |---------|---------------|
 | QQ | 公式 |
 | OneBot v11 プロトコル実装 | 公式 |
+| 個人 WeChat | 公式 |
 | Telegram | 公式 |
 | WeChat Work アプリケーション & WeChat Work インテリジェントボット | 公式 |
 | WeChat 公式アカウント | 公式 |
@@ -184,19 +185,23 @@ Issue を確認したり、PR(プルリクエスト)のレビューを手伝う�
 
 ### 開発環境
 
-AstrBot はコードのフォーマットとチェックに `ruff` を使用しています。
+AstrBot は依存関係の管理に `uv`、コードのフォーマットとチェックに `ruff` を使用しています。
 
 ```bash
 git clone https://github.com/AstrBotDevs/AstrBot
+cd AstrBot
+uv sync --group dev
 pip install pre-commit
 pre-commit install
+uv run ruff format .
+uv run ruff check .
 ```
 
 ## 🌍 コミュニティ
 
 ### QQ グループ
 
-15 以上のチャットグループがあります。詳細は[コミュニティ](https://docs.astrbot.app/community.html)をご覧ください。
+18 以上のチャットグループがあります。詳細は[コミュニティ](https://docs.astrbot.app/community.html)をご覧ください。
 
 ### Discord サーバー
 

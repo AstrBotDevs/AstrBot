@@ -21,11 +21,20 @@ from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
 
 from .fs import _read_allowed_roots, _write_allowed_roots
 from .util import (
+    LOCAL_NETWORK_POLICY_NOTICE,
     check_local_execution_permission,
     get_local_permission_policy,
     is_local_runtime,
     workspace_root_for_context,
 )
+
+
+def _shell_failed(result: dict[str, Any]) -> bool:
+    status = result.get("status")
+    return status in {"failed", "timed_out"} or (
+        status not in {"terminated", "output_limited"}
+        and result.get("exit_code") not in (None, 0)
+    )
 
 
 def _quote_redirect_path(path: str, *, local_runtime: bool) -> str:
@@ -172,6 +181,9 @@ class ExecuteShellTool(FunctionTool):
                     **sandbox_roots,
                 )
                 elapsed_seconds = monotonic() - started_at
+                network_restricted = bool(
+                    local_policy and not local_policy.allow_network
+                )
                 if result.get("session_closed") and result.get("status") in {
                     "completed",
                     "failed",
@@ -181,7 +193,14 @@ class ExecuteShellTool(FunctionTool):
                         f"(wall time: {elapsed_seconds:.2f}s)."
                     )
                     output = f"{result['stdout']}{result['stderr']}"
-                    return f"{message}\nOutput:\n{output}"
+                    notice = (
+                        f"\n{LOCAL_NETWORK_POLICY_NOTICE}"
+                        if network_restricted and _shell_failed(result)
+                        else ""
+                    )
+                    return f"{message}{notice}\nOutput:\n{output}"
+                if network_restricted and _shell_failed(result):
+                    result = {"policy_notice": LOCAL_NETWORK_POLICY_NOTICE, **result}
                 return json.dumps(result, ensure_ascii=False)
 
             effective_background = background and not _is_self_detached_command(command)
@@ -212,7 +231,12 @@ class ExecuteShellTool(FunctionTool):
             return json.dumps(result, ensure_ascii=False)
         except Exception as e:
             detail = str(e) or type(e).__name__
-            return f"Error executing command: {detail}"
+            suffix = (
+                f"\n{LOCAL_NETWORK_POLICY_NOTICE}"
+                if local_policy and not local_policy.allow_network
+                else ""
+            )
+            return f"Error executing command: {detail}{suffix}"
 
 
 @dataclass
@@ -373,7 +397,7 @@ class ShellSessionTool(FunctionTool):
         Returns:
             JSON session operation result or a user-facing error.
         """
-        _, permission_error = check_local_execution_permission(
+        local_policy, permission_error = check_local_execution_permission(
             context,
             "Shell session management",
         )
@@ -457,10 +481,21 @@ class ShellSessionTool(FunctionTool):
                     )
                 else:
                     return f"Error managing shell session: unsupported action {action}."
+            if (
+                local_policy
+                and not local_policy.allow_network
+                and _shell_failed(result)
+            ):
+                result = {"policy_notice": LOCAL_NETWORK_POLICY_NOTICE, **result}
             return json.dumps(result, ensure_ascii=False)
         except Exception as exc:
             detail = str(exc) or type(exc).__name__
-            return f"Error managing shell session: {detail}"
+            suffix = (
+                f"\n{LOCAL_NETWORK_POLICY_NOTICE}"
+                if local_policy and not local_policy.allow_network
+                else ""
+            )
+            return f"Error managing shell session: {detail}{suffix}"
 
 
 def _is_self_detached_command(command: str) -> bool:

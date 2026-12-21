@@ -9,7 +9,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from sqlalchemy import insert, literal
+from sqlalchemy import SQLColumnExpression, insert, literal
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import col, delete, func, select, text, update
@@ -223,20 +223,40 @@ def reconcile_history(
                 entries.append({"id": identity, "message": deepcopy(message)})
     else:
         identity = new_event_id()
+        preserved_prefix = 0
+        if reason == "compaction":
+            while (
+                preserved_prefix < len(entries)
+                and preserved_prefix < len(projected)
+                and entries[preserved_prefix]["message"] == projected[preserved_prefix]
+                and projected[preserved_prefix].get("role") == "system"
+            ):
+                preserved_prefix += 1
         retained_ids = defaultdict(deque)
-        for entry in entries:
+        for entry in entries[preserved_prefix:]:
             retained_ids[json.dumps(entry["message"], sort_keys=True)].append(
                 entry["id"]
             )
+        if reason == "compaction":
+            # Compaction keeps recent turns, so discard the oldest surplus IDs.
+            kept_counts = Counter(
+                json.dumps(message, sort_keys=True)
+                for message in projected[preserved_prefix:]
+            )
+            for body, ids in retained_ids.items():
+                for _ in range(len(ids) - kept_counts[body]):
+                    ids.popleft()
+        prefix_ids = deque(entry["id"] for entry in entries[:preserved_prefix])
         entries = []
         raw_entries = []
         for original, message, _ in raw_history:
-            matches = (
-                retained_ids[json.dumps(message, sort_keys=True)]
-                if message is not None
-                else None
-            )
-            message_id = matches.popleft() if matches else new_event_id()
+            if message is None:
+                message_id = new_event_id()
+            elif prefix_ids:
+                message_id = prefix_ids.popleft()
+            else:
+                matches = retained_ids[json.dumps(message, sort_keys=True)]
+                message_id = matches.popleft() if matches else new_event_id()
             raw_entries.append({"id": message_id, "message": deepcopy(original)})
             if message is not None:
                 entries.append({"id": message_id, "message": deepcopy(message)})
@@ -282,7 +302,9 @@ class ConversationAppendResult:
     replayed: bool = False
 
 
-def conversation_revision_columns(owner=ConversationV3.id):
+def conversation_revision_columns(
+    owner: SQLColumnExpression[int | None] = col(ConversationV3.id),
+):
     """Build indexed revision expressions for a metadata or batch query.
 
     Args:
@@ -294,7 +316,7 @@ def conversation_revision_columns(owner=ConversationV3.id):
     head = (
         select(ConversationEvent.seq)
         .where(ConversationEvent.conversation_ref == owner)
-        .order_by(ConversationEvent.seq.desc())
+        .order_by(col(ConversationEvent.seq).desc())
         .limit(1)
         .correlate_except(ConversationEvent)
         .scalar_subquery()
@@ -305,7 +327,7 @@ def conversation_revision_columns(owner=ConversationV3.id):
             ConversationEvent.conversation_ref == owner,
             text("type IN ('message.appended', 'context.rebased')"),
         )
-        .order_by(ConversationEvent.seq.desc())
+        .order_by(col(ConversationEvent.seq).desc())
         .limit(1)
         .correlate_except(ConversationEvent)
         .scalar_subquery()
@@ -348,8 +370,7 @@ class ConversationStore:
         Returns:
             Newly committed metadata.
         """
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        async with self.db.write_transaction() as session:
             inherited = None
             if source_event_id:
                 source = (
@@ -433,7 +454,6 @@ class ConversationStore:
                 session.add(baseline)
             conv.updated_at = updated_at or created_at or conv.updated_at
             flag_modified(conv, "updated_at")
-            await session.commit()
             return conv
 
     async def project(
@@ -477,7 +497,7 @@ class ConversationStore:
                 baseline_lookup.type == "context.rebased",
                 baseline_lookup.seq <= ConversationEvent.seq,
             )
-            .order_by(baseline_lookup.seq.desc())
+            .order_by(col(baseline_lookup.seq).desc())
             .limit(1)
             .correlate(ConversationEvent)
             .scalar_subquery()
@@ -533,7 +553,7 @@ class ConversationStore:
                 ConversationEvent.seq <= target.seq,
                 col(ConversationEvent.type).in_(CONTEXT_TYPES),
             )
-            .order_by(ConversationEvent.seq)
+            .order_by(col(ConversationEvent.seq))
         )
         stream = await session.stream_scalars(query)
         async for event in stream:
@@ -585,7 +605,7 @@ class ConversationStore:
                     lookup.type == "context.rebased",
                     lookup.seq <= ConversationEvent.seq,
                 )
-                .order_by(lookup.seq.desc())
+                .order_by(col(lookup.seq).desc())
                 .limit(1)
                 .correlate(ConversationEvent)
                 .scalar_subquery()
@@ -598,8 +618,8 @@ class ConversationStore:
                             ConversationEvent.conversation_ref,
                             ConversationEvent.type,
                             ConversationEvent.version,
-                            baseline.version.label("baseline_version"),
-                            baseline.payload.is_(None).label("pruned"),
+                            col(baseline.version).label("baseline_version"),
+                            col(baseline.payload).is_(None).label("pruned"),
                         )
                         .outerjoin(
                             baseline,
@@ -675,14 +695,14 @@ class ConversationStore:
             one committed revision, or None if the conversation is absent.
         """
         async with self.db.get_db(consistent_read=True) as session:
-            token_usage = ConversationEvent.payload["token_usage"].as_integer()
+            token_usage = col(ConversationEvent.payload)["token_usage"].as_integer()
             latest_usage = (
                 select(token_usage)
                 .where(
                     ConversationEvent.conversation_ref == ConversationV3.id,
                     token_usage.is_not(None),
                 )
-                .order_by(ConversationEvent.seq.desc())
+                .order_by(col(ConversationEvent.seq).desc())
                 .limit(1)
                 .correlate(ConversationV3)
             )
@@ -789,14 +809,14 @@ class ConversationStore:
         conversation_ids = func.json_each(
             json.dumps([conv.id for conv in conversations])
         ).table_valued("value")
-        token_usage = ConversationEvent.payload["token_usage"].as_integer()
+        token_usage = col(ConversationEvent.payload)["token_usage"].as_integer()
         usage_query = (
             select(token_usage)
             .where(
                 ConversationEvent.conversation_ref == conversation_ids.c.value,
                 token_usage.is_not(None),
             )
-            .order_by(ConversationEvent.seq.desc())
+            .order_by(col(ConversationEvent.seq).desc())
             .limit(1)
             .correlate(conversation_ids)
         )
@@ -1062,8 +1082,7 @@ class ConversationStore:
         draft_sizes = [len(serialized) for serialized in serialized_drafts]
         drafts = [json.loads(serialized) for serialized in serialized_drafts]
         del serialized_drafts
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        async with self.db.write_transaction() as session:
             event_ids = {draft["event_id"] for draft in drafts if draft.get("event_id")}
             # Bind one JSON array so large batches stay within SQLite's parameter limit.
             ids = func.json_each(json.dumps(list(event_ids))).table_valued("value")
@@ -1243,7 +1262,6 @@ class ConversationStore:
                 for event in committed
             ):
                 await self._prune_plugin_context(session, conv)
-            await session.commit()
             return ConversationAppendResult(committed)
 
     async def events(
@@ -1278,7 +1296,7 @@ class ConversationStore:
                 select(ConversationEvent)
                 .join(
                     ConversationV3,
-                    ConversationV3.id == ConversationEvent.conversation_ref,
+                    col(ConversationV3.id) == ConversationEvent.conversation_ref,
                 )
                 .where(
                     ConversationV3.conversation_id == cid,
@@ -1290,9 +1308,9 @@ class ConversationStore:
             if event_type is not None:
                 query = query.where(ConversationEvent.type == event_type)
             query = query.order_by(
-                ConversationEvent.seq.desc()
+                col(ConversationEvent.seq).desc()
                 if descending
-                else ConversationEvent.seq.asc()
+                else col(ConversationEvent.seq).asc()
             ).limit(limit)
             result, size = [], 0
             stream = await session.stream_scalars(query.execution_options(yield_per=1))
@@ -1328,7 +1346,7 @@ class ConversationStore:
                     select(ConversationEvent, ConversationV3)
                     .join(
                         ConversationV3,
-                        ConversationV3.id == ConversationEvent.conversation_ref,
+                        col(ConversationV3.id) == ConversationEvent.conversation_ref,
                     )
                     .where(
                         ConversationV3.conversation_id == cid,
@@ -1375,8 +1393,7 @@ class ConversationStore:
             expected_head: Revision read by the caller.
             expected_leaf: Previously selected tip.
         """
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        async with self.db.write_transaction() as session:
             conv, head_seq, leaf_event_id = (
                 await session.execute(
                     select(ConversationV3, *conversation_revision_columns()).where(
@@ -1419,7 +1436,6 @@ class ConversationStore:
                     )
             conv.updated_at = datetime.now(UTC)
             session.add(conv)
-            await session.commit()
 
     async def rewind_webchat(
         self, cid: str, message_id: int, *, expected_head, expected_leaf, content=None
@@ -1436,8 +1452,7 @@ class ConversationStore:
         Returns:
             New user display record for the replacement turn.
         """
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        async with self.db.write_transaction() as session:
             conv, head_seq, leaf_event_id = (
                 await session.execute(
                     select(ConversationV3, *conversation_revision_columns()).where(
@@ -1457,9 +1472,10 @@ class ConversationStore:
                         PlatformMessageHistory.turn_id == target.turn_id,
                         PlatformMessageHistory.platform_id == target.platform_id,
                         PlatformMessageHistory.user_id == target.user_id,
-                        PlatformMessageHistory.content["type"].as_string() == "user",
+                        col(PlatformMessageHistory.content)["type"].as_string()
+                        == "user",
                     )
-                    .order_by(PlatformMessageHistory.id)
+                    .order_by(col(PlatformMessageHistory.id))
                     .limit(1)
                 )
             ).scalar_one_or_none()
@@ -1527,7 +1543,6 @@ class ConversationStore:
                 turn_id=new_event_id(),
             )
             session.add_all([conv, replacement])
-            await session.commit()
             return replacement
 
     async def has_records(self, *, umo: str, cid: str | None = None) -> bool:
@@ -1556,8 +1571,7 @@ class ConversationStore:
         Raises:
             ValueError: The conversation selection is invalid.
         """
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        async with self.db.write_transaction() as session:
             query = (
                 select(ConversationV3.id).where(ConversationV3.conversation_id == cid)
                 if cid
@@ -1575,4 +1589,3 @@ class ConversationStore:
                 await session.execute(
                     delete(ConversationV3).where(col(ConversationV3.id).in_(ids))
                 )
-            await session.commit()
