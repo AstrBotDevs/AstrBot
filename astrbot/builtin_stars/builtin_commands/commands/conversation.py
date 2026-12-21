@@ -8,7 +8,7 @@ from astrbot.core.agent.runners.deerflow.constants import (
     DEERFLOW_THREAD_ID_KEY,
 )
 from astrbot.core.agent.runners.deerflow.deerflow_api_client import DeerFlowAPIClient
-from astrbot.core.db.chat_usage import chat_usage
+from astrbot.core.db.chat_usage import get_chat_usage
 from astrbot.core.utils.active_event_registry import active_event_registry
 
 from ..i18n import translate
@@ -210,6 +210,7 @@ class ConversationCommands:
             return
 
         db = self.context.get_db()
+        chat_usage = get_chat_usage()
         async with db.get_db() as session:
             result = await session.execute(
                 select(

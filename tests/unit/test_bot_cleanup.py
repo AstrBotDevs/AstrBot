@@ -10,7 +10,9 @@ from sqlmodel import select
 
 from astrbot.core.conversation_mgr import ConversationManager
 from astrbot.core.cron.manager import CronJobManager
+from astrbot.core.db.migration.migra_provider_stats import uses_legacy_provider_stats
 from astrbot.core.db.po import (
+    ChatRequestStat,
     ConversationV3,
     CronJob,
     PlatformMessageHistory,
@@ -87,7 +89,14 @@ async def test_cleanup_is_selective_and_matches_exact_platform(
                         platform_type="test",
                         timestamp=datetime(2026, 1, 1),
                     ),
-                    ProviderStat(umo=umo, provider_id="shared"),
+                    ChatRequestStat(
+                        umo=umo,
+                        provider_id="shared",
+                        provider_model="model",
+                        created_at=datetime(2026, 1, 1),
+                        status="completed",
+                        duration=1.0,
+                    ),
                     CronJob(
                         job_id=platform,
                         name="Reminder",
@@ -97,6 +106,8 @@ async def test_cleanup_is_selective_and_matches_exact_platform(
                     ),
                 ]
             )
+            if uses_legacy_provider_stats():
+                records.append(ProviderStat(umo=umo, provider_id="shared"))
             await preferences.session_put(
                 umo, "config_binding", {"profile_id": None, "overrides": {"provider_settings.enable": False}}
             )
@@ -129,15 +140,18 @@ async def test_cleanup_is_selective_and_matches_exact_platform(
         await delete_bot_data(core, bot_id, targets)
 
         async with temp_db.get_db() as session:
-            for model, category, field in [
+            checks = [
                 (ConversationV3, "conversations", "platform_id"),
                 (PlatformMessageHistory, "message_history", "platform_id"),
                 (UmoAlias, "message_history", "umo"),
                 (UmoSender, "message_history", "umo"),
                 (PlatformStat, "shared_platform_totals", "platform_id"),
-                (ProviderStat, "stats", "umo"),
+                (ChatRequestStat, "stats", "umo"),
                 (CronJob, "cron_jobs", "job_id"),
-            ]:
+            ]
+            if uses_legacy_provider_stats():
+                checks.append((ProviderStat, "stats", "umo"))
+            for model, category, field in checks:
                 rows = (await session.execute(select(model))).scalars().all()
                 owners = {getattr(row, field).partition(":")[0] for row in rows}
                 assert owners == set(ids) - ({bot_id} if category in targets else set())
