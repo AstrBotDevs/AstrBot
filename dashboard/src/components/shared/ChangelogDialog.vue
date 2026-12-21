@@ -196,6 +196,6 @@ getCurrentVersion();
 
 <style>
 .changelog-content {
-  padding: 8px 0;
+  padding: var(--astrbot-space-2) 0;
 }
 </style>

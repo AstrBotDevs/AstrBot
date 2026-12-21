@@ -159,8 +159,8 @@ function onTitleMousemove(event: MouseEvent) {
 <style scoped>
 .chat-onboarding-brand {
   min-width: 0;
-  gap: 6px;
-  color: rgb(var(--v-theme-on-surface));
+  gap: var(--astrbot-space-1-5);
+  color: var(--astrbot-color-on-surface);
   line-height: 1.05;
   user-select: none;
 }
@@ -180,11 +180,11 @@ function onTitleMousemove(event: MouseEvent) {
 .provider-type-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   height: 20px;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 0.8125rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   white-space: nowrap;
 }
 
@@ -193,7 +193,7 @@ function onTitleMousemove(event: MouseEvent) {
   min-width: 0;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 /* Keep the selector compact enough to stack with the title on narrow screens. */
@@ -213,14 +213,14 @@ function onTitleMousemove(event: MouseEvent) {
 
 .chat-toolbar-context
   :deep(.provider-trigger--header .provider-trigger-chevron) {
-  font-size: 16px;
+  font-size: var(--astrbot-font-size-lg);
 }
 
 .chat-toolbar-context-title {
   max-width: 32vw;
-  color: rgba(var(--v-theme-on-surface), 0.62);
+  color: var(--astrbot-color-muted);
   font-size: 0.6875rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
@@ -231,7 +231,7 @@ function onTitleMousemove(event: MouseEvent) {
   .chat-toolbar-context--onboarding {
     flex-direction: row;
     align-items: center;
-    gap: 10px;
+    gap: var(--astrbot-space-2-5);
   }
 
   .chat-toolbar-context--onboarding .chat-onboarding-brand {
@@ -250,7 +250,7 @@ function onTitleMousemove(event: MouseEvent) {
 
   .chat-toolbar-context--onboarding .chat-toolbar-context-title {
     max-width: 44vw;
-    padding-left: 10px;
+    padding-left: var(--astrbot-space-2-5);
     border-left: 1px solid rgba(var(--v-theme-on-surface), 0.16);
     font-size: 0.8125rem;
     line-height: 1.2;
@@ -270,16 +270,16 @@ function onTitleMousemove(event: MouseEvent) {
 .chat-toolbar-context-title.renamable:focus-visible {
   outline: 2px solid rgba(var(--v-theme-primary), 0.6);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
 }
 
 .chat-toolbar-title-input {
   min-width: 120px;
   padding: 1px 6px;
   border: 1px solid rgba(var(--v-theme-primary), 0.6);
-  border-radius: 6px;
-  background: rgb(var(--v-theme-surface));
-  color: rgb(var(--v-theme-on-surface));
+  border-radius: var(--astrbot-radius-sm);
+  background: var(--astrbot-color-surface);
+  color: var(--astrbot-color-on-surface);
   font-family: inherit;
   outline: none;
 }

@@ -2238,13 +2238,13 @@ export default {
 <style scoped>
 .skills-list {
   display: grid;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .skills-list-header {
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: var(--astrbot-space-4);
 }
 
 .skills-list-title {
@@ -2290,7 +2290,7 @@ export default {
 
 .skill-list-item:hover :deep(.outlined-action-list-item__actions),
 .skill-list-item:focus-within :deep(.outlined-action-list-item__actions) {
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   margin-left: auto;
   max-width: 180px;
   opacity: 1;
@@ -2301,7 +2301,7 @@ export default {
 
 .skill-list-item:hover :deep(.outlined-action-list-item__main),
 .skill-list-item:focus-within :deep(.outlined-action-list-item__main) {
-  gap: 16px;
+  gap: var(--astrbot-space-4);
 }
 
 .list-action-icon-btn {
@@ -2309,8 +2309,8 @@ export default {
 }
 
 .list-action-icon-btn:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08);
-  color: rgb(var(--v-theme-on-surface));
+  background: var(--astrbot-color-active);
+  color: var(--astrbot-color-on-surface);
 }
 
 .batch-delete-targets {
@@ -2322,11 +2322,11 @@ export default {
 
 .batch-delete-target {
   background: rgba(var(--v-theme-on-surface), 0.05);
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
 }
 
 .batch-delete-target + .batch-delete-target {
-  margin-top: 6px;
+  margin-top: var(--astrbot-space-1-5);
 }
 
 .skills-fab-stack {
@@ -2337,13 +2337,13 @@ export default {
 }
 
 .skills-fab {
-  border-radius: 16px;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  border-radius: var(--astrbot-radius-xl);
+  box-shadow: var(--astrbot-fab-shadow);
   transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
 }
 
 .skills-fab:hover {
-  box-shadow: 0 12px 20px rgba(var(--v-theme-primary), 0.4);
+  box-shadow: var(--astrbot-fab-shadow-hover);
   transform: translateY(-4px) scale(1.05);
 }
 
@@ -2358,7 +2358,7 @@ export default {
   display: -webkit-box;
   -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
-  margin-top: 6px;
+  margin-top: var(--astrbot-space-1-5);
   overflow: hidden;
   word-break: break-all;
 }
@@ -2372,7 +2372,7 @@ export default {
   align-items: flex-start;
   display: flex;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
 }
 
 .skill-editor-dialog__body {
@@ -2381,14 +2381,14 @@ export default {
 }
 
 .skill-editor-dialog__actions {
-  border-top: 1px solid var(--v-theme-border);
+  border-top: 1px solid var(--astrbot-color-border);
   padding: 12px 22px;
 }
 
 .skill-editor {
   display: grid;
   grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   min-height: 560px;
 }
 
@@ -2402,7 +2402,7 @@ export default {
 .skill-editor__files-header {
   border-bottom: 1px solid rgba(128, 128, 128, 0.28);
   min-height: 44px;
-  padding: 6px 10px;
+  padding: var(--astrbot-space-1-5) var(--astrbot-space-2-5);
 }
 
 .skill-editor__files-header span {
@@ -2412,26 +2412,26 @@ export default {
 }
 
 .skill-editor__file-list {
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   overflow-y: auto;
-  padding: 6px;
+  padding: var(--astrbot-space-1-5);
 }
 
 .skill-editor__file-row {
   align-items: center;
-  border-radius: 8px;
-  color: rgb(var(--v-theme-on-surface));
+  border-radius: var(--astrbot-radius-md);
+  color: var(--astrbot-color-on-surface);
   display: grid;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   grid-template-columns: auto minmax(0, 1fr) auto;
   min-height: 34px;
-  padding: 6px 8px;
+  padding: var(--astrbot-space-1-5) var(--astrbot-space-2);
   text-align: left;
 }
 
 .skill-editor__file-row:hover,
 .skill-editor__file-row--active {
-  background: rgba(var(--v-theme-on-surface), 0.06);
+  background: var(--astrbot-color-hover);
 }
 
 .skill-editor__file-row--active {
@@ -2449,7 +2449,7 @@ export default {
 }
 
 .skill-editor__content-header {
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   min-height: 34px;
 }
 
@@ -2457,7 +2457,7 @@ export default {
   border: 1px solid rgba(128, 128, 128, 0.28);
   border-radius: 10px;
   flex: 1 1 auto;
-  margin-top: 12px;
+  margin-top: var(--astrbot-space-3);
   min-height: 520px;
   overflow: hidden;
   position: relative;
@@ -2468,8 +2468,8 @@ export default {
   flex-direction: column;
   max-height: min(88vh, 960px);
   border-radius: 24px;
-  background: rgb(var(--v-theme-surface));
-  border: 1px solid var(--v-theme-border);
+  background: var(--astrbot-color-surface);
+  border: 1px solid var(--astrbot-color-border);
   outline: 1px solid rgba(var(--v-theme-primary), 0.1);
   outline-offset: -1px;
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.12);
@@ -2481,7 +2481,7 @@ export default {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: flex-start;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   white-space: normal;
   overflow: visible;
 }
@@ -2494,7 +2494,7 @@ export default {
 
 .skills-upload-dialog__description {
   max-width: 100%;
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
   line-height: 1.7;
   word-break: break-word;
   white-space: normal;
@@ -2521,8 +2521,8 @@ export default {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 10px;
-  border-top: 1px solid var(--v-theme-border);
+  gap: var(--astrbot-space-2-5);
+  border-top: 1px solid var(--astrbot-color-border);
   background: rgba(var(--v-theme-surface), 0.98);
 }
 
@@ -2530,39 +2530,39 @@ export default {
   min-width: 96px;
   height: 38px;
   border-radius: 10px;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   letter-spacing: 0;
   text-transform: none;
 }
 
 .skills-upload-structure-note {
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   margin-bottom: 18px;
   padding: 12px 14px;
-  border-radius: 16px;
+  border-radius: var(--astrbot-radius-xl);
   border: 1px solid rgba(var(--v-theme-primary), 0.18);
   background: rgba(var(--v-theme-surface), 0.96);
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
   line-height: 1.6;
 }
 
 .skills-upload-capabilities {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   margin-bottom: 18px;
 }
 
 .skills-upload-capability {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   min-height: 52px;
   padding: 0 14px;
-  border-radius: 16px;
+  border-radius: var(--astrbot-radius-xl);
   border: 1px solid rgba(var(--v-theme-primary), 0.16);
   background: rgba(var(--v-theme-surface), 0.96);
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .skills-upload-capability__icon {
@@ -2571,7 +2571,7 @@ export default {
   justify-content: center;
   width: 30px;
   height: 30px;
-  border-radius: 999px;
+  border-radius: var(--astrbot-radius-pill);
   background: rgba(var(--v-theme-primary), 0.16);
   color: rgba(var(--v-theme-primary), 0.95);
 }
@@ -2600,20 +2600,20 @@ export default {
   width: 66px;
   height: 66px;
   margin: 0 auto 18px;
-  border-radius: 20px;
+  border-radius: var(--astrbot-radius-card);
   background: rgba(var(--v-theme-primary), 0.15);
   color: rgba(var(--v-theme-primary), 0.96);
 }
 
 .skills-dropzone__subtitle {
-  margin-top: 10px;
-  color: var(--v-theme-secondaryText);
+  margin-top: var(--astrbot-space-2-5);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .skills-dropzone__hint {
-  margin-top: 8px;
-  font-size: 13px;
-  color: var(--v-theme-secondaryText);
+  margin-top: var(--astrbot-space-2);
+  font-size: var(--astrbot-font-size-md);
+  color: var(--astrbot-color-text-secondary);
   opacity: 0.82;
 }
 
@@ -2624,12 +2624,12 @@ export default {
 .skills-upload-summary__chip {
   background: rgba(var(--v-theme-surface), 0.96);
   border: 1px solid rgba(var(--v-theme-primary), 0.16);
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .skills-upload-summary__chip--success {
   background: rgba(var(--v-theme-primary), 0.18);
-  color: var(--v-theme-primaryText);
+  color: var(--astrbot-color-text);
 }
 
 .skills-upload-summary__chip--error {
@@ -2638,8 +2638,8 @@ export default {
 }
 
 .skills-upload-list {
-  margin-top: 16px;
-  border-radius: 20px;
+  margin-top: var(--astrbot-space-4);
+  border-radius: var(--astrbot-radius-card);
   border: 1px solid rgba(var(--v-theme-primary), 0.2);
   background: rgba(var(--v-theme-surface), 0.94);
   overflow: hidden;
@@ -2648,8 +2648,8 @@ export default {
 .skills-upload-list__header {
   padding: 14px 18px;
   border-bottom: 1px solid rgba(var(--v-theme-primary), 0.14);
-  color: var(--v-theme-primaryText);
-  font-weight: 600;
+  color: var(--astrbot-color-text);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .skills-upload-row {
@@ -2666,51 +2666,51 @@ export default {
 }
 
 .skills-upload-row__name {
-  font-weight: 600;
-  color: var(--v-theme-primaryText);
+  font-weight: var(--astrbot-weight-semibold);
+  color: var(--astrbot-color-text);
   word-break: break-all;
 }
 
 .skills-upload-row__size {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--v-theme-secondaryText);
+  margin-top: var(--astrbot-space-1);
+  font-size: var(--astrbot-font-size-sm);
+  color: var(--astrbot-color-text-secondary);
   opacity: 0.82;
 }
 
 .skills-upload-row__message {
-  margin-top: 8px;
-  font-size: 13px;
+  margin-top: var(--astrbot-space-2);
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.5;
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .skills-upload-row__actions {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .skills-status-chip {
   min-width: 74px;
   justify-content: center;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .skills-status-chip--waiting {
   background: rgba(var(--v-theme-surface), 0.96);
   border: 1px solid rgba(var(--v-theme-primary), 0.16);
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .skills-status-chip--uploading {
   background: rgba(var(--v-theme-primary), 0.14);
-  color: var(--v-theme-primaryText);
+  color: var(--astrbot-color-text);
 }
 
 .skills-status-chip--success {
   background: rgba(var(--v-theme-primary), 0.2);
-  color: var(--v-theme-primaryText);
+  color: var(--astrbot-color-text);
 }
 
 .skills-status-chip--error {
@@ -2721,17 +2721,17 @@ export default {
 .skills-status-chip--skipped {
   background: rgba(var(--v-theme-surface), 0.96);
   border: 1px solid rgba(var(--v-theme-primary), 0.16);
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .skills-upload-empty {
-  margin-top: 16px;
+  margin-top: var(--astrbot-space-4);
   padding: 20px 18px;
-  border-radius: 20px;
+  border-radius: var(--astrbot-radius-card);
   border: 1px dashed rgba(var(--v-theme-primary), 0.24);
   background: rgba(var(--v-theme-surface), 0.94);
   text-align: center;
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .payload-preview {
@@ -2739,9 +2739,9 @@ export default {
   overflow: auto;
   background: #111;
   color: #ececec;
-  padding: 12px;
-  border-radius: 8px;
-  font-size: 12px;
+  padding: var(--astrbot-space-3);
+  border-radius: var(--astrbot-radius-md);
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .neo-filter-card {
@@ -2759,7 +2759,7 @@ export default {
 }
 
 .neo-data-table :deep(.v-data-table-header__content) {
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
 }
 
 .neo-data-table :deep(tbody tr:hover) {
@@ -2791,7 +2791,7 @@ export default {
   }
 
   .skill-list-item :deep(.outlined-action-list-item__actions) {
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     margin-left: auto;
     max-width: none;
     opacity: 1;
@@ -2801,7 +2801,7 @@ export default {
   }
 
   .skill-list-item :deep(.outlined-action-list-item__main) {
-    gap: 16px;
+    gap: var(--astrbot-space-4);
   }
 
   .skills-upload-capabilities {
@@ -2811,7 +2811,7 @@ export default {
 
 @media (hover: none) {
   .skill-list-item :deep(.outlined-action-list-item__actions) {
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     margin-left: auto;
     max-width: none;
     opacity: 1;
@@ -2821,7 +2821,7 @@ export default {
   }
 
   .skill-list-item :deep(.outlined-action-list-item__main) {
-    gap: 16px;
+    gap: var(--astrbot-space-4);
   }
 
   .skill-list-item :deep(.outlined-action-list-item__hover-actions) {
@@ -2849,7 +2849,7 @@ export default {
   }
 
   .skills-upload-dialog__header {
-    gap: 12px;
+    gap: var(--astrbot-space-3);
   }
 
   .skills-upload-dialog__heading {
@@ -2866,7 +2866,7 @@ export default {
   }
 
   .skills-upload-dialog__description--body {
-    font-size: 14px;
+    font-size: var(--astrbot-font-size-body);
   }
 }
 </style>

@@ -33,17 +33,17 @@ withDefaults(defineProps<{
 
 <style>
 .styled-menu-card {
-  --astrbot-menu-shadow: 0 3px 10px rgba(0, 0, 0, 0.06);
+  --astrbot-menu-shadow: var(--astrbot-menu-shadow-compact);
   min-width: 100px;
   width: fit-content;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09) !important;
+  border: 1px solid var(--astrbot-color-divider) !important;
   background: rgba(var(--v-theme-surface), 0.98) !important;
   backdrop-filter: blur(10px);
   box-shadow: var(--astrbot-menu-shadow) !important;
 }
 
 .v-overlay.v-menu .v-overlay__content > .styled-menu-card:not(.styled-menu-card-borderless) {
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09) !important;
+  border: 1px solid var(--astrbot-color-divider) !important;
   box-shadow: var(--astrbot-menu-shadow) !important;
 }
 
@@ -59,14 +59,14 @@ withDefaults(defineProps<{
   /* Avoid stacking Vuetify state overlays on the explicit backgrounds. */
   --v-hover-opacity: 0;
   --v-activated-opacity: 0;
-  color: rgb(var(--v-theme-on-surface));
-  margin: 2px 0;
+  color: var(--astrbot-color-on-surface);
+  margin: var(--astrbot-space-0-5) 0;
   transition: all 0.2s ease;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
 }
 
 .styled-menu-item .v-list-item-title {
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
   line-height: 20px;
 }
 
@@ -88,8 +88,8 @@ withDefaults(defineProps<{
 
 .styled-menu-item-active,
 .styled-menu-item.v-list-item--active {
-  background: rgba(var(--v-theme-on-surface), 0.06) !important;
-  font-weight: 500;
+  background: var(--astrbot-color-hover) !important;
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .styled-menu-item-active:hover,
@@ -100,7 +100,7 @@ withDefaults(defineProps<{
 /* 深色模式下的下拉框样式 - 需要全局样式才能检测主题 */
 .v-theme--PurpleThemeDark .styled-menu-card {
   background: rgba(var(--v-theme-surface), 0.98) !important;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09) !important;
+  border: 1px solid var(--astrbot-color-divider) !important;
 }
 
 .v-theme--PurpleThemeDark .styled-menu-card-borderless {

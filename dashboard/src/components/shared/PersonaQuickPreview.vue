@@ -238,7 +238,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .persona-preview-card {
   padding: 14px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border: 1px solid var(--astrbot-color-outline);
   border-radius: 10px;
   background: rgba(var(--v-theme-on-surface), 0.015);
 }
@@ -248,18 +248,18 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   justify-content: space-between;
   min-height: 24px;
-  margin-bottom: 10px;
-  gap: 12px;
+  margin-bottom: var(--astrbot-space-2-5);
+  gap: var(--astrbot-space-3);
 }
 
 .preview-title {
   font-size: 0.86rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .preview-save-state {
   min-height: 20px;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 0.74rem;
   opacity: 0.65;
 }
@@ -272,16 +272,16 @@ onBeforeUnmount(() => {
 }
 
 .section-title {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   opacity: 0.7;
 }
 
 .prompt-content {
   max-height: 120px;
   padding: 9px 10px;
-  margin-top: 6px;
+  margin-top: var(--astrbot-space-1-5);
   overflow: auto;
   border-radius: 7px;
   background: rgba(var(--v-theme-on-surface), 0.035);
@@ -293,12 +293,12 @@ onBeforeUnmount(() => {
 
 @media (max-width: 600px) {
   .persona-preview-card {
-    padding: 12px;
+    padding: var(--astrbot-space-3);
   }
 
   .preview-header {
     flex-direction: column;
-    gap: 4px;
+    gap: var(--astrbot-space-1);
   }
 }
 </style>

@@ -256,11 +256,11 @@ export default defineComponent({
 
 <style scoped>
 .persona-card {
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
   height: 100%;
   cursor: grab;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.11);
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   transition:
     background-color 0.12s ease,
     opacity 0.2s ease;
@@ -291,13 +291,13 @@ export default defineComponent({
 .persona-name {
   margin-bottom: 3px;
   font-size: 0.95rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .system-prompt-preview {
   font-size: 0.82rem;
   line-height: 1.45;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -323,9 +323,9 @@ export default defineComponent({
   position: fixed;
   top: -1000px;
   left: -1000px;
-  background: rgb(var(--v-theme-surface));
-  padding: 12px 20px;
-  border-radius: 8px;
+  background: var(--astrbot-color-surface);
+  padding: var(--astrbot-space-3) var(--astrbot-space-5);
+  border-radius: var(--astrbot-radius-md);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   z-index: 9999;

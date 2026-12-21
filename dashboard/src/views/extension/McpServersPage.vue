@@ -24,7 +24,7 @@ const { tm } = useModuleI18n("features/extension");
 .plugin-section-page {
   margin: 0 auto;
   max-width: 1200px;
-  padding: 0 12px;
+  padding: 0 var(--astrbot-space-3);
   width: 100%;
 }
 </style>

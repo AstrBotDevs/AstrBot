@@ -47,8 +47,8 @@ onBeforeUnmount(() => celebrate?.reset());
 
 <style scoped>
 .guide-welcome { width: 100%; min-height: 240px; padding: 32px 16px 20px; text-align: center; overflow-wrap: anywhere; overflow: clip; }
-.guide-welcome h2 { font-size: 28px; line-height: 1.4; font-weight: 600; letter-spacing: 0; }
-.guide-welcome h2:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 6px; }
+.guide-welcome h2 { font-size: 28px; line-height: 1.4; font-weight: var(--astrbot-weight-semibold); letter-spacing: 0; }
+.guide-welcome h2:focus-visible { outline: 2px solid var(--astrbot-color-primary); outline-offset: 6px; }
 .guide-welcome h2, .guide-welcome p { animation: welcome-copy-in .35s ease-out .65s both; }
 .welcome-logo { position: relative; flex-shrink: 0; width: 72px; height: 72px; --flight-distance: clamp(96px, 18vw, 220px); }
 .welcome-star { position: absolute; inset: 0; overflow: visible; fill: #2f86bd; pointer-events: none; animation: welcome-star-arrive 1.3s cubic-bezier(.2, .7, .25, 1) both; }

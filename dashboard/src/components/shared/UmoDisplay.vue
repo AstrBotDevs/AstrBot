@@ -195,7 +195,7 @@ export default {
 .umo-display {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   min-width: 0;
   width: 100%;
 }
@@ -226,19 +226,19 @@ export default {
 }
 
 .umo-display__name {
-  font-weight: 500;
-  font-size: 14px;
+  font-weight: var(--astrbot-weight-medium);
+  font-size: var(--astrbot-font-size-body);
   line-height: 1.3;
 }
 
 .umo-display__name--umo {
   color: rgba(var(--v-theme-on-surface), 0.78);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .umo-display__actions {
   flex: 0 0 auto;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .umo-display__edit,
@@ -249,15 +249,15 @@ export default {
 .umo-display__meta {
   flex-wrap: wrap;
   min-width: 0;
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  font-size: 12px;
+  color: var(--astrbot-color-muted);
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.25;
 }
 
 .umo-display__umo {
-  margin-left: 4px;
+  margin-left: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .umo-display__meta :deep(.v-chip) {
@@ -265,12 +265,12 @@ export default {
 }
 
 .umo-display--compact .umo-display__name {
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
 }
 
 .umo-display--compact .umo-display__name--umo,
 .umo-display--compact .umo-display__meta {
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .umo-display--compact .umo-display__meta {

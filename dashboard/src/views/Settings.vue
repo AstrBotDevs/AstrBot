@@ -1215,7 +1215,7 @@ onUnmounted(() => {
 
 .settings-page__title {
     margin: 0;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font-size: 1.72rem;
     font-weight: 780;
     letter-spacing: 0;
@@ -1245,7 +1245,7 @@ onUnmounted(() => {
     flex-direction: column;
     gap: 5px;
     height: 100%;
-    padding-top: 2px;
+    padding-top: var(--astrbot-space-0-5);
     overflow-y: auto;
 }
 
@@ -1253,7 +1253,7 @@ onUnmounted(() => {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     width: 100%;
     min-height: 34px;
     padding: 6px 9px 6px 12px;
@@ -1272,7 +1272,7 @@ onUnmounted(() => {
 
 .settings-nav__item:hover {
     background: rgba(var(--v-theme-on-surface), 0.045);
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
 }
 
 .settings-nav__item--divider {
@@ -1291,12 +1291,12 @@ onUnmounted(() => {
 
 .settings-nav__item--active {
     background: rgba(var(--v-theme-on-surface), 0.07);
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font-weight: 760;
 }
 
 .settings-nav__item--active .settings-nav__icon {
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
 }
 
 .settings-nav__icon {
@@ -1320,7 +1320,7 @@ onUnmounted(() => {
 }
 
 .settings-section__title {
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font-size: 1.34rem;
     font-weight: 780;
     letter-spacing: 0;
@@ -1335,7 +1335,7 @@ onUnmounted(() => {
     overflow: hidden;
     border: 1px solid var(--settings-border);
     border-radius: var(--astrbot-radius-card);
-    background: rgb(var(--v-theme-surface));
+    background: var(--astrbot-color-surface);
     box-shadow: none;
 }
 
@@ -1349,7 +1349,7 @@ onUnmounted(() => {
     gap: 18px;
     align-items: center;
     min-height: 60px;
-    padding: 12px 16px;
+    padding: var(--astrbot-space-3) var(--astrbot-space-4);
     border-bottom: 1px solid var(--settings-divider);
 }
 
@@ -1367,7 +1367,7 @@ onUnmounted(() => {
 }
 
 .settings-item--proxy {
-    padding-bottom: 16px;
+    padding-bottom: var(--astrbot-space-4);
 }
 
 .settings-item--color {
@@ -1377,15 +1377,15 @@ onUnmounted(() => {
 .settings-item__title {
     display: flex;
     align-items: center;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font-size: 0.88rem;
-    font-weight: 700;
+    font-weight: var(--astrbot-weight-bold);
     letter-spacing: 0;
     line-height: 1.4;
 }
 
 .settings-item__subtitle {
-    margin-top: 4px;
+    margin-top: var(--astrbot-space-1);
     color: rgba(var(--v-theme-on-surface), 0.76);
     font-size: 0.78rem;
     line-height: 1.45;
@@ -1437,12 +1437,12 @@ onUnmounted(() => {
 
 .system-config-group__heading {
     align-items: center;
-    gap: 10px;
-    margin-bottom: 12px;
+    gap: var(--astrbot-space-2-5);
+    margin-bottom: var(--astrbot-space-3);
 }
 
 .system-config-group__title {
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font-size: 1.04rem;
     font-weight: 760;
     letter-spacing: 0;
@@ -1458,11 +1458,11 @@ onUnmounted(() => {
 .timezone-time-preview__item {
     padding: 3px 7px;
     border: 1px solid rgba(var(--v-theme-primary), 0.16);
-    border-radius: 6px;
-    color: rgb(var(--v-theme-primary));
+    border-radius: var(--astrbot-radius-sm);
+    color: var(--astrbot-color-primary);
     background: rgba(var(--v-theme-primary), 0.055);
     font-size: 0.72rem;
-    font-weight: 600;
+    font-weight: var(--astrbot-weight-semibold);
     line-height: 1.3;
     white-space: nowrap;
 }
@@ -1473,7 +1473,7 @@ onUnmounted(() => {
     overflow: hidden !important;
     border: 1px solid var(--settings-border) !important;
     border-radius: var(--astrbot-radius-card) !important;
-    background: rgb(var(--v-theme-surface)) !important;
+    background: var(--astrbot-color-surface) !important;
     box-shadow: none !important;
 }
 
@@ -1493,7 +1493,7 @@ onUnmounted(() => {
 
 .system-config-group :deep(.collapsed-config-toggle) {
     margin-left: 0;
-    color: rgb(var(--v-theme-primary));
+    color: var(--astrbot-color-primary);
     font-size: 0.84rem;
     font-weight: 650;
 }
@@ -1506,9 +1506,9 @@ onUnmounted(() => {
 .api-key-create-row {
     display: grid;
     grid-template-columns: minmax(150px, 1fr) minmax(118px, 160px) auto;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     align-items: center;
-    margin-bottom: 10px;
+    margin-bottom: var(--astrbot-space-2-5);
 }
 
 .api-key-panel :deep(.v-field),
@@ -1524,8 +1524,8 @@ onUnmounted(() => {
 
 .api-key-panel :deep(.v-field__input) {
     min-height: 36px;
-    padding-top: 6px;
-    padding-bottom: 6px;
+    padding-top: var(--astrbot-space-1-5);
+    padding-bottom: var(--astrbot-space-1-5);
     font-size: 0.84rem;
 }
 
@@ -1560,13 +1560,13 @@ onUnmounted(() => {
 
 .api-key-scope-label {
     display: grid;
-    gap: 2px;
+    gap: var(--astrbot-space-0-5);
     padding: 3px 0;
 }
 
 .api-key-scope-label code {
     width: fit-content;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font-weight: 650;
 }
 
@@ -1578,30 +1578,30 @@ onUnmounted(() => {
 
 .api-key-subscope-list {
     margin: 4px 0 4px 34px;
-    padding: 10px 12px;
+    padding: var(--astrbot-space-2-5) var(--astrbot-space-3);
     border-left: 3px solid rgb(var(--v-theme-warning));
     border-radius: 0 8px 8px 0;
     background: rgba(var(--v-theme-warning), 0.07);
 }
 
 .api-key-subscope-heading {
-    margin-bottom: 2px;
+    margin-bottom: var(--astrbot-space-0-5);
     color: rgb(var(--v-theme-warning));
     font-size: 0.72rem;
-    font-weight: 700;
+    font-weight: var(--astrbot-weight-bold);
     letter-spacing: 0.04em;
     text-transform: uppercase;
 }
 
 .api-key-plain {
     display: block;
-    margin-top: 8px;
+    margin-top: var(--astrbot-space-2);
     word-break: break-all;
 }
 
 .api-key-name-cell {
     display: grid;
-    gap: 4px;
+    gap: var(--astrbot-space-1);
 }
 
 .api-key-name-cell code {
@@ -1622,14 +1622,14 @@ onUnmounted(() => {
 
 .settings-table-wrap :deep(.v-table th) {
     height: 40px;
-    padding: 0 10px;
+    padding: 0 var(--astrbot-space-2-5);
     font-size: 0.82rem;
-    font-weight: 700;
+    font-weight: var(--astrbot-weight-bold);
 }
 
 .settings-table-wrap :deep(.v-table td) {
     height: 44px;
-    padding: 8px 10px;
+    padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
     font-size: 0.82rem;
     line-height: 1.35;
 }
@@ -1640,7 +1640,7 @@ onUnmounted(() => {
 
 .color-controls {
     flex-wrap: wrap;
-    gap: 10px;
+    gap: var(--astrbot-space-2-5);
     justify-content: flex-end;
 }
 
@@ -1682,7 +1682,7 @@ onUnmounted(() => {
 
 .system-config-restart-bar__inner {
     align-items: center;
-    gap: 16px;
+    gap: var(--astrbot-space-4);
     width: 100%;
     min-height: 48px;
     padding: 8px 12px 8px 16px;
@@ -1734,7 +1734,7 @@ onUnmounted(() => {
     .settings-nav {
         position: static;
         flex-flow: row wrap;
-        gap: 6px;
+        gap: var(--astrbot-space-1-5);
         height: auto;
         overflow-y: hidden;
     }
@@ -1745,7 +1745,7 @@ onUnmounted(() => {
         width: auto;
         white-space: nowrap;
         border: 1px solid var(--settings-border);
-        background: rgb(var(--v-theme-surface));
+        background: var(--astrbot-color-surface);
     }
 
     .settings-nav__item--divider {
@@ -1762,7 +1762,7 @@ onUnmounted(() => {
     }
 
     .settings-item {
-        gap: 12px;
+        gap: var(--astrbot-space-3);
         align-items: stretch;
         padding: 14px 16px;
     }
@@ -1792,7 +1792,7 @@ onUnmounted(() => {
 
     .system-config-restart-bar__inner {
         align-items: center;
-        gap: 8px;
+        gap: var(--astrbot-space-2);
         padding: 8px 10px 8px 12px;
     }
 

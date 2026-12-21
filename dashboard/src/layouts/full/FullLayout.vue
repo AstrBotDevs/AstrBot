@@ -256,7 +256,7 @@ onBeforeUnmount(() => {
 
 /* Keep the card frame fixed while its content scrolls inside the rounded edges. */
 :global(.page-wrapper) {
-  --astrbot-content-gap: 6px;
+  --astrbot-content-gap: var(--astrbot-space-1-5);
   height: calc(100dvh - var(--astrbot-toolbar-height, 42px) - var(--astrbot-content-gap)) !important;
   width: calc(100% - var(--astrbot-content-gap));
   min-height: 0;
@@ -264,7 +264,7 @@ onBeforeUnmount(() => {
   padding: 0 !important;
   overflow: hidden;
   border: 0;
-  border-radius: 16px;
+  border-radius: var(--astrbot-radius-xl);
 }
 
 :global(.page-wrapper.onboarding-mode-container) {
@@ -283,7 +283,7 @@ onBeforeUnmount(() => {
 .page-content {
   height: 100%;
   width: 100%;
-  padding: 8px;
+  padding: var(--astrbot-space-2);
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: none;
@@ -297,27 +297,6 @@ onBeforeUnmount(() => {
 /* Chat, workspace and plugin pages manage their own internal scrolling. */
 .page-content--locked {
   overflow: hidden;
-}
-
-/* macOS desktop vibrancy: the window material shows through wherever the UI stays
-   transparent. Only the content area keeps an opaque background. */
-:global(html) {
-  /* Shared chrome background for the top toolbar and the sidebars, so the
-     header and sidebar always read as one surface in both themes. */
-  --astrbot-chrome-bg: #f2f2f7;
-}
-
-:global(html .v-application.v-theme--PurpleThemeDark) {
-  --astrbot-chrome-bg: rgb(var(--v-theme-background));
-}
-
-:global(html[data-astrbot-desktop-platform='macos']) {
-  /* Preserve the shell's gray tint while letting the native window material show through. */
-  --astrbot-vibrancy-tint: rgba(242, 242, 247, 0.6);
-}
-
-:global(html[data-astrbot-desktop-platform='macos'] .v-application.v-theme--PurpleThemeDark) {
-  --astrbot-vibrancy-tint: rgba(26, 26, 26, 0.92);
 }
 
 /* Extend the sidebar surface behind every corner and the right/bottom gaps. */

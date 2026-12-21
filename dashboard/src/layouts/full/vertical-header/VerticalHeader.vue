@@ -1996,18 +1996,18 @@ onMounted(async () => {
 
 <style>
 .account-dialog .v-card-text {
-  padding-top: 24px;
-  padding-bottom: 24px;
+  padding-top: var(--astrbot-space-6);
+  padding-bottom: var(--astrbot-space-6);
 }
 
 .account-dialog .v-alert {
-  margin-bottom: 20px;
+  margin-bottom: var(--astrbot-space-5);
 }
 
 .account-dialog .v-btn {
   text-transform: none;
-  font-weight: 500;
-  border-radius: 8px;
+  font-weight: var(--astrbot-weight-medium);
+  border-radius: var(--astrbot-radius-md);
 }
 
 .account-dialog .v-avatar {
@@ -2036,7 +2036,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   flex-wrap: wrap;
 }
 
@@ -2051,7 +2051,7 @@ onMounted(async () => {
 }
 
 .top-header.chat-mode-header .v-toolbar__content {
-  padding: 0 16px 0 20px;
+  padding: 0 var(--astrbot-space-4) 0 var(--astrbot-space-5);
   background: transparent !important;
 }
 
@@ -2060,10 +2060,10 @@ onMounted(async () => {
   height: 32px !important;
   min-width: 32px !important;
   flex: 0 0 32px;
-  margin-right: 10px;
+  margin-right: var(--astrbot-space-2-5);
   padding: 0 !important;
-  color: rgb(var(--v-theme-on-surface));
-  border-radius: 8px !important;
+  color: var(--astrbot-color-on-surface);
+  border-radius: var(--astrbot-radius-md) !important;
   background: transparent !important;
 }
 
@@ -2109,11 +2109,11 @@ onMounted(async () => {
 
 .chat-header-subtitle {
   min-width: 0;
-  margin-top: 2px;
+  margin-top: var(--astrbot-space-0-5);
   overflow: hidden;
   color: rgba(var(--v-theme-on-surface), 0.5);
-  font-size: 11px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-xs);
+  font-weight: var(--astrbot-weight-medium);
   line-height: 14px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2122,30 +2122,30 @@ onMounted(async () => {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .chat-header-actions {
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   margin-right: 0;
 }
 
 .workspace-files-trigger {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 /* Outranks `.top-header .header-actions .v-btn`, which clears every header
    button's background, so an open panel's button stays highlighted. */
 .top-header .header-actions .v-btn.workspace-files-trigger--active {
-  background: rgba(var(--v-theme-on-surface), 0.08) !important;
+  background: var(--astrbot-color-active) !important;
 }
 
 .mode-switch-btn {
   margin: 0;
   border: 0;
-  color: rgb(var(--v-theme-on-surface));
-  font-size: 14px;
-  font-weight: 500;
+  color: var(--astrbot-color-on-surface);
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
   letter-spacing: 0;
   text-transform: none;
   box-shadow: none;
@@ -2154,7 +2154,7 @@ onMounted(async () => {
 .mode-switch-btn {
   min-width: 62px;
   background: transparent !important;
-  padding: 0 6px;
+  padding: 0 var(--astrbot-space-1-5);
 }
 
 .mode-switch-btn .v-btn__overlay {
@@ -2167,26 +2167,26 @@ onMounted(async () => {
 
 .chat-action-btn {
   margin-right: 0;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .action-btn {
-  margin-right: 6px;
+  margin-right: var(--astrbot-space-1-5);
 }
 
 .language-flag {
-  font-size: 16px;
-  margin-right: 8px;
+  font-size: var(--astrbot-font-size-lg);
+  margin-right: var(--astrbot-space-2);
 }
 
 .language-group-trigger :deep(.v-list-item__append) {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
 }
 
 .language-group-current {
-  font-size: 16px;
+  font-size: var(--astrbot-font-size-lg);
   line-height: 1;
 }
 
@@ -2201,7 +2201,7 @@ onMounted(async () => {
 .theme-group-trigger :deep(.v-list-item__append) {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
 }
 
 .theme-group-current {
@@ -2209,7 +2209,7 @@ onMounted(async () => {
 }
 
 .theme-option-icon {
-  margin-right: 8px;
+  margin-right: var(--astrbot-space-2);
   opacity: 0.85;
 }
 
@@ -2220,9 +2220,9 @@ onMounted(async () => {
 .mobile-mode-switch-btn {
   width: 100%;
   justify-content: flex-start;
-  color: rgb(var(--v-theme-on-surface));
-  font-size: 14px;
-  font-weight: 500;
+  color: var(--astrbot-color-on-surface);
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
   letter-spacing: 0;
   text-transform: none;
 }
@@ -2250,8 +2250,8 @@ onMounted(async () => {
 .dashboard-update-banner,
 .release-message-preview {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 8px;
-  padding: 16px;
+  border-radius: var(--astrbot-radius-md);
+  padding: var(--astrbot-space-4);
 }
 
 .update-progress-panel {
@@ -2297,7 +2297,7 @@ onMounted(async () => {
   background: linear-gradient(
     to bottom,
     rgba(var(--v-theme-surface), 0),
-    rgb(var(--v-theme-surface))
+    var(--astrbot-color-surface)
   );
   pointer-events: none;
 }
@@ -2306,7 +2306,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
 }
 
 .update-progress-panel--success {
@@ -2324,7 +2324,7 @@ onMounted(async () => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   min-height: 150px;
   padding: 18px 0 22px;
   text-align: center;
@@ -2358,18 +2358,18 @@ onMounted(async () => {
 
 .advanced-settings-toggle {
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   background: transparent;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   cursor: pointer;
   font: inherit;
-  font-weight: 500;
-  padding: 8px 0;
+  font-weight: var(--astrbot-weight-medium);
+  padding: var(--astrbot-space-2) 0;
   text-align: left;
 }
 
 .advanced-settings-toggle:hover {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .update-stage-list {
@@ -2384,44 +2384,44 @@ onMounted(async () => {
 }
 
 .update-stage-meta {
-  margin-top: 6px;
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  font-size: 12px;
+  margin-top: var(--astrbot-space-1-5);
+  color: var(--astrbot-color-muted);
+  font-size: var(--astrbot-font-size-sm);
 }
 
 /* 移动端样式优化 */
 @media (max-width: 600px) {
   .action-btn {
-    margin-right: 4px;
+    margin-right: var(--astrbot-space-1);
     min-width: 32px !important;
     width: 32px;
   }
 
   .v-card-title {
-    padding: 12px 16px;
+    padding: var(--astrbot-space-3) var(--astrbot-space-4);
   }
 
   .v-card-text {
-    padding: 16px;
+    padding: var(--astrbot-space-4);
   }
 
   .v-tabs .v-tab {
-    padding: 0 10px;
+    padding: 0 var(--astrbot-space-2-5);
     font-size: 0.9rem;
   }
 
   /* 移动端模式切换按钮样式 */
   .v-btn-toggle {
-    margin-right: 8px;
+    margin-right: var(--astrbot-space-2);
   }
 
   .v-btn-toggle .v-btn {
     font-size: 0.75rem;
-    padding: 0 8px;
+    padding: 0 var(--astrbot-space-2);
   }
 
   .v-btn-toggle .v-icon {
-    font-size: 16px;
+    font-size: var(--astrbot-font-size-lg);
   }
 
   .chat-header-actions .chat-action-btn,
@@ -2435,7 +2435,7 @@ onMounted(async () => {
 
   .chat-header-context {
     max-width: calc(100vw - 92px);
-    padding-right: 8px;
+    padding-right: var(--astrbot-space-2);
   }
 
   .update-summary,
@@ -2474,11 +2474,6 @@ onMounted(async () => {
   margin-left: var(--astrbot-chat-sidebar-width, 0px);
 }
 
-html {
-  /* Keep in sync with the app bar height above. */
-  --astrbot-toolbar-height: 42px;
-}
-
 .top-header,
 .top-header.chat-mode-header,
 .top-header.chat-mode-header.chat-mode-header--dark {
@@ -2508,11 +2503,11 @@ html[data-astrbot-desktop-platform='macos'] .top-header.chat-mode-header.chat-mo
 }
 
 .top-header .v-toolbar__content {
-  padding-inline-end: 24px !important;
+  padding-inline-end: var(--astrbot-space-6) !important;
 }
 
 .top-header.top-header--browser-menu .v-toolbar__content {
-  padding-inline-start: 8px;
+  padding-inline-start: var(--astrbot-space-2);
 }
 
 /* On macOS the traffic lights overlay the toolbar when there is no permanent sidebar. */
@@ -2523,8 +2518,8 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .
 .top-header .header-menu-btn {
   width: 36px;
   height: 36px;
-  border-radius: 8px !important;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  border-radius: var(--astrbot-radius-md) !important;
+  color: var(--astrbot-color-subtle);
 }
 
 .top-header .header-menu-btn:hover {
@@ -2533,23 +2528,23 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .
 
 .top-header--browser-menu .v-toolbar__content > .header-menu-btn:first-child {
   margin-inline-start: 0;
-  margin-inline-end: 12px;
+  margin-inline-end: var(--astrbot-space-3);
 }
 
 .header-toolbar-label {
   display: inline;
-  margin-inline-start: 6px;
+  margin-inline-start: var(--astrbot-space-1-5);
 }
 
 .top-header .header-actions .v-btn {
   height: 34px;
-  padding: 0 12px;
-  border-radius: 8px;
+  padding: 0 var(--astrbot-space-3);
+  border-radius: var(--astrbot-radius-md);
   background: transparent !important;
   box-shadow: none !important;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
   font-size: 0.8125rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   letter-spacing: normal;
   text-transform: none;
 }
@@ -2609,8 +2604,8 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .
 }
 
 .header-caption-btns {
-  gap: 2px;
-  margin-inline-start: 8px;
+  gap: var(--astrbot-space-0-5);
+  margin-inline-start: var(--astrbot-space-2);
 }
 
 .top-header .header-caption-btns .caption-btn {
@@ -2618,14 +2613,14 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .
   min-width: 40px;
   height: 34px;
   padding: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   background: transparent !important;
   box-shadow: none !important;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
 }
 
 .top-header .header-caption-btns .caption-btn:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08) !important;
+  background: var(--astrbot-color-active) !important;
   color: rgba(var(--v-theme-on-surface), 0.9);
 }
 
@@ -2648,7 +2643,7 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .
 #chat-workbench-header:has(.workbench-launcher) {
   display: flex;
   align-items: center;
-  padding: 0 8px;
+  padding: 0 var(--astrbot-space-2);
   height: var(--astrbot-toolbar-height);
 }
 #chat-workbench-header:has(.workbench-header) {

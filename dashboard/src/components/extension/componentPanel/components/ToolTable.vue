@@ -185,7 +185,7 @@ const getPermissionLabel = (permission?: string | null): string => {
 <style scoped>
 .param-table {
   border: 1px solid rgba(0, 0, 0, 0.06);
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
 }
 
 .tool-table :deep(.v-data-table__td) {

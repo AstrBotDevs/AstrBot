@@ -306,7 +306,7 @@ const records = computed(() =>
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .reading-toolbar,
@@ -322,10 +322,10 @@ const records = computed(() =>
   flex: 0 0 auto;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 16px;
+  gap: var(--astrbot-space-2);
+  padding: var(--astrbot-space-2) var(--astrbot-space-4);
   border-block: 1px solid rgba(var(--v-theme-on-surface), 0.07);
-  font-size: 11px;
+  font-size: var(--astrbot-font-size-xs);
 }
 
 .record-count,
@@ -337,19 +337,19 @@ const records = computed(() =>
 }
 
 .reading-controls {
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .markdown-toggle {
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   min-height: 30px;
   padding: 0 7px;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   color: rgba(var(--v-theme-on-surface), 0.6);
 }
 
 .markdown-toggle--active {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .toggle-indicator {
@@ -365,8 +365,8 @@ const records = computed(() =>
 }
 
 .font-controls {
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 6px;
+  border: 1px solid var(--astrbot-color-outline);
+  border-radius: var(--astrbot-radius-sm);
   overflow: hidden;
 }
 
@@ -391,7 +391,7 @@ const records = computed(() =>
 }
 .reading-controls button:focus-visible,
 .record-data summary:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: -2px;
 }
 
@@ -406,15 +406,15 @@ const records = computed(() =>
 .history-empty {
   padding: 48px 16px;
   text-align: center;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
 }
 .show-earlier {
   display: block;
   width: 100%;
   padding: 12px 18px;
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.07);
-  color: rgb(var(--v-theme-primary));
-  font-size: 12px;
+  color: var(--astrbot-color-primary);
+  font-size: var(--astrbot-font-size-sm);
   text-align: center;
   cursor: pointer;
 }
@@ -422,7 +422,7 @@ const records = computed(() =>
   background: rgba(var(--v-theme-on-surface), 0.05);
 }
 .show-earlier:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: -2px;
 }
 .history-record {
@@ -435,9 +435,9 @@ const records = computed(() =>
   border-top: 1px solid rgba(var(--v-theme-on-surface), 0.07);
 }
 .record-header {
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   margin-bottom: 9px;
-  font-size: 11px;
+  font-size: var(--astrbot-font-size-xs);
   min-width: 0;
 }
 .record-index {
@@ -449,7 +449,7 @@ const records = computed(() =>
   flex-shrink: 0;
 }
 .record-role--assistant {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 .record-name,
 .record-call-id {
@@ -468,7 +468,7 @@ const records = computed(() =>
   overflow-wrap: anywhere;
 }
 .record-body > * + * {
-  margin-top: 10px;
+  margin-top: var(--astrbot-space-2-5);
 }
 .record-text {
   white-space: pre-wrap;
@@ -483,11 +483,11 @@ const records = computed(() =>
   margin: 4px 6px 4px 0;
   object-fit: contain;
   vertical-align: top;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
 }
 
 .record-data {
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09);
+  border: 1px solid var(--astrbot-color-divider);
   border-radius: 7px;
   overflow: hidden;
 }
@@ -515,7 +515,7 @@ const records = computed(() =>
 }
 .record-data pre {
   margin: 0;
-  padding: 10px;
+  padding: var(--astrbot-space-2-5);
   overflow: auto;
   max-height: 360px;
   white-space: pre-wrap;
@@ -559,8 +559,8 @@ const records = computed(() =>
 }
 .record-markdown :deep(pre) {
   overflow-x: auto;
-  padding: 10px 12px;
-  border-radius: 6px;
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-3);
+  border-radius: var(--astrbot-radius-sm);
   background: rgba(var(--v-theme-on-surface), 0.045);
   margin-bottom: 0.7em;
 }
@@ -576,7 +576,7 @@ const records = computed(() =>
 }
 .record-markdown :deep(blockquote) {
   margin: 0 0 0.7em;
-  padding: 2px 12px;
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-3);
   border-left: 3px solid rgba(var(--v-theme-on-surface), 0.18);
   color: rgba(var(--v-theme-on-surface), 0.68);
 }
@@ -589,19 +589,19 @@ const records = computed(() =>
 .record-markdown :deep(th),
 .record-markdown :deep(td) {
   padding: 5px 9px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border: 1px solid var(--astrbot-color-outline);
 }
 .record-markdown :deep(th) {
   background: rgba(var(--v-theme-on-surface), 0.04);
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 .record-markdown :deep(a) {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
   text-decoration: underline;
 }
 .record-markdown :deep(hr) {
   border: 0;
-  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-top: 1px solid var(--astrbot-color-outline);
   margin: 1em 0;
 }
 
@@ -610,7 +610,7 @@ const records = computed(() =>
     padding: 14px;
   }
   .reading-toolbar {
-    padding-inline: 12px;
+    padding-inline: var(--astrbot-space-3);
   }
 }
 </style>

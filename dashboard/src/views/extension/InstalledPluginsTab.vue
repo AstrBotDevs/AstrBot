@@ -578,7 +578,7 @@ const togglePinnedExtension = (extension) => {
   font-size: 1.25rem;
   font-weight: 650;
   min-width: 0;
-  padding: 0 10px;
+  padding: 0 var(--astrbot-space-2-5);
 }
 
 .plugin-view-tab:first-child {
@@ -595,7 +595,7 @@ const togglePinnedExtension = (extension) => {
 }
 
 .installed-header-row {
-  gap: 12px;
+  gap: var(--astrbot-space-3);
 }
 
 .installed-search-wrap {
@@ -622,18 +622,18 @@ const togglePinnedExtension = (extension) => {
 
   .plugin-view-tab {
     font-size: 1.125rem;
-    padding-inline: 8px;
+    padding-inline: var(--astrbot-space-2);
   }
 }
 
 .fab-button {
   transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--astrbot-fab-shadow);
 }
 
 .fab-button:hover {
   transform: translateY(-4px) scale(1.05);
-  box-shadow: 0 12px 20px rgba(var(--v-theme-primary), 0.4);
+  box-shadow: var(--astrbot-fab-shadow-hover);
 }
 
 .update-all-fab {
@@ -641,13 +641,13 @@ const togglePinnedExtension = (extension) => {
   right: 52px;
   bottom: 124px;
   z-index: 10000;
-  border-radius: 16px;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  border-radius: var(--astrbot-radius-xl);
+  box-shadow: var(--astrbot-fab-shadow);
   transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
 }
 
 .update-all-fab:hover {
   transform: translateY(-4px) scale(1.05);
-  box-shadow: 0 12px 20px rgba(var(--v-theme-primary), 0.4);
+  box-shadow: var(--astrbot-fab-shadow-hover);
 }
 </style>

@@ -93,22 +93,22 @@ async function validate(values: any, { setErrors }: any) {
     }
 
     .v-field__prepend-inner {
-      padding-right: 8px;
+      padding-right: var(--astrbot-space-2);
       opacity: 0.7;
     }
   }
 
   .setup-hint {
     display: block;
-    margin-top: 8px;
-    color: rgba(var(--v-theme-on-surface), 0.62);
+    margin-top: var(--astrbot-space-2);
+    color: var(--astrbot-color-muted);
   }
 
   .setup-btn {
     height: 48px;
     transition: all 0.3s ease;
     letter-spacing: 0.5px;
-    border-radius: 8px !important;
+    border-radius: var(--astrbot-radius-md) !important;
 
     &:hover {
       transform: translateY(-2px);
@@ -117,7 +117,7 @@ async function validate(values: any, { setErrors }: any) {
 
     .setup-btn-text {
       font-size: 1.05rem;
-      font-weight: 500;
+      font-weight: var(--astrbot-weight-medium);
     }
   }
 

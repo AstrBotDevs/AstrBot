@@ -106,9 +106,9 @@ function selectEmoji(emoji: string) {
   justify-content: center;
   min-width: 56px;
   height: 48px;
-  padding: 0 10px;
+  padding: 0 var(--astrbot-space-2-5);
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -116,32 +116,32 @@ function selectEmoji(emoji: string) {
 }
 
 .emoji-picker-trigger:hover {
-  background: rgba(var(--v-theme-on-surface), 0.06);
+  background: var(--astrbot-color-hover);
 }
 
 .emoji-picker-menu {
   overflow: hidden;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.13);
-  border-radius: 16px;
+  border-radius: var(--astrbot-radius-xl);
 }
 
 .emoji-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .emoji-category-tabs {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 2px;
-  padding: 0 8px 8px;
+  gap: var(--astrbot-space-0-5);
+  padding: 0 var(--astrbot-space-2) var(--astrbot-space-2);
 }
 
 .emoji-category-tab {
   height: 32px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
   background: transparent;
   cursor: pointer;
   font-size: 18px;
@@ -156,7 +156,7 @@ function selectEmoji(emoji: string) {
   min-width: 0;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
   background: transparent;
   color: inherit;
   cursor: pointer;

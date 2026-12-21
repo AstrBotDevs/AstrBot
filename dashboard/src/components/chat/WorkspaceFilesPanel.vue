@@ -528,8 +528,8 @@ function formatSize(size: number) {
   height: calc(100% - var(--chat-panel-top-offset, 0px));
   margin-top: var(--chat-panel-top-offset, 0px);
   border-left: 1px solid var(--chat-border, rgba(var(--v-border-color), 0.14));
-  background: var(--chat-page-bg, rgb(var(--v-theme-surface)));
-  color: rgb(var(--v-theme-on-surface));
+  background: var(--chat-page-bg, var(--astrbot-color-surface));
+  color: var(--astrbot-color-on-surface);
   flex: 0 0 auto;
   min-width: 0;
 }
@@ -542,19 +542,19 @@ function formatSize(size: number) {
 .workspace-files-actions {
   min-width: 0;
   flex: 0 0 auto;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .workspace-filter {
   height: 36px;
   min-width: 0;
   flex: 1;
-  padding: 0 10px;
+  padding: 0 var(--astrbot-space-2-5);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
   border-radius: 9px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   color: rgba(var(--v-theme-on-surface), 0.52);
 }
 
@@ -568,9 +568,9 @@ function formatSize(size: number) {
   border: 0;
   outline: 0;
   background: transparent;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
 }
 
 .workspace-filter input::-webkit-search-cancel-button {
@@ -591,12 +591,12 @@ function formatSize(size: number) {
 }
 
 .workspace-filter button:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08);
+  background: var(--astrbot-color-active);
 }
 
 .workspace-error {
-  margin: 0 12px 8px;
-  font-size: 12px;
+  margin: 0 var(--astrbot-space-3) var(--astrbot-space-2);
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .workspace-tree {
@@ -606,7 +606,7 @@ function formatSize(size: number) {
   padding: 2px 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .workspace-tree--with-preview {
@@ -618,25 +618,25 @@ function formatSize(size: number) {
 .workspace-state,
 .workspace-preview-state {
   min-height: 110px;
-  padding: 20px;
+  padding: var(--astrbot-space-5);
   display: grid;
   place-items: center;
   color: rgba(var(--v-theme-on-surface), 0.5);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   text-align: center;
 }
 
 .workspace-tree-row {
   width: 100%;
   height: 30px;
-  padding-right: 8px;
+  padding-right: var(--astrbot-space-2);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   background: transparent;
   color: inherit;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   cursor: pointer;
   text-align: left;
 }
@@ -652,7 +652,7 @@ function formatSize(size: number) {
   flex: 0 0 16px;
   display: grid;
   place-items: center;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
 }
 
 .workspace-folder-icon {
@@ -662,13 +662,13 @@ function formatSize(size: number) {
 
 .workspace-file-icon {
   flex: 0 0 auto;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
 }
 
 .workspace-tree-name {
   min-width: 0;
   flex: 1;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
 }
 
 .workspace-tree-size {
@@ -691,8 +691,8 @@ function formatSize(size: number) {
 .workspace-preview-path {
   min-width: 0;
   overflow: hidden;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-sm);
+  font-weight: var(--astrbot-weight-semibold);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -701,7 +701,7 @@ function formatSize(size: number) {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .workspace-preview-state {
@@ -715,9 +715,9 @@ function formatSize(size: number) {
   overflow: auto;
   padding: 12px 14px 20px;
   background: rgba(var(--v-theme-on-surface), 0.025);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.55;
   tab-size: 2;
   white-space: pre;
@@ -734,8 +734,8 @@ function formatSize(size: number) {
 
 .workspace-dialog-preview {
   height: min(78vh, 760px);
-  background: var(--chat-page-bg, rgb(var(--v-theme-surface)));
-  color: rgb(var(--v-theme-on-surface));
+  background: var(--chat-page-bg, var(--astrbot-color-surface));
+  color: var(--astrbot-color-on-surface);
   display: flex;
   flex-direction: column;
 }

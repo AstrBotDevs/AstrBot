@@ -560,8 +560,8 @@ onBeforeUnmount(() => {
 
 .header-controls {
     display: flex;
-    padding: 8px;
-    gap: 8px;
+    padding: var(--astrbot-space-2);
+    gap: var(--astrbot-space-2);
 }
 
 .live-mode-content {
@@ -638,7 +638,7 @@ onBeforeUnmount(() => {
 
 .status-text {
     font-size: 24px;
-    color: var(--v-theme-on-surface);
+    color: var(--astrbot-color-on-surface);
     margin-bottom: 40px;
     font-family: 'Outfit', sans-serif;
 }
@@ -652,15 +652,15 @@ onBeforeUnmount(() => {
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--astrbot-space-3);
 }
 
 .message-item {
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     display: flex;
     align-items: flex-end;
     align-self: flex-end;
-    gap: 12px;
+    gap: var(--astrbot-space-3);
 }
 
 .message-content {
@@ -674,8 +674,8 @@ onBeforeUnmount(() => {
     left: 10px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    font-size: 12px;
+    gap: var(--astrbot-space-1);
+    font-size: var(--astrbot-font-size-sm);
     color: rgba(var(--v-theme-on-surface), 0.6);
     z-index: 100;
 }

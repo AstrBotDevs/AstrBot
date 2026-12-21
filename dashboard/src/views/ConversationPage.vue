@@ -276,7 +276,7 @@
                     </div>
 
                     <!-- 预览模式 - 聊天界面 -->
-                    <div v-else class="conversation-messages-container" style="background-color: var(--v-theme-surface);">
+                    <div v-else class="conversation-messages-container" style="background-color: var(--astrbot-color-surface);">
                         <!-- 空对话提示 -->
                         <div v-if="conversationHistory.length === 0" class="text-center py-5">
                             <v-icon size="48" color="grey">mdi-chat-remove</v-icon>
@@ -1272,8 +1272,8 @@ export default {
 
 <style>
 .action-button {
-    border-radius: 8px;
-    font-weight: 500;
+    border-radius: var(--astrbot-radius-md);
+    font-weight: var(--astrbot-weight-medium);
 }
 
 /* 编辑模式：编辑器填满剩余高度，避免与外层滚动条叠加 */
@@ -1287,15 +1287,15 @@ export default {
 .monaco-editor-container {
     flex: 1;
     min-height: 0;
-    border-radius: 8px;
+    border-radius: var(--astrbot-radius-md);
     overflow: hidden;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
 }
 
 /* 聊天消息容器样式 */
 .conversation-messages-container {
-    padding: 8px;
-    border-radius: 8px;
+    padding: var(--astrbot-space-2);
+    border-radius: var(--astrbot-radius-md);
     background-color: #f9f9f9;
 }
 
@@ -1334,7 +1334,7 @@ export default {
 }
 
 .conversation-detail-heading {
-    gap: 6px;
+    gap: var(--astrbot-space-1-5);
     min-width: 0;
     width: 100%;
 }
@@ -1346,7 +1346,7 @@ export default {
 }
 
 .conversation-title-row {
-    gap: 2px;
+    gap: var(--astrbot-space-0-5);
     min-width: 0;
 }
 
@@ -1365,7 +1365,7 @@ export default {
 
 .conversation-title-meta {
     display: block;
-    color: rgba(var(--v-theme-on-surface), 0.58);
+    color: var(--astrbot-color-subtle);
     font-size: 10px;
 }
 
@@ -1399,10 +1399,10 @@ export default {
 .conversation-umo-parsed {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--astrbot-space-1);
     min-width: 0;
-    color: rgba(var(--v-theme-on-surface), 0.62);
-    font-size: 12px;
+    color: var(--astrbot-color-muted);
+    font-size: var(--astrbot-font-size-sm);
 }
 
 .conversation-detail-umo-parsed {

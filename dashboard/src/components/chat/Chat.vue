@@ -2355,7 +2355,7 @@ async function stopCurrentSession() {
   min-height: 0;
   overflow: hidden;
   background: var(--chat-page-bg);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-family:
     system-ui,
     -apple-system,
@@ -2372,7 +2372,7 @@ async function stopCurrentSession() {
 
 .chat-ui.is-dark {
   --chat-session-active-bg: rgba(255, 255, 255, 0.08);
-  --chat-page-bg: rgb(var(--v-theme-background));
+  --chat-page-bg: var(--astrbot-color-background);
   --chat-border: rgba(255, 255, 255, 0.1);
   --chat-section-label: rgba(255, 255, 255, 0.5);
 }
@@ -2386,7 +2386,7 @@ async function stopCurrentSession() {
 .chat-sidebar {
   top: 0 !important;
   height: 100dvh !important;
-  background: var(--astrbot-chrome-bg, rgb(var(--v-theme-surface)));
+  background: var(--astrbot-chrome-bg, var(--astrbot-color-surface));
   border-right: 0;
   user-select: none;
 }
@@ -2408,7 +2408,7 @@ async function stopCurrentSession() {
 }
 
 .chat-sidebar.collapsed {
-  background: var(--astrbot-chrome-bg, rgb(var(--v-theme-surface)));
+  background: var(--astrbot-chrome-bg, var(--astrbot-color-surface));
   border-right: 0;
 }
 
@@ -2427,7 +2427,7 @@ async function stopCurrentSession() {
   content: "";
   position: absolute;
   inset: 0 3px;
-  background: rgb(var(--v-theme-primary));
+  background: var(--astrbot-color-primary);
   opacity: 0;
   transition: opacity 150ms ease;
 }
@@ -2462,7 +2462,7 @@ async function stopCurrentSession() {
 /* Off macOS the chat sidebar owns the top-left corner, so the brand sits in the
    toolbar band itself instead of clearing it. */
 :global(html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar .v-navigation-drawer__content) {
-  padding-top: 4px;
+  padding-top: var(--astrbot-space-1);
 }
 
 :global(html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar .chat-sidebar-brand) {
@@ -2477,8 +2477,8 @@ async function stopCurrentSession() {
 /* A temporary (mobile) drawer floats above the page, so the vibrancy
    transparency would let content bleed through; keep it opaque instead. */
 :global(html[data-astrbot-desktop-platform='macos'] .chat-sidebar.v-navigation-drawer--temporary) {
-  background: var(--astrbot-chrome-bg, rgb(var(--v-theme-surface))) !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16) !important;
+  background: var(--astrbot-chrome-bg, var(--astrbot-color-surface)) !important;
+  box-shadow: var(--astrbot-drawer-shadow) !important;
   z-index: 1007 !important;
 }
 
@@ -2521,7 +2521,7 @@ async function stopCurrentSession() {
 }
 
 .sidebar-top {
-  padding: 0 16px 2px;
+  padding: 0 var(--astrbot-space-4) var(--astrbot-space-0-5);
 }
 
 .chat-sidebar.collapsed .sidebar-top {
@@ -2530,7 +2530,7 @@ async function stopCurrentSession() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 0 0 2px;
+  padding: 0 0 var(--astrbot-space-0-5);
 }
 
 .chat-sidebar-brand {
@@ -2538,8 +2538,8 @@ async function stopCurrentSession() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 0 10px 2px;
+  gap: var(--astrbot-space-2-5);
+  padding: 0 var(--astrbot-space-2-5) var(--astrbot-space-0-5);
 }
 
 /* Force the brand onto its own compositing layer: on the macOS vibrancy window
@@ -2551,7 +2551,7 @@ async function stopCurrentSession() {
 .chat-sidebar-brand.collapsed {
   width: 36px;
   justify-content: center;
-  padding: 0 0 2px;
+  padding: 0 0 var(--astrbot-space-0-5);
 }
 
 .chat-sidebar-brand-title {
@@ -2560,8 +2560,8 @@ async function stopCurrentSession() {
   align-items: center;
   /* The ChatUI brand has a 2px logo optical correction below, so its layout
      gap is 6px to match the dashboard brand's resulting visual spacing. */
-  gap: 6px;
-  color: rgb(var(--v-theme-on-surface));
+  gap: var(--astrbot-space-1-5);
+  color: var(--astrbot-color-on-surface);
   line-height: 1.05;
 }
 
@@ -2589,7 +2589,7 @@ async function stopCurrentSession() {
 .chat-sidebar-brand-mode {
   color: var(--chat-muted);
   font-size: 18px;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .chat-sidebar-brand-toggle {
@@ -2609,7 +2609,7 @@ async function stopCurrentSession() {
   border: 0;
   border-radius: var(--astrbot-radius-navigation);
   background: transparent;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   cursor: pointer;
   display: grid;
   place-items: center;
@@ -2668,7 +2668,7 @@ async function stopCurrentSession() {
 
 .new-chat-btn,
 .settings-btn {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   border-radius: var(--astrbot-radius-navigation);
 }
 
@@ -2679,7 +2679,7 @@ async function stopCurrentSession() {
 }
 
 .new-chat-btn:not(.icon-only) .sidebar-action-icon {
-  margin-right: 12px !important;
+  margin-right: var(--astrbot-space-3) !important;
 }
 
 .new-chat-btn,
@@ -2691,22 +2691,22 @@ async function stopCurrentSession() {
   border-radius: var(--astrbot-radius-navigation);
   text-transform: none;
   letter-spacing: 0;
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .sidebar-back-btn {
-  margin-top: 8px;
-  margin-bottom: 2px;
+  margin-top: var(--astrbot-space-2);
+  margin-bottom: var(--astrbot-space-0-5);
 }
 
 .sidebar-provider-btn {
-  margin-bottom: 2px;
+  margin-bottom: var(--astrbot-space-0-5);
 }
 
 .new-chat-btn:not(.icon-only),
 .settings-btn:not(.icon-only) {
-  padding-inline: 10px;
+  padding-inline: var(--astrbot-space-2-5);
 }
 
 .new-chat-btn.icon-only,
@@ -2729,7 +2729,7 @@ async function stopCurrentSession() {
 .new-chat-btn :deep(.v-btn__content),
 .settings-btn :deep(.v-btn__content) {
   min-width: 0;
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
   line-height: 20px;
 }
 
@@ -2745,7 +2745,7 @@ async function stopCurrentSession() {
 
 .sidebar-workspace-btn--active {
   background: var(--chat-session-active-bg);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .sidebar-content {
@@ -2762,10 +2762,10 @@ async function stopCurrentSession() {
   min-height: 24px;
   display: flex;
   align-items: center;
-  padding: 0 10px;
+  padding: 0 var(--astrbot-space-2-5);
   color: var(--chat-section-label);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-sm);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .session-section-toggle {
@@ -2776,7 +2776,7 @@ async function stopCurrentSession() {
 }
 
 .session-section-toggle:hover {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .session-section-toggle .expanded-chevron {
@@ -2792,7 +2792,7 @@ async function stopCurrentSession() {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .session-item {
@@ -2805,7 +2805,7 @@ async function stopCurrentSession() {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 4px 10px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-2-5);
   position: relative;
   box-sizing: border-box;
   cursor: pointer;
@@ -2833,8 +2833,8 @@ async function stopCurrentSession() {
 .session-title {
   min-width: 0;
   flex: 1;
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .session-progress {
@@ -2851,7 +2851,7 @@ async function stopCurrentSession() {
 .session-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
   flex-shrink: 0;
   opacity: 0;
   pointer-events: none;
@@ -2880,7 +2880,7 @@ async function stopCurrentSession() {
 }
 
 .session-action-btn:hover {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .sidebar-footer {
@@ -2891,7 +2891,7 @@ async function stopCurrentSession() {
 .chat-sidebar.collapsed .sidebar-footer {
   width: 56px;
   box-sizing: border-box;
-  padding-inline: 10px;
+  padding-inline: var(--astrbot-space-2-5);
 }
 
 .chat-main {
@@ -2944,20 +2944,20 @@ async function stopCurrentSession() {
   justify-content: center;
   background-color: rgba(var(--v-theme-primary), 0.12);
   border: 2px dashed rgba(var(--v-theme-primary), 0.45);
-  border-radius: 16px;
+  border-radius: var(--astrbot-radius-xl);
 }
 
 .chat-drop-overlay-content {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .chat-drop-text {
-  font-size: 16px;
-  font-weight: 500;
-  color: rgb(var(--v-theme-primary));
+  font-size: var(--astrbot-font-size-lg);
+  font-weight: var(--astrbot-weight-medium);
+  color: var(--astrbot-color-primary);
 }
 
 .drop-fade-enter-active,
@@ -2983,12 +2983,12 @@ async function stopCurrentSession() {
   width: 30px;
   height: 30px;
   border-radius: var(--astrbot-radius-control);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   cursor: pointer;
   -webkit-app-region: no-drag;
 }
 .workbench-launcher:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08);
+  background: var(--astrbot-color-active);
 }
 
 .messages-panel {
@@ -3035,7 +3035,7 @@ async function stopCurrentSession() {
 }
 
 .history-load-error {
-  margin: 0 auto 12px;
+  margin: 0 auto var(--astrbot-space-3);
 }
 
 .conversation-stack.is-empty .welcome-state {
@@ -3049,9 +3049,9 @@ async function stopCurrentSession() {
 }
 
 .welcome-subtitle {
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   color: var(--chat-muted);
-  font-size: 16px;
+  font-size: var(--astrbot-font-size-lg);
 }
 
 .thread-selection-action {
@@ -3064,12 +3064,12 @@ async function stopCurrentSession() {
   min-height: 34px;
   padding: 0 14px;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
-  border-radius: 999px;
-  background: rgb(var(--v-theme-surface));
-  color: rgb(var(--v-theme-on-surface));
+  border-radius: var(--astrbot-radius-pill);
+  background: var(--astrbot-color-surface);
+  color: var(--astrbot-color-on-surface);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-medium);
   cursor: pointer;
 }
 
@@ -3092,10 +3092,10 @@ async function stopCurrentSession() {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border: 1px solid var(--astrbot-color-outline);
   border-radius: 50%;
-  background: rgb(var(--v-theme-surface));
-  color: rgb(var(--v-theme-on-surface));
+  background: var(--astrbot-color-surface);
+  color: var(--astrbot-color-on-surface);
   cursor: pointer;
   pointer-events: auto;
 }
@@ -3186,8 +3186,8 @@ async function stopCurrentSession() {
 
 kbd {
   padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(var(--v-theme-on-surface), 0.08);
+  border-radius: var(--astrbot-radius-xs);
+  background: var(--astrbot-color-active);
   font: inherit;
 }
 

@@ -714,7 +714,7 @@ export default {
 <style scoped>
 .mcp-list-header {
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: var(--astrbot-space-4);
 }
 
 .mcp-list-title {
@@ -746,18 +746,18 @@ export default {
 .mcp-server-tools {
   align-items: center;
   display: flex;
-  margin-top: 6px;
+  margin-top: var(--astrbot-space-1-5);
 }
 
 .mcp-server-tools__button {
   align-items: center;
-  color: rgba(var(--v-theme-on-surface), 0.62);
+  color: var(--astrbot-color-muted);
   display: inline-flex;
   text-decoration: underline;
 }
 
 .mcp-server-tools__button:hover {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .mcp-server-list-item--selected {
@@ -770,8 +770,8 @@ export default {
 }
 
 .list-action-icon-btn:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08);
-  color: rgb(var(--v-theme-on-surface));
+  background: var(--astrbot-color-active);
+  color: var(--astrbot-color-on-surface);
 }
 
 .mcp-fab-stack {
@@ -782,13 +782,13 @@ export default {
 }
 
 .mcp-fab {
-  border-radius: 16px;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  border-radius: var(--astrbot-radius-xl);
+  box-shadow: var(--astrbot-fab-shadow);
   transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
 }
 
 .mcp-fab:hover {
-  box-shadow: 0 12px 20px rgba(var(--v-theme-primary), 0.4);
+  box-shadow: var(--astrbot-fab-shadow-hover);
   transform: translateY(-4px) scale(1.05);
 }
 

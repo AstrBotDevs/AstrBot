@@ -546,14 +546,14 @@ export default defineComponent({
 
 <style scoped>
 .selector-dialog-card {
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   overflow: hidden;
 }
 
 .selector-dialog-title {
   min-height: auto;
   padding: 20px 24px 12px;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .selector-layout {
@@ -573,7 +573,7 @@ export default defineComponent({
   margin: 8px 0 8px 24px;
   overflow-y: auto;
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   background: rgba(var(--v-theme-on-surface), 0.025);
 }
 
@@ -581,13 +581,13 @@ export default defineComponent({
   padding: 12px 16px 6px;
   color: rgba(var(--v-theme-on-surface), 0.52);
   font-size: 0.72rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .items-panel {
   flex: 1;
   min-width: 0;
-  background-color: rgb(var(--v-theme-surface));
+  background-color: var(--astrbot-color-surface);
 }
 
 .breadcrumb-bar {
@@ -595,7 +595,7 @@ export default defineComponent({
   min-height: 44px;
   display: flex;
   align-items: center;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
 }
 
 .items-list {
@@ -611,7 +611,7 @@ export default defineComponent({
 .mobile-folder-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .mobile-folder-label {
@@ -622,7 +622,7 @@ export default defineComponent({
 .tree-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
   padding: 2px 8px 10px;
 }
 
@@ -631,14 +631,14 @@ export default defineComponent({
   align-items: center;
   width: 100%;
   height: 30px;
-  padding: 0 16px;
+  padding: 0 var(--astrbot-space-4);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   background: transparent;
   color: inherit;
   cursor: pointer;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   text-align: left;
 }
 
@@ -684,8 +684,8 @@ export default defineComponent({
 }
 
 .item-leading-icon {
-  margin-inline-end: 12px;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  margin-inline-end: var(--astrbot-space-3);
+  color: var(--astrbot-color-subtle);
 }
 
 .empty-state {
@@ -698,7 +698,7 @@ export default defineComponent({
 
 .selector-dialog-card :deep(.v-btn--variant-tonal) {
   background: rgba(var(--v-theme-on-surface), 0.07);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 @media (max-width: 960px) {

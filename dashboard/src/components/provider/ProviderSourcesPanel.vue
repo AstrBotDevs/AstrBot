@@ -260,7 +260,7 @@ const selectSourceByValue = (value) => {
 .provider-sources-head {
   align-items: center;
   flex: 0 0 auto;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   padding: 24px 20px 16px;
   position: relative;
 }
@@ -282,7 +282,7 @@ const selectSourceByValue = (value) => {
 
 .provider-sources-title {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
   font-weight: 650;
   line-height: 1.3;
 }
@@ -321,19 +321,19 @@ const selectSourceByValue = (value) => {
   padding: 6px 12px 16px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
 }
 
 .provider-source-item {
   width: 100%;
   border: 1px solid transparent;
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   background: transparent;
   color: inherit;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px;
+  gap: var(--astrbot-space-2-5);
+  padding: var(--astrbot-space-3);
   cursor: pointer;
   text-align: left;
 }
@@ -348,7 +348,7 @@ const selectSourceByValue = (value) => {
 }
 
 .provider-source-item:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 2px;
 }
 
@@ -362,14 +362,14 @@ const selectSourceByValue = (value) => {
 }
 
 .provider-source-item__title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .provider-source-item__subtitle {
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.54);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.4;
 }
 
@@ -385,14 +385,14 @@ const selectSourceByValue = (value) => {
 
 .provider-sources-empty {
   flex: 1;
-  padding: 24px;
+  padding: var(--astrbot-space-6);
   text-align: center;
 }
 
 .provider-sources-empty__text {
   margin: 0;
   color: rgba(var(--v-theme-on-surface), 0.56);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
 }
 
 @container provider-workbench (max-width: 960px) {
@@ -401,8 +401,8 @@ const selectSourceByValue = (value) => {
   }
 
   .provider-sources-head {
-    padding: 16px 24px;
-    gap: 20px;
+    padding: var(--astrbot-space-4) var(--astrbot-space-6);
+    gap: var(--astrbot-space-5);
   }
 
   .provider-sources-mobile-select {
@@ -431,7 +431,7 @@ const selectSourceByValue = (value) => {
     padding: 14px 20px;
     flex-direction: column;
     align-items: stretch;
-    gap: 10px;
+    gap: var(--astrbot-space-2-5);
   }
 
   .provider-sources-controls :deep(.v-btn) {

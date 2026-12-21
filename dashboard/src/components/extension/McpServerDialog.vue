@@ -238,7 +238,7 @@ async function submit(action) {
 
 <style scoped>
 .mcp-advanced-toggle {
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   min-height: 32px;
   padding: 0;
   color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));

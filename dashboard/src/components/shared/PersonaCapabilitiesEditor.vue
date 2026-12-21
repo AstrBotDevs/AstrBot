@@ -899,15 +899,15 @@ const upgradeReady = computed(
 .persona-selection {
   display: grid;
   min-width: 0;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .persona-selection__title {
   font-size: 0.95rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .persona-selection__modes :deep(.v-selection-control-group--inline) {
-  gap: 2px 12px;
+  gap: var(--astrbot-space-0-5) var(--astrbot-space-3);
 }
 </style>

@@ -234,13 +234,13 @@ export default defineComponent({
 }
 
 .root-item {
-    margin-bottom: 4px;
+    margin-bottom: var(--astrbot-space-1);
     transition: all 0.2s ease;
 }
 
 .root-item.drag-over {
     background-color: rgba(var(--v-theme-primary), 0.15);
-    border: 2px dashed rgb(var(--v-theme-primary));
-    border-radius: 8px;
+    border: 2px dashed var(--astrbot-color-primary);
+    border-radius: var(--astrbot-radius-md);
 }
 </style>

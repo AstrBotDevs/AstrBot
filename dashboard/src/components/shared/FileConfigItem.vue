@@ -364,17 +364,17 @@ watch(
 }
 
 .upload-hint {
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   color: rgba(var(--v-theme-on-surface), 0.5);
 }
 
 .empty-text {
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   color: rgba(var(--v-theme-on-surface), 0.5);
 }
 
 .file-name {
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   word-break: break-word;
 }
 

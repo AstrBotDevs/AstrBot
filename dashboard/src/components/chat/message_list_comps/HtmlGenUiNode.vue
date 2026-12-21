@@ -172,11 +172,11 @@ function buildHeadExtras(dark: boolean) {
 <style scoped>
 .html-genui-node {
   width: 100%;
-  margin: 12px 0;
+  margin: var(--astrbot-space-3) 0;
   overflow: hidden;
   border: 1px solid rgba(128, 128, 128, 0.24);
-  border-radius: 8px;
-  background: rgb(var(--v-theme-surface));
+  border-radius: var(--astrbot-radius-md);
+  background: var(--astrbot-color-surface);
 }
 
 .html-genui-node.is-dark {
@@ -193,8 +193,8 @@ function buildHeadExtras(dark: boolean) {
 .html-genui-title {
   min-width: 0;
   color: rgba(var(--v-theme-on-surface), 0.84);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 1.3;
 }
 
@@ -203,7 +203,7 @@ function buildHeadExtras(dark: boolean) {
   flex: 0 0 auto;
   overflow: hidden;
   border: 1px solid rgba(128, 128, 128, 0.22);
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   background: rgba(128, 128, 128, 0.06);
 }
 
@@ -211,13 +211,13 @@ function buildHeadExtras(dark: boolean) {
   min-width: 64px;
   border: 0;
   border-right: 1px solid rgba(128, 128, 128, 0.2);
-  padding: 4px 10px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-2-5);
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.68);
   cursor: pointer;
   font: inherit;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-sm);
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 1.4;
 }
 
@@ -260,7 +260,7 @@ function buildHeadExtras(dark: boolean) {
   color: rgba(var(--v-theme-on-surface), 0.86);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     "Liberation Mono", "Courier New", monospace;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.55;
   tab-size: 2;
   white-space: pre-wrap;

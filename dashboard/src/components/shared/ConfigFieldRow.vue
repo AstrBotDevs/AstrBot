@@ -34,8 +34,8 @@ defineProps({
 .config-row {
   margin: 0;
   align-items: center;
-  padding: 4px 8px;
-  border-radius: 4px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-2);
+  border-radius: var(--astrbot-radius-xs);
 }
 
 .config-row:hover {
@@ -48,27 +48,27 @@ defineProps({
 
 .property-name {
   font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--v-theme-primaryText);
+  font-weight: var(--astrbot-weight-semibold);
+  color: var(--astrbot-color-text);
 }
 
 .property-hint {
   font-size: 0.75rem;
-  color: var(--v-theme-secondaryText);
-  margin-top: 2px;
+  color: var(--astrbot-color-text-secondary);
+  margin-top: var(--astrbot-space-0-5);
 }
 
 .config-input {
-  padding: 4px 8px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-2);
 }
 
 @media (max-width: 600px) {
   .config-row {
-    padding: 8px 0;
+    padding: var(--astrbot-space-2) 0;
   }
 
   .property-info, .config-input {
-    padding: 4px;
+    padding: var(--astrbot-space-1);
   }
 
   .property-info :deep(.v-list-item) {

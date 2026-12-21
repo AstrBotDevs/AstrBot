@@ -153,7 +153,7 @@ function handleMouseLeave() {
 .command-suggestion-panel {
   background: #ffffff;
   border: 1px solid #e0e0e0;
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
   max-height: 280px;
   width: 320px;
@@ -171,12 +171,12 @@ function handleMouseLeave() {
 .command-suggestion-list {
   overflow-y: auto;
   flex: 1;
-  padding: 4px;
+  padding: var(--astrbot-space-1);
 }
 
 .command-suggestion-item {
-  padding: 8px 12px;
-  border-radius: 8px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-3);
+  border-radius: var(--astrbot-radius-md);
   cursor: pointer;
   transition: background-color 0.15s ease;
 }
@@ -193,17 +193,17 @@ function handleMouseLeave() {
 
 .command-name {
   font-family: "Fira Code", "Consolas", monospace;
-  font-size: 13px;
-  font-weight: 600;
-  color: rgb(var(--v-theme-primary));
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-semibold);
+  color: var(--astrbot-color-primary);
 }
 
 .command-plugin {
-  font-size: 11px;
+  font-size: var(--astrbot-font-size-xs);
   color: #888;
   background: rgba(0, 0, 0, 0.05);
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -214,9 +214,9 @@ function handleMouseLeave() {
 }
 
 .command-description {
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   color: #666;
-  margin-top: 2px;
+  margin-top: var(--astrbot-space-0-5);
 }
 
 .is-dark .command-description {
@@ -224,9 +224,9 @@ function handleMouseLeave() {
 }
 
 .command-suggestion-hint {
-  padding: 6px 12px;
+  padding: var(--astrbot-space-1-5) var(--astrbot-space-3);
   border-top: 1px solid #f0f0f0;
-  font-size: 11px;
+  font-size: var(--astrbot-font-size-xs);
   color: #aaa;
   flex-shrink: 0;
 }
@@ -245,12 +245,12 @@ function handleMouseLeave() {
 <style>
 .command-tooltip {
   max-width: 360px;
-  padding: 8px 12px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-3);
   background: #ffffff;
   border: 1px solid #e0e0e0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   color: #333;
   line-height: 1.5;
   word-break: break-word;

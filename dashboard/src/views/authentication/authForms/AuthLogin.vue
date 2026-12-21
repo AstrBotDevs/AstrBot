@@ -143,7 +143,7 @@ async function submitRecoveryStage() {
 <style lang="scss">
 .login-form {
   .v-text-field .v-field--active input {
-    font-weight: 500;
+    font-weight: var(--astrbot-weight-medium);
   }
 
   .input-field,
@@ -166,7 +166,7 @@ async function submitRecoveryStage() {
     }
 
     .v-field__prepend-inner {
-      padding-right: 8px;
+      padding-right: var(--astrbot-space-2);
       opacity: 0.7;
     }
   }
@@ -188,11 +188,11 @@ async function submitRecoveryStage() {
   }
 
   .login-btn {
-    margin-top: 12px;
+    margin-top: var(--astrbot-space-3);
     height: 48px;
     transition: all 0.3s ease;
     letter-spacing: 0.5px;
-    border-radius: 8px !important;
+    border-radius: var(--astrbot-radius-md) !important;
 
     &:hover {
       transform: translateY(-2px);
@@ -201,7 +201,7 @@ async function submitRecoveryStage() {
 
     .login-btn-text {
       font-size: 1.05rem;
-      font-weight: 500;
+      font-weight: var(--astrbot-weight-medium);
     }
   }
 
@@ -215,12 +215,12 @@ async function submitRecoveryStage() {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 0 4px;
+    padding: var(--astrbot-space-1-5) 0 var(--astrbot-space-1);
   }
 
   .account-stage-user {
     font-size: 0.95rem;
-    font-weight: 600;
+    font-weight: var(--astrbot-weight-semibold);
     color: rgba(var(--v-theme-on-surface), 0.85);
   }
 

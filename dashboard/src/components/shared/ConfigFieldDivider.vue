@@ -13,7 +13,7 @@ const theme = useTheme()
 
 <style scoped>
 .config-field-divider {
-  margin: 0 16px;
+  margin: 0 var(--astrbot-space-4);
   max-width: calc(100% - 32px);
   border-color: rgba(var(--v-theme-on-surface), 0.06);
   opacity: 1;

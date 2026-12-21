@@ -326,9 +326,9 @@ async function navigateTabs(event: KeyboardEvent, id: string) {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  background: var(--chat-page-bg, rgb(var(--v-theme-background)));
-  color: rgb(var(--v-theme-on-surface));
+  border-left: 1px solid var(--astrbot-color-outline);
+  background: var(--chat-page-bg, var(--astrbot-color-background));
+  color: var(--astrbot-color-on-surface);
 }
 .chat-workbench.expanded {
   position: fixed;
@@ -343,9 +343,9 @@ async function navigateTabs(event: KeyboardEvent, id: string) {
   flex-shrink: 0;
   min-width: 0;
   height: var(--astrbot-toolbar-height, 42px);
-  padding: 4px 8px;
-  gap: 8px;
-  color: rgb(var(--v-theme-on-surface));
+  padding: var(--astrbot-space-1) var(--astrbot-space-2);
+  gap: var(--astrbot-space-2);
+  color: var(--astrbot-color-on-surface);
   -webkit-app-region: no-drag;
 }
 button {
@@ -359,7 +359,7 @@ button {
   border-radius: var(--astrbot-radius-control);
 }
 button:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: -2px;
 }
 .workbench-controls button {
@@ -368,7 +368,7 @@ button:focus-visible {
 }
 .workbench-controls button:hover,
 .close-tab:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08);
+  background: var(--astrbot-color-active);
 }
 .workbench-tabs {
   min-width: 0;
@@ -378,12 +378,12 @@ button:focus-visible {
 .workbench-tab {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
   min-width: 90px;
   max-width: 220px;
   flex-shrink: 0;
   border-radius: var(--astrbot-radius-control);
-  padding: 0 4px;
+  padding: 0 var(--astrbot-space-1);
   opacity: 0.65;
 }
 .workbench-tab.active {
@@ -391,11 +391,11 @@ button:focus-visible {
   opacity: 1;
 }
 .workbench-tab [role="tab"] {
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   padding: 6px 5px;
   min-width: 0;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
 }
 .workbench-tab [role="tab"] svg {
   flex-shrink: 0;
@@ -427,7 +427,7 @@ button:focus-visible {
   content: "";
   position: absolute;
   inset: 0 2px;
-  background: rgb(var(--v-theme-primary));
+  background: var(--astrbot-color-primary);
   opacity: 0;
   transition: opacity 150ms ease;
 }

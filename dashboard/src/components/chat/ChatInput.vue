@@ -1067,10 +1067,10 @@ defineExpose({
 
 <style scoped>
 .input-area {
-  padding: 0 16px;
+  padding: 0 var(--astrbot-space-4);
   background-color: transparent;
   position: relative;
-  border-top: 1px solid var(--v-theme-border);
+  border-top: 1px solid var(--astrbot-color-border);
   flex-shrink: 0;
 }
 
@@ -1084,14 +1084,14 @@ defineExpose({
 .input-area.is-dark .input-action-btn:not(.v-btn--disabled) {
   background-color: color-mix(
     in srgb,
-    rgb(var(--v-theme-primary)) 85%,
+    var(--astrbot-color-primary) 85%,
     #000
   ) !important;
 }
 
 .input-icon-btn {
   background: transparent !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
+  color: var(--astrbot-color-on-surface) !important;
   margin-right: 0;
 }
 
@@ -1138,7 +1138,7 @@ defineExpose({
   flex-direction: column;
   padding: 8px 14px !important;
   border: 1px solid #d9d9d9;
-  border-radius: 20px !important;
+  border-radius: var(--astrbot-radius-card) !important;
   background: #fff !important;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08) !important;
 }
@@ -1164,7 +1164,7 @@ defineExpose({
     "field field field"
     "left waveform right";
   align-items: center;
-  gap: 4px 8px;
+  gap: var(--astrbot-space-1) var(--astrbot-space-2);
 }
 
 .composer-waveform {
@@ -1184,7 +1184,7 @@ defineExpose({
   min-height: 48px;
   max-height: min(48vh, 420px);
   margin: 0;
-  padding: 4px 2px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-0-5);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -1192,7 +1192,7 @@ defineExpose({
   resize: none;
   outline: none;
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
   line-height: 22px;
   overflow-y: auto;
   overflow-wrap: break-word;
@@ -1226,21 +1226,21 @@ defineExpose({
   align-items: center;
   justify-content: flex-end;
   flex-shrink: 0;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   margin-top: 0 !important;
 }
 
 .input-right-actions :deep(.provider-chip) {
   height: 28px !important;
   min-height: 28px !important;
-  border-radius: 999px !important;
+  border-radius: var(--astrbot-radius-pill) !important;
 }
 
 .reply-preview {
-  padding: 8px 16px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-4);
   margin: 8px 8px 0 8px;
   background-color: rgba(var(--v-theme-primary), 0.06);
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   max-height: 500px;
   overflow: hidden;
 }
@@ -1266,9 +1266,9 @@ defineExpose({
   to {
     max-height: 500px;
     opacity: 1;
-    margin-top: 8px;
-    padding-top: 8px;
-    padding-bottom: 8px;
+    margin-top: var(--astrbot-space-2);
+    padding-top: var(--astrbot-space-2);
+    padding-bottom: var(--astrbot-space-2);
   }
 }
 
@@ -1276,9 +1276,9 @@ defineExpose({
   from {
     max-height: 500px;
     opacity: 1;
-    margin-top: 8px;
-    padding-top: 8px;
-    padding-bottom: 8px;
+    margin-top: var(--astrbot-space-2);
+    padding-top: var(--astrbot-space-2);
+    padding-bottom: var(--astrbot-space-2);
   }
 
   to {
@@ -1291,20 +1291,20 @@ defineExpose({
 }
 
 .reply-content {
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   flex: 1;
   min-width: 0;
   overflow: hidden;
 }
 
 .reply-icon {
-  color: var(--v-theme-secondary);
+  color: var(--astrbot-color-secondary);
   flex-shrink: 0;
 }
 
 .reply-text {
-  font-size: 13px;
-  color: var(--v-theme-secondaryText);
+  font-size: var(--astrbot-font-size-md);
+  color: var(--astrbot-color-text-secondary);
   flex: 1;
   min-width: 0;
 }
@@ -1315,8 +1315,8 @@ defineExpose({
 }
 
 .attachments-preview {
-  gap: 10px;
-  margin: 10px 12px 0;
+  gap: var(--astrbot-space-2-5);
+  margin: var(--astrbot-space-2-5) var(--astrbot-space-3) 0;
   padding: 2px 2px 4px;
   flex-wrap: nowrap;
   overflow-x: auto;
@@ -1326,7 +1326,7 @@ defineExpose({
 }
 
 .input-container.has-attachments .attachments-preview {
-  margin: 0 0 8px;
+  margin: 0 0 var(--astrbot-space-2);
   padding: 0;
 }
 
@@ -1336,17 +1336,17 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   width: 210px;
   height: 54px;
   flex: 0 0 auto;
   min-width: 0;
   padding: 7px 32px 7px 10px;
   overflow: hidden;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   background: rgba(var(--v-theme-on-surface), 0.055);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
 }
 
 .file-preview {
@@ -1362,14 +1362,14 @@ defineExpose({
   width: 54px;
   flex-basis: 54px;
   padding: 0;
-  background: rgba(var(--v-theme-on-surface), 0.06);
+  background: var(--astrbot-color-hover);
 }
 
 .preview-image {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   cursor: zoom-in;
 }
 
@@ -1407,7 +1407,7 @@ defineExpose({
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 10px;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
   line-height: 12px;
   color: var(--attachment-color);
 }
@@ -1417,7 +1417,7 @@ defineExpose({
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   line-height: 17px;
 }
 
@@ -1450,14 +1450,14 @@ defineExpose({
 }
 
 .attachment-card--active {
-  padding-right: 10px;
+  padding-right: var(--astrbot-space-2-5);
 }
 
 .attachment-progress-text {
   flex-shrink: 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: rgb(var(--v-theme-primary));
+  font-size: var(--astrbot-font-size-sm);
+  font-weight: var(--astrbot-weight-semibold);
+  color: var(--astrbot-color-primary);
 }
 
 .cancel-active-btn {
@@ -1519,7 +1519,7 @@ defineExpose({
 
 @media (max-width: 768px) {
   .input-area {
-    padding: 8px 0 0 !important;
+    padding: var(--astrbot-space-2) 0 0 !important;
     border-top: 0;
   }
 
@@ -1527,12 +1527,12 @@ defineExpose({
     width: calc(100% - 20px) !important;
     max-width: 100% !important;
     margin: 0 10px calc(8px + env(safe-area-inset-bottom)) !important;
-    padding: 8px 10px !important;
+    padding: var(--astrbot-space-2) var(--astrbot-space-2-5) !important;
   }
 
   .composer-row {
-    row-gap: 4px;
-    column-gap: 8px;
+    row-gap: var(--astrbot-space-1);
+    column-gap: var(--astrbot-space-2);
   }
 
   .input-left-actions,
@@ -1542,31 +1542,31 @@ defineExpose({
   }
 
   .input-right-actions {
-    gap: 6px;
+    gap: var(--astrbot-space-1-5);
   }
 
   .chat-textarea {
-    font-size: 16px;
+    font-size: var(--astrbot-font-size-lg);
     max-height: min(42vh, 220px);
   }
 
   :deep(.provider-chip) {
     height: 28px !important;
     min-height: 28px !important;
-    border-radius: 999px !important;
-    padding: 0 12px !important;
-    font-size: 14px !important;
+    border-radius: var(--astrbot-radius-pill) !important;
+    padding: 0 var(--astrbot-space-3) !important;
+    font-size: var(--astrbot-font-size-body) !important;
     border-color: rgba(var(--v-theme-on-surface), 0.18) !important;
     background: transparent !important;
   }
 
   .attachments-preview {
-    margin: 8px 16px 0;
-    gap: 8px;
+    margin: var(--astrbot-space-2) var(--astrbot-space-4) 0;
+    gap: var(--astrbot-space-2);
   }
 
   .input-container.has-attachments .attachments-preview {
-    margin: 0 0 8px;
+    margin: 0 0 var(--astrbot-space-2);
   }
 
   .attachment-card {

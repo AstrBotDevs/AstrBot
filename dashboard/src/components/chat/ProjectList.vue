@@ -307,7 +307,7 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 
 <style scoped>
 .project-list-shell {
-  margin-top: 2px;
+  margin-top: var(--astrbot-space-0-5);
 }
 
 .sidebar-section-header {
@@ -315,10 +315,10 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 10px;
+  padding: 0 var(--astrbot-space-2-5);
   color: var(--chat-section-label);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-sm);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .project-section-toggle {
@@ -329,7 +329,7 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 }
 
 .project-section-toggle:hover {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .project-section-toggle .expanded-chevron {
@@ -361,14 +361,14 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 
 .section-action-btn:hover,
 .project-action-btn:hover {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .project-list-wrap,
 .project-session-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .project-row,
@@ -381,7 +381,7 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
   color: inherit;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   padding: 4px 56px 4px 10px;
   position: relative;
   box-sizing: border-box;
@@ -418,8 +418,8 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .project-title {
@@ -439,7 +439,7 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 .project-session-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
   flex-shrink: 0;
   opacity: 0;
   pointer-events: none;
@@ -497,6 +497,6 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 .project-session-empty {
   padding: 5px 10px;
   color: var(--chat-muted);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
 }
 </style>

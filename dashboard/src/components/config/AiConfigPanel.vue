@@ -405,7 +405,7 @@ function confirmRunnerChange() {
 
 .ai-config-panel__header {
   align-items: flex-start;
-  gap: 20px;
+  gap: var(--astrbot-space-5);
   margin-bottom: 30px;
 }
 
@@ -415,7 +415,7 @@ function confirmRunnerChange() {
 
 .ai-config-panel__title {
   margin: 0;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 1.34rem;
   font-weight: 780;
   letter-spacing: 0;
@@ -425,7 +425,7 @@ function confirmRunnerChange() {
 .ai-config-panel__subtitle,
 .ai-config-panel__section-subtitle {
   margin: 5px 0 0;
-  color: rgba(var(--v-theme-on-surface), 0.62);
+  color: var(--astrbot-color-muted);
   font-size: 0.78rem;
   line-height: 1.45;
 }
@@ -452,8 +452,8 @@ function confirmRunnerChange() {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 12px;
+  gap: var(--astrbot-space-4);
+  margin-bottom: var(--astrbot-space-3);
 }
 
 .ai-config-panel__section-title {
@@ -461,7 +461,7 @@ function confirmRunnerChange() {
   align-items: center;
   gap: 7px;
   margin: 0;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 1.04rem;
   font-weight: 760;
   line-height: 1.32;
@@ -485,7 +485,7 @@ function confirmRunnerChange() {
   border: 0;
   border-radius: var(--astrbot-radius-control);
   background: transparent;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
   cursor: pointer;
   font: inherit;
   font-size: 0.78rem;
@@ -493,13 +493,13 @@ function confirmRunnerChange() {
 }
 
 .ai-config-tabs__item:hover {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   background: rgba(var(--v-theme-on-surface), 0.045);
 }
 
 .ai-config-tabs__item--active {
-  color: rgb(var(--v-theme-on-surface));
-  background: rgba(var(--v-theme-on-surface), 0.08);
+  color: var(--astrbot-color-on-surface);
+  background: var(--astrbot-color-active);
   font-weight: 740;
 }
 
@@ -510,13 +510,13 @@ function confirmRunnerChange() {
   border: 1px solid rgba(17, 24, 39, 0.13);
   border-radius: var(--astrbot-radius-card);
   color: rgba(var(--v-theme-on-surface), 0.5);
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
 }
 
 .ai-disabled-state__title {
   color: rgba(var(--v-theme-on-surface), 0.78);
   font-size: 0.88rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
 }
 
 .ai-disabled-state__subtitle {
@@ -530,7 +530,7 @@ function confirmRunnerChange() {
 }
 
 .runner-dialog-description {
-  margin: 0 0 16px;
+  margin: 0 0 var(--astrbot-space-4);
   color: rgba(var(--v-theme-on-surface), 0.64);
   font-size: 0.84rem;
   line-height: 1.5;
@@ -546,7 +546,7 @@ function confirmRunnerChange() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   width: 100%;
   min-height: 64px;
   padding: 11px 14px;
@@ -573,14 +573,14 @@ function confirmRunnerChange() {
 }
 
 .runner-option__title {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 0.86rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
 }
 
 .runner-option__description {
   margin-top: 3px;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
   font-size: 0.76rem;
   line-height: 1.4;
 }
@@ -594,13 +594,13 @@ function confirmRunnerChange() {
 }
 
 .runner-dialog-acknowledgement__label {
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
   font-size: 0.76rem;
   line-height: 1.45;
 }
 
 .runner-dialog-acknowledgement__label strong {
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
 }
 
 @media (max-width: 600px) {

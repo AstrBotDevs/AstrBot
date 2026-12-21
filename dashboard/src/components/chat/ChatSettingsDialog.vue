@@ -233,35 +233,35 @@ const transportOptions = computed(() => [
   min-height: 0;
   overflow: hidden !important;
   border: 1px solid var(--settings-border);
-  border-radius: 20px !important;
-  background: rgb(var(--v-theme-surface));
+  border-radius: var(--astrbot-radius-card) !important;
+  background: var(--astrbot-color-surface);
 }
 
 .settings-sidebar {
-  padding: 16px 12px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-3);
   border-right: 1px solid var(--settings-divider);
 }
 
 .settings-sidebar-header {
-  margin-bottom: 24px;
+  margin-bottom: var(--astrbot-space-6);
   font-size: 0.9rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
 }
 
 .settings-nav {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
 }
 
 .settings-nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   min-height: 42px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  color: rgb(var(--v-theme-on-surface));
+  padding: var(--astrbot-space-2) var(--astrbot-space-3);
+  border-radius: var(--astrbot-radius-md);
+  color: var(--astrbot-color-on-surface);
   font: inherit;
   font-size: 0.88rem;
   font-weight: 680;
@@ -274,11 +274,11 @@ const transportOptions = computed(() => [
 
 .settings-nav-item.active {
   background: rgba(var(--v-theme-on-surface), 0.07);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .settings-nav-item:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 2px;
 }
 
@@ -296,7 +296,7 @@ const transportOptions = computed(() => [
 .settings-content {
   min-height: 0;
   overflow-y: auto;
-  padding: 24px !important;
+  padding: var(--astrbot-space-6) !important;
 }
 
 .settings-list {
@@ -311,7 +311,7 @@ const transportOptions = computed(() => [
   gap: 18px;
   align-items: center;
   min-height: 76px;
-  padding: 16px;
+  padding: var(--astrbot-space-4);
   border-bottom: 1px solid var(--settings-divider);
 }
 
@@ -321,12 +321,12 @@ const transportOptions = computed(() => [
 
 .settings-item-title {
   font-size: 0.88rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
   line-height: 1.4;
 }
 
 .settings-item-subtitle {
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.64);
   font-size: 0.78rem;
   line-height: 1.5;
@@ -354,11 +354,11 @@ const transportOptions = computed(() => [
   .settings-sidebar {
     border-right: 0;
     border-bottom: 1px solid var(--settings-divider);
-    padding: 12px;
+    padding: var(--astrbot-space-3);
   }
 
   .settings-sidebar-header {
-    margin-bottom: 12px;
+    margin-bottom: var(--astrbot-space-3);
   }
 
   .settings-nav {
@@ -371,11 +371,11 @@ const transportOptions = computed(() => [
 
   .settings-item:not(.settings-item-switch) {
     grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
+    gap: var(--astrbot-space-2-5);
   }
 
   .settings-content {
-    padding: 16px !important;
+    padding: var(--astrbot-space-4) !important;
   }
 }
 </style>

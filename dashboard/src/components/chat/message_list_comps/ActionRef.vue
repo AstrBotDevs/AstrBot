@@ -63,11 +63,11 @@ export default {
 <style scoped>
 .refs-container {
   min-height: 24px;
-  padding: 0 6px;
-  border-radius: 8px;
+  padding: 0 var(--astrbot-space-1-5);
+  border-radius: var(--astrbot-radius-md);
   color: inherit;
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 24px;
   transition: background-color;
 }
@@ -105,23 +105,23 @@ export default {
 
 .ref-initial {
   font-size: 10px;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   color: white;
   user-select: none;
 }
 
 .refs-more {
-  margin-left: 6px;
-  font-size: 11px;
-  color: var(--v-theme-secondaryText);
+  margin-left: var(--astrbot-space-1-5);
+  font-size: var(--astrbot-font-size-xs);
+  color: var(--astrbot-color-text-secondary);
   opacity: 0.7;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .refs-label {
-  margin-left: 6px;
+  margin-left: var(--astrbot-space-1-5);
   color: inherit;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 24px;
 }
 </style>

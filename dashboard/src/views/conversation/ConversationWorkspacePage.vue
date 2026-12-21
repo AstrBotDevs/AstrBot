@@ -1383,29 +1383,29 @@ function changePage(nextPage: number) {
 .conversation-workspace {
   --workspace-card: #f5f6f7;
   --workspace-sheet: #f5f6f7;
-  --workspace-surface: rgb(var(--v-theme-surface));
+  --workspace-surface: var(--astrbot-color-surface);
   --workspace-muted: rgba(var(--v-theme-on-surface), 0.58);
   --workspace-subtle: rgba(var(--v-theme-on-surface), 0.08);
   min-height: 0;
   overflow: hidden;
-  padding: 0 12px 8px;
+  padding: 0 var(--astrbot-space-3) var(--astrbot-space-2);
 }
 
 .conversation-workspace.is-dark {
   --workspace-card: rgba(var(--v-theme-on-surface), 0.06);
   /* Mobile sheets are fixed overlays over the list, so they need an opaque surface. */
-  --workspace-sheet: rgb(var(--v-theme-surface));
+  --workspace-sheet: var(--astrbot-color-surface);
   --workspace-surface: rgba(var(--v-theme-on-surface), 0.035);
   --workspace-subtle: rgba(var(--v-theme-on-surface), 0.1);
 }
 
 .workspace-actions {
-  gap: 4px;
+  gap: var(--astrbot-space-1);
   min-height: 42px;
 }
 
 .workspace-actions :deep(.v-btn__content) {
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
 }
 
 .mobile-filter-trigger,
@@ -1417,8 +1417,8 @@ function changePage(nextPage: number) {
 }
 
 .filter-status-dot {
-  background: rgb(var(--v-theme-primary));
-  border-radius: 999px;
+  background: var(--astrbot-color-primary);
+  border-radius: var(--astrbot-radius-pill);
   height: 6px;
   width: 6px;
 }
@@ -1480,15 +1480,15 @@ function changePage(nextPage: number) {
 }
 
 .filter-block--last {
-  padding-bottom: 2px;
+  padding-bottom: var(--astrbot-space-0-5);
 }
 
 .filter-label {
   color: rgba(var(--v-theme-on-surface), 0.76);
   display: block;
   font-size: 0.75rem;
-  font-weight: 600;
-  margin-bottom: 8px;
+  font-weight: var(--astrbot-weight-semibold);
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .filter-panel :deep(.v-field) {
@@ -1525,7 +1525,7 @@ function changePage(nextPage: number) {
 }
 
 .robot-options {
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
   margin-inline: -6px;
   max-height: clamp(112px, calc(100dvh - 666px), 238px);
   overflow-y: auto;
@@ -1577,7 +1577,7 @@ function changePage(nextPage: number) {
 .platform-icon--fallback {
   align-items: center;
   background: rgba(var(--v-theme-primary), 0.1);
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
   display: inline-flex;
   justify-content: center;
 }
@@ -1590,7 +1590,7 @@ function changePage(nextPage: number) {
   color: var(--workspace-muted);
   font-size: 0.75rem;
   line-height: 1.5;
-  padding: 4px 0;
+  padding: var(--astrbot-space-1) 0;
 }
 
 .type-options {
@@ -1614,13 +1614,13 @@ function changePage(nextPage: number) {
 }
 
 .type-option:hover {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .type-option--selected {
   background: rgba(var(--v-theme-primary), 0.11);
-  color: rgb(var(--v-theme-primary));
-  font-weight: 600;
+  color: var(--astrbot-color-primary);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .conversation-panel,
@@ -1649,7 +1649,7 @@ function changePage(nextPage: number) {
   color: var(--workspace-muted);
   font-size: 0.72rem;
   gap: 7px;
-  margin-right: 4px;
+  margin-right: var(--astrbot-space-1);
   white-space: nowrap;
 }
 
@@ -1706,7 +1706,7 @@ function changePage(nextPage: number) {
   color: inherit;
   cursor: pointer;
   display: grid;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   grid-template-columns: minmax(0, 1fr) auto;
   min-width: 0;
   padding: 0;
@@ -1723,7 +1723,7 @@ function changePage(nextPage: number) {
 }
 
 .session-group-main:hover .session-group-name {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .conversation-row {
@@ -1785,7 +1785,7 @@ function changePage(nextPage: number) {
 
 .row-title {
   font-size: 0.82rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .row-edit {
@@ -1836,7 +1836,7 @@ function changePage(nextPage: number) {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   justify-content: center;
   min-height: 240px;
   padding: 30px;
@@ -1869,7 +1869,7 @@ function changePage(nextPage: number) {
 .preview-eyebrow {
   color: var(--workspace-muted);
   font-size: 0.67rem;
-  margin-bottom: 4px;
+  margin-bottom: var(--astrbot-space-1);
 }
 
 .preview-title {
@@ -1887,11 +1887,11 @@ function changePage(nextPage: number) {
   background: var(--workspace-surface);
   border-radius: 11px;
   display: grid;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   grid-template-columns: 28px minmax(0, 1fr) 28px;
   margin: 0 14px 12px;
   min-height: 54px;
-  padding: 8px 10px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
 }
 
 .platform-icon--preview {
@@ -1905,7 +1905,7 @@ function changePage(nextPage: number) {
 
 .preview-name {
   font-size: 0.78rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1936,7 +1936,7 @@ function changePage(nextPage: number) {
 }
 
 .raw-data-editor {
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   height: min(62dvh, 580px);
   min-height: 360px;
   overflow: hidden;
@@ -1966,7 +1966,7 @@ function changePage(nextPage: number) {
 
   .conversation-workspace {
     overflow: visible;
-    padding-inline: 4px;
+    padding-inline: var(--astrbot-space-1);
   }
 
   .workspace-grid,
@@ -1988,7 +1988,7 @@ function changePage(nextPage: number) {
 
   .workspace-grid--preview .preview-panel {
     background: var(--workspace-sheet);
-    border-radius: 20px;
+    border-radius: var(--astrbot-radius-card);
     bottom: max(8px, env(safe-area-inset-bottom));
     box-shadow: 0 18px 52px rgba(0, 0, 0, 0.24);
     grid-column: auto;
@@ -2064,7 +2064,7 @@ function changePage(nextPage: number) {
 
 @media (max-width: 520px) {
   .workspace-actions {
-    padding-inline: 4px;
+    padding-inline: var(--astrbot-space-1);
   }
 
   .conversation-row {
@@ -2073,7 +2073,7 @@ function changePage(nextPage: number) {
 
   .conversation-row--grouped {
     grid-template-columns: 30px minmax(0, 1fr);
-    padding-left: 24px;
+    padding-left: var(--astrbot-space-6);
   }
 
   .row-time {

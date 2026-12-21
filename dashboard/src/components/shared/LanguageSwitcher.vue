@@ -73,13 +73,13 @@ const changeLanguage = async (langCode: string) => {
 
 <style scoped>
 .language-flag {
-  font-size: 16px;
-  margin-right: 8px;
+  font-size: var(--astrbot-font-size-lg);
+  margin-right: var(--astrbot-space-2);
 }
 
 /* 默认变体样式 - 圆形按钮用于登录页 */
 .language-switcher--default {
-  margin: 0 4px;
+  margin: 0 var(--astrbot-space-1);
   transition: all 0.3s ease;
   border-radius: 50% !important;
   min-width: 32px !important;

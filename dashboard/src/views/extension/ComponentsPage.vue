@@ -16,7 +16,7 @@ const { tm } = useModuleI18n("features/extension");
 
 <style scoped>
 .plugin-section-page {
-  padding: 0 12px;
+  padding: 0 var(--astrbot-space-3);
   width: 100%;
 }
 </style>

@@ -144,7 +144,7 @@ export default {
 
 <style scoped>
 .item-card {
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
   position: relative;
   border-radius: 18px;
   transition: background-color 0.16s ease, transform 0.3s ease;

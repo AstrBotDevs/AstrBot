@@ -104,7 +104,7 @@ const reasoningTitle = computed(() =>
 
 <style scoped>
 .reasoning-block {
-  margin: 6px 0;
+  margin: var(--astrbot-space-1-5) 0;
   max-width: 100%;
   color: rgba(var(--v-theme-on-surface), 0.7);
   font-size: inherit;
@@ -148,7 +148,7 @@ const reasoningTitle = computed(() =>
 }
 
 .reasoning-content {
-  margin-top: 6px;
+  margin-top: var(--astrbot-space-1-5);
   padding: 0;
   color: rgba(var(--v-theme-on-surface), 0.72);
   font-style: normal;

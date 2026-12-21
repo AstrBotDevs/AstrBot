@@ -166,7 +166,7 @@ async function onStartRotateRecovery() {
 
 <style scoped>
 .totp-setup-hint {
-  margin-top: 6px;
+  margin-top: var(--astrbot-space-1-5);
   font-size: 0.8rem;
   color: rgba(var(--v-theme-warning), 0.95);
 }

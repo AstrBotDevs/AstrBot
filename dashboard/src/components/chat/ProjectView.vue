@@ -158,7 +158,7 @@ async function handleDeleteSession(session: Session) {
 }
 
 .project-title-row {
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   min-width: 0;
 }
 
@@ -174,7 +174,7 @@ async function handleDeleteSession(session: Session) {
 
 .project-header-title {
   margin: 0;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 28px;
   font-weight: 750;
   line-height: 1.12;
@@ -183,15 +183,15 @@ async function handleDeleteSession(session: Session) {
 .project-header-description {
   margin: 5px 0 0;
   color: rgba(var(--v-theme-on-surface), 0.56);
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
   line-height: 1.45;
 }
 
 .project-workspace-summary {
   max-width: 100%;
-  margin-top: 12px;
+  margin-top: var(--astrbot-space-3);
   color: rgba(var(--v-theme-on-surface), 0.52);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 18px;
 }
 
@@ -225,7 +225,7 @@ async function handleDeleteSession(session: Session) {
 .project-session-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .project-session-item {
@@ -234,12 +234,12 @@ async function handleDeleteSession(session: Session) {
   border: 0;
   border-radius: var(--astrbot-radius-navigation);
   background: transparent !important;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 8px 10px;
+  gap: var(--astrbot-space-4);
+  padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
   cursor: pointer;
   text-align: left;
 }
@@ -256,7 +256,7 @@ async function handleDeleteSession(session: Session) {
 .project-session-copy {
   min-width: 0;
   flex: 1;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .project-session-title {
@@ -270,14 +270,14 @@ async function handleDeleteSession(session: Session) {
 
 .project-session-time {
   color: rgba(var(--v-theme-on-surface), 0.52);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   line-height: 18px;
 }
 
 .session-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
   flex: 0 0 auto;
   opacity: 0;
   transition: opacity 0.14s ease;
@@ -288,7 +288,7 @@ async function handleDeleteSession(session: Session) {
   width: 32px;
   height: 32px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.72);
   display: inline-flex;
@@ -298,8 +298,8 @@ async function handleDeleteSession(session: Session) {
 }
 
 .project-session-action:hover {
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  color: rgb(var(--v-theme-on-surface));
+  background: var(--astrbot-color-hover);
+  color: var(--astrbot-color-on-surface);
 }
 
 .delete-session-btn {
@@ -307,13 +307,13 @@ async function handleDeleteSession(session: Session) {
 }
 
 .no-sessions-in-project {
-  padding: 24px 0;
+  padding: var(--astrbot-space-6) 0;
   color: rgba(var(--v-theme-on-surface), 0.52);
 }
 
 .no-sessions-in-project p {
-  margin: 8px 0 0;
-  font-size: 14px;
+  margin: var(--astrbot-space-2) 0 0;
+  font-size: var(--astrbot-font-size-body);
 }
 
 @media (max-width: 768px) {

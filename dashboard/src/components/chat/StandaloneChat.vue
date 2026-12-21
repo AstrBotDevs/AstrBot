@@ -592,7 +592,7 @@ function closeImage() {
   height: 100%;
   min-height: 0;
   position: relative;
-  background: rgb(var(--v-theme-background));
+  background: var(--astrbot-color-background);
 }
 
 /* 全区域拖拽上传遮罩 */
@@ -609,20 +609,20 @@ function closeImage() {
   justify-content: center;
   background-color: rgba(var(--v-theme-primary), 0.12);
   border: 2px dashed rgba(var(--v-theme-primary), 0.45);
-  border-radius: 16px;
+  border-radius: var(--astrbot-radius-xl);
 }
 
 .chat-drop-overlay-content {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .chat-drop-text {
-  font-size: 16px;
-  font-weight: 500;
-  color: rgb(var(--v-theme-primary));
+  font-size: var(--astrbot-font-size-lg);
+  font-weight: var(--astrbot-weight-medium);
+  color: var(--astrbot-color-primary);
 }
 
 .drop-fade-enter-active,
@@ -653,7 +653,7 @@ function closeImage() {
 .welcome-title {
   font-family: "Outfit", "Noto Sans", sans-serif;
   font-size: 24px;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
 }
 
 .message-list {
@@ -684,7 +684,7 @@ function closeImage() {
 }
 
 .message-bubble {
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   padding: 10px 14px;
   line-height: 1.65;
   overflow-wrap: anywhere;
@@ -692,7 +692,7 @@ function closeImage() {
 
 .message-bubble.user {
   padding: 12px 18px;
-  border-radius: 16px;
+  border-radius: var(--astrbot-radius-xl);
   background: rgba(var(--v-theme-primary), 0.16);
 }
 
@@ -715,7 +715,7 @@ function closeImage() {
   max-width: 100%;
   border: 0;
   padding: 0;
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   background: transparent;
   cursor: zoom-in;
   text-align: left;
@@ -724,7 +724,7 @@ function closeImage() {
 .image-part img {
   max-width: min(360px, 100%);
   max-height: 320px;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   object-fit: contain;
 }
 
@@ -732,12 +732,12 @@ function closeImage() {
 .video-part {
   display: block;
   max-width: 100%;
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
 }
 
 .video-part {
   max-height: 320px;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
 }
 
 .file-part {
@@ -745,11 +745,11 @@ function closeImage() {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   width: min(420px, 100%);
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   padding: 9px 10px;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   background: rgba(var(--v-theme-on-surface), 0.055);
   background: linear-gradient(
     90deg,
@@ -773,8 +773,8 @@ function closeImage() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
   line-height: 20px;
 }
 
@@ -783,16 +783,16 @@ function closeImage() {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--attachment-color);
-  font-size: 11px;
-  font-weight: 700;
+  font-size: var(--astrbot-font-size-xs);
+  font-weight: var(--astrbot-weight-bold);
   line-height: 14px;
 }
 
 .tool-call-block {
-  margin: 8px 0;
+  margin: var(--astrbot-space-2) 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
 }
 
 .message-bubble.bot
@@ -804,18 +804,18 @@ function closeImage() {
 .unknown-part {
   max-width: 100%;
   overflow-x: auto;
-  border-radius: 8px;
-  padding: 10px;
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  font-size: 13px;
+  border-radius: var(--astrbot-radius-md);
+  padding: var(--astrbot-space-2-5);
+  background: var(--astrbot-color-hover);
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.5;
 }
 
 .standalone-composer {
   position: relative;
   z-index: 1;
-  padding-bottom: 10px;
-  background: rgb(var(--v-theme-background));
+  padding-bottom: var(--astrbot-space-2-5);
+  background: var(--astrbot-color-background);
 }
 
 .standalone-composer :deep(.input-area) {
@@ -831,7 +831,7 @@ function closeImage() {
 .preview-image {
   max-width: min(92vw, 1000px);
   max-height: 88vh;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   object-fit: contain;
 }
 </style>

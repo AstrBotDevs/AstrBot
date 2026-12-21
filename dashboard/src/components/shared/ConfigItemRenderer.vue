@@ -521,7 +521,7 @@ function getSelectItems(itemMeta) {
   right: 4px;
   z-index: 10;
   background-color: rgba(0, 0, 0, 0.3);
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
 }
 
 .editor-fullscreen-btn:hover {
@@ -529,7 +529,7 @@ function getSelectItems(itemMeta) {
 }
 
 .checkbox-group {
-  gap: 6px 12px;
+  gap: var(--astrbot-space-1-5) var(--astrbot-space-3);
 }
 
 .config-checkbox {
@@ -554,7 +554,7 @@ function getSelectItems(itemMeta) {
 }
 
 :deep(.v-field__input) {
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
 }
 
 :deep(.config-field input[type='number']::-webkit-inner-spin-button),

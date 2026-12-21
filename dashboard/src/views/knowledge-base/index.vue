@@ -57,7 +57,7 @@ const goToList = () => {
 .kb-container {
   margin: 0 auto;
   max-width: 1040px;
-  padding: 24px;
+  padding: var(--astrbot-space-6);
   width: 100%;
   height: 100%;
   position: relative;
@@ -67,16 +67,16 @@ const goToList = () => {
   align-items: flex-start;
   display: flex;
   justify-content: space-between;
-  margin-bottom: 24px;
+  margin-bottom: var(--astrbot-space-6);
 }
 
 .kb-page-title {
   font-size: 1.5rem;
-  font-weight: 700;
-  gap: 2px;
+  font-weight: var(--astrbot-weight-bold);
+  gap: var(--astrbot-space-0-5);
   letter-spacing: 0;
   line-height: 1.2;
-  margin: 0 0 4px;
+  margin: 0 0 var(--astrbot-space-1);
   min-width: 0;
 }
 
@@ -90,7 +90,7 @@ const goToList = () => {
 }
 
 .kb-page-title__parent:hover {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .kb-page-title__current {
@@ -99,7 +99,7 @@ const goToList = () => {
 
 @media (max-width: 768px) {
   .kb-container {
-    padding: 16px;
+    padding: var(--astrbot-space-4);
   }
 }
 </style>

@@ -264,17 +264,17 @@ function metadataForProvider(provider: ProviderConfig) {
 .regenerate-model-subtitle {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .regenerate-model-name {
   min-width: 0;
-  color: var(--chat-muted, rgba(var(--v-theme-on-surface), 0.62));
+  color: var(--chat-muted, var(--astrbot-color-muted));
 }
 
 .regenerate-model-icons {
   flex: 0 0 auto;
-  color: var(--chat-muted, rgba(var(--v-theme-on-surface), 0.62));
+  color: var(--chat-muted, var(--astrbot-color-muted));
 }
 
 .regenerate-model-icon-badge {
@@ -292,8 +292,8 @@ function metadataForProvider(provider: ProviderConfig) {
   align-items: center;
   height: 16px;
   padding: 0 5px;
-  border-radius: 999px;
-  background: rgba(var(--v-theme-on-surface), 0.06);
+  border-radius: var(--astrbot-radius-pill);
+  background: var(--astrbot-color-hover);
   color: rgba(var(--v-theme-on-surface), 0.72);
   font-size: 10px;
   font-weight: 650;
@@ -302,8 +302,8 @@ function metadataForProvider(provider: ProviderConfig) {
 
 .regenerate-empty {
   padding: 14px 16px;
-  color: var(--chat-muted, rgba(var(--v-theme-on-surface), 0.62));
-  font-size: 12px;
+  color: var(--chat-muted, var(--astrbot-color-muted));
+  font-size: var(--astrbot-font-size-sm);
   text-align: center;
 }
 </style>

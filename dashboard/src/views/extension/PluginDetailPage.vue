@@ -1065,17 +1065,17 @@ onBeforeUnmount(() => {
 .detail-header {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   isolation: isolate;
-  margin-bottom: 16px;
-  padding: 4px 0;
+  margin-bottom: var(--astrbot-space-4);
+  padding: var(--astrbot-space-1) 0;
   position: sticky;
   top: 0;
   z-index: 20;
 }
 
 .detail-header--stuck::before {
-  background: rgb(var(--v-theme-background));
+  background: var(--astrbot-color-background);
   box-shadow: 0 1px 0 rgba(var(--v-border-color), var(--v-border-opacity));
   content: "";
   inset: -10px calc(50% - 50vw) 0;
@@ -1086,18 +1086,18 @@ onBeforeUnmount(() => {
 .detail-back {
   min-height: 36px;
   margin-inline-start: -5px;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   font-size: 0.9375rem;
   color: rgba(var(--v-theme-on-surface), 0.7);
 }
 
 .detail-back:hover {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .plugin-summary {
   gap: 18px;
-  margin-bottom: 20px;
+  margin-bottom: var(--astrbot-space-5);
   overflow-wrap: anywhere;
 }
 
@@ -1111,7 +1111,7 @@ onBeforeUnmount(() => {
 
 .plugin-summary__title {
   font-size: 1.5rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
   line-height: 1.3;
 }
 
@@ -1119,7 +1119,7 @@ onBeforeUnmount(() => {
   color: rgba(var(--v-theme-on-surface), 0.64);
   font-size: 0.9rem;
   line-height: 1.6;
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
 }
 
 .detail-tabs {
@@ -1128,14 +1128,14 @@ onBeforeUnmount(() => {
 
 .detail-tabs .detail-tab {
   min-width: 0;
-  padding-inline: 16px;
+  padding-inline: var(--astrbot-space-4);
   font-size: 1rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   letter-spacing: normal;
 }
 
 .detail-section {
-  margin-top: 20px;
+  margin-top: var(--astrbot-space-5);
   container-type: inline-size;
 }
 
@@ -1153,18 +1153,18 @@ onBeforeUnmount(() => {
 .section-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   font-size: 1rem;
   font-weight: 650;
-  margin-bottom: 12px;
+  margin-bottom: var(--astrbot-space-3);
 }
 
 .section-title .v-icon {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .section-count {
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   font-size: 0.8125rem;
   padding: 1px 7px;
   border-radius: 10px;
@@ -1183,21 +1183,21 @@ onBeforeUnmount(() => {
   gap: 14px 20px;
   background: var(--soft-bg);
   border-radius: var(--astrbot-radius-card);
-  padding: 16px 20px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-5);
 }
 
 .plugin-facts dt {
   font-size: 0.8125rem;
   color: var(--muted);
-  margin-bottom: 4px;
+  margin-bottom: var(--astrbot-space-1);
 }
 
 .plugin-facts dd {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   align-items: center;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   min-height: 26px;
   margin: 0;
 }
@@ -1228,14 +1228,14 @@ onBeforeUnmount(() => {
 .email {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .contributor,
 .email,
 .resource-link {
   color: inherit;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   text-decoration: none;
 }
 
@@ -1253,7 +1253,7 @@ onBeforeUnmount(() => {
   font-size: 0.875rem;
   font-weight: 650;
   background: rgba(var(--v-theme-primary), 0.14);
-  color: color-mix(in srgb, rgb(var(--v-theme-primary)), currentColor 35%);
+  color: color-mix(in srgb, var(--astrbot-color-primary), currentColor 35%);
 }
 
 .contributors li:nth-child(3n + 2) .initial {
@@ -1269,9 +1269,9 @@ onBeforeUnmount(() => {
 .resource-link {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   max-width: 100%;
-  padding: 8px 12px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-3);
   border-radius: var(--astrbot-radius-control);
   background: var(--soft-bg);
   font-size: 0.875rem;
@@ -1289,7 +1289,7 @@ a.contributor:hover,
 .email:hover,
 .command-cell__toggle:hover,
 .resource-link:hover {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .resource-link:hover {
@@ -1305,7 +1305,7 @@ a.contributor:hover,
 .handler-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   padding: 14px 16px;
 }
 
@@ -1314,7 +1314,7 @@ a.contributor:hover,
 }
 
 .handler-name {
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   min-width: 0;
   flex: 0 0 min(32%, 300px);
   padding-inline-start: min(var(--indent, 0px), 14%);
@@ -1324,7 +1324,7 @@ a.contributor:hover,
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   text-align: start;
   color: inherit;
 }
@@ -1336,15 +1336,15 @@ a.contributor:hover,
 
 .handler-meta {
   display: inline-block;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   font-size: 0.8125rem;
   padding: 2px 7px;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   background: rgba(var(--v-theme-primary), 0.09);
   color: color-mix(
     in srgb,
-    rgb(var(--v-theme-primary)),
-    rgb(var(--v-theme-on-surface)) 35%
+    var(--astrbot-color-primary),
+    var(--astrbot-color-on-surface) 35%
   );
 }
 
@@ -1355,7 +1355,7 @@ a.contributor:hover,
 .handler-list--compact {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .handler-list--compact .handler-row {
@@ -1381,8 +1381,8 @@ a.contributor:hover,
 @container (max-width: 760px) {
   .plugin-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px 12px;
-    padding: 16px;
+    gap: var(--astrbot-space-4) var(--astrbot-space-3);
+    padding: var(--astrbot-space-4);
   }
 
   .fact-platforms {
@@ -1393,7 +1393,7 @@ a.contributor:hover,
 @container (max-width: 550px) {
   .handler-row {
     flex-wrap: wrap;
-    gap: 6px 12px;
+    gap: var(--astrbot-space-1-5) var(--astrbot-space-3);
   }
 
   .handler-name {
@@ -1421,12 +1421,12 @@ a.contributor:hover,
 
 @media (max-width: 700px) {
   .plugin-detail-page {
-    padding-left: 16px;
-    padding-right: 16px;
+    padding-left: var(--astrbot-space-4);
+    padding-right: var(--astrbot-space-4);
   }
 
   .plugin-summary {
-    gap: 12px;
+    gap: var(--astrbot-space-3);
   }
 
   .plugin-summary__icon {
@@ -1440,7 +1440,7 @@ a.contributor:hover,
 
   .detail-tabs .detail-tab {
     font-size: 0.875rem;
-    padding-inline: 8px;
+    padding-inline: var(--astrbot-space-2);
   }
 }
 </style>

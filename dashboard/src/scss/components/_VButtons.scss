@@ -7,7 +7,7 @@
     &:hover,
     &:active,
     &:focus {
-      background-color: rgb(var(--v-theme-secondary)) !important;
+      background-color: var(--astrbot-color-secondary) !important;
       color: $white !important;
     }
   }

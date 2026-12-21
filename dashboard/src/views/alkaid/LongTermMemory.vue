@@ -1009,7 +1009,7 @@ export default {
 }
 
 .memory-header {
-  padding: 0 8px;
+  padding: 0 var(--astrbot-space-2);
 }
 
 #graph-container svg {
@@ -1038,7 +1038,7 @@ export default {
 }
 
 .fact-detail-card :deep(.metadata-table) {
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   overflow: hidden;
 }
 
@@ -1054,22 +1054,22 @@ export default {
 
 .fact-detail-card :deep(pre) {
   background-color: #f5f5f5;
-  padding: 8px;
-  border-radius: 4px;
+  padding: var(--astrbot-space-2);
+  border-radius: var(--astrbot-radius-xs);
   max-height: 150px;
   overflow: auto;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 </style>
 
 <style>
 .v-theme--PurpleThemeDark #long-term-memory #graph-container {
-  background-color: rgb(var(--v-theme-background));
+  background-color: var(--astrbot-color-background);
 }
 
 .v-theme--PurpleThemeDark #long-term-memory .d3-graph {
-  background-color: rgb(var(--v-theme-background));
+  background-color: var(--astrbot-color-background);
 }
 
 .v-theme--PurpleThemeDark .fact-detail-card pre {

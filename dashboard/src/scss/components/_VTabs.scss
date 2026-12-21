@@ -8,7 +8,7 @@
       border-radius: var(--astrbot-radius-control) !important;
       min-width: auto !important;
       &.v-slide-group-item--active {
-        background: rgb(var(--v-theme-primary));
+        background: var(--astrbot-color-primary);
       }
     }
   }

@@ -98,20 +98,20 @@ const activeTab = computed(() =>
 }
 
 .plugin-tabs {
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
   min-width: max-content;
 }
 
 .plugin-tab {
   align-items: center;
   border-radius: var(--astrbot-radius-control);
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
   display: inline-flex;
   font-size: 0.8125rem;
-  font-weight: 500;
-  gap: 6px;
+  font-weight: var(--astrbot-weight-medium);
+  gap: var(--astrbot-space-1-5);
   height: 34px;
-  padding: 0 12px;
+  padding: 0 var(--astrbot-space-3);
   text-decoration: none;
 }
 
@@ -132,7 +132,7 @@ const activeTab = computed(() =>
 
 @media (max-width: 600px) {
   .plugin-tabs-scroll {
-    padding-inline: 4px;
+    padding-inline: var(--astrbot-space-1);
   }
 
   .plugin-tab {

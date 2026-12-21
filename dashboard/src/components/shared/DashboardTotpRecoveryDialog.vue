@@ -84,16 +84,16 @@ function onClose() {
 
 .totp-recovery-card {
   background: rgba(var(--v-theme-on-surface), 0.04);
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 8px;
-  padding: 12px;
+  border: 1px solid var(--astrbot-color-outline);
+  border-radius: var(--astrbot-radius-md);
+  padding: var(--astrbot-space-3);
   text-align: center;
-  margin: 8px 0;
+  margin: var(--astrbot-space-2) 0;
 }
 
 .totp-recovery-text {
   font-size: 1rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   letter-spacing: 1.3px;
   word-break: keep-all;
   user-select: all;

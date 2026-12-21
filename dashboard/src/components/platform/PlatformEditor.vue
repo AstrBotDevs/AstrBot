@@ -1059,7 +1059,7 @@ function showError(error) {
 
 .bot-editor__header {
   align-items: flex-start;
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
   flex: 0 0 auto;
   padding: 18px 22px 14px;
   position: relative;
@@ -1090,8 +1090,8 @@ function showError(error) {
 }
 
 .bot-editor__subtitle {
-  color: rgba(var(--v-theme-on-surface), 0.58);
-  font-size: 13px;
+  color: var(--astrbot-color-subtle);
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.5;
   margin-top: 5px;
   overflow-wrap: anywhere;
@@ -1123,29 +1123,29 @@ function showError(error) {
 .bot-editor__section-head {
   align-items: flex-start;
   display: flex;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   justify-content: space-between;
-  margin-bottom: 16px;
+  margin-bottom: var(--astrbot-space-4);
 }
 
 .bot-editor__section-title {
-  font-size: 16px;
+  font-size: var(--astrbot-font-size-lg);
   font-weight: 650;
   line-height: 1.4;
   margin: 0;
 }
 
 .bot-editor__section-description {
-  color: rgba(var(--v-theme-on-surface), 0.58);
-  font-size: 13px;
+  color: var(--astrbot-color-subtle);
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.5;
-  margin: 4px 0 0;
+  margin: var(--astrbot-space-1) 0 0;
 }
 
 .route-default-card {
   align-items: center;
   background: rgba(var(--v-theme-on-surface), 0.035);
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   padding: 14px 16px;
 }
 
@@ -1155,14 +1155,14 @@ function showError(error) {
 
 .route-default-card__title,
 .route-builder__title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .route-default-card__description,
 .route-builder__description {
   color: rgba(var(--v-theme-on-surface), 0.56);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.5;
   margin-top: 3px;
 }
@@ -1174,7 +1174,7 @@ function showError(error) {
 
 .route-config-edit-btn {
   min-width: 28px;
-  padding: 0 4px;
+  padding: 0 var(--astrbot-space-1);
   background: transparent !important;
   box-shadow: none !important;
   color: rgba(var(--v-theme-on-surface), 0.55);
@@ -1196,9 +1196,9 @@ function showError(error) {
 .route-builder__controls {
   align-items: center;
   display: grid;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   grid-template-columns: minmax(220px, 1fr) minmax(180px, 260px) auto;
-  margin-top: 12px;
+  margin-top: var(--astrbot-space-3);
 }
 
 .route-bindings {
@@ -1206,16 +1206,16 @@ function showError(error) {
 }
 
 .route-bindings__head {
-  font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 8px;
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-semibold);
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .route-binding {
   align-items: center;
   border-top: 1px solid rgba(var(--v-theme-on-surface), 0.07);
   display: grid;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   grid-template-columns: minmax(180px, 1fr) auto minmax(180px, 240px) auto;
   min-height: 62px;
   padding: 9px 4px;
@@ -1235,11 +1235,11 @@ function showError(error) {
 
 .route-bindings-empty {
   color: rgba(var(--v-theme-on-surface), 0.52);
-  font-size: 13px;
-  gap: 10px;
+  font-size: var(--astrbot-font-size-md);
+  gap: var(--astrbot-space-2-5);
   margin-top: 18px;
   min-height: 82px;
-  padding: 16px;
+  padding: var(--astrbot-space-4);
   text-align: center;
 }
 
@@ -1254,34 +1254,34 @@ function showError(error) {
 
 .route-advanced :deep(.v-expansion-panel-title) {
   min-height: 52px;
-  padding-inline: 4px;
+  padding-inline: var(--astrbot-space-1);
 }
 
 .route-advanced :deep(.v-expansion-panel-text__wrapper) {
-  padding: 0 4px 12px;
+  padding: 0 var(--astrbot-space-1) var(--astrbot-space-3);
 }
 
 .route-advanced__title {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .route-advanced__description {
-  color: rgba(var(--v-theme-on-surface), 0.58);
-  font-size: 12px;
+  color: var(--astrbot-color-subtle);
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.6;
   margin: 0 0 14px;
 }
 
 .route-pattern-list {
-  gap: 10px;
-  margin-bottom: 8px;
+  gap: var(--astrbot-space-2-5);
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .route-pattern {
   align-items: flex-start;
   display: grid;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   grid-template-columns: minmax(220px, 1fr) minmax(180px, 240px) auto;
 }
 
@@ -1293,7 +1293,7 @@ function showError(error) {
   .bot-editor__header {
     align-items: stretch;
     flex-direction: column;
-    padding: 16px;
+    padding: var(--astrbot-space-4);
   }
 
   .bot-editor__actions {

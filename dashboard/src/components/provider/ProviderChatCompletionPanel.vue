@@ -365,7 +365,7 @@ async function confirmManualModel() {
   flex: 1;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
   border-radius: 24px;
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
   display: grid;
   grid-template-columns: 264px 1px minmax(0, 1fr);
   min-height: 0;
@@ -395,7 +395,7 @@ async function confirmManualModel() {
 }
 
 .provider-workbench__divider {
-  background: rgba(var(--v-theme-on-surface), 0.08);
+  background: var(--astrbot-color-active);
 }
 
 .provider-workbench__main {
@@ -417,7 +417,7 @@ async function confirmManualModel() {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   padding: 22px 28px;
   flex: 0 0 auto;
 }
@@ -448,9 +448,9 @@ async function confirmManualModel() {
 }
 
 .provider-config-subtitle {
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.55);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -477,11 +477,11 @@ async function confirmManualModel() {
 }
 
 .provider-section--models {
-  padding-top: 24px;
+  padding-top: var(--astrbot-space-6);
 }
 
 .provider-section-head {
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .provider-section-title {
@@ -495,7 +495,7 @@ async function confirmManualModel() {
 }
 
 .provider-section.config-form :deep(.property-name) {
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .provider-section.config-form :deep(.property-hint) {
@@ -512,22 +512,22 @@ async function confirmManualModel() {
 }
 
 .provider-section--advanced {
-  padding-block: 16px;
+  padding-block: var(--astrbot-space-4);
   background: rgba(var(--v-theme-on-surface), 0.015);
 }
 
 .provider-section--advanced > summary {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
   cursor: pointer;
   list-style: none;
 }
 
 .provider-section--advanced > summary:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 6px;
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
 }
 
 .provider-section-chevron {
@@ -579,22 +579,22 @@ async function confirmManualModel() {
   }
 
   .provider-config-header {
-    gap: 12px;
-    padding: 20px 24px;
+    gap: var(--astrbot-space-3);
+    padding: var(--astrbot-space-5) var(--astrbot-space-6);
   }
 
   .provider-section {
-    padding: 20px 24px;
+    padding: var(--astrbot-space-5) var(--astrbot-space-6);
   }
 
   .provider-section--advanced {
-    padding-block: 16px;
+    padding-block: var(--astrbot-space-4);
   }
 }
 
 @container provider-workbench (max-width: 600px) {
   .provider-workbench {
-    border-radius: 16px;
+    border-radius: var(--astrbot-radius-xl);
   }
 
   .provider-workbench--borderless {
@@ -607,11 +607,11 @@ async function confirmManualModel() {
 
   .provider-config-header,
   .provider-section {
-    padding: 16px 20px;
+    padding: var(--astrbot-space-4) var(--astrbot-space-5);
   }
 
   .provider-config-identity {
-    gap: 10px;
+    gap: var(--astrbot-space-2-5);
   }
 
   .provider-config-subtitle :deep(span) {
@@ -622,7 +622,7 @@ async function confirmManualModel() {
   }
 
   .provider-section.config-form :deep(.config-row) {
-    padding: 10px 0;
+    padding: var(--astrbot-space-2-5) 0;
   }
 
   .provider-section.config-form :deep(.config-input > :not(.config-field--full-width)) {
@@ -646,7 +646,7 @@ async function confirmManualModel() {
 
   .provider-empty-state {
     min-height: 260px;
-    padding: 24px;
+    padding: var(--astrbot-space-6);
   }
 }
 </style>

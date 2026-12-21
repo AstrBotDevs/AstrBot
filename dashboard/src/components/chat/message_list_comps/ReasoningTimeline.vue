@@ -197,7 +197,7 @@ function parseJsonSafe(value: unknown) {
 
 <style scoped>
 .reasoning-timeline-item {
-  padding-bottom: 2px;
+  padding-bottom: var(--astrbot-space-0-5);
 }
 
 .reasoning-timeline-item:last-child {
@@ -216,8 +216,8 @@ function parseJsonSafe(value: unknown) {
   max-width: 100%;
   grid-template-columns: 16px minmax(0, 1fr) 22px;
   align-items: start;
-  column-gap: 8px;
-  margin: 2px 0;
+  column-gap: var(--astrbot-space-2);
+  margin: var(--astrbot-space-0-5) 0;
   font-size: 13.5px;
   line-height: 1.56;
   color: rgba(var(--v-theme-on-surface), 0.7);
@@ -270,7 +270,7 @@ function parseJsonSafe(value: unknown) {
 
 .thought-first-line-toggle:focus-visible,
 .thought-toggle:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 2px;
 }
 
@@ -291,7 +291,7 @@ function parseJsonSafe(value: unknown) {
 }
 
 .reasoning-step :deep(.tool-call-card) {
-  margin: 2px 0;
+  margin: var(--astrbot-space-0-5) 0;
 }
 
 .reasoning-step :deep(.tool-call-card),
@@ -314,20 +314,20 @@ function parseJsonSafe(value: unknown) {
 }
 
 .tool-call-inline-status {
-  margin-left: 4px;
+  margin-left: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.48);
 }
 /* Align details with the label text to the right of each leading icon. */
 .reasoning-step :deep(.tool-call-details),
 .reasoning-step :deep(.tool-call-inline-details) {
-  padding-left: 24px;
+  padding-left: var(--astrbot-space-6);
   padding-right: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
 }
 .reasoning-step :deep(.tool-call-inline-details) {
-  padding-left: 24px;
+  padding-left: var(--astrbot-space-6);
 }
 @media (prefers-reduced-motion: reduce) {
   .thought-copy {

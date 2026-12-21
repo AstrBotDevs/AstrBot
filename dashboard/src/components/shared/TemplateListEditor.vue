@@ -444,30 +444,30 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
 }
 
 .top-bar {
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .config-section {
-  margin-bottom: 12px;
+  margin-bottom: var(--astrbot-space-3);
 }
 
 .config-title {
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   font-size: 1rem;
-  color: var(--v-theme-primaryText);
+  color: var(--astrbot-color-text);
 }
 
 .config-hint {
   font-size: 0.75rem;
-  color: var(--v-theme-secondaryText);
-  margin-top: 2px;
+  color: var(--astrbot-color-text-secondary);
+  margin-top: var(--astrbot-space-0-5);
 }
 
 .config-row {
   margin: 0;
   align-items: center;
-  padding: 4px 8px;
-  border-radius: 4px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-2);
+  border-radius: var(--astrbot-radius-xs);
 }
 
 .config-row:hover {
@@ -480,19 +480,19 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
 
 .property-name {
   font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--v-theme-primaryText);
+  font-weight: var(--astrbot-weight-semibold);
+  color: var(--astrbot-color-text);
 }
 
 .property-hint {
   font-size: 0.75rem;
-  color: var(--v-theme-secondaryText);
-  margin-top: 2px;
+  color: var(--astrbot-color-text-secondary);
+  margin-top: var(--astrbot-space-0-5);
 }
 
 .entry-display-text {
-  color: var(--v-theme-primary);
-  font-weight: 500;
+  color: var(--astrbot-color-primary);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .property-key {
@@ -502,7 +502,7 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
 }
 
 .config-input {
-  padding: 4px 8px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-2);
 }
 
 .config-field {
@@ -516,11 +516,11 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
 
 .nested-container {
   border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: 8px;
-  padding: 12px;
-  margin: 12px 0;
+  border-radius: var(--astrbot-radius-md);
+  padding: var(--astrbot-space-3);
+  margin: var(--astrbot-space-3) 0;
   background-color: rgba(0, 0, 0, 0.02);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--astrbot-shadow-sm);
 }
 
 .editor-container {

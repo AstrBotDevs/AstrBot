@@ -863,7 +863,7 @@ export default defineComponent({
 <style scoped>
 .persona-page-header {
   align-items: center;
-  padding: 12px 0 24px;
+  padding: var(--astrbot-space-3) 0 var(--astrbot-space-6);
 }
 
 .manager-layout {
@@ -884,10 +884,10 @@ export default defineComponent({
 
 .sidebar-header {
   min-height: 36px;
-  padding: 0 0 8px;
+  padding: 0 0 var(--astrbot-space-2);
   color: rgba(var(--v-theme-on-surface), 0.52);
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .main-content {
@@ -903,30 +903,30 @@ export default defineComponent({
 .section-heading {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   min-height: 32px;
   font-size: 0.95rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .section-count {
   color: rgba(var(--v-theme-on-surface), 0.46);
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .card-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--astrbot-space-3);
 }
 
 .system-prompt-content {
   max-height: 400px;
   overflow: auto;
-  padding: 12px;
-  border-radius: 8px;
-  font-size: 14px;
+  padding: var(--astrbot-space-3);
+  border-radius: var(--astrbot-radius-md);
+  font-size: var(--astrbot-font-size-body);
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
@@ -935,11 +935,11 @@ export default defineComponent({
 
 .dialog-content {
   background-color: rgba(var(--v-theme-on-surface), 0.035);
-  padding: 8px 12px;
-  border-radius: 8px;
-  font-size: 14px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-3);
+  border-radius: var(--astrbot-radius-md);
+  font-size: var(--astrbot-font-size-body);
   line-height: 1.4;
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -947,7 +947,7 @@ export default defineComponent({
 @media (max-width: 960px) {
   .manager-layout {
     flex-direction: column;
-    gap: 16px;
+    gap: var(--astrbot-space-4);
   }
 
   .sidebar {

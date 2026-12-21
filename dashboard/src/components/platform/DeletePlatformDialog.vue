@@ -168,13 +168,13 @@ async function deletePlatform() {
 .cleanup-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 8px;
+  column-gap: var(--astrbot-space-2);
 }
 
 .history-controls {
   grid-column: 1 / -1;
   min-height: 28px;
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
 }
 
 .cleanup-grid :deep(.v-selection-control) {

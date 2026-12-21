@@ -43,8 +43,8 @@ onBeforeUnmount(() => observer?.disconnect());
 .trace-message-preview { min-width: 0; }
 .trace-message-text { font: inherit; line-height: 1.5; margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .trace-message-text.is-collapsed { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
-.trace-message-toggle { background: transparent; border: 0; border-radius: 4px; color: rgb(var(--v-theme-primary)); cursor: pointer; font-size: 11px; font-weight: 400; margin-top: 4px; min-height: 28px; padding: 2px 4px; }
+.trace-message-toggle { background: transparent; border: 0; border-radius: var(--astrbot-radius-xs); color: var(--astrbot-color-primary); cursor: pointer; font-size: var(--astrbot-font-size-xs); font-weight: 400; margin-top: var(--astrbot-space-1); min-height: 28px; padding: var(--astrbot-space-0-5) var(--astrbot-space-1); }
 .trace-message-toggle:hover { background: rgba(var(--v-theme-primary), 0.06); }
-.trace-message-toggle:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
+.trace-message-toggle:focus-visible { outline: 2px solid var(--astrbot-color-primary); outline-offset: 2px; }
 @media (pointer: coarse) { .trace-message-toggle { min-height: 44px; } }
 </style>

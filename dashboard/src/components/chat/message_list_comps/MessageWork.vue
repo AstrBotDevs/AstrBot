@@ -150,13 +150,13 @@ const title = computed(() => {
 
 <style scoped>
 .message-work {
-  margin: 6px 0 12px;
+  margin: var(--astrbot-space-1-5) 0 var(--astrbot-space-3);
 }
 .message-work-content {
-  padding: 0 0 4px;
-  margin-top: 2px;
+  padding: 0 0 var(--astrbot-space-1);
+  margin-top: var(--astrbot-space-0-5);
 }
 .message-work-content > :deep(*) + :deep(*) {
-  margin-top: 12px;
+  margin-top: var(--astrbot-space-3);
 }
 </style>

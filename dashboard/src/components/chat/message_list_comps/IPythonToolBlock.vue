@@ -114,8 +114,8 @@ onMounted(async () => {
 
 <style scoped>
 .ipython-tool-block {
-    margin-bottom: 12px;
-    margin-top: 6px;
+    margin-bottom: var(--astrbot-space-3);
+    margin-top: var(--astrbot-space-1-5);
     font-size: inherit;
     line-height: inherit;
 }
@@ -125,17 +125,17 @@ onMounted(async () => {
 }
 
 .code-highlighted {
-    border-radius: 6px;
+    border-radius: var(--astrbot-radius-sm);
     overflow: hidden;
-    font-size: 12px;
+    font-size: var(--astrbot-font-size-sm);
     line-height: 1.5;
     overflow-x: auto;
 }
 
 :deep(.code-highlighted pre.shiki) {
     margin: 0;
-    padding: 16px;
-    border-radius: 6px;
+    padding: var(--astrbot-space-4);
+    border-radius: var(--astrbot-radius-sm);
     overflow: auto;
 }
 
@@ -148,10 +148,10 @@ onMounted(async () => {
 
 .code-fallback {
     margin: 0;
-    padding: 12px;
-    border-radius: 6px;
+    padding: var(--astrbot-space-3);
+    border-radius: var(--astrbot-radius-sm);
     overflow-x: auto;
-    font-size: 12px;
+    font-size: var(--astrbot-font-size-sm);
     line-height: 1.5;
     background-color: #f5f5f5;
 }
@@ -161,19 +161,19 @@ onMounted(async () => {
 }
 
 .result-label {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--v-theme-secondaryText);
-    margin-bottom: 6px;
+    font-size: var(--astrbot-font-size-sm);
+    font-weight: var(--astrbot-weight-semibold);
+    color: var(--astrbot-color-text-secondary);
+    margin-bottom: var(--astrbot-space-1-5);
     opacity: 0.8;
 }
 
 .result-content {
     margin: 0;
-    padding: 12px;
-    border-radius: 6px;
+    padding: var(--astrbot-space-3);
+    border-radius: var(--astrbot-radius-sm);
     overflow-x: auto;
-    font-size: 12px;
+    font-size: var(--astrbot-font-size-sm);
     line-height: 1.5;
     background-color: #f5f5f5;
     max-height: 300px;

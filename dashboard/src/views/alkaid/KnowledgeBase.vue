@@ -1175,18 +1175,18 @@ export default {
 .kb-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-    gap: 24px;
-    margin-top: 16px;
+    gap: var(--astrbot-space-6);
+    margin-top: var(--astrbot-space-4);
 }
 
 .kb-card {
     height: 280px;
-    border-radius: 8px;
+    border-radius: var(--astrbot-radius-md);
     overflow: hidden;
     position: relative;
     cursor: pointer;
     display: flex;
-    background-color: var(--v-theme-background);
+    background-color: var(--astrbot-color-background);
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
     transition: all 0.3s ease;
 }
@@ -1205,17 +1205,17 @@ export default {
 
 .book-content {
     flex: 1;
-    padding: 20px;
+    padding: var(--astrbot-space-5);
     background: linear-gradient(145deg, #f5f7fa 0%, #e4e8f0 100%);
 }
 
 .emoji-container {
     width: 80px;
     height: 80px;
-    background-color: var(--v-theme-background);
+    background-color: var(--astrbot-color-background);
     border-radius: 50%;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-    margin-bottom: 16px;
+    margin-bottom: var(--astrbot-space-4);
 }
 
 .kb-emoji {
@@ -1225,13 +1225,13 @@ export default {
 .kb-name {
     font-weight: bold;
     font-size: 18px;
-    margin-bottom: 8px;
+    margin-bottom: var(--astrbot-space-2);
     text-align: center;
     color: #333;
 }
 
 .kb-count {
-    font-size: 14px;
+    font-size: var(--astrbot-font-size-body);
     color: #666;
 }
 
@@ -1243,14 +1243,14 @@ export default {
 .emoji-grid {
     display: grid;
     grid-template-columns: repeat(8, 1fr);
-    gap: 8px;
+    gap: var(--astrbot-space-2);
 }
 
 .emoji-item {
     font-size: 24px;
-    padding: 8px;
+    padding: var(--astrbot-space-2);
     cursor: pointer;
-    border-radius: 4px;
+    border-radius: var(--astrbot-radius-xs);
     transition: background-color 0.2s ease;
 }
 
@@ -1274,7 +1274,7 @@ export default {
 
 .upload-zone {
     border: 2px dashed #ccc;
-    border-radius: 8px;
+    border-radius: var(--astrbot-radius-md);
     padding: 32px;
     text-align: center;
     cursor: pointer;
@@ -1304,9 +1304,9 @@ export default {
     overflow-y: auto;
     font-size: 0.95rem;
     line-height: 1.6;
-    padding: 8px;
+    padding: var(--astrbot-space-2);
     background-color: rgba(0, 0, 0, 0.02);
-    border-radius: 4px;
+    border-radius: var(--astrbot-radius-xs);
 }
 
 .kb-actions {
@@ -1336,12 +1336,12 @@ export default {
 }
 
 .chunk-field :deep(.v-field__input) {
-    padding-top: 8px;
-    padding-bottom: 8px;
+    padding-top: var(--astrbot-space-2);
+    padding-bottom: var(--astrbot-space-2);
 }
 
 .chunk-field :deep(.v-field__prepend-inner) {
-    padding-right: 8px;
+    padding-right: var(--astrbot-space-2);
     opacity: 0.7;
 }
 
@@ -1355,13 +1355,13 @@ export default {
 }
 
 .data-source-select :deep(.v-field__prepend-inner) {
-    padding-right: 12px;
+    padding-right: var(--astrbot-space-3);
 }
 </style>
 
 <style>
 .v-theme--PurpleThemeDark .knowledge-base-view .book-content {
-    background: linear-gradient(145deg, rgb(var(--v-theme-background)) 0%, rgb(var(--v-theme-lightprimary)) 100%);
+    background: linear-gradient(145deg, var(--astrbot-color-background) 0%, rgb(var(--v-theme-lightprimary)) 100%);
 }
 
 .v-theme--PurpleThemeDark .knowledge-base-view .kb-name {

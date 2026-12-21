@@ -80,7 +80,7 @@
 }
 
 .chat-markdown .list-node {
-  padding-left: 24px;
-  margin-top: 8px;
-  margin-bottom: 8px;
+  padding-left: var(--astrbot-space-6);
+  margin-top: var(--astrbot-space-2);
+  margin-bottom: var(--astrbot-space-2);
 }

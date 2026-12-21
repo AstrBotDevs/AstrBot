@@ -216,7 +216,7 @@ function goToKnowledgeBasePage() {
 
 .emoji-icon {
   font-size: 20px;
-  margin-right: 8px;
+  margin-right: var(--astrbot-space-2);
   min-width: 28px;
 }
 

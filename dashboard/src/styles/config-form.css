@@ -2,7 +2,7 @@
   margin: 0;
   align-items: center;
   min-height: 60px;
-  padding: 12px 16px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-4);
   border-radius: 0;
 }
 
@@ -11,7 +11,7 @@
 }
 
 .config-form :deep(.property-info) {
-  padding: 0 16px 0 0;
+  padding: 0 var(--astrbot-space-4) 0 0;
 }
 
 .config-form :deep(.property-info .v-list-item) {
@@ -19,16 +19,16 @@
 }
 
 .config-form :deep(.property-name) {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 0.88rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
   letter-spacing: 0;
   line-height: 1.4;
   white-space: normal;
 }
 
 .config-form :deep(.property-hint) {
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.76) !important;
   font-size: 0.78rem;
   line-height: 1.45;
@@ -41,7 +41,7 @@
 }
 
 .config-form :deep(.property-hint a) {
-  color: rgb(var(--v-theme-primary)) !important;
+  color: var(--astrbot-color-primary) !important;
   text-decoration: none;
 }
 
@@ -80,7 +80,7 @@
 
 .config-form :deep(.config-divider) {
   margin: 0;
-  border-color: var(--config-form-divider, rgba(var(--v-theme-on-surface), 0.09));
+  border-color: var(--config-form-divider, var(--astrbot-color-divider));
 }
 
 @media (max-width: 720px) {
@@ -94,7 +94,7 @@
 
   .config-form :deep(.config-input) {
     justify-content: stretch;
-    padding-top: 10px;
+    padding-top: var(--astrbot-space-2-5);
   }
 
   .config-form :deep(.config-input > :not(.config-field--full-width)) {
@@ -112,7 +112,7 @@
 
   .config-form :deep(.config-input) {
     justify-content: stretch;
-    padding-top: 10px;
+    padding-top: var(--astrbot-space-2-5);
   }
 
   .config-form :deep(.config-input > :not(.config-field--full-width)) {

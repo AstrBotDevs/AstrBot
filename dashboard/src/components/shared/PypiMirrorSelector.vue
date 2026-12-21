@@ -300,9 +300,9 @@ export default {
 
 .pypi-mirror__title {
     margin: 0;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font-size: 0.88rem;
-    font-weight: 700;
+    font-weight: var(--astrbot-weight-bold);
     line-height: 1.4;
 }
 
@@ -317,13 +317,13 @@ export default {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     min-width: 0;
     max-width: 100%;
 }
 
 .pypi-mirror__name {
-    font-weight: 600;
+    font-weight: var(--astrbot-weight-semibold);
 }
 
 .pypi-mirror__url {

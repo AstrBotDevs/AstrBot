@@ -7,14 +7,14 @@
 .listitem {
   overflow-y: auto;
   .v-list {
-    color: rgb(var(--v-theme-secondaryText));
+    color: var(--astrbot-color-text-secondary);
   }
   .v-list-group__items .v-list-item,
   .v-list-item {
     border-radius: var(--astrbot-radius-navigation);
     padding-inline-start: calc(12px + var(--indent-padding) / 2) !important;
     &:hover {
-      color: rgb(var(--v-theme-secondary));
+      color: var(--astrbot-color-secondary);
     }
   }
   .v-list-item--density-default.v-list-item--one-line {
@@ -28,27 +28,27 @@
     .v-list-group__items .v-list-item,
     .v-list-item {
       &:hover {
-        color: rgb(var(--v-theme-primary)) !important;
+        color: var(--astrbot-color-primary) !important;
         
         .v-list-item-title {
-          color: rgb(var(--v-theme-primary)) !important;
+          color: var(--astrbot-color-primary) !important;
         }
         
         .v-icon {
-          color: rgb(var(--v-theme-primary)) !important;
+          color: var(--astrbot-color-primary) !important;
         }
       }
       
       // 选中状态的样式
       &.v-list-item--active {
-        color: rgb(var(--v-theme-primary)) !important;
+        color: var(--astrbot-color-primary) !important;
         
         .v-list-item-title {
-          color: rgb(var(--v-theme-primary)) !important;
+          color: var(--astrbot-color-primary) !important;
         }
         
         .v-icon {
-          color: rgb(var(--v-theme-primary)) !important;
+          color: var(--astrbot-color-primary) !important;
         }
       }
     }
@@ -67,7 +67,7 @@
   }
 
   .listitem {
-    padding: 10px !important;
+    padding: var(--astrbot-space-2-5) !important;
 
     .v-list-group__items .v-list-item,
     .v-list-item {
@@ -75,7 +75,7 @@
       min-width: 56px;
       max-width: 56px;
       min-height: 50px;
-      margin-bottom: 8px !important;
+      margin-bottom: var(--astrbot-space-2) !important;
       margin-inline: auto;
       padding-inline: 0 !important;
       grid-template-areas: "prepend" !important;
@@ -86,15 +86,15 @@
 
     .rail-group {
       width: 56px;
-      margin-bottom: 8px;
+      margin-bottom: var(--astrbot-space-2);
       margin-inline: auto;
-      padding: 4px 0 2px;
+      padding: var(--astrbot-space-1) 0 var(--astrbot-space-0-5);
 
       .v-list-item {
         width: 56px;
         min-width: 56px;
         max-width: 56px;
-        margin-bottom: 6px !important;
+        margin-bottom: var(--astrbot-space-1-5) !important;
       }
     }
 
@@ -125,7 +125,7 @@
   .sidebar-footer {
     width: 100%;
     padding: 12px 10px 18px !important;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
 
     .sidebar-footer-icon-btn {
       width: 56px !important;
@@ -155,7 +155,7 @@
 
       &:hover,
       &.v-btn--active {
-        color: rgb(var(--v-theme-primary));
+        color: var(--astrbot-color-primary);
         background: rgba(var(--v-theme-primary), 0.09);
       }
     }
@@ -195,19 +195,19 @@
     }
     
     .sidebar-footer {
-      padding: 16px;
+      padding: var(--astrbot-space-4);
       background: inherit;
       display: flex;
       flex-direction: column;
       align-items: stretch;
-      font-size: 13px;
+      font-size: var(--astrbot-font-size-md);
       text-align: left;
       flex-shrink: 0;
       
       .v-btn {
         width: 100%;
         max-width: 180px;
-        margin-bottom: 8px !important;
+        margin-bottom: var(--astrbot-space-2) !important;
       }
 
       .sidebar-footer-btn {

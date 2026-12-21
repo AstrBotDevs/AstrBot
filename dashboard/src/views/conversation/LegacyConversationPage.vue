@@ -21,7 +21,7 @@ const { tm } = useModuleI18n("features/conversation");
 
 <style scoped>
 .legacy-conversation-page {
-  padding: 0 12px 24px;
+  padding: 0 var(--astrbot-space-3) var(--astrbot-space-6);
 }
 
 .legacy-switch {

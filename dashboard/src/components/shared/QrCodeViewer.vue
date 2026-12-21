@@ -77,11 +77,11 @@ export default {
   display: block;
   width: 180px;
   max-width: 100%;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
 }
 
 .qr-code-empty {
   color: rgba(0, 0, 0, 0.6);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 </style>

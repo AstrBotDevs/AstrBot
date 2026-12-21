@@ -169,10 +169,10 @@ export default defineComponent({
     max-height: 400px;
     overflow-y: auto;
     border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-    border-radius: 8px;
+    border-radius: var(--astrbot-radius-md);
 }
 
 .tree-list {
-    padding: 8px;
+    padding: var(--astrbot-space-2);
 }
 </style>

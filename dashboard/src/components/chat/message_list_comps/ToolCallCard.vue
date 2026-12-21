@@ -175,7 +175,7 @@ onUnmounted(() => {
 
 <style scoped>
 .tool-call-card {
-  margin: 6px 0;
+  margin: var(--astrbot-space-1-5) 0;
   max-width: 100%;
   color: rgba(var(--v-theme-on-surface), 0.7);
   font-size: inherit;
@@ -225,13 +225,13 @@ onUnmounted(() => {
 .tool-call-interrupted {
   gap: 3px;
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   color: rgb(var(--v-theme-warning));
 }
 
 .tool-call-interrupted-detail {
-  margin-bottom: 8px;
-  font-size: 12px;
+  margin-bottom: var(--astrbot-space-2);
+  font-size: var(--astrbot-font-size-sm);
   color: rgb(var(--v-theme-warning));
 }
 
@@ -241,7 +241,7 @@ onUnmounted(() => {
 }
 
 .tool-call-details {
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   padding-left: 26px;
   animation: fadeIn 0.2s ease-in-out;
 }
@@ -249,7 +249,7 @@ onUnmounted(() => {
 .tool-call-detail-row {
   display: flex;
   flex-direction: column;
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .tool-call-detail-row:last-child {
@@ -257,19 +257,19 @@ onUnmounted(() => {
 }
 
 .detail-label {
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-xs);
+  font-weight: var(--astrbot-weight-semibold);
   color: rgba(var(--v-theme-on-surface), 0.55);
   text-transform: uppercase;
-  margin-bottom: 4px;
+  margin-bottom: var(--astrbot-space-1);
 }
 
 .detail-value {
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   color: rgba(var(--v-theme-on-surface), 0.8);
   background-color: transparent;
   padding: 0;
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
   word-break: break-all;
 }
 

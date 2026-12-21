@@ -308,8 +308,8 @@ function handleSave() {
     --project-muted: rgba(var(--v-theme-on-surface), 0.64);
     overflow: hidden !important;
     border: 1px solid var(--project-border);
-    border-radius: 20px !important;
-    background: rgb(var(--v-theme-surface));
+    border-radius: var(--astrbot-radius-card) !important;
+    background: var(--astrbot-color-surface);
 }
 
 .project-dialog-title {
@@ -318,7 +318,7 @@ function handleSave() {
 }
 
 .project-dialog-content {
-    padding: 20px 24px 0 !important;
+    padding: var(--astrbot-space-5) var(--astrbot-space-6) 0 !important;
 }
 
 .project-name-row {
@@ -329,8 +329,8 @@ function handleSave() {
 }
 
 .project-name-row:focus-within {
-    border-color: rgb(var(--v-theme-primary));
-    box-shadow: 0 0 0 3px rgba(var(--v-theme-primary), 0.14);
+    border-color: var(--astrbot-color-primary);
+    box-shadow: var(--astrbot-focus-ring);
 }
 
 .project-name-row :deep(.emoji-picker-trigger) {
@@ -347,17 +347,17 @@ function handleSave() {
     flex: 1 1 auto;
     min-width: 0;
     height: 100%;
-    padding: 0 12px;
+    padding: 0 var(--astrbot-space-3);
     border: 0;
     background: transparent;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font: inherit;
     font-size: 0.86rem;
     outline: none;
 }
 
 .project-name-input {
-    padding-left: 2px;
+    padding-left: var(--astrbot-space-0-5);
 }
 
 .project-name-input::placeholder,
@@ -368,7 +368,7 @@ function handleSave() {
 
 .field-label {
     display: block;
-    margin-bottom: 6px;
+    margin-bottom: var(--astrbot-space-1-5);
     color: var(--project-muted);
     font-size: 0.78rem;
 }
@@ -377,14 +377,14 @@ function handleSave() {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     width: 100%;
     height: 40px;
-    padding: 0 10px 0 12px;
+    padding: 0 var(--astrbot-space-2-5) 0 var(--astrbot-space-3);
     border: 1px solid var(--project-border);
     border-radius: 10px;
     background: transparent;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font: inherit;
     font-size: 0.86rem;
     text-align: left;
@@ -398,8 +398,8 @@ function handleSave() {
 }
 
 .project-select-trigger:focus-visible {
-    border-color: rgb(var(--v-theme-primary));
-    box-shadow: 0 0 0 3px rgba(var(--v-theme-primary), 0.14);
+    border-color: var(--astrbot-color-primary);
+    box-shadow: var(--astrbot-focus-ring);
 }
 
 .select-chevron {
@@ -412,11 +412,11 @@ function handleSave() {
     --project-muted: rgba(var(--v-theme-on-surface), 0.64);
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: 4px;
+    gap: var(--astrbot-space-0-5);
+    padding: var(--astrbot-space-1);
     border: 1px solid var(--project-border);
-    border-radius: 12px;
-    background: rgb(var(--v-theme-surface));
+    border-radius: var(--astrbot-radius-lg);
+    background: var(--astrbot-color-surface);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
 }
 
@@ -424,13 +424,13 @@ function handleSave() {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     height: 34px;
-    padding: 0 10px;
+    padding: 0 var(--astrbot-space-2-5);
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--astrbot-radius-md);
     background: transparent;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     cursor: pointer;
     font: inherit;
     font-size: 0.86rem;
@@ -438,13 +438,13 @@ function handleSave() {
 }
 
 .project-select-option:hover {
-    background: rgba(var(--v-theme-on-surface), 0.06);
+    background: var(--astrbot-color-hover);
 }
 
 .project-select-option.is-selected {
     background: rgba(var(--v-theme-primary), 0.14);
-    color: rgb(var(--v-theme-primary));
-    font-weight: 600;
+    color: var(--astrbot-color-primary);
+    font-weight: var(--astrbot-weight-semibold);
 }
 
 .project-path-input {
@@ -455,19 +455,19 @@ function handleSave() {
 }
 
 .project-path-input:focus {
-    border-color: rgb(var(--v-theme-primary));
-    box-shadow: 0 0 0 3px rgba(var(--v-theme-primary), 0.14);
+    border-color: var(--astrbot-color-primary);
+    box-shadow: var(--astrbot-focus-ring);
 }
 
 .folder-picker-button {
     flex: 0 0 auto;
-    gap: 6px;
+    gap: var(--astrbot-space-1-5);
     height: 40px;
-    padding: 0 12px;
+    padding: 0 var(--astrbot-space-3);
     border: 0;
     border-radius: 10px;
     background: rgba(var(--v-theme-primary), 0.14);
-    color: rgb(var(--v-theme-primary));
+    color: var(--astrbot-color-primary);
     cursor: pointer;
     font: inherit;
     font-size: 0.82rem;
@@ -498,7 +498,7 @@ function handleSave() {
 }
 
 .more-settings-toggle:hover {
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
 }
 
 .more-settings-chevron {
@@ -513,12 +513,12 @@ function handleSave() {
     display: block;
     width: 100%;
     min-height: 76px;
-    margin-top: 10px;
-    padding: 10px 12px;
+    margin-top: var(--astrbot-space-2-5);
+    padding: var(--astrbot-space-2-5) var(--astrbot-space-3);
     border: 1px solid var(--project-border);
     border-radius: 10px;
     background: transparent;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font: inherit;
     font-size: 0.86rem;
     line-height: 1.5;
@@ -528,8 +528,8 @@ function handleSave() {
 }
 
 .project-description-input:focus {
-    border-color: rgb(var(--v-theme-primary));
-    box-shadow: 0 0 0 3px rgba(var(--v-theme-primary), 0.14);
+    border-color: var(--astrbot-color-primary);
+    box-shadow: var(--astrbot-focus-ring);
 }
 
 .project-dialog-actions {
@@ -539,23 +539,23 @@ function handleSave() {
 .dialog-action {
     min-width: 60px;
     height: 36px;
-    padding: 0 12px;
+    padding: 0 var(--astrbot-space-3);
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--astrbot-radius-md);
     background: transparent;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     cursor: pointer;
     font: inherit;
     font-size: 0.86rem;
-    font-weight: 600;
+    font-weight: var(--astrbot-weight-semibold);
 }
 
 .dialog-action-save {
-    color: rgb(var(--v-theme-primary));
+    color: var(--astrbot-color-primary);
 }
 
 .dialog-action:hover:not(:disabled) {
-    background: rgba(var(--v-theme-on-surface), 0.06);
+    background: var(--astrbot-color-hover);
 }
 
 .dialog-action:disabled {

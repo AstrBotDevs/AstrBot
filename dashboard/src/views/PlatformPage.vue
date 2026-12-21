@@ -597,7 +597,7 @@ function showError(error) {
 <style scoped>
 .platform-page {
   --platform-border: rgba(var(--v-theme-on-surface), 0.08);
-  --platform-surface: rgb(var(--v-theme-surface));
+  --platform-surface: var(--astrbot-color-surface);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -626,7 +626,7 @@ function showError(error) {
 .platform-workbench {
   background: var(--platform-surface);
   border: 1px solid var(--platform-border);
-  border-radius: 16px;
+  border-radius: var(--astrbot-radius-xl);
   display: grid;
   flex: 1;
   grid-template-columns: minmax(280px, 320px) 1px minmax(0, 1fr);
@@ -659,7 +659,7 @@ function showError(error) {
 .bot-list-panel__head {
   align-items: center;
   flex: 0 0 auto;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   padding: 20px 20px 12px;
   position: relative;
 }
@@ -672,7 +672,7 @@ function showError(error) {
 }
 
 .bot-list-panel__title {
-  font-size: 16px;
+  font-size: var(--astrbot-font-size-lg);
   font-weight: 650;
   line-height: 1.3;
   margin: 0;
@@ -681,8 +681,8 @@ function showError(error) {
 .bot-list-panel__mobile-controls {
   align-items: center;
   display: none;
-  gap: 8px;
-  padding: 0 16px 12px;
+  gap: var(--astrbot-space-2);
+  padding: 0 var(--astrbot-space-4) var(--astrbot-space-3);
 }
 
 .bot-list-panel__mobile-controls > .v-select {
@@ -704,7 +704,7 @@ function showError(error) {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -713,7 +713,7 @@ function showError(error) {
 
 .bot-list-item {
   align-items: center;
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   display: flex;
   min-width: 0;
 }
@@ -729,7 +729,7 @@ function showError(error) {
   color: inherit;
   cursor: pointer;
   flex: 1;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   min-width: 0;
   padding: 10px 4px 10px 12px;
   text-align: left;
@@ -753,15 +753,15 @@ function showError(error) {
 }
 
 .bot-list-item__title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .bot-list-item__subtitle {
   color: rgba(var(--v-theme-on-surface), 0.54);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.4;
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
   min-width: 0;
 }
 
@@ -788,7 +788,7 @@ function showError(error) {
 .bot-list-item__actions {
   flex: 0 0 auto;
   opacity: 0;
-  padding-right: 4px;
+  padding-right: var(--astrbot-space-1);
 }
 
 .bot-list-item:hover .bot-list-item__actions,
@@ -803,15 +803,15 @@ function showError(error) {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   justify-content: center;
-  padding: 24px;
+  padding: var(--astrbot-space-6);
   text-align: center;
 }
 
 .bot-list-empty p,
 .platform-empty-state p {
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   margin: 0;
 }
 
@@ -821,8 +821,8 @@ function showError(error) {
 
 .platform-qr-status {
   color: rgba(var(--v-theme-on-surface), 0.7);
-  font-size: 13px;
-  margin-bottom: 10px;
+  font-size: var(--astrbot-font-size-md);
+  margin-bottom: var(--astrbot-space-2-5);
 }
 
 .error-message {
@@ -831,13 +831,13 @@ function showError(error) {
 
 .traceback-box {
   background: #1e1e1e;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   color: #d4d4d4;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.5;
   max-height: 300px;
   overflow: auto;
-  padding: 12px;
+  padding: var(--astrbot-space-3);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -859,7 +859,7 @@ function showError(error) {
   .bot-list-panel__head {
     align-items: stretch;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--astrbot-space-2-5);
     padding: 16px 16px 8px;
   }
 
@@ -882,11 +882,11 @@ function showError(error) {
 
 @media (max-width: 600px) {
   .platform-content {
-    padding-inline: 4px;
+    padding-inline: var(--astrbot-space-1);
   }
 
   .platform-workbench {
-    border-radius: 12px;
+    border-radius: var(--astrbot-radius-lg);
   }
 
   .platform-empty-state {

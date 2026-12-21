@@ -78,11 +78,11 @@ function slotText(nodes = []) {
 
 <style scoped>
 .ref-chip {
-  margin: 0 2px;
+  margin: 0 var(--astrbot-space-0-5);
   cursor: pointer;
   text-decoration: none;
   transition: opacity;
-  margin-left: 4px;
+  margin-left: var(--astrbot-space-1);
 }
 
 .ref-chip:hover {

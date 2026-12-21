@@ -248,7 +248,7 @@ watch(
 
 <style scoped>
 .kb-detail-page :deep(.v-card--variant-outlined) {
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
 }
 
 .loading-container {
@@ -263,9 +263,9 @@ watch(
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 24px;
+  padding: var(--astrbot-space-6);
   text-align: center;
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   background: rgba(var(--v-theme-surface-variant), 0.1);
   transition: all 0.3s ease;
 }
@@ -276,13 +276,13 @@ watch(
 
 .stat-value {
   font-size: 2rem;
-  font-weight: 600;
-  margin-top: 8px;
+  font-weight: var(--astrbot-weight-semibold);
+  margin-top: var(--astrbot-space-2);
 }
 
 .stat-label {
   font-size: 0.875rem;
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
 }
 
 /* 响应式设计 */

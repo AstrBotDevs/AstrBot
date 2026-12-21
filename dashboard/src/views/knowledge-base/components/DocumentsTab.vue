@@ -850,13 +850,13 @@ onUnmounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   flex-wrap: wrap;
 }
 
 .upload-dropzone {
   border: 2px dashed rgba(var(--v-theme-primary), 0.3);
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   padding: 48px 24px;
   text-align: center;
   cursor: pointer;
@@ -866,7 +866,7 @@ onUnmounted(() => {
 
 .upload-dropzone:hover,
 .upload-dropzone.dragover {
-  border-color: rgb(var(--v-theme-primary));
+  border-color: var(--astrbot-color-primary);
   background: rgba(var(--v-theme-primary), 0.05);
   transform: scale(1.02);
 }

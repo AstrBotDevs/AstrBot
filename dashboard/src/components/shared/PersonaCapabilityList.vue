@@ -113,20 +113,20 @@ defineEmits(["toggle", "configure"]);
 .capability-list {
   min-width: 0;
   overflow: hidden;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 8px;
-  background: rgb(var(--v-theme-surface));
+  border: 1px solid var(--astrbot-color-outline);
+  border-radius: var(--astrbot-radius-md);
+  background: var(--astrbot-color-surface);
 }
 
 .capability-list__items {
   max-height: 380px;
   overflow-y: auto;
-  padding: 4px;
+  padding: var(--astrbot-space-1);
 }
 
 .capability-list__item {
   min-height: 48px;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
 }
 
 .capability-list__item-title {
@@ -134,7 +134,7 @@ defineEmits(["toggle", "configure"]);
   align-items: center;
   flex-wrap: wrap;
   font-size: 0.8rem;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   white-space: normal;
 }
 
@@ -148,8 +148,8 @@ defineEmits(["toggle", "configure"]);
 
 .capability-list__empty {
   min-height: 96px;
-  padding: 16px;
-  color: rgb(var(--v-theme-on-surface));
+  padding: var(--astrbot-space-4);
+  color: var(--astrbot-color-on-surface);
   font-size: 0.76rem;
   opacity: 0.55;
   text-align: center;

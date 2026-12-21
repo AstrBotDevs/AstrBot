@@ -213,8 +213,8 @@ const markIconFailed = (event) => {
 
 <style>
 .dashboard-nav-item__title {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
   line-height: 20px;
   word-break: break-word;
 }
@@ -234,19 +234,18 @@ const markIconFailed = (event) => {
 .v-tooltip .v-overlay__content.plugin-page-hover-card {
   padding: 10px 14px;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
-  border-radius: 12px;
-  background: rgb(var(--v-theme-surface));
+  border-radius: var(--astrbot-radius-lg);
+  background: var(--astrbot-color-surface);
   box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.12),
-    0 2px 6px rgba(0, 0, 0, 0.08);
-  color: rgb(var(--v-theme-on-surface));
+    var(--astrbot-popover-shadow);
+  color: var(--astrbot-color-on-surface);
   opacity: 1 !important;
   transition: none !important;
 }
 
 .plugin-hover-card__title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 20px;
 }
 
@@ -255,12 +254,11 @@ const markIconFailed = (event) => {
   width: min(360px, calc(100vw - 32px));
   padding: 12px 38px 12px 14px;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
-  border-radius: 12px;
-  background: rgb(var(--v-theme-surface));
+  border-radius: var(--astrbot-radius-lg);
+  background: var(--astrbot-color-surface);
   box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.12),
-    0 2px 6px rgba(0, 0, 0, 0.08);
-  color: rgb(var(--v-theme-on-surface));
+    var(--astrbot-popover-shadow);
+  color: var(--astrbot-color-on-surface);
   white-space: normal;
 }
 
@@ -284,8 +282,8 @@ const markIconFailed = (event) => {
 }
 
 .plugin-hover-card__close:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08);
-  color: rgb(var(--v-theme-on-surface));
+  background: var(--astrbot-color-active);
+  color: var(--astrbot-color-on-surface);
 }
 
 .nav-item-plugin-info {
@@ -303,10 +301,10 @@ const markIconFailed = (event) => {
 .plugin-hover-card__row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 4px;
+  gap: var(--astrbot-space-1-5);
+  margin-top: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.65);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 16px;
 }
 
@@ -316,8 +314,8 @@ const markIconFailed = (event) => {
 }
 
 .plugin-hover-card__name {
-  color: rgb(var(--v-theme-on-surface));
-  font-weight: 500;
+  color: var(--astrbot-color-on-surface);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .plugin-hover-card__id {
@@ -329,9 +327,9 @@ const markIconFailed = (event) => {
 .nav-item-pin {
   display: grid;
   place-items: center;
-  padding: 2px;
+  padding: var(--astrbot-space-0-5);
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.45);
   cursor: pointer;
@@ -349,12 +347,12 @@ const markIconFailed = (event) => {
 }
 
 .nav-item-pin--active {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
   opacity: 1;
 }
 
 .rail-group {
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   transition: background-color 0.18s ease;
 }
 
@@ -363,6 +361,6 @@ const markIconFailed = (event) => {
 }
 
 .rail-group.v-list-group--open > .v-list-group__items {
-  padding-bottom: 2px;
+  padding-bottom: var(--astrbot-space-0-5);
 }
 </style>

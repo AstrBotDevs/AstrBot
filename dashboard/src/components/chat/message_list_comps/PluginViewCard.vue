@@ -188,7 +188,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .plugin-view-card {
-  margin: 12px 0;
+  margin: var(--astrbot-space-3) 0;
   overflow: hidden;
   background: transparent;
 }
@@ -205,6 +205,6 @@ iframe {
 }
 .plugin-view-fallback span {
   opacity: 0.65;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 </style>

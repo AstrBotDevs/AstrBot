@@ -107,8 +107,8 @@ const platformDetails = computed(() => {
 <style scoped>
 .plugin-platform-chip {
   cursor: pointer;
-  padding-left: 6px !important;
-  padding-right: 4px !important;
+  padding-left: var(--astrbot-space-1-5) !important;
+  padding-right: var(--astrbot-space-1) !important;
   transition: all 0.2s ease;
 }
 

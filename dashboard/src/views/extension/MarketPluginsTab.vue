@@ -485,7 +485,7 @@ const openMarketPluginDetail = (plugin) => {
   font-size: 1.25rem;
   font-weight: 650;
   min-width: 0;
-  padding: 0 10px;
+  padding: 0 var(--astrbot-space-2-5);
 }
 
 .plugin-view-tab:first-child {
@@ -503,7 +503,7 @@ const openMarketPluginDetail = (plugin) => {
 
 .market-header-row,
 .market-header-primary {
-  gap: 12px;
+  gap: var(--astrbot-space-3);
 }
 
 .market-header-primary {
@@ -522,7 +522,7 @@ const openMarketPluginDetail = (plugin) => {
 
 .market-category-row {
   align-items: center;
-  margin-bottom: 10px;
+  margin-bottom: var(--astrbot-space-2-5);
 }
 
 .market-category-row-sort {
@@ -534,14 +534,14 @@ const openMarketPluginDetail = (plugin) => {
   flex: 1 1 auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   min-width: 0;
 }
 
 .market-category-chips-scroll {
   flex: 1 1 auto;
   display: flex;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   min-width: 0;
   overflow-x: auto;
   /* Pointer scrolling works through the wheel handler, so no scrollbar. */
@@ -566,9 +566,9 @@ const openMarketPluginDetail = (plugin) => {
 
 .market-category-chip {
   flex: 0 0 auto;
-  padding: 4px 12px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-3);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
-  border-radius: 999px;
+  border-radius: var(--astrbot-radius-pill);
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.75);
   font-size: 0.8125rem;
@@ -581,19 +581,19 @@ const openMarketPluginDetail = (plugin) => {
 }
 
 .market-category-chip:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-on-surface));
+  outline: 2px solid var(--astrbot-color-on-surface);
   outline-offset: -2px;
 }
 
 .market-category-chip.is-active {
-  border-color: rgb(var(--v-theme-primary));
-  background: rgb(var(--v-theme-primary));
+  border-color: var(--astrbot-color-primary);
+  background: var(--astrbot-color-primary);
   color: rgb(var(--v-theme-on-primary));
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .market-category-chip-count {
-  margin-left: 2px;
+  margin-left: var(--astrbot-space-0-5);
   opacity: 0.7;
 }
 
@@ -609,7 +609,7 @@ const openMarketPluginDetail = (plugin) => {
 
   .market-header-primary {
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
   }
 
   .market-search-field {
@@ -625,8 +625,8 @@ const openMarketPluginDetail = (plugin) => {
   .market-category-row {
     align-items: center;
     flex-wrap: wrap;
-    column-gap: 6px;
-    row-gap: 12px;
+    column-gap: var(--astrbot-space-1-5);
+    row-gap: var(--astrbot-space-3);
   }
 
   .market-category-chips {
@@ -644,7 +644,7 @@ const openMarketPluginDetail = (plugin) => {
 
   .plugin-view-tab {
     font-size: 1.125rem;
-    padding-inline: 8px;
+    padding-inline: var(--astrbot-space-2);
   }
 }
 </style>

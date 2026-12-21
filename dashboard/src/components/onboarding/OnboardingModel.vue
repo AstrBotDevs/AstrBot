@@ -440,9 +440,9 @@ defineExpose({ save });
 .onboarding-model {
   display: grid;
   justify-items: start;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   width: min(100%, 280px);
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
 }
 
 .model-picker-body {
@@ -457,15 +457,15 @@ defineExpose({ save });
 .model-feedback {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding-inline: 12px;
-  font-size: 13px;
+  gap: var(--astrbot-space-2);
+  padding-inline: var(--astrbot-space-3);
+  font-size: var(--astrbot-font-size-md);
   overflow-wrap: anywhere;
 }
 
 .model-feedback .v-icon {
   flex-shrink: 0;
-  margin-top: 2px;
+  margin-top: var(--astrbot-space-0-5);
 }
 
 .model-test-card {
@@ -502,7 +502,7 @@ defineExpose({ save });
 
 .model-continue {
   flex-shrink: 0;
-  margin-inline-end: 8px;
+  margin-inline-end: var(--astrbot-space-2);
 }
 
 .model-test-trigger,

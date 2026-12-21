@@ -450,14 +450,14 @@ onMounted(() => {
 
 <style scoped>
 .document-detail-page {
-  padding: 24px;
+  padding: var(--astrbot-space-6);
   max-width: 1040px;
   margin: 0 auto;
   animation: fadeIn 0.3s ease;
 }
 
 .document-detail-page :deep(.v-card--variant-outlined) {
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
 }
 
 @keyframes fadeIn {
@@ -474,7 +474,7 @@ onMounted(() => {
 .page-header {
   display: flex;
   align-items: flex-start;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   margin-bottom: 32px;
 }
 
@@ -507,7 +507,7 @@ onMounted(() => {
 
 .info-item {
   display: flex;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   align-items: flex-start;
 }
 
@@ -518,9 +518,9 @@ onMounted(() => {
 }
 
 .chunk-content-view {
-  padding: 16px;
+  padding: var(--astrbot-space-4);
   background: rgba(var(--v-theme-surface-variant), 0.3);
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.6;
@@ -530,7 +530,7 @@ onMounted(() => {
 /* 响应式设计 */
 @media (max-width: 768px) {
   .document-detail-page {
-    padding: 16px;
+    padding: var(--astrbot-space-4);
   }
 }
 </style>

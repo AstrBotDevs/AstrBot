@@ -606,7 +606,7 @@ function formatDuration(seconds: number) {
   --chat-muted: rgba(var(--v-theme-on-surface), 0.62);
   width: 100%;
   min-height: 0;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .message-list-root.is-dark {
@@ -628,7 +628,7 @@ function formatDuration(seconds: number) {
 
 .message-row {
   display: flex;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   max-width: 100%;
 }
 
@@ -652,8 +652,8 @@ function formatDuration(seconds: number) {
 }
 
 .bot-avatar {
-  margin-top: 2px;
-  color: rgb(var(--v-theme-primary));
+  margin-top: var(--astrbot-space-0-5);
+  color: var(--astrbot-color-primary);
   user-select: none;
 }
 
@@ -670,14 +670,14 @@ function formatDuration(seconds: number) {
 
 .message-bubble {
   max-width: 100%;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   padding: 10px 14px;
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
 .message-bubble.user {
-  color: var(--v-theme-primaryText);
+  color: var(--astrbot-color-text);
   padding: 12px 18px;
   font-size: 15px;
   border-radius: 1.5rem;
@@ -697,12 +697,12 @@ function formatDuration(seconds: number) {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   border: 0;
-  border-left: 3px solid rgb(var(--v-theme-primary));
-  border-radius: 6px;
+  border-left: 3px solid var(--astrbot-color-primary);
+  border-radius: var(--astrbot-radius-sm);
   padding: 7px 9px;
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
   background: rgba(var(--v-theme-primary), 0.08);
   color: inherit;
   cursor: pointer;
@@ -715,7 +715,7 @@ function formatDuration(seconds: number) {
   max-width: 100%;
   border: 0;
   padding: 0;
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   background: transparent;
   cursor: zoom-in;
   text-align: left;
@@ -724,7 +724,7 @@ function formatDuration(seconds: number) {
 .image-part img {
   max-width: min(420px, 100%);
   max-height: 360px;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   object-fit: contain;
 }
 
@@ -732,12 +732,12 @@ function formatDuration(seconds: number) {
 .video-part {
   display: block;
   max-width: 100%;
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
 }
 
 .video-part {
   max-height: 360px;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
 }
 
 .file-part {
@@ -745,12 +745,12 @@ function formatDuration(seconds: number) {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   width: min(420px, 100%);
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   padding: 9px 8px 9px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   background: rgba(var(--v-theme-on-surface), 0.055);
   background: linear-gradient(
     90deg,
@@ -774,8 +774,8 @@ function formatDuration(seconds: number) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
   line-height: 20px;
 }
 
@@ -784,13 +784,13 @@ function formatDuration(seconds: number) {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--attachment-color);
-  font-size: 11px;
-  font-weight: 700;
+  font-size: var(--astrbot-font-size-xs);
+  font-weight: var(--astrbot-weight-bold);
   line-height: 14px;
 }
 
 .file-part-action {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   opacity: 0.72;
 }
 
@@ -799,24 +799,24 @@ function formatDuration(seconds: number) {
 }
 
 .tool-call-block {
-  margin: 8px 0;
+  margin: var(--astrbot-space-2) 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
 }
 
 .tool-call-inline-status {
   color: var(--chat-muted);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .unknown-part {
   max-width: 100%;
   overflow-x: auto;
-  border-radius: 8px;
-  padding: 10px;
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  font-size: 13px;
+  border-radius: var(--astrbot-radius-md);
+  padding: var(--astrbot-space-2-5);
+  background: var(--astrbot-color-hover);
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.5;
   white-space: pre-wrap;
 }
@@ -824,10 +824,10 @@ function formatDuration(seconds: number) {
 .message-meta {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
   min-height: 24px;
   color: var(--chat-muted);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .message-meta-refs {
@@ -841,15 +841,15 @@ function formatDuration(seconds: number) {
 
 .stats-card {
   min-width: 150px;
-  padding: 8px 10px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
 }
 
 .stats-row {
   display: flex;
   justify-content: space-between;
   gap: 14px;
-  padding: 2px 0;
-  font-size: 12px;
+  padding: var(--astrbot-space-0-5) 0;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.35;
 }
 
@@ -858,8 +858,8 @@ function formatDuration(seconds: number) {
 }
 
 .stats-row strong {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-sm);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .image-preview-overlay {
@@ -871,7 +871,7 @@ function formatDuration(seconds: number) {
 .preview-image {
   max-width: min(92vw, 1200px);
   max-height: 88vh;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   object-fit: contain;
 }
 
@@ -893,7 +893,7 @@ function formatDuration(seconds: number) {
 
   .message-row.from-bot {
     flex-direction: column;
-    gap: 2px;
+    gap: var(--astrbot-space-0-5);
   }
 
   .message-row.from-bot .message-stack {

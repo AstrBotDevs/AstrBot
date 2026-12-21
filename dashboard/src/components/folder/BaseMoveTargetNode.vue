@@ -97,12 +97,12 @@ export default defineComponent({
   align-items: center;
   width: 100%;
   height: 30px;
-  padding-right: 8px;
+  padding-right: var(--astrbot-space-2);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   background: transparent;
   color: inherit;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   cursor: pointer;
   font: inherit;
   text-align: left;
@@ -124,17 +124,17 @@ export default defineComponent({
   width: 16px;
   height: 18px;
   flex: 0 0 16px;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
 }
 
 .folder-tree-icon {
   flex: 0 0 auto;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
 }
 
 .folder-tree-name {
   min-width: 0;
   flex: 1;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
 }
 </style>

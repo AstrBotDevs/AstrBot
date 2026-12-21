@@ -88,14 +88,14 @@ const totpProvisioningUri = computed(() => {
 
 .totp-current-secret-wrap {
   background: rgba(var(--v-theme-on-surface), 0.04);
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 8px;
-  padding: 10px;
+  border: 1px solid var(--astrbot-color-outline);
+  border-radius: var(--astrbot-radius-md);
+  padding: var(--astrbot-space-2-5);
 }
 
 .totp-secret {
   word-break: break-all;
   font-size: 0.8rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 </style>

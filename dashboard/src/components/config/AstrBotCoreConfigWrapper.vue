@@ -248,14 +248,14 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding-top: 2px;
+  padding-top: var(--astrbot-space-0-5);
 }
 
 .config-workspace__nav-item {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   width: 100%;
   min-height: 34px;
   padding: 6px 9px 6px 12px;
@@ -273,12 +273,12 @@ export default {
 
 .config-workspace__nav-item:hover {
   background: rgba(var(--v-theme-on-surface), 0.045);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .config-workspace__nav-item--active {
   background: rgba(var(--v-theme-on-surface), 0.07);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-weight: 760;
 }
 
@@ -299,7 +299,7 @@ export default {
 
 .config-standard-section__title {
   margin: 0;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 1.34rem;
   font-weight: 780;
   letter-spacing: 0;
@@ -307,7 +307,7 @@ export default {
 }
 
 .config-plugin-section__subtitle {
-  margin: 6px 0 0;
+  margin: var(--astrbot-space-1-5) 0 0;
   color: rgba(var(--v-theme-on-surface), 0.6);
   font-size: 0.8rem;
   line-height: 1.45;
@@ -324,7 +324,7 @@ export default {
   overflow: hidden !important;
   border: 1px solid var(--config-border) !important;
   border-radius: var(--astrbot-radius-card) !important;
-  background: rgb(var(--v-theme-surface)) !important;
+  background: var(--astrbot-color-surface) !important;
   box-shadow: none !important;
 }
 
@@ -335,7 +335,7 @@ export default {
 
 .config-standard-section__groups :deep(.config-title),
 :deep(.config-product-groups .config-title) {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 1.04rem;
   font-weight: 760;
   line-height: 1.32;
@@ -358,7 +358,7 @@ export default {
 
 .config-standard-section__groups :deep(.config-hint a),
 :deep(.config-product-groups .config-hint a) {
-  color: rgb(var(--v-theme-primary)) !important;
+  color: var(--astrbot-color-primary) !important;
 }
 
 .config-standard-section__groups :deep(.collapsed-config-toggle-row),
@@ -372,21 +372,21 @@ export default {
 }
 
 .config-workspace__empty {
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   padding: 64px 24px;
   color: rgba(var(--v-theme-on-surface), 0.54);
   font-size: 0.84rem;
 }
 
 .config-workspace__help {
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   color: rgba(var(--v-theme-on-surface), 0.56);
   font-size: 0.76rem;
   line-height: 1.5;
 }
 
 .config-workspace__help a {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
   text-decoration: none;
 }
 
@@ -399,9 +399,9 @@ export default {
   .config-workspace__nav {
     position: static;
     flex-direction: row;
-    gap: 6px;
+    gap: var(--astrbot-space-1-5);
     overflow-x: auto;
-    padding-bottom: 2px;
+    padding-bottom: var(--astrbot-space-0-5);
   }
 
   .config-workspace__main {
@@ -412,7 +412,7 @@ export default {
     flex: 0 0 auto;
     width: auto;
     border: 1px solid var(--config-border);
-    background: rgb(var(--v-theme-surface));
+    background: var(--astrbot-color-surface);
   }
 }
 </style>

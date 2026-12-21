@@ -193,7 +193,7 @@ onMounted(() => {
     overflow: hidden;
     border: 1px solid var(--settings-border, rgba(17, 24, 39, 0.13));
     border-radius: var(--astrbot-radius-card);
-    background: rgb(var(--v-theme-surface));
+    background: var(--astrbot-color-surface);
     box-shadow: none;
 }
 
@@ -203,19 +203,19 @@ onMounted(() => {
     gap: 18px;
     align-items: center;
     min-height: 60px;
-    padding: 12px 16px;
+    padding: var(--astrbot-space-3) var(--astrbot-space-4);
 }
 
 .storage-cleanup-title {
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font-size: 0.88rem;
-    font-weight: 700;
+    font-weight: var(--astrbot-weight-bold);
     letter-spacing: 0;
     line-height: 1.4;
 }
 
 .storage-cleanup-hint {
-    margin-top: 4px;
+    margin-top: var(--astrbot-space-1);
     color: rgba(var(--v-theme-on-surface), 0.76);
     font-size: 0.78rem;
     line-height: 1.45;
@@ -234,7 +234,7 @@ onMounted(() => {
 
 .storage-cleanup-chip,
 .storage-cleanup-action {
-    background: rgba(var(--v-theme-on-surface), 0.06) !important;
+    background: var(--astrbot-color-hover) !important;
     color: rgba(var(--v-theme-on-surface), 0.72) !important;
 }
 

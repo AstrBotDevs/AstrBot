@@ -181,11 +181,11 @@ onMounted(load);
 @import "@/styles/dashboard-shell.css";
 
 .subagent-page--embedded { min-height: auto; background: transparent; }
-.subagent-page--embedded .agent-header { justify-content: flex-end; margin-bottom: 16px; }
-.agent-editor-fields { display: grid; gap: 20px; }
+.subagent-page--embedded .agent-header { justify-content: flex-end; margin-bottom: var(--astrbot-space-4); }
+.agent-editor-fields { display: grid; gap: var(--astrbot-space-5); }
 .agent-editor { font-size: .875rem; }
-.agent-header { justify-content: space-between; margin-bottom: 24px; }
-.agent-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.agent-header { justify-content: space-between; margin-bottom: var(--astrbot-space-6); }
+.agent-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--astrbot-space-3); }
 .agent-description { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .empty-state { text-align: center; padding: 48px 20px; }
 .json-editor :deep(textarea) { font-family: monospace; }

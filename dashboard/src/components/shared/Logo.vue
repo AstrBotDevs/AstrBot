@@ -41,12 +41,12 @@ const formatTitle = (title: string) => {
 <style scoped>
 .logo-container {
   width: 100%;
-  margin-bottom: 10px;
+  margin-bottom: var(--astrbot-space-2-5);
 }
 
 .logo-content {
-  gap: 16px;
-  padding: 10px 0;
+  gap: var(--astrbot-space-4);
+  padding: var(--astrbot-space-2-5) 0;
   max-width: 100%;
   overflow: visible;
 }
@@ -61,10 +61,10 @@ const formatTitle = (title: string) => {
 }
 
 .logo-text h2 {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   margin: 0;
   font-size: 1.8rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   letter-spacing: 0.5px;
   white-space: nowrap;
   min-width: fit-content;
@@ -79,7 +79,7 @@ const formatTitle = (title: string) => {
 
 .logo-text h4 {
   color: rgba(var(--v-theme-on-surface), 0.72);
-  margin: 4px 0 0 0;
+  margin: var(--astrbot-space-1) 0 0 0;
   font-size: 1rem;
   font-weight: 400;
   letter-spacing: 0.3px;
@@ -89,7 +89,7 @@ const formatTitle = (title: string) => {
 /* 响应式处理 */
 @media (max-width: 520px) {
   .logo-content {
-    gap: 8px;
+    gap: var(--astrbot-space-2);
   }
   
   .logo-text h2 {

@@ -77,7 +77,7 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.native-config-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.native-config-hint { margin: 16px 0 0; font-size: .8125rem; line-height: 1.6; }
+.native-config-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--astrbot-space-4); }
+.native-config-hint { margin: var(--astrbot-space-4) 0 0; font-size: .8125rem; line-height: 1.6; }
 @media (max-width: 599px) { .native-config-fields { grid-template-columns: 1fr; } }
 </style>

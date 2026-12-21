@@ -479,8 +479,8 @@ function scrollToBottom() {
   margin-top: var(--chat-panel-top-offset, 0px);
   border-left: 1px solid
     var(--chat-border, rgba(var(--v-theme-on-surface), 0.1));
-  background: var(--chat-page-bg, rgb(var(--v-theme-surface)));
-  color: rgb(var(--v-theme-on-surface));
+  background: var(--chat-page-bg, var(--astrbot-color-surface));
+  color: var(--astrbot-color-on-surface);
   flex-shrink: 0;
 }
 
@@ -489,14 +489,14 @@ function scrollToBottom() {
 }
 
 .thread-panel-title {
-  font-size: 16px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-lg);
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 1.4;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .thread-delete-button {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .thread-delete-button:hover {
@@ -510,7 +510,7 @@ function scrollToBottom() {
   background: rgba(var(--v-theme-on-surface), 0.035);
   border-radius: 18px;
   color: rgba(var(--v-theme-on-surface), 0.72);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.6;
   max-height: 120px;
   overflow-y: auto;
@@ -524,8 +524,8 @@ function scrollToBottom() {
 }
 
 .thread-composer {
-  gap: 8px;
-  padding: 12px;
+  gap: var(--astrbot-space-2);
+  padding: var(--astrbot-space-3);
   border-top: 1px solid rgba(var(--v-border-color), 0.14);
 }
 
@@ -555,8 +555,8 @@ function scrollToBottom() {
   min-height: 40px;
   padding: 0 14px;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
-  border-radius: 999px;
-  color: rgb(var(--v-theme-on-surface));
+  border-radius: var(--astrbot-radius-pill);
+  color: var(--astrbot-color-on-surface);
 }
 
 @media (max-width: 760px) {
@@ -578,26 +578,26 @@ function scrollToBottom() {
   }
 
   .thread-selected-text {
-    margin: 10px 12px;
-    padding: 10px 12px;
+    margin: var(--astrbot-space-2-5) var(--astrbot-space-3);
+    padding: var(--astrbot-space-2-5) var(--astrbot-space-3);
     border-radius: 14px;
     max-height: 96px;
-    font-size: 13px;
+    font-size: var(--astrbot-font-size-md);
   }
 
   .thread-messages {
-    padding: 0 12px 10px;
+    padding: 0 var(--astrbot-space-3) var(--astrbot-space-2-5);
   }
 
   .thread-composer {
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
-    background: var(--chat-page-bg, rgb(var(--v-theme-surface)));
+    background: var(--chat-page-bg, var(--astrbot-color-surface));
   }
 
   .thread-input {
     min-width: 0;
-    font-size: 16px;
+    font-size: var(--astrbot-font-size-lg);
   }
 
   .thread-send-button {

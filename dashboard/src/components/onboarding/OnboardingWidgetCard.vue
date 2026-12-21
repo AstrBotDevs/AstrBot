@@ -91,9 +91,9 @@ const emit = defineEmits<{ action: [] }>();
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
   border-radius: var(--astrbot-radius-card);
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
   overflow: hidden;
   transform-origin: center top;
   animation: widget-spring-up 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -118,7 +118,7 @@ const emit = defineEmits<{ action: [] }>();
   background: linear-gradient(
     180deg,
     rgba(var(--v-theme-primary), 0.04) 0%,
-    rgb(var(--v-theme-surface)) 56%
+    var(--astrbot-color-surface) 56%
   );
 }
 
@@ -130,7 +130,7 @@ const emit = defineEmits<{ action: [] }>();
 .widget-card__header h2 {
   margin: 0;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 1.4;
 }
 
@@ -193,27 +193,27 @@ const emit = defineEmits<{ action: [] }>();
 .widget-card :deep(.widget-card__body--reopened .astrbot-markdown h2) {
   font-size: 1.25rem;
   margin-top: 14px;
-  margin-bottom: 10px;
+  margin-bottom: var(--astrbot-space-2-5);
   padding-bottom: 0;
   border-bottom: 0;
 }
 
 .widget-card__body--notice :deep(.astrbot-markdown p),
 .widget-card :deep(.widget-card__body--reopened .astrbot-markdown p) {
-  margin-bottom: 10px;
+  margin-bottom: var(--astrbot-space-2-5);
 }
 
 .widget-card__body--trial {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
 }
 
 .widget-card__footer {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   flex-wrap: wrap;
   padding: 12px 20px 14px;
   border-top: 1px solid rgba(var(--v-theme-borderLight), 0.32);
@@ -235,22 +235,22 @@ const emit = defineEmits<{ action: [] }>();
 .widget-card__footer :deep(.widget-card__actions) {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   margin-inline-start: auto;
 }
 
 .widget-card__footer :deep(.widget-card__hint) {
-  font-size: 12px;
-  color: rgba(var(--v-theme-on-surface), 0.62);
+  font-size: var(--astrbot-font-size-sm);
+  color: var(--astrbot-color-muted);
 }
 
 .widget-receipt {
-  padding: 10px 16px;
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-4);
 }
 
 .widget-receipt__info {
   min-width: 0;
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
   color: rgba(var(--v-theme-on-surface), 0.82);
   overflow-wrap: anywhere;
 }
@@ -333,7 +333,7 @@ const emit = defineEmits<{ action: [] }>();
   }
 
   .widget-card__body--notice :deep(.astrbot-markdown) {
-    font-size: 14px;
+    font-size: var(--astrbot-font-size-body);
   }
 
   .widget-card__body--notice :deep(.astrbot-markdown h1),
@@ -346,7 +346,7 @@ const emit = defineEmits<{ action: [] }>();
   .widget-card__footer--split {
     flex-direction: column-reverse;
     align-items: stretch;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
   }
 
   .widget-card__footer--split :deep(.widget-card__actions) {
@@ -359,7 +359,7 @@ const emit = defineEmits<{ action: [] }>();
   .widget-card__footer--platform {
     flex-direction: column;
     align-items: stretch;
-    gap: 10px;
+    gap: var(--astrbot-space-2-5);
   }
 
   .widget-card__footer--platform :deep(.widget-card__actions) {

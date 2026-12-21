@@ -70,7 +70,7 @@ const dialog = computed({
 
 @media (max-width: 960px) {
   .provider-config-dialog {
-    border-radius: 20px !important;
+    border-radius: var(--astrbot-radius-card) !important;
   }
 
   :deep(.v-overlay__content) {

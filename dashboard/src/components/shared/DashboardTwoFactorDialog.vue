@@ -118,8 +118,8 @@ function confirm() {
   font-size: 0.82rem;
   color: rgba(var(--v-theme-info, 33, 150, 243), 0.78);
   background: rgba(var(--v-theme-info, 33, 150, 243), 0.08);
-  padding: 8px 12px;
-  border-radius: 6px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-3);
+  border-radius: var(--astrbot-radius-sm);
   line-height: 1.4;
 }
 

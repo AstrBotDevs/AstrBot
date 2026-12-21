@@ -64,7 +64,7 @@ function close() {
   width: clamp(320px, 60vw, 820px);
   height: calc(100vh - 32px);
   flex-direction: column;
-  margin: 16px;
+  margin: var(--astrbot-space-4);
 }
 
 .config-profile-drawer-header {
@@ -73,7 +73,7 @@ function close() {
 
 .config-profile-drawer-title {
   font-size: 18px;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 26px;
 }
 

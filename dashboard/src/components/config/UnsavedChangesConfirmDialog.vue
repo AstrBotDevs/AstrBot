@@ -70,10 +70,10 @@ defineExpose({ open });
 
 <style scoped>
 .message-text {
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
   line-height: 1.5;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-lg);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .action-hints {
@@ -83,13 +83,13 @@ defineExpose({ open });
 
 .hint-item {
   color: var(--v-theme-secondaryText, #666);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   opacity: 0.7;
 }
 
 .dialog-title {
   font-size: 20px;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .confirm-button {

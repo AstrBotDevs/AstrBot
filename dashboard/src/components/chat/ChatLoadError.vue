@@ -30,7 +30,7 @@ const { tm } = useModuleI18n("features/chat");
   width: fit-content;
   max-width: 100%;
   padding: 1px 0;
-  color: rgba(var(--v-theme-on-surface), 0.62);
+  color: var(--astrbot-color-muted);
   font-size: 0.8125rem;
   line-height: 1.5;
   text-align: start;
@@ -54,6 +54,6 @@ const { tm } = useModuleI18n("features/chat");
 }
 
 .chat-load-error-retry :deep(.v-btn__content) {
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
 }
 </style>

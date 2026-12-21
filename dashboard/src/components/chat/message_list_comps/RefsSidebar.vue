@@ -127,10 +127,10 @@ export default {
   width: var(--chat-side-panel-width);
   height: calc(100% - var(--chat-panel-top-offset, 0px));
   margin-top: var(--chat-panel-top-offset, 0px);
-  background: var(--chat-page-bg, rgb(var(--v-theme-surface)));
+  background: var(--chat-page-bg, var(--astrbot-color-surface));
   border-left: 1px solid var(--chat-border, rgba(var(--v-border-color), 0.16));
   flex-shrink: 0;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .sidebar-header {
@@ -139,25 +139,25 @@ export default {
 }
 
 .sidebar-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: rgb(var(--v-theme-on-surface));
+  font-size: var(--astrbot-font-size-lg);
+  font-weight: var(--astrbot-weight-semibold);
+  color: var(--astrbot-color-on-surface);
   line-height: 1.4;
   margin: 0;
 }
 
 .refs-list {
-  padding: 12px;
+  padding: var(--astrbot-space-3);
   padding-top: 0;
   overflow-y: auto;
   flex: 1;
 }
 
 .ref-item {
-  padding: 12px;
-  margin-bottom: 8px;
-  border-radius: 8px;
-  border: 1px solid var(--v-theme-border);
+  padding: var(--astrbot-space-3);
+  margin-bottom: var(--astrbot-space-2);
+  border-radius: var(--astrbot-radius-md);
+  border: 1px solid var(--astrbot-color-border);
   cursor: pointer;
   transition: all 0.2s ease;
 }
@@ -182,8 +182,8 @@ export default {
 }
 
 .ref-item-initial {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
   color: white;
 }
 
@@ -193,10 +193,10 @@ export default {
 }
 
 .ref-item-title {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--v-theme-primaryText);
-  margin-bottom: 4px;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
+  color: var(--astrbot-color-text);
+  margin-bottom: var(--astrbot-space-1);
   overflow: hidden;
   text-overflow: ellipsis;
   display: -webkit-box;
@@ -205,15 +205,15 @@ export default {
 }
 
 .ref-item-url {
-  font-size: 12px;
-  color: var(--v-theme-secondaryText);
+  font-size: var(--astrbot-font-size-sm);
+  color: var(--astrbot-color-text-secondary);
   opacity: 0.7;
-  margin-bottom: 6px;
+  margin-bottom: var(--astrbot-space-1-5);
 }
 
 .ref-item-snippet {
-  font-size: 12px;
-  color: var(--v-theme-secondaryText);
+  font-size: var(--astrbot-font-size-sm);
+  color: var(--astrbot-color-text-secondary);
   opacity: 0.8;
   line-height: 1.5;
   overflow: hidden;
@@ -225,8 +225,8 @@ export default {
 
 .ref-item-arrow {
   flex-shrink: 0;
-  margin-top: 4px;
-  color: var(--v-theme-secondaryText);
+  margin-top: var(--astrbot-space-1);
+  color: var(--astrbot-color-text-secondary);
   opacity: 0.5;
   transition: opacity 0.2s ease;
 }

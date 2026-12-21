@@ -474,24 +474,24 @@ function getSpecialSubtype(value) {
 
 <style scoped>
 .config-section {
-  margin-bottom: 4px;
+  margin-bottom: var(--astrbot-space-1);
 }
 
 .config-title {
   /* font-weight: 600; */
   font-size: 1.3rem;
-  color: var(--v-theme-primaryText);
+  color: var(--astrbot-color-text);
 }
 
 .config-hint {
   font-size: 0.75rem;
-  color: var(--v-theme-secondaryText);
-  margin-top: 2px;
+  color: var(--astrbot-color-text-secondary);
+  margin-top: var(--astrbot-space-0-5);
 }
 
 .config-hint :deep(a),
 .property-hint :deep(a) {
-  color: var(--v-theme-primary);
+  color: var(--astrbot-color-primary);
   text-decoration: underline;
 }
 
@@ -500,12 +500,12 @@ function getSpecialSubtype(value) {
   color: rgba(var(--v-theme-on-surface), 0.45);
   font-size: 0.82em;
   font-weight: normal;
-  margin-left: 4px;
+  margin-left: var(--astrbot-space-1);
 }
 
 .important-hint {
   opacity: 1;
-  margin-right: 4px;
+  margin-right: var(--astrbot-space-1);
 }
 
 .object-config,
@@ -514,23 +514,23 @@ function getSpecialSubtype(value) {
 }
 
 .nested-object {
-  padding-left: 16px;
+  padding-left: var(--astrbot-space-4);
 }
 
 .nested-container {
   border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: 8px;
-  padding: 12px;
-  margin: 12px 0;
+  border-radius: var(--astrbot-radius-md);
+  padding: var(--astrbot-space-3);
+  margin: var(--astrbot-space-3) 0;
   background-color: rgba(0, 0, 0, 0.02);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--astrbot-shadow-sm);
 }
 
 .config-row {
   margin: 0;
   align-items: center;
-  padding: 8px 8px;
-  border-radius: 4px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-2);
+  border-radius: var(--astrbot-radius-xs);
 }
 
 .config-row:hover {
@@ -544,13 +544,13 @@ function getSpecialSubtype(value) {
 .property-name {
   font-size: 0.875rem;
   /* font-weight: 600; */
-  color: var(--v-theme-primaryText);
+  color: var(--astrbot-color-text);
 }
 
 .property-hint {
   font-size: 0.75rem;
-  color: var(--v-theme-secondaryText);
-  margin-top: 2px;
+  color: var(--astrbot-color-text-secondary);
+  margin-top: var(--astrbot-space-0-5);
 }
 
 .type-indicator {
@@ -559,7 +559,7 @@ function getSpecialSubtype(value) {
 }
 
 .config-input {
-  padding: 4px 8px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-2);
 }
 
 .config-field {
@@ -568,7 +568,7 @@ function getSpecialSubtype(value) {
 
 .config-divider {
   border-color: rgba(0, 0, 0, 0.1);
-  margin-left: 24px;
+  margin-left: var(--astrbot-space-6);
 }
 
 .editor-container {
@@ -583,7 +583,7 @@ function getSpecialSubtype(value) {
   right: 4px;
   z-index: 10;
   background-color: rgba(0, 0, 0, 0.3);
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
 }
 
 .editor-fullscreen-btn:hover {
@@ -591,28 +591,28 @@ function getSpecialSubtype(value) {
 }
 
 .plugin-set-display-row {
-  margin: 16px;
+  margin: var(--astrbot-space-4);
   margin-top: 0;
 }
 
 .plugin-set-display {
-  padding: 0 8px;
+  padding: 0 var(--astrbot-space-2);
 }
 
 .persona-preview-row {
-  margin: 16px;
+  margin: var(--astrbot-space-4);
   margin-top: 0;
 }
 
 .persona-preview-display {
-  padding: 0 8px;
+  padding: 0 var(--astrbot-space-2);
 }
 
 .selected-plugins-full-width {
   background-color: rgba(var(--v-theme-primary), 0.05);
   border: 1px solid rgba(var(--v-theme-primary), 0.1);
-  border-radius: 8px;
-  padding: 12px;
+  border-radius: var(--astrbot-radius-md);
+  padding: var(--astrbot-space-3);
 }
 
 .collapsed-config-toggle-row {
@@ -622,26 +622,26 @@ function getSpecialSubtype(value) {
 .collapsed-config-toggle {
   min-height: auto;
   cursor: pointer;
-  margin-left: 16px;
+  margin-left: var(--astrbot-space-4);
   font-size: 0.875rem;
 }
 
 @media (max-width: 600px) {
   .nested-object {
-    padding-left: 8px;
+    padding-left: var(--astrbot-space-2);
   }
 
   .config-row {
-    padding: 8px 0;
+    padding: var(--astrbot-space-2) 0;
   }
 
   .type-indicator {
-    padding: 4px 8px;
+    padding: var(--astrbot-space-1) var(--astrbot-space-2);
   }
 
   .config-input {
-    padding-left: 16px;
-    padding-right: 16px;
+    padding-left: var(--astrbot-space-4);
+    padding-right: var(--astrbot-space-4);
   }
 
   .config-divider {

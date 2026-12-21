@@ -333,7 +333,7 @@ const memberHasElevatedAccess = computed(() => {
 
 <style scoped>
 .scope-hint {
-  padding-top: 4px;
+  padding-top: var(--astrbot-space-1);
   white-space: normal;
   overflow-wrap: anywhere;
   font-size: 0.75rem;
@@ -360,13 +360,13 @@ const memberHasElevatedAccess = computed(() => {
 
 .scope-help:hover,
 .permission-note:hover {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
   background: rgba(var(--v-theme-primary), 0.1);
 }
 
 .scope-help:focus-visible,
 .permission-note:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 3px;
 }
 
@@ -374,15 +374,15 @@ const memberHasElevatedAccess = computed(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   min-height: 30px;
-  padding: 4px 10px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-2-5);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   color: rgba(var(--v-theme-on-surface), 0.7);
   background: rgba(var(--v-theme-on-surface), 0.035);
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   line-height: 1.4;
 }
 
@@ -391,11 +391,11 @@ const memberHasElevatedAccess = computed(() => {
 }
 
 .execution-blocked-pill {
-  --warning-readable: color-mix(in srgb, rgb(var(--v-theme-warning)) 50%, rgb(var(--v-theme-on-surface)));
+  --warning-readable: color-mix(in srgb, rgb(var(--v-theme-warning)) 50%, var(--astrbot-color-on-surface));
   min-height: 30px;
-  padding: 0 2px 0 4px;
+  padding: 0 var(--astrbot-space-0-5) 0 var(--astrbot-space-1);
   border: 1px solid rgba(var(--v-theme-warning), 0.35);
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   background: rgba(var(--v-theme-warning), 0.12);
   color: var(--warning-readable);
 }
@@ -412,19 +412,19 @@ const memberHasElevatedAccess = computed(() => {
 .execution-blocked-pill__divider {
   width: 1px;
   height: 14px;
-  margin: 0 2px 0 4px;
+  margin: 0 var(--astrbot-space-0-5) 0 var(--astrbot-space-1);
   background: rgba(var(--v-theme-warning), 0.3);
 }
 
 .execution-blocked-pill__info {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
   padding: 4px 7px;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   color: var(--warning-readable);
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   line-height: 1.4;
   cursor: pointer;
   transition: background-color 0.15s ease;
@@ -440,15 +440,15 @@ const memberHasElevatedAccess = computed(() => {
 }
 
 .isolation-alert :deep(.v-alert__content) {
-  color: color-mix(in srgb, rgb(var(--v-theme-warning)) 45%, rgb(var(--v-theme-on-surface)));
+  color: color-mix(in srgb, rgb(var(--v-theme-warning)) 45%, var(--astrbot-color-on-surface));
 }
 
 .local-permission-matrix {
   display: grid;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   width: 100%;
   min-width: 0;
-  padding-top: 12px;
+  padding-top: var(--astrbot-space-3);
 }
 
 .sandbox-diagnostics {
@@ -458,14 +458,14 @@ const memberHasElevatedAccess = computed(() => {
 .sandbox-diagnostics summary {
   cursor: pointer;
   user-select: none;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .sandbox-diagnostics pre {
-  margin: 8px 0 0;
-  padding: 8px 10px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 6px;
+  margin: var(--astrbot-space-2) 0 0;
+  padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
+  border: 1px solid var(--astrbot-color-outline);
+  border-radius: var(--astrbot-radius-sm);
   background: rgba(var(--v-theme-on-surface), 0.04);
   color: rgba(var(--v-theme-on-surface), 0.87);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -478,7 +478,7 @@ const memberHasElevatedAccess = computed(() => {
 .permission-table {
   min-width: 0;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
 }
 
 .permission-table :deep(table) {
@@ -487,7 +487,7 @@ const memberHasElevatedAccess = computed(() => {
 
 .permission-table :deep(th),
 .permission-table :deep(td) {
-  padding: 12px;
+  padding: var(--astrbot-space-3);
   text-align: center;
 }
 
@@ -509,7 +509,7 @@ const memberHasElevatedAccess = computed(() => {
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
 }
 
 @media (max-width: 600px) {
@@ -519,7 +519,7 @@ const memberHasElevatedAccess = computed(() => {
 
   .permission-table :deep(th),
   .permission-table :deep(td) {
-    padding: 8px 4px;
+    padding: var(--astrbot-space-2) var(--astrbot-space-1);
   }
 
   .permission-table :deep(th:first-child) {

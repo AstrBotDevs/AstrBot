@@ -1,12 +1,12 @@
 .process-toggle {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   max-width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
-  color: rgba(var(--v-theme-on-surface), 0.62);
+  color: var(--astrbot-color-muted);
   font: inherit;
   font-size: 0.9375rem;
   line-height: 1.75;
@@ -19,9 +19,9 @@
 }
 
 .process-toggle:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 4px;
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
 }
 
 .process-chevron {

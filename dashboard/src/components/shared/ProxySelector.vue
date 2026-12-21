@@ -388,9 +388,9 @@ export default {
 
 .proxy-selector__title {
     margin: 0;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font-size: 0.88rem;
-    font-weight: 700;
+    font-weight: var(--astrbot-weight-bold);
     line-height: 1.4;
 }
 
@@ -405,7 +405,7 @@ export default {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     min-width: 0;
     max-width: 100%;
 }
@@ -419,7 +419,7 @@ export default {
     display: flex;
     flex: 0 0 auto;
     align-items: center;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
 }
 
 /* A fixed width keeps this box as long as the PyPI one, and stops percentage

@@ -1139,7 +1139,7 @@ onMounted(() => {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 24px;
+  gap: var(--astrbot-space-6);
 }
 
 .cron-header-copy {
@@ -1147,7 +1147,7 @@ onMounted(() => {
 }
 
 .cron-header-actions {
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .task-surface {
@@ -1178,14 +1178,14 @@ onMounted(() => {
 
 .supported-platform-link {
   min-width: 0;
-  padding-inline: 4px;
+  padding-inline: var(--astrbot-space-1);
   vertical-align: baseline;
 }
 
 .task-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
 }
 
 .task-description {
@@ -1199,7 +1199,7 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 18px;
-  margin-top: 6px;
+  margin-top: var(--astrbot-space-1-5);
 }
 
 .task-meta-item {
@@ -1217,42 +1217,42 @@ onMounted(() => {
 }
 
 .list-action-icon-btn:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08);
-  color: rgb(var(--v-theme-on-surface));
+  background: var(--astrbot-color-active);
+  color: var(--astrbot-color-on-surface);
 }
 
 .platform-dialog-description {
-  margin: 0 0 16px;
+  margin: 0 0 var(--astrbot-space-4);
   color: var(--dashboard-muted);
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
   line-height: 1.7;
 }
 
 .platform-list {
   display: grid;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .platform-list-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   align-items: center;
-  padding: 10px 12px;
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-3);
   border: 1px solid var(--dashboard-border);
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
 }
 
 .platform-name {
   min-width: 0;
   color: var(--dashboard-text);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .platform-id {
   color: var(--dashboard-muted);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .platform-dialog-empty {
@@ -1262,9 +1262,9 @@ onMounted(() => {
 .schedule-field {
   display: grid;
   grid-template-columns: minmax(150px, 180px) minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   align-items: start;
-  margin-bottom: 16px;
+  margin-bottom: var(--astrbot-space-4);
 }
 
 .schedule-mode-select {
@@ -1274,7 +1274,7 @@ onMounted(() => {
 .schedule-inline-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--astrbot-space-3);
 }
 
 @media (max-width: 900px) {

@@ -376,6 +376,6 @@ function cancelBatchImport() {
 }
 
 .v-chip {
-  margin: 2px;
+  margin: var(--astrbot-space-0-5);
 }
 </style>

@@ -237,15 +237,15 @@ const getRowProps = ({ item }: { item: CommandItem }) => {
 <style scoped>
 code {
   background-color: rgba(var(--v-theme-primary), 0.1);
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-1-5);
+  border-radius: var(--astrbot-radius-xs);
   font-size: 0.9em;
   white-space: nowrap;
 }
 
 code.sub-command-code {
   background-color: rgba(var(--v-theme-secondary), 0.1);
-  color: rgb(var(--v-theme-secondary));
+  color: var(--astrbot-color-secondary);
 }
 </style>
 
@@ -291,7 +291,7 @@ code.sub-command-code {
 .v-data-table .plugin-inactive-row,
 .v-data-table .plugin-inactive-row td,
 .v-data-table .plugin-inactive-row .v-data-table__td {
-  background-color: rgba(var(--v-theme-on-surface), 0.06) !important;
+  background-color: var(--astrbot-color-hover) !important;
   color: rgba(var(--v-theme-on-surface), 0.72) !important;
 }
 

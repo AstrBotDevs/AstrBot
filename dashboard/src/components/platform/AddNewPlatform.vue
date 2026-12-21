@@ -1823,14 +1823,14 @@ export default {
 
 <style>
 .v-select__selection-text {
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .platform-action-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .creation-mode-group .v-label {
@@ -1838,8 +1838,8 @@ export default {
 }
 
 .creation-mode-title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
   color: rgba(var(--v-theme-on-surface), 0.88);
 }
 
@@ -1848,15 +1848,15 @@ export default {
 }
 
 .route-source-input-row--editing {
-  padding-top: 20px;
+  padding-top: var(--astrbot-space-5);
 }
 
 .route-source-mode-link {
   color: #0000ee;
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1;
-  padding: 2px 0;
+  padding: var(--astrbot-space-0-5) 0;
   text-decoration: underline;
 }
 
@@ -1870,7 +1870,7 @@ export default {
   align-items: flex-start;
   justify-content: flex-start;
   width: 320px;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .registration-platform-id-field {

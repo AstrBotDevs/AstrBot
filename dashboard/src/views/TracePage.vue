@@ -66,7 +66,7 @@ onMounted(fetchTraceSettings);
   max-width: 1560px;
   min-height: 0;
   overflow: hidden;
-  padding: 0 12px 8px;
+  padding: 0 var(--astrbot-space-3) var(--astrbot-space-2);
   width: 100%;
 }
 
@@ -77,7 +77,7 @@ onMounted(fetchTraceSettings);
 
 @media (max-width: 800px) {
   .trace-page {
-    padding: 0 4px 6px;
+    padding: 0 var(--astrbot-space-1) var(--astrbot-space-1-5);
   }
 }
 </style>

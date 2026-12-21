@@ -407,9 +407,9 @@ export default {
 
 .registration-scan-title {
   width: 190px;
-  margin-bottom: 4px;
-  font-size: 14px;
-  font-weight: 600;
+  margin-bottom: var(--astrbot-space-1);
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
   text-align: left;
   color: rgba(var(--v-theme-on-surface), 0.88);
 }
@@ -441,8 +441,8 @@ export default {
 .registration-qr-loading {
   width: 160px;
   height: 160px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 8px;
+  border: 1px solid var(--astrbot-color-outline);
+  border-radius: var(--astrbot-radius-md);
 }
 
 .registration-created-overlay {
@@ -462,7 +462,7 @@ export default {
 .registration-action-message {
   width: 190px;
   text-align: center;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   color: rgba(var(--v-theme-on-surface), 0.72);
   word-break: break-word;
 }

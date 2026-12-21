@@ -368,7 +368,7 @@ function toggleSidebar() {
   top: 0 !important;
   height: 100dvh !important;
   border-right: 0 !important;
-  background: var(--astrbot-chrome-bg, rgb(var(--v-theme-surface))) !important;
+  background: var(--astrbot-chrome-bg, var(--astrbot-color-surface)) !important;
   user-select: none;
 }
 
@@ -379,12 +379,12 @@ function toggleSidebar() {
 }
 
 .sidebar-chat-entry :deep(.v-list-item-title) {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .sidebar-page-navigation .dashboard-sidebar-list {
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
 }
 
 .sidebar-group-header {
@@ -393,8 +393,8 @@ function toggleSidebar() {
   justify-content: space-between;
   padding: 16px 10px 8px;
   color: rgba(var(--v-theme-on-surface), 0.45);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-xs);
+  font-weight: var(--astrbot-weight-semibold);
   letter-spacing: 0.08em;
   line-height: 16px;
   text-transform: uppercase;
@@ -402,7 +402,7 @@ function toggleSidebar() {
 }
 
 .sidebar-group-header:first-child {
-  padding-top: 4px;
+  padding-top: var(--astrbot-space-1);
 }
 
 .sidebar-group-header--toggle {
@@ -420,9 +420,9 @@ function toggleSidebar() {
 .sidebar-group-header-icon {
   display: grid;
   place-items: center;
-  padding: 2px;
+  padding: var(--astrbot-space-0-5);
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -436,7 +436,7 @@ function toggleSidebar() {
 }
 
 .sidebar-group-header-icon--active {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
   opacity: 1;
 }
 
@@ -450,7 +450,7 @@ function toggleSidebar() {
 /* Off macOS the sidebar owns the top-left corner, so the brand sits in the toolbar
    band itself instead of clearing it. */
 :global(html:not([data-astrbot-desktop-platform='macos']) .leftSidebar .sidebar-container) {
-  padding-top: 4px;
+  padding-top: var(--astrbot-space-1);
 }
 
 :global(html:not([data-astrbot-desktop-platform='macos']) .leftSidebar .dashboard-sidebar-brand) {
@@ -465,8 +465,8 @@ function toggleSidebar() {
 /* A temporary (mobile) drawer floats above the page, so the vibrancy
    transparency would let content bleed through; keep it opaque instead. */
 :global(html[data-astrbot-desktop-platform='macos'] .leftSidebar.v-navigation-drawer--temporary) {
-  background: var(--astrbot-chrome-bg, rgb(var(--v-theme-surface))) !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16) !important;
+  background: var(--astrbot-chrome-bg, var(--astrbot-color-surface)) !important;
+  box-shadow: var(--astrbot-drawer-shadow) !important;
   z-index: 1007 !important;
 }
 
@@ -481,7 +481,7 @@ function toggleSidebar() {
   min-height: 50px;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   padding: 0 16px 2px 24px;
 }
 
@@ -494,12 +494,12 @@ function toggleSidebar() {
 .dashboard-sidebar-brand.collapsed {
   width: 56px;
   justify-content: center;
-  padding: 0 0 2px;
+  padding: 0 0 var(--astrbot-space-0-5);
 }
 
 .dashboard-sidebar-brand-title {
   min-width: 0;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   line-height: 1.05;
 }
 
@@ -512,7 +512,7 @@ function toggleSidebar() {
 
 .dashboard-sidebar-brand-copy {
   min-width: 0;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
 }
 
 .dashboard-sidebar-brand-name {
@@ -546,7 +546,7 @@ function toggleSidebar() {
 
 .leftSidebar :deep(.dashboard-nav-item) {
   min-height: 36px !important;
-  margin-bottom: 2px !important;
+  margin-bottom: var(--astrbot-space-0-5) !important;
   padding-inline-start: calc(10px + var(--indent-padding) / 2) !important;
   border-radius: var(--astrbot-radius-navigation) !important;
   color: rgba(var(--v-theme-on-surface), 0.76) !important;
@@ -554,12 +554,12 @@ function toggleSidebar() {
 
 .leftSidebar :deep(.dashboard-nav-item:hover) {
   background: rgba(var(--v-theme-on-surface), 0.05) !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
+  color: var(--astrbot-color-on-surface) !important;
 }
 
 .leftSidebar :deep(.dashboard-nav-item.v-list-item--active) {
   background: rgba(var(--v-theme-primary), 0.08) !important;
-  color: rgb(var(--v-theme-primary)) !important;
+  color: var(--astrbot-color-primary) !important;
 }
 
 /* Expandable group headers stay un-highlighted even while the group is open. */
@@ -572,7 +572,7 @@ function toggleSidebar() {
   min-width: 0;
   width: 20px;
   justify-content: center;
-  margin-inline-end: 12px;
+  margin-inline-end: var(--astrbot-space-3);
 }
 
 .leftSidebar :deep(.dashboard-nav-item .v-list-item__spacer) {
@@ -588,12 +588,12 @@ function toggleSidebar() {
 }
 
 .sidebar-footer-version {
-  margin-top: 2px;
-  padding-inline: 10px;
+  margin-top: var(--astrbot-space-0-5);
+  padding-inline: var(--astrbot-space-2-5);
   text-align: left;
   color: rgba(var(--v-theme-on-surface), 0.46);
-  font-size: 11px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-xs);
+  font-weight: var(--astrbot-weight-medium);
   white-space: nowrap;
 }
 
@@ -603,32 +603,32 @@ function toggleSidebar() {
   min-height: 36px !important;
   justify-content: flex-start !important;
   gap: 0;
-  padding-inline: 10px !important;
+  padding-inline: var(--astrbot-space-2-5) !important;
   border-radius: var(--astrbot-radius-navigation) !important;
   color: rgba(var(--v-theme-on-surface), 0.76);
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
   letter-spacing: 0;
   margin-bottom: 0 !important;
   text-transform: none;
 }
 
 .sidebar-footer-btn:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08) !important;
-  color: rgb(var(--v-theme-on-surface));
+  background: var(--astrbot-color-active) !important;
+  color: var(--astrbot-color-on-surface);
 }
 
 /* Match the navigation items with a primary-colored active background and label. */
 .sidebar-footer-btn.v-btn--active {
   background: rgba(var(--v-theme-primary), 0.09) !important;
-  color: rgb(var(--v-theme-primary)) !important;
+  color: var(--astrbot-color-primary) !important;
 }
 
 /* Icon-to-label spacing matches the nav items above (10px); the v-btn grid
    gap stays 0 so the gear lines up with the nav icons. */
 .sidebar-footer-btn :deep(.v-btn__content) {
   justify-content: flex-start;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .sidebar-footer-lucide-icon {
@@ -662,12 +662,12 @@ function toggleSidebar() {
   background: transparent;
   color: inherit;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   cursor: pointer;
 }
 .dashboard-sidebar-logo-button:disabled { cursor: default; }
 .dashboard-sidebar-logo-button:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 4px;
 }
 .dashboard-sidebar-brand-toggle { position: absolute; right: 16px; }
@@ -701,7 +701,7 @@ function toggleSidebar() {
 .is-back .sidebar-chat-symbol { opacity: 0; transform: translateX(-8px); }
 .is-back .sidebar-back-symbol { opacity: 1; transform: translateX(0); }
 .navigation-rail .dashboard-sidebar-list { padding: 2px 10px 12px !important; }
-.navigation-rail :deep(.dashboard-nav-item) { padding-inline: 8px !important; }
+.navigation-rail :deep(.dashboard-nav-item) { padding-inline: var(--astrbot-space-2) !important; }
 .navigation-rail .dashboard-sidebar-brand-copy,
 .navigation-rail .dashboard-sidebar-brand-toggle,
 .navigation-rail .sidebar-footer-label,
@@ -721,7 +721,7 @@ function toggleSidebar() {
   pointer-events: none;
 }
 .navigation-rail .sidebar-footer { padding: 8px 10px 14px !important; }
-.navigation-rail .sidebar-footer-btn { padding-inline: 8px !important; }
+.navigation-rail .sidebar-footer-btn { padding-inline: var(--astrbot-space-2) !important; }
 .sidebar-footer-btn { overflow: hidden; transition: padding var(--navigation-motion); }
 .sidebar-footer-btn :deep(.v-btn__content) { width: 100%; }
 .chat-navigation-rail .sidebar-footer {
@@ -739,7 +739,7 @@ html[data-astrbot-desktop-platform] .chat-navigation-rail::after {
   inset-block: var(--astrbot-toolbar-height, 42px) 0;
   inset-inline-end: 0;
   inline-size: 1px;
-  background: rgba(var(--v-theme-on-surface), 0.08);
+  background: var(--astrbot-color-active);
   pointer-events: none;
 }
 :global(.sidebar-rail-tooltip) { box-shadow: none !important; }

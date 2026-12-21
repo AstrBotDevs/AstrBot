@@ -5,6 +5,7 @@ import { router } from './router';
 import vuetify from './plugins/vuetify';
 import confirmPlugin from './plugins/confirmPlugin';
 import { setupI18n } from './i18n/composables';
+import '@/styles/tokens.css';
 import '@/scss/style.scss';
 
 import print from 'vue3-print-nb';

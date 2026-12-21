@@ -148,15 +148,15 @@ function openManager() {
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   max-width: min(280px, 38vw);
   min-width: 0;
   height: 24px;
-  margin-top: 2px;
+  margin-top: var(--astrbot-space-0-5);
   padding: 0;
   border: 0;
   background: transparent;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   cursor: pointer;
   font: inherit;
   letter-spacing: 0;
@@ -173,7 +173,7 @@ function openManager() {
 }
 
 .config-profile-trigger:focus-visible {
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   outline: 2px solid rgba(var(--v-theme-primary), 0.42);
   outline-offset: 3px;
 }
@@ -196,23 +196,23 @@ function openManager() {
 .config-profile-menu {
   width: min(360px, calc(100vw - 24px));
   overflow: hidden;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09) !important;
+  border: 1px solid var(--astrbot-color-divider) !important;
   border-radius: var(--astrbot-radius-menu) !important;
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.07) !important;
 }
 
 :global(.v-overlay.v-menu .v-overlay__content > .config-profile-menu) {
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09) !important;
+  border: 1px solid var(--astrbot-color-divider) !important;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.07) !important;
 }
 
 .config-profile-menu__body {
-  padding: 10px;
+  padding: var(--astrbot-space-2-5);
 }
 
 .config-profile-menu__search {
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .config-profile-menu__search :deep(.v-field) {
@@ -232,7 +232,7 @@ function openManager() {
 
 .config-profile-menu__item {
   min-height: 42px !important;
-  margin-bottom: 2px;
+  margin-bottom: var(--astrbot-space-0-5);
   border-radius: var(--astrbot-radius-control) !important;
 }
 
@@ -242,12 +242,12 @@ function openManager() {
 
 .config-profile-menu__item.v-list-item--active {
   background: rgba(var(--v-theme-primary), 0.08);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .config-profile-menu__item-title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 18px;
 }
 
@@ -256,14 +256,14 @@ function openManager() {
 }
 
 .config-profile-menu__empty {
-  padding: 16px;
+  padding: var(--astrbot-space-4);
   color: rgba(var(--v-theme-on-surface), 0.5);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   text-align: center;
 }
 
 .config-profile-menu__divider {
-  margin: 8px 0;
+  margin: var(--astrbot-space-2) 0;
   border-color: rgba(var(--v-theme-on-surface), 0.08);
 }
 
@@ -271,21 +271,21 @@ function openManager() {
   gap: 9px;
   width: 100%;
   min-height: 40px;
-  padding: 8px 12px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-3);
   border: 0;
   border-radius: var(--astrbot-radius-control);
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.72);
   cursor: pointer;
   font: inherit;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-semibold);
   text-align: left;
 }
 
 .config-profile-menu__manage:hover {
   background: rgba(var(--v-theme-on-surface), 0.05);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 @media (max-width: 768px) {
@@ -294,7 +294,7 @@ function openManager() {
   }
 
   .config-profile-trigger__title {
-    font-size: 16px;
+    font-size: var(--astrbot-font-size-lg);
   }
 }
 </style>

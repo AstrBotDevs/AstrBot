@@ -682,7 +682,7 @@ watch(
   overflow-y: auto;
 }
 .mapping-list-toolbar {
-  margin-bottom: 20px;
+  margin-bottom: var(--astrbot-space-5);
 }
 .mapping-list-toolbar .v-text-field {
   max-width: 340px;
@@ -711,23 +711,23 @@ watch(
 .mapping-editor--split {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
-  gap: 24px;
+  gap: var(--astrbot-space-6);
   flex: 1;
   min-height: 0;
 }
 .mapping-picker {
   min-height: 0;
   border-right: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  padding-right: 20px;
+  padding-right: var(--astrbot-space-5);
 }
 .mapping-picker__selected {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  margin-top: 16px;
+  margin-top: var(--astrbot-space-4);
 }
 .mapping-picker__selected :deep(.v-list-item) {
-  padding: 10px 0;
+  padding: var(--astrbot-space-2-5) 0;
 }
 .mapping-picker__selected :deep(.v-list-item-title) {
   overflow: hidden;

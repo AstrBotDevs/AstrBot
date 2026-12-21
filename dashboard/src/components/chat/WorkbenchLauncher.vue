@@ -47,12 +47,12 @@ const { tm } = useModuleI18n("features/chat");
 }
 h1 {
   font-size: 22px;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   letter-spacing: -0.03em;
 }
 p {
   color: rgba(var(--v-theme-on-surface), 0.55);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   margin: 8px 0 28px;
 }
 .view-choice {
@@ -67,20 +67,20 @@ p {
   background: rgba(var(--v-theme-on-surface), 0.05);
 }
 .view-choice:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
 }
 .view-copy {
   flex: 1;
   min-width: 0;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
 }
 .view-copy strong {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
 }
 .view-copy span,
 .view-copy small {
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   color: rgba(var(--v-theme-on-surface), 0.55);
 }
 </style>

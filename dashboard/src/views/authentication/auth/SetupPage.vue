@@ -140,7 +140,7 @@ onMounted(async () => {
   position: relative;
   width: 100%;
   min-height: 100dvh;
-  padding: 24px 16px;
+  padding: var(--astrbot-space-6) var(--astrbot-space-4);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -149,7 +149,7 @@ onMounted(async () => {
 .setup-card {
   width: 420px;
   max-width: 100%;
-  padding: 8px;
+  padding: var(--astrbot-space-2);
 }
 
 .setup-card .v-card-title {
@@ -160,7 +160,7 @@ onMounted(async () => {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   width: 100%;
 }
 
@@ -175,17 +175,17 @@ onMounted(async () => {
 }
 
 .setup-title {
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   color: rgba(var(--v-theme-on-surface), 0.92);
   font-size: 26px;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 1.2;
 }
 
 .setup-subtitle {
-  margin-top: 6px;
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  font-size: 14px;
+  margin-top: var(--astrbot-space-1-5);
+  color: var(--astrbot-color-muted);
+  font-size: var(--astrbot-font-size-body);
   line-height: 1.35;
 }
 </style>

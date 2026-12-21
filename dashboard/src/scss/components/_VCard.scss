@@ -14,7 +14,7 @@
   width: 100%;
   overflow: visible;
   &.withbg {
-    background-color: rgb(var(--v-theme-background));
+    background-color: var(--astrbot-color-background);
   }
   &.overflow-hidden {
     overflow: hidden;

@@ -1036,18 +1036,18 @@ export default {
 .config-workspace-shell > .config-toolbar-header {
   flex: 0 0 auto;
   width: min(100%, 940px);
-  margin: 8px auto 24px;
+  margin: var(--astrbot-space-2) auto var(--astrbot-space-6);
   padding: 0 18px;
 }
 
 .config-workspace-shell > .config-toolbar-header .config-profile-trigger {
-  padding: 8px 0;
+  padding: var(--astrbot-space-2) 0;
   max-width: 220px;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-lg);
+  font-weight: var(--astrbot-weight-semibold);
 }
 .config-workspace-shell > .config-toolbar-header .config-profile-trigger__title {
-  font-size: 16px;
+  font-size: var(--astrbot-font-size-lg);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1055,10 +1055,10 @@ export default {
 .config-toolbar-header--profiles :is(.config-toolbar, .config-toolbar-separator) {
   max-width: 840px;
 }
-.config-toolbar-separator { background: rgba(var(--v-theme-on-surface), .1); margin-top: 12px; }
-.config-mappings-trigger { margin-left: auto; flex: 0 0 auto; font-size: 13px; color: rgba(var(--v-theme-on-surface), .7); }
+.config-toolbar-separator { background: rgba(var(--v-theme-on-surface), .1); margin-top: var(--astrbot-space-3); }
+.config-mappings-trigger { margin-left: auto; flex: 0 0 auto; font-size: var(--astrbot-font-size-md); color: rgba(var(--v-theme-on-surface), .7); }
 @media (max-width: 720px) {
-  .config-workspace-shell > .config-toolbar-header { padding: 0; margin-bottom: 16px; }
+  .config-workspace-shell > .config-toolbar-header { padding: 0; margin-bottom: var(--astrbot-space-4); }
   .config-toolbar { flex-wrap: wrap; }
   .config-mappings-trigger { margin-left: auto; }
 }
@@ -1144,10 +1144,10 @@ export default {
   z-index: 1005;
   max-width: min(440px, calc(100vw - var(--v-layout-left, 0px) - 160px));
   padding: 9px 14px 9px 12px;
-  border-radius: 999px;
+  border-radius: var(--astrbot-radius-pill);
   background: rgba(var(--v-theme-surface), 0.94);
   color: rgba(var(--v-theme-on-surface), 0.82);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  box-shadow: var(--astrbot-drawer-shadow);
   backdrop-filter: blur(16px);
   font-size: 0.8125rem;
   line-height: 1.25rem;
@@ -1166,17 +1166,17 @@ export default {
 
 .v-btn-toggle .v-btn.v-btn--active {
   opacity: 1;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 /* 冲突消息样式 */
 .text-warning code {
   background-color: rgba(255, 193, 7, 0.1);
   color: #e65100;
-  padding: 2px 4px;
-  border-radius: 4px;
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-1);
+  border-radius: var(--astrbot-radius-xs);
   font-size: 0.8rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .text-warning strong {
@@ -1190,7 +1190,7 @@ export default {
 
 @media (max-width: 767px) {
   .v-container {
-    padding: 4px;
+    padding: var(--astrbot-space-1);
   }
 
   .config-panel {
@@ -1200,7 +1200,7 @@ export default {
 
   .config-toolbar {
     flex-wrap: wrap;
-    padding: 4px 0;
+    padding: var(--astrbot-space-1) 0;
     padding-right: 0 !important;
   }
 
@@ -1233,7 +1233,7 @@ export default {
   height: calc(100vh - 32px);
   display: flex;
   flex-direction: column;
-  margin: 16px;
+  margin: var(--astrbot-space-4);
 }
 
 .test-chat-header {

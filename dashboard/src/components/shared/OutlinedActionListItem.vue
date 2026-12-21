@@ -58,7 +58,7 @@ const handleClick = (event) => {
 
 <style scoped>
 .outlined-action-list-item {
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
   transition: background-color 0.16s ease;
 }
 
@@ -78,9 +78,9 @@ const handleClick = (event) => {
 
 .outlined-action-list-item__main {
   align-items: center;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   min-height: 104px;
-  padding: 16px;
+  padding: var(--astrbot-space-4);
 }
 
 .outlined-action-list-item__content {
@@ -88,18 +88,18 @@ const handleClick = (event) => {
 }
 
 .outlined-action-list-item__header {
-  margin-bottom: 6px;
+  margin-bottom: var(--astrbot-space-1-5);
 }
 
 .outlined-action-list-item__title {
   font-size: 1rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
   line-height: 1.35;
 }
 
 .outlined-action-list-item__actions {
   flex-shrink: 0;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   margin-left: auto;
 }
 

@@ -985,7 +985,7 @@ function formatDuration(seconds: number) {
   --chat-border: rgba(var(--v-border-color), 0.16);
   --chat-muted: rgba(var(--v-theme-on-surface), 0.62);
   width: 100%;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .chat-message-list.is-dark {
@@ -1000,7 +1000,7 @@ function formatDuration(seconds: number) {
 
 .message-row {
   display: flex;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   max-width: 100%;
 }
 
@@ -1028,8 +1028,8 @@ function formatDuration(seconds: number) {
 .sent-attachments {
   display: flex;
   max-width: 100%;
-  gap: 10px;
-  margin-bottom: 8px;
+  gap: var(--astrbot-space-2-5);
+  margin-bottom: var(--astrbot-space-2);
   padding: 2px 2px 4px;
   overflow-x: auto;
   overflow-y: hidden;
@@ -1048,13 +1048,13 @@ function formatDuration(seconds: number) {
   flex: 0 0 auto;
   align-items: center;
   justify-content: flex-start;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   height: 60px;
   overflow: hidden;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   background: rgba(var(--v-theme-on-surface), 0.055);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .sent-image-card {
@@ -1067,7 +1067,7 @@ function formatDuration(seconds: number) {
 .sent-image-card img {
   width: 100%;
   height: 100%;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   object-fit: cover;
 }
 
@@ -1087,7 +1087,7 @@ function formatDuration(seconds: number) {
 
 .sent-file-card {
   width: 236px;
-  padding: 8px 10px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
   background: rgba(var(--v-theme-on-surface), 0.055);
   background: linear-gradient(
     90deg,
@@ -1130,7 +1130,7 @@ function formatDuration(seconds: number) {
 .sent-attachment-ext {
   max-width: 58px;
   font-size: 10px;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
   line-height: 12px;
   color: var(--attachment-color);
 }
@@ -1138,13 +1138,13 @@ function formatDuration(seconds: number) {
 .sent-attachment-name {
   min-width: 0;
   flex: 1;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   line-height: 18px;
 }
 
 .bot-avatar {
-  margin-top: 2px;
-  color: rgb(var(--v-theme-primary));
+  margin-top: var(--astrbot-space-0-5);
+  color: var(--astrbot-color-primary);
   user-select: none;
 }
 
@@ -1160,18 +1160,18 @@ function formatDuration(seconds: number) {
 }
 
 .message-bubble {
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   padding: 10px 14px;
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
 .message-bubble.user {
-  color: var(--v-theme-primaryText);
+  color: var(--astrbot-color-text);
   padding: 12px 18px;
   font-size: 15px;
   max-width: 100%;
-  border-radius: 16px;
+  border-radius: var(--astrbot-radius-xl);
   background: rgba(var(--v-theme-primary), 0.16);
 }
 
@@ -1185,7 +1185,7 @@ function formatDuration(seconds: number) {
 }
 
 .inline-message-editor {
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   min-width: min(420px, 72vw);
 }
 
@@ -1205,8 +1205,8 @@ function formatDuration(seconds: number) {
 }
 
 .inline-message-editor-actions {
-  gap: 6px;
-  margin-top: 2px;
+  gap: var(--astrbot-space-1-5);
+  margin-top: var(--astrbot-space-0-5);
 }
 
 .inline-message-editor-action {
@@ -1222,10 +1222,10 @@ function formatDuration(seconds: number) {
 .unknown-part {
   max-width: 100%;
   overflow-x: auto;
-  border-radius: 8px;
-  padding: 10px;
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  font-size: 13px;
+  border-radius: var(--astrbot-radius-md);
+  padding: var(--astrbot-space-2-5);
+  background: var(--astrbot-color-hover);
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.5;
 }
 
@@ -1233,12 +1233,12 @@ function formatDuration(seconds: number) {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   border: 0;
-  border-left: 3px solid rgb(var(--v-theme-primary));
-  border-radius: 6px;
+  border-left: 3px solid var(--astrbot-color-primary);
+  border-radius: var(--astrbot-radius-sm);
   padding: 7px 9px;
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
   background: rgba(var(--v-theme-primary), 0.08);
   color: inherit;
   cursor: pointer;
@@ -1251,7 +1251,7 @@ function formatDuration(seconds: number) {
   max-width: 100%;
   border: 0;
   padding: 0;
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   background: transparent;
   cursor: zoom-in;
   text-align: left;
@@ -1260,7 +1260,7 @@ function formatDuration(seconds: number) {
 .image-part img {
   max-width: min(420px, 100%);
   max-height: 360px;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   object-fit: contain;
 }
 
@@ -1268,12 +1268,12 @@ function formatDuration(seconds: number) {
 .video-part {
   display: block;
   max-width: 100%;
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
 }
 
 .video-part {
   max-height: 360px;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
 }
 
 .file-part {
@@ -1281,12 +1281,12 @@ function formatDuration(seconds: number) {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   width: min(420px, 100%);
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   padding: 9px 8px 9px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   background: rgba(var(--v-theme-on-surface), 0.055);
   background: linear-gradient(
     90deg,
@@ -1310,8 +1310,8 @@ function formatDuration(seconds: number) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
   line-height: 20px;
 }
 
@@ -1320,13 +1320,13 @@ function formatDuration(seconds: number) {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--attachment-color);
-  font-size: 11px;
-  font-weight: 700;
+  font-size: var(--astrbot-font-size-xs);
+  font-weight: var(--astrbot-weight-bold);
   line-height: 14px;
 }
 
 .file-part-action {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   opacity: 0.72;
 }
 
@@ -1335,10 +1335,10 @@ function formatDuration(seconds: number) {
 }
 
 .tool-call-block {
-  margin: 8px 0;
+  margin: var(--astrbot-space-2) 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
 }
 
 .message-bubble.bot
@@ -1349,16 +1349,16 @@ function formatDuration(seconds: number) {
 
 .tool-call-inline-status {
   color: var(--chat-muted);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .message-meta {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
   min-height: 24px;
   color: var(--chat-muted);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .message-meta-refs {
@@ -1371,27 +1371,27 @@ function formatDuration(seconds: number) {
 }
 
 .from-bot .message-time:not(:first-child) {
-  margin-inline-start: 6px;
+  margin-inline-start: var(--astrbot-space-1-5);
 }
 
 .message-thread-meta {
   min-height: 24px;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
   border: 0;
-  border-radius: 8px;
-  padding: 0 6px;
+  border-radius: var(--astrbot-radius-md);
+  padding: 0 var(--astrbot-space-1-5);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 24px;
   cursor: pointer;
 }
 
 .message-thread-meta:hover {
-  background: rgba(var(--v-theme-on-surface), 0.06);
+  background: var(--astrbot-color-hover);
 }
 
 .thread-menu-item {
@@ -1403,7 +1403,7 @@ function formatDuration(seconds: number) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
 }
 
 .from-user .message-meta {
@@ -1425,15 +1425,15 @@ function formatDuration(seconds: number) {
 
 .stats-card {
   min-width: 150px;
-  padding: 8px 10px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
 }
 
 .stats-row {
   display: flex;
   justify-content: space-between;
-  margin-bottom: 4px;
-  padding: 2px 0;
-  font-size: 13px;
+  margin-bottom: var(--astrbot-space-1);
+  padding: var(--astrbot-space-0-5) 0;
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.35;
 }
 
@@ -1442,8 +1442,8 @@ function formatDuration(seconds: number) {
 }
 
 .stats-row strong {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-sm);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .threaded-message-content {
@@ -1490,19 +1490,19 @@ function formatDuration(seconds: number) {
 .variant-thread .message-bubble {
   padding: 9px 12px;
   border-radius: 18px;
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
 }
 
 .variant-thread .message-bubble.user {
   border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
-  background: rgb(var(--v-theme-on-surface));
-  color: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-on-surface);
+  color: var(--astrbot-color-surface);
 }
 
 .variant-thread .message-bubble.bot {
   border: 0;
   background: transparent;
-  padding-left: 12px;
+  padding-left: var(--astrbot-space-3);
 }
 
 @container chat-messages (max-width: 600px) {
@@ -1522,7 +1522,7 @@ function formatDuration(seconds: number) {
 
   .message-row.from-bot {
     flex-direction: column;
-    gap: 2px;
+    gap: var(--astrbot-space-0-5);
   }
 
   .message-row.from-bot .bot-avatar {
@@ -1578,7 +1578,7 @@ function formatDuration(seconds: number) {
   }
 
   .variant-thread .messages-list {
-    gap: 12px;
+    gap: var(--astrbot-space-3);
   }
 
   .variant-thread .message-stack,

@@ -36,8 +36,8 @@ defineProps<{
 .source-subtitle a {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  color: rgb(var(--v-theme-primary));
+  gap: var(--astrbot-space-1);
+  color: var(--astrbot-color-primary);
   text-decoration: none;
 }
 

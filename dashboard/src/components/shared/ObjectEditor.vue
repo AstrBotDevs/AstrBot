@@ -780,7 +780,7 @@ function resolveTemplateText(templateKey, attr, fallback) {
 .object-editor-value-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   width: 100%;
 }
 
@@ -798,15 +798,15 @@ function resolveTemplateText(templateKey, attr, fallback) {
 .object-editor-advanced > .object-editor-advanced__summary {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 12px 16px;
+  gap: var(--astrbot-space-1);
+  padding: var(--astrbot-space-3) var(--astrbot-space-4);
   border-radius: var(--astrbot-radius-control, 8px);
   cursor: pointer;
   list-style: none;
   font-size: 0.88rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
   line-height: 1.4;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   transition: background-color 0.2s ease;
 }
 
@@ -819,7 +819,7 @@ function resolveTemplateText(templateKey, attr, fallback) {
 }
 
 .object-editor-advanced > .object-editor-advanced__summary:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 2px;
 }
 

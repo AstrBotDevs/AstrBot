@@ -300,7 +300,7 @@ onMounted(async () => {
 
 .login-card {
   width: 400px;
-  padding: 8px;
+  padding: var(--astrbot-space-2);
 }
 
 .login-version-info {
@@ -308,12 +308,12 @@ onMounted(async () => {
   color: rgba(var(--v-theme-on-surface), 0.56);
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: var(--astrbot-space-1) var(--astrbot-space-2);
   justify-content: center;
   line-height: 1.45;
   padding: 0 14px 10px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .login-version-item {
@@ -324,7 +324,7 @@ onMounted(async () => {
 }
 
 .login-version-label {
-  margin-right: 4px;
+  margin-right: var(--astrbot-space-1);
 }
 
 .version-help-btn {
@@ -333,17 +333,17 @@ onMounted(async () => {
 }
 
 .version-dialog-card {
-  border-radius: 8px !important;
+  border-radius: var(--astrbot-radius-md) !important;
 }
 
 .version-dialog-title {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .version-dialog-content {
-  padding-top: 4px !important;
+  padding-top: var(--astrbot-space-1) !important;
 }
 
 .version-warning-block + .version-warning-block {
@@ -352,14 +352,14 @@ onMounted(async () => {
 
 .version-warning-title {
   color: rgba(var(--v-theme-on-surface), 0.88);
-  font-size: 14px;
-  font-weight: 600;
-  margin-bottom: 6px;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
+  margin-bottom: var(--astrbot-space-1-5);
 }
 
 .version-warning-message {
   color: rgba(var(--v-theme-on-surface), 0.68);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.65;
 }
 
