@@ -113,9 +113,8 @@ ChatUI supports these common workflows:
   If the list does not fill the sidebar, more pages load automatically. Opening an older conversation by URL keeps its title and selected sidebar entry visible before its page loads.
 - On desktop, drag the sidebar's right edge to resize it (200–480 px); double-click the edge to restore the default width. The width is saved in the current browser and cannot be changed while the sidebar is collapsed to the rail.
 - Create, rename, and delete conversations, and switch previous conversations from the sidebar; you can also rename the current conversation in place by double-clicking its title in the middle of the header (or focusing the title and pressing Enter or F2).
-- Select the config profile, model provider, and model on the chat page; if Provider session separation is enabled, you can also choose a model for the current session only.
-- Configure models by category on the model settings page, including Conversation, Speech to Text, and Text to Speech.
-- Send text, images, files, and voice input. You can transcribe voice into an editable draft or send it directly; uploaded attachments show previews and detect common file types automatically.
+- Select the config profile, model provider, and model on the chat page; if per-session model separation is enabled, you can also pick a model just for the current conversation. The model settings page groups models by Conversation, Speech to Text, and Text to Speech.
+- Send text, images, files, and voice input (either transcribe voice into an editable draft or send a voice message directly); uploaded attachments show previews and detect common file types automatically.
 - View model thinking, tool-call status, intermediate replies, knowledge-base or web-search references, per-message token and latency statistics, and error cards. In the inline layout, expand the run bar on a message. Under **Settings → Chat → Tool details**, you can instead choose the right sidebar. With the sidebar selected, click a message's run-details row to open it; close the panel to return to the conversation. Inline remains the default.
 - Copy or regenerate existing replies, including regenerating with another model.
 - Edit a user message and continue generation from that point, or start a thread from a specific excerpt.
