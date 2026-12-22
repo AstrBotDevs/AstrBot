@@ -37,6 +37,18 @@
       </div>
     </div>
 
+    <WeixinVerificationForm
+      v-if="flow.status === 'verification_required'"
+      :rejected="flow.codeRejected"
+      @submit="submitCode"
+    />
+    <v-btn
+      v-if="platformConfig.type === 'weixin_oc' && ['expired', 'verification_blocked'].includes(flow.status)"
+      variant="tonal"
+      @click="startAction"
+    >
+      {{ tm('registrationAction.weixinOc.newQr') }}
+    </v-btn>
     <div v-if="flow.message" class="registration-action-message mt-2">
       {{ flow.message }}
     </div>
@@ -44,22 +56,21 @@
 </template>
 
 <script>
-import axios from 'axios';
+import { botApi } from '@/api/v1';
 import { useModuleI18n } from '@/i18n/composables';
 import QrCodeViewer from '@/components/shared/QrCodeViewer.vue';
+import WeixinVerificationForm from './WeixinVerificationForm.vue';
 
 const FEISHU_DOMAIN = 'https://open.feishu.cn';
 
 const REGISTRATION_ACTIONS = {
   lark: {
-    endpoint: '/api/platform/registration/lark',
     icon: 'mdi-qrcode',
     titleKey: 'registrationAction.lark.title',
     scanTitleKey: 'registrationAction.lark.scanTitle',
     successKey: 'registrationAction.created',
   },
   weixin_oc: {
-    endpoint: '/api/platform/registration/weixin_oc',
     icon: 'mdi-qrcode',
     titleKey: 'registrationAction.weixinOc.title',
     scanTitleKey: 'registrationAction.weixinOc.scanTitle',
@@ -67,17 +78,30 @@ const REGISTRATION_ACTIONS = {
     statusKeyPrefix: 'registrationAction.weixinOc.status',
   },
   dingtalk: {
-    endpoint: '/api/platform/registration/dingtalk',
     icon: 'mdi-qrcode',
     titleKey: 'registrationAction.dingtalk.title',
     scanTitleKey: 'registrationAction.dingtalk.scanTitle',
     successKey: 'registrationAction.dingtalk.created',
   },
+  qq_official: {
+    icon: 'mdi-qrcode',
+    titleKey: 'registrationAction.qqOfficial.title',
+    scanTitleKey: 'registrationAction.qqOfficial.scanTitle',
+    successKey: 'registrationAction.qqOfficial.created',
+    statusKeyPrefix: 'registrationAction.qqOfficial.status',
+  },
+  qq_official_webhook: {
+    icon: 'mdi-qrcode',
+    titleKey: 'registrationAction.qqOfficial.title',
+    scanTitleKey: 'registrationAction.qqOfficial.scanTitle',
+    successKey: 'registrationAction.qqOfficial.created',
+    statusKeyPrefix: 'registrationAction.qqOfficial.status',
+  },
 };
 
 export default {
   name: 'PlatformRegistrationAction',
-  components: { QrCodeViewer },
+  components: { QrCodeViewer, WeixinVerificationForm },
   emits: ['success', 'error', 'created'],
   props: {
     platformConfig: {
@@ -100,6 +124,8 @@ export default {
       },
       loading: false,
       pollTimer: null,
+      generation: 0,
+      pendingVerifyCode: '',
     };
   },
   computed: {
@@ -123,7 +149,7 @@ export default {
         if (active) {
           this.ensureStarted();
         } else {
-          this.stopPolling();
+          this.resetFlow();
         }
       },
     },
@@ -133,10 +159,13 @@ export default {
     },
   },
   beforeUnmount() {
-    this.stopPolling();
+    this.resetFlow();
   },
   methods: {
     resetFlow() {
+      this.generation++;
+      this.loading = false;
+      this.pendingVerifyCode = '';
       this.stopPolling();
       this.flow = { status: 'idle' };
     },
@@ -160,11 +189,16 @@ export default {
       if (!this.action || this.loading) {
         return;
       }
-      this.stopPolling();
+      this.resetFlow();
+      const generation = this.generation;
       this.loading = true;
       this.flow = { status: 'starting' };
       try {
-        const res = await axios.post(this.action.endpoint, this.buildPayload('start'));
+        const res = await botApi.registration(
+          this.platformConfig.type,
+          this.buildPayload('start'),
+        );
+        if (generation !== this.generation) return;
         if (res.data.status !== 'ok') {
           throw new Error(res.data.message || this.tm('registrationAction.startFailed'));
         }
@@ -176,13 +210,14 @@ export default {
           this.schedulePoll(this.flow.interval || 5);
         }
       } catch (err) {
+        if (generation !== this.generation) return;
         this.flow = {
           status: 'error',
           message: err.response?.data?.message || err.message || this.tm('registrationAction.startFailed'),
         };
         this.$emit('error', this.flow.message);
       } finally {
-        this.loading = false;
+        if (generation === this.generation) this.loading = false;
       }
     },
     schedulePoll(intervalSeconds) {
@@ -198,23 +233,52 @@ export default {
         this.pollTimer = null;
       }
     },
+    submitCode(code) {
+      if (this.flow.status !== 'verification_required') return;
+      this.pendingVerifyCode = code;
+      this.flow.message = '';
+      this.flow.status = 'verifying';
+      this.pollAction();
+    },
     async pollAction() {
       if (!this.action || !this.flow.registration_code) {
         return;
       }
+      const generation = this.generation;
+      const pollPayload = {
+        registration_code: this.flow.registration_code,
+      };
+      if (this.pendingVerifyCode) pollPayload.verify_code = this.pendingVerifyCode;
+      if (this.flow.task_id) {
+        pollPayload.task_id = this.flow.task_id;
+      }
+      if (this.flow.bind_key) {
+        pollPayload.bind_key = this.flow.bind_key;
+      }
       try {
-        const res = await axios.post(this.action.endpoint, this.buildPayload('poll', {
-          registration_code: this.flow.registration_code,
-        }));
+        const res = await botApi.registration(
+          this.platformConfig.type,
+          this.buildPayload('poll', pollPayload),
+        );
+        if (generation !== this.generation) return;
         if (res.data.status !== 'ok') {
           throw new Error(res.data.message || this.tm('registrationAction.pollFailed'));
         }
         const data = res.data.data || {};
+        if (this.platformConfig.type === 'weixin_oc' && data.status === 'retry') {
+          this.retryWeixinPoll();
+          return;
+        }
         this.flow = {
           ...this.flow,
+          message: '',
           ...data,
           status: data.status || 'error',
         };
+        if (this.platformConfig.type === 'weixin_oc') {
+          this.flow.codeRejected = data.status === 'verification_required' && Boolean(this.pendingVerifyCode);
+          if (data.status !== 'pending' || data.qr_status === 'scaned') this.pendingVerifyCode = '';
+        }
         if (this.flow.status === 'created') {
           this.applyRegistrationResult(data);
           this.stopPolling();
@@ -232,6 +296,16 @@ export default {
         }
         this.stopPolling();
       } catch (err) {
+        if (generation !== this.generation) return;
+        const status = err.response?.status;
+        // The dashboard interceptor may turn a 429 response into a string.
+        const canRetry = typeof err === 'string' || (err.isAxiosError && !err.response)
+          || status === 408 || status === 429 || status >= 500;
+        if (this.platformConfig.type === 'weixin_oc' && canRetry) {
+          this.retryWeixinPoll();
+          return;
+        }
+        this.pendingVerifyCode = '';
         this.flow = {
           ...this.flow,
           status: 'error',
@@ -240,6 +314,17 @@ export default {
         this.$emit('error', this.flow.message);
         this.stopPolling();
       }
+    },
+    retryWeixinPoll() {
+      this.flow.message = this.tm('registrationAction.pollFailed');
+      if (this.pendingVerifyCode) {
+        this.pendingVerifyCode = '';
+        this.flow.codeRejected = false;
+        this.flow.status = 'verification_required';
+        return;
+      }
+      this.flow.status = 'pending';
+      this.schedulePoll(Math.max(this.flow.interval || 1, 5));
     },
     applyRegistrationResult(data) {
       if (!this.platformConfig || !data) {
@@ -250,6 +335,12 @@ export default {
       }
       if (data.app_secret) {
         this.platformConfig.app_secret = data.app_secret;
+      }
+      if (data.appid) {
+        this.platformConfig.appid = data.appid;
+      }
+      if (data.secret) {
+        this.platformConfig.secret = data.secret;
       }
       if (data.domain) {
         this.platformConfig.domain = data.domain;
@@ -323,7 +414,7 @@ export default {
   font-size: 14px;
   font-weight: 600;
   text-align: left;
-  color: rgba(0, 0, 0, 0.78);
+  color: rgba(var(--v-theme-on-surface), 0.88);
 }
 
 .registration-scan-content {
@@ -363,7 +454,7 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid rgba(0, 0, 0, 0.12);
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
   border-radius: 8px;
 }
 
@@ -391,7 +482,7 @@ export default {
   width: 190px;
   text-align: center;
   font-size: 13px;
-  color: rgba(0, 0, 0, 0.72);
+  color: rgba(var(--v-theme-on-surface), 0.72);
   word-break: break-word;
 }
 </style>

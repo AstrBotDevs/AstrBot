@@ -2,6 +2,15 @@ import {
   EXTENSION_DETAILS_ROUTE_NAME,
   EXTENSION_ROUTE_NAME
 } from './routeConstants.mjs';
+import type { RouteLocationNormalized } from 'vue-router';
+
+const ChatPage = () => import('@/views/ChatPage.vue');
+
+const redirectToDataTab = (name: string) => (to: RouteLocationNormalized) => ({
+  name,
+  query: to.query,
+  hash: to.hash
+});
 
 const MainRoutes = {
   path: '/main',
@@ -22,24 +31,114 @@ const MainRoutes = {
       component: () => import('@/views/WelcomePage.vue')
     },
     {
-      name: EXTENSION_ROUTE_NAME,
       path: '/extension',
-      component: () => import('@/views/ExtensionPage.vue')
+      component: () => import('@/views/extension/PluginWorkspacePage.vue'),
+      children: [
+        {
+          path: '',
+          redirect: (to: RouteLocationNormalized) => {
+            const legacyTab = String(to.hash || '').replace(/^#/, '');
+            const routeNames: Record<string, string> = {
+              market: 'ExtensionMarketplace',
+              mcp: 'ExtensionMcp',
+              skills: 'ExtensionSkills',
+              components: 'ExtensionComponents'
+            };
+            return {
+              name: routeNames[legacyTab] || EXTENSION_ROUTE_NAME,
+              query: to.query
+            };
+          }
+        },
+        {
+          name: EXTENSION_ROUTE_NAME,
+          path: 'plugins',
+          component: () => import('@/views/ExtensionPage.vue'),
+          props: { initialTab: 'installed' },
+          meta: { extensionTab: 'installed', pluginView: 'installed' }
+        },
+        {
+          name: 'ExtensionMarketplace',
+          path: 'plugins/market',
+          component: () => import('@/views/ExtensionPage.vue'),
+          props: { initialTab: 'market' },
+          meta: { extensionTab: 'installed', pluginView: 'market' }
+        },
+        {
+          name: 'ExtensionMcp',
+          path: 'mcp',
+          component: () => import('@/views/extension/McpServersPage.vue'),
+          meta: { extensionTab: 'mcp' }
+        },
+        {
+          name: 'ExtensionSkills',
+          path: 'skills',
+          component: () => import('@/views/extension/SkillsPage.vue'),
+          meta: { extensionTab: 'skills' }
+        },
+        {
+          name: 'ExtensionComponents',
+          path: 'components',
+          component: () => import('@/views/extension/ComponentsPage.vue'),
+          meta: { extensionTab: 'components' }
+        },
+        {
+          name: EXTENSION_DETAILS_ROUTE_NAME,
+          path: 'plugins/:pluginId',
+          component: () => import('@/views/ExtensionPage.vue'),
+          props: { initialTab: 'installed' },
+          meta: { extensionTab: 'installed', pluginView: 'installed' }
+        },
+        {
+          name: 'ExtensionMarketDetails',
+          path: 'plugins/market/:pluginId',
+          component: () => import('@/views/ExtensionPage.vue'),
+          props: { initialTab: 'market' },
+          meta: { extensionTab: 'installed', pluginView: 'market' }
+        }
+      ]
     },
     {
-      name: 'PluginPage',
+      name: 'PluginView',
+      path: '/plugin-view/:pluginName/:pageName',
+      component: () => import('@/views/PluginViewPage.vue')
+    },
+    {
+      // Legacy alias of the plugin view route.
       path: '/plugin-page/:pluginName/:pageName',
-      component: () => import('@/views/PluginPagePage.vue')
+      redirect: (to: RouteLocationNormalized) => ({
+        name: 'PluginView',
+        params: to.params,
+        query: to.query,
+      })
     },
     {
-      name: EXTENSION_DETAILS_ROUTE_NAME,
       path: '/extension/:pluginId',
-      component: () => import('@/views/ExtensionPage.vue')
+      redirect: (to: RouteLocationNormalized) => ({
+        name:
+          String(to.hash || '').replace(/^#/, '') === 'market'
+            ? 'ExtensionMarketDetails'
+            : EXTENSION_DETAILS_ROUTE_NAME,
+        params: { pluginId: to.params.pluginId },
+        query: to.query,
+        hash: to.hash === '#plugin-components' ? to.hash : ''
+      })
     },
     {
-      name: 'ExtensionMarketplace',
+      path: '/extension/market',
+      redirect: { name: 'ExtensionMarketplace' }
+    },
+    {
+      path: '/extension/market/:pluginId',
+      redirect: (to: RouteLocationNormalized) => ({
+        name: 'ExtensionMarketDetails',
+        params: { pluginId: to.params.pluginId },
+        query: to.query
+      })
+    },
+    {
       path: '/extension-marketplace',
-      component: () => import('@/views/ExtensionPage.vue')
+      redirect: { name: 'ExtensionMarketplace' }
     },
     {
       name: 'Platforms',
@@ -58,31 +157,85 @@ const MainRoutes = {
     },
     {
       path: '/normal',
-      redirect: '/config#normal'
+      redirect: '/config'
     },
     {
       path: '/system',
-      redirect: '/config#system'
-    },
-    {
-      name: 'Stats',
-      path: '/dashboard/default',
-      component: () => import('@/views/stats/StatsPage.vue')
-    },
-    {
-      name: 'Conversation',
-      path: '/conversation',
-      component: () => import('@/views/ConversationPage.vue')
+      redirect: '/settings#system-config'
     },
     {
       name: 'SessionManagement',
       path: '/session-management',
-      component: () => import('@/views/SessionManagementPage.vue')
+      redirect: '/config?scope=sessions'
     },
     {
       name: 'Persona',
       path: '/persona',
       component: () => import('@/views/PersonaPage.vue')
+    },
+    {
+      name: 'Data',
+      path: '/data',
+      component: () => import('@/views/DataPage.vue'),
+      // Reopen the last visited tab, falling back to Statistics by default.
+      redirect: (to: RouteLocationNormalized) => {
+        const lastTab = localStorage.getItem('data_last_tab');
+        return redirectToDataTab(
+          lastTab && ['Stats', 'Conversation', 'Console', 'Trace'].includes(lastTab) ? lastTab : 'Stats'
+        )(to);
+      },
+      children: [
+        {
+          name: 'Stats',
+          path: 'statistics',
+          component: () => import('@/views/stats/StatsPage.vue'),
+          meta: { dataTab: 'statistics' }
+        },
+        {
+          name: 'Conversation',
+          path: 'conversations',
+          component: () => import('@/views/conversation/ConversationWorkspacePage.vue'),
+          meta: { dataTab: 'conversations' }
+        },
+        {
+          name: 'ConversationLegacy',
+          path: 'conversations/legacy',
+          component: () => import('@/views/conversation/LegacyConversationPage.vue'),
+          meta: { dataTab: 'conversations' }
+        },
+        {
+          name: 'Console',
+          path: 'logs',
+          component: () => import('@/views/ConsolePage.vue'),
+          meta: { dataTab: 'logs' }
+        },
+        {
+          name: 'Trace',
+          path: 'trace',
+          component: () => import('@/views/TracePage.vue'),
+          meta: { dataTab: 'trace' }
+        }
+      ]
+    },
+    {
+      path: '/dashboard/default',
+      redirect: redirectToDataTab('Stats')
+    },
+    {
+      path: '/conversation',
+      redirect: redirectToDataTab('Conversation')
+    },
+    {
+      path: '/console',
+      redirect: redirectToDataTab('Console')
+    },
+    {
+      path: '/trace',
+      redirect: redirectToDataTab('Trace')
+    },
+    {
+      path: '/observability',
+      redirect: redirectToDataTab('Stats')
     },
     {
       name: 'SubAgent',
@@ -93,16 +246,6 @@ const MainRoutes = {
       name: 'CronJobs',
       path: '/cron',
       component: () => import('@/views/CronJobPage.vue')
-    },
-    {
-      name: 'Console',
-      path: '/console',
-      component: () => import('@/views/ConsolePage.vue')
-    },
-    {
-      name: 'Trace',
-      path: '/trace',
-      component: () => import('@/views/TracePage.vue')
     },
     {
       name: 'NativeKnowledgeBase',
@@ -160,12 +303,25 @@ const MainRoutes = {
     {
       name: 'Chat',
       path: '/chat',
-      component: () => import('@/views/ChatPage.vue'),
+      component: ChatPage,
+      meta: { chatWorkspace: 'chat' as const },
       children: [
+        {
+          path: 'models',
+          name: 'ChatModels',
+          component: ChatPage,
+          meta: { chatWorkspace: 'providers' as const }
+        },
+        {
+          path: 'onboarding',
+          name: 'ChatOnboarding',
+          component: ChatPage,
+          meta: { chatWorkspace: 'onboarding' as const }
+        },
         {
           path: ':conversationId',
           name: 'ChatDetail',
-          component: () => import('@/views/ChatPage.vue'),
+          component: ChatPage,
           props: true
         }
       ]

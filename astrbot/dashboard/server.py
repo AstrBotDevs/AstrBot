@@ -1,55 +1,139 @@
 import asyncio
-import hashlib
 import ipaddress
-import logging
+import mimetypes
 import os
 import socket
 import time
-from datetime import datetime
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 import jwt
 import psutil
-from flask.json.provider import DefaultJSONProvider
+from fastapi import Request
+from fastapi.responses import JSONResponse
 from hypercorn.asyncio import serve
 from hypercorn.config import Config as HyperConfig
 from hypercorn.logging import AccessLogAtoms
 from hypercorn.logging import Logger as HypercornLogger
-from quart import Quart, g, jsonify, request
-from quart.logging import default_handler
-from werkzeug.exceptions import MethodNotAllowed, NotFound
-from werkzeug.routing import Map, Rule
 
-from astrbot.core import logger
+from astrbot.core import LogManager, logger
 from astrbot.core.config.default import VERSION
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
+from astrbot.core.dashboard_assets import resolve_dashboard_dist
 from astrbot.core.db import BaseDatabase
-from astrbot.core.utils.astrbot_path import get_astrbot_data_path
-from astrbot.core.utils.datetime_utils import to_utc_isoformat
-from astrbot.core.utils.io import (
-    get_bundled_dashboard_dist_path,
-    get_local_ip_addresses,
-    should_use_bundled_dashboard_dist,
+from astrbot.core.utils.io import get_local_ip_addresses
+from astrbot.dashboard.asgi_runtime import (
+    DashboardRequestState,
+    FastAPIAppAdapter,
+)
+from astrbot.dashboard.responses import error
+from astrbot.dashboard.services.backup_service import CHUNK_SIZE
+from astrbot.dashboard.services.chat_service import MAX_UPLOAD_FILE_SIZE_BYTES
+from astrbot.dashboard.services.config_service import MAX_FILE_BYTES
+
+from .api.app import create_dashboard_asgi_app
+from .plugin_page_auth import PluginPageAuth
+from .services.auth_service import DASHBOARD_JWT_COOKIE_NAME
+
+try:  # Mirror starlette.requests so media type detection matches the parser.
+    from python_multipart.multipart import parse_options_header
+except ImportError:  # pragma: no cover
+    try:
+        from multipart.multipart import parse_options_header
+    except ImportError:
+        parse_options_header = None
+
+if os.name == "nt":
+    # Windows 的 mimetypes 会把 .svg 映射成非标准的 image/svg,这里强制覆盖为标准类型
+    mimetypes.add_type("image/svg+xml", ".svg", strict=True)
+
+# Multipart framing (boundaries, part headers) rides on top of the file
+# payload, so whole-file upload routes get slack beyond the file size limit;
+# otherwise a file exactly at the limit would be rejected with 413.
+_MULTIPART_OVERHEAD_BYTES = 1024 * 1024
+
+# Per-route request body limits overriding the default MAX_CONTENT_LENGTH.
+# More specific prefixes must come first. Routes not listed here fall back
+# to the default; requests without a Content-Length header pass through and
+# are bounded by the per-endpoint max_bytes checks at save time.
+_BODY_LIMIT_OVERRIDES: tuple[tuple[str, int], ...] = (
+    ("/api/v1/backups/upload/chunk", CHUNK_SIZE * 2),
+    ("/api/backup/upload/chunk", CHUNK_SIZE * 2),
+    ("/api/v1/files/upload/chunk", CHUNK_SIZE * 2),
+    ("/api/v1/files", MAX_UPLOAD_FILE_SIZE_BYTES + _MULTIPART_OVERHEAD_BYTES),
+    (
+        "/api/chat/post_file",
+        MAX_UPLOAD_FILE_SIZE_BYTES + _MULTIPART_OVERHEAD_BYTES,
+    ),
+    ("/api/v1/plugins/config-files", MAX_FILE_BYTES + _MULTIPART_OVERHEAD_BYTES),
+    (
+        "/api/v1/knowledge-bases/",
+        MAX_UPLOAD_FILE_SIZE_BYTES + _MULTIPART_OVERHEAD_BYTES,
+    ),
 )
 
-from .plugin_page_auth import PluginPageAuth
-from .routes import *
-from .routes.api_key import ALL_OPEN_API_SCOPES
-from .routes.auth import DASHBOARD_JWT_COOKIE_NAME
-from .routes.backup import BackupRoute
-from .routes.live_chat import LiveChatRoute
-from .routes.platform import PlatformRoute
-from .routes.route import Response, RouteContext
-from .routes.session_management import SessionManagementRoute
-from .routes.subagent import SubAgentRoute
-from .routes.t2i import T2iRoute
+
+# Methods with request-body semantics; the 411 stopgap only applies to
+# these, since form parsing (and its disk spooling) cannot trigger
+# for body-less methods like GET.
+_BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
+
+
+def _check_body_limit(
+    path: str,
+    content_length: int | None,
+    content_type: str,
+    *,
+    method: str = "POST",
+    default_limit: int,
+) -> tuple[int, str] | None:
+    """Decide whether an /api request body must be rejected up front.
+
+    Returns:
+        A (status_code, message) rejection, or None to pass through.
+
+    Note:
+        The 411 rule is a stopgap scoped to multipart uploads on methods
+        with body semantics: their form parsing spools large bodies to
+        disk before any per-file size check can run, so they must declare
+        a length that can be bounded before parsing. Body-less methods
+        (GET etc.) never trigger form parsing and pass even with a bogus
+        multipart Content-Type header. Other lengthless bodies are still
+        bounded only at save time; closing that gap fully requires
+        counting bytes as they arrive, which is out of scope here.
+    """
+    if not path.startswith("/api"):
+        return None
+    if content_length is None:
+        if method not in _BODY_METHODS:
+            return None
+        # Identify the media type by the same rule the form parser uses:
+        # parse_options_header strips surrounding whitespace, so a leading-
+        # space Content-Type that startswith() would miss is still caught.
+        media_type = (
+            parse_options_header(content_type)[0] if parse_options_header else b""
+        )
+        if media_type == b"multipart/form-data":
+            return 411, "Content-Length header is required for uploads"
+        return None
+    limit = default_limit
+    for prefix, route_limit in _BODY_LIMIT_OVERRIDES:
+        if path.startswith(prefix):
+            limit = route_limit
+            break
+    if content_length > limit:
+        return 413, f"Request body exceeds the {limit} bytes limit"
+    return None
+
 
 _RATE_LIMITED_ENDPOINTS: frozenset = frozenset(
     {
         "/api/config/astrbot/update",
         "/api/auth/totp/setup",
+        "/api/v1/auth/totp/setup",
         "/api/auth/login",
+        "/api/v1/auth/login",
+        "/api/v1/auth/desktop-session",
     }
 )
 
@@ -120,44 +204,7 @@ class _AddrWithPort(Protocol):
     port: int
 
 
-APP: Quart
-
-
-def _normalize_plugin_api_route(route: str) -> str:
-    route = route.strip()
-    if not route.startswith("/"):
-        route = f"/{route}"
-    return route
-
-
-def _match_registered_web_api(registered_web_apis, subpath: str, method: str):
-    request_path = f"/{subpath.lstrip('/')}"
-    request_method = method.upper()
-
-    for route, view_handler, methods, _ in registered_web_apis:
-        allowed_methods = [item.upper() for item in methods]
-        if request_method not in allowed_methods:
-            continue
-
-        url_map = Map(
-            [
-                Rule(
-                    _normalize_plugin_api_route(route),
-                    endpoint="plugin_api",
-                    methods=allowed_methods,
-                ),
-            ]
-        )
-        try:
-            _, path_values = url_map.bind("").match(
-                request_path,
-                method=request_method,
-            )
-        except (MethodNotAllowed, NotFound):
-            continue
-        return view_handler, path_values
-
-    return None
+APP: FastAPIAppAdapter | None = None
 
 
 def _parse_env_bool(value: str | None, default: bool) -> bool:
@@ -213,13 +260,6 @@ class _ProxyAwareHypercornLogger(HypercornLogger):
         return atoms
 
 
-class AstrBotJSONProvider(DefaultJSONProvider):
-    def default(self, obj):
-        if isinstance(obj, datetime):
-            return to_utc_isoformat(obj)
-        return super().default(obj)
-
-
 class AstrBotDashboard:
     def __init__(
         self,
@@ -232,145 +272,163 @@ class AstrBotDashboard:
         self.config = core_lifecycle.astrbot_config
         self.db = db
 
-        # Path priority:
-        # 1. Explicit webui_dir argument
-        # 2. data/dist/ (user-installed / manually updated dashboard)
-        # 3. astrbot/dashboard/dist/ (bundled with the wheel)
-        if webui_dir and os.path.exists(webui_dir):
-            self.data_path = os.path.abspath(webui_dir)
-        else:
-            user_dist = os.path.join(get_astrbot_data_path(), "dist")
-            bundled_dist = get_bundled_dashboard_dist_path()
-            if os.path.exists(user_dist) and not should_use_bundled_dashboard_dist(
-                user_dist,
-                VERSION,
-            ):
-                self.data_path = os.path.abspath(user_dist)
-            elif bundled_dist.exists():
-                self.data_path = str(bundled_dist)
-                logger.info("Using bundled dashboard dist: %s", self.data_path)
-            else:
-                # Fall back to expected user path (will fail gracefully later)
-                self.data_path = os.path.abspath(user_dist)
+        dashboard_dist = resolve_dashboard_dist(webui_dir)
+        self.data_path = str(dashboard_dist) if dashboard_dist else None
 
         self._rate_limiter_registry = _RateLimiterRegistry()
-        self.app = Quart("dashboard", static_folder=self.data_path, static_url_path="/")
-        APP = self.app  # noqa
+        self._init_jwt_secret()
+        self.asgi_app = create_dashboard_asgi_app(
+            core_lifecycle=core_lifecycle,
+            db=db,
+            jwt_secret=self._jwt_secret,
+            static_folder=self.data_path,
+        )
+        self.app = FastAPIAppAdapter(self.asgi_app, static_folder=self.data_path)
+        self.asgi_app.state.dashboard_app_adapter = self.app
+        self.app._dashboard_server = self
+        global APP
+        APP = self.app
         self.app.config["MAX_CONTENT_LENGTH"] = (
             128 * 1024 * 1024
         )  # 将 Flask 允许的最大上传文件体大小设置为 128 MB
-        self.app.json = AstrBotJSONProvider(self.app)
-        self.app.json.sort_keys = False
-        self.app.before_request(self.auth_middleware)
-        # token 用于验证请求
-        logging.getLogger(self.app.name).removeHandler(default_handler)
-        self.context = RouteContext(self.config, self.app)
-        self.ur = UpdateRoute(
-            self.context,
-            core_lifecycle.astrbot_updator,
-            core_lifecycle,
-        )
-        self.sr = StatRoute(self.context, db, core_lifecycle)
-        self.pr = PluginRoute(
-            self.context,
-            core_lifecycle,
-            core_lifecycle.plugin_manager,
-        )
-        self.command_route = CommandRoute(self.context, core_lifecycle)
-        self.cr = ConfigRoute(self.context, core_lifecycle)
-        self.lr = LogRoute(self.context, core_lifecycle.log_broker)
-        self.sfr = StaticFileRoute(self.context)
-        self.ar = AuthRoute(self.context, db)
-        self.api_key_route = ApiKeyRoute(self.context, db)
-        self.chat_route = ChatRoute(self.context, db, core_lifecycle)
-        self.open_api_route = OpenApiRoute(
-            self.context,
-            db,
-            core_lifecycle,
-            self.chat_route,
-        )
-        self.chatui_project_route = ChatUIProjectRoute(self.context, db)
-        self.tools_root = ToolsRoute(self.context, core_lifecycle)
-        self.subagent_route = SubAgentRoute(self.context, core_lifecycle)
-        self.skills_route = SkillsRoute(self.context, core_lifecycle)
-        self.conversation_route = ConversationRoute(self.context, db, core_lifecycle)
-        self.file_route = FileRoute(self.context)
-        self.session_management_route = SessionManagementRoute(
-            self.context,
-            db,
-            core_lifecycle,
-        )
-        self.persona_route = PersonaRoute(self.context, db, core_lifecycle)
-        self.cron_route = CronRoute(self.context, core_lifecycle)
-        self.t2i_route = T2iRoute(self.context, core_lifecycle)
-        self.kb_route = KnowledgeBaseRoute(self.context, core_lifecycle)
-        self.platform_route = PlatformRoute(self.context, core_lifecycle)
-        self.backup_route = BackupRoute(self.context, db, core_lifecycle)
-        self.live_chat_route = LiveChatRoute(self.context, db, core_lifecycle)
 
-        self.app.add_url_rule(
-            "/api/plug/<path:subpath>",
-            view_func=self.srv_plug_route,
-            methods=["GET", "POST"],
-        )
+        @self.asgi_app.middleware("http")
+        async def dashboard_auth_middleware(request_, call_next):
+            request_.state.dashboard_g = DashboardRequestState()
+            auth_response = await self.auth_middleware(request_)
+            if auth_response is not None:
+                return auth_response
+            return await call_next(request_)
+
+        @self.asgi_app.middleware("http")
+        async def dashboard_body_limit_middleware(request_, call_next):
+            # Registered after the auth middleware so it runs outermost and
+            # can reject oversized bodies before any parsing happens.
+            raw_length = request_.headers.get("content-length")
+            try:
+                content_length = int(raw_length) if raw_length else None
+            except ValueError:
+                content_length = None
+            rejection = _check_body_limit(
+                request_.url.path,
+                content_length,
+                request_.headers.get("content-type", ""),
+                method=request_.method,
+                default_limit=self.app.config["MAX_CONTENT_LENGTH"],
+            )
+            if rejection is not None:
+                status_code, message = rejection
+                return JSONResponse(error(message), status_code=status_code)
+            return await call_next(request_)
 
         self.shutdown_event = shutdown_event
 
-        self._init_jwt_secret()
+    async def auth_middleware(self, current_request: Request):
+        path = current_request.url.path
+        if not path.startswith("/api"):
+            return None
+        rate_limit_response = await self._apply_auth_rate_limit(current_request, path)
+        if rate_limit_response is not None:
+            return rate_limit_response
+        if path.startswith("/api/v1"):
+            return None
 
-    async def srv_plug_route(self, subpath, *args, **kwargs):
-        """插件路由"""
-        registered_web_apis = self.core_lifecycle.star_context.registered_web_apis
-        matched_api = _match_registered_web_api(
-            registered_web_apis,
-            subpath,
-            request.method,
+        allowed_exact_endpoints = {
+            "/api/auth/login",
+            "/api/auth/logout",
+            "/api/auth/setup-status",
+            "/api/auth/setup",
+            "/api/stat/versions",
+        }
+        allowed_endpoint_prefixes = [
+            "/api/file",
+            "/api/v1/files/tokens",
+            "/api/platform/webhook",
+            "/api/stat/start-time",
+            "/api/backup/download",  # 备份下载使用 URL 参数传递 token
+        ]
+        if path in allowed_exact_endpoints or any(
+            path.startswith(prefix) for prefix in allowed_endpoint_prefixes
+        ):
+            return None
+        is_plugin_page_path = PluginPageAuth.is_protected_path(path)
+        dashboard_token = self._extract_dashboard_jwt(current_request)
+        asset_token = (
+            PluginPageAuth.extract_asset_token(current_request.query_params)
+            if is_plugin_page_path
+            else None
         )
-        if matched_api:
-            view_handler, path_values = matched_api
-            return await view_handler(*args, **{**kwargs, **path_values})
-        return jsonify(Response().error("未找到该路由").__dict__)
+        token_candidates = []
+        if dashboard_token:
+            token_candidates.append(dashboard_token)
+        if asset_token and asset_token != dashboard_token:
+            token_candidates.append(asset_token)
+        if not token_candidates:
+            r = JSONResponse(error("未授权"))
+            r.status_code = 401
+            return r
 
-    async def auth_middleware(self):
-        if not request.path.startswith("/api"):
-            return None
-        if request.path.startswith("/api/v1"):
-            raw_key = self._extract_raw_api_key()
-            if not raw_key:
-                r = jsonify(Response().error("Missing API key").__dict__)
-                r.status_code = 401
-                return r
-            key_hash = hashlib.pbkdf2_hmac(
-                "sha256",
-                raw_key.encode("utf-8"),
-                b"astrbot_api_key",
-                100_000,
-            ).hex()
-            api_key = await self.db.get_active_api_key_by_hash(key_hash)
-            if not api_key:
-                r = jsonify(Response().error("Invalid API key").__dict__)
-                r.status_code = 401
-                return r
+        token_errors: list[str] = []
+        for token in token_candidates:
+            payload, token_error = self._validate_dashboard_token(token, path)
+            if payload is not None:
+                current_request.state.dashboard_g.username = cast(
+                    str, payload["username"]
+                )
+                return None
+            token_errors.append(token_error)
 
-            if isinstance(api_key.scopes, list):
-                scopes = api_key.scopes
-            else:
-                scopes = list(ALL_OPEN_API_SCOPES)
-            required_scope = self._get_required_open_api_scope(request.path)
-            if required_scope and "*" not in scopes and required_scope not in scopes:
-                r = jsonify(Response().error("Insufficient API key scope").__dict__)
-                r.status_code = 403
-                return r
+        error_message = (
+            "Token 过期"
+            if token_errors and all(item == "Token 过期" for item in token_errors)
+            else "Token 无效"
+        )
+        r = JSONResponse(error(error_message))
+        r.status_code = 401
+        return r
 
-            g.api_key_id = api_key.key_id
-            g.api_key_scopes = scopes
-            g.username = f"api_key:{api_key.key_id}"
-            await self.db.touch_api_key(api_key.key_id)
-            return None
+    def _validate_dashboard_token(
+        self,
+        token: str,
+        path: str,
+    ) -> tuple[dict[str, Any] | None, str]:
+        """Validate a dashboard JWT or scoped plugin page asset token.
 
+        Args:
+            token: JWT value from the Authorization header, cookie, or query string.
+            path: Current request path used for plugin page asset token scope checks.
+
+        Returns:
+            A tuple of the decoded payload and an error message. The payload is
+            present only when the token is valid for the current request path.
+        """
+        try:
+            payload = jwt.decode(token, self._jwt_secret, algorithms=["HS256"])
+        except jwt.ExpiredSignatureError:
+            return None, "Token 过期"
+        except jwt.InvalidTokenError:
+            return None, "Token 无效"
+
+        if PluginPageAuth.is_asset_token(payload):
+            if not PluginPageAuth.is_scope_valid(payload, path):
+                return None, "Token 无效"
+        elif "token_type" in payload:
+            return None, "Token 无效"
+
+        username = payload.get("username")
+        if not isinstance(username, str) or not username.strip():
+            return None, "Token 无效"
+
+        return payload, ""
+
+    async def _apply_auth_rate_limit(
+        self,
+        current_request: Request,
+        path: str,
+    ) -> JSONResponse | None:
         if (
             os.environ.get("ASTRBOT_TEST_MODE") != "true"
-            and request.path in _RATE_LIMITED_ENDPOINTS
+            and path in _RATE_LIMITED_ENDPOINTS
         ):
             rl_config = self.config.get("dashboard", {}).get("auth_rate_limit", {})
             rl_enabled = rl_config.get("enable", True)
@@ -382,67 +440,17 @@ class AstrBotDashboard:
                 if max_burst <= 0:
                     max_burst = 3
                 refill_rate = 1.0 / average_interval
-                client_ip = self._get_request_client_ip(request)
+                client_ip = self._get_request_client_ip(current_request)
                 limiter = self._rate_limiter_registry.get_or_create(
                     client_ip, capacity=max_burst, refill_rate=refill_rate
                 )
                 if not await limiter.acquire():
-                    r = jsonify(
-                        Response()
-                        .error("验证尝试过于频繁，系统可能正在遭受暴力破解")
-                        .__dict__
+                    r = JSONResponse(
+                        error("验证尝试过于频繁，系统可能正在遭受暴力破解")
                     )
                     r.status_code = 429
                     return r
-
-        allowed_exact_endpoints = {
-            "/api/auth/login",
-            "/api/auth/logout",
-            "/api/auth/setup-status",
-            "/api/auth/setup",
-        }
-        allowed_endpoint_prefixes = [
-            "/api/file",
-            "/api/platform/webhook",
-            "/api/stat/start-time",
-            "/api/backup/download",  # 备份下载使用 URL 参数传递 token
-        ]
-        if request.path in allowed_exact_endpoints or any(
-            request.path.startswith(prefix) for prefix in allowed_endpoint_prefixes
-        ):
-            return None
-        is_plugin_page_path = PluginPageAuth.is_protected_path(request.path)
-        token = self._extract_dashboard_jwt()
-        if not token and is_plugin_page_path:
-            token = PluginPageAuth.extract_asset_token()
-        if not token:
-            r = jsonify(Response().error("未授权").__dict__)
-            r.status_code = 401
-            return r
-        try:
-            payload = jwt.decode(token, self._jwt_secret, algorithms=["HS256"])
-            if PluginPageAuth.is_asset_token(
-                payload
-            ) and not PluginPageAuth.is_scope_valid(
-                payload,
-                request.path,
-            ):
-                r = jsonify(Response().error("Token 无效").__dict__)
-                r.status_code = 401
-                return r
-
-            username = payload.get("username")
-            if not isinstance(username, str) or not username.strip():
-                raise jwt.InvalidTokenError("missing username in token payload")
-            g.username = username
-        except jwt.ExpiredSignatureError:
-            r = jsonify(Response().error("Token 过期").__dict__)
-            r.status_code = 401
-            return r
-        except jwt.InvalidTokenError:
-            r = jsonify(Response().error("Token 无效").__dict__)
-            r.status_code = 401
-            return r
+        return None
 
     def _get_request_client_ip(self, current_request) -> str:
         if bool(self.config.get("dashboard", {}).get("trust_proxy_headers", False)):
@@ -464,7 +472,11 @@ class AstrBotDashboard:
                 except ValueError:
                     pass
 
-        remote_addr = str(current_request.remote_addr or "").strip()
+        remote_addr = (
+            str(current_request.client.host).strip()
+            if current_request.client is not None
+            else ""
+        )
         if remote_addr:
             try:
                 return str(ipaddress.ip_address(remote_addr))
@@ -474,45 +486,21 @@ class AstrBotDashboard:
         return "unknown"
 
     @staticmethod
-    def _extract_dashboard_jwt() -> str | None:
-        auth_header = request.headers.get("Authorization", "").strip()
-        if auth_header.startswith("Bearer "):
-            token = auth_header.removeprefix("Bearer ").strip()
+    def _extract_dashboard_jwt(current_request: Request) -> str | None:
+        auth_header = current_request.headers.get("Authorization", "").strip()
+        scheme, _, credentials = auth_header.partition(" ")
+        if scheme.lower() == "bearer":
+            token = credentials.strip()
             if token:
                 return token
 
-        cookie_token = request.cookies.get(DASHBOARD_JWT_COOKIE_NAME, "").strip()
+        cookie_token = current_request.cookies.get(
+            DASHBOARD_JWT_COOKIE_NAME,
+            "",
+        ).strip()
         if cookie_token:
             return cookie_token
         return None
-
-    @staticmethod
-    def _extract_raw_api_key() -> str | None:
-        if key := request.args.get("api_key"):
-            return key.strip()
-        if key := request.args.get("key"):
-            return key.strip()
-        if key := request.headers.get("X-API-Key"):
-            return key.strip()
-        auth_header = request.headers.get("Authorization", "").strip()
-        if auth_header.startswith("Bearer "):
-            return auth_header.removeprefix("Bearer ").strip()
-        if auth_header.startswith("ApiKey "):
-            return auth_header.removeprefix("ApiKey ").strip()
-        return None
-
-    @staticmethod
-    def _get_required_open_api_scope(path: str) -> str | None:
-        scope_map = {
-            "/api/v1/chat": "chat",
-            "/api/v1/chat/ws": "chat",
-            "/api/v1/chat/sessions": "chat",
-            "/api/v1/configs": "config",
-            "/api/v1/file": "file",
-            "/api/v1/im/message": "im",
-            "/api/v1/im/bots": "im",
-        }
-        return scope_map.get(path)
 
     def check_port_in_use(self, port: int) -> bool:
         """跨平台检测端口是否被占用"""
@@ -566,6 +554,16 @@ class AstrBotDashboard:
         username = self.config["dashboard"].get("username", "astrbot")
         generated_password = getattr(self.config, "_generated_dashboard_password", None)
         if not generated_password:
+            if self.config.get("dashboard", {}).get("password_change_required", False):
+                # The initial password was generated by another process (an import,
+                # --help, or an interrupted start) that never reached this banner,
+                # so only its hash is left on disk. Point the user at the reset flag.
+                return (
+                    f"   ➜  Username: {username}\n"
+                    "   ➜  Initial password unavailable; restart with --reset-password to set a new one\n"
+                    "      (e.g. `uv run main.py --reset-password` or `astrbot run --reset-password`).\n"
+                    " ✨✨✨\n"
+                )
             return f"   ➜  Username: {username}\n ✨✨✨\n"
 
         credentials_display = (
@@ -634,6 +632,14 @@ class AstrBotDashboard:
     def run(self):
         ip_addr = []
         dashboard_config = self.core_lifecycle.astrbot_config.get("dashboard", {})
+        # Environment beats config for both. Each accepts two names -- the unprefixed one first,
+        # then the ASTRBOT_-prefixed one -- so DASHBOARD_HOST wins over ASTRBOT_DASHBOARD_HOST if
+        # both are set. Unset everywhere, the dashboard binds 0.0.0.0:6185, i.e. every interface.
+        #
+        # The host chain is also read by AuthService.can_skip_default_password_auth, which only
+        # allows that skip when the resolved host is 127.0.0.1, localhost or ::1. So these
+        # variables decide where the dashboard listens and, indirectly, whether the default
+        # password gate can be waived.
         port = (
             os.environ.get("DASHBOARD_PORT")
             or os.environ.get("ASTRBOT_DASHBOARD_PORT")
@@ -691,7 +697,13 @@ class AstrBotDashboard:
 
             raise Exception(f"端口 {port} 已被占用")
 
-        parts = [f"\n ✨✨✨\n  AstrBot v{VERSION} WebUI is ready\n\n"]
+        if self.data_path and (Path(self.data_path) / "index.html").is_file():
+            webui_status = "WebUI is ready"
+        else:
+            webui_status = (
+                f"WebUI is NOT ready: static files are missing at {self.data_path}"
+            )
+        parts = [f"\n ✨✨✨\n  AstrBot v{VERSION} {webui_status}\n\n"]
         parts.append(f"   ➜  Local: {scheme}://localhost:{port}\n")
         for ip in ip_addr:
             parts.append(f"   ➜  Network: {scheme}://{ip}:{port}\n")
@@ -708,6 +720,9 @@ class AstrBotDashboard:
         # 配置 Hypercorn
         config = HyperConfig()
         config.bind = [f"{host}:{port}"]
+        # Hypercorn's default handlers write synchronously to the console.
+        # Use AstrBot's bounded writer so console backpressure cannot stall the loop.
+        config.errorlog = LogManager.GetLogger("hypercorn.error")
         if bool(self.config.get("dashboard", {}).get("trust_proxy_headers", False)):
             config.logger_class = _ProxyAwareHypercornLogger
         if ssl_enable:
@@ -721,11 +736,14 @@ class AstrBotDashboard:
         if disable_access_log:
             config.accesslog = None
         else:
-            # 启用访问日志，使用简洁格式
-            config.accesslog = "-"
-            config.access_log_format = "%(h)s %(r)s %(s)s %(b)s %(D)s"
+            # Do not log request targets: file and plugin routes can carry
+            # access tokens in their paths, and queries may contain credentials.
+            config.accesslog = LogManager.GetLogger("hypercorn.access")
+            config.access_log_format = "%(h)s %(m)s %(s)s %(b)s %(D)s"
 
-        return serve(self.app, config, shutdown_trigger=self.shutdown_trigger)
+        return serve(
+            cast(Any, self.asgi_app), config, shutdown_trigger=self.shutdown_trigger
+        )
 
     async def shutdown_trigger(self) -> None:
         await self.shutdown_event.wait()

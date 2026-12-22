@@ -4,12 +4,9 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import Column, Text, bindparam
-from sqlalchemy.dialects import sqlite
+from sqlalchemy import Column, DateTime, Text, bindparam
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import NullPool
-from sqlalchemy.schema import CreateTable
 from sqlmodel import Field, MetaData, SQLModel, col, func, select, text
 
 from astrbot.core import logger
@@ -40,8 +37,9 @@ class Document(BaseDocModel, table=True):
     doc_id: str = Field(nullable=False, unique=True)
     text: str = Field(nullable=False)
     metadata_: str | None = Field(default=None, sa_column=Column("metadata", Text))
-    created_at: datetime | None = Field(default=None)
-    updated_at: datetime | None = Field(default=None)
+    # Retain the legacy local timestamps without reinterpreting them as UTC.
+    created_at: datetime | None = Field(default=None, sa_type=DateTime)
+    updated_at: datetime | None = Field(default=None, sa_type=DateTime)
 
 
 class DocumentStorage:
@@ -63,7 +61,8 @@ class DocumentStorage:
         """Initialize the SQLite database and create the documents table if it doesn't exist."""
         await self.connect()
         async with self.engine.begin() as conn:  # type: ignore
-            await self._ensure_documents_table(conn)
+            # Create tables using SQLModel
+            await conn.run_sync(BaseDocModel.metadata.create_all)
 
             try:
                 await conn.execute(
@@ -93,58 +92,14 @@ class DocumentStorage:
             except BaseException:
                 pass
 
+            await conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_doc_id_unique ON documents(doc_id)",
+                ),
+            )
+
             await self._initialize_fts5(conn)
             await conn.commit()
-
-    async def _ensure_documents_table(self, executor) -> None:
-        """Create the document table from the SQLModel definition."""
-        result = await executor.execute(
-            text(
-                """
-                SELECT 1
-                FROM sqlite_master
-                WHERE type='table' AND name=:table_name
-                LIMIT 1
-                """,
-            ),
-            {"table_name": Document.__tablename__},
-        )
-        if result.scalar_one_or_none() is not None:
-            await self._ensure_doc_id_unique_index(executor)
-            return
-
-        create_table = CreateTable(Document.__table__, if_not_exists=True)  # type: ignore[attr-defined]
-
-        await executor.execute(
-            text(str(create_table.compile(dialect=sqlite.dialect())))
-        )
-        await self._ensure_doc_id_unique_index(executor)
-
-    async def _ensure_doc_id_unique_index(self, executor) -> None:
-        duplicate_result = await executor.execute(
-            text(
-                """
-                SELECT doc_id
-                FROM documents
-                GROUP BY doc_id
-                HAVING COUNT(*) > 1
-                LIMIT 1
-                """,
-            ),
-        )
-        if duplicate_result.scalar_one_or_none() is not None:
-            logger.warning(
-                "Skipping documents.doc_id unique index migration because duplicate "
-                f"doc_id values already exist in {self.db_path}.",
-            )
-            return
-
-        await executor.execute(
-            text(
-                "CREATE UNIQUE INDEX IF NOT EXISTS "
-                "idx_documents_doc_id_unique ON documents(doc_id)",
-            ),
-        )
 
     async def _initialize_fts5(self, executor) -> None:
         try:
@@ -249,7 +204,6 @@ class DocumentStorage:
                 self.DATABASE_URL,
                 echo=False,
                 future=True,
-                poolclass=NullPool,
             )
             self.async_session_maker = sessionmaker(
                 self.engine,  # type: ignore
@@ -323,13 +277,22 @@ class DocumentStorage:
 
             return [self._document_to_dict(doc) for doc in documents]
 
-    async def insert_document(self, doc_id: str, text: str, metadata: dict) -> int:
+    async def insert_document(
+        self,
+        doc_id: str,
+        text: str,
+        metadata: dict,
+        *,
+        integer_id: int | None = None,
+    ) -> int:
         """Insert a single document and return its integer ID.
 
         Args:
             doc_id (str): The document ID (UUID string).
             text (str): The document text.
             metadata (dict): The document metadata.
+            integer_id (int | None): Original integer ID when restoring a backup.
+                Defaults to automatic ID allocation for new documents.
 
         Returns:
             int: The integer ID of the inserted document.
@@ -339,6 +302,7 @@ class DocumentStorage:
 
         async with self.get_session() as session, session.begin():
             document = Document(
+                id=integer_id,
                 doc_id=doc_id,
                 text=text,
                 metadata_=json.dumps(metadata),
@@ -374,10 +338,10 @@ class DocumentStorage:
             import json
 
             documents = []
-            for doc_id, text, metadata in zip(doc_ids, texts, metadatas):
+            for doc_id, doc_text, metadata in zip(doc_ids, texts, metadatas):
                 document = Document(
                     doc_id=doc_id,
-                    text=text,
+                    text=doc_text,
                     metadata_=json.dumps(metadata),
                     created_at=datetime.now(),
                     updated_at=datetime.now(),

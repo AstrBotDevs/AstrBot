@@ -8,13 +8,18 @@ import json
 import keyword
 import logging
 import os
+import shutil
 import sys
 import tempfile
 import traceback
+from collections.abc import Callable, Iterable
+from copy import copy
 from dataclasses import dataclass
 from enum import Enum, auto
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from types import ModuleType
+from urllib.parse import unquote
 
 import yaml
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
@@ -22,6 +27,7 @@ from packaging.version import InvalidVersion, Version
 
 from astrbot.core import (
     DependencyConflictError,
+    db_helper,
     logger,
     pip_installer,
     sp,
@@ -31,14 +37,23 @@ from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.config.default import VERSION
 from astrbot.core.platform.register import unregister_platform_adapters_by_module
 from astrbot.core.provider.register import llm_tools
+from astrbot.core.resource_settings import (
+    SETTINGS_SCOPE,
+    global_settings,
+    legacy_setting,
+    tool_ref,
+    write_legacy_setting,
+)
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_config_path,
     get_astrbot_path,
     get_astrbot_plugin_path,
+    get_astrbot_system_tmp_path,
     get_astrbot_temp_path,
 )
 from astrbot.core.utils.io import remove_dir
 from astrbot.core.utils.metrics import Metric
+from astrbot.core.utils.plugin_scope import plugin_scope
 from astrbot.core.utils.requirements_utils import (
     MissingRequirementsPlan,
     plan_missing_requirements_install,
@@ -48,20 +63,38 @@ from . import StarMetadata
 from .command_management import sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
-from .filter.permission import PermissionType, PermissionTypeFilter
-from .star import star_map, star_registry
+from .filter.permission import COMMAND_PERMISSION_TYPES, PermissionTypeFilter
+from .service_contract import discover_service_names
+from .star import PluginContributor, PluginFunding, star_map, star_registry
 from .star_handler import EventType, star_handlers_registry
-from .updator import PluginUpdator
+from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
 
 try:
     from watchfiles import PythonFilter, awatch
 except ImportError:
     if os.getenv("ASTRBOT_RELOAD", "0") == "1":
-        logger.warning("未安装 watchfiles，无法实现插件的热重载。")
+        logger.warning(
+            "watchfiles is not installed, so plugin hot reloading is unavailable."
+        )
 
 
-class PluginVersionIncompatibleError(Exception):
-    """Raised when plugin astrbot_version is incompatible with current AstrBot."""
+class PluginVersionUnsupportedError(Exception):
+    """Raised when plugin astrbot_version is not supported by current AstrBot."""
+
+
+class PluginDependencyError(ValueError):
+    """Raised when a declared plugin dependency cannot be satisfied."""
+
+
+@dataclass(slots=True)
+class _PluginLoadCandidate:
+    module_name: str
+    module_path: str
+    root_dir_name: str
+    directory: Path
+    reserved: bool
+    manifest: StarMetadata | None = None
+    error: Exception | None = None
 
 
 class PluginDependencyInstallError(Exception):
@@ -74,7 +107,7 @@ class PluginDependencyInstallError(Exception):
         requirements_path: str,
         error: Exception,
     ) -> None:
-        message = f"插件 {plugin_label} 依赖安装失败: {error!s}"
+        message = f"Failed to install dependencies for plugin {plugin_label}: {error!s}"
         super().__init__(message)
         self.plugin_label = plugin_label
         self.requirements_path = requirements_path
@@ -92,6 +125,9 @@ class ImportDependencyRecoveryMode(Enum):
 class ImportDependencyRecoveryState:
     mode: ImportDependencyRecoveryMode
     install_plan: MissingRequirementsPlan | None = None
+
+
+PLUGIN_TOOL_STATE_MIGRATION_KEY = "inactivated_llm_tools_plugin_state_migrated_v1"
 
 
 @contextlib.contextmanager
@@ -121,7 +157,8 @@ def _temporary_filtered_requirements_file(
                 os.remove(filtered_requirements_path)
             except OSError as exc:
                 logger.warning(
-                    "删除临时插件依赖文件失败：%s（路径：%s）",
+                    "Failed to remove the temporary plugin requirements file: %s "
+                    "(path: %s)",
                     exc,
                     filtered_requirements_path,
                 )
@@ -136,20 +173,26 @@ async def _install_requirements_with_precheck(
 
     if install_plan is None:
         logger.info(
-            f"正在安装插件 {plugin_label} 的依赖库（缺失依赖预检查不可裁剪，回退到完整安装）: "
+            f"Installing dependencies for plugin {plugin_label}; the missing-"
+            "dependency precheck could not safely reduce the requirements, so "
+            "the complete requirements file will be installed: "
             f"{requirements_path}"
         )
         await pip_installer.install(requirements_path=requirements_path)
         return
 
     if not install_plan.missing_names:
-        logger.info(f"插件 {plugin_label} 的依赖已满足，跳过安装。")
+        logger.info(
+            f"Dependencies for plugin {plugin_label} are already satisfied; "
+            "skipping installation."
+        )
         return
 
     if not install_plan.install_lines:
         fallback_reason = install_plan.fallback_reason or "unknown reason"
         logger.info(
-            "检测到插件 %s 缺失依赖，但无法安全裁剪 requirements，回退到完整安装: %s (%s)",
+            "Plugin %s has missing dependencies, but its requirements could not "
+            "be safely reduced; installing the complete requirements file: %s (%s)",
             plugin_label,
             requirements_path,
             fallback_reason,
@@ -161,7 +204,8 @@ async def _install_requirements_with_precheck(
         return
 
     logger.info(
-        f"检测到插件 {plugin_label} 缺失依赖，正在按 requirements.txt 安装: "
+        f"Plugin {plugin_label} has missing dependencies; installing them from "
+        "requirements.txt: "
         f"{requirements_path} -> {sorted(install_plan.missing_names)}"
     )
 
@@ -178,7 +222,7 @@ class PluginManager:
     def __init__(self, context: Context, config: AstrBotConfig) -> None:
         from .star_tools import StarTools
 
-        self.updator = PluginUpdator()
+        self._updater = _PluginUpdater()
 
         self.context = context
         self.context._star_manager = self  # type: ignore
@@ -193,9 +237,8 @@ class PluginManager:
             get_astrbot_path(), "astrbot", "builtin_stars"
         )
         """保留插件的路径。在 astrbot/builtin_stars 目录下"""
-        self.conf_schema_fname = "_conf_schema.json"
+        self.conf_schema_fname = "config.schema.json"
         self.logo_fname = "logo.png"
-        """插件配置 Schema 文件名"""
         self._pm_lock = asyncio.Lock()
         """StarManager操作互斥锁"""
 
@@ -220,12 +263,12 @@ class PluginManager:
         except asyncio.CancelledError:
             pass
         except Exception as e:
-            logger.error(f"插件热重载监视任务异常: {e!s}")
+            logger.error(f"Plugin hot-reload watcher failed: {e!s}")
             logger.error(traceback.format_exc())
 
     async def _handle_file_changes(self, changes) -> None:
         """处理文件变化"""
-        logger.info(f"检测到文件变化: {changes}")
+        logger.info(f"Detected file changes: {changes}")
         plugins_to_check = []
 
         for star in star_registry:
@@ -253,7 +296,9 @@ class PluginManager:
                     == os.path.commonpath([plugin_dir_path, file_path])
                     and plugin_name not in reloaded_plugins
                 ):
-                    logger.info(f"检测到插件 {plugin_name} 文件变化，正在重载...")
+                    logger.info(
+                        f"Detected file changes for plugin {plugin_name}; reloading."
+                    )
                     await self.reload(plugin_name)
                     reloaded_plugins.add(plugin_name)
                     break
@@ -276,13 +321,18 @@ class PluginManager:
         dirs = os.listdir(path)
         # 遍历文件夹，找到 main.py 或者和文件夹同名的文件
         for d in dirs:
+            # Staged installs and rollback backups are not discoverable plugins.
+            if d.startswith((".plugin-install-", ".plugin-upload-", ".plugin-backup-")):
+                continue
             if os.path.isdir(os.path.join(path, d)):
                 if os.path.exists(os.path.join(path, d, "main.py")):
                     module_str = "main"
                 elif os.path.exists(os.path.join(path, d, d + ".py")):
                     module_str = d
                 else:
-                    logger.info(f"插件 {d} 未找到 main.py 或者 {d}.py，跳过。")
+                    logger.info(
+                        f"Plugin {d} has neither main.py nor {d}.py; skipping it."
+                    )
                     continue
                 if os.path.exists(os.path.join(path, d, "main.py")) or os.path.exists(
                     os.path.join(path, d, d + ".py"),
@@ -306,6 +356,170 @@ class PluginManager:
                 p["reserved"] = True
             plugins.extend(_p)
         return plugins
+
+    def _plan_plugin_loads(
+        self,
+        modules: list[dict],
+        module_path: str | None,
+        dir_name: str | None,
+        is_disabled: Callable[[str, str], bool],
+    ) -> list[_PluginLoadCandidate]:
+        """Read manifests before importing plugins and order their initialization.
+
+        Args:
+            modules: Discovered plugin entry points.
+            module_path: Restrict loading to this module path, if provided.
+            dir_name: Restrict loading to this installation directory, if provided.
+            is_disabled: Current plugin activation check.
+
+        Returns:
+            Ordered load candidates, followed by candidates blocked by cycles.
+        """
+        candidates: dict[str, _PluginLoadCandidate] = {}
+        by_id: dict[str, list[str]] = {}
+        order = TopologicalSorter[str]()
+        for module in modules:
+            name = module["pname"]
+            entry = module["module"]
+            reserved = module.get("reserved", False)
+            namespace = "astrbot.builtin_stars" if reserved else "data.plugins"
+            path = f"{namespace}.{name}.{entry}"
+            if (module_path and module_path != path) or (dir_name and dir_name != name):
+                continue
+            directory = (
+                Path(self.reserved_plugin_path if reserved else self.plugin_store_path)
+                / name
+            )
+            candidate = _PluginLoadCandidate(entry, path, name, directory, reserved)
+            candidates[path] = candidate
+            order.add(path)
+            try:
+                candidate.manifest = self._load_plugin_metadata(
+                    plugin_path=str(directory)
+                )
+            except Exception as exc:
+                candidate.error = exc
+            if candidate.manifest and not is_disabled(
+                path, candidate.manifest.plugin_id
+            ):
+                by_id.setdefault(candidate.manifest.plugin_id, []).append(path)
+
+        for paths in by_id.values():
+            for path in paths:
+                manifest = candidates[path].manifest
+                if manifest is not None:
+                    for dependency in manifest.dependencies:
+                        order.add(path, *by_id.get(dependency, ()))
+
+        try:
+            order.prepare()
+        except CycleError:
+            # Nodes independent of a cycle can still be initialized.
+            pass
+
+        ordered = []
+        while ready := order.get_ready():
+            ordered.extend(candidates.pop(path) for path in ready)
+            order.done(*ready)
+        blocked_ids = ", ".join(
+            candidate.manifest.plugin_id
+            for candidate in candidates.values()
+            if candidate.manifest
+        )
+        for candidate in candidates.values():
+            candidate.error = PluginDependencyError(
+                f"Plugin blocked by a dependency cycle among: {blocked_ids}"
+            )
+            ordered.append(candidate)
+        return ordered
+
+    @staticmethod
+    def _check_plugin_dependencies(plugin: StarMetadata) -> None:
+        """Require initialized providers at the declared versions.
+
+        Args:
+            plugin: Metadata of the plugin about to be initialized.
+
+        Raises:
+            PluginDependencyError: If a required provider is unavailable or incompatible.
+        """
+        if not plugin.dependencies:
+            return
+        loaded: dict[str, list[StarMetadata]] = {}
+        for star in star_registry:
+            if star.initialized:
+                loaded.setdefault(star.plugin_id, []).append(star)
+
+        # A targeted reload can introduce a cycle through an already initialized plugin.
+        pending = [plugin]
+        visited = {plugin.plugin_id}
+        while pending:
+            consumer = pending.pop()
+            for dependency, specifier in consumer.dependencies.items():
+                if dependency == plugin.plugin_id:
+                    raise PluginDependencyError(
+                        f"Dependency cycle involving {consumer.plugin_id!r} and {plugin.plugin_id!r}."
+                    )
+                providers = loaded.get(dependency, [])
+                if len(providers) != 1:
+                    detail = (
+                        "has multiple active installations"
+                        if providers
+                        else "is not loaded"
+                    )
+                    raise PluginDependencyError(
+                        f"Plugin {consumer.plugin_id!r} requires {dependency!r} ({specifier}), which {detail}."
+                    )
+                provider = providers[0]
+                version = provider.version or ""
+                try:
+                    compatible = Version(version) in specifier
+                except InvalidVersion:
+                    compatible = False
+                if not compatible:
+                    raise PluginDependencyError(
+                        f"Plugin {consumer.plugin_id!r} requires {dependency!r} ({specifier}), but {version!r} is loaded."
+                    )
+                if dependency not in visited:
+                    visited.add(dependency)
+                    pending.append(provider)
+
+    @staticmethod
+    def _check_plugin_dependents(
+        provider: StarMetadata, replacement: StarMetadata | None = None
+    ) -> None:
+        """Protect active plugins from removal or incompatible provider replacement.
+
+        Args:
+            provider: Currently installed provider.
+            replacement: Metadata of the prospective replacement, if applicable.
+
+        Raises:
+            PluginDependencyError: If an active dependent would lose its provider.
+        """
+        dependents = [
+            (plugin, requirement)
+            for plugin in star_registry
+            if plugin.initialized
+            and plugin is not provider
+            and (requirement := plugin.dependencies.get(provider.plugin_id)) is not None
+        ]
+        if not dependents:
+            return
+
+        version = None
+        if replacement is not None and replacement.plugin_id == provider.plugin_id:
+            try:
+                version = Version(replacement.version or "")
+            except InvalidVersion:
+                pass
+
+        for plugin, requirement in dependents:
+            if version is None or version not in requirement:
+                raise PluginDependencyError(
+                    f"Plugin {plugin.plugin_id!r} requires {provider.plugin_id!r} ({requirement}). "
+                    f"Disable {plugin.plugin_id!r} before removing or replacing its provider with an incompatible version."
+                )
 
     async def _check_plugin_dept_update(
         self, target_plugin: str | None = None
@@ -344,7 +558,7 @@ class PluginManager:
         except asyncio.CancelledError:
             raise
         except DependencyConflictError as e:
-            logger.error(f"插件 {plugin_label} 依赖冲突: {e!s}")
+            logger.error(f"Dependency conflict in plugin {plugin_label}: {e!s}")
             raise
         except Exception as e:
             dependency_error = PluginDependencyInstallError(
@@ -390,19 +604,22 @@ class PluginManager:
     ) -> ModuleType | None:
         try:
             logger.info(
-                f"插件 {root_dir_name} 导入失败，尝试从已安装依赖恢复: {import_exc!s}"
+                f"Plugin {root_dir_name} failed to import; attempting recovery "
+                f"from installed dependencies: {import_exc!s}"
             )
             pip_installer.prefer_installed_dependencies(
                 requirements_path=requirements_path
             )
             module = __import__(path, fromlist=[module_str])
             logger.info(
-                f"插件 {root_dir_name} 已从 site-packages 恢复依赖，跳过重新安装。"
+                f"Plugin {root_dir_name} recovered its dependencies from "
+                "site-packages; skipping reinstallation."
             )
             return module
         except (ImportError, ModuleNotFoundError) as recover_exc:
             logger.info(
-                f"插件 {root_dir_name} 已安装依赖恢复失败，将重新安装依赖: {recover_exc!s}"
+                f"Plugin {root_dir_name} could not recover from installed "
+                f"dependencies; reinstalling them: {recover_exc!s}"
             )
             return None
 
@@ -422,28 +639,45 @@ class PluginManager:
 
         if recovery_state.mode is ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER:
             try:
-                pip_installer.prefer_installed_dependencies(
-                    requirements_path=requirements_path
-                )
+                async with pip_installer.install_import_guard():
+                    pip_installer.prefer_installed_dependencies(
+                        requirements_path=requirements_path
+                    )
             except Exception as preload_exc:
                 logger.info(
-                    f"插件 {root_dir_name} 预加载已安装依赖失败，将继续常规导入: {preload_exc!s}"
+                    f"Plugin {root_dir_name} could not preload installed "
+                    f"dependencies; continuing with a normal import: {preload_exc!s}"
                 )
 
         try:
-            return __import__(path, fromlist=[module_str])
+            async with pip_installer.install_import_guard():
+                module = __import__(path, fromlist=[module_str])
+            if (
+                recovery_state.install_plan is not None
+                and recovery_state.install_plan.missing_names
+            ):
+                logger.error(
+                    "Plugin %s loaded, but some dependencies declared in %s are "
+                    "missing or mismatched (%s) and were not automatically installed "
+                    "because importing did not raise ModuleNotFoundError.",
+                    root_dir_name,
+                    requirements_path,
+                    sorted(recovery_state.install_plan.missing_names),
+                )
+            return module
         except ModuleNotFoundError as import_exc:
             if recovery_state.mode in {
                 ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER,
                 ImportDependencyRecoveryMode.RECOVER_ON_FAILURE,
             }:
-                recovered_module = self._try_import_from_installed_dependencies(
-                    path,
-                    module_str,
-                    root_dir_name,
-                    requirements_path,
-                    import_exc,
-                )
+                async with pip_installer.install_import_guard():
+                    recovered_module = self._try_import_from_installed_dependencies(
+                        path,
+                        module_str,
+                        root_dir_name,
+                        requirements_path,
+                        import_exc,
+                    )
                 if recovered_module is not None:
                     return recovered_module
             elif (
@@ -451,51 +685,181 @@ class PluginManager:
             ):
                 assert recovery_state.install_plan is not None
                 logger.info(
-                    "插件 %s 预检查检测到版本不匹配，跳过已安装依赖恢复: %s",
+                    "The precheck for plugin %s found version mismatches; skipping "
+                    "recovery from installed dependencies: %s",
                     root_dir_name,
                     sorted(recovery_state.install_plan.version_mismatch_names),
                 )
 
             await self._check_plugin_dept_update(target_plugin=root_dir_name)
-            return __import__(path, fromlist=[module_str])
+            async with pip_installer.install_import_guard():
+                return __import__(path, fromlist=[module_str])
 
     @staticmethod
     def _load_plugin_metadata(plugin_path: str, plugin_obj=None) -> StarMetadata | None:
-        """先寻找 metadata.yaml 文件，如果不存在，则使用插件对象的 info() 函数获取元数据。
+        """Load plugin metadata from metadata.yaml or metadata.yml.
 
-        Notes: 旧版本 AstrBot 插件可能使用的是 info() 函数来获取元数据。
+        Args:
+            plugin_path: Plugin directory path.
+            plugin_obj: Deprecated compatibility argument; ignored.
+
+        Returns:
+            Loaded plugin metadata, or None if no metadata file exists.
         """
+        del plugin_obj
         metadata = None
+        metadata_label = "metadata.yaml"
+        plugin_root = Path(plugin_path)
 
-        if not os.path.exists(plugin_path):
+        if not plugin_root.exists():
             raise Exception("插件不存在。")
 
-        if os.path.exists(os.path.join(plugin_path, "metadata.yaml")):
-            with open(
-                os.path.join(plugin_path, "metadata.yaml"),
-                encoding="utf-8",
-            ) as f:
+        metadata_path = next(
+            (
+                plugin_root / filename
+                for filename in PLUGIN_METADATA_FILENAMES
+                if (plugin_root / filename).exists()
+            ),
+            None,
+        )
+        if metadata_path:
+            metadata_label = metadata_path.name
+            with metadata_path.open(encoding="utf-8") as f:
                 metadata = yaml.safe_load(f)
-        elif plugin_obj and hasattr(plugin_obj, "info"):
-            # 使用 info() 函数
-            metadata = plugin_obj.info()
 
         if isinstance(metadata, dict):
             if "desc" not in metadata and "description" in metadata:
                 metadata["desc"] = metadata["description"]
 
-            if (
-                "name" not in metadata
-                or "desc" not in metadata
-                or "version" not in metadata
-                or "author" not in metadata
-            ):
-                raise Exception(
-                    "插件元数据信息不完整。name, desc, version, author 是必须的字段。",
+            raw_dependencies = metadata.get("dependencies", {})
+            if not isinstance(raw_dependencies, dict):
+                raise PluginDependencyError(
+                    "Plugin dependencies must map author/name to a version range."
                 )
+            dependencies: dict[str, SpecifierSet] = {}
+            for dependency, specifier in raw_dependencies.items():
+                if (
+                    not isinstance(dependency, str)
+                    or len(parts := dependency.split("/")) != 2
+                    or any(
+                        not part or part != part.strip() or not part.isprintable()
+                        for part in parts
+                    )
+                ):
+                    raise PluginDependencyError(
+                        f"Invalid plugin dependency ID {dependency!r}. Use author/name."
+                    )
+                dependency_id = dependency.lower()
+                if dependency_id in dependencies:
+                    raise PluginDependencyError(
+                        f"Duplicate plugin dependency {dependency_id!r}."
+                    )
+                if not isinstance(specifier, str) or not specifier.strip():
+                    raise PluginDependencyError(
+                        f"Plugin dependency {dependency_id!r} requires a version range."
+                    )
+                try:
+                    dependencies[dependency_id] = SpecifierSet(specifier)
+                except InvalidSpecifier as exc:
+                    raise PluginDependencyError(
+                        f"Invalid version range {specifier!r} for plugin dependency {dependency_id!r}."
+                    ) from exc
+
+            try:
+                _PluginUpdater.validate_plugin_metadata(metadata, metadata_label)
+            except ValueError as exc:
+                if dependencies:
+                    raise PluginDependencyError(str(exc)) from exc
+                raise Exception(f"插件元数据校验失败：{exc!s}") from exc
+            from astrbot.core.message.interactive_ui import ViewSpec
+
+            try:
+                raw_views = metadata.get("views", metadata.get("pages", []))
+                if not isinstance(raw_views, list):
+                    raise ValueError("Plugin views must be a list of declarations.")
+                views = [
+                    ViewSpec.model_validate(
+                        {"name": view} if isinstance(view, str) else view
+                    )
+                    for view in raw_views
+                ]
+                if len({view.name for view in views}) != len(views):
+                    raise ValueError("Plugin view names must be unique.")
+            except ValueError as exc:
+                if dependencies:
+                    raise PluginDependencyError(str(exc)) from exc
+                raise
+
+            contributors: list[PluginContributor] = []
+            raw_contributors = metadata.get("contributors")
+            if isinstance(raw_contributors, list):
+                for item in raw_contributors:
+                    if not isinstance(item, dict):
+                        continue
+                    name = item.get("name")
+                    if not isinstance(name, str) or not name.strip():
+                        continue
+                    contributor: PluginContributor = {"name": name.strip()}
+                    raw_contact = item.get("contact")
+                    if isinstance(raw_contact, dict):
+                        contact = {
+                            key: value.strip()
+                            for key, value in raw_contact.items()
+                            if key in ("email", "homepage")
+                            and isinstance(value, str)
+                            and value.strip()
+                        }
+                        if contact:
+                            contributor["contact"] = contact
+                    contributors.append(contributor)
+
+            raw_links = metadata.get("links")
+            links: dict[str, str | PluginFunding] = (
+                {
+                    key: url.strip()
+                    for key, url in raw_links.items()
+                    if isinstance(key, str)
+                    and key != "funding"
+                    and isinstance(url, str)
+                    and url.strip()
+                }
+                if isinstance(raw_links, dict)
+                else {}
+            )
+            raw_funding = (
+                raw_links.get("funding") if isinstance(raw_links, dict) else None
+            )
+            if isinstance(raw_funding, dict):
+                platforms = (
+                    "github",
+                    "afdian",
+                    "open_collective",
+                    "buy_me_a_coffee",
+                    "patreon",
+                    "ko_fi",
+                )
+                funding: PluginFunding = {
+                    key: url.strip()
+                    for key, url in raw_funding.items()
+                    if key in platforms and isinstance(url, str) and url.strip()
+                }
+                raw_custom = raw_funding.get("custom")
+                if isinstance(raw_custom, list):
+                    custom = [
+                        url.strip()
+                        for url in raw_custom
+                        if isinstance(url, str) and url.strip()
+                    ]
+                    if custom:
+                        funding["custom"] = custom
+                if funding:
+                    links["funding"] = funding
+
             metadata = StarMetadata(
                 name=metadata["name"],
                 author=metadata["author"],
+                contributors=contributors,
+                links=links,
                 desc=metadata["desc"],
                 short_desc=(
                     metadata["short_desc"]
@@ -519,10 +883,10 @@ class PluginManager:
                     if isinstance(metadata.get("astrbot_version"), str)
                     else None
                 ),
-                pages=metadata["pages"]
-                if isinstance(metadata.get("pages"), list)
-                else [],
+                views=views,
+                services=discover_service_names(plugin_root),
                 i18n=PluginManager._load_plugin_i18n(plugin_path),
+                dependencies=dependencies,
             )
 
         return metadata
@@ -545,25 +909,46 @@ class PluginManager:
                 if not file_path.is_file():
                     continue
                 if file_path.stat().st_size > 1024 * 1024:
-                    logger.warning("插件 i18n 文件超过 1MB，已跳过: %s", file_path)
+                    logger.warning(
+                        "Plugin i18n file exceeds 1 MB and was skipped: %s", file_path
+                    )
                     continue
 
                 try:
-                    with file_path.open(encoding="utf-8") as f:
+                    with file_path.open(encoding="utf-8-sig") as f:
                         locale_data = json.load(f)
                     if isinstance(locale_data, dict):
                         translations[locale] = locale_data
                     else:
                         logger.warning(
-                            "插件 i18n 文件内容不是 JSON object，已跳过: %s",
+                            "Plugin i18n file does not contain a JSON object and was "
+                            "skipped: %s",
                             file_path,
                         )
                 except Exception as exc:
-                    logger.warning("加载插件 i18n 文件失败 %s: %s", file_path, exc)
+                    logger.warning(
+                        "Failed to load plugin i18n file %s: %s", file_path, exc
+                    )
         except OSError as exc:
-            logger.warning("读取插件 i18n 目录失败 %s: %s", i18n_dir, exc)
+            logger.warning("Failed to read plugin i18n directory %s: %s", i18n_dir, exc)
 
         return translations
+
+    @staticmethod
+    def _load_plugin_config_schema(schema_path: str) -> dict:
+        """Load a plugin config schema, accepting an optional UTF-8 BOM."""
+        try:
+            with open(schema_path, encoding="utf-8-sig") as f:
+                return json.load(f)
+        except UnicodeDecodeError as exc:
+            raise ValueError(
+                f"插件配置 schema 必须使用 UTF-8 编码: {schema_path}"
+            ) from exc
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"插件配置 schema 不是有效的 JSON: {schema_path} "
+                f"(line {exc.lineno}, column {exc.colno})"
+            ) from exc
 
     @staticmethod
     def _normalize_plugin_dir_name(plugin_name: str) -> str:
@@ -573,40 +958,50 @@ class PluginManager:
     def _validate_importable_name(plugin_name: str) -> None:
         if "/" in plugin_name or "\\" in plugin_name:
             raise ValueError(
-                "metadata.yaml 中 name 含有路径分隔符，不可用于 importlib 加载。"
+                "metadata 文件中 name 含有路径分隔符，不可用于 importlib 加载。"
             )
         if not plugin_name.isidentifier() or keyword.iskeyword(plugin_name):
             raise Exception(
-                "metadata.yaml 中 name 不是合法的模块名称（应为合法 Python 标识符且非关键字）。"
+                "metadata 文件中 name 不是合法的模块名称（应为合法 Python 标识符且非关键字）。"
             )
 
     @staticmethod
     def _get_plugin_dir_name_from_metadata(plugin_path: str) -> str:
-        metadata_path = os.path.join(plugin_path, "metadata.yaml")
-        if not os.path.exists(metadata_path):
-            raise Exception("未找到 metadata.yaml，无法获取插件目录名。")
+        plugin_root = Path(plugin_path)
+        metadata_path = next(
+            (
+                plugin_root / filename
+                for filename in PLUGIN_METADATA_FILENAMES
+                if (plugin_root / filename).exists()
+            ),
+            None,
+        )
+        if metadata_path is None:
+            raise Exception(
+                "未找到 metadata.yaml 或 metadata.yml，无法获取插件目录名。"
+            )
 
-        with open(metadata_path, encoding="utf-8") as f:
+        with metadata_path.open(encoding="utf-8") as f:
             metadata = yaml.safe_load(f)
 
         if not isinstance(metadata, dict):
-            raise Exception("metadata.yaml 格式错误。")
+            raise Exception(f"{metadata_path.name} 格式错误。")
 
         plugin_name = metadata.get("name")
         if not isinstance(plugin_name, str) or not plugin_name.strip():
-            raise Exception("metadata.yaml 中缺少 name 字段。")
+            raise Exception(f"{metadata_path.name} 中缺少 name 字段。")
 
         plugin_dir_name = PluginManager._normalize_plugin_dir_name(plugin_name)
         if not plugin_dir_name:
-            raise Exception("metadata.yaml 中 name 字段内容非法。")
+            raise Exception(f"{metadata_path.name} 中 name 字段内容非法。")
         PluginManager._validate_importable_name(plugin_dir_name)
         return plugin_dir_name
 
     @staticmethod
     def _validate_astrbot_version_specifier(
-        version_spec: str | None,
+        version_spec: object,
     ) -> tuple[bool, str | None]:
-        if not version_spec:
+        if not isinstance(version_spec, str):
             return True, None
 
         normalized_spec = version_spec.strip()
@@ -692,7 +1087,7 @@ class PluginManager:
                 for key in list(sys.modules.keys()):
                     if key.startswith(pattern):
                         del sys.modules[key]
-                        logger.debug(f"删除模块 {key}")
+                        logger.debug(f"Removed module {key}")
 
         if root_dir_name:
             for module_name in self._get_plugin_related_modules(
@@ -701,9 +1096,9 @@ class PluginManager:
             ):
                 try:
                     del sys.modules[module_name]
-                    logger.debug(f"删除模块 {module_name}")
+                    logger.debug(f"Removed module {module_name}")
                 except KeyError:
-                    logger.warning(f"模块 {module_name} 未载入")
+                    logger.warning(f"Module {module_name} is not loaded")
 
     def _cleanup_plugin_state(self, dir_name: str, is_reserved: bool = False) -> None:
         plugin_root_name = "astrbot.builtin_stars." if is_reserved else "data.plugins."
@@ -712,7 +1107,7 @@ class PluginManager:
         # 清理 sys.modules
         for key in list(sys.modules.keys()):
             if self._is_plugin_module_path(key, module_prefix):
-                logger.info(f"清除了插件{dir_name}中的{key}模块")
+                logger.info(f"Removed module {key} from plugin {dir_name}")
                 del sys.modules[key]
 
         # Clean plugin metadata registered before a failed load completes.
@@ -720,33 +1115,37 @@ class PluginManager:
             if self._is_plugin_module_path(module_path, module_prefix) or (
                 metadata.root_dir_name == dir_name and metadata.reserved == is_reserved
             ):
+                self.context.service._remove(metadata)
                 star_map.pop(module_path, None)
                 if metadata in star_registry:
                     star_registry.remove(metadata)
-                logger.info(f"清理插件元数据: {module_path}")
+                logger.info(f"Removed plugin metadata: {module_path}")
 
         for metadata in list(star_registry):
             if self._is_plugin_module_path(metadata.module_path, module_prefix) or (
                 metadata.root_dir_name == dir_name and metadata.reserved == is_reserved
             ):
+                self.context.service._remove(metadata)
                 star_registry.remove(metadata)
-                logger.info(f"清理插件注册项: {metadata.name or dir_name}")
+                logger.info(
+                    f"Removed plugin registry entry: {metadata.name or dir_name}"
+                )
 
         # 清理 handlers
         for handler in list(star_handlers_registry):
             if self._is_plugin_module_path(handler.handler_module_path, module_prefix):
                 star_handlers_registry.remove(handler)
-                logger.info(f"清理处理器: {handler.handler_name}")
+                logger.info(f"Removed handler: {handler.handler_name}")
 
         # 清理工具
         for tool in list(llm_tools.func_list):
             handler_module_path = getattr(tool, "handler_module_path", None)
             if self._is_plugin_module_path(handler_module_path, module_prefix):
                 llm_tools.func_list.remove(tool)
-                logger.info(f"清理工具: {tool.name}")
+                logger.info(f"Removed tool: {tool.name}")
 
         for adapter_name in unregister_platform_adapters_by_module(module_prefix):
-            logger.info(f"清理平台适配器: {adapter_name}")
+            logger.info(f"Removed platform adapter: {adapter_name}")
 
     def _build_failed_plugin_record(
         self,
@@ -777,11 +1176,13 @@ class PluginManager:
                         "display_name": metadata.display_name,
                         "support_platforms": metadata.support_platforms,
                         "astrbot_version": metadata.astrbot_version,
+                        "plugin_id": metadata.plugin_id,
                     }
                 )
         except Exception as metadata_error:
             logger.debug(
-                f"读取失败插件 {root_dir_name} 元数据失败: {metadata_error!s}",
+                f"Failed to read metadata for failed plugin {root_dir_name}: "
+                f"{metadata_error!s}",
             )
 
         return record
@@ -811,6 +1212,111 @@ class PluginManager:
 
         self.failed_plugin_info = "\n".join(lines) + "\n"
 
+    @staticmethod
+    def _iter_concrete_llm_tools(func_tool: FunctionTool) -> Iterable[FunctionTool]:
+        """Return concrete function tools that may belong to a plugin.
+
+        Args:
+            func_tool: A registered function tool, possibly a handoff tool.
+
+        Returns:
+            The concrete function tools to inspect for plugin ownership.
+        """
+        if isinstance(func_tool, HandoffTool):
+            agent = getattr(func_tool, "agent", None)
+            tools = getattr(agent, "tools", None) if agent else None
+            for tool in tools or []:
+                if isinstance(tool, FunctionTool):
+                    yield tool
+            return
+        yield func_tool
+
+    @staticmethod
+    def _is_plugin_llm_tool(
+        func_tool: FunctionTool,
+        plugin_module_path: str | None,
+    ) -> bool:
+        """Check whether a function tool belongs to a plugin module.
+
+        Args:
+            func_tool: Function tool to inspect.
+            plugin_module_path: Plugin module path.
+
+        Returns:
+            Whether the tool belongs to the plugin module.
+        """
+        module_path = getattr(func_tool, "handler_module_path", None)
+        return bool(
+            plugin_module_path
+            and module_path
+            and (
+                module_path == plugin_module_path
+                or module_path.startswith(f"{plugin_module_path}.")
+            )
+            and not module_path.endswith(("astrbot.builtin_stars", "data.plugins"))
+        )
+
+    @classmethod
+    def _iter_plugin_llm_tools(
+        cls,
+        plugin_module_path: str | None,
+    ) -> Iterable[FunctionTool]:
+        """Return registered LLM tools owned by a plugin module.
+
+        Args:
+            plugin_module_path: Plugin module path.
+
+        Returns:
+            Matching function tools, including sub-tools inside handoff tools.
+        """
+        if not plugin_module_path:
+            return
+        for func_tool in llm_tools.func_list:
+            for concrete_tool in cls._iter_concrete_llm_tools(func_tool):
+                if cls._is_plugin_llm_tool(concrete_tool, plugin_module_path):
+                    yield concrete_tool
+
+    async def _migrate_legacy_plugin_tool_inactivation_state(
+        self,
+        inactivated_llm_tools: list,
+        inactivated_plugins: list,
+    ) -> list:
+        """Remove plugin-owned tools from the legacy manual tool blacklist.
+
+        Args:
+            inactivated_llm_tools: Persisted inactive tool names.
+            inactivated_plugins: Persisted inactive plugin module paths.
+
+        Returns:
+            Updated inactive tool names.
+        """
+        migrated = await sp.global_get(PLUGIN_TOOL_STATE_MIGRATION_KEY, False)
+        if migrated:
+            return inactivated_llm_tools
+
+        plugin_tool_names: set[str] = set()
+        inactive_plugin_paths = set(inactivated_plugins)
+        for star_metadata in star_registry:
+            if not star_metadata.module_path:
+                continue
+            plugin_disabled = star_metadata.module_path in inactive_plugin_paths
+            for func_tool in self._iter_plugin_llm_tools(star_metadata.module_path):
+                plugin_tool_names.add(func_tool.name)
+                if func_tool.name in inactivated_llm_tools:
+                    func_tool.active = not plugin_disabled
+
+        if not plugin_tool_names and inactivated_llm_tools:
+            return inactivated_llm_tools
+
+        updated_tools = [
+            name for name in inactivated_llm_tools if name not in plugin_tool_names
+        ]
+        if updated_tools != inactivated_llm_tools:
+            await write_legacy_setting("inactivated_llm_tools", updated_tools)
+        if not updated_tools or not any(p.import_deferred for p in star_registry):
+            await sp.global_put(PLUGIN_TOOL_STATE_MIGRATION_KEY, True)
+        return updated_tools
+
     async def reload_failed_plugin(self, dir_name):
         """
         重新加载未注册（加载失败）的插件
@@ -839,12 +1345,15 @@ class PluginManager:
             else:
                 return False, error
 
-    async def reload(self, specified_plugin_name=None):
+    async def reload(
+        self, specified_plugin_name: str | None = None, *, load_if_missing: bool = False
+    ) -> tuple[bool, str | None]:
         """重新加载插件
 
         Args:
             specified_plugin_name (str, optional): 要重载的特定插件名称。
                                                  如果为 None，则重载所有插件。
+            load_if_missing: Allow a first load from a matching third-party directory.
 
         Returns:
             tuple: 返回 load() 方法的结果，包含 (success, error_message)
@@ -860,6 +1369,48 @@ class PluginManager:
                         specified_module_path = smd.module_path
                         break
 
+            if specified_plugin_name is not None and not specified_module_path:
+                name = specified_plugin_name
+                if not load_if_missing:
+                    return False, f"Plugin {name} was not found."
+
+                try:
+                    self._validate_importable_name(name)
+                    store = Path(self.plugin_store_path).resolve()
+                    plugin_dir = next(
+                        (
+                            directory
+                            for directory in store.iterdir()
+                            if directory.name == name
+                        ),
+                        None,
+                    )
+                    if (
+                        plugin_dir is None
+                        or not plugin_dir.is_dir()
+                        or plugin_dir.resolve() != plugin_dir
+                    ):
+                        return False, f"Plugin {name} was not found in data/plugins."
+                    metadata = self._load_plugin_metadata(str(plugin_dir))
+                except Exception as exc:
+                    return False, str(exc)
+                if metadata is None or metadata.name != name:
+                    return (
+                        False,
+                        f"Metadata name must match the plugin directory {name}.",
+                    )
+
+                entry = (
+                    "main" if (plugin_dir / "main.py").is_file() else plugin_dir.name
+                )
+                if not (plugin_dir / f"{entry}.py").is_file():
+                    return False, f"Plugin {name} has no Python entry point."
+                module_path = f"data.plugins.{plugin_dir.name}.{entry}"
+                success, error = await self.load(module_path)
+                if success and module_path not in star_map:
+                    return False, f"Plugin {name} did not register a Star."
+                return success, error
+
             # 终止插件
             if not specified_module_path:
                 # 重载所有插件
@@ -869,7 +1420,8 @@ class PluginManager:
                     except Exception as e:
                         logger.warning(traceback.format_exc())
                         logger.warning(
-                            f"插件 {smd.name} 未被正常终止: {e!s}, 可能会导致该插件运行不正常。",
+                            f"Plugin {smd.name} did not terminate cleanly: {e!s}. "
+                            "The plugin may not work correctly.",
                         )
                     if smd.name and smd.module_path:
                         await self._unbind_plugin(smd.name, smd.module_path)
@@ -881,14 +1433,37 @@ class PluginManager:
                 # 只重载指定插件
                 smd = star_map.get(specified_module_path)
                 if smd:
+                    store = (
+                        self.reserved_plugin_path
+                        if smd.reserved
+                        else self.plugin_store_path
+                    )
+                    replacement = None
+                    if smd.root_dir_name:
+                        try:
+                            replacement = self._load_plugin_metadata(
+                                plugin_path=str(Path(store) / smd.root_dir_name)
+                            )
+                        except PluginDependencyError as exc:
+                            return False, str(exc)
+                        except Exception:
+                            # Load retains the legacy fallback for non-dependency metadata errors.
+                            pass
+                    try:
+                        self._check_plugin_dependents(smd, replacement)
+                        if replacement and smd.activated:
+                            self._check_plugin_dependencies(replacement)
+                    except PluginDependencyError as exc:
+                        return False, str(exc)
                     try:
                         await self._terminate_plugin(smd)
                     except Exception as e:
                         logger.warning(traceback.format_exc())
                         logger.warning(
-                            f"插件 {smd.name} 未被正常终止: {e!s}, 可能会导致该插件运行不正常。",
+                            f"Plugin {smd.name} did not terminate cleanly: {e!s}. "
+                            "The plugin may not work correctly.",
                         )
-                    if smd.name:
+                    if smd.name and smd.activated:
                         await self._unbind_plugin(smd.name, specified_module_path)
 
             result = await self.load(specified_module_path)
@@ -914,9 +1489,44 @@ class PluginManager:
                 - error_message (str|None): 错误信息，成功时为 None
 
         """
-        inactivated_plugins = await sp.global_get("inactivated_plugins", [])
-        inactivated_llm_tools = await sp.global_get("inactivated_llm_tools", [])
+        stored_inactive_plugins = await sp.global_get("inactivated_plugins", None)
+        inactivated_llm_tools = await legacy_setting("inactivated_llm_tools", [])
+        settings = await global_settings()
         alter_cmd = await sp.global_get("alter_cmd", {})
+
+        # Recover settings written by earlier builds of this change. If the
+        # original key exists, it already reflects settings saved by older versions.
+        recovered_plugins = None
+        recovered_switches: dict[str, bool] = {}
+        if stored_inactive_plugins is None:
+            recovered_plugins = await sp.get_async(
+                SETTINGS_SCOPE, "legacy", "inactivated_plugins", None
+            )
+            recovered_switches = {
+                unquote(key.removeprefix("plugin/")): value["enabled"]
+                for key, value in settings.items()
+                if key.startswith("plugin/")
+                and key.count("/") == 1
+                and isinstance(value.get("enabled"), bool)
+            }
+        inactivated_plugins = set(stored_inactive_plugins or recovered_plugins or [])
+
+        def is_plugin_disabled(path: str, plugin_id: str) -> bool:
+            """Apply a previous build's plugin switch before instantiating it.
+
+            Args:
+                path: Module path used by the original plugin switch list.
+                plugin_id: Plugin identifier used by the previous build.
+
+            Returns:
+                Whether the plugin should remain disabled.
+            """
+            enabled = recovered_switches.get(plugin_id)
+            if enabled is True:
+                inactivated_plugins.discard(path)
+            elif enabled is False:
+                inactivated_plugins.add(path)
+            return path in inactivated_plugins
 
         plugin_modules = self._get_plugin_modules()
         if plugin_modules is None:
@@ -924,103 +1534,97 @@ class PluginManager:
 
         has_load_error = False
 
-        # 导入插件模块，并尝试实例化插件类
-        for plugin_module in plugin_modules:
+        candidates = self._plan_plugin_loads(
+            plugin_modules,
+            specified_module_path,
+            specified_dir_name,
+            is_plugin_disabled,
+        )
+        activated_deferred_plugin = False
+        for candidate in candidates:
+            root_dir_name = candidate.root_dir_name
+            reserved = candidate.reserved
+            path = candidate.module_path
+            plugin_dir_path = str(candidate.directory)
+            metadata_yaml = candidate.manifest
+            plugin_logger = logging.LoggerAdapter(
+                logger, {"plugin_name": root_dir_name}
+            )
+            previous = star_map.get(path)
+            deferred = previous is not None and previous.import_deferred
+            # Keep a clean manifest for retries if registration or initialization fails.
+            deferred_snapshot = (
+                copy(previous) if deferred and path not in inactivated_plugins else None
+            )
             try:
-                module_str = plugin_module["module"]
-                # module_path = plugin_module['module_path']
-                root_dir_name = plugin_module["pname"]  # 插件的目录名
-                reserved = plugin_module.get(
-                    "reserved",
-                    False,
-                )  # 是否是保留插件。目前在 astrbot/builtin_stars 目录下的都是保留插件。保留插件不可以卸载。
-                plugin_dir_path = (
-                    os.path.join(self.plugin_store_path, root_dir_name)
-                    if not reserved
-                    else os.path.join(self.reserved_plugin_path, root_dir_name)
-                )
-                requirements_path = os.path.join(plugin_dir_path, "requirements.txt")
+                if isinstance(candidate.error, PluginDependencyError):
+                    raise candidate.error
+                if metadata_yaml and path not in inactivated_plugins:
+                    self._check_plugin_dependencies(metadata_yaml)
 
-                path = "data.plugins." if not reserved else "astrbot.builtin_stars."
-                path += root_dir_name + "." + module_str
-
-                # 检查是否需要载入指定的插件
-                if specified_module_path and path != specified_module_path:
-                    continue
-                if specified_dir_name and root_dir_name != specified_dir_name:
-                    continue
-
-                logger.info("Loading plugin %s ...", root_dir_name)
-
-                # 尝试导入模块
-                try:
+                module = None
+                if (
+                    metadata_yaml is None
+                    or path not in inactivated_plugins
+                    or (previous is not None and not deferred)
+                ):
+                    plugin_logger.info("Loading plugin %s ...", root_dir_name)
                     module = await self._import_plugin_with_dependency_recovery(
                         path=path,
-                        module_str=module_str,
+                        module_str=candidate.module_name,
                         root_dir_name=root_dir_name,
-                        requirements_path=requirements_path,
+                        requirements_path=str(candidate.directory / "requirements.txt"),
                         reserved=reserved,
                     )
-                except Exception as e:
-                    error_trace = traceback.format_exc()
-                    logger.error(error_trace)
-                    logger.error(f"插件 {root_dir_name} 导入失败。原因：{e!s}")
-                    has_load_error = True
-                    self.failed_plugin_dict[root_dir_name] = (
-                        self._build_failed_plugin_record(
-                            root_dir_name=root_dir_name,
-                            plugin_dir_path=plugin_dir_path,
-                            reserved=reserved,
-                            error=e,
-                            error_trace=error_trace,
-                        )
-                    )
-                    self._cleanup_plugin_state(root_dir_name, reserved)
-                    continue
 
-                # 检查 _conf_schema.json
+                # Star subclasses populate the existing entry during import. A legacy
+                # Main class needs normal discovery, just like a fresh import.
+                if deferred and (module is None or not star_map[path].star_cls_type):
+                    star_registry.remove(star_map.pop(path))
+
                 plugin_config = None
-                plugin_schema_path = os.path.join(
-                    plugin_dir_path,
-                    self.conf_schema_fname,
-                )
-                if os.path.exists(plugin_schema_path):
-                    # 加载插件配置
-                    with open(plugin_schema_path, encoding="utf-8") as f:
-                        plugin_config = AstrBotConfig(
-                            config_path=os.path.join(
-                                self.plugin_config_path,
-                                f"{root_dir_name}_config.json",
-                            ),
-                            schema=json.loads(f.read()),
-                        )
+                plugin_schema_path = candidate.directory / self.conf_schema_fname
+                if not plugin_schema_path.is_file():
+                    plugin_schema_path = candidate.directory / "_conf_schema.json"
+                if plugin_schema_path.is_file():
+                    plugin_config = AstrBotConfig(
+                        config_path=str(
+                            Path(self.plugin_config_path)
+                            / f"{root_dir_name}_config.json"
+                        ),
+                        schema=self._load_plugin_config_schema(str(plugin_schema_path)),
+                    )
                 logo_path = os.path.join(plugin_dir_path, self.logo_fname)
 
                 if path in star_map:
                     # 通过 __init__subclass__ 注册插件
                     metadata = star_map[path]
 
-                    try:
-                        # yaml 文件的元数据优先
-                        metadata_yaml = self._load_plugin_metadata(
-                            plugin_path=plugin_dir_path,
+                    if metadata_yaml:
+                        metadata.name = metadata_yaml.name
+                        metadata.author = metadata_yaml.author
+                        metadata.contributors = metadata_yaml.contributors
+                        metadata.links = metadata_yaml.links
+                        metadata.desc = metadata_yaml.desc
+                        metadata.short_desc = metadata_yaml.short_desc
+                        metadata.version = metadata_yaml.version
+                        metadata.repo = metadata_yaml.repo
+                        metadata.display_name = metadata_yaml.display_name
+                        metadata.support_platforms = metadata_yaml.support_platforms
+                        metadata.astrbot_version = metadata_yaml.astrbot_version
+                        metadata.views = metadata_yaml.views
+                        metadata.services = metadata_yaml.services
+                        metadata.i18n = metadata_yaml.i18n
+                        metadata.dependencies = metadata_yaml.dependencies
+                    elif candidate.error:
+                        plugin_logger.warning(
+                            f"Failed to load metadata for plugin {root_dir_name}: "
+                            f"{candidate.error!s}. Using default metadata.",
                         )
-                        if metadata_yaml:
-                            metadata.name = metadata_yaml.name
-                            metadata.author = metadata_yaml.author
-                            metadata.desc = metadata_yaml.desc
-                            metadata.short_desc = metadata_yaml.short_desc
-                            metadata.version = metadata_yaml.version
-                            metadata.repo = metadata_yaml.repo
-                            metadata.display_name = metadata_yaml.display_name
-                            metadata.support_platforms = metadata_yaml.support_platforms
-                            metadata.astrbot_version = metadata_yaml.astrbot_version
-                            metadata.pages = metadata_yaml.pages
-                            metadata.i18n = metadata_yaml.i18n
-                    except Exception as e:
-                        logger.warning(
-                            f"插件 {root_dir_name} 元数据载入失败: {e!s}。使用默认元数据。",
-                        )
+
+                    plugin_logger = logging.LoggerAdapter(
+                        logger, {"plugin_name": metadata.name or root_dir_name}
+                    )
 
                     if not ignore_version_check:
                         is_valid, error_message = (
@@ -1029,46 +1633,48 @@ class PluginManager:
                             )
                         )
                         if not is_valid:
-                            raise PluginVersionIncompatibleError(
+                            raise PluginVersionUnsupportedError(
                                 error_message
-                                or "The plugin is not compatible with the current AstrBot version."
+                                or "The plugin does not support the current AstrBot version."
                             )
 
-                    logger.info(metadata)
+                    plugin_logger.info(metadata)
                     metadata.config = plugin_config
-                    p_name = (metadata.name or "unknown").lower().replace("/", "_")
-                    p_author = (metadata.author or "unknown").lower().replace("/", "_")
-                    plugin_id = f"{p_author}/{p_name}"
+                    plugin_id = metadata.plugin_id
+                    plugin_disabled = is_plugin_disabled(path, plugin_id)
 
-                    # 在实例化前注入类属性，保证插件 __init__ 可读取这些值
+                    # inject class attributes before instantiation so __init__ can read them
                     if metadata.star_cls_type:
+                        p_author, p_name = plugin_id.split("/")
                         setattr(metadata.star_cls_type, "name", p_name)
                         setattr(metadata.star_cls_type, "author", p_author)
                         setattr(metadata.star_cls_type, "plugin_id", plugin_id)
 
-                    if path not in inactivated_plugins:
+                    if not plugin_disabled:
                         # 只有没有禁用插件时才实例化插件类
-                        if plugin_config and metadata.star_cls_type:
-                            try:
+                        with plugin_scope(plugin_id):
+                            if plugin_config and metadata.star_cls_type:
+                                try:
+                                    metadata.star_cls = metadata.star_cls_type(
+                                        context=self.context,
+                                        config=plugin_config,
+                                    )
+                                except TypeError as _:
+                                    metadata.star_cls = metadata.star_cls_type(
+                                        context=self.context,
+                                    )
+                            elif metadata.star_cls_type:
                                 metadata.star_cls = metadata.star_cls_type(
                                     context=self.context,
-                                    config=plugin_config,
                                 )
-                            except TypeError as _:
-                                metadata.star_cls = metadata.star_cls_type(
-                                    context=self.context,
-                                )
-                        elif metadata.star_cls_type:
-                            metadata.star_cls = metadata.star_cls_type(
-                                context=self.context,
-                            )
 
                         if metadata.star_cls:
                             setattr(metadata.star_cls, "name", p_name)
                             setattr(metadata.star_cls, "author", p_author)
                             setattr(metadata.star_cls, "plugin_id", plugin_id)
                     else:
-                        logger.info("Plugin %s is disabled.", metadata.name)
+                        metadata.star_cls = None
+                        plugin_logger.info("Plugin %s is disabled.", metadata.name)
 
                     metadata.module = module
                     metadata.root_dir_name = root_dir_name
@@ -1078,80 +1684,125 @@ class PluginManager:
                         f"插件 {metadata.name} 的模块路径为空。"
                     )
 
-                    # 绑定 handler
+                    # Restore decorator-registered callables before binding the current
+                    # instance so repeated loads cannot stack stale plugin instances.
                     related_handlers = (
                         star_handlers_registry.get_handlers_by_module_name(
                             metadata.module_path,
                         )
                     )
                     for handler in related_handlers:
-                        handler.handler = functools.partial(
-                            handler.handler,
-                            metadata.star_cls,  # type: ignore
+                        raw_handler = (
+                            handler.handler.func
+                            if isinstance(handler.handler, functools.partial)
+                            else handler.handler
                         )
-                    # 绑定 llm_tool handler
-                    for func_tool in llm_tools.func_list:
-                        if isinstance(func_tool, HandoffTool):
-                            need_apply = []
-                            sub_tools = func_tool.agent.tools
-                            if sub_tools:
-                                for sub_tool in sub_tools:
-                                    if isinstance(sub_tool, FunctionTool):
-                                        need_apply.append(sub_tool)
-                        else:
-                            need_apply = [func_tool]
+                        handler.handler = raw_handler
+                        if not plugin_disabled and metadata.star_cls is not None:
+                            handler.handler = functools.partial(
+                                raw_handler,
+                                metadata.star_cls,
+                            )
 
-                        for ft in need_apply:
-                            if (
-                                ft.handler
-                                and ft.handler.__module__ == metadata.module_path
-                            ):
-                                ft.handler_module_path = metadata.module_path
-                                ft.handler = functools.partial(
-                                    ft.handler,
-                                    metadata.star_cls,  # type: ignore
+                    # resolve_view() below reads `activated` to decide whether the
+                    # plugin is available, but that flag is only refreshed from
+                    # `inactivated_plugins` further down in this function. Sync it
+                    # first, otherwise the "disable then enable" path still sees the
+                    # previous False and rejects the view as unavailable.
+                    metadata.activated = not plugin_disabled
+
+                    if not plugin_disabled and metadata.star_cls is not None:
+                        from astrbot.core.platform.sources.webchat.message_parts_helper import (
+                            resolve_view,
+                        )
+                        from astrbot.core.star.filter.ui_action import UIActionFilter
+
+                        action_filters = [
+                            item
+                            for handler in related_handlers
+                            for item in handler.event_filters
+                            if isinstance(item, UIActionFilter)
+                        ]
+                        for spec in metadata.views:
+                            if spec.target == "plugin_page":
+                                resolve_view(
+                                    metadata.module_path, spec.name, target=spec.target
                                 )
-                            if ft.name in inactivated_llm_tools:
-                                ft.active = False
+                            for action in spec.actions:
+                                if not any(
+                                    item.action_id in (None, action)
+                                    for item in action_filters
+                                ):
+                                    raise ValueError(
+                                        f"No UI handler registered for {action}."
+                                    )
+
+                    # Apply the same idempotent binding lifecycle to LLM tools.
+                    for func_tool in llm_tools.func_list:
+                        for ft in self._iter_concrete_llm_tools(func_tool):
+                            if ft.handler and (
+                                getattr(ft.handler, "__module__", None)
+                                == metadata.module_path
+                                or (
+                                    isinstance(ft.handler, functools.partial)
+                                    and ft.handler_module_path == metadata.module_path
+                                )
+                            ):
+                                raw_handler = (
+                                    ft.handler.func
+                                    if isinstance(ft.handler, functools.partial)
+                                    else ft.handler
+                                )
+                                ft.handler_module_path = metadata.module_path
+                                ft.handler = raw_handler
+                                if (
+                                    not plugin_disabled
+                                    and metadata.star_cls is not None
+                                ):
+                                    ft.handler = functools.partial(
+                                        raw_handler,
+                                        metadata.star_cls,
+                                    )
+                            if self._is_plugin_llm_tool(ft, metadata.module_path):
+                                ft.active = (
+                                    not plugin_disabled
+                                    and ft.name not in inactivated_llm_tools
+                                )
 
                 else:
-                    # v3.4.0 以前的方式注册插件
-                    logger.debug(
-                        f"插件 {path} 未通过装饰器注册。尝试通过旧版本方式载入。",
-                    )
-                    classes = self._get_classes(module)
-                    if not classes:
-                        raise Exception(
-                            f"插件 {root_dir_name} 未通过 Star 注册，也没有找到旧版插件类。"
-                            "请确认插件主类继承 astrbot.api.star.Star，或类名以 Plugin 结尾 / 命名为 Main。",
-                        )
-
-                    plugin_cls = getattr(module, classes[0])
+                    # Legacy plugins do not register a Star subclass on import.
+                    plugin_cls = None
+                    if module is not None:
+                        classes = self._get_classes(module)
+                        if not classes:
+                            raise Exception(
+                                f"插件 {root_dir_name} 未通过 Star 注册，也没有找到旧版插件类。"
+                                "请确认插件主类继承 astrbot.api.star.Star，或类名以 Plugin 结尾 / 命名为 Main。",
+                            )
+                        plugin_cls = getattr(module, classes[0])
                     obj = None
-
-                    if path not in inactivated_plugins:
-                        # 只有没有禁用插件时才实例化插件类
-                        if plugin_config:
-                            try:
-                                obj = plugin_cls(
-                                    context=self.context,
-                                    config=plugin_config,
-                                )  # 实例化插件类
-                            except TypeError as _:
-                                obj = plugin_cls(
-                                    context=self.context,
-                                )  # 实例化插件类
-                        else:
-                            obj = plugin_cls(
-                                context=self.context,
-                            )  # 实例化插件类
-
-                    metadata = self._load_plugin_metadata(
-                        plugin_path=plugin_dir_path,
-                        plugin_obj=obj,
-                    )
-                    if not metadata:
+                    if candidate.error is not None:
+                        raise candidate.error
+                    metadata = metadata_yaml
+                    if metadata is None:
                         raise Exception(f"无法找到插件 {plugin_dir_path} 的元数据。")
+                    plugin_disabled = is_plugin_disabled(path, metadata.plugin_id)
+
+                    if not plugin_disabled and plugin_cls is not None:
+                        with plugin_scope(metadata.plugin_id):
+                            if plugin_config:
+                                try:
+                                    obj = plugin_cls(
+                                        context=self.context, config=plugin_config
+                                    )
+                                except TypeError:
+                                    obj = plugin_cls(context=self.context)
+                            else:
+                                obj = plugin_cls(context=self.context)
+
+                    plugin_logger = logging.LoggerAdapter(
+                        logger, {"plugin_name": metadata.name or root_dir_name}
+                    )
 
                     if not ignore_version_check:
                         is_valid, error_message = (
@@ -1160,9 +1811,9 @@ class PluginManager:
                             )
                         )
                         if not is_valid:
-                            raise PluginVersionIncompatibleError(
+                            raise PluginVersionUnsupportedError(
                                 error_message
-                                or "The plugin is not compatible with the current AstrBot version."
+                                or "The plugin does not support the current AstrBot version."
                             )
 
                     metadata.star_cls = obj
@@ -1175,9 +1826,8 @@ class PluginManager:
                     star_map[path] = metadata
                     star_registry.append(metadata)
 
-                # 禁用/启用插件
-                if metadata.module_path in inactivated_plugins:
-                    metadata.activated = False
+                metadata.import_deferred = module is None
+                metadata.activated = not plugin_disabled
 
                 # Plugin logo path
                 if os.path.exists(logo_path):
@@ -1185,68 +1835,110 @@ class PluginManager:
 
                 assert metadata.module_path, f"插件 {metadata.name} 模块路径为空"
 
+                failed_record = self.failed_plugin_dict.get(root_dir_name)
+                if (
+                    isinstance(failed_record, dict)
+                    and failed_record.get("reserved", False) == reserved
+                ):
+                    self.failed_plugin_dict.pop(root_dir_name, None)
+
+                if metadata.import_deferred:
+                    continue
+
                 full_names = []
                 for handler in star_handlers_registry.get_handlers_by_module_name(
                     metadata.module_path,
                 ):
                     full_names.append(handler.handler_full_name)
 
-                    # 检查并且植入自定义的权限过滤器（alter_cmd）
+                    # Apply only explicitly saved, valid command permissions.
                     if (
                         metadata.name in alter_cmd
                         and handler.handler_name in alter_cmd[metadata.name]
                     ):
                         cmd_type = alter_cmd[metadata.name][handler.handler_name].get(
                             "permission",
-                            "member",
                         )
+                        if cmd_type not in COMMAND_PERMISSION_TYPES:
+                            continue
                         found_permission_filter = False
                         for filter_ in handler.event_filters:
                             if isinstance(filter_, PermissionTypeFilter):
-                                if cmd_type == "admin":
-                                    filter_.permission_type = PermissionType.ADMIN
-                                else:
-                                    filter_.permission_type = PermissionType.MEMBER
+                                filter_.permission_type = COMMAND_PERMISSION_TYPES[
+                                    cmd_type
+                                ]
                                 found_permission_filter = True
                                 break
                         if not found_permission_filter:
                             handler.event_filters.append(
                                 PermissionTypeFilter(
-                                    PermissionType.ADMIN
-                                    if cmd_type == "admin"
-                                    else PermissionType.MEMBER,
+                                    COMMAND_PERMISSION_TYPES[cmd_type],
                                 ),
                             )
 
-                        logger.debug(
-                            f"插入权限过滤器 {cmd_type} 到 {metadata.name} 的 {handler.handler_name} 方法。",
+                        plugin_logger.debug(
+                            f"Inserted permission filter {cmd_type} into "
+                            f"{metadata.name}.{handler.handler_name}.",
                         )
 
                 metadata.star_handler_full_names = full_names
 
+                if deferred_snapshot is not None:
+                    # Do not dispatch a newly registered command with its default settings.
+                    metadata.activated = False
+                    await sync_command_configs(path)
+                    metadata.activated = True
+
                 # 执行 initialize() 方法
                 if hasattr(metadata.star_cls, "initialize") and metadata.star_cls:
-                    await metadata.star_cls.initialize()
+                    with (
+                        plugin_scope(metadata.plugin_id),
+                        self.context.service._lifecycle(metadata),
+                    ):
+                        await metadata.star_cls.initialize()
+
+                metadata.initialized = (
+                    metadata.activated and metadata.star_cls is not None
+                )
+
+                if deferred_snapshot is not None and metadata.initialized:
+                    activated_deferred_plugin = True
 
                 # 触发插件加载事件
                 handlers = star_handlers_registry.get_handlers_by_event_type(
                     EventType.OnPluginLoadedEvent,
                 )
                 for handler in handlers:
+                    handler_plugin = star_map.get(handler.handler_module_path)
+                    handler_plugin_name = (
+                        handler_plugin.name if handler_plugin else None
+                    ) or handler.handler_module_path
                     try:
                         logger.info(
-                            f"hook(on_plugin_loaded) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
+                            f"hook(on_plugin_loaded) -> {handler_plugin_name} - {handler.handler_name}",
+                            extra={"plugin_name": handler_plugin_name},
                         )
-                        await handler.handler(metadata)
+                        with (
+                            plugin_scope(
+                                handler_plugin.plugin_id if handler_plugin else None
+                            ),
+                            self.context.service._lifecycle(),
+                        ):
+                            await handler.handler(metadata)
                     except Exception:
-                        logger.error(traceback.format_exc())
+                        logger.error(
+                            traceback.format_exc(),
+                            extra={"plugin_name": handler_plugin_name},
+                        )
 
             except BaseException as e:
-                logger.error(f"----- 插件 {root_dir_name} 载入失败 -----")
+                plugin_logger.error(
+                    f"----- Failed to load plugin {root_dir_name} -----"
+                )
                 errors = traceback.format_exc()
                 for line in errors.split("\n"):
-                    logger.error(f"| {line}")
-                logger.error("----------------------------------")
+                    plugin_logger.error(f"| {line}")
+                plugin_logger.error("----------------------------------")
                 has_load_error = True
                 self.failed_plugin_dict[root_dir_name] = (
                     self._build_failed_plugin_record(
@@ -1258,6 +1950,31 @@ class PluginManager:
                     )
                 )
                 self._cleanup_plugin_state(root_dir_name, reserved)
+                if deferred_snapshot is not None:
+                    star_map[path] = deferred_snapshot
+                    star_registry.append(deferred_snapshot)
+
+        full_load = not specified_module_path and not specified_dir_name
+        if full_load and (recovered_plugins is not None or recovered_switches):
+            await sp.global_put("inactivated_plugins", sorted(inactivated_plugins))
+        if full_load or activated_deferred_plugin:
+            inactivated_llm_tools = (
+                await self._migrate_legacy_plugin_tool_inactivation_state(
+                    inactivated_llm_tools,
+                    list(inactivated_plugins),
+                )
+            )
+        inactive_tool_names = set(inactivated_llm_tools)
+        for func_tool in llm_tools.func_list:
+            for concrete_tool in self._iter_concrete_llm_tools(func_tool):
+                owner = star_map.get(concrete_tool.handler_module_path)
+                scoped = settings.get(tool_ref(concrete_tool).key, {})
+                if owner is not None and not owner.activated:
+                    concrete_tool.active = False
+                elif "enabled" in scoped:
+                    concrete_tool.active = scoped["enabled"]
+                elif concrete_tool.name in inactive_tool_names:
+                    concrete_tool.active = False
 
         # 清除 pip.main 导致的多余的 logging handlers
         for handler in logging.root.handlers[:]:
@@ -1265,7 +1982,7 @@ class PluginManager:
         try:
             await sync_command_configs()
         except Exception as e:
-            logger.error(f"同步指令配置失败: {e!s}")
+            logger.error(f"Failed to synchronize command configuration: {e!s}")
             logger.error(traceback.format_exc())
 
         self._rebuild_failed_plugin_info()
@@ -1297,10 +2014,13 @@ class PluginManager:
         if os.path.exists(plugin_path):
             try:
                 remove_dir(plugin_path)
-                logger.warning(f"已清理安装失败的插件目录: {plugin_path}")
+                logger.warning(
+                    f"Removed directory for the failed plugin installation: {plugin_path}"
+                )
             except Exception as e:
                 logger.warning(
-                    f"清理安装失败插件目录失败: {plugin_path}，原因: {e!s}",
+                    "Failed to remove the directory for the failed plugin "
+                    f"installation {plugin_path}: {e!s}",
                 )
 
         plugin_config_path = os.path.join(
@@ -1310,17 +2030,22 @@ class PluginManager:
         if os.path.exists(plugin_config_path):
             try:
                 os.remove(plugin_config_path)
-                logger.warning(f"已清理安装失败插件配置: {plugin_config_path}")
+                logger.warning(
+                    "Removed configuration for the failed plugin installation: "
+                    f"{plugin_config_path}"
+                )
             except Exception as e:
                 logger.warning(
-                    f"清理安装失败插件配置失败: {plugin_config_path}，原因: {e!s}",
+                    "Failed to remove configuration for the failed plugin "
+                    f"installation {plugin_config_path}: {e!s}",
                 )
 
-    def _cleanup_plugin_optional_artifacts(
+    async def _cleanup_plugin_optional_artifacts(
         self,
         *,
         root_dir_name: str,
         plugin_label: str,
+        plugin_id: str | None = None,
         delete_config: bool,
         delete_data: bool,
     ) -> None:
@@ -1332,9 +2057,27 @@ class PluginManager:
             if os.path.exists(config_file):
                 try:
                     os.remove(config_file)
-                    logger.info(f"已删除插件 {plugin_label} 的配置文件")
+                    logger.info(
+                        f"Deleted the configuration file for plugin {plugin_label}"
+                    )
                 except Exception as e:
-                    logger.warning(f"删除插件配置文件失败 ({plugin_label}): {e!s}")
+                    logger.warning(
+                        f"Failed to delete the plugin configuration file "
+                        f"({plugin_label}): {e!s}"
+                    )
+
+            try:
+                prefix = f"data.plugins.{root_dir_name}"
+                handlers = [
+                    cfg.handler_full_name
+                    for cfg in await db_helper.get_command_configs()
+                    if self._is_plugin_module_path(cfg.module_path, prefix)
+                ]
+                await db_helper.delete_command_configs(handlers)
+            except Exception as e:
+                logger.warning(
+                    f"Failed to delete command settings for plugin {plugin_label}: {e!s}"
+                )
 
         if delete_data:
             data_base_dir = os.path.dirname(self.plugin_store_path)
@@ -1348,12 +2091,25 @@ class PluginManager:
                     try:
                         remove_dir(plugin_data_dir)
                         logger.info(
-                            f"已删除插件 {plugin_label} 的持久化数据 ({data_dir_name})",
+                            f"Deleted persistent data for plugin {plugin_label} "
+                            f"({data_dir_name})",
                         )
                     except Exception as e:
                         logger.warning(
-                            f"删除插件持久化数据失败 ({data_dir_name}, {plugin_label}): {e!s}",
+                            "Failed to delete persistent plugin data "
+                            f"({data_dir_name}, {plugin_label}): {e!s}",
                         )
+
+            if plugin_id:
+                try:
+                    await sp.clear_async("plugin", plugin_id)
+                    logger.info(
+                        f"Cleared KV data for plugin {plugin_label} ({plugin_id})"
+                    )
+                except Exception as e:
+                    logger.warning(
+                        f"Failed to clear plugin KV data ({plugin_label}): {e!s}"
+                    )
 
     def _track_failed_install_dir(
         self,
@@ -1389,124 +2145,85 @@ class PluginManager:
         proxy: str = "",
         ignore_version_check: bool = False,
         download_url: str = "",
+        *,
+        failed_dir_name: str | None = None,
+        expected_plugin: StarMetadata | None = None,
     ):
-        """从仓库 URL 安装插件
-
-        从指定的仓库 URL 下载并安装插件，然后加载该插件到系统中
+        """Install or update a plugin from a repository URL.
 
         Args:
-            repo_url (str): 要安装的插件仓库 URL
-            proxy (str, optional): 用于下载的代理服务器。默认为空字符串。
-            download_url (str, optional): 插件压缩包下载地址。提供时优先从此地址下载安装包。
+            repo_url: Plugin repository URL.
+            proxy: Optional proxy prefix for repository downloads.
+            ignore_version_check: Whether to bypass AstrBot version compatibility.
+            download_url: Optional archive URL to download instead of the repository.
+            failed_dir_name: Installed directory to repair when loading failed.
+            expected_plugin: Installed plugin identity for a repository update.
 
         Returns:
-            dict | None: 安装成功时返回包含插件信息的字典:
-                - repo: 插件的仓库 URL
-                - readme: README.md 文件的内容(如果存在)
-                如果找不到插件元数据则返回 None。
+            Installed plugin repository, README, and name, if registered.
 
+        Raises:
+            Exception: If downloading, validation, or loading fails.
         """
-        # this metric is for displaying plugins installation count in pages
-        asyncio.create_task(
-            Metric.upload(
-                et="install_star",
-                repo=repo_url,
-            ),
-        )
-
+        if failed_dir_name is None and expected_plugin is None:
+            asyncio.create_task(Metric.upload(et="install_star", repo=repo_url))
         async with self._pm_lock:
-            plugin_path = ""
-            dir_name = ""
-            try:
-                _, repo_name, _ = self.updator.parse_github_url(repo_url)
-                repo_name = self.updator.format_name(repo_name)
-                plugin_path = os.path.join(self.plugin_store_path, repo_name)
-                if os.path.exists(plugin_path):
-                    raise Exception(
-                        f"安装失败：目录 {os.path.basename(plugin_path)} 已存在。"
-                    )
-                if download_url:
-                    plugin_path = await self.updator.install(
-                        repo_url,
-                        proxy,
-                        download_url=download_url,
-                    )
-                else:
-                    plugin_path = await self.updator.install(repo_url, proxy)
-
-                # reload the plugin
-                dir_name = os.path.basename(plugin_path)
-                metadata_dir_name = self._get_plugin_dir_name_from_metadata(plugin_path)
-                target_plugin_path = os.path.join(
-                    self.plugin_store_path,
-                    metadata_dir_name,
+            if expected_plugin is not None and (
+                not expected_plugin.name
+                or self.context.get_registered_star(expected_plugin.name)
+                is not expected_plugin
+            ):
+                raise PluginDependencyError(
+                    "The installed plugin changed before the update could start. Retry the update."
                 )
-                if target_plugin_path != plugin_path and os.path.exists(
-                    target_plugin_path
-                ):
-                    raise Exception(f"安装失败：目录 {metadata_dir_name} 已存在。")
-                if target_plugin_path != plugin_path:
-                    os.rename(plugin_path, target_plugin_path)
-                    plugin_path = target_plugin_path
-                    dir_name = metadata_dir_name
-                await self._ensure_plugin_requirements(
+            if failed_dir_name is not None:
+                failed_record = self.failed_plugin_dict.get(failed_dir_name)
+                if failed_record is None:
+                    raise Exception("插件不存在于失败列表中。")
+                if isinstance(failed_record, dict) and failed_record.get("reserved"):
+                    raise Exception("该插件是 AstrBot 保留插件，无法更新。")
+
+            temp_root = Path(get_astrbot_system_tmp_path())
+            temp_root.mkdir(parents=True, exist_ok=True)
+            # A killed clone can still have files held by a surviving helper, and a
+            # staging teardown error here would replace the reason the install failed.
+            with tempfile.TemporaryDirectory(
+                dir=temp_root,
+                prefix=".plugin-install-",
+                ignore_cleanup_errors=True,
+            ) as staging_dir:
+                plugin_path = await self._updater.install(
+                    repo_url,
+                    proxy,
+                    download_url=download_url,
+                    target_dir=Path(staging_dir) / "plugin",
+                )
+                return await self._install_plugin_from_directory(
                     plugin_path,
-                    dir_name,
-                )
-                success, error_message = await self.load(
-                    specified_dir_name=dir_name,
                     ignore_version_check=ignore_version_check,
+                    failed_dir_name=failed_dir_name,
+                    expected_plugin=expected_plugin,
                 )
-                if not success:
-                    raise Exception(
-                        error_message
-                        or f"安装插件 {dir_name} 失败，请检查插件依赖或兼容性。"
-                    )
 
-                # Get the plugin metadata to return repo info
-                plugin = self.context.get_registered_star(dir_name)
-                if not plugin:
-                    # Try to find by other name if directory name doesn't match plugin name
-                    for star in self.context.get_all_stars():
-                        if star.root_dir_name == dir_name:
-                            plugin = star
-                            break
+    async def inspect_plugin_repository(
+        self,
+        repo_url: str,
+        proxy: str = "",
+    ) -> dict[str, object]:
+        """Inspect the important metadata exposed by a plugin repository.
 
-                # Extract README.md content if exists
-                readme_content = None
-                readme_path = os.path.join(plugin_path, "README.md")
-                if not os.path.exists(readme_path):
-                    readme_path = os.path.join(plugin_path, "readme.md")
+        Args:
+            repo_url: Supported plugin repository URL.
+            proxy: Optional URL-prefix mirror.
 
-                if os.path.exists(readme_path):
-                    try:
-                        with open(readme_path, encoding="utf-8") as f:
-                            readme_content = f.read()
-                    except Exception as e:
-                        logger.warning(
-                            f"读取插件 {dir_name} 的 README.md 文件失败: {e!s}",
-                        )
+        Returns:
+            Validated plugin metadata for installation decisions.
 
-                plugin_info = None
-                if plugin:
-                    plugin_info = {
-                        "repo": plugin.repo,
-                        "readme": readme_content,
-                        "name": plugin.name,
-                    }
-
-                return plugin_info
-            except Exception as e:
-                self._track_failed_install_dir(
-                    dir_name=dir_name,
-                    plugin_path=plugin_path,
-                    error=e,
-                )
-                if dir_name and plugin_path:
-                    logger.warning(
-                        f"安装插件 {dir_name} 失败，插件安装目录：{plugin_path}",
-                    )
-                raise
+        Raises:
+            ValueError: If the repository is not a valid AstrBot plugin.
+            Exception: If the repository provider cannot be reached.
+        """
+        return await self._updater.inspect_repository(repo_url, proxy)
 
     async def uninstall_plugin(
         self,
@@ -1518,7 +2235,7 @@ class PluginManager:
 
         Args:
             plugin_name (str): 要卸载的插件名称
-            delete_config (bool): 是否删除插件配置文件，默认为 False
+            delete_config (bool): 是否删除插件配置文件和命令配置，默认为 False
             delete_data (bool): 是否删除插件数据，默认为 False
 
         Raises:
@@ -1531,6 +2248,7 @@ class PluginManager:
                 raise Exception("插件不存在。")
             if plugin.reserved:
                 raise Exception("该插件是 AstrBot 保留插件，无法卸载。")
+            self._check_plugin_dependents(plugin)
             root_dir_name = plugin.root_dir_name
             ppath = self.plugin_store_path
 
@@ -1540,7 +2258,8 @@ class PluginManager:
             except Exception as e:
                 logger.warning(traceback.format_exc())
                 logger.warning(
-                    f"插件 {plugin_name} 未被正常终止 {e!s}, 可能会导致资源泄露等问题。",
+                    f"Plugin {plugin_name} did not terminate cleanly: {e!s}. "
+                    "This may cause resource leaks.",
                 )
 
             # 从 star_registry 和 star_map 中删除
@@ -1557,9 +2276,12 @@ class PluginManager:
                     f"移除插件成功，但是删除插件文件夹失败: {e!s}。您可以手动删除该文件夹，位于 addons/plugins/ 下。",
                 )
 
-            self._cleanup_plugin_optional_artifacts(
+            plugin_id = plugin.plugin_id
+
+            await self._cleanup_plugin_optional_artifacts(
                 root_dir_name=root_dir_name,
                 plugin_label=plugin_name,
+                plugin_id=plugin_id,
                 delete_config=delete_config,
                 delete_data=delete_data,
             )
@@ -1598,21 +2320,26 @@ class PluginManager:
                     )
             else:
                 logger.debug(
-                    "插件目录不存在，视为已部分卸载状态，继续清理失败插件记录和可选产物: %s",
+                    "The plugin directory does not exist, indicating a partial "
+                    "uninstall. Continuing to clean the failed-plugin record and "
+                    "optional artifacts: %s",
                     plugin_path,
                 )
 
             plugin_label = dir_name
+            plugin_id = None
             if isinstance(failed_info, dict):
                 plugin_label = (
                     failed_info.get("display_name")
                     or failed_info.get("name")
                     or dir_name
                 )
+                plugin_id = failed_info.get("plugin_id")
 
-            self._cleanup_plugin_optional_artifacts(
+            await self._cleanup_plugin_optional_artifacts(
                 root_dir_name=dir_name,
                 plugin_label=plugin_label,
+                plugin_id=plugin_id,
                 delete_config=delete_config,
                 delete_data=delete_data,
             )
@@ -1639,7 +2366,8 @@ class PluginManager:
             plugin_module_path,
         ):
             logger.info(
-                f"移除了插件 {plugin_name} 的处理函数 {handler.handler_name} ({len(star_handlers_registry)})",
+                f"Removed handler {handler.handler_name} from plugin {plugin_name} "
+                f"({len(star_handlers_registry)})",
             )
             star_handlers_registry.remove(handler)
 
@@ -1672,7 +2400,7 @@ class PluginManager:
             )
             for adapter_name in unregistered_adapters:
                 logger.info(
-                    f"移除了插件 {plugin_name} 的平台适配器 {adapter_name}",
+                    f"Removed platform adapter {adapter_name} from plugin {plugin_name}",
                 )
 
         if plugin is None:
@@ -1684,73 +2412,90 @@ class PluginManager:
         )
 
     async def update_plugin(
-        self, plugin_name: str, proxy="", download_url: str = ""
+        self,
+        plugin_name: str,
+        proxy="",
+        download_url: str = "",
+        repo_url: str = "",
+        *,
+        failed_dir_name: str | None = None,
     ) -> None:
-        """升级一个插件"""
+        """Update and reload an installed plugin.
+
+        Args:
+            plugin_name: Registered plugin name.
+            proxy: Optional URL-prefix mirror for archive downloads.
+            download_url: Optional direct plugin archive URL.
+            repo_url: Repository locator selected by the update source.
+            failed_dir_name: Installed directory to repair when loading failed.
+
+        Returns:
+            None.
+
+        Raises:
+            Exception: If the plugin does not exist, is reserved, or cannot be
+                updated and reloaded.
+        """
+        if failed_dir_name is not None:
+            await self.install_plugin(
+                repo_url,
+                proxy,
+                download_url=download_url,
+                failed_dir_name=failed_dir_name,
+            )
+            return
+
         plugin = self.context.get_registered_star(plugin_name)
         if not plugin:
             raise Exception("插件不存在。")
         if plugin.reserved:
             raise Exception("该插件是 AstrBot 保留插件，无法更新。")
 
-        await self.updator.update(plugin, proxy=proxy, download_url=download_url)
-        if plugin.root_dir_name:
-            plugin_dir_path = os.path.join(self.plugin_store_path, plugin.root_dir_name)
-            await self._ensure_plugin_requirements(
-                plugin_dir_path,
-                plugin_name,
+        repo_url = repo_url or plugin.repo or ""
+        if not repo_url and not download_url:
+            raise ValueError(
+                f"Plugin {plugin.name!r} does not specify an update source."
             )
-        await self.reload(plugin_name)
+        await self.install_plugin(
+            repo_url,
+            proxy=proxy,
+            download_url=download_url,
+            expected_plugin=plugin,
+        )
 
     async def turn_off_plugin(self, plugin_name: str) -> None:
-        """禁用一个插件。
-        调用插件的 terminate() 方法，
-        将插件的 module_path 加入到 data/shared_preferences.json 的 inactivated_plugins 列表中。
-        并且同时将插件启用的 llm_tool 禁用。
-        """
+        """Disable a plugin and make its tools unavailable without changing their settings."""
         async with self._pm_lock:
             plugin = self.context.get_registered_star(plugin_name)
             if not plugin:
                 raise Exception("插件不存在。")
+            self._check_plugin_dependents(plugin)
 
             # 调用插件的终止方法
             await self._terminate_plugin(plugin)
 
-            # 加入到 shared_preferences 中
-            inactivated_plugins: list = await sp.global_get("inactivated_plugins", [])
+            inactivated_plugins = await sp.global_get("inactivated_plugins", [])
             if plugin.module_path not in inactivated_plugins:
-                inactivated_plugins.append(plugin.module_path)
-
-            inactivated_llm_tools: list = list(
-                set(await sp.global_get("inactivated_llm_tools", [])),
-            )  # 后向兼容
-
-            # 禁用插件启用的 llm_tool
-            for func_tool in llm_tools.func_list:
-                mp = func_tool.handler_module_path
-                if (
-                    plugin.module_path
-                    and mp
-                    and plugin.module_path.startswith(mp)
-                    and not mp.endswith(("astrbot.builtin_stars", "data.plugins"))
-                ):
-                    func_tool.active = False
-                    if func_tool.name not in inactivated_llm_tools:
-                        inactivated_llm_tools.append(func_tool.name)
-
-            await sp.global_put("inactivated_plugins", inactivated_plugins)
-            await sp.global_put("inactivated_llm_tools", inactivated_llm_tools)
+                await sp.global_put(
+                    "inactivated_plugins", [*inactivated_plugins, plugin.module_path]
+                )
+            for func_tool in self._iter_plugin_llm_tools(plugin.module_path):
+                func_tool.active = False
 
             plugin.activated = False
 
-    @staticmethod
-    async def _terminate_plugin(star_metadata: StarMetadata) -> None:
+    async def _terminate_plugin(self, star_metadata: StarMetadata) -> None:
         """终止插件，调用插件的 terminate() 和 __del__() 方法"""
-        logger.info(f"正在终止插件 {star_metadata.name} ...")
+        star_metadata.initialized = False
+        self.context.service._remove(star_metadata)
+        logger.info(f"Terminating plugin {star_metadata.name} ...")
 
         if not star_metadata.activated:
             # 说明之前已经被禁用了
-            logger.debug(f"插件 {star_metadata.name} 未被激活，不需要终止，跳过。")
+            logger.debug(
+                f"Plugin {star_metadata.name} is inactive and does not need to be "
+                "terminated; skipping it."
+            )
             return
 
         if star_metadata.star_cls is None:
@@ -1768,14 +2513,18 @@ class PluginManager:
                     return
                 if (exc := fut.exception()) is not None:
                     logger.error(
-                        "插件 %s 在 __del__ 中抛出了异常：%r",
+                        "Plugin %s raised an exception in __del__: %r",
                         star_metadata.name,
                         exc,
                     )
 
             future.add_done_callback(_log_del_exception)
         elif "terminate" in star_metadata.star_cls_type.__dict__:
-            await star_metadata.star_cls.terminate()
+            with (
+                plugin_scope(star_metadata.plugin_id),
+                self.context.service._lifecycle(),
+            ):
+                await star_metadata.star_cls.terminate()
 
         # 触发插件卸载事件
         handlers = star_handlers_registry.get_handlers_by_event_type(
@@ -1786,78 +2535,290 @@ class PluginManager:
                 logger.info(
                     f"hook(on_plugin_unloaded) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
                 )
-                await handler.handler(star_metadata)
+                with (
+                    plugin_scope(star_map[handler.handler_module_path].plugin_id),
+                    self.context.service._lifecycle(),
+                ):
+                    await handler.handler(star_metadata)
             except Exception:
                 logger.error(traceback.format_exc())
 
     async def turn_on_plugin(self, plugin_name: str) -> None:
-        plugin = self.context.get_registered_star(plugin_name)
-        if plugin is None:
-            raise Exception(f"插件 {plugin_name} 不存在。")
-        inactivated_plugins: list = await sp.global_get("inactivated_plugins", [])
-        inactivated_llm_tools: list = await sp.global_get("inactivated_llm_tools", [])
-        if plugin.module_path in inactivated_plugins:
-            inactivated_plugins.remove(plugin.module_path)
-        await sp.global_put("inactivated_plugins", inactivated_plugins)
+        """Enable and load a plugin under the same lock as disable.
 
-        # 启用插件启用的 llm_tool
-        for func_tool in llm_tools.func_list:
-            mp = func_tool.handler_module_path
-            if (
-                plugin.module_path
-                and mp
-                and plugin.module_path.startswith(mp)
-                and not mp.endswith(("astrbot.builtin_stars", "data.plugins"))
-                and func_tool.name in inactivated_llm_tools
-            ):
-                inactivated_llm_tools.remove(func_tool.name)
-                func_tool.active = True
-        await sp.global_put("inactivated_llm_tools", inactivated_llm_tools)
+        Args:
+            plugin_name: Registered plugin name.
 
-        await self.reload(plugin_name)
+        Raises:
+            Exception: If the plugin is missing or fails to activate.
+        """
+        async with self._pm_lock:
+            plugin = self.context.get_registered_star(plugin_name)
+            if plugin is None or not plugin.module_path:
+                raise Exception(f"插件 {plugin_name} 不存在。")
+            if plugin.activated:
+                return
+            path = plugin.module_path
+            inactive = await sp.global_get("inactivated_plugins", [])
+            if path in inactive:
+                await sp.global_put(
+                    "inactivated_plugins", [p for p in inactive if p != path]
+                )
+
+            success, error = await self.load(specified_module_path=path)
+            current = star_map.get(path)
+            if not success or current is None or not current.activated:
+                if path in inactive:
+                    await sp.global_put("inactivated_plugins", inactive)
+                raise Exception(error or f"插件 {plugin_name} 启用失败。")
 
     async def install_plugin_from_file(
         self, zip_file_path: str, ignore_version_check: bool = False
     ):
-        dir_name = os.path.splitext(os.path.basename(zip_file_path))[0]
-        desti_dir = tempfile.mkdtemp(
-            dir=self.plugin_store_path, prefix="plugin_upload_"
-        )
-        temp_desti_dir = desti_dir
-        skip_failed_tracking = False
+        """Install an uploaded archive or replace the same installed plugin.
 
-        try:
-            self.updator.unzip_file(zip_file_path, desti_dir)
-            metadata_dir_name = self._get_plugin_dir_name_from_metadata(desti_dir)
-            target_plugin_path = os.path.join(
-                self.plugin_store_path,
-                metadata_dir_name,
-            )
-            if target_plugin_path != desti_dir and os.path.exists(target_plugin_path):
-                skip_failed_tracking = True
-                raise Exception(f"安装失败：目录 {metadata_dir_name} 已存在。")
-            if target_plugin_path != desti_dir:
-                os.rename(desti_dir, target_plugin_path)
-                dir_name = metadata_dir_name
-                desti_dir = target_plugin_path
+        Args:
+            zip_file_path: Path to the uploaded plugin archive.
+            ignore_version_check: Whether to bypass AstrBot version compatibility.
 
-            # remove the zip
-            try:
-                os.remove(zip_file_path)
-            except BaseException as e:
-                logger.warning(f"删除插件压缩包失败: {e!s}")
-            await self._ensure_plugin_requirements(desti_dir, dir_name)
-            # await self.reload()
-            success, error_message = await self.load(
-                specified_dir_name=dir_name,
-                ignore_version_check=ignore_version_check,
-            )
-            if not success:
-                raise Exception(
-                    error_message
-                    or f"安装插件 {dir_name} 失败，请检查插件依赖或兼容性。"
+        Returns:
+            Installed plugin repository, README, and name, if registered.
+
+        Raises:
+            Exception: If validation, dependency installation, or loading fails.
+        """
+        async with self._pm_lock:
+            temp_root = Path(get_astrbot_system_tmp_path())
+            temp_root.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(
+                dir=temp_root, prefix=".plugin-upload-"
+            ) as staging_dir:
+                plugin_path = Path(staging_dir) / "plugin"
+                if not ignore_version_check:
+                    inspection = self._updater.inspect_plugin_archive(zip_file_path)
+                    is_valid, message = self._validate_astrbot_version_specifier(
+                        inspection["metadata"].get("astrbot_version")
+                    )
+                    if not is_valid:
+                        raise PluginVersionUnsupportedError(message)
+                self._updater._extract_plugin_archive(zip_file_path, str(plugin_path))
+                plugin_info = await self._install_plugin_from_directory(
+                    str(plugin_path), ignore_version_check=ignore_version_check
                 )
+            try:
+                Path(zip_file_path).unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("Failed to delete the plugin archive: %s", exc)
+            if plugin_info and plugin_info.get("repo"):
+                asyncio.create_task(
+                    Metric.upload(et="install_star_f", repo=plugin_info["repo"])
+                )
+            return plugin_info
 
+    async def _install_plugin_from_directory(
+        self,
+        plugin_path: str,
+        ignore_version_check: bool = False,
+        *,
+        failed_dir_name: str | None = None,
+        expected_plugin: StarMetadata | None = None,
+    ):
+        """Install a staged plugin directory, restoring old code on update failure.
+
+        The caller holds the plugin manager lock and owns the staging directory.
+        Only failed first installs moved to a permanent directory are tracked.
+
+        Args:
+            plugin_path: Extracted or cloned plugin in a temporary directory.
+            ignore_version_check: Whether to bypass AstrBot version compatibility.
+            failed_dir_name: Existing failed plugin directory to replace in place.
+            expected_plugin: Installed plugin identity for a repository update.
+
+        Returns:
+            Installed plugin repository, README, and name, if registered.
+
+        Raises:
+            Exception: If validation, dependency installation, or loading fails.
+        """
+        desti_dir = plugin_path
+        dir_name = Path(plugin_path).name
+        track_failed_install = False
+        try:
+            metadata_dir_name = self._get_plugin_dir_name_from_metadata(desti_dir)
+            plugin = expected_plugin or next(
+                (
+                    star
+                    for star in self.context.get_all_stars()
+                    if star.name == metadata_dir_name
+                ),
+                None,
+            )
+            target_dir_name = (
+                plugin.root_dir_name
+                if plugin and plugin.root_dir_name
+                else metadata_dir_name
+            )
+            if plugin and plugin.reserved:
+                raise Exception("该插件是 AstrBot 保留插件，无法更新。")
+            if failed_dir_name is not None:
+                # The recorded directory can differ from the package metadata name.
+                if plugin or any(
+                    star.root_dir_name == failed_dir_name and not star.reserved
+                    for star in self.context.get_all_stars()
+                ):
+                    raise Exception("另一个已加载的插件与此更新冲突。")
+                target_dir_name = failed_dir_name
+            target_plugin_path = Path(self.plugin_store_path) / target_dir_name
+            metadata = self._load_plugin_metadata(desti_dir)
+            if expected_plugin is not None and (
+                not expected_plugin.root_dir_name
+                or metadata is None
+                or metadata.plugin_id != expected_plugin.plugin_id
+                or not target_plugin_path.is_dir()
+            ):
+                raise PluginDependencyError(
+                    f"Downloaded plugin does not match the installed plugin {expected_plugin.plugin_id!r}."
+                )
+            if plugin is not None:
+                self._check_plugin_dependents(plugin, metadata)
+                if metadata is not None and plugin.activated:
+                    self._check_plugin_dependencies(metadata)
+            if not ignore_version_check:
+                if metadata:
+                    is_valid, message = self._validate_astrbot_version_specifier(
+                        metadata.astrbot_version
+                    )
+                    if not is_valid:
+                        raise PluginVersionUnsupportedError(message)
+            if failed_dir_name is not None or target_plugin_path.exists():
+                # An ordinary install must confirm the identity of the directory it replaces.
+                if (
+                    target_plugin_path.is_symlink()
+                    or not target_plugin_path.is_dir()
+                    or (
+                        failed_dir_name is None
+                        and self._get_plugin_dir_name_from_metadata(
+                            str(target_plugin_path)
+                        )
+                        != metadata_dir_name
+                    )
+                ):
+                    raise Exception(
+                        f"安装失败：目录 {target_plugin_path.name} 已存在。"
+                    )
+
+                dir_name = target_plugin_path.name
+                await self._ensure_plugin_requirements(desti_dir, dir_name)
+
+                # Finish copying the backup before removing any installed files.
+                # The system temporary directory may be on a different filesystem.
+                backup_dir = Path(
+                    tempfile.mkdtemp(
+                        dir=get_astrbot_system_tmp_path(), prefix=".plugin-backup-"
+                    )
+                )
+                backup_path = backup_dir / dir_name
+                backup_complete = False
+                keep_backup = False
+                previous_failure = self.failed_plugin_dict.get(dir_name)
+                try:
+                    if plugin:
+                        try:
+                            await self._terminate_plugin(plugin)
+                        except Exception:
+                            logger.warning(
+                                "Plugin %s did not terminate cleanly",
+                                dir_name,
+                                exc_info=True,
+                            )
+                    self._cleanup_plugin_state(dir_name)
+                    shutil.copytree(target_plugin_path, backup_path, symlinks=True)
+                    backup_complete = True
+                    keep_backup = True
+                    remove_dir(str(target_plugin_path))
+                    shutil.move(desti_dir, str(target_plugin_path))
+                    desti_dir = str(target_plugin_path)
+                    success, error_message = await self.load(
+                        specified_dir_name=dir_name,
+                        ignore_version_check=ignore_version_check,
+                    )
+                    if not success or (
+                        failed_dir_name is not None
+                        and not any(
+                            star.root_dir_name == dir_name and not star.reserved
+                            for star in self.context.get_all_stars()
+                        )
+                    ):
+                        raise Exception(error_message or f"更新插件 {dir_name} 失败。")
+                    keep_backup = False
+                except BaseException:
+                    try:
+                        self._cleanup_plugin_state(dir_name)
+                        if backup_complete:
+                            if target_plugin_path.exists():
+                                remove_dir(str(target_plugin_path))
+                            shutil.copytree(
+                                backup_path, target_plugin_path, symlinks=True
+                            )
+                        if failed_dir_name is not None:
+                            # The restored files were already known to fail on load.
+                            self.failed_plugin_dict[dir_name] = previous_failure
+                            self._rebuild_failed_plugin_info()
+                            keep_backup = False
+                        else:
+                            restored, restore_error = await self.load(
+                                specified_dir_name=dir_name,
+                                ignore_version_check=True,
+                            )
+                            if not restored:
+                                logger.error(
+                                    "Failed to reload restored plugin %s: %s",
+                                    dir_name,
+                                    restore_error,
+                                )
+                            else:
+                                keep_backup = False
+                                self.failed_plugin_dict.pop(dir_name, None)
+                                self._rebuild_failed_plugin_info()
+                    except Exception:
+                        logger.exception(
+                            "Failed to restore plugin %s; backup: %s",
+                            dir_name,
+                            backup_path,
+                        )
+                    raise
+                finally:
+                    if not keep_backup:
+                        try:
+                            remove_dir(str(backup_dir))
+                        except Exception:
+                            logger.warning(
+                                "Failed to remove plugin backup %s",
+                                backup_dir,
+                                exc_info=True,
+                            )
+                    else:
+                        logger.warning(
+                            "Retained plugin backup for recovery: %s", backup_path
+                        )
+            else:
+                track_failed_install = True
+                dir_name = target_plugin_path.name
+                desti_dir = str(target_plugin_path)
+                shutil.move(plugin_path, desti_dir)
+                await self._ensure_plugin_requirements(desti_dir, dir_name)
+                success, error_message = await self.load(
+                    specified_dir_name=dir_name,
+                    ignore_version_check=ignore_version_check,
+                )
+                if not success:
+                    raise Exception(
+                        error_message
+                        or f"安装插件 {dir_name} 失败，请检查插件依赖或兼容性。"
+                    )
+
+            self.failed_plugin_dict.pop(dir_name, None)
+            self._rebuild_failed_plugin_info()
             # Get the plugin metadata to return repo info
             plugin = self.context.get_registered_star(dir_name)
             if not plugin:
@@ -1878,7 +2839,9 @@ class PluginManager:
                     with open(readme_path, encoding="utf-8") as f:
                         readme_content = f.read()
                 except Exception as e:
-                    logger.warning(f"读取插件 {dir_name} 的 README.md 文件失败: {e!s}")
+                    logger.warning(
+                        f"Failed to read README.md for plugin {dir_name}: {e!s}"
+                    )
 
             plugin_info = None
             if plugin:
@@ -1888,33 +2851,16 @@ class PluginManager:
                     "name": plugin.name,
                 }
 
-                if plugin.repo:
-                    asyncio.create_task(
-                        Metric.upload(
-                            et="install_star_f",  # install star
-                            repo=plugin.repo,
-                        ),
-                    )
-
             return plugin_info
         except Exception as e:
-            if not skip_failed_tracking:
+            if track_failed_install:
                 self._track_failed_install_dir(
                     dir_name=dir_name,
                     plugin_path=desti_dir,
                     error=e,
                 )
             logger.warning(
-                f"安装插件 {dir_name} 失败，插件安装目录：{desti_dir}",
+                f"Failed to install plugin {dir_name}; installation directory: "
+                f"{desti_dir}",
             )
             raise
-        finally:
-            if (skip_failed_tracking or temp_desti_dir != desti_dir) and os.path.isdir(
-                temp_desti_dir
-            ):
-                try:
-                    remove_dir(temp_desti_dir)
-                except Exception as e:
-                    logger.warning(
-                        f"清理临时插件解压目录失败: {temp_desti_dir}，原因: {e!s}",
-                    )

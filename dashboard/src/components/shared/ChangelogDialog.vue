@@ -1,13 +1,8 @@
 <script setup>
 import { ref, watch, computed } from 'vue';
+import { changelogApi, statsApi } from '@/api/v1';
 import { useI18n } from '@/i18n/composables';
-import axios from 'axios';
-import { MarkdownRender, enableKatex, enableMermaid } from 'markstream-vue';
-import 'markstream-vue/index.css';
-import 'katex/dist/katex.min.css';
-
-enableKatex();
-enableMermaid();
+import MarkdownContent from '@/components/shared/MarkdownContent.vue';
 
 const { t } = useI18n();
 
@@ -36,7 +31,7 @@ const loadingVersions = ref(false);
 // 获取当前版本号（从版本信息中提取）
 async function getCurrentVersion() {
   try {
-    const res = await axios.get('/api/stat/version');
+    const res = await statsApi.version();
     const version = res.data.data?.version || '';
     changelogVersion.value = version;
     selectedVersion.value = version;
@@ -60,9 +55,7 @@ async function loadChangelog(version) {
   changelogContent.value = '';
 
   try {
-    const res = await axios.get('/api/stat/changelog', {
-      params: { version: targetVersion }
-    });
+    const res = await changelogApi.get(targetVersion);
     
     if (res.data.status === 'ok') {
       changelogContent.value = res.data.data.content;
@@ -86,7 +79,7 @@ async function loadChangelog(version) {
 async function loadAvailableVersions() {
   loadingVersions.value = true;
   try {
-    const res = await axios.get('/api/stat/changelog/list');
+    const res = await changelogApi.listVersions();
     if (res.data.status === 'ok') {
       availableVersions.value = res.data.data.versions || [];
     }
@@ -144,9 +137,9 @@ getCurrentVersion();
     max-width="1000"
   >
     <v-card>
-      <v-card-title class="d-flex justify-space-between align-center">
-        <span class="text-h3">{{ t('core.navigation.changelogDialog.title') }}</span>
-        <v-btn icon @click="dialog = false" flat>
+      <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex justify-space-between align-center">
+        <span>{{ t('core.navigation.changelogDialog.title') }}</span>
+        <v-btn icon @click="dialog = false" variant="text">
           <v-icon>mdi-close</v-icon>
         </v-btn>
       </v-card-title>
@@ -178,7 +171,7 @@ getCurrentVersion();
         </div>
         
         <!-- 更新日志内容 -->
-        <div style="max-height: 70vh; overflow-y: auto;">
+        <div style="max-height: 70vh; overflow-y: auto">
           <div v-if="changelogLoading" class="text-center py-8">
             <v-progress-circular indeterminate color="primary"></v-progress-circular>
             <div class="mt-4">{{ t('core.navigation.changelogDialog.loading') }}</div>
@@ -187,7 +180,7 @@ getCurrentVersion();
             {{ changelogError }}
           </v-alert>
           <div v-else-if="changelogContent" class="changelog-content">
-            <MarkdownRender :content="changelogContent" :typewriter="false" class="markdown-content" />
+            <MarkdownContent :content="changelogContent" base-url="https://github.com/AstrBotDevs/AstrBot" />
           </div>
         </div>
       </v-card-text>

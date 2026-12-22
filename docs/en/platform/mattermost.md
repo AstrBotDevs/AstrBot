@@ -4,13 +4,14 @@ The Mattermost adapter connects to your Mattermost server through a Bot Token an
 
 ## Create the AstrBot Mattermost Platform Adapter
 
-Go to the `Bots` page, click `+ Create Bot`, and choose `Mattermost`.
+Go to the `Platforms` page, click `Add Adapter`, and choose `Mattermost`.
 
 On the configuration page, enable it first, then fill in:
 
 - `Mattermost URL`: your Mattermost server URL, for example `https://chat.example.com`
 - `Mattermost Bot Token`: the access token generated after creating a bot account in Mattermost
 - `Mattermost Reconnect Delay`: how long AstrBot waits before reconnecting after a WebSocket disconnect, default `5`
+- For interactive buttons, enable [Unified Webhook Mode](../use/unified-webhook.md). Under **System Settings → General → Runtime Basics**, set **Externally Accessible Callback API Address** (`callback_api_base`) to an AstrBot URL that your Mattermost server can reach, such as `https://astrbot.example.com`. If you leave it empty, callback buttons appear as plain text.
 
 Then click save.
 

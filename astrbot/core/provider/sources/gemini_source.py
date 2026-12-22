@@ -3,11 +3,10 @@ import base64
 import json
 import logging
 import random
-import uuid
+import re
 from collections.abc import AsyncGenerator
-from pathlib import Path
+from contextlib import AsyncExitStack, aclosing
 from typing import Literal, cast
-from urllib.parse import urlparse
 
 import httpx
 from google import genai
@@ -17,17 +16,71 @@ from google.genai.errors import APIError
 import astrbot.core.message.components as Comp
 from astrbot import logger
 from astrbot.api.provider import Provider
+from astrbot.core import astrbot_config
 from astrbot.core.agent.message import AudioURLPart, ContentPart, ImageURLPart, TextPart
 from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
 from astrbot.core.provider.func_tool_manager import ToolSet
-from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
-from astrbot.core.utils.io import download_file, download_image_by_url
-from astrbot.core.utils.media_utils import ensure_wav
+from astrbot.core.utils.media_utils import (
+    describe_media_ref,
+    is_recoverable_image_error,
+    resolve_media_ref_to_base64_data,
+)
 from astrbot.core.utils.network_utils import is_connection_error, log_connection_failure
 
+from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
+from .chat_request import chat_request
+from .gemini_api_common import gemini_api_version
+from .request_retry import retry_provider_request
+
+GEMINI_3_FALLBACK_THINKING_LEVELS = ("MINIMAL", "LOW", "MEDIUM", "HIGH")
+GEMINI_3_THINKING_LEVELS = {
+    "gemini-3.1-pro-preview": ("LOW", "MEDIUM", "HIGH"),
+    "gemini-3.5-flash-lite": ("MINIMAL", "LOW", "MEDIUM", "HIGH"),
+    "gemini-3.8-flash": ("LOW", "MEDIUM", "HIGH"),
+}
+
+GEMINI_4_FALLBACK_THINKING_LEVELS = ("LOW", "MEDIUM", "HIGH", "XHIGH")
+
+GEMINI_HELIUM_THINKING_LEVELS = ("MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH")
+GEMINI_4_THINKING_LEVELS = {
+    "gemini-4-carbon": ("LOW", "MEDIUM", "HIGH"),
+    "gemini-4-argon": ("LOW", "MEDIUM", "HIGH"),
+    "gemini-4-neon": ("LOW", "MEDIUM", "HIGH", "XHIGH"),
+    "gemini-4-hydrogen": ("LOW", "MEDIUM", "HIGH", "XHIGH"),
+    "gemini-helium": GEMINI_HELIUM_THINKING_LEVELS,
+    "gemini-4-helium": GEMINI_HELIUM_THINKING_LEVELS,
+}
+
+_SERVER_SIDE_PART_ATTRS = (
+    "tool_call",
+    "tool_response",
+    "executable_code",
+    "code_execution_result",
+)
+
+_THOUGHT_SIGNATURE_BYPASS = b"skip_thought_signature_validator"
+
+_GEMINI_MODEL_ID_RE = re.compile(r"(?<![a-z0-9])gemini-\d.*")
+
+
+def _normalize_gemini_model_name(model: str) -> str:
+    """Extract the canonical lowercase Gemini model id from a path or relay alias.
+
+    Args:
+        model: Raw model identifier from the request payload or provider config,
+            which may include resource path prefixes or relay decorations.
+
+    Returns:
+        Lowercase canonical Gemini model id when a ``gemini-<digit>`` token is
+        present, otherwise the stripped lowercase trailing path segment.
+    """
+    name = model.rsplit("/", 1)[-1].strip().lower()
+    match = _GEMINI_MODEL_ID_RE.search(name)
+    return match.group(0) if match else name
 
 
 class SuppressNonTextPartsWarning(logging.Filter):
@@ -77,15 +130,39 @@ class ProviderGoogleGenAI(Provider):
             self.api_base = self.api_base[:-1]
 
         self._http_client: httpx.AsyncClient | None = None
-        self._stale_http_clients: list[httpx.AsyncClient] = []
         self._init_client()
         self.set_model(provider_config.get("model", "unknown"))
         self._init_safety_settings()
+
+    def _get_replay_endpoint(self) -> str:
+        """Return the effective Gemini endpoint URL for replay origin scoping."""
+        client = getattr(self, "client", None)
+        api_client = (
+            getattr(client, "_api_client", None) if client is not None else None
+        )
+        http_options = (
+            getattr(api_client, "_http_options", None)
+            if api_client is not None
+            else None
+        )
+        sdk_base_url = (
+            getattr(http_options, "base_url", None)
+            if http_options is not None
+            else None
+        )
+        return str(
+            sdk_base_url
+            or getattr(self, "api_base", None)
+            or (getattr(self, "provider_config", None) or {}).get("api_base")
+            or "https://generativelanguage.googleapis.com"
+        )
 
     def _init_client(self) -> None:
         """初始化Gemini客户端"""
         proxy = self.provider_config.get("proxy", "")
         http_options = types.HttpOptions(
+            api_version=gemini_api_version(),
+            headers=self.request_headers,
             base_url=self.api_base,
             timeout=self.timeout * 1000,  # 毫秒
         )
@@ -99,23 +176,27 @@ class ProviderGoogleGenAI(Provider):
         if proxy:
             async_client_kwargs["proxy"] = proxy
             async_client_kwargs["trust_env"] = False
-            logger.info("[Gemini] 使用代理")
         else:
             async_client_kwargs["trust_env"] = True
 
-        # Track the previous client so it can be closed in terminate() instead
-        # of leaking when _init_client is called again (e.g. via set_key).
-        # Only the most recent stale client is kept to avoid unbounded growth.
-        if self._http_client is not None:
-            self._stale_http_clients = [self._http_client]
-
-        self._http_client = httpx.AsyncClient(**async_client_kwargs)
+        # API key rotation rebuilds the SDK client, but its transport settings
+        # remain unchanged and the existing connection pool can be reused.
+        if self._http_client is None:
+            self._http_client = httpx.AsyncClient(**async_client_kwargs)
         http_options.httpx_async_client = self._http_client
 
         self.client = genai.Client(
             api_key=self.chosen_api_key,
             http_options=http_options,
         ).aio
+        # Keep only AstrBot's UA across SDK versions that merge header case variants.
+        http_options = self.client._api_client._http_options
+        headers = http_options.headers
+        if headers is None:
+            headers = {}
+            http_options.headers = headers
+        headers["user-agent"] = self.request_headers["User-Agent"]
+        headers.pop("User-Agent", None)
 
     def _init_safety_settings(self) -> None:
         """初始化安全设置"""
@@ -130,24 +211,30 @@ class ProviderGoogleGenAI(Provider):
             and threshold_str in self.THRESHOLD_MAPPING
         ]
 
-    async def _handle_api_error(self, e: APIError, keys: list[str]) -> bool:
+    async def _handle_api_error(
+        self, e: APIError, keys: list[str], failed_key: str
+    ) -> bool:
         """处理API错误，返回是否需要重试"""
         if e.message is None:
             e.message = ""
 
         if e.code == 429 or "API key not valid" in e.message:
-            keys.remove(self.chosen_api_key)
+            if failed_key in keys:
+                keys.remove(failed_key)
             if len(keys) > 0:
                 self.set_key(random.choice(keys))
-                logger.info(
-                    f"检测到 Key 异常({e.message})，正在尝试更换 API Key 重试... 当前 Key: {self.chosen_api_key[:12]}...",
+                logger.warning(
+                    "Retrying with a different API key due to detected key issue: %s. Current key: %s...",
+                    e.message,
+                    self.chosen_api_key[:12],
                 )
                 await asyncio.sleep(1)
                 return True
             logger.error(
-                f"检测到 Key 异常({e.message})，且已没有可用的 Key。 当前 Key: {self.chosen_api_key[:12]}...",
+                "No valid API keys remaining. Current key: %s...",
+                self.chosen_api_key[:12],
             )
-            raise Exception("达到了 Gemini 速率限制, 请稍后再试...")
+            raise Exception("Gemini API rate limit reached or API key issue detected.")
 
         # 连接错误处理
         if is_connection_error(e):
@@ -163,10 +250,30 @@ class ProviderGoogleGenAI(Provider):
         tool_choice: Literal["auto", "required"] = "auto",
         system_instruction: str | None = None,
         modalities: list[str] | None = None,
-        temperature: float = 0.7,
+        conversation_id: str | None = None,
     ) -> types.GenerateContentConfig:
-        """准备查询配置"""
-        if not modalities:
+        """Build the shared generation config for regular and streaming requests.
+
+        Args:
+            payloads: Request messages, model, and optional generation parameters.
+            tools: Function tools available to the model.
+            tool_choice: Whether function calling is automatic or required.
+            system_instruction: System prompt for the request.
+            modalities: Requested response modalities.
+            conversation_id: Conversation ID sent through request-scoped headers.
+
+        Returns:
+            SDK config with explicit generation parameters and adapter settings.
+
+        Raises:
+            ValueError: Custom parameters are not an object or contain unsupported
+                fields, or the SDK rejects their values.
+        """
+        model = cast(str, payloads.get("model", self.get_model()))
+        model_name = _normalize_gemini_model_name(model)
+        is_gemini_3 = re.match(r"gemini-3(?:[.-]|$)", model_name) is not None
+        is_gemini_4 = model_name.startswith("gemini-4") or model_name == "gemini-helium"
+        if not modalities or is_gemini_4:
             modalities = ["TEXT"]
 
         # 流式输出不支持图片模态
@@ -174,140 +281,126 @@ class ProviderGoogleGenAI(Provider):
             self.provider_settings.get("streaming_response", False)
             and "IMAGE" in modalities
         ):
-            logger.warning("流式输出不支持图片模态，已自动降级为文本模态")
+            logger.warning(
+                "Streaming responses do not support IMAGE modality, falling back to TEXT modality."
+            )
             modalities = ["TEXT"]
 
         tool_list: list[types.Tool] | None = []
-        model_name = cast(str, payloads.get("model", self.get_model()))
-        native_coderunner = self.provider_config.get("gm_native_coderunner", False)
-        native_search = self.provider_config.get("gm_native_search", False)
-        url_context = self.provider_config.get("gm_url_context", False)
+        if self.provider_config.get("gm_native_coderunner", False):
+            tool_list.append(types.Tool(code_execution=types.ToolCodeExecution()))
+        if self.provider_config.get("gm_native_search", False):
+            tool_list.append(types.Tool(google_search=types.GoogleSearch()))
+        if self.provider_config.get("gm_url_context", False):
+            tool_list.append(types.Tool(url_context=types.UrlContext()))
 
-        if "gemini-2.5" in model_name:
-            if native_coderunner:
-                tool_list.append(types.Tool(code_execution=types.ToolCodeExecution()))
-                if native_search:
-                    logger.warning("代码执行工具与搜索工具互斥，已忽略搜索工具")
-                if url_context:
-                    logger.warning(
-                        "代码执行工具与URL上下文工具互斥，已忽略URL上下文工具",
-                    )
-            else:
-                if native_search:
-                    tool_list.append(types.Tool(google_search=types.GoogleSearch()))
-
-                if url_context:
-                    if hasattr(types, "UrlContext"):
-                        tool_list.append(types.Tool(url_context=types.UrlContext()))
-                    else:
-                        logger.warning(
-                            "当前 SDK 版本不支持 URL 上下文工具，已忽略该设置，请升级 google-genai 包",
-                        )
-
-        elif "gemini-2.0-lite" in model_name:
-            if native_coderunner or native_search or url_context:
-                logger.warning(
-                    "gemini-2.0-lite 不支持代码执行、搜索工具和URL上下文，将忽略这些设置",
-                )
-            tool_list = None
-
-        else:
-            if native_coderunner:
-                tool_list.append(types.Tool(code_execution=types.ToolCodeExecution()))
-                if native_search:
-                    logger.warning("代码执行工具与搜索工具互斥，已忽略搜索工具")
-            elif native_search:
-                tool_list.append(types.Tool(google_search=types.GoogleSearch()))
-
-            if url_context and not native_coderunner:
-                if hasattr(types, "UrlContext"):
-                    tool_list.append(types.Tool(url_context=types.UrlContext()))
-                else:
-                    logger.warning(
-                        "当前 SDK 版本不支持 URL 上下文工具，已忽略该设置，请升级 google-genai 包",
-                    )
+        has_builtin_tool = bool(tool_list)
+        if tools:
+            func_desc = tools.get_func_desc_google_genai_style()
+            tool_list.append(
+                types.Tool(function_declarations=func_desc["function_declarations"]),
+            )
 
         if not tool_list:
             tool_list = None
 
-        if tools and tool_list:
-            logger.warning("已启用原生工具，函数工具将被忽略")
-        elif tools and (func_desc := tools.get_func_desc_google_genai_style()):
-            tool_list = [
-                types.Tool(function_declarations=func_desc["function_declarations"]),
-            ]
-
         tool_config = None
         has_func_decl = tool_list and any(t.function_declarations for t in tool_list)
         if has_func_decl:
-            tool_config = types.ToolConfig(
-                function_calling_config=types.FunctionCallingConfig(
-                    mode=(
-                        types.FunctionCallingConfigMode.ANY
-                        if tool_choice == "required"
-                        else types.FunctionCallingConfigMode.AUTO
-                    )
-                )
-            )
-
-        # oper thinking config
-        thinking_config = None
-        if model_name in [
-            "gemini-2.5-pro",
-            "gemini-2.5-pro-preview",
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-preview",
-            "gemini-2.5-flash-lite",
-            "gemini-2.5-flash-lite-preview",
-            "gemini-robotics-er-1.5-preview",
-            "gemini-live-2.5-flash-preview-native-audio-09-2025",
-        ]:
-            # The thinkingBudget parameter, introduced with the Gemini 2.5 series
-            thinking_budget = self.provider_config.get("gm_thinking_config", {}).get(
-                "budget", 0
-            )
-            if thinking_budget is not None:
-                thinking_config = types.ThinkingConfig(
-                    thinking_budget=thinking_budget,
-                )
-        elif any(model_name.startswith(p) for p in ("gemini-3-", "gemini-3.")):
-            # The thinkingLevel parameter, recommended for Gemini 3 models and onwards.
-            # Use prefix match so new variants (3.1, 3-flash-lite-preview, etc.) are
-            # covered without needing to keep an exhaustive list up to date.
-            # Gemini 2.5 series models don't support thinkingLevel; use thinkingBudget instead.
-            thinking_level = self.provider_config.get("gm_thinking_config", {}).get(
-                "level", "HIGH"
-            )
-            if thinking_level and isinstance(thinking_level, str):
-                thinking_level = thinking_level.upper()
-                if thinking_level not in ["MINIMAL", "LOW", "MEDIUM", "HIGH"]:
-                    logger.warning(
-                        f"Invalid thinking level: {thinking_level}, using HIGH"
-                    )
-                    thinking_level = "HIGH"
-                level = types.ThinkingLevel(thinking_level)
-                thinking_config = types.ThinkingConfig()
-                if not hasattr(types.ThinkingConfig, "thinking_level"):
-                    setattr(types.ThinkingConfig, "thinking_level", level)
+            # Built-in tools + function calling on Gemini 3/4 require server-side
+            # tool invocations and VALIDATED (or ANY) mode instead of AUTO.
+            combines_tools = has_builtin_tool and (is_gemini_3 or is_gemini_4)
+            if tool_choice == "required":
+                mode = types.FunctionCallingConfigMode.ANY
+            elif combines_tools:
+                mode = types.FunctionCallingConfigMode.VALIDATED
+            else:
+                mode = types.FunctionCallingConfigMode.AUTO
+            tool_config_values: dict[str, types.FunctionCallingConfig | bool] = {
+                "function_calling_config": types.FunctionCallingConfig(mode=mode),
+            }
+            if combines_tools:
+                # google-genai<1.68.0 lacks this field and rejects unknown kwargs.
+                if (
+                    "include_server_side_tool_invocations"
+                    in types.ToolConfig.model_fields
+                ):
+                    tool_config_values["include_server_side_tool_invocations"] = True
                 else:
-                    thinking_config.thinking_level = level
+                    logger.warning(
+                        "Gemini built-in tool combination with function calling "
+                        "requires google-genai>=1.68.0; the installed SDK does not "
+                        "support it."
+                    )
+            tool_config = types.ToolConfig.model_validate(tool_config_values)
 
-        return types.GenerateContentConfig(
+        extra_body = self.provider_config.get("custom_extra_body")
+        if extra_body is None:
+            extra_body = {}
+        if not isinstance(extra_body, dict):
+            raise ValueError("Gemini custom_extra_body must be a JSON object.")
+
+        thinking_config = None
+        if is_gemini_3 or is_gemini_4:
+            thinking_level = extra_body.get("reasoning_effort")
+            model_levels, fallback_levels = (
+                (GEMINI_4_THINKING_LEVELS, GEMINI_4_FALLBACK_THINKING_LEVELS)
+                if is_gemini_4
+                else (GEMINI_3_THINKING_LEVELS, GEMINI_3_FALLBACK_THINKING_LEVELS)
+            )
+            allowed_levels = next(
+                (
+                    levels
+                    for model_id, levels in model_levels.items()
+                    if model_name == model_id or model_name.startswith(f"{model_id}-")
+                ),
+                fallback_levels,
+            )
+            if isinstance(thinking_level, str) and (
+                thinking_level := thinking_level.strip().upper()
+            ) not in {"", "AUTO"}:
+                if thinking_level in allowed_levels:
+                    thinking_config = types.ThinkingConfig(
+                        thinking_level=types.ThinkingLevel(thinking_level)
+                    )
+                else:
+                    logger.warning(
+                        "Invalid thinking level %s for %s, using model default",
+                        thinking_level,
+                        model_name,
+                    )
+
+        sdk_fields = types.GenerateContentConfig.model_fields
+        legacy_aliases = {"max_output_tokens": "max_tokens", "stop_sequences": "stop"}
+        generation_config = extra_body.copy()
+        for name, field in sdk_fields.items():
+            aliases = (name, legacy_aliases.get(name), field.alias)
+            for alias in aliases[1:]:
+                if alias is not None and alias != name:
+                    generation_config.pop(alias, None)
+            # Request values override model settings regardless of spelling.
+            for source in (payloads, extra_body):
+                for alias in aliases:
+                    if alias is not None and alias in source:
+                        generation_config[name] = source[alias]
+                        break
+                else:
+                    continue
+                break
+        # Remove the AstrBot setting after preparing the SDK thinking config.
+        generation_config.pop("reasoning_effort", None)
+
+        # The adapter owns transport settings and expects a parsed SDK response.
+        if "should_return_http_response" in sdk_fields:
+            generation_config["should_return_http_response"] = None
+        conversation_headers = build_conversation_headers(conversation_id)
+        generation_config.update(
+            http_options=(
+                types.HttpOptions(headers=conversation_headers)
+                if conversation_headers
+                else None
+            ),
             system_instruction=system_instruction,
-            temperature=temperature,
-            max_output_tokens=payloads.get("max_tokens")
-            or payloads.get("maxOutputTokens"),
-            top_p=payloads.get("top_p") or payloads.get("topP"),
-            top_k=payloads.get("top_k") or payloads.get("topK"),
-            frequency_penalty=payloads.get("frequency_penalty")
-            or payloads.get("frequencyPenalty"),
-            presence_penalty=payloads.get("presence_penalty")
-            or payloads.get("presencePenalty"),
-            stop_sequences=payloads.get("stop") or payloads.get("stopSequences"),
-            response_logprobs=payloads.get("response_logprobs")
-            or payloads.get("responseLogprobs"),
-            logprobs=payloads.get("logprobs"),
-            seed=payloads.get("seed"),
             response_modalities=modalities,
             tools=cast(types.ToolListUnion | None, tool_list),
             tool_config=tool_config,
@@ -317,27 +410,62 @@ class ProviderGoogleGenAI(Provider):
                 disable=True,
             ),
         )
+        return types.GenerateContentConfig(**generation_config)
 
-    def _prepare_conversation(self, payloads: dict) -> list[types.Content]:
+    async def _prepare_conversation(self, payloads: dict) -> list[types.Content]:
         """准备 Gemini SDK 的 Content 列表"""
 
         def create_text_part(text: str) -> types.Part:
             content_a = text if text else " "
             if not text:
-                logger.warning("文本内容为空，已添加空格占位")
+                logger.warning("Text content is empty, added a space as placeholder.")
             return types.Part.from_text(text=content_a)
 
-        def process_image_url(image_url_dict: dict) -> types.Part:
+        async def resolve_image_url(image_url_dict: dict) -> tuple[bytes, str] | None:
             url = image_url_dict["url"]
-            mime_type = url.split(":")[1].split(";")[0]
-            image_bytes = base64.b64decode(url.split(",", 1)[1])
-            return types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
+            try:
+                image_data = await resolve_media_ref_to_base64_data(
+                    url,
+                    media_type="image",
+                    strict=True,
+                )
+            except Exception as exc:
+                if not is_recoverable_image_error(exc):
+                    raise
+                # Strict resolution exposes the cause. A declared-recoverable
+                # image error drops only this image, not the whole request.
+                logger.warning(
+                    "Conversation payload image is unavailable (%s): %s",
+                    type(exc).__name__,
+                    describe_media_ref(url),
+                )
+                return None
+            if image_data is None:
+                # Strict resolution raises instead of returning None today, so
+                # a future contract change must still skip the image rather
+                # than fail when the data is dereferenced below.
+                logger.warning(
+                    "Conversation payload image is unavailable (no data): %s",
+                    describe_media_ref(url),
+                )
+                return None
+            return base64.b64decode(image_data.base64_data), image_data.mime_type
 
-        def process_audio_url(audio_url_dict: dict) -> types.Part:
+        async def process_audio_url(audio_url_dict: dict) -> types.Part:
             url = audio_url_dict["url"]
-            mime_type = url.split(":")[1].split(";")[0]
-            audio_bytes = base64.b64decode(url.split(",", 1)[1])
-            return types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
+            audio_data = await resolve_media_ref_to_base64_data(
+                url,
+                media_type="audio",
+                strict=True,
+            )
+            if audio_data is None:
+                raise ValueError(
+                    f"Failed to resolve Gemini history audio: {describe_media_ref(url)}"
+                )
+            return types.Part.from_bytes(
+                data=base64.b64decode(audio_data.base64_data),
+                mime_type=audio_data.mime_type,
+            )
 
         def append_or_extend(
             contents: list[types.Content],
@@ -350,110 +478,260 @@ class ProviderGoogleGenAI(Provider):
             else:
                 contents.append(content_cls(parts=part))
 
-        gemini_contents: list[types.Content] = []
-        native_tool_enabled = any(
-            [
-                self.provider_config.get("gm_native_coderunner", False),
-                self.provider_config.get("gm_native_search", False),
-            ],
+        effective_model = self._resolve_replay_model(payloads.get("model"))
+        replay_origin = self.get_replay_origin(model=effective_model)
+        model = _normalize_gemini_model_name(effective_model)
+        version = re.match(r"gemini-(\d+)(?:[.-]|$)", model)
+        is_gemini_3_plus = model == "gemini-helium" or (
+            version is not None and int(version[1]) >= 3
         )
-        for message in payloads["messages"]:
+        native_tool_images = is_gemini_3_plus
+        # Parallel calls to the same tool may lack distinct call IDs. The runner
+        # records the producing response's position when it reads each image.
+        tool_responses: dict[int, types.FunctionResponse] = {}
+        gemini_contents: list[types.Content] = []
+        tool_call_names: dict[str, str] = {}
+        messages = payloads["messages"]
+
+        def _is_tool_image_continuation(msg: dict) -> bool:
+            if msg.get("role") != "user":
+                return False
+            if msg.get("_turn_continuation"):
+                return True
+            msg_content = msg.get("content")
+            return (
+                isinstance(msg_content, list)
+                and bool(msg_content)
+                and all(
+                    isinstance(item, dict)
+                    and item.get("type") == "image_url"
+                    and isinstance(item.get("image_url"), dict)
+                    and item["image_url"].get("tool_result_index") is not None
+                    for item in msg_content
+                )
+            )
+
+        last_user_index = max(
+            (
+                i
+                for i, m in enumerate(messages)
+                if m.get("role") == "user" and not _is_tool_image_continuation(m)
+            ),
+            default=-1,
+        )
+        for message_index, message in enumerate(messages):
             role, content = message["role"], message.get("content")
 
             if role == "user":
                 if isinstance(content, list):
-                    parts = [
-                        (
-                            types.Part.from_text(text=item["text"] or " ")
-                            if item["type"] == "text"
-                            else (
-                                process_image_url(item["image_url"])
-                                if item["type"] == "image_url"
-                                else process_audio_url(item["audio_url"])
+                    parts = []
+                    for item in content:
+                        if item["type"] == "text":
+                            parts.append(types.Part.from_text(text=item["text"] or " "))
+                        elif item["type"] == "image_url":
+                            image_url = item["image_url"]
+                            resolved_image = await resolve_image_url(image_url)
+                            if resolved_image is None:
+                                continue
+                            data, mime_type = resolved_image
+                            response = tool_responses.get(
+                                image_url.get("tool_result_index")
                             )
-                        )
-                        for item in content
-                    ]
+                            if response is not None and mime_type in {
+                                "image/png",
+                                "image/jpeg",
+                                "image/webp",
+                            }:
+                                if response.parts is None:
+                                    response.parts = []
+                                response.parts.append(
+                                    types.FunctionResponsePart.from_bytes(
+                                        data=data, mime_type=mime_type
+                                    )
+                                )
+                            else:
+                                parts.append(
+                                    types.Part.from_bytes(
+                                        data=data, mime_type=mime_type
+                                    )
+                                )
+                        elif item["type"] == "audio_url":
+                            parts.append(await process_audio_url(item["audio_url"]))
+                    if not parts and not (
+                        gemini_contents
+                        and isinstance(gemini_contents[-1], types.UserContent)
+                        and gemini_contents[-1].parts
+                    ):
+                        # An image-only turn whose image was skipped still needs
+                        # a non-empty UserContent for a valid request.
+                        parts = [types.Part.from_text(text=" ")]
                 else:
                     parts = [create_text_part(content)]
                 append_or_extend(gemini_contents, parts, types.UserContent)
 
             elif role == "assistant":
+                parts = []
+                tool_parts: list[types.Part] = []
+                if "tool_calls" in message:
+                    for tool in message["tool_calls"]:
+                        extra_content = tool.get("extra_content") or {}
+                        raw_google_extra = (
+                            extra_content.get("google")
+                            if isinstance(extra_content, dict)
+                            else None
+                        )
+                        google_extra = (
+                            raw_google_extra
+                            if isinstance(raw_google_extra, dict)
+                            and raw_google_extra.get("replay_origin") == replay_origin
+                            else {}
+                        )
+                        function_name = tool["function"]["name"]
+                        tool_id = tool.get("id")
+                        if tool_id:
+                            tool_call_names[tool_id] = function_name
+                        # Replay server-side tool parts unchanged (with their thought signatures).
+                        for server_side_part in google_extra.get("server_parts") or []:
+                            try:
+                                tool_parts.append(
+                                    types.Part.model_validate(server_side_part)
+                                )
+                            except Exception as e:
+                                logger.warning(
+                                    "Failed to restore Gemini server-side tool part: %s",
+                                    e,
+                                    exc_info=True,
+                                )
+                        part = types.Part.from_function_call(
+                            name=function_name,
+                            args=json.loads(tool["function"]["arguments"]),
+                        )
+                        # Official Gemini often omits id (and we fall back to name).
+                        # Only emit a distinct id so strict proxies can pair history.
+                        if (
+                            tool_id
+                            and tool_id != function_name
+                            and part.function_call is not None
+                        ):
+                            part.function_call.id = tool_id
+                        # we should set thought_signature back to part if exists
+                        # for more info about thought_signature, see:
+                        # https://ai.google.dev/gemini-api/docs/thought-signatures
+                        ts_bs64 = google_extra.get("thought_signature")
+                        if ts_bs64 and isinstance(ts_bs64, str):
+                            try:
+                                part.thought_signature = base64.b64decode(
+                                    ts_bs64, validate=True
+                                )
+                            except Exception as e:
+                                logger.warning(
+                                    "Failed to decode google gemini tool thought signature: %s",
+                                    e,
+                                    exc_info=True,
+                                )
+                        tool_parts.append(part)
+
+                    if is_gemini_3_plus and message_index > last_user_index:
+                        first_fc = next(
+                            (p for p in tool_parts if p.function_call is not None),
+                            None,
+                        )
+                        if first_fc is not None and first_fc.thought_signature is None:
+                            first_fc.thought_signature = _THOUGHT_SIGNATURE_BYPASS
+
                 if isinstance(content, str):
-                    parts = [types.Part.from_text(text=content)]
-                    append_or_extend(gemini_contents, parts, types.ModelContent)
+                    if content:
+                        parts.append(types.Part.from_text(text=content))
                 elif isinstance(content, list):
-                    parts = []
                     thinking_signature = None
                     text = ""
                     for part in content:
                         # for most cases, assistant content only contains two parts: think and text
                         if part.get("type") == "think":
-                            thinking_signature = part.get("encrypted") or None
+                            if part.get("replay_origin") == replay_origin:
+                                raw_sig = part.get("encrypted")
+                                if isinstance(raw_sig, str) and raw_sig:
+                                    thinking_signature = raw_sig
                         else:
                             text += str(part.get("text"))
 
-                    if thinking_signature and isinstance(thinking_signature, str):
+                    if thinking_signature:
                         try:
-                            thinking_signature = base64.b64decode(thinking_signature)
+                            thinking_signature = base64.b64decode(
+                                thinking_signature, validate=True
+                            )
                         except Exception as e:
                             logger.warning(
                                 f"Failed to decode google gemini thinking signature: {e}",
                                 exc_info=True,
                             )
                             thinking_signature = None
-                    parts.append(
-                        types.Part(
-                            text=text,
-                            thought_signature=thinking_signature,
+
+                    has_duplicate_thought_signature = bool(
+                        thinking_signature
+                        and any(
+                            tool_part.thought_signature == thinking_signature
+                            for tool_part in tool_parts
                         )
                     )
-                    append_or_extend(gemini_contents, parts, types.ModelContent)
-
-                elif not native_tool_enabled and "tool_calls" in message:
-                    parts = []
-                    for tool in message["tool_calls"]:
-                        part = types.Part.from_function_call(
-                            name=tool["function"]["name"],
-                            args=json.loads(tool["function"]["arguments"]),
-                        )
-                        # we should set thought_signature back to part if exists
-                        # for more info about thought_signature, see:
-                        # https://ai.google.dev/gemini-api/docs/thought-signatures
-                        if "extra_content" in tool and tool["extra_content"]:
-                            ts_bs64 = (
-                                tool["extra_content"]
-                                .get("google", {})
-                                .get("thought_signature")
+                    if has_duplicate_thought_signature:
+                        # Omit duplicate thought_signature already carried by a tool/server part.
+                        if text:
+                            parts.append(types.Part(text=text))
+                    elif text or thinking_signature:
+                        parts.append(
+                            types.Part(
+                                text=text,
+                                thought_signature=thinking_signature,
                             )
-                            if ts_bs64:
-                                part.thought_signature = base64.b64decode(ts_bs64)
-                        parts.append(part)
-                    append_or_extend(gemini_contents, parts, types.ModelContent)
-                else:
-                    logger.warning("assistant 角色的消息内容为空，已添加空格占位")
-                    if native_tool_enabled and "tool_calls" in message:
-                        logger.warning(
-                            "检测到启用Gemini原生工具，且上下文中存在函数调用，建议使用 /reset 重置上下文",
                         )
-                    parts = [types.Part.from_text(text=" ")]
-                    append_or_extend(gemini_contents, parts, types.ModelContent)
 
-            elif role == "tool" and not native_tool_enabled:
-                func_name = message.get("name", message["tool_call_id"])
-                part = types.Part.from_function_response(
+                parts.extend(tool_parts)
+
+                if not parts:
+                    parts = [types.Part.from_text(text=" ")]
+
+                append_or_extend(gemini_contents, parts, types.ModelContent)
+
+            elif role == "tool":
+                tool_call_id = message.get("tool_call_id")
+                preceding_name = tool_call_names.pop(tool_call_id, None)
+                func_name = message.get("name") or preceding_name
+                if not func_name:
+                    # Imported histories can place the result before its call.
+                    func_name = next(
+                        (
+                            tool["function"]["name"]
+                            for later in messages[message_index + 1 :]
+                            if later["role"] == "assistant"
+                            for tool in later.get("tool_calls") or []
+                            if tool.get("id") == tool_call_id
+                        ),
+                        tool_call_id,
+                    )
+                response = types.FunctionResponse(
                     name=func_name,
                     response={
                         "name": func_name,
                         "content": message["content"],
                     },
                 )
+                if tool_call_id and tool_call_id != func_name:
+                    response.id = tool_call_id
 
-                parts = [part]
-                append_or_extend(gemini_contents, parts, types.UserContent)
+                if native_tool_images:
+                    tool_responses[len(tool_responses)] = response
+                append_or_extend(
+                    gemini_contents,
+                    [types.Part(function_response=response)],
+                    types.UserContent,
+                )
+
+            if role != "tool":
+                tool_responses.clear()
 
         if gemini_contents and isinstance(gemini_contents[0], types.ModelContent):
-            gemini_contents.pop()
+            gemini_contents.pop(0)
 
         return gemini_contents
 
@@ -470,11 +748,23 @@ class ProviderGoogleGenAI(Provider):
     def _extract_usage(
         self, usage_metadata: types.GenerateContentResponseUsageMetadata
     ) -> TokenUsage:
-        """Extract usage from candidate"""
+        """Extract usage from response metadata.
+
+        `prompt_token_count` includes tokens served from cache, so subtract
+        `cached_content_token_count` to avoid double-counting cached input
+        (matching the OpenAI provider's TokenUsage accounting).
+        `candidates_token_count` excludes thinking tokens, which Gemini bills
+        as output, so add `thoughts_token_count` to the output.
+        """
+        prompt_tokens = usage_metadata.prompt_token_count or 0
+        cached = usage_metadata.cached_content_token_count or 0
         return TokenUsage(
-            input_other=usage_metadata.prompt_token_count or 0,
-            input_cached=usage_metadata.cached_content_token_count or 0,
-            output=usage_metadata.candidates_token_count or 0,
+            input_other=prompt_tokens
+            - cached
+            + (getattr(usage_metadata, "tool_use_prompt_token_count", None) or 0),
+            input_cached=cached,
+            output=(usage_metadata.candidates_token_count or 0)
+            + (getattr(usage_metadata, "thoughts_token_count", None) or 0),
         )
 
     @staticmethod
@@ -500,10 +790,11 @@ class ProviderGoogleGenAI(Provider):
         llm_response: LLMResponse,
         *,
         validate_output: bool = True,
+        replay_origin: str | None = None,
     ) -> MessageChain:
         """处理内容部分并构建消息链"""
         if not candidate.content:
-            logger.warning(f"收到的 candidate.content 为空: {candidate}")
+            logger.warning(f"Gemini candidate.content is empty: {candidate}")
             if validate_output:
                 raise EmptyModelOutputError(
                     "Gemini candidate content is empty. "
@@ -516,22 +807,22 @@ class ProviderGoogleGenAI(Provider):
         result_parts: list[types.Part] | None = candidate.content.parts
 
         if finish_reason == types.FinishReason.SAFETY:
-            raise Exception("模型生成内容未通过 Gemini 平台的安全检查")
+            raise Exception("The model output failed Gemini platform safety checks.")
 
         if finish_reason in {
             types.FinishReason.PROHIBITED_CONTENT,
             types.FinishReason.SPII,
             types.FinishReason.BLOCKLIST,
         }:
-            raise Exception("模型生成内容违反 Gemini 平台政策")
+            raise Exception("The model output violates Gemini platform policy.")
 
         # 防止旧版本SDK不存在IMAGE_SAFETY
         if hasattr(types.FinishReason, "IMAGE_SAFETY"):
             if finish_reason == types.FinishReason.IMAGE_SAFETY:
-                raise Exception("模型生成内容违反 Gemini 平台政策")
+                raise Exception("The model output violates Gemini platform policy.")
 
         if not result_parts:
-            logger.warning(f"收到的 candidate.content.parts 为空: {candidate}")
+            logger.warning(f"Gemini candidate.content.parts is empty: {candidate}")
             if validate_output:
                 raise EmptyModelOutputError(
                     "Gemini candidate content parts are empty. "
@@ -555,7 +846,16 @@ class ProviderGoogleGenAI(Provider):
             and part.inline_data.mime_type.startswith("image/")
             for part in result_parts
         ):
-            chain.append(Comp.Plain("这是图片"))
+            chain.append(
+                Comp.Plain(
+                    translate(
+                        "gemini_image_fallback",
+                        locale=get_config_locale(astrbot_config),
+                    )
+                )
+            )
+        origin = replay_origin or self.get_replay_origin()
+        server_side_parts: list[dict] = []
         for part in result_parts:
             # Skip thinking parts — their text is already captured via
             # _extract_reasoning_content above.  Including them here would
@@ -579,7 +879,10 @@ class ProviderGoogleGenAI(Provider):
                 if part.thought_signature:
                     ts_bs64 = base64.b64encode(part.thought_signature).decode("utf-8")
                     llm_response.tools_call_extra_content[tool_call_id] = {
-                        "google": {"thought_signature": ts_bs64}
+                        "google": {
+                            "thought_signature": ts_bs64,
+                            "replay_origin": origin,
+                        }
                     }
 
             if (
@@ -590,9 +893,25 @@ class ProviderGoogleGenAI(Provider):
             ):
                 chain.append(Comp.Image.fromBytes(part.inline_data.data))
 
-            if ts := part.thought_signature:
-                # only keep the last thinking signature
+            if any(getattr(part, attr, None) for attr in _SERVER_SIDE_PART_ATTRS):
+                server_side_parts.append(
+                    part.model_dump(exclude_none=True, mode="json")
+                )
+            elif ts := part.thought_signature:
+                # Only keep the last thinking signature from non-server-side parts.
                 llm_response.reasoning_signature = base64.b64encode(ts).decode("utf-8")
+                llm_response.replay_origin = origin
+
+        # Store server-side parts on the first custom tool call for replay.
+        if server_side_parts and llm_response.tools_call_ids:
+            google_extra = llm_response.tools_call_extra_content.setdefault(
+                llm_response.tools_call_ids[0], {}
+            ).setdefault("google", {})
+            google_extra["replay_origin"] = origin
+            google_extra["server_parts"] = [
+                *server_side_parts,
+                *(google_extra.get("server_parts") or []),
+            ]
         chain_result = MessageChain(chain=chain)
         llm_response.result_chain = chain_result
         if validate_output:
@@ -603,21 +922,33 @@ class ProviderGoogleGenAI(Provider):
             )
         return chain_result
 
-    async def _query(self, payloads: dict, tools: ToolSet | None) -> LLMResponse:
+    async def _query(
+        self,
+        payloads: dict,
+        tools: ToolSet | None,
+        *,
+        request_max_retries: int | None = None,
+        conversation_id: str | None = None,
+        client=None,
+    ) -> LLMResponse:
         """非流式请求 Gemini API"""
+        client = client if client is not None else self.client
+        if client is None:
+            raise RuntimeError("Gemini client is closed.")
         system_instruction = next(
             (msg["content"] for msg in payloads["messages"] if msg["role"] == "system"),
             None,
         )
 
         model = payloads.get("model", self.get_model())
+        replay_origin = self.get_replay_origin(model=model)
 
         modalities = ["TEXT"]
         if self.provider_config.get("gm_resp_image_modal", False):
             modalities.append("IMAGE")
 
-        conversation = self._prepare_conversation(payloads)
-        temperature = payloads.get("temperature", 0.7)
+        conversation = await self._prepare_conversation(payloads)
+        recitation_retries = 0
 
         result: types.GenerateContentResponse | None = None
         while True:
@@ -628,25 +959,39 @@ class ProviderGoogleGenAI(Provider):
                     payloads.get("tool_choice", "auto"),
                     system_instruction,
                     modalities,
-                    temperature,
+                    conversation_id,
                 )
-                result = await self.client.models.generate_content(
-                    model=model,
-                    contents=cast(types.ContentListUnion, conversation),
-                    config=config,
-                )
+                async with chat_request(
+                    self,
+                    "Gemini",
+                    model,
+                    lambda: client.models.generate_content(
+                        model=model,
+                        contents=cast(types.ContentListUnion, conversation),
+                        config=config,
+                    ),
+                    conversation_id=conversation_id,
+                    max_attempts=request_max_retries,
+                ) as (result, request):
+                    if result.usage_metadata is not None:
+                        request.usage = self._extract_usage(result.usage_metadata)
                 logger.debug(f"genai result: {result}")
 
                 if not result.candidates:
-                    logger.error(f"请求失败, 返回的 candidates 为空: {result}")
-                    raise Exception("请求失败, 返回的 candidates 为空。")
+                    logger.error(
+                        f"Gemini request failed: candidates is empty: {result}"
+                    )
+                    raise Exception("Gemini request failed: candidates is empty.")
 
                 if result.candidates[0].finish_reason == types.FinishReason.RECITATION:
-                    if temperature > 2:
-                        raise Exception("温度参数已超过最大值2，仍然发生recitation")
-                    temperature += 0.2
+                    if recitation_retries >= 2:
+                        raise Exception(
+                            "Gemini recitation still occurred after 2 retries."
+                        )
+                    recitation_retries += 1
                     logger.warning(
-                        f"发生了recitation，正在提高温度至{temperature:.1f}重试...",
+                        "Gemini recitation detected; retrying with unchanged generation parameters (%s/2).",
+                        recitation_retries,
                     )
                     continue
 
@@ -657,11 +1002,13 @@ class ProviderGoogleGenAI(Provider):
                     e.message = ""
                 if "Developer instruction is not enabled" in e.message:
                     logger.warning(
-                        f"{model} 不支持 system prompt，已自动去除(影响人格设置)",
+                        f"{model} does not support system prompts; removing it automatically. This may affect persona settings.",
                     )
                     system_instruction = None
                 elif "Function calling is not enabled" in e.message:
-                    logger.warning(f"{model} 不支持函数调用，已自动去除")
+                    logger.warning(
+                        f"{model} does not support function calling; removing tools automatically."
+                    )
                     tools = None
                 elif (
                     "Multi-modal output is not supported" in e.message
@@ -670,7 +1017,7 @@ class ProviderGoogleGenAI(Provider):
                     or "only supports text output" in e.message
                 ):
                     logger.warning(
-                        f"{model} 不支持多模态输出，降级为文本模态",
+                        f"{model} does not support multimodal output; falling back to TEXT modality.",
                     )
                     modalities = ["TEXT"]
                 else:
@@ -682,119 +1029,203 @@ class ProviderGoogleGenAI(Provider):
         llm_response.result_chain = self._process_content_parts(
             result.candidates[0],
             llm_response,
+            replay_origin=replay_origin,
         )
         llm_response.id = result.response_id
         if result.usage_metadata:
             llm_response.usage = self._extract_usage(result.usage_metadata)
+            # Internal thinking is billed, but its tokens are not replayed as history.
+            llm_response.context_token_usage = llm_response.usage.total - (
+                result.usage_metadata.thoughts_token_count or 0
+            )
         return llm_response
 
     async def _query_stream(
         self,
         payloads: dict,
         tools: ToolSet | None,
+        *,
+        request_max_retries: int | None = None,
+        conversation_id: str | None = None,
+        client=None,
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式请求 Gemini API"""
+        client = client if client is not None else self.client
+        if client is None:
+            raise RuntimeError("Gemini client is closed.")
         system_instruction = next(
             (msg["content"] for msg in payloads["messages"] if msg["role"] == "system"),
             None,
         )
         model = payloads.get("model", self.get_model())
-        conversation = self._prepare_conversation(payloads)
-
-        result = None
-        while True:
-            try:
-                config = await self._prepare_query_config(
-                    payloads,
-                    tools,
-                    payloads.get("tool_choice", "auto"),
-                    system_instruction,
-                )
-                result = await self.client.models.generate_content_stream(
-                    model=model,
-                    contents=cast(types.ContentListUnion, conversation),
-                    config=config,
-                )
-                break
-            except APIError as e:
-                if e.message is None:
-                    e.message = ""
-                if "Developer instruction is not enabled" in e.message:
-                    logger.warning(
-                        f"{model} 不支持 system prompt，已自动去除(影响人格设置)",
-                    )
-                    system_instruction = None
-                elif "Function calling is not enabled" in e.message:
-                    logger.warning(f"{model} 不支持函数调用，已自动去除")
-                    tools = None
-                else:
-                    raise
-                continue
+        replay_origin = self.get_replay_origin(model=model)
+        conversation = await self._prepare_conversation(payloads)
 
         # Accumulate the complete response text for the final response
         accumulated_text = ""
         accumulated_reasoning = ""
         final_response = None
+        tool_response = None
+        context_token_usage = None
+        finished = False
+        # Buffer server-side tool parts until a custom tool call is emitted.
+        pending_server_side_parts: list[dict] = []
 
-        async for chunk in result:
-            llm_response = LLMResponse("assistant", is_chunk=True)
-
-            if not chunk.candidates:
-                logger.warning(f"收到的 chunk 中 candidates 为空: {chunk}")
-                continue
-            if not chunk.candidates[0].content:
-                logger.warning(f"收到的 chunk 中 content 为空: {chunk}")
-                continue
-
-            if chunk.candidates[0].content.parts and any(
-                part.function_call for part in chunk.candidates[0].content.parts
-            ):
-                llm_response = LLMResponse("assistant", is_chunk=False)
-                llm_response.raw_completion = chunk
-                llm_response.result_chain = self._process_content_parts(
-                    chunk.candidates[0],
-                    llm_response,
-                    validate_output=False,
-                )
-                llm_response.id = chunk.response_id
-                if chunk.usage_metadata:
-                    llm_response.usage = self._extract_usage(chunk.usage_metadata)
-                yield llm_response
-                return
-
-            _f = False
-
-            # 提取 reasoning content
-            reasoning = self._extract_reasoning_content(chunk.candidates[0])
-            if reasoning:
-                _f = True
-                accumulated_reasoning += reasoning
-                llm_response.reasoning_content = reasoning
-            if chunk.text:
-                _f = True
-                accumulated_text += chunk.text
-                llm_response.result_chain = MessageChain(chain=[Comp.Plain(chunk.text)])
-            if _f:
-                yield llm_response
-
-            if chunk.candidates[0].finish_reason:
-                # Process the final chunk for potential tool calls or other content
-                if chunk.candidates[0].content.parts:
-                    final_response = LLMResponse("assistant", is_chunk=False)
-                    final_response.raw_completion = chunk
-                    final_response.result_chain = self._process_content_parts(
-                        chunk.candidates[0],
-                        final_response,
-                        validate_output=False,
+        async with AsyncExitStack() as request_stack:
+            while True:
+                try:
+                    config = await self._prepare_query_config(
+                        payloads,
+                        tools,
+                        payloads.get("tool_choice", "auto"),
+                        system_instruction,
+                        conversation_id=conversation_id,
                     )
-                    final_response.id = chunk.response_id
-                    if chunk.usage_metadata:
-                        final_response.usage = self._extract_usage(chunk.usage_metadata)
-                break
+                    result, request = await request_stack.enter_async_context(
+                        chat_request(
+                            self,
+                            "Gemini",
+                            model,
+                            lambda: client.models.generate_content_stream(
+                                model=model,
+                                contents=cast(types.ContentListUnion, conversation),
+                                config=config,
+                            ),
+                            conversation_id=conversation_id,
+                            max_attempts=request_max_retries,
+                            streaming=True,
+                        )
+                    )
+                    break
+                except APIError as e:
+                    if e.message is None:
+                        e.message = ""
+                    if "Developer instruction is not enabled" in e.message:
+                        logger.warning(
+                            f"{model} does not support system prompts; removing it automatically. This may affect persona settings.",
+                        )
+                        system_instruction = None
+                    elif "Function calling is not enabled" in e.message:
+                        logger.warning(
+                            f"{model} does not support function calling; removing tools automatically."
+                        )
+                        tools = None
+                    else:
+                        raise
+                    continue
+
+            async for chunk in result:
+                if chunk.usage_metadata is not None:
+                    request.usage = self._extract_usage(chunk.usage_metadata)
+                    context_token_usage = request.usage.total - (
+                        chunk.usage_metadata.thoughts_token_count or 0
+                    )
+                # Some endpoints send their final usage in a metadata-only frame.
+                if finished:
+                    continue
+                llm_response = LLMResponse("assistant", is_chunk=True)
+
+                if not chunk.candidates:
+                    logger.warning(f"Gemini stream chunk has empty candidates: {chunk}")
+                    continue
+                if not chunk.candidates[0].content:
+                    logger.warning(f"Gemini stream chunk has empty content: {chunk}")
+                    continue
+
+                chunk_parts = chunk.candidates[0].content.parts or []
+
+                if chunk_parts and any(part.function_call for part in chunk_parts):
+                    llm_response = LLMResponse("assistant", is_chunk=False)
+                    llm_response.raw_completion = chunk
+                    llm_response.result_chain = self._process_content_parts(
+                        chunk.candidates[0],
+                        llm_response,
+                        validate_output=False,
+                        replay_origin=replay_origin,
+                    )
+                    # Prepend earlier server-side parts so replay keeps response order.
+                    if pending_server_side_parts and llm_response.tools_call_ids:
+                        google_extra = llm_response.tools_call_extra_content.setdefault(
+                            llm_response.tools_call_ids[0], {}
+                        ).setdefault("google", {})
+                        google_extra["replay_origin"] = replay_origin
+                        google_extra["server_parts"] = [
+                            *pending_server_side_parts,
+                            *(google_extra.get("server_parts") or []),
+                        ]
+                    # This response replaces the whole turn in conversation
+                    # history, so keep the narration and reasoning that were
+                    # already streamed before the tool call. Dropping them made
+                    # the user-visible text missing from history.
+                    if accumulated_text or accumulated_reasoning:
+                        parts = list(llm_response.result_chain.chain or [])
+                        if accumulated_text:
+                            parts.insert(0, Comp.Plain(accumulated_text))
+                            llm_response.result_chain = MessageChain(chain=parts)
+                        if accumulated_reasoning:
+                            # _process_content_parts already stored the reasoning
+                            # that came with the tool-call chunk itself, so append
+                            # to it instead of overwriting that part.
+                            llm_response.reasoning_content = accumulated_reasoning + (
+                                llm_response.reasoning_content or ""
+                            )
+                    llm_response.id = chunk.response_id
+                    request.mark_first_token()
+                    tool_response = llm_response
+                    finished = True
+                    continue
+
+                pending_server_side_parts.extend(
+                    part.model_dump(exclude_none=True, mode="json")
+                    for part in chunk_parts
+                    if any(
+                        getattr(part, attr, None) for attr in _SERVER_SIDE_PART_ATTRS
+                    )
+                )
+                _f = False
+
+                # 提取 reasoning content
+                reasoning = self._extract_reasoning_content(chunk.candidates[0])
+                if reasoning:
+                    _f = True
+                    accumulated_reasoning += reasoning
+                    llm_response.reasoning_content = reasoning
+                if chunk.text:
+                    _f = True
+                    accumulated_text += chunk.text
+                    llm_response.result_chain = MessageChain(
+                        chain=[Comp.Plain(chunk.text)]
+                    )
+                if _f:
+                    request.mark_first_token()
+                    yield llm_response
+
+                if chunk.candidates[0].finish_reason:
+                    # Process the final chunk for potential tool calls or other content
+                    if chunk.candidates[0].content.parts:
+                        final_response = LLMResponse("assistant", is_chunk=False)
+                        final_response.raw_completion = chunk
+                        final_response.result_chain = self._process_content_parts(
+                            chunk.candidates[0],
+                            final_response,
+                            validate_output=False,
+                            replay_origin=replay_origin,
+                        )
+                        final_response.id = chunk.response_id
+                    finished = True
+
+        if tool_response is not None:
+            tool_response.usage = request.usage
+            tool_response.context_token_usage = context_token_usage
+            yield tool_response
+            return
 
         # Yield final complete response with accumulated text
         if not final_response:
             final_response = LLMResponse("assistant", is_chunk=False)
+
+        final_response.usage = request.usage
+        final_response.context_token_usage = context_token_usage
 
         # Set the complete accumulated reasoning in the final response
         if accumulated_reasoning:
@@ -827,8 +1258,10 @@ class ProviderGoogleGenAI(Provider):
         model=None,
         extra_user_content_parts=None,
         tool_choice: Literal["auto", "required"] = "auto",
+        request_max_retries: int | None = None,
         **kwargs,
     ) -> LLMResponse:
+        conversation_id = kwargs.pop("conversation_id", None)
         if contexts is None:
             contexts = []
         new_record = None
@@ -867,14 +1300,27 @@ class ProviderGoogleGenAI(Provider):
         keys = self.api_keys.copy()
 
         for _ in range(retry):
+            # Keep the credential and SDK client paired if another request
+            # rotates the provider while this attempt is in flight.
+            request_key = self.chosen_api_key
+            request_client = self.client
             try:
-                return await self._query(payloads, func_tool)
+                query_kwargs = {}
+                if conversation_id:
+                    query_kwargs["conversation_id"] = conversation_id
+                return await self._query(
+                    payloads,
+                    func_tool,
+                    request_max_retries=request_max_retries,
+                    client=request_client,
+                    **query_kwargs,
+                )
             except APIError as e:
-                if await self._handle_api_error(e, keys):
+                if await self._handle_api_error(e, keys, request_key):
                     continue
                 break
 
-        raise Exception("请求失败。")
+        raise Exception("Gemini request failed.")
 
     async def text_chat_stream(
         self,
@@ -887,10 +1333,13 @@ class ProviderGoogleGenAI(Provider):
         system_prompt=None,
         tool_calls_result=None,
         model=None,
-        extra_user_content_parts=None,
         tool_choice: Literal["auto", "required"] = "auto",
+        request_max_retries: int | None = None,
+        *,
+        extra_user_content_parts=None,
         **kwargs,
     ) -> AsyncGenerator[LLMResponse, None]:
+        conversation_id = kwargs.pop("conversation_id", None)
         if contexts is None:
             contexts = []
         new_record = None
@@ -929,18 +1378,38 @@ class ProviderGoogleGenAI(Provider):
         keys = self.api_keys.copy()
 
         for _ in range(retry):
+            request_key = self.chosen_api_key
+            request_client = self.client
             try:
-                async for response in self._query_stream(payloads, func_tool):
-                    yield response
+                query_kwargs = {}
+                if conversation_id:
+                    query_kwargs["conversation_id"] = conversation_id
+                async with aclosing(
+                    self._query_stream(
+                        payloads,
+                        func_tool,
+                        request_max_retries=request_max_retries,
+                        client=request_client,
+                        **query_kwargs,
+                    )
+                ) as responses:
+                    async for response in responses:
+                        yield response
                 break
             except APIError as e:
-                if await self._handle_api_error(e, keys):
+                if await self._handle_api_error(e, keys, request_key):
                     continue
                 break
 
     async def get_models(self):
+        client = self.client
+        if client is None:
+            raise RuntimeError("Gemini client is closed.")
         try:
-            models = await self.client.models.list()
+            models = await retry_provider_request(
+                "Gemini",
+                lambda: client.models.list(),
+            )
             return [
                 m.name.replace("models/", "")
                 for m in models
@@ -949,7 +1418,7 @@ class ProviderGoogleGenAI(Provider):
                 and m.name
             ]
         except APIError as e:
-            raise Exception(f"获取模型列表失败: {e.message}")
+            raise Exception(f"Failed to fetch Gemini model list: {e.message}")
 
     def get_current_key(self) -> str:
         return self.chosen_api_key
@@ -971,57 +1440,37 @@ class ProviderGoogleGenAI(Provider):
         """组装上下文。"""
 
         async def resolve_image_part(image_url: str) -> dict | None:
-            if image_url.startswith("http"):
-                image_path = await download_image_by_url(image_url)
-                image_data = await self.encode_image_bs64(image_path)
-            elif image_url.startswith("file:///"):
-                image_path = image_url.replace("file:///", "")
-                image_data = await self.encode_image_bs64(image_path)
-            else:
-                image_data = await self.encode_image_bs64(image_url)
+            image_data = await resolve_media_ref_to_base64_data(
+                image_url,
+                media_type="image",
+            )
             if not image_data:
-                logger.warning(f"图片 {image_url} 得到的结果为空，将忽略。")
+                logger.warning("Image preprocessing returned no data; ignoring it.")
                 return None
             return {
                 "type": "image_url",
-                "image_url": {"url": image_data},
+                "image_url": {"url": image_data.to_data_url()},
             }
 
         async def resolve_audio_part(audio_path: str) -> dict | None:
-            if audio_path.startswith("http"):
-                suffix = Path(urlparse(audio_path).path).suffix or ".wav"
-                temp_dir = Path(get_astrbot_temp_path())
-                temp_dir.mkdir(parents=True, exist_ok=True)
-                resolved_path = str(
-                    temp_dir / f"provider_audio_{uuid.uuid4().hex}{suffix}"
-                )
-                await download_file(audio_path, resolved_path)
-            elif audio_path.startswith("file:///"):
-                resolved_path = audio_path.replace("file:///", "")
-            else:
-                resolved_path = audio_path
-
-            suffix = Path(resolved_path).suffix.lower()
-            if suffix != ".mp3":
-                resolved_path = await ensure_wav(resolved_path)
-                suffix = ".wav"
-
             try:
-                audio_bytes = Path(resolved_path).read_bytes()
-            except OSError as exc:
+                audio_data = await resolve_media_ref_to_base64_data(
+                    audio_path,
+                    media_type="audio",
+                    strict=True,
+                )
+            except Exception as exc:
                 logger.warning(
-                    f"Failed to read audio file {resolved_path}, skipping. Error: {exc}"
+                    "Audio preprocessing failed; ignoring it. Error: %s", exc
                 )
                 return None
 
-            mime_type = {
-                ".wav": "audio/wav",
-                ".mp3": "audio/mp3",
-            }.get(suffix, "audio/wav")
-            audio_data = base64.b64encode(audio_bytes).decode("utf-8")
+            if not audio_data:
+                logger.warning("Audio preprocessing returned no data; ignoring it.")
+                return None
             return {
                 "type": "audio_url",
-                "audio_url": {"url": f"data:{mime_type};base64,{audio_data}"},
+                "audio_url": {"url": audio_data.to_data_url()},
             }
 
         # 构建内容块列表
@@ -1053,7 +1502,9 @@ class ProviderGoogleGenAI(Provider):
                     if audio_part:
                         content_blocks.append(audio_part)
                 else:
-                    raise ValueError(f"不支持的额外内容块类型: {type(part)}")
+                    raise ValueError(
+                        f"Unsupported extra content part type: {type(part)}"
+                    )
 
         # 3. 图片内容
         if image_urls:
@@ -1084,11 +1535,16 @@ class ProviderGoogleGenAI(Provider):
 
     async def encode_image_bs64(self, image_url: str) -> str:
         """将图片转换为 base64"""
-        if image_url.startswith("base64://"):
-            return image_url.replace("base64://", "data:image/jpeg;base64,")
-        with open(image_url, "rb") as f:
-            image_bs64 = base64.b64encode(f.read()).decode("utf-8")
-            return "data:image/jpeg;base64," + image_bs64
+        image_data = await resolve_media_ref_to_base64_data(
+            image_url,
+            media_type="image",
+            strict=True,
+        )
+        if image_data is None:
+            raise RuntimeError(
+                f"Failed to encode image data: {describe_media_ref(image_url)}"
+            )
+        return image_data.to_data_url()
 
     async def _close_httpx_client(self, client: httpx.AsyncClient | None) -> None:
         """Safely close an httpx.AsyncClient, swallowing errors for idempotency."""
@@ -1111,9 +1567,5 @@ class ProviderGoogleGenAI(Provider):
                 pass
             self.client = None
 
-        # Close all tracked httpx clients (stale + current).
-        for client in self._stale_http_clients:
-            await self._close_httpx_client(client)
-        self._stale_http_clients.clear()
         await self._close_httpx_client(self._http_client)
         self._http_client = None

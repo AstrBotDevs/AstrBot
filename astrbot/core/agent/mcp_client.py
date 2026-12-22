@@ -1,5 +1,7 @@
 import asyncio
 import copy
+import hashlib
+import importlib.metadata as importlib_metadata
 import logging
 import os
 import re
@@ -9,10 +11,13 @@ from datetime import timedelta
 from pathlib import Path, PureWindowsPath
 from typing import Any, Generic
 
+import httpx
+from packaging.version import Version
 from tenacity import (
+    RetryCallState,
     before_sleep_log,
     retry,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential,
 )
@@ -92,22 +97,68 @@ _DENIED_DOCKER_ARGS = frozenset(
     }
 )
 _STDIO_ALLOWLIST_ENV = "ASTRBOT_MCP_STDIO_ALLOWED_COMMANDS"
+_MCP_RECONNECT_ERROR_MESSAGES = (
+    "session terminated",
+    "session was terminated",
+)
+
+
+def _is_mcp_reconnect_error(exc: BaseException) -> bool:
+    """Check whether an MCP tool-call failure should trigger a reconnect.
+
+    A broken stdio pipe surfaces as ``anyio.ClosedResourceError``; a
+    streamable-HTTP server may report the same condition as a generic error
+    whose message mentions the terminated session; and a wedged server makes
+    the call hit its read deadline (``TimeoutError`` or an ``McpError`` whose
+    code is ``httpx.codes.REQUEST_TIMEOUT``). Anything else (business errors,
+    upstream 5xx) must not trigger a reconnect.
+
+    Args:
+        exc: The exception raised by the MCP session call.
+
+    Returns:
+        True if the exception indicates a terminated or wedged MCP session
+        and a reconnect is warranted.
+    """
+    if "anyio" in globals() and isinstance(exc, anyio.ClosedResourceError):
+        return True
+    if isinstance(exc, TimeoutError):
+        return True
+    if McpError is not None and isinstance(exc, McpError):
+        error = getattr(exc, "error", None)
+        if error is not None and error.code == httpx.codes.REQUEST_TIMEOUT:
+            return True
+    message = str(exc).lower()
+    return any(marker in message for marker in _MCP_RECONNECT_ERROR_MESSAGES)
+
 
 try:
     import anyio
     import mcp
     from mcp.client.sse import sse_client
+    from mcp.shared.exceptions import McpError
 except (ModuleNotFoundError, ImportError):
     logger.warning(
         "Warning: Missing 'mcp' dependency, MCP services will be unavailable."
     )
+    McpError = None  # type: ignore[assignment, unused-ignore]
+
+streamable_http_client_legacy = None
+streamable_http_client = None
 
 try:
-    from mcp.client.streamable_http import streamablehttp_client
-except (ModuleNotFoundError, ImportError):
-    logger.warning(
-        "Warning: Missing 'mcp' dependency or MCP library version too old, Streamable HTTP connection unavailable.",
+    from mcp.client.streamable_http import (
+        streamablehttp_client as streamable_http_client_legacy,
     )
+except (ModuleNotFoundError, ImportError):
+    try:
+        from mcp.client.streamable_http import (
+            streamable_http_client as streamable_http_client,
+        )
+    except (ModuleNotFoundError, ImportError):
+        logger.warning(
+            "Warning: Missing 'mcp' dependency or MCP library version too old, Streamable HTTP connection unavailable.",
+        )
 
 
 def _prepare_config(config: dict) -> dict:
@@ -320,7 +371,7 @@ async def _quick_test_mcp_connection(config: dict) -> tuple[bool, str]:
                         return True, ""
                     return False, f"HTTP {response.status}: {response.reason}"
 
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return False, f"Connection timeout: {timeout} seconds"
     except Exception as e:
         return False, f"{e!s}"
@@ -343,15 +394,31 @@ def _normalize_mcp_input_schema(schema: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(node, dict):
             return node
 
-        normalized = {key: _normalize(value) for key, value in node.items()}
+        normalized = {}
+        for key, value in node.items():
+            if key in {"const", "enum", "default", "examples"}:
+                # Instance data can itself contain keys like properties and required.
+                normalized[key] = value
+            elif key in {
+                "properties",
+                "patternProperties",
+                "$defs",
+                "definitions",
+                "dependentSchemas",
+                "dependencies",
+            } and isinstance(value, dict):
+                # The keys here are names, even when a property is called "default".
+                normalized[key] = {
+                    name: _normalize(subschema) for name, subschema in value.items()
+                }
+            else:
+                normalized[key] = _normalize(value)
 
         properties = normalized.get("properties")
         if isinstance(properties, dict):
-            original_properties = (
-                node.get("properties")
-                if isinstance(node.get("properties"), dict)
-                else {}
-            )
+            original_properties = node.get("properties")
+            if not isinstance(original_properties, dict):
+                original_properties = {}
             required = normalized.get("required")
             required_list = required[:] if isinstance(required, list) else []
 
@@ -383,10 +450,16 @@ def _normalize_mcp_input_schema(schema: dict[str, Any]) -> dict[str, Any]:
 
 class MCPClient:
     def __init__(self) -> None:
-        # Initialize session and client objects
         self.session: mcp.ClientSession | None = None
-        self.exit_stack = AsyncExitStack()
-        self._old_exit_stacks: list[AsyncExitStack] = []  # Track old stacks for cleanup
+
+        # Each connection runs in its own task so that anyio cancel scopes
+        # are always exited from the task that entered them, preventing
+        #   RuntimeError: Attempted to exit cancel scope in a different task
+        self._connection_task: asyncio.Task | None = None
+        self._old_connection_tasks: list[asyncio.Task] = []
+
+        # Internal; managed exclusively by _run_connection.
+        self.exit_stack: AsyncExitStack | None = None
 
         self.name: str | None = None
         self.active: bool = True
@@ -394,28 +467,158 @@ class MCPClient:
         self.server_errlogs: list[str] = []
         self.running_event = asyncio.Event()
 
-        # Store connection config for reconnection
         self._mcp_server_config: dict | None = None
         self._server_name: str | None = None
         self._reconnect_lock = asyncio.Lock()  # Lock for thread-safe reconnection
-        self._reconnecting: bool = False  # For logging and debugging
+        self._reconnecting: bool = False
+
+    async def _run_connection(
+        self,
+        mcp_server_config: dict,
+        name: str,
+        ready: asyncio.Future,
+    ) -> None:
+        """Own the full lifetime of one MCP connection.
+
+        This coroutine is always run inside a dedicated asyncio.Task
+        (_connection_task).  Because *this task* is the one that enters every
+        anyio cancel scope (via sse_client / streamablehttp_client), anyio's
+        _host_task check is always satisfied when the stack is later closed —
+        either in the task's own finally block (normal path) or when the task
+        is cancelled from outside (cleanup / reconnect path).
+
+        This avoids the
+            RuntimeError: Attempted to exit cancel scope in a different task
+        that previously occurred when aclose() was called from a different task
+        or from the asyncio async-generator GC finalizer.
+        """
+        # Capture the stack in a local variable so that if self.exit_stack is
+        # overwritten by a concurrent _run_connection (during reconnect), this
+        # task's finally block still closes only the resources it opened.
+        stack = self.exit_stack = AsyncExitStack()
+        try:
+            try:
+                await self._do_connect(mcp_server_config, name)
+            except Exception as exc:
+                if not ready.done():
+                    ready.set_exception(exc)
+                raise
+            else:
+                if not ready.done():
+                    ready.set_result(None)
+            # Hold the connection open until cancelled.
+            await asyncio.Event().wait()
+        finally:
+            try:
+                await stack.aclose()
+            except Exception as e:
+                logger.debug(f"Error closing exit stack for {name}: {e}")
+            # Clear the instance reference only if it still points to this task's
+            # stack; a concurrent reconnect may have already replaced it.
+            if self.exit_stack is stack:
+                self.exit_stack = None
+            # Guard against the task exiting before ready was resolved.
+            if not ready.done():
+                ready.set_exception(RuntimeError("Connection task exited early"))
 
     async def connect_to_server(self, mcp_server_config: dict, name: str) -> None:
-        """Connect to MCP server
+        """Connect to MCP server by spawning a dedicated owner task.
+
+        The owner task (_connection_task) holds the AsyncExitStack and all
+        anyio cancel scopes for the lifetime of this connection.  To disconnect,
+        cancel _connection_task — the finally block in _run_connection will call
+        aclose() from within the correct task context.
 
         If `url` parameter exists:
             1. When transport is specified as `streamable_http`, use Streamable HTTP connection.
             2. When transport is specified as `sse`, use SSE connection.
             3. If not specified, default to SSE connection to MCP service.
 
+        An initial connection failure is retried once.  Reconnects already have
+        their own bounded retry in call_tool_with_reconnect(), so a reconnect
+        attempt only opens one new connection here.
+
         Args:
             mcp_server_config (dict): Configuration for the MCP server. See https://modelcontextprotocol.io/quickstart/server
 
+        Raises:
+            RuntimeError: If the installed mcp SDK is the 2.x line, which this
+                client cannot drive.
+            Exception: The connection still fails after the initial retry.
         """
-        # Store config for reconnection
+        # mcp 2.x renamed Tool.inputSchema to input_schema and takes float
+        # timeout seconds instead of timedelta, so the 1.x client code below
+        # cannot drive a server on 2.x. Plugin dependencies share this
+        # environment and can upgrade mcp past the core pin, so name the
+        # version here instead of surfacing a per-server initialization
+        # timeout for a cause the log never explains.
+        try:
+            installed_mcp_version = importlib_metadata.version("mcp")
+        except importlib_metadata.PackageNotFoundError:
+            installed_mcp_version = None
+        if (
+            installed_mcp_version is not None
+            and Version(installed_mcp_version).major >= 2
+        ):
+            raise RuntimeError(
+                f"Unsupported MCP SDK version: mcp {installed_mcp_version} is "
+                "installed; this client drives the mcp 1.x API and cannot use "
+                "the mcp 2.x line. MCP servers stay unavailable until a "
+                'supported release is installed (pip install "mcp>=1.8.0,<2").'
+            )
+
         self._mcp_server_config = mcp_server_config
         self._server_name = name
 
+        max_attempts = 1 if self._reconnecting else 2
+        for attempt in range(max_attempts):
+            ready: asyncio.Future = asyncio.get_running_loop().create_future()
+
+            # Defensively cancel any existing connection task that was not cleaned
+            # up before this call (e.g. if connect_to_server is called twice).
+            if self._connection_task and not self._connection_task.done():
+                self._cancel_connection_task(self._connection_task)
+                self._connection_task = None
+
+            self._connection_task = asyncio.create_task(
+                self._run_connection(mcp_server_config, name, ready),
+                name=f"mcp-conn:{name}",
+            )
+
+            try:
+                await ready
+                return
+            except asyncio.CancelledError:
+                # Caller was cancelled while waiting — tear down the connection task.
+                # cancel() is asynchronous; the task will not finish until the next
+                # event-loop iteration, so we track it in _old_connection_tasks so
+                # that cleanup() can await it later.
+                if self._connection_task and not self._connection_task.done():
+                    self._cancel_connection_task(self._connection_task)
+                self._connection_task = None
+                raise
+            except Exception as exc:
+                # _do_connect raised; the connection task's finally block may still
+                # be running (e.g. awaiting stack.aclose()).  Track it so that
+                # cleanup() can await it, but do NOT cancel it — we want the
+                # finally block to finish cleaning up resources naturally.
+                if self._connection_task and not self._connection_task.done():
+                    self._old_connection_tasks.append(self._connection_task)
+                self._connection_task = None
+                self.session = None
+
+                if attempt + 1 < max_attempts:
+                    logger.warning(
+                        f"Initial connection to MCP server {name} failed, retrying once: {exc}"
+                    )
+                    await asyncio.sleep(1)
+                    continue
+                raise
+
+    async def _do_connect(self, mcp_server_config: dict, name: str) -> None:
+        """Internal: perform the actual connection inside _run_connection's task."""
+        # exit_stack is always set by _run_connection before _do_connect is called.
+        assert self.exit_stack is not None
         cfg = _prepare_config(mcp_server_config.copy())
 
         def logging_callback(
@@ -428,16 +631,36 @@ class MCPClient:
                     self.server_errlogs.append(log_msg)
 
         if "url" in cfg:
-            success, error_msg = await _quick_test_mcp_connection(cfg)
+            configured_transport = cfg.get("transport") or cfg.get("type")
+            transport_type = configured_transport or "streamable_http"
+            success, error_msg = await _quick_test_mcp_connection(
+                {**cfg, "transport": transport_type}
+            )
+            # An endpoint that rejects Streamable HTTP's POST may serve legacy
+            # SSE via GET instead. Authentication and network errors propagate.
+            if (
+                not configured_transport
+                and not success
+                and error_msg.startswith(
+                    (
+                        "HTTP 400:",
+                        "HTTP 404:",
+                        "HTTP 405:",
+                        "HTTP 406:",
+                        "HTTP 415:",
+                        "HTTP 422:",
+                        "HTTP 501:",
+                    )
+                )
+            ):
+                transport_type = "sse"
+                success, sse_error = await _quick_test_mcp_connection(
+                    {**cfg, "transport": transport_type}
+                )
+                if not success:
+                    error_msg = f"Streamable HTTP: {error_msg}. SSE: {sse_error}"
             if not success:
                 raise Exception(error_msg)
-
-            if "transport" in cfg:
-                transport_type = cfg["transport"]
-            elif "type" in cfg:
-                transport_type = cfg["type"]
-            else:
-                raise Exception("MCP connection config missing transport or type field")
 
             if transport_type != "streamable_http":
                 # SSE transport method
@@ -461,17 +684,38 @@ class MCPClient:
                     ),
                 )
             else:
-                timeout = timedelta(seconds=cfg.get("timeout", 30))
-                sse_read_timeout = timedelta(
-                    seconds=cfg.get("sse_read_timeout", 60 * 5),
-                )
-                self._streams_context = streamablehttp_client(
-                    url=cfg["url"],
-                    headers=cfg.get("headers", {}),
-                    timeout=timeout,
-                    sse_read_timeout=sse_read_timeout,
-                    terminate_on_close=cfg.get("terminate_on_close", True),
-                )
+                timeout_seconds = cfg.get("timeout", 30)
+                sse_read_timeout_seconds = cfg.get("sse_read_timeout", 60 * 5)
+                if streamable_http_client_legacy:
+                    timeout = timedelta(seconds=timeout_seconds)
+                    sse_read_timeout = timedelta(seconds=sse_read_timeout_seconds)
+                    self._streams_context = streamable_http_client_legacy(
+                        url=cfg["url"],
+                        headers=cfg.get("headers", {}),
+                        timeout=timeout,
+                        sse_read_timeout=sse_read_timeout,
+                        terminate_on_close=cfg.get("terminate_on_close", True),
+                    )
+                elif streamable_http_client:
+                    http_client = await self.exit_stack.enter_async_context(
+                        httpx.AsyncClient(
+                            headers=cfg.get("headers", {}),
+                            timeout=httpx.Timeout(
+                                timeout_seconds,
+                                read=sse_read_timeout_seconds,
+                            ),
+                            follow_redirects=True,
+                        ),
+                    )
+                    self._streams_context = streamable_http_client(
+                        url=cfg["url"],
+                        http_client=http_client,
+                        terminate_on_close=cfg.get("terminate_on_close", True),
+                    )
+                else:
+                    raise RuntimeError(
+                        "Streamable HTTP transport is not available in the installed MCP library version."
+                    )
                 read_s, write_s, _ = await self.exit_stack.enter_async_context(
                     self._streams_context,
                 )
@@ -507,15 +751,17 @@ class MCPClient:
                         log_msg = f"[{msg.level.upper()}] {str(msg.data)}"
                         self.server_errlogs.append(log_msg)
 
+            errlog = LogPipe(
+                level=logging.INFO,
+                logger=logger,
+                identifier=f"MCPServer-{name}",
+                callback=callback,
+            )
+            self.exit_stack.callback(errlog.close)
             stdio_transport = await self.exit_stack.enter_async_context(
                 mcp.stdio_client(
                     server_params,
-                    errlog=LogPipe(
-                        level=logging.INFO,
-                        logger=logger,
-                        identifier=f"MCPServer-{name}",
-                        callback=callback,
-                    ),  # type: ignore
+                    errlog=errlog,  # type: ignore
                 ),
             )
 
@@ -533,8 +779,25 @@ class MCPClient:
         self.tools = response.tools
         return response
 
+    def _cancel_connection_task(self, task: asyncio.Task) -> None:
+        """Cancel a connection owner task and track it until it finishes."""
+        # Prune already-finished tasks to avoid accumulating references over
+        # many reconnections in a long-running process.
+        self._old_connection_tasks = [
+            t for t in self._old_connection_tasks if not t.done()
+        ]
+        if task.done():
+            return
+        task.cancel()
+        self._old_connection_tasks.append(task)
+
     async def _reconnect(self) -> None:
         """Reconnect to the MCP server using the stored configuration.
+
+        Cancels the current _connection_task (which owns the exit_stack and all
+        anyio cancel scopes) and starts a fresh one.  Because each connection
+        task enters and exits its own anyio cancel scope, there is no
+        cross-task cancel-scope violation and no GC finalizer surprise.
 
         Uses asyncio.Lock to ensure thread-safe reconnection in concurrent environments.
 
@@ -542,7 +805,6 @@ class MCPClient:
             Exception: raised when reconnection fails
         """
         async with self._reconnect_lock:
-            # Check if already reconnecting (useful for logging)
             if self._reconnecting:
                 logger.debug(
                     f"MCP Client {self._server_name} is already reconnecting, skipping"
@@ -558,17 +820,16 @@ class MCPClient:
                     f"Attempting to reconnect to MCP server {self._server_name}..."
                 )
 
-                # Save old exit_stack for later cleanup (don't close it now to avoid cancel scope issues)
-                if self.exit_stack:
-                    self._old_exit_stacks.append(self.exit_stack)
-
-                # Mark old session as invalid
+                # Cancel the old connection task.  Its finally block will call
+                # exit_stack.aclose() from within the correct task context, so
+                # anyio cancel scopes are exited cleanly without triggering the
+                # GC-finalizer busy-spin bug.
+                if self._connection_task and not self._connection_task.done():
+                    self._cancel_connection_task(self._connection_task)
+                self._connection_task = None
                 self.session = None
 
-                # Create new exit stack for new connection
-                self.exit_stack = AsyncExitStack()
-
-                # Reconnect using stored config
+                # Reconnect — this creates a new _connection_task.
                 await self.connect_to_server(self._mcp_server_config, self._server_name)
                 await self.list_tools_and_save()
 
@@ -603,16 +864,33 @@ class MCPClient:
             ValueError: MCP session is not available
             anyio.ClosedResourceError: raised after reconnection failure
         """
+        last_reconnectable: BaseException | None = None
+
+        async def _reconnect_before_retry(retry_state: RetryCallState) -> None:
+            # Log, then reconnect outside the retry predicate so that a failing
+            # reconnect never masquerades as a retryable tool error.
+            before_sleep_log(logger, logging.WARNING)(retry_state)
+            try:
+                await self._reconnect()
+            except Exception:
+                logger.exception(
+                    "MCP reconnect before retry failed for tool %s.", tool_name
+                )
 
         @retry(
-            retry=retry_if_exception_type(anyio.ClosedResourceError),
+            retry=retry_if_exception(_is_mcp_reconnect_error),
             stop=stop_after_attempt(2),
             wait=wait_exponential(multiplier=1, min=1, max=3),
-            before_sleep=before_sleep_log(logger, logging.WARNING),
+            before_sleep=_reconnect_before_retry,
             reraise=True,
         )
         async def _call_with_retry():
+            nonlocal last_reconnectable
             if not self.session:
+                # The session disappeared (e.g. a failed reconnect cleared it).
+                # Surface the original tool error instead of a bare ValueError.
+                if last_reconnectable is not None:
+                    raise last_reconnectable
                 raise ValueError("MCP session is not available for MCP function tools.")
 
             try:
@@ -621,42 +899,85 @@ class MCPClient:
                     arguments=arguments,
                     read_timeout_seconds=read_timeout_seconds,
                 )
-            except anyio.ClosedResourceError:
-                logger.warning(
-                    f"MCP tool {tool_name} call failed (ClosedResourceError), attempting to reconnect..."
-                )
-                # Attempt to reconnect
+            except Exception as exc:
+                if _is_mcp_reconnect_error(exc):
+                    last_reconnectable = exc
+                raise
+
+        if not self.session:
+            # A previous call may have exhausted its retry after clearing the
+            # session. Try one reconnect before rejecting the next tool call.
+            try:
                 await self._reconnect()
-                # Reraise the exception to trigger tenacity retry
+            except Exception:
+                if last_reconnectable is not None:
+                    raise last_reconnectable
                 raise
 
         return await _call_with_retry()
 
     async def cleanup(self) -> None:
-        """Clean up resources including old exit stacks from reconnections"""
-        # Close current exit stack
-        try:
-            await self.exit_stack.aclose()
-        except Exception as e:
-            logger.debug(f"Error closing current exit stack: {e}")
+        """Clean up resources by cancelling the connection owner task."""
+        # Cancel current and any old connection tasks via the shared helper so
+        # all cancellation + tracking behaviour goes through one code path.
+        if self._connection_task:
+            self._cancel_connection_task(self._connection_task)
+            self._connection_task = None
 
-        # Don't close old exit stacks as they may be in different task contexts
-        # They will be garbage collected naturally
-        # Just clear the list to release references
-        self._old_exit_stacks.clear()
+        if self._old_connection_tasks:
+            pending = [t for t in self._old_connection_tasks if not t.done()]
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            self._old_connection_tasks.clear()
 
-        # Set running_event first to unblock any waiting tasks
+        # Set running_event to unblock any waiting tasks
         self.running_event.set()
 
 
 class MCPTool(FunctionTool, Generic[TContext]):
     """A function tool that calls an MCP service."""
 
+    @staticmethod
+    def server_namespace(server_name: str) -> str:
+        """Build the server segment of an MCP function name.
+
+        Args:
+            server_name: Original key in the MCP server configuration.
+
+        Returns:
+            A readable ASCII segment or a stable six-letter hash.
+        """
+        if (
+            re.fullmatch(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*", server_name)
+            and len(server_name) <= 40
+        ):
+            return server_name
+        digest = hashlib.sha256(server_name.encode()).digest()
+        value = int.from_bytes(digest[:8], "big")
+        letters = []
+        for _ in range(6):
+            value, letter = divmod(value, 26)
+            letters.append(chr(ord("a") + letter))
+        return "".join(letters)
+
     def __init__(
-        self, mcp_tool: mcp.Tool, mcp_client: MCPClient, mcp_server_name: str, **kwargs
+        self,
+        mcp_tool: mcp.Tool,
+        mcp_client: MCPClient,
+        mcp_server_name: str,
+        **kwargs,
     ) -> None:
+        prefix = f"mcp__{self.server_namespace(mcp_server_name)}__"
+        limit = 64 - len(prefix)
+        tool_name = re.sub(r"[^A-Za-z0-9_-]+", "_", mcp_tool.name)
+        # Preserve the original MCP name for dispatch. Hash lossy aliases so
+        # their spelling doesn't depend on which other tools are connected.
+        if not tool_name or tool_name != mcp_tool.name or len(tool_name) > limit:
+            suffix = hashlib.sha256(mcp_tool.name.encode()).hexdigest()[:12]
+            stem = tool_name.strip("_") or "tool"
+            tool_name = f"{stem[: limit - len(suffix) - 1]}_{suffix}"
         super().__init__(
-            name=mcp_tool.name,
+            name=f"{prefix}{tool_name}",
             description=mcp_tool.description or "",
             parameters=_normalize_mcp_input_schema(mcp_tool.inputSchema),
         )

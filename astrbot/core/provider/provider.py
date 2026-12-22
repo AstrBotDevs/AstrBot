@@ -1,17 +1,25 @@
 import abc
 import asyncio
+import hashlib
+import json
 import os
-from collections.abc import AsyncGenerator
-from typing import Literal, TypeAlias, Union
+from collections.abc import AsyncGenerator, Mapping
+from typing import Any, Literal, TypeAlias, Union
+from urllib.parse import urlsplit, urlunsplit
 
-from astrbot.core.agent.message import ContentPart, Message, is_checkpoint_message
+from astrbot.core.agent.message import ContentPart, Message
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.provider.entities import (
+    DecisionAnswer,
+    DecisionBooleanQuestion,
+    DecisionQuestion,
+    DecisionState,
     LLMResponse,
     ProviderMeta,
     RerankResult,
     ToolCallsResult,
 )
+from astrbot.core.provider.headers import build_provider_headers
 from astrbot.core.provider.register import provider_cls_map
 from astrbot.core.utils.astrbot_path import get_astrbot_path
 
@@ -21,7 +29,70 @@ Providers: TypeAlias = Union[
     "TTSProvider",
     "EmbeddingProvider",
     "RerankProvider",
+    "DecisionProvider",
 ]
+
+
+def normalize_replay_endpoint(endpoint: str | None) -> str:
+    """Normalize an endpoint URL into a secret-free replay scope string.
+
+    Removes userinfo, query parameters, fragments, default ports, and trailing
+    path slashes while preserving scheme, host, non-default port, and path.
+
+    Args:
+        endpoint: Raw endpoint URL string, or ``None``.
+
+    Returns:
+        Normalized endpoint string, or an empty string if unset.
+    """
+    raw = (endpoint or "").strip()
+    if not raw:
+        return ""
+    parsed = urlsplit(raw)
+    if not parsed.scheme or not parsed.hostname:
+        return raw.rstrip("/")
+    scheme = parsed.scheme.lower()
+    hostname = parsed.hostname.lower()
+    if ":" in hostname and not hostname.startswith("["):
+        hostname = f"[{hostname}]"
+    port = parsed.port
+    default_port = 443 if scheme == "https" else 80 if scheme == "http" else None
+    netloc = (
+        f"{hostname}:{port}" if port is not None and port != default_port else hostname
+    )
+    path = parsed.path.rstrip("/")
+    return urlunsplit((scheme, netloc, path, "", ""))
+
+
+def build_replay_origin(
+    adapter_type: str,
+    provider_id: str,
+    endpoint: str | None,
+    model: str,
+) -> str:
+    """Build a versioned opaque fingerprint scoping provider replay state.
+
+    Args:
+        adapter_type: Registered adapter type name (or class fallback).
+        provider_id: Configured provider instance identifier.
+        endpoint: Effective API endpoint URL (normalized without secrets).
+        model: Effective wire model identifier.
+
+    Returns:
+        Versioned SHA-256 prefix fingerprint (``v1:<32 hex chars>``).
+    """
+    payload = json.dumps(
+        [
+            adapter_type,
+            provider_id,
+            normalize_replay_endpoint(endpoint),
+            model,
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
+    return f"v1:{digest}"
 
 
 class AbstractProvider(abc.ABC):
@@ -31,6 +102,9 @@ class AbstractProvider(abc.ABC):
         super().__init__()
         self.model_name = ""
         self.provider_config = provider_config
+        self.request_headers = build_provider_headers(
+            provider_config.get("custom_headers")
+        )
 
     def set_model(self, model_name: str) -> None:
         """Set the current model name"""
@@ -39,6 +113,58 @@ class AbstractProvider(abc.ABC):
     def get_model(self) -> str:
         """Get the current model name"""
         return self.model_name
+
+    def _get_replay_endpoint(self) -> str:
+        """Return the effective endpoint URL used for replay origin scoping."""
+        cfg = getattr(self, "provider_config", None) or {}
+        return str(cfg.get("api_base") or "")
+
+    def _resolve_replay_model(
+        self,
+        model: str | None = None,
+        extra_body: Mapping[str, Any] | None = None,
+    ) -> str:
+        """Resolve the effective wire model identifier for replay origin scoping.
+
+        Precedence matches request dispatch: explicit ``extra_body["model"]``,
+        configured ``custom_extra_body["model"]``, per-call ``model`` argument,
+        then ``self.model_name``.
+        """
+        candidates: list[Any] = []
+        if isinstance(extra_body, Mapping):
+            candidates.append(extra_body.get("model"))
+        cfg = getattr(self, "provider_config", None) or {}
+        custom_extra_body = cfg.get("custom_extra_body")
+        if isinstance(custom_extra_body, Mapping):
+            candidates.append(custom_extra_body.get("model"))
+        candidates.append(model)
+        candidates.append(getattr(self, "model_name", ""))
+        for candidate in candidates:
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()
+        return ""
+
+    def get_replay_origin(
+        self,
+        *,
+        model: str | None = None,
+        extra_body: Mapping[str, Any] | None = None,
+    ) -> str:
+        """Compute the opaque replay origin fingerprint for this request."""
+        cfg = getattr(self, "provider_config", None) or {}
+        adapter_type = str(cfg.get("type") or type(self).__name__)
+        provider_id = str(cfg.get("id") or "")
+        endpoint = self._get_replay_endpoint()
+        effective_model = self._resolve_replay_model(
+            model=model,
+            extra_body=extra_body,
+        )
+        return build_replay_origin(
+            adapter_type=adapter_type,
+            provider_id=provider_id,
+            endpoint=endpoint,
+            model=effective_model,
+        )
 
     def meta(self) -> ProviderMeta:
         """Get the provider metadata"""
@@ -106,6 +232,7 @@ class Provider(AbstractProvider):
         model: str | None = None,
         extra_user_content_parts: list[ContentPart] | None = None,
         tool_choice: Literal["auto", "required"] = "auto",
+        request_max_retries: int | None = None,
         **kwargs,
     ) -> LLMResponse:
         """获得 LLM 的文本对话结果。会使用当前的模型进行对话。
@@ -120,6 +247,7 @@ class Provider(AbstractProvider):
             contexts: 上下文，和 prompt 二选一使用
             tool_calls_result: 回传给 LLM 的工具调用结果。参考: https://platform.openai.com/docs/guides/function-calling
             extra_user_content_parts: 额外的内容块列表，用于在用户消息后添加额外的文本块（如系统提醒、指令等）
+            request_max_retries: 可重试请求错误的最大尝试次数，包含首次请求。
             kwargs: 其他参数
 
         Notes:
@@ -142,6 +270,7 @@ class Provider(AbstractProvider):
         tool_calls_result: ToolCallsResult | list[ToolCallsResult] | None = None,
         model: str | None = None,
         tool_choice: Literal["auto", "required"] = "auto",
+        request_max_retries: int | None = None,
         **kwargs,
     ) -> AsyncGenerator[LLMResponse, None]:
         """获得 LLM 的流式文本对话结果。会使用当前的模型进行对话。在生成的最后会返回一次完整的结果。
@@ -155,6 +284,7 @@ class Provider(AbstractProvider):
             tool_choice: 工具调用策略，`auto` 表示由模型自行决定，`required` 表示要求模型必须调用工具
             contexts: 上下文，和 prompt 二选一使用
             tool_calls_result: 回传给 LLM 的工具调用结果。参考: https://platform.openai.com/docs/guides/function-calling
+            request_max_retries: 可重试请求错误的最大尝试次数，包含首次请求。
             kwargs: 其他参数
 
         Notes:
@@ -191,18 +321,22 @@ class Provider(AbstractProvider):
             return []
         dicts: list[dict] = []
         for message in messages:
-            if is_checkpoint_message(message):
-                continue
             if isinstance(message, Message):
                 dicts.append(message.model_dump())
+            elif "_turn_continuation" in message:
+                dicts.append(
+                    {k: v for k, v in message.items() if k != "_turn_continuation"}
+                )
             else:
                 dicts.append(message)
 
         return dicts
 
     async def test(self, timeout: float = 45.0) -> None:
+        # Health checks must fail fast on a single attempt rather than silently
+        # retrying against failing or rate-limited upstreams.
         await asyncio.wait_for(
-            self.text_chat(prompt="REPLY `PONG` ONLY"),
+            self.text_chat(prompt="REPLY `PONG` ONLY", request_max_retries=1),
             timeout=timeout,
         )
 
@@ -359,7 +493,7 @@ class EmbeddingProvider(AbstractProvider):
 
         """
         semaphore = asyncio.Semaphore(tasks_limit)
-        all_embeddings: list[list[float]] = []
+        batch_results: dict[int, list[list[float]]] = {}
         failed_batches: list[tuple[int, list[str]]] = []
         completed_count = 0
         total_count = len(texts)
@@ -370,7 +504,7 @@ class EmbeddingProvider(AbstractProvider):
                 for attempt in range(max_retries):
                     try:
                         batch_embeddings = await self.get_embeddings(batch_texts)
-                        all_embeddings.extend(batch_embeddings)
+                        batch_results[batch_idx] = batch_embeddings
                         completed_count += len(batch_texts)
                         if progress_callback:
                             await progress_callback(completed_count, total_count)
@@ -402,6 +536,9 @@ class EmbeddingProvider(AbstractProvider):
             )
             raise Exception(error_msg)
 
+        all_embeddings: list[list[float]] = []
+        for batch_idx in range(len(tasks)):
+            all_embeddings.extend(batch_results[batch_idx])
         return all_embeddings
 
 
@@ -425,3 +562,48 @@ class RerankProvider(AbstractProvider):
         result = await self.rerank("Apple", documents=["apple", "banana"])
         if not result:
             raise Exception("Rerank provider test failed, no results returned")
+
+
+class DecisionProvider(AbstractProvider):
+    """Provider for low-latency, structured decisions."""
+
+    def __init__(self, provider_config: dict, provider_settings: dict) -> None:
+        super().__init__(provider_config)
+        self.provider_config = provider_config
+        self.provider_settings = provider_settings
+
+    @abc.abstractmethod
+    async def ask(
+        self,
+        questions: Mapping[str, DecisionQuestion],
+        state: DecisionState | None = None,
+        *,
+        request_max_retries: int = 0,
+    ) -> Mapping[str, DecisionAnswer]:
+        """Answer multiple decision questions in one provider request.
+
+        Args:
+            questions: Question heads keyed by caller-defined identifiers.
+            state: Context evaluated by the model. Providers forward it as-is.
+            request_max_retries: Number of retries after the initial request.
+
+        Returns:
+            Answers keyed by the same identifiers as ``questions``.
+
+        Raises:
+            ValueError: The question or criteria are unusable.
+            DecisionError: The provider is unavailable, the request fails, or
+                the response violates the decision contract.
+        """
+        ...
+
+    async def test(self) -> None:
+        await self.ask(
+            {
+                "test": DecisionBooleanQuestion(
+                    "Is this provider available?", criteria={"true": "", "false": ""}
+                )
+            },
+            {},
+            request_max_retries=0,
+        )

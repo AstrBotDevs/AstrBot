@@ -3,7 +3,11 @@ from __future__ import annotations
 import os
 from urllib.parse import urlsplit
 
-from astrbot.core.utils.image_ref_utils import ALLOWED_IMAGE_EXTENSIONS
+from astrbot.core.utils.image_ref_utils import (
+    ALLOWED_IMAGE_EXTENSIONS,
+    resolve_file_url_path,
+)
+from astrbot.core.utils.media_utils import is_file_uri
 
 IMAGE_EXTENSIONS = ALLOWED_IMAGE_EXTENSIONS
 
@@ -36,8 +40,7 @@ def convert_data_image_to_base64_ref(image_ref: str) -> str | None:
     value = image_ref.strip()
     if not value:
         return None
-    lower_value = value.lower()
-    if not lower_value.startswith("data:image/"):
+    if value[: len("data:image/")].lower() != "data:image/":
         return None
 
     comma_index = value.find(",")
@@ -51,11 +54,8 @@ def convert_data_image_to_base64_ref(image_ref: str) -> str | None:
 
 
 def get_existing_local_path(value: str) -> str | None:
-    lower_value = value.lower()
-    if lower_value.startswith("file://"):
-        file_path = value[7:]
-        if file_path.startswith("/") and len(file_path) > 3 and file_path[2] == ":":
-            file_path = file_path[1:]
+    if is_file_uri(value):
+        file_path = resolve_file_url_path(value)
         if file_path and os.path.exists(file_path):
             return os.path.abspath(file_path)
         return None
@@ -70,11 +70,8 @@ def normalize_image_ref(image_ref: str) -> str | None:
     value = image_ref.strip()
     if not value:
         return None
-    lower_value = value.lower()
-
-    if lower_value.startswith(("http://", "https://")):
-        return value
-    if lower_value.startswith("base64://"):
+    prefix = value[: len("base64://")].lower()
+    if prefix.startswith(("http://", "https://", "base64://")):
         return value
 
     data_image_ref = convert_data_image_to_base64_ref(value)

@@ -1,61 +1,63 @@
-## Setup commands
+# AGENTS.md
 
-### Core
+Agent-facing rules for this repository. Human workflow — branch naming, PR review, release steps — lives in [CONTRIBUTING.md](CONTRIBUTING.md); follow it as well.
 
-```
+**If any other instruction file disagrees with this one, this file wins.**
+
+## Commands
+
+Backend (Python 3.12+, see `.python-version`):
+
+```bash
 uv sync
-uv run main.py
+uv run main.py        # WebUI on http://localhost:6185
 ```
 
-Exposed an API server on `http://localhost:6185` by default.
+Dashboard (Vue 3 + Vite, **pnpm only**):
 
-### Dashboard(WebUI)
-
-```
+```bash
 cd dashboard
-pnpm install # First time only. Use npm install -g pnpm if pnpm is not installed.
-pnpm dev
+pnpm install          # first time only
+pnpm dev              # http://localhost:3000
 ```
 
-Runs on `http://localhost:3000` by default.
-
-## Pre-commit setup
-
-AstrBot uses [pre-commit](https://pre-commit.com/) hooks to automatically format and lint Python code before each commit. The hooks run `ruff check`, `ruff format`, and `pyupgrade` (see [`.pre-commit-config.yaml`](.pre-commit-config.yaml) for details).
-
-To set it up:
+Lint and format before every commit (CI runs both in check mode):
 
 ```bash
-pip install pre-commit
-pre-commit install
+uv run ruff format .
+uv run ruff check .
 ```
 
-After installation, the hooks will run automatically on `git commit`. You can also run them manually at any time:
+## Code style
 
-```bash
-ruff format .
-ruff check .
-```
+- Python formatting and linting: Ruff. Pre-commit hooks run `ruff check`, `ruff format`, and `pyupgrade`.
+- Comments, log messages, and commit subjects: **English**.
+- Paths: use `pathlib.Path`; resolve data and temp directories through `astrbot.core.utils.path_utils`.
+- Version bumps: keep `[project].version` in `pyproject.toml` and `__version__` in `astrbot/__init__.py` in sync. `VERSION` in `astrbot/core/config/default.py` derives from `astrbot.__version__`.
+- Backend API, request/response schema, or OpenAPI changes: regenerate the client with `cd dashboard && pnpm generate:api`.
+- WebUI navigation, page structure, or label changes: update `docs/zh` and `docs/en` in the same PR. Details and the review checklist are in CONTRIBUTING.md → “Keep WebUI and documentation in sync”.
+- Do not extract a helper for a single call site: inline it unless it is reused in 3+ places or the function becomes unreadable. Do not add configuration switches or compatibility layers speculatively.
+- Public functions and methods use Google-style docstrings (`Args:`, `Returns:`, `Raises:`); do not restate the obvious.
 
-> **Note:** If you use VSCode, install the `Ruff` extension for real-time formatting and linting in the editor.
+## Testing policy
 
-## Dev environment tips
+Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu / Windows / macOS, and most pull requests additionally run the tests their diff affects. Every new test lands in both paths. The question is not "did you write a test" but "does this test guard something that could break silently".
 
-1. When modifying the WebUI, be sure to maintain componentization and clean code. Avoid duplicate code.
-2. Do not add any report files such as xxx_SUMMARY.md.
-3. After finishing, use `ruff format .` and `ruff check .` to format and check the code.
-4. When committing, ensure to use conventional commits messages, such as `feat: add new agent for data analysis` or `fix: resolve bug in provider manager`.
-5. Use English for all new comments.
-6. For path handling, use `pathlib.Path` instead of string paths, and use `astrbot.core.utils.path_utils` to get the AstrBot data and temp directory.
+- **Default: reuse existing coverage.** Add a test only when you can name the risk it guards — and when you can, adding it is encouraged, not merely tolerated.
+- **Size tests to risk, not to a quota.** Routine changes have a small default budget: bug fix — one regression test; feature — up to three behavioral tests; refactor — at most one characterization test. High-risk surfaces are **exempt** from that budget: permissions and authorization, concurrency, storage schema or migrations, protocol and parsing, money/time arithmetic, and shared interfaces with many callers. Add as many focused tests as the named failure modes require there, and list those failure modes in the PR description — reviewers check the list, not the count.
+- **Write one when** a later change by someone else could silently alter behavior that no existing test guards, or when it fixes a bug that no existing test caught. The test should fail before the change and pass after it.
+- **Skip tests for** copy/label changes, styling, renamed symbols, pure config, and exploratory work. Prove those locally instead: write a throwaway test, run it, delete it, paste the output in the PR.
+- **Never commit**: exhaustive enumeration; mock-heavy tests asserting implementation details; tests for trivial code; tests needing real API keys or a full app boot (if truly unavoidable: `tests/integration/` with `@pytest.mark.slow`).
+- **Never weaken an existing test** to make your change pass — fix the change. Updating tests for an intentional behavior change is fine; say so in the PR.
+- **Always run** the existing tests your change touches and paste the results in the PR.
 
-## PR instructions
+## Pull requests
 
-1. Title format: use conventional commit messages
-2. Use English to write PR title and descriptions.
+- Title: conventional commit format (`fix:`, `feat:`, `docs:`, `chore:`, …).
+- Description: English.
+- Use the repository's `PULL_REQUEST_TEMPLATE.md` and keep its sections; do not delete or reword the template fields.
+- Do not commit report or scratch files such as `*_SUMMARY.md`, `REPORT.md`, or local notes.
 
-## Release versions
+## Release
 
-1. Replace current version name to specific version name.
-2. Write changelog in `changelogs/`, you can refer to the full commit messages between the latest tag to the latest commit.
-3. Make and push a commit into master branch with message format like: `chore: bump version to 4.25.0`
-4. Create a tag and push the tag. For example: `git tag v4.25.0 && git push origin v4.25.0`
+Releases use short-lived `release/*` branches that contain only the version bump, changelog, and release-blocking fixes. The full procedure — including `scripts/prepare_release.py`, tagging, and branch cleanup — is documented in CONTRIBUTING.md → Release.

@@ -1,21 +1,20 @@
+import asyncio
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
-from ..message import Message
+from astrbot.core.exceptions import ConversationPersistenceError
+from astrbot.core.utils.event_id import new_event_id
 
-if TYPE_CHECKING:
-    from astrbot import logger
-else:
-    try:
-        from astrbot import logger
-    except ImportError:
-        import logging
-
-        logger = logging.getLogger("astrbot")
+from ...provider.modalities import (
+    log_context_sanitize_stats,
+    sanitize_contexts_by_modalities,
+)
+from ..message import Message, dump_messages
+from ..response import AgentResponse
+from .token_counter import EstimateTokenCounter, TokenCounter
 
 if TYPE_CHECKING:
     from astrbot.core.provider.provider import Provider
-
-from ..context.truncator import ContextTruncator
 
 
 @runtime_checkable
@@ -52,67 +51,6 @@ class ContextCompressor(Protocol):
         ...
 
 
-class TruncateByTurnsCompressor:
-    """Truncate by turns compressor implementation.
-    Truncates the message list by removing older turns.
-    """
-
-    def __init__(
-        self, truncate_turns: int = 1, compression_threshold: float = 0.82
-    ) -> None:
-        """Initialize the truncate by turns compressor.
-
-        Args:
-            truncate_turns: The number of turns to remove when truncating (default: 1).
-            compression_threshold: The compression trigger threshold (default: 0.82).
-        """
-        self.truncate_turns = truncate_turns
-        self.compression_threshold = compression_threshold
-
-    def should_compress(
-        self, messages: list[Message], current_tokens: int, max_tokens: int
-    ) -> bool:
-        """Check if compression is needed.
-
-        Args:
-            messages: The message list to evaluate.
-            current_tokens: The current token count.
-            max_tokens: The maximum allowed tokens.
-
-        Returns:
-            True if compression is needed, False otherwise.
-        """
-        if max_tokens <= 0 or current_tokens <= 0:
-            return False
-        usage_rate = current_tokens / max_tokens
-        return usage_rate > self.compression_threshold
-
-    async def __call__(self, messages: list[Message]) -> list[Message]:
-        truncator = ContextTruncator()
-        truncated_messages = truncator.truncate_by_dropping_oldest_turns(
-            messages,
-            drop_turns=self.truncate_turns,
-        )
-        return truncated_messages
-
-
-def _message_to_dict(msg: Message) -> dict:
-    """Convert a Message to a plain dict suitable for round splitting."""
-    d = {"role": msg.role}
-    if msg.content is not None:
-        d["content"] = msg.content
-    if getattr(msg, "tool_calls", None):
-        d["tool_calls"] = msg.tool_calls
-    if getattr(msg, "tool_call_id", None):
-        d["tool_call_id"] = msg.tool_call_id
-    return d
-
-
-def _dict_to_message(d: dict) -> Message:
-    """Convert a plain dict back to a Message."""
-    return Message(**d)
-
-
 def _extract_system_messages(messages: list[Message]) -> list[Message]:
     """Return the leading system messages from a message list."""
     result = []
@@ -126,28 +64,40 @@ def _extract_system_messages(messages: list[Message]) -> list[Message]:
 
 class LLMSummaryCompressor:
     """LLM-based summary compressor.
-    Uses LLM to summarize the old conversation history, keeping the latest messages.
+    Uses LLM to summarize old conversation history while keeping a recent token
+    budget as exact context.
     """
+
+    TASK_CONTINUATION_INSTRUCTION = (
+        "If a task appears to be in progress, end the summary with the latest "
+        "known result and the concrete next step to continue the task."
+    )
 
     def __init__(
         self,
         provider: "Provider",
-        keep_recent: int = 4,
+        keep_recent_ratio: float = 0.15,
         instruction_text: str | None = None,
         compression_threshold: float = 0.82,
+        token_counter: TokenCounter | None = None,
+        request_event_emitter: Callable[[AgentResponse], Awaitable[None]] | None = None,
     ) -> None:
         """Initialize the LLM summary compressor.
 
         Args:
             provider: The LLM provider instance.
-            keep_recent: The number of latest messages to keep (default: 4).
+            keep_recent_ratio: Ratio of current context tokens to keep as recent
+                exact context. Clamped to 0-0.3.
             instruction_text: Custom instruction for summary generation.
             compression_threshold: The compression trigger threshold (default: 0.82).
+            token_counter: Optional context token estimator.
+            request_event_emitter: Optional acknowledged runner event sink.
         """
         self.provider = provider
-        self.keep_recent = keep_recent
+        self.request_event_emitter = request_event_emitter
+        self.keep_recent_ratio = min(max(float(keep_recent_ratio), 0.0), 0.3)
         self.compression_threshold = compression_threshold
-        self.existing_summary: str = ""
+        self.token_counter = token_counter or EstimateTokenCounter()
 
         self.instruction_text = instruction_text or (
             "Based on our full conversation history, produce a concise summary of key takeaways and/or project progress.\n"
@@ -177,55 +127,225 @@ class LLMSummaryCompressor:
         usage_rate = current_tokens / max_tokens
         return usage_rate > self.compression_threshold
 
+    def _split_recent_rounds_by_token_ratio(
+        self,
+        rounds: list[list[Message]],
+        total_tokens: int,
+    ) -> tuple[list[list[Message]], list[list[Message]]]:
+        """Split rounds into summarised history and exact recent context.
+
+        The token budget is computed from the current context token count and
+        `keep_recent_ratio`, then floored by `int(...)`. Mapping that budget to
+        rounds is round-granular: a positive ratio always preserves the latest
+        whole round, even if that round itself exceeds the budget. Earlier
+        rounds are added only while the accumulated recent rounds stay within
+        the budget. No round is split.
+        """
+        if not rounds or self.keep_recent_ratio <= 0 or total_tokens <= 0:
+            return rounds, []
+
+        budget = max(1, int(total_tokens * self.keep_recent_ratio))
+        used = 0
+        recent_start = len(rounds)
+
+        for idx in range(len(rounds) - 1, -1, -1):
+            round_tokens = self.token_counter.count_tokens(rounds[idx])
+            if used > 0 and used + round_tokens > budget:
+                break
+            used += round_tokens
+            recent_start = idx
+
+        return rounds[:recent_start], rounds[recent_start:]
+
     async def __call__(self, messages: list[Message]) -> list[Message]:
         """Use LLM to generate a summary of the conversation history.
 
         Uses round-based splitting to preserve user-assistant turn boundaries.
-        On LLM failure, returns the original messages unchanged (caller should
-        fall back to truncation).
+
+        Args:
+            messages: Conversation history including the active request.
+
+        Returns:
+            The summary and retained context, or the input if there is no history to summarize.
+
+        Raises:
+            RuntimeError: If the model fails or returns no summary.
         """
-        from .round_utils import rounds_to_text, split_into_rounds
+        from .round_utils import split_into_rounds
 
-        # Convert messages to dict list for round splitting
-        msg_dicts = [_message_to_dict(m) for m in messages]
-        rounds = split_into_rounds(msg_dicts)
-
-        if len(rounds) <= self.keep_recent:
-            return messages
-
-        old_rounds = rounds[: -self.keep_recent]
-        recent_rounds = rounds[-self.keep_recent :]
-
-        if not old_rounds:
-            return messages
-
-        # Build LLM payload
-        old_text = rounds_to_text(old_rounds)
-        existing_note = ""
-        if self.existing_summary:
-            existing_note = (
-                "\nExisting memory summary (merge with old rounds above):\n"
-                f"{self.existing_summary}\n"
-            )
-        prompt = (
-            f"{self.instruction_text}\n\n"
-            "--- BEGIN CONVERSATION ROUNDS TO SUMMARIZE ---\n"
-            f"{old_text}\n"
-            "--- END CONVERSATION ROUNDS ---"
-            f"{existing_note}"
+        rounds = split_into_rounds(messages)
+        message_rounds = [
+            [seg for seg in rnd if isinstance(seg, Message)] for rnd in rounds
+        ]
+        total_tokens = self.token_counter.count_tokens(messages)
+        old_rounds, recent_rounds = self._split_recent_rounds_by_token_ratio(
+            message_rounds,
+            total_tokens,
         )
 
-        # Generate summary
-        try:
-            response = await self.provider.text_chat(prompt=prompt)
-            summary_content = (response.completion_text or "").strip()
-        except Exception as e:
-            logger.error(f"Failed to generate summary: {e}")
+        if not messages:
+            return messages
+        trailing = next(
+            (
+                m
+                for m in reversed(messages)
+                if not (m.role == "user" and m._turn_continuation)
+            ),
+            messages[-1],
+        )
+        is_tool_loop = trailing.role == "tool" or (
+            trailing.role == "assistant" and bool(trailing.tool_calls)
+        )
+        if (
+            (messages[-1].role == "user" or is_tool_loop)
+            and old_rounds
+            and old_rounds[-1]
+            and old_rounds[-1][-1] is messages[-1]
+        ):
+            old_rounds, recent_rounds = (
+                old_rounds[:-1],
+                [old_rounds[-1], *recent_rounds],
+            )
+
+        def _has_summarizable(rnds: list[list[Message]]) -> bool:
+            return any(m.role != "system" and not m._no_save for r in rnds for m in r)
+
+        if not _has_summarizable(old_rounds) and len(recent_rounds) > 1:
+            old_rounds, recent_rounds = (
+                [*old_rounds, *recent_rounds[:-1]],
+                recent_rounds[-1:],
+            )
+
+        if not _has_summarizable(old_rounds):
+            if recent_rounds and messages[-1].role == "user" and not is_tool_loop:
+                return messages
+            active = recent_rounds[-1] if is_tool_loop and recent_rounds else []
+            tail_start = next(
+                (
+                    i
+                    for i in range(len(active) - 1, -1, -1)
+                    if active[i].role == "assistant" and active[i].tool_calls
+                ),
+                0,
+            )
+            prefix = active[:tail_start]
+            keep = [
+                m
+                for m in prefix
+                if m.role == "user"
+                and not (
+                    m._turn_continuation
+                    and isinstance(m.content, list)
+                    and any(getattr(p, "type", None) != "text" for p in m.content)
+                )
+            ]
+            if keep and any(
+                m.role not in {"user", "system"} and not m._no_save for m in prefix
+            ):
+                old_rounds, recent_rounds = (
+                    [*old_rounds, prefix],
+                    [[*keep, *active[tail_start:]]],
+                )
+            elif active and active[-1] is not trailing:
+                # Keep images, steering and budget notices that arrived after the
+                # only tool batch. The chat model has not seen them yet.
+                end = len(active)
+                while end and active[end - 1] is not trailing:
+                    end -= 1
+                old_rounds = [*old_rounds, active[:end]]
+                recent_rounds = [active[end:]]
+            else:
+                old_rounds, recent_rounds = message_rounds, []
+            if not _has_summarizable(old_rounds):
+                return messages
+
+        summary_contexts = [msg for rnd in old_rounds for msg in rnd]
+
+        summary_contexts = [
+            Message.model_validate(item)
+            for item in dump_messages(
+                [message for message in summary_contexts if not message._no_save]
+            )
+        ]
+        if not summary_contexts:
             return messages
 
-        if not summary_content:
-            logger.warning("LLM context compression returned an empty summary.")
-            return messages
+        if summary_contexts[-1].role != "assistant":
+            summary_contexts.append(
+                Message(
+                    role="assistant",
+                    content="Acknowledged.",
+                )
+            )
+        summary_contexts.append(
+            Message(
+                role="user",
+                content=(
+                    "Generate a summary of our previous conversation history.\n"
+                    f"<extra_instruction>\n{self.instruction_text}\n\n"
+                    f"{self.TASK_CONTINUATION_INSTRUCTION}</extra_instruction>\n"
+                    "Respond ONLY with the summary content, without any additional text or formatting."
+                ),
+            )
+        )
+        sanitized_summary_contexts, sanitize_stats = sanitize_contexts_by_modalities(
+            summary_contexts,
+            self.provider.provider_config.get("modalities", None),
+        )
+        log_context_sanitize_stats(sanitize_stats)
+
+        response = None
+        status = "failed"
+        error_code = None
+        event_id = new_event_id()
+        try:
+            response = await self.provider.text_chat(
+                contexts=sanitized_summary_contexts,
+                request_max_retries=1,
+            )
+            summary_content = (response.completion_text or "").strip()
+            if response.role == "err":
+                raise RuntimeError(summary_content or "Summary model returned an error")
+            if not summary_content:
+                raise RuntimeError("Summary model returned an empty summary")
+            status = "completed"
+        except asyncio.CancelledError:
+            status = "cancelled"
+            raise
+        except Exception as exc:
+            error_code = type(exc).__name__
+            raise RuntimeError(
+                f"Context compression failed: {str(exc) or error_code}"
+            ) from exc
+        finally:
+            if self.request_event_emitter:
+                payload = {
+                    "message": {
+                        "role": "assistant",
+                        "content": response.completion_text if response else "",
+                        "_no_save": True,
+                    },
+                    "purpose": "compaction",
+                    "status": status,
+                    "provider_id": self.provider.provider_config.get("id", ""),
+                    "model": self.provider.get_model(),
+                }
+                if response is not None and response.usage is not None:
+                    payload["usage"] = {
+                        "input_tokens": response.usage.input,
+                        "cached_input_tokens": response.usage.input_cached,
+                        "output_tokens": response.usage.output,
+                    }
+                if error_code:
+                    payload["error"] = {"code": error_code}
+                try:
+                    await self.request_event_emitter(
+                        AgentResponse("message.appended", payload, event_id)
+                    )
+                except Exception as exc:
+                    raise ConversationPersistenceError(
+                        "Summary response was not acknowledged"
+                    ) from exc
 
         # Build result: system messages + summary pair + recent rounds
         result = _extract_system_messages(messages)
@@ -246,6 +366,7 @@ class LLMSummaryCompressor:
         # Flatten recent rounds back to message list
         for rnd in recent_rounds:
             for seg in rnd:
-                result.append(_dict_to_message(seg))
+                if isinstance(seg, Message):
+                    result.append(seg)
 
         return result

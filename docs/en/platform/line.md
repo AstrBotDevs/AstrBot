@@ -40,8 +40,8 @@ How to get them:
 ## Configure AstrBot
 
 1. Open the AstrBot admin panel
-2. Click `Bots` in the left sidebar
-3. Click `+ Create Bot`
+2. Click `Platforms` in the left sidebar
+3. Click `Add Adapter`
 4. Select `line`
 
 Fill in these fields:
@@ -50,7 +50,7 @@ Fill in these fields:
 - `Enable`: Checked
 - `LINE Channel Access Token`: your `channel_access_token`
 - `LINE Channel Secret`: your `channel_secret`
-- `LINE Bot User ID`: optional; if empty, AstrBot uses webhook `destination`
+- `LINE Bot User ID`: optional; leave empty to detect automatically from incoming callbacks
 
 Click Save.
 
@@ -58,7 +58,7 @@ Click Save.
 
 The LINE adapter supports **unified webhook mode only**.
 
-After saving, click `View Webhook URL` on the bot card and copy the URL.
+After saving, select the bot in `Platforms` and click `View Webhook URL` to copy the URL.
 
 Then in LINE Developers Console:
 
@@ -72,7 +72,7 @@ Then in LINE Developers Console:
 
 ## Test
 
-1. Add your Official Account as a friend in LINE
+1. Add your Official Account as a friend in LINE (by scanning the QR code)
 2. Send a message to the bot (for example, `hi`)
 3. If the bot replies, setup is successful
 

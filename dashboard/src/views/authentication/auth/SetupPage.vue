@@ -1,68 +1,130 @@
 <script setup lang="ts">
 import AuthSetup from '../authForms/AuthSetup.vue';
 import LanguageSwitcher from '@/components/shared/LanguageSwitcher.vue';
-import { onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useAuthStore } from '@/stores/auth';
 import { useRouter } from 'vue-router';
 import { useCustomizerStore } from '@/stores/customizer';
 import { useModuleI18n } from '@/i18n/composables';
 import { useTheme } from 'vuetify';
-import axios from 'axios';
+import { authApi } from '@/api/v1';
+import { getPluginInstallReturnUrl } from '@/utils/pluginInstallLink.mjs';
 
 const router = useRouter();
+const ready = ref(false);
 const authStore = useAuthStore();
 const customizer = useCustomizerStore();
 const { tm: t } = useModuleI18n('features/auth');
 const theme = useTheme();
+let active = true;
 
-function toggleTheme() {
-  const newTheme = customizer.uiTheme === 'PurpleThemeDark' ? 'PurpleTheme' : 'PurpleThemeDark';
-  customizer.SET_UI_THEME(newTheme);
-  theme.global.name.value = newTheme;
+const themeOptions = [
+  { mode: 'light'  as const, icon: 'mdi-white-balance-sunny', labelKey: 'theme.light'  },
+  { mode: 'dark'   as const, icon: 'mdi-weather-night',       labelKey: 'theme.dark'   },
+  { mode: 'system' as const, icon: 'mdi-sync',                labelKey: 'theme.system' },
+] as const;
+
+function setThemeMode(mode: 'light' | 'dark' | 'system') {
+  customizer.SET_THEME_MODE(mode);
+  theme.global.name.value = customizer.uiTheme;
 }
+
+const currentThemeIcon = computed(() => {
+  if (customizer.themeMode === 'dark') return 'mdi-weather-night';
+  if (customizer.themeMode === 'system') return 'mdi-sync';
+  return 'mdi-white-balance-sunny';
+});
+
+onBeforeUnmount(() => {
+  active = false;
+});
 
 onMounted(async () => {
   const hasToken = authStore.has_token();
+  const redirect = getPluginInstallReturnUrl(router, router.currentRoute.value.query.redirect);
 
   try {
-    const setupStatus = await axios.get('/api/auth/setup-status');
+    const setupStatus = await authApi.setupStatus();
+    if (!active) return;
+    if (setupStatus.data.status !== 'ok') throw new Error('Unable to check setup status');
     const setupRequired = !!setupStatus.data?.data?.setup_required;
     const canSkipDefaultPassword = !!setupStatus.data?.data?.skip_default_password_auth;
-    if (
-      !setupRequired ||
-      (!hasToken && !canSkipDefaultPassword)
-    ) {
-      router.push('/auth/login');
+    if (!setupRequired || (!hasToken && !canSkipDefaultPassword)) {
+      router.replace({ path: '/auth/login', query: { redirect } });
+    } else {
+      ready.value = true;
     }
   } catch {
-    router.push('/auth/login');
+    if (active) router.replace({ path: '/auth/login', query: { redirect } });
   }
 });
 </script>
 
 <template>
   <div class="setup-page-container">
-    <v-card class="setup-card" elevation="1">
+    <v-progress-circular v-if="!ready" indeterminate color="primary" />
+    <v-card v-else class="setup-card" elevation="1">
       <v-card-title>
         <div class="setup-header">
           <div class="setup-brand">
-            <img width="80" src="@/assets/images/plugin_icon.png" alt="AstrBot Logo">
+            <img width="80" src="/favicon.svg" alt="AstrBot Logo">
           </div>
-          <div class="d-flex align-center gap-1">
+          <div class="d-flex align-center gap-1 flex-shrink-0">
             <LanguageSwitcher />
             <v-divider vertical class="mx-1"
               style="height: 24px !important; opacity: 0.9 !important; align-self: center !important; border-color: rgba(var(--v-theme-primary), 0.45) !important;"></v-divider>
-            <v-btn @click="toggleTheme" class="theme-toggle-btn" icon variant="text" size="small">
-              <v-icon size="18" :color="'rgb(var(--v-theme-primary))'">
-                {{ customizer.uiTheme === 'PurpleThemeDark' ? 'mdi-white-balance-sunny' : 'mdi-weather-night' }}
-              </v-icon>
-              <v-tooltip activator="parent" location="top">
-                {{ customizer.uiTheme === 'PurpleThemeDark' ? t('theme.switchToLight') : t('theme.switchToDark') }}
-              </v-tooltip>
-            </v-btn>
+
+            <!-- 主题切换下拉菜单 -->
+            <v-menu
+              open-on-click
+              location="bottom center"
+              offset="6"
+            >
+              <template v-slot:activator="{ props: themeMenuProps }">
+                <v-btn
+                  v-bind="themeMenuProps"
+                  class="theme-toggle-btn"
+                  icon
+                  variant="text"
+                  size="small"
+                >
+                  <v-icon size="18" :color="'rgb(var(--v-theme-primary))'">
+                    {{ currentThemeIcon }}
+                  </v-icon>
+                  <v-tooltip activator="parent" location="top">
+                    {{ t('theme.title') }}
+                  </v-tooltip>
+                </v-btn>
+              </template>
+
+              <v-card
+                class="styled-menu-card"
+                style="min-width: 150px"
+                elevation="8"
+                rounded="lg"
+              >
+                <v-list density="compact" class="styled-menu-list pa-1">
+                  <v-list-item
+                    v-for="option in themeOptions"
+                    :key="option.mode"
+                    @click="setThemeMode(option.mode)"
+                    :class="{
+                      'styled-menu-item-active': customizer.themeMode === option.mode,
+                    }"
+                    class="styled-menu-item"
+                    rounded="md"
+                  >
+                    <template v-slot:prepend>
+                      <v-icon size="16" style="margin-right: 8px; opacity: 0.85;">{{ option.icon }}</v-icon>
+                    </template>
+                    <v-list-item-title>{{ t(option.labelKey) }}</v-list-item-title>
+                  </v-list-item>
+                </v-list>
+              </v-card>
+            </v-menu>
           </div>
         </div>
-        <div class="setup-title">{{ t('setup.title') }}</div>
+        <h1 class="setup-title">{{ t('setup.title') }}</h1>
         <div class="setup-subtitle">{{ t('setup.subtitle') }}</div>
       </v-card-title>
       <v-card-text>
@@ -72,13 +134,13 @@ onMounted(async () => {
   </div>
 </template>
 
-<style lang="scss">
+<style lang="scss" scoped>
 .setup-page-container {
   background-color: rgb(var(--v-theme-containerBg));
   position: relative;
-  width: 100vw;
-  height: 100vh;
-  overflow: hidden;
+  width: 100%;
+  min-height: 100dvh;
+  padding: 24px 16px;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -86,7 +148,12 @@ onMounted(async () => {
 
 .setup-card {
   width: 420px;
+  max-width: 100%;
   padding: 8px;
+}
+
+.setup-card .v-card-title {
+  white-space: normal;
 }
 
 .setup-header {
@@ -109,7 +176,7 @@ onMounted(async () => {
 
 .setup-title {
   margin-top: 8px;
-  color: #000000;
+  color: rgba(var(--v-theme-on-surface), 0.92);
   font-size: 26px;
   font-weight: 600;
   line-height: 1.2;
@@ -117,7 +184,7 @@ onMounted(async () => {
 
 .setup-subtitle {
   margin-top: 6px;
-  color: grey;
+  color: rgba(var(--v-theme-on-surface), 0.62);
   font-size: 14px;
   line-height: 1.35;
 }

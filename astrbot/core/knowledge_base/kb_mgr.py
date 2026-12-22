@@ -1,6 +1,9 @@
 from pathlib import Path
 
-from astrbot.core import logger
+from sqlalchemy.exc import IntegrityError  # type: ignore
+
+from astrbot.core import astrbot_config, logger
+from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.provider.manager import ProviderManager
 from astrbot.core.utils.astrbot_path import get_astrbot_knowledge_base_path
 
@@ -98,6 +101,11 @@ class KnowledgeBaseManager:
         """创建新的知识库实例"""
         if embedding_provider_id is None:
             raise ValueError("创建知识库时必须提供embedding_provider_id")
+        # 预先检查名称是否已存在，避免依赖异常字符串匹配
+        existing = await self.kb_db.get_kb_by_name(kb_name)
+        if existing:
+            raise ValueError(f"知识库名称 '{kb_name}' 已存在")
+
         kb = KnowledgeBase(
             kb_name=kb_name,
             description=description,
@@ -126,9 +134,11 @@ class KnowledgeBaseManager:
                 await session.commit()
                 self.kb_insts[kb.kb_id] = kb_helper
                 return kb_helper
-        except Exception as e:
-            if "kb_name" in str(e):
-                raise ValueError(f"知识库名称 '{kb_name}' 已存在")
+        except IntegrityError as e:
+            logger.exception("创建知识库失败：唯一约束冲突")
+            raise ValueError(f"知识库名称 '{kb_name}' 已存在") from e
+        except Exception:
+            logger.exception("创建知识库失败")
             raise
 
     async def get_kb(self, kb_id: str) -> KBHelper | None:
@@ -137,10 +147,23 @@ class KnowledgeBaseManager:
             return self.kb_insts[kb_id]
 
     async def get_kb_by_name(self, kb_name: str) -> KBHelper | None:
-        """通过名称获取知识库实例"""
+        """通过名称获取知识库实例
+
+        Args:
+            kb_name: 知识库名称或 UUID
+
+        Returns:
+            KBHelper | None: 知识库实例，未找到返回 None
+        """
+        # 首先按名称匹配
         for kb_helper in self.kb_insts.values():
             if kb_helper.kb.kb_name == kb_name:
                 return kb_helper
+
+        # 如果没找到，尝试按 UUID 匹配（兼容旧配置）
+        if kb_name in self.kb_insts:
+            return self.kb_insts[kb_name]
+
         return None
 
     async def delete_kb(self, kb_id: str) -> bool:
@@ -263,6 +286,8 @@ class KnowledgeBaseManager:
         kb_names: list[str],
         top_k_fusion: int = 20,
         top_m_final: int = 5,
+        locale: str | None = None,
+        dense_weight: float | None = None,
     ) -> dict | None:
         """从指定知识库中检索相关内容"""
         kb_ids = []
@@ -291,11 +316,12 @@ class KnowledgeBaseManager:
             kb_id_helper_map=kb_id_helper_map,
             top_k_fusion=top_k_fusion,
             top_m_final=top_m_final,
+            dense_weight=dense_weight,
         )
         if not results:
             return None
 
-        context_text = self._format_context(results)
+        context_text = self._format_context(results, locale=locale)
 
         results_dict = [
             {
@@ -317,24 +343,38 @@ class KnowledgeBaseManager:
             "results": results_dict,
         }
 
-    def _format_context(self, results: list[RetrievalResult]) -> str:
+    def _format_context(
+        self,
+        results: list[RetrievalResult],
+        locale: str | None = None,
+    ) -> str:
         """格式化知识上下文
 
         Args:
             results: 检索结果列表
+            locale: 可选语言代码
 
         Returns:
             str: 格式化的上下文文本
 
         """
-        lines = ["以下是相关的知识库内容,请参考这些信息回答用户的问题:\n"]
+        resolved_locale = (
+            locale if locale is not None else get_config_locale(astrbot_config)
+        )
+        lines = [translate("kb_context_header", locale=resolved_locale)]
 
         for i, result in enumerate(results, 1):
-            lines.append(f"【知识 {i}】")
-            lines.append(f"来源: {result.kb_name} / {result.doc_name}")
-            lines.append(f"内容: {result.content}")
-            lines.append(f"相关度: {result.score:.2f}")
-            lines.append("")
+            lines.append(
+                translate(
+                    "kb_context_item",
+                    locale=resolved_locale,
+                    index=i,
+                    kb_name=result.kb_name,
+                    doc_name=result.doc_name,
+                    content=result.content,
+                    score=result.score,
+                )
+            )
 
         return "\n".join(lines)
 

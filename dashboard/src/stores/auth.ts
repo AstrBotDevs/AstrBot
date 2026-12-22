@@ -1,6 +1,19 @@
 import { defineStore } from 'pinia';
+import { clampChatSidebarWidth, useCustomizerStore } from '@/stores/customizer';
+import { chatPreferences } from '@/utils/chatPreferences';
 import { router } from '@/router';
-import axios from 'axios';
+import { getPluginInstallReturnUrl } from '@/utils/pluginInstallLink.mjs';
+import {
+  authApi,
+  providerApi,
+  systemConfigApi,
+  UPGRADE_RECOVERY_EVENT,
+  UPGRADE_RECOVERY_TOKEN_KEY,
+  type ApiEnvelope,
+  type VersionData,
+} from '@/api/v1';
+import { httpClient } from '@/api/http';
+import { useProviderModelSelection } from '@/composables/useProviderModelSelection';
 
 export const useAuthStore = defineStore("auth", {
   state: () => ({
@@ -9,24 +22,30 @@ export const useAuthStore = defineStore("auth", {
     returnUrl: null,
   }),
   actions: {
-    async finishAuthenticatedSession(data: any): Promise<void> {
+    async finishAuthenticatedSession(data: any, continueSetup = false): Promise<void> {
       this.username = data.username;
       localStorage.setItem('user', this.username);
       localStorage.setItem('token', data.token);
+      useProviderModelSelection();
+      const customizer = useCustomizerStore();
+      const preferences = chatPreferences().global;
+      customizer.chatNavigationInSidebar = preferences.navigationInSidebar === true;
+      customizer.chatSidebarWidth = clampChatSidebarWidth(preferences.sidebarWidth);
       const passwordUpgradeRequired = !!data?.password_upgrade_required;
+      const md5PwdHint = !!data?.md5_pwd_hint;
       const passwordWarning =
         !!data?.change_pwd_hint ||
-        (!!data?.legacy_pwd_hint && !passwordUpgradeRequired);
+        (md5PwdHint && !passwordUpgradeRequired);
       if (passwordWarning) {
         localStorage.setItem('change_pwd_hint', 'true');
-        if (data?.legacy_pwd_hint && !passwordUpgradeRequired) {
-          localStorage.setItem('legacy_pwd_hint', 'true');
+        if (md5PwdHint && !passwordUpgradeRequired) {
+          localStorage.setItem('md5_pwd_hint', 'true');
         } else {
-          localStorage.removeItem('legacy_pwd_hint');
+          localStorage.removeItem('md5_pwd_hint');
         }
       } else {
         localStorage.removeItem('change_pwd_hint');
-        localStorage.removeItem('legacy_pwd_hint');
+        localStorage.removeItem('md5_pwd_hint');
       }
       if (passwordUpgradeRequired) {
         localStorage.setItem('password_upgrade_required', 'true');
@@ -34,13 +53,24 @@ export const useAuthStore = defineStore("auth", {
         localStorage.removeItem('password_upgrade_required');
       }
 
-      const onboardingCompleted = await this.checkOnboardingCompleted();
+      const installReturnUrl = getPluginInstallReturnUrl(
+        router,
+        router.currentRoute.value.query.redirect || this.returnUrl,
+      );
       this.returnUrl = null;
       if (passwordWarning) {
-        router.push('/auth/setup');
+        router.replace({ path: '/auth/setup', query: { redirect: installReturnUrl } });
         return;
       }
-      if (onboardingCompleted) {
+      if (continueSetup && data?.onboarding_required === true) {
+        router.replace(
+          installReturnUrl
+            ? { path: '/chat/onboarding', query: { redirect: installReturnUrl } }
+            : '/chat/onboarding',
+        );
+      } else if (installReturnUrl) {
+        router.replace(installReturnUrl);
+      } else if (await this.checkOnboardingCompleted()) {
         router.push('/dashboard/default');
       } else {
         router.push('/welcome');
@@ -51,28 +81,63 @@ export const useAuthStore = defineStore("auth", {
       password: string,
       code?: string,
       trustDeviceToken = false,
-    ): Promise<'totp_required' | void> {
+    ): Promise<'totp_required' | 'upgrade_recovery_required' | void> {
       try {
-        const res = await axios.post('/api/auth/login', {
-          username: username,
-          password: password,
-          code: code,
+        const res = await authApi.login({
+          username,
+          password,
+          code,
           trust_device_flag: trustDeviceToken,
-        }, {
-          validateStatus: (status) => (status >= 200 && status < 300) || status === 401
         });
-
-        if (res.status === 401 && res.data?.data?.totp_required) {
-          return 'totp_required';
-        }
 
         if (res.data.status === 'error') {
           return Promise.reject(res.data.message);
         }
 
+        const legacyToken = String(res.data.data?.token || '');
+        if (res.legacyFallback && legacyToken) {
+          const versionRes = await httpClient.get<ApiEnvelope<VersionData>>(
+            '/api/stat/version',
+            {
+              headers: {
+                Authorization: `Bearer ${legacyToken}`,
+              },
+              validateStatus: () => true,
+            },
+          );
+          const versionData = versionRes.data?.data || {};
+          const coreVersion = String(versionData.version || '')
+            .trim()
+            .replace(/^v/i, '');
+          const dashboardVersion = String(versionData.dashboard_version || '')
+            .trim()
+            .replace(/^v/i, '');
+          if (
+            versionRes.status < 400 &&
+            coreVersion &&
+            dashboardVersion &&
+            coreVersion !== dashboardVersion
+          ) {
+            sessionStorage.setItem(UPGRADE_RECOVERY_TOKEN_KEY, legacyToken);
+            window.dispatchEvent(
+              new CustomEvent(UPGRADE_RECOVERY_EVENT, {
+                detail: {
+                  version: versionData.version,
+                  dashboard_version: versionData.dashboard_version,
+                  blocking: true,
+                },
+              }),
+            );
+            return 'upgrade_recovery_required';
+          }
+        }
+
         await this.finishAuthenticatedSession(res.data.data);
-      } catch (error) {
-        return Promise.reject(error);
+      } catch (error: any) {
+        if (error?.response?.status === 401 && error.response?.data?.data?.totp_required) {
+          return 'totp_required';
+        }
+        return Promise.reject(error?.response?.data?.message || error);
       }
     },
     async setup(
@@ -81,10 +146,9 @@ export const useAuthStore = defineStore("auth", {
       confirmPassword: string,
     ): Promise<void> {
       try {
-        const endpoint = this.has_token() ? '/api/auth/setup-authenticated' : '/api/auth/setup';
-        const res = await axios.post(endpoint, {
-          username: username,
-          password: password,
+        const res = await authApi.setup({
+          username,
+          password,
           confirm_password: confirmPassword,
         });
 
@@ -92,7 +156,7 @@ export const useAuthStore = defineStore("auth", {
           return Promise.reject(res.data.message);
         }
 
-        await this.finishAuthenticatedSession(res.data.data);
+        await this.finishAuthenticatedSession(res.data.data, true);
       } catch (error) {
         return Promise.reject(error);
       }
@@ -100,17 +164,18 @@ export const useAuthStore = defineStore("auth", {
     async checkOnboardingCompleted(): Promise<boolean> {
       try {
         // 1. 检查平台配置
-        const platformRes = await axios.get('/api/config/get');
-        const hasPlatform = (platformRes.data.data.config.platform || []).length > 0;
+        const platformRes = await systemConfigApi.get();
+        const systemConfig = (platformRes.data.data as any).config || {};
+        const hasPlatform = (systemConfig.platform || []).length > 0;
         if (!hasPlatform) return false;
 
         // 2. 检查提供者配置
-        const providerRes = await axios.get('/api/config/provider/template');
+        const providerRes = await providerApi.schema();
         const providers = providerRes.data.data?.providers || [];
         const sources = providerRes.data.data?.provider_sources || [];
         const sourceMap = new Map();
         sources.forEach((s: any) => sourceMap.set(s.id, s.provider_type));
-        
+
         const hasProvider = providers.some((provider: any) => {
           if (provider.provider_type) return provider.provider_type === 'chat_completion';
           if (provider.provider_source_id) {
@@ -128,12 +193,18 @@ export const useAuthStore = defineStore("auth", {
     },
     logout() {
       this.username = '';
-      localStorage.removeItem('user');
-      localStorage.removeItem('token');
-      localStorage.removeItem('change_pwd_hint');
-      localStorage.removeItem('legacy_pwd_hint');
-      localStorage.removeItem('password_upgrade_required');
-      void axios.post('/api/auth/logout').catch(() => undefined);
+      useProviderModelSelection().resetSelection();
+      useCustomizerStore().chatNavigationInSidebar = false;
+      try {
+        localStorage.removeItem('user');
+        localStorage.removeItem('token');
+        localStorage.removeItem('change_pwd_hint');
+        localStorage.removeItem('md5_pwd_hint');
+        localStorage.removeItem('password_upgrade_required');
+      } catch {
+        // Storage availability must not prevent logout or the in-memory reset.
+      }
+      void authApi.logout().catch(() => undefined);
       router.push('/auth/login');
     },
     has_token(): boolean {

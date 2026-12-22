@@ -1,11 +1,14 @@
 """Network error handling utilities for providers."""
 
+import os
+import re
 import ssl
 from typing import Any
 
 import httpx
 
 from astrbot import logger
+from astrbot.core.utils.error_redaction import safe_error
 from astrbot.utils.http_ssl_common import build_ssl_context_with_certifi
 
 _SYSTEM_SSL_CTX = build_ssl_context_with_certifi()
@@ -23,31 +26,13 @@ def is_connection_error(exc: BaseException) -> bool:
     Returns:
         True if the exception is a connection/network error
     """
-    # Check for httpx network errors
-    if isinstance(
-        exc,
-        (
-            httpx.ConnectError,
-            httpx.ConnectTimeout,
-            httpx.ReadTimeout,
-            httpx.WriteTimeout,
-            httpx.PoolTimeout,
-            httpx.NetworkError,
-            httpx.ProxyError,
-            httpx.RequestError,
-        ),
-    ):
-        return True
-
-    # Check for common Python network errors
-    if isinstance(exc, (TimeoutError, OSError, ConnectionError)):
-        return True
-
-    # Check the __cause__ chain for wrapped connection errors
-    cause = getattr(exc, "__cause__", None)
-    if cause is not None and cause is not exc:
-        return is_connection_error(cause)
-
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        if isinstance(current, (httpx.RequestError, OSError)):
+            return True
+        seen.add(id(current))
+        current = current.__cause__
     return False
 
 
@@ -56,34 +41,33 @@ def log_connection_failure(
     error: Exception,
     proxy: str | None = None,
 ) -> None:
-    """Log a connection failure with proxy information.
-
-    If proxy is not provided, will fallback to check os.environ for
-    http_proxy/https_proxy environment variables.
+    """Log proxy configuration without inferring the failed request's route.
 
     Args:
         provider_label: The provider name for log prefix (e.g., "OpenAI", "Gemini")
         error: The exception that occurred
         proxy: The proxy address if configured, or None/empty string
     """
-    import os
-
-    error_type = type(error).__name__
-
-    # Fallback to environment proxy if not configured
-    effective_proxy = proxy
-    if not effective_proxy:
-        effective_proxy = os.environ.get(
-            "http_proxy", os.environ.get("https_proxy", "")
-        )
-
-    if effective_proxy:
-        logger.error(
-            f"[{provider_label}] 网络/代理连接失败 ({error_type})。"
-            f"代理地址: {effective_proxy}，错误: {error}"
-        )
+    context = ""
+    if proxy:
+        context = " [Provider proxy configured]"
     else:
-        logger.error(f"[{provider_label}] 网络连接失败 ({error_type})。错误: {error}")
+        variables = [
+            name
+            for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+            if os.getenv(name) or os.getenv(name.lower())
+        ]
+        if variables:
+            context = f" [Proxy environment variables set: {', '.join(variables)}]"
+
+    # Transport errors may echo a proxy URL without its original credentials.
+    detail = re.sub(
+        r"\b[a-zA-Z][a-zA-Z0-9+.-]*://\S+", "[REDACTED]", safe_error("", error)
+    )
+    logger.error(
+        f"[{provider_label}] Network connection failed ({type(error).__name__}): "
+        f"{detail}{context}"
+    )
 
 
 def create_proxy_client(
@@ -117,7 +101,7 @@ def create_proxy_client(
     """
     resolved_verify = _SYSTEM_SSL_CTX if verify is None else verify
     if proxy:
-        logger.info(f"[{provider_label}] 使用代理: {proxy}")
+        logger.info(f"[{provider_label}] Using proxy: {proxy}")
         return httpx_module.AsyncClient(
             proxy=proxy, verify=resolved_verify, headers=headers
         )

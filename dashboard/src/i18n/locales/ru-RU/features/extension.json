@@ -9,7 +9,7 @@
         "handlersOperation": "Управление поведением"
     },
     "titles": {
-        "installedAstrBotPlugins": "Установленные плагины AstrBot"
+        "installedAstrBotPlugins": "Установленные"
     },
     "failedPlugins": {
         "title": "Ошибка загрузки ({count})",
@@ -39,17 +39,20 @@
         "reload": "Перезагрузить",
         "enable": "Включить",
         "disable": "Выключить",
+        "load": "Открыть плагин",
+        "stop": "Закрыть плагин",
         "configure": "Настроить",
         "viewInfo": "Детали",
         "viewDocs": "Документация",
         "viewRepo": "Репозиторий",
         "openPages": "Pages",
         "openPage": "Открыть",
-        "openWebui": "Открыть UI плагина",
+        "openView": "Открыть представление",
         "close": "Закрыть",
         "save": "Сохранить",
         "saveAndClose": "Сохранить и закрыть",
         "cancel": "Отмена",
+        "next": "Далее",
         "actions": "Действия",
         "back": "Назад",
         "selectFile": "Выбрать файл",
@@ -66,8 +69,10 @@
         "system": "Системный",
         "loading": "Загрузка...",
         "installed": "Установлен",
+        "loadFailed": "Ошибка загрузки",
+        "preset": "Предустановлен",
         "unknown": "Неизвестно",
-        "incompatible": "Несовместимо"
+        "unsupported": "Несовместимая версия"
     },
     "tooltips": {
         "enable": "Включить",
@@ -103,10 +108,12 @@
         "contents": "Обработчики плагина",
         "noContents": "Нет обработчиков",
         "notFound": "Плагин не найден",
-        "docsTitle": "Документация",
-        "docsEmpty": "Документация отсутствует",
+        "backToInstalled": "К установленным плагинам",
+        "backToMarket": "К магазину плагинов",
+        "overview": "Обзор",
+        "documentUnavailable": "Не удалось загрузить документ.",
+        "retry": "Повторить",
         "changelogTitle": "Журнал изменений",
-        "changelogEmpty": "Журнал изменений отсутствует",
         "subCommandsCount": "{count} подкоманд",
         "handlerGroups": {
             "page": "Pages",
@@ -126,28 +133,34 @@
             "author": "Автор",
             "category": "Категория",
             "stars": "Звезды",
+            "updatedAt": "Обновлено",
             "tags": "Теги",
             "astrbotVersion": "Требуемая версия AstrBot",
             "supportPlatforms": "Поддерживаемые платформы",
             "authorWebsite": "Сайт автора",
-            "repository": "Репозиторий"
+            "pluginHomepage": "Сайт плагина",
+            "funding": "Поддержать проект",
+            "fundingAfdian": "Afdian",
+            "links": "Полезные ссылки",
+            "repository": "Репозиторий",
+            "contributors": "Контрибьюторы",
+            "issues": "Сообщить о проблеме",
+            "documentation": "Документация",
+            "community": "Сообщество"
         }
     },
     "market": {
         "recommended": "🥳 Рекомендуем",
-        "allPlugins": "📦 Все плагины",
+        "category": "Категория",
+        "expandCategories": "Показать все категории",
+        "collapseCategories": "Свернуть категории",
+        "refresh": "Обновить",
         "categories": {
-            "all": "Все",
-            "ai_tools": "AI Tools",
-            "entertainment": "Развлечения",
-            "productivity": "Продуктивность",
-            "integrations": "Интеграции",
-            "utilities": "Утилиты",
-            "other": "Другое"
+            "all": "Все"
         },
         "showFullName": "Полное имя",
         "devDocs": "Документация для разработчиков",
-        "submitRepo": "Добавить репозиторий",
+        "submitRepo": "Добавить мой плагин",
         "customSource": "Свои источники",
         "source": "Источник",
         "availableSources": "Доступные источники",
@@ -167,6 +180,7 @@
         "sourceUpdated": "Источник обновлен",
         "defaultOfficialSource": "Официальный источник",
         "sourceExists": "Этот источник уже есть в списке",
+        "sourceResolved": "Источник успешно проверен",
         "installPlugin": "Установить плагин",
         "randomPlugins": "🎲 Случайные плагины",
         "sourceSafetyWarning": "Даже при использовании источников по умолчанию мы не можем гарантировать 100% безопасность и стабильность сторонних плагинов. Пожалуйста, будьте внимательны."
@@ -177,6 +191,7 @@
         "installTime": "Дате установки",
         "name": "Имени",
         "stars": "Звездам",
+        "downloads": "Количеству скачиваний",
         "author": "Автору",
         "updated": "Дате обновления",
         "updateStatus": "Статусу обновления",
@@ -192,12 +207,12 @@
             "checkConsole": "Подробности смотрите в логах платформы"
         },
         "config": {
-            "title": "Настройка плагина",
-            "noConfig": "У этого плагина нет настраиваемых параметров"
-        },
-        "loading": {
-            "title": "Загрузка...",
-            "logs": "Логи"
+            "title": "Настройка: {name}",
+            "coreSettings": {
+                "logLevel": "Уровень логирования",
+                "logLevelHint": "Влияет только на логи этого плагина. Применяется сразу, перезапуск не требуется.",
+                "followGlobal": "Как глобально"
+            }
         },
         "uninstall": {
             "title": "Подтверждение удаления",
@@ -205,33 +220,39 @@
             "deleteConfig": "Удалить файл конфигурации плагина",
             "deleteData": "Удалить сохраненные данные плагина",
             "configHint": "Конфиг находится в data/config",
-            "dataHint": "Данные находятся в data/plugin_data и data/plugins_data"
+            "dataHint": "Данные находятся в data/plugin_data и data/plugins_data, а также KV-данные в базе данных"
         },
         "install": {
+            "sourceRequired": "Добавьте этот источник плагинов, чтобы перейти к подтверждению установки. При продолжении AstrBot обратится к этому URL. Добавляйте только доверенные источники.",
+      "addSourceAndContinue": "Добавить и продолжить",
+      "validatingSource": "Проверка источника плагинов…",
+      "savingSource": "Добавление источника плагинов…",
+      "loadingPlugin": "Поиск плагина…",
+      "retryPreview": "Повторить",
+      "marketPluginNotFound": "В указанном источнике нет этого плагина, доступного для установки.",
+      "invalidMarketPluginId": "Недопустимый идентификатор плагина. Используйте формат author/name.",
+      "invalidRegistryUrl": "Укажите корректный HTTPS-адрес источника плагинов.",
+      "linkConflict": "В ссылке установки указано несколько источников.",
             "title": "Установка плагина",
             "fromFile": "Из файла",
             "fromUrl": "По ссылке",
             "supportPlatformsCount": "Поддерживает платформ: {count}",
             "sectionTitle": "Установка",
             "downloadSource": "Пакет плагина будет установлен из:",
-            "githubSecurityWarning": "AstrBot не может гарантировать безопасность плагинов, загруженных с GitHub. Устанавливайте только если доверяете источнику плагина."
+            "repositorySecurityWarning": "AstrBot не может гарантировать безопасность плагинов, загруженных из репозитория кода. Устанавливайте только если доверяете источнику плагина."
         },
         "update": {
             "title": "Обновление плагина",
             "sectionTitle": "Обновление",
             "downloadSource": "Пакет обновления будет установлен из:",
-            "confirm": "Подтвердить обновление"
+            "confirm": "Подтвердить обновление",
+            "changelogUnavailable": "Не удалось загрузить журнал изменений.",
+            "retryChangelog": "Повторить"
         },
         "danger_warning": {
             "title": "Внимание!",
             "message": "Этот плагин может содержать небезопасный код или функции, которые могут привести к нестабильности системы или потере данных. Вы уверены, что хотите продолжить установку?",
             "confirm": "Продолжить",
-            "cancel": "Отмена"
-        },
-        "versionCompatibility": {
-            "title": "Предупреждение о версии",
-            "message": "Требуемая плагином версия AstrBot не совпадает с вашей текущей версией. Вы можете продолжить установку на свой страх и риск.",
-            "confirm": "Игнорировать и установить",
             "cancel": "Отмена"
         },
         "forceUpdate": {
@@ -243,6 +264,16 @@
             "title": "Обновить всё",
             "message": "Обновить все плагины ({count} шт.)? Это может занять некоторое время.",
             "confirm": "Подтвердить"
+        },
+        "sourceBinding": {
+            "title": "Сменить источник плагина",
+            "selectTitle": "Выбрать источник установки",
+            "noCandidates": "В настроенных источниках не найдена подходящая запись, и у плагина нет пригодного URL репозитория.",
+            "repoOption": "Использовать URL репозитория",
+            "repoOptionId": "Переустановить из repo",
+            "installDestination": "Место установки",
+            "confirm": "Использовать источник",
+            "confirmAndContinue": "Использовать и продолжить"
         }
     },
     "messages": {
@@ -251,6 +282,7 @@
         "refreshSuccess": "Список плагинов обновлен",
         "refreshFailed": "Ошибка при обновлении списка",
         "operationFailed": "Ошибка операции",
+        "logLevelUpdated": "Уровень логирования обновлён и применён сразу",
         "reloadSuccess": "Перезагрузка завершена",
         "reloadFailed": "Ошибка перезагрузки",
         "updateSuccess": "Обновление завершено",
@@ -269,9 +301,25 @@
         "updateAllSuccess": "Все плагины успешно обновлены",
         "updateAllFailed": "Ошибок при обновлении: {failed} из {total}:",
         "noUpdatesAvailable": "Нет плагинов с доступными обновлениями",
-        "fillSourceNameAndUrl": "Пожалуйста, введите имя и адрес источника",
+        "updateDisabled": "У плагина нет пригодного источника установки или URL репозитория, поэтому его нельзя обновить или переустановить",
+        "changeSourceDisabled": "У плагина нет пригодного URL репозитория, поэтому источник нельзя изменить",
+        "fillSourceUrl": "Введите URL источника",
+        "fillSourceName": "Введите имя источника",
+        "resolveSourceFirst": "Сначала проверьте URL источника",
+        "sourceResolveFailed": "Не удалось проверить источник",
         "invalidUrl": "Введите корректный URL",
-        "enterJsonUrl": "Введите URL, возвращающий список плагинов в формате JSON"
+        "invalidRepositoryUrl": "Введите корректный URL Git-репозитория",
+        "enterJsonUrl": "Введите URL, возвращающий список плагинов в формате JSON",
+        "pluginNotFound": "Плагин не найден",
+        "pluginDisabled": "Этот плагин сейчас отключён. Включите его, чтобы открыть страницу.",
+        "pluginViewNotFound": "Представление плагина не найдено",
+        "pluginViewLoadFailed": "Не удалось загрузить представление плагина",
+        "incompatibleAstrbotVersion": "Плагин несовместим с текущей версией AstrBot.",
+        "missingMarketPluginId": "Эта запись источника не содержит идентификаторов плагина, поэтому его нельзя установить из магазина",
+        "sourceBindSuccess": "Источник плагина обновлен",
+        "validatingPlugin": "Проверка плагина...",
+        "pluginValidateSuccess": "Плагин успешно проверен",
+        "pluginValidateFailed": "Не удалось проверить плагин"
     },
     "upload": {
         "fromFile": "Загрузить файл",
@@ -280,9 +328,13 @@
         "enterUrl": "Ссылка на репозиторий"
     },
     "skills": {
+        "searchPlaceholder": "Поиск навыков...",
+        "noSearchResult": "Подходящие навыки не найдены",
         "modeLocal": "Локальные навыки",
         "modeNeo": "Навыки Neo",
         "actions": "Действия",
+        "enable": "Включить навык",
+        "disable": "Отключить навык",
         "upload": "Загрузить навыки",
         "refresh": "Обновить",
         "empty": "Навыки не найдены",
@@ -339,6 +391,16 @@
         "deleteMessage": "Вы уверены, что хотите удалить этот навык?",
         "deleteSuccess": "Удалено",
         "deleteFailed": "Ошибка удаления",
+        "select": "Выбрать",
+        "selectSkill": "Выбрать навык {name}",
+        "selectAll": "Выбрать все",
+        "clearSelection": "Снять выделение",
+        "deleteSelected": "Удалить выбранные ({count})",
+        "batchDeleteTitle": "Массовое удаление навыков",
+        "batchDeleteMessage": "Удалить выбранные навыки ({count})? Это действие нельзя отменить.",
+        "batchDeleteConfirm": "Удалить ({count})",
+        "batchDeleteSuccess": "Удалено навыков: {count}",
+        "batchDeletePartial": "Удалено: {succeeded}; ошибок: {failed}",
         "neoSkillKey": "Фильтр по ключу",
         "neoStatus": "Статус кандидата",
         "neoStage": "Этап публикации",
@@ -368,7 +430,7 @@
         "neoPayloadTitle": "Детали Neo Payload",
         "neoPayloadFailed": "Ошибка чтения Payload",
         "runtimeNoneWarning": "Среда выполнения Computer Use не задана. Навыки могут не работать, так как нет активного окружения.",
-        "runtimeHint": "Установите среду выполнения в «local» или «sandbox» в настройках способностей использования компьютера.",
+        "runtimeHint": "Установите среду выполнения в «local» или «sandbox» в настройках способностей использования компьютера. Навыки из рабочей области пока не отображаются на этой странице.",
         "neoRuntimeRequired": "Neo Skills доступны только в среде sandbox с драйвером shipyard_neo.",
         "sourceLocalOnly": "Локальный навык",
         "sourceSandboxOnly": "Предустановленный Sandbox навык",
@@ -377,6 +439,7 @@
         "sandboxDiscoveryPending": "Предустановленные Sandbox навыки не найдены. Запустите сессию Sandbox хотя бы один раз.",
         "sandboxPresetReadonly": "Предустановленные навыки Sandbox доступны только для чтения и не могут быть удалены здесь.",
         "pluginReadonly": "Навыки из плагинов управляются плагином и не могут быть удалены или скачаны здесь.",
+        "pluginDisabled": "Плагин отключён",
         "openEditor": "Просмотр/правка",
         "editorTitle": "Редактировать навык",
         "editorLoadFailed": "Не удалось открыть файл навыка",
@@ -391,16 +454,17 @@
     "card": {
         "actions": {
             "pluginConfig": "Настройки",
-            "uninstallPlugin": "Удалить",
+            "uninstallPlugin": "Удалить плагин",
             "reloadPlugin": "Перезагрузить",
             "togglePlugin": "Плагин",
             "viewHandlers": "Действия",
             "updateTo": "Обновить до",
-            "reinstall": "Переустановить"
+            "reinstall": "Переустановить",
+            "changeSource": "Сменить источник"
         },
         "status": {
             "hasUpdate": "Доступно обновление",
-            "disabled": "Плагин выключен",
+            "disabled": "Плагин закрыт",
             "handlersCount": "действий",
             "supportPlatform": "Платформы",
             "supportPlatformsCount": "Платформ: {count}",
@@ -413,6 +477,28 @@
         "errors": {
             "confirmNotRegistered": "$confirm не зарегистрирован"
         }
+    },
+    "platformTypes": {
+        "aiocqhttp": "OneBot v11",
+        "qq_official": "Официальный бот QQ (WebSocket)",
+        "qq_official_webhook": "Официальный бот QQ (Webhook)",
+        "lark": "Feishu (Lark)",
+        "weixin_oc": "Личный WeChat",
+        "wecom_ai_bot": "WeCom (умный бот)",
+        "wecom": "Приложение WeCom и обслуживание клиентов WeChat",
+        "weixin_official_account": "Официальный аккаунт WeChat",
+        "dingtalk": "DingTalk",
+        "telegram": "Telegram",
+        "discord": "Discord",
+        "misskey": "Misskey",
+        "slack": "Slack",
+        "line": "LINE",
+        "satori": "Satori",
+        "kook": "KOOK",
+        "mattermost": "Mattermost",
+        "vocechat": "VoceChat",
+        "matrix": "Matrix",
+        "webchat": "Web ChatUI"
     },
     "conflicts": {
         "title": "Конфликт команд",

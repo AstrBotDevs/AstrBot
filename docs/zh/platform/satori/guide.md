@@ -18,15 +18,15 @@ Satori 的开发团队长期从事聊天机器人开发，熟悉各种聊天平�
 
 1. 进入 AstrBot 的 WebUI
 2. 点击左边栏 `机器人`
-3. 然后在右边的界面中，点击 `+ 创建机器人`
+3. 点击机器人列表上方的 `创建机器人`
 4. 选择 `Satori`
 
 弹出的配置项填写：
 
 - 机器人名称 (id): `satori` (随意)
 - 启用 (enable): 勾选
-- Satori API 终结点 (satori_api_base_url)：`http://localhost:5600/v1`（端口和上面配置的协议端端口一致）
-- Satori WebSocket 终结点 (satori_endpoint)：`ws://localhost:5600/v1/events`（端口和上面配置的协议端端口一致）
+- Satori API 终结点 (satori_api_base_url)：`http://localhost:5140/satori/v1`（端口和上面配置的协议端端口一致）
+- Satori WebSocket 终结点 (satori_endpoint)：`ws://localhost:5140/satori/v1/events`（端口和上面配置的协议端端口一致）
 - Satori 令牌 (satori_token)：根据协议端配置情况选择填写
 
 点击 `保存`。

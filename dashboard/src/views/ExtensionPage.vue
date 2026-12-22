@@ -1,21 +1,32 @@
 <script setup>
 import AstrBotConfig from "@/components/shared/AstrBotConfig.vue";
-import ConsoleDisplayer from "@/components/shared/ConsoleDisplayer.vue";
 import ReadmeDialog from "@/components/shared/ReadmeDialog.vue";
 import ProxySelector from "@/components/shared/ProxySelector.vue";
 import UninstallConfirmDialog from "@/components/shared/UninstallConfirmDialog.vue";
-import McpServersSection from "@/components/extension/McpServersSection.vue";
-import SkillsSection from "@/components/extension/SkillsSection.vue";
-import ComponentPanel from "@/components/extension/componentPanel/index.vue";
-import InstalledPluginsTab from "./extension/InstalledPluginsTab.vue";
-import MarketPluginsTab from "./extension/MarketPluginsTab.vue";
-import PluginDetailPage from "./extension/PluginDetailPage.vue";
+import PluginUpdateChangelog from "./extension/PluginUpdateChangelog.vue";
 import { useExtensionPage } from "./extension/useExtensionPage";
-import { computed } from "vue";
-import defaultPluginIcon from "@/assets/images/plugin_icon.png";
+import { computed, defineAsyncComponent, ref, watch } from "vue";
+import defaultPluginIcon from "/favicon.svg";
 import { usePluginI18n } from "@/utils/pluginI18n";
 
-const pageState = useExtensionPage();
+const props = defineProps({
+  initialTab: {
+    type: String,
+    default: "installed",
+  },
+});
+
+const InstalledPluginsTab = defineAsyncComponent(
+  () => import("./extension/InstalledPluginsTab.vue"),
+);
+const MarketPluginsTab = defineAsyncComponent(
+  () => import("./extension/MarketPluginsTab.vue"),
+);
+const PluginDetailPage = defineAsyncComponent(
+  () => import("./extension/PluginDetailPage.vue"),
+);
+
+const pageState = useExtensionPage(props.initialTab);
 const { pluginName, pluginDesc } = usePluginI18n();
 
 const {
@@ -30,11 +41,6 @@ const {
   handleConflictConfirm,
   fileInput,
   activeTab,
-  validTabs,
-  isValidTab,
-  getLocationHash,
-  extractTabFromHash,
-  syncTabFromHash,
   extension_data,
   getInitialShowReserved,
   showReserved,
@@ -42,15 +48,19 @@ const {
   snack_show,
   snack_success,
   configDialog,
+  configLoading,
+  configLoadError,
+  configSubmitting,
+  canSaveConfig,
   extension_config,
   pluginMarketData,
-  loadingDialog,
   curr_namespace,
   updatingAll,
   readmeDialog,
-  forceUpdateDialog,
   updateConfirmDialog,
+  updateSubmitting,
   updateAllConfirmDialog,
+  updateAllError,
   changelogDialog,
   getInitialListViewMode,
   isListView,
@@ -60,14 +70,20 @@ const {
   dangerConfirmDialog,
   selectedDangerPlugin,
   selectedMarketInstallPlugin,
-  installCompat,
-  versionCompatibilityDialog,
+  marketInstallLink,
+  installSubmitting,
+  resolveMarketInstallLink,
+  installUrlValidation,
   showUninstallDialog,
   uninstallTarget,
   showSourceDialog,
   showSourceManagerDialog,
   sourceName,
   sourceUrl,
+  sourceResolving,
+  sourceResolveVisible,
+  sourceMarketMeta,
+  sourceResolveCurrent,
   customSources,
   selectedSource,
   showRemoveSourceDialog,
@@ -92,6 +108,7 @@ const {
   filteredExtensions,
   filteredPlugins,
   filteredMarketPlugins,
+  getMarketPluginKey,
   sortedPlugins,
   RANDOM_PLUGINS_COUNT,
   randomPlugins,
@@ -103,26 +120,20 @@ const {
   updatableExtensions,
   toggleShowReserved,
   toast,
-  resetLoadingDialog,
-  onLoadingDialogResult,
-  failedPluginsDict,
   getExtensions,
-  handleReloadAllFailed,
   checkUpdate,
   uninstallExtension,
   handleUninstallConfirm,
   updateExtension,
-  closeUpdateConfirmDialog,
   confirmUpdatePlugin,
-  showUpdateAllConfirm,
-  confirmUpdateAll,
-  cancelUpdateAll,
-  confirmForceUpdate,
   updateAllExtensions,
   pluginOn,
   pluginOff,
   openExtensionConfig,
+  pluginConfigForm,
   updateConfig,
+  updatePluginLogLevel,
+  pluginLogLevelSaving,
   showPluginInfo,
   reloadPlugin,
   viewReadme,
@@ -137,16 +148,13 @@ const {
   addCustomSource,
   openSourceManagerDialog,
   selectPluginSource,
-  sourceSelectItems,
   editCustomSource,
   removeCustomSource,
   confirmRemoveSource,
+  resolveCustomSource,
   saveCustomSource,
   trimExtensionName,
   checkAlreadyInstalled,
-  showVersionCompatibilityWarning,
-  continueInstallIgnoringVersionWarning,
-  cancelInstallOnVersionWarning,
   newExtension,
   normalizePlatformList,
   getPlatformDisplayList,
@@ -154,25 +162,34 @@ const {
   selectedInstallPlugin,
   selectedInstallDownloadUrl,
   selectedInstallSourceUrl,
-  installUsesGithubSource,
+  installUsesRepositorySource,
+  installUsesGithubArchiveSource,
   selectedUpdateExtension,
   selectedUpdateMarketPlugin,
-  selectedUpdateDownloadUrl,
   selectedUpdateSourceUrl,
-  updateUsesGithubSource,
-  checkInstallCompatibility,
+  updateUsesRepositorySource,
+  updateUsesGithubArchiveSource,
   refreshPluginMarket,
   handleLocaleChange,
   searchDebounceTimer,
 } = pageState;
+
+const logLevelItems = computed(() => [
+  { title: tm("dialogs.config.coreSettings.followGlobal"), value: null },
+  { title: "DEBUG", value: "DEBUG" },
+  { title: "INFO", value: "INFO" },
+  { title: "WARNING", value: "WARNING" },
+  { title: "ERROR", value: "ERROR" },
+  { title: "CRITICAL", value: "CRITICAL" },
+]);
 
 const selectedPluginId = computed(() => {
   const pluginId = route.params.pluginId;
   return Array.isArray(pluginId) ? pluginId[0] : pluginId || "";
 });
 
-const selectedDetailTab = computed(
-  () => extractTabFromHash(route.hash) || "installed",
+const selectedDetailTab = computed(() =>
+  props.initialTab === "market" ? "market" : "installed",
 );
 
 const selectedInstalledPlugin = computed(() => {
@@ -181,16 +198,68 @@ const selectedInstalledPlugin = computed(() => {
   return data.find((plugin) => plugin.name === selectedPluginId.value) || null;
 });
 
+// The config response may only carry config-scoped translations, while the
+// plugin list carries metadata translations. Merge them per locale so the
+// declared display name is used without dropping config strings.
+const configDialogTitle = computed(() => {
+  const data = Array.isArray(extension_data?.data) ? extension_data.data : [];
+  const plugin = data.find((item) => item.name === curr_namespace.value) || null;
+  const pluginI18n = plugin?.i18n || {};
+  const configI18n = extension_config.i18n || {};
+  const i18n = {};
+  for (const locale of new Set([
+    ...Object.keys(pluginI18n),
+    ...Object.keys(configI18n),
+  ])) {
+    i18n[locale] = {
+      ...(pluginI18n[locale] || {}),
+      ...(configI18n[locale] || {}),
+      metadata: {
+        ...(pluginI18n[locale]?.metadata || {}),
+        ...(configI18n[locale]?.metadata || {}),
+      },
+    };
+  }
+  const name =
+    pluginName({
+      name: curr_namespace.value,
+      display_name: plugin?.display_name,
+      i18n,
+    }) || curr_namespace.value;
+  return tm("dialogs.config.title", { name });
+});
+
+const normalizeRepoUrl = (value) =>
+  String(value || "")
+    .trim()
+    .replace(/\/+$/, "")
+    .toLowerCase()
+    .replace(/\.git$/, "");
+
 const selectedMarketPlugin = computed(() => {
   const market = Array.isArray(pluginMarketData.value)
     ? pluginMarketData.value
     : [];
   const installedPlugin = selectedInstalledPlugin.value;
-  const repo = installedPlugin?.repo?.toLowerCase();
+  // Resolve by the unique market plugin key first; the `name` match is a
+  // fallback for legacy deep links, since multiple market entries can share
+  // the same metadata name.
+  const marketKeyMatch =
+    market.find((item) => getMarketPluginKey(item) === selectedPluginId.value) ||
+      null;
+  const marketNameMatch =
+    market.find((item) => item.name === selectedPluginId.value) || null;
+  const marketMatch = marketKeyMatch || marketNameMatch;
+
+  if (selectedDetailTab.value === "market" || !installedPlugin) {
+    return marketMatch;
+  }
+
+  const repo = normalizeRepoUrl(installedPlugin.repo);
+  if (!repo) return null;
+
   return (
-    market.find((item) => item.name === selectedPluginId.value) ||
-    market.find((item) => repo && item.repo?.toLowerCase() === repo) ||
-    null
+    market.find((item) => normalizeRepoUrl(item?.repo) === repo) || null
   );
 });
 
@@ -246,6 +315,41 @@ const updateDialogTargetVersion = computed(() =>
   String(selectedUpdateMarketPlugin.value?.version || "").trim(),
 );
 
+const updateDialogChangelogUrl = computed(() => {
+  const value = selectedUpdateExtension.value?.update_market_plugin?.changelog_url;
+  if (typeof value !== "string") return "";
+
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:" && !url.username && !url.password) {
+      return url.href;
+    }
+  } catch {
+    return "";
+  }
+  return "";
+});
+
+const updateChangelogKey = computed(() =>
+  JSON.stringify([
+    updateConfirmDialog.extensionName,
+    updateConfirmDialog.failedDirName,
+    updateDialogTargetVersion.value,
+    updateDialogChangelogUrl.value,
+  ]),
+);
+const updateChangelogMissing = ref(false);
+const showUpdateChangelog = computed(
+  () =>
+    !updateConfirmDialog.force &&
+    Boolean(updateDialogTargetVersion.value && updateDialogChangelogUrl.value) &&
+    !updateChangelogMissing.value,
+);
+
+watch([() => updateConfirmDialog.show, updateChangelogKey], () => {
+  updateChangelogMissing.value = false;
+});
+
 const updateDialogPluginLogo = computed(() => {
   const logo =
     selectedUpdateMarketPlugin.value?.logo || selectedUpdateExtension.value?.logo;
@@ -273,7 +377,12 @@ const updateDialogPluginLogo = computed(() => {
         variant="text"
         density="comfortable"
         @click="
-          router.push({ name: 'Extensions', hash: `#${selectedDetailTab}` })
+          router.push({
+            name:
+              selectedDetailTab === 'market'
+                ? 'ExtensionMarketplace'
+                : 'Extensions',
+          })
         "
       />
       <h2 class="text-h3 mb-0 ml-2">
@@ -296,77 +405,11 @@ const updateDialogPluginLogo = computed(() => {
       <v-card variant="flat" style="background-color: transparent">
         <!-- 标签页 -->
         <v-card-text style="padding: 0px 12px">
-          <!-- 已安装插件标签页内容 -->
-          <InstalledPluginsTab :state="pageState" />
-
-          <!-- 指令面板标签页内容 -->
-          <v-tab-item v-if="activeTab === 'components'">
-            <div class="mb-4 pt-4 pb-4">
-              <div class="d-flex align-center flex-wrap" style="gap: 12px">
-                <h2 class="text-h2 mb-0">{{ tm("tabs.handlersOperation") }}</h2>
-              </div>
-            </div>
-            <v-card
-              class="rounded-lg"
-              variant="flat"
-              style="background-color: transparent"
-            >
-              <v-card-text class="pa-0">
-                <ComponentPanel :active="activeTab === 'components'" />
-              </v-card-text>
-            </v-card>
-          </v-tab-item>
-
-          <!-- 已安装的 MCP 服务器标签页内容 -->
-          <v-tab-item v-if="activeTab === 'mcp'">
-            <div class="extension-detail-width">
-              <div class="mb-4 pt-4 pb-4">
-                <div class="d-flex flex-column" style="gap: 6px">
-                  <h2 class="text-h2 mb-0">
-                    {{ tm("tabs.installedMcpServers") }}
-                  </h2>
-                  <div class="text-body-2 text-medium-emphasis">
-                    {{ t("features.tooluse.mcpServers.description") }}
-                  </div>
-                </div>
-              </div>
-              <v-card
-                class="rounded-lg"
-                variant="flat"
-                style="background-color: transparent"
-              >
-                <v-card-text class="pa-0">
-                  <McpServersSection />
-                </v-card-text>
-              </v-card>
-            </div>
-          </v-tab-item>
-
-          <!-- Skills 标签页内容 -->
-          <v-tab-item v-if="activeTab === 'skills'">
-            <div class="extension-detail-width">
-              <div class="mb-4 pt-4 pb-4">
-                <div class="d-flex flex-column" style="gap: 6px">
-                  <h2 class="text-h2 mb-0">{{ tm("tabs.skills") }}</h2>
-                  <div class="text-body-2 text-medium-emphasis">
-                    {{ tm("skills.runtimeHint") }}
-                  </div>
-                </div>
-              </div>
-              <v-card
-                class="rounded-lg"
-                variant="flat"
-                style="background-color: transparent"
-              >
-                <v-card-text class="pa-0">
-                  <SkillsSection />
-                </v-card-text>
-              </v-card>
-            </div>
-          </v-tab-item>
-
-          <!-- 插件市场标签页内容 -->
-          <MarketPluginsTab :state="pageState" />
+          <InstalledPluginsTab
+            v-if="activeTab === 'installed'"
+            :state="pageState"
+          />
+          <MarketPluginsTab v-else :state="pageState" />
         </v-card-text>
       </v-card>
     </v-col>
@@ -393,8 +436,8 @@ const updateDialogPluginLogo = computed(() => {
         ></div>
         <v-btn
           variant="text"
-          prepend-icon="mdi-github"
-          href="https://github.com/AstrBotDevs/AstrBot_Plugins_Collection"
+          prepend-icon="mdi-upload"
+          href="https://cloud.astrbot.app/publish"
           target="_blank"
           color="primary"
           class="text-none"
@@ -406,83 +449,80 @@ const updateDialogPluginLogo = computed(() => {
   </v-row>
 
   <!-- 配置对话框 -->
-  <v-dialog v-model="configDialog" max-width="900">
+  <v-dialog
+    v-model="configDialog"
+    :persistent="configSubmitting"
+    max-width="900"
+    scrollable
+  >
     <v-card>
-      <v-card-title class="text-h2 pa-4 pl-6 pb-0">{{
-        tm("dialogs.config.title")
+      <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{
+        configDialogTitle
       }}</v-card-title>
-      <v-card-text>
-        <div style="max-height: 60vh; overflow-y: auto; padding-right: 8px">
+    <v-card-text
+      class="config-form plugin-config-form"
+      :inert="configSubmitting"
+    >
+        <v-row class="config-row">
+          <v-col cols="12" sm="6" class="property-info">
+            <v-list-item density="compact">
+              <v-list-item-title class="property-name">
+                {{ tm("dialogs.config.coreSettings.logLevel") }}
+              </v-list-item-title>
+              <v-list-item-subtitle class="property-hint">
+                {{ tm("dialogs.config.coreSettings.logLevelHint") }}
+              </v-list-item-subtitle>
+            </v-list-item>
+          </v-col>
+          <v-col cols="12" sm="6" class="config-input">
+            <v-select
+              :model-value="extension_config.log_level"
+              :items="logLevelItems"
+              :loading="pluginLogLevelSaving"
+              density="compact"
+              variant="outlined"
+              hide-details
+              @update:model-value="updatePluginLogLevel"
+            ></v-select>
+          </v-col>
+        </v-row>
+        <v-divider
+          v-if="Object.keys(extension_config.metadata?.[curr_namespace]?.items || {}).length"
+          class="config-divider"
+        ></v-divider>
+        <v-progress-linear v-if="configLoading" indeterminate color="primary" />
+        <p v-else-if="configLoadError" class="text-error" role="alert">
+          {{ configLoadError }}
+        </p>
+        <v-form v-else-if="extension_config.metadata" ref="pluginConfigForm" @submit.prevent>
           <AstrBotConfig
-            v-if="extension_config.metadata"
             :metadata="extension_config.metadata"
             :iterable="extension_config.config"
             :metadataKey="curr_namespace"
             :pluginName="curr_namespace"
             :pluginI18n="extension_config.i18n"
+            :show-section-header="false"
+            enable-default-reset
+            foldable
           />
-          <p v-else>{{ tm("dialogs.config.noConfig") }}</p>
-        </div>
+        </v-form>
       </v-card-text>
       <v-card-actions>
         <v-spacer></v-spacer>
-        <v-btn color="blue-darken-1" variant="text" @click="updateConfig">{{
-          tm("buttons.saveAndClose")
-        }}</v-btn>
         <v-btn
+          v-if="configLoading || configLoadError || extension_config.metadata"
           color="blue-darken-1"
           variant="text"
-          @click="configDialog = false"
-          >{{ tm("buttons.close") }}</v-btn
+          :loading="configSubmitting"
+          :disabled="!canSaveConfig"
+          @click="updateConfig"
+          >{{ tm("buttons.saveAndClose") }}</v-btn
         >
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
-
-  <!-- 加载对话框 -->
-  <v-dialog v-model="loadingDialog.show" width="700" persistent>
-    <v-card>
-      <v-card-title class="text-h5">{{ loadingDialog.title }}</v-card-title>
-      <v-card-text style="max-height: calc(100vh - 200px); overflow-y: auto">
-        <v-progress-linear
-          v-if="loadingDialog.statusCode === 0"
-          indeterminate
-          color="primary"
-          class="mb-4"
-        ></v-progress-linear>
-
-        <div v-if="loadingDialog.statusCode !== 0" class="py-8 text-center">
-          <v-icon
-            class="mb-6"
-            :color="loadingDialog.statusCode === 1 ? 'success' : 'error'"
-            :icon="
-              loadingDialog.statusCode === 1
-                ? 'mdi-check-circle-outline'
-                : 'mdi-alert-circle-outline'
-            "
-            size="128"
-          ></v-icon>
-          <div class="text-h4 font-weight-bold">{{ loadingDialog.result }}</div>
-        </div>
-
-        <div style="margin-top: 32px">
-          <h3>{{ tm("dialogs.loading.logs") }}</h3>
-          <ConsoleDisplayer
-            historyNum="10"
-            style="height: 200px; margin-top: 16px; margin-bottom: 24px"
-          >
-          </ConsoleDisplayer>
-        </div>
-      </v-card-text>
-
-      <v-divider></v-divider>
-
-      <v-card-actions class="pa-4">
-        <v-spacer></v-spacer>
         <v-btn
           color="blue-darken-1"
           variant="text"
-          @click="resetLoadingDialog"
+          :disabled="configSubmitting"
+          @click="configDialog = false"
           >{{ tm("buttons.close") }}</v-btn
         >
       </v-card-actions>
@@ -491,7 +531,7 @@ const updateDialogPluginLogo = computed(() => {
 
   <v-snackbar
     :timeout="2000"
-    elevation="24"
+    elevation="6"
     :color="snack_success"
     v-model="snack_show"
     location="bottom center"
@@ -520,14 +560,27 @@ const updateDialogPluginLogo = computed(() => {
   />
 
   <!-- 更新全部插件确认对话框 -->
-  <v-dialog v-model="updateAllConfirmDialog.show" max-width="420">
+  <v-dialog
+    v-model="updateAllConfirmDialog.show"
+    :persistent="updatingAll"
+    max-width="420"
+    scrollable
+  >
     <v-card class="rounded-lg">
-      <v-card-title class="d-flex align-center pa-4">
+      <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center">
         <v-icon color="warning" class="mr-2">mdi-update</v-icon>
         {{ tm("dialogs.updateAllConfirm.title") }}
       </v-card-title>
       <v-card-text>
-        <p class="text-body-1">
+        <v-alert
+          v-if="updateAllError"
+          type="error"
+          variant="tonal"
+          style="white-space: pre-wrap; overflow-wrap: anywhere"
+        >
+          {{ updateAllError }}
+        </v-alert>
+        <p v-else class="text-body-1">
           {{
             tm("dialogs.updateAllConfirm.message", {
               count: updatableExtensions.length,
@@ -537,10 +590,20 @@ const updateDialogPluginLogo = computed(() => {
       </v-card-text>
       <v-card-actions class="pa-4">
         <v-spacer></v-spacer>
-        <v-btn variant="text" @click="cancelUpdateAll">{{
+        <v-btn
+          variant="text"
+          :disabled="updatingAll"
+          @click="updateAllConfirmDialog.show = false"
+        >{{
           tm("buttons.cancel")
         }}</v-btn>
-        <v-btn color="warning" variant="flat" @click="confirmUpdateAll">{{
+        <v-btn
+          color="warning"
+          variant="tonal"
+          :loading="updatingAll"
+          :disabled="updatingAll || updatableExtensions.length === 0"
+          @click="updateAllExtensions"
+        >{{
           tm("dialogs.updateAllConfirm.confirm")
         }}</v-btn>
       </v-card-actions>
@@ -550,7 +613,7 @@ const updateDialogPluginLogo = computed(() => {
   <!-- 指令冲突提示对话框 -->
   <v-dialog v-model="conflictDialog.show" max-width="420">
     <v-card class="rounded-lg">
-      <v-card-title class="d-flex align-center pa-4">
+      <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center">
         <v-icon color="warning" class="mr-2">mdi-alert-circle</v-icon>
         {{ tm("conflicts.title") }}
       </v-card-title>
@@ -578,7 +641,7 @@ const updateDialogPluginLogo = computed(() => {
         <v-btn variant="text" @click="conflictDialog.show = false">{{
           tm("conflicts.later")
         }}</v-btn>
-        <v-btn color="warning" variant="flat" @click="handleConflictConfirm">
+        <v-btn color="warning" variant="tonal" @click="handleConflictConfirm">
           {{ tm("conflicts.goToManage") }}
         </v-btn>
       </v-card-actions>
@@ -588,7 +651,7 @@ const updateDialogPluginLogo = computed(() => {
   <!-- 危险插件确认对话框 -->
   <v-dialog v-model="dangerConfirmDialog" width="500" persistent>
     <v-card>
-      <v-card-title class="text-h5 d-flex align-center">
+      <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center">
         <v-icon color="warning" class="mr-2">mdi-alert-circle</v-icon>
         {{ tm("dialogs.danger_warning.title") }}
       </v-card-title>
@@ -597,57 +660,60 @@ const updateDialogPluginLogo = computed(() => {
       </v-card-text>
       <v-card-actions>
         <v-spacer></v-spacer>
-        <v-btn color="grey" @click="cancelDangerInstall">
+        <v-btn color="grey" variant="text" @click="cancelDangerInstall">
           {{ tm("dialogs.danger_warning.cancel") }}
         </v-btn>
-        <v-btn color="warning" @click="confirmDangerInstall">
+        <v-btn color="warning" variant="tonal" @click="confirmDangerInstall">
           {{ tm("dialogs.danger_warning.confirm") }}
         </v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
 
-  <!-- 版本不兼容警告对话框 -->
-  <v-dialog v-model="versionCompatibilityDialog.show" width="520" persistent>
-    <v-card>
-      <v-card-title class="text-h5 d-flex align-center">
-        <v-icon color="warning" class="mr-2">mdi-alert</v-icon>
-        {{ tm("dialogs.versionCompatibility.title") }}
-      </v-card-title>
-      <v-card-text>
-        <div class="mb-2">{{ tm("dialogs.versionCompatibility.message") }}</div>
-        <div class="text-medium-emphasis">
-          {{ versionCompatibilityDialog.message }}
-        </div>
-      </v-card-text>
-      <v-card-actions>
-        <v-spacer></v-spacer>
-        <v-btn color="grey" @click="cancelInstallOnVersionWarning">
-          {{ tm("dialogs.versionCompatibility.cancel") }}
-        </v-btn>
-        <v-btn color="warning" @click="continueInstallIgnoringVersionWarning">
-          {{ tm("dialogs.versionCompatibility.confirm") }}
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
-
   <!-- 上传插件对话框 -->
-  <v-dialog v-model="dialog" width="500">
+  <v-dialog
+    :model-value="dialog"
+    :persistent="installSubmitting || marketInstallLink?.saving"
+    width="500"
+    @update:model-value="!$event && closeInstallDialog()"
+  >
     <div
       class="v-card v-card--density-default rounded-lg v-card--variant-elevated"
     >
       <v-card-title class="text-h3 pa-4 pb-0 pl-6">
-        {{ tm("dialogs.install.title") }}
+        {{ tm(marketInstallLink?.needsSource ? "market.addSource" : "dialogs.install.title") }}
       </v-card-title>
 
       <div class="v-card-text">
-        <div v-if="selectedMarketInstallPlugin" class="market-install-confirm">
+        <div v-if="marketInstallLink && !selectedMarketInstallPlugin">
+          <template v-if="marketInstallLink.needsSource">
+            <p>{{ tm("dialogs.install.sourceRequired") }}</p>
+            <p class="market-install-source__url text-medium-emphasis mt-2">
+              {{ marketInstallLink.registryUrl }}
+            </p>
+          </template>
+          <div
+            v-if="marketInstallLink.loading"
+            class="d-flex align-center ga-3 mt-4"
+            role="status"
+          >
+            <v-progress-circular indeterminate color="primary" size="24" />
+            <span v-if="marketInstallLink.saving">{{ tm("dialogs.install.savingSource") }}</span>
+            <span v-else-if="marketInstallLink.needsSource">{{ tm("dialogs.install.validatingSource") }}</span>
+            <span v-else>{{ tm("dialogs.install.loadingPlugin") }}</span>
+          </div>
+          <v-alert v-if="marketInstallLink.error" type="error" variant="tonal" class="mt-4">
+            {{ marketInstallLink.error }}
+          </v-alert>
+        </div>
+
+        <div v-else-if="selectedMarketInstallPlugin" class="market-install-confirm">
           <div class="market-install-confirm__header">
             <img
               :src="installDialogPluginLogo"
               :alt="installDialogPluginName"
               class="market-install-confirm__logo"
+              @error="$event.target.getAttribute('src') !== defaultPluginIcon && ($event.target.src = defaultPluginIcon)"
             />
             <div class="market-install-confirm__meta">
               <div class="market-install-confirm__name">
@@ -678,6 +744,14 @@ const updateDialogPluginLogo = computed(() => {
 
           <div v-if="selectedInstallPlugin" class="mt-4">
             <v-chip
+              v-if="selectedInstallPlugin.version"
+              size="small"
+              variant="outlined"
+              class="mr-2 mb-2"
+            >
+              {{ tm("table.headers.version") }} {{ selectedInstallPlugin.version }}
+            </v-chip>
+            <v-chip
               v-if="selectedInstallPlugin.astrbot_version"
               size="small"
               color="secondary"
@@ -705,17 +779,14 @@ const updateDialogPluginLogo = computed(() => {
               }}
             </v-chip>
             <v-alert
-              v-if="
-                selectedInstallPlugin.astrbot_version &&
-                installCompat.checked &&
-                !installCompat.compatible
-              "
-              type="warning"
+              v-if="selectedInstallPlugin.astrbot_version_supported === false"
+              type="error"
               variant="tonal"
               density="comfortable"
               class="market-install-alert mt-2 mb-3"
+              :title="tm('messages.incompatibleAstrbotVersion')"
             >
-              {{ installCompat.message }}
+              {{ selectedInstallPlugin.astrbot_support_message }}
             </v-alert>
           </div>
 
@@ -736,20 +807,32 @@ const updateDialogPluginLogo = computed(() => {
           </div>
 
           <v-alert
-            v-if="installUsesGithubSource"
+            v-if="marketInstallLink && selectedMarketInstallPlugin.tags?.includes('danger')"
+            type="warning"
+            variant="tonal"
+            class="mt-4"
+          >
+            {{ tm("dialogs.danger_warning.message") }}
+          </v-alert>
+
+          <v-alert
+            v-if="installUsesRepositorySource"
             type="warning"
             variant="tonal"
             density="comfortable"
             class="market-install-alert mt-4 mb-4"
           >
-            {{ tm("dialogs.install.githubSecurityWarning") }}
+            {{ tm("dialogs.install.repositorySecurityWarning") }}
           </v-alert>
 
-          <ProxySelector v-if="!selectedInstallDownloadUrl" class="mt-4" />
+          <ProxySelector
+            v-if="installUsesGithubArchiveSource"
+            class="mt-4"
+          />
         </div>
 
         <template v-else>
-          <v-tabs v-model="uploadTab" color="primary">
+          <v-tabs v-model="uploadTab" color="primary" :disabled="installSubmitting">
             <v-tab value="file">{{ tm("dialogs.install.fromFile") }}</v-tab>
             <v-tab value="url">{{ tm("dialogs.install.fromUrl") }}</v-tab>
           </v-tabs>
@@ -769,10 +852,10 @@ const updateDialogPluginLogo = computed(() => {
 
                 <v-btn
                   color="primary"
+                  variant="tonal"
                   size="large"
                   prepend-icon="mdi-upload"
                   @click="$refs.fileInput.click()"
-                  elevation="2"
                 >
                   {{ tm("buttons.selectFile") }}
                 </v-btn>
@@ -804,11 +887,12 @@ const updateDialogPluginLogo = computed(() => {
                 <v-text-field
                   v-model="extension_url"
                   :label="tm('upload.enterUrl')"
+                  :readonly="installSubmitting"
                   variant="outlined"
                   prepend-inner-icon="mdi-link"
                   hide-details
                   class="rounded-lg mb-4"
-                  placeholder="https://github.com/username/repo"
+                  placeholder="https://github.com/owner/repo or git@host:owner/repo.git"
                 ></v-text-field>
 
                 <div v-if="selectedInstallPlugin" class="mb-3">
@@ -840,19 +924,6 @@ const updateDialogPluginLogo = computed(() => {
                       ).join(", ")
                     }}
                   </v-chip>
-                  <v-alert
-                    v-if="
-                      selectedInstallPlugin.astrbot_version &&
-                      installCompat.checked &&
-                      !installCompat.compatible
-                    "
-                    type="warning"
-                    variant="tonal"
-                    density="comfortable"
-                    class="market-install-alert mt-2 mb-3"
-                  >
-                    {{ installCompat.message }}
-                  </v-alert>
                 </div>
 
                 <div
@@ -872,17 +943,59 @@ const updateDialogPluginLogo = computed(() => {
                 </div>
 
                 <v-alert
-                  v-if="installUsesGithubSource"
+                  v-if="['error', 'incompatible'].includes(installUrlValidation.status)"
+                  type="error"
+                  variant="tonal"
+                  density="comfortable"
+                  class="market-install-alert mb-4"
+                  :title="installUrlValidation.status === 'incompatible'
+                    ? tm('messages.incompatibleAstrbotVersion')
+                    : undefined"
+                >
+                  {{ installUrlValidation.message }}
+                </v-alert>
+                <div
+                  v-else-if="
+                    installUrlValidation.validating ||
+                    installUrlValidation.status === 'valid'
+                  "
+                  class="d-flex align-center text-caption text-medium-emphasis mb-4"
+                  style="gap: 8px"
+                >
+                  <v-progress-circular
+                    v-if="installUrlValidation.validating"
+                    indeterminate
+                    size="16"
+                    width="2"
+                    color="primary"
+                  />
+                  <v-icon
+                    v-else
+                    icon="mdi-check-circle"
+                    size="16"
+                    color="success"
+                  />
+                  <span>
+                    {{ installUrlValidation.message }}
+                    <span v-if="installUrlValidation.version">
+                      · {{ tm("table.headers.version") }}:
+                      {{ installUrlValidation.version }}
+                    </span>
+                  </span>
+                </div>
+
+                <v-alert
+                  v-if="installUsesRepositorySource"
                   type="warning"
                   variant="tonal"
                   density="comfortable"
                   class="market-install-alert mb-4"
                 >
-                  {{ tm("dialogs.install.githubSecurityWarning") }}
+                  {{ tm("dialogs.install.repositorySecurityWarning") }}
                 </v-alert>
 
                 <ProxySelector
-                  v-if="!selectedInstallDownloadUrl"
+                  v-if="installUsesGithubArchiveSource"
                 ></ProxySelector>
               </div>
             </v-window-item>
@@ -892,15 +1005,32 @@ const updateDialogPluginLogo = computed(() => {
 
       <div class="v-card-actions">
         <v-spacer></v-spacer>
-        <v-btn color="grey" variant="text" @click="closeInstallDialog">{{
-          tm("buttons.cancel")
-        }}</v-btn>
         <v-btn
+          color="grey"
+          variant="text"
+          :disabled="installSubmitting || marketInstallLink?.saving"
+          @click="closeInstallDialog"
+        >{{ tm("buttons.cancel") }}</v-btn>
+        <v-btn
+          v-if="marketInstallLink && !selectedMarketInstallPlugin"
+          v-show="!marketInstallLink.loading && (marketInstallLink.needsSource || marketInstallLink.error)"
+          color="primary"
+          variant="tonal"
+          @click="resolveMarketInstallLink(marketInstallLink.needsSource)"
+        >
+          {{ tm(marketInstallLink.needsSource ? "dialogs.install.addSourceAndContinue" : "dialogs.install.retryPreview") }}
+        </v-btn>
+        <v-btn
+          v-else
           color="primary"
           variant="text"
-          :loading="loading_"
-          :disabled="loading_"
-          @click="newExtension"
+          :loading="installSubmitting"
+          :disabled="
+            loading_ ||
+            installSubmitting ||
+            selectedMarketInstallPlugin?.astrbot_version_supported === false
+          "
+          @click="newExtension()"
           >{{ tm("buttons.install") }}</v-btn
         >
       </div>
@@ -910,23 +1040,10 @@ const updateDialogPluginLogo = computed(() => {
   <!-- 插件源管理对话框 -->
   <v-dialog v-model="showSourceManagerDialog" width="640">
     <v-card>
-      <v-card-title class="text-h3 pa-4 pl-6">{{
+      <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{
         tm("market.sourceManagement")
       }}</v-card-title>
       <v-card-text>
-        <v-select
-          :model-value="selectedSource || '__default__'"
-          @update:model-value="
-            selectPluginSource($event === '__default__' ? null : $event)
-          "
-          :items="sourceSelectItems"
-          :label="tm('market.currentSource')"
-          variant="outlined"
-          prepend-inner-icon="mdi-source-branch"
-          hide-details
-          class="mb-4"
-        ></v-select>
-
         <div class="d-flex align-center justify-space-between mb-2">
           <div class="text-subtitle-2">{{ tm("market.availableSources") }}</div>
           <v-btn
@@ -1012,21 +1129,11 @@ const updateDialogPluginLogo = computed(() => {
   <!-- 添加/编辑自定义插件源对话框 -->
   <v-dialog v-model="showSourceDialog" width="500">
     <v-card>
-      <v-card-title class="text-h5">{{
+      <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{
         editingSource ? tm("market.editSource") : tm("market.addSource")
       }}</v-card-title>
       <v-card-text>
         <div class="pa-2">
-          <v-text-field
-            v-model="sourceName"
-            :label="tm('market.sourceName')"
-            variant="outlined"
-            prepend-inner-icon="mdi-rename-box"
-            hide-details
-            class="mb-4"
-            placeholder="我的插件源"
-          ></v-text-field>
-
           <v-text-field
             v-model="sourceUrl"
             :label="tm('market.sourceUrl')"
@@ -1039,6 +1146,38 @@ const updateDialogPluginLogo = computed(() => {
           <div class="text-caption text-medium-emphasis mt-2">
             {{ tm("messages.enterJsonUrl") }}
           </div>
+
+          <v-alert
+            v-if="sourceResolveVisible && sourceResolveCurrent"
+            type="success"
+            variant="tonal"
+            density="compact"
+            class="mt-4"
+          >
+            <div class="text-body-2">{{ tm("market.sourceResolved") }}</div>
+            <div
+              v-if="sourceMarketMeta?.name || sourceMarketMeta?.version"
+              class="text-caption mt-1"
+            >
+              <span v-if="sourceMarketMeta?.name">{{
+                sourceMarketMeta.name
+              }}</span>
+              <span v-if="sourceMarketMeta?.version">
+                v{{ sourceMarketMeta.version }}
+              </span>
+            </div>
+          </v-alert>
+
+          <v-text-field
+            v-if="editingSource || sourceResolveCurrent"
+            v-model="sourceName"
+            :label="tm('market.sourceName')"
+            variant="outlined"
+            prepend-inner-icon="mdi-rename-box"
+            hide-details
+            class="mt-4"
+            placeholder="我的插件源"
+          ></v-text-field>
         </div>
       </v-card-text>
       <v-card-actions>
@@ -1046,9 +1185,20 @@ const updateDialogPluginLogo = computed(() => {
         <v-btn color="grey" variant="text" @click="showSourceDialog = false">{{
           tm("buttons.cancel")
         }}</v-btn>
-        <v-btn color="primary" variant="text" @click="saveCustomSource">{{
-          tm("buttons.save")
-        }}</v-btn>
+        <v-btn
+          color="primary"
+          variant="tonal"
+          :loading="sourceResolving"
+          :disabled="
+            sourceResolving || (!sourceResolveCurrent && !sourceUrl.trim())
+          "
+          @click="
+            sourceResolveCurrent ? saveCustomSource() : resolveCustomSource()
+          "
+          >{{
+            sourceResolveCurrent ? tm("buttons.save") : tm("buttons.next")
+          }}</v-btn
+        >
       </v-card-actions>
     </v-card>
   </v-dialog>
@@ -1056,7 +1206,7 @@ const updateDialogPluginLogo = computed(() => {
   <!-- 删除插件源确认对话框 -->
   <v-dialog v-model="showRemoveSourceDialog" width="400">
     <v-card>
-      <v-card-title class="text-h5 d-flex align-center">
+      <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center">
         <v-icon color="warning" class="mr-2">mdi-alert-circle</v-icon>
         {{ tm("dialogs.uninstall.title") }}
       </v-card-title>
@@ -1075,7 +1225,7 @@ const updateDialogPluginLogo = computed(() => {
           @click="showRemoveSourceDialog = false"
           >{{ tm("buttons.cancel") }}</v-btn
         >
-        <v-btn color="error" variant="text" @click="confirmRemoveSource">{{
+        <v-btn color="error" variant="tonal" @click="confirmRemoveSource">{{
           tm("buttons.deleteSource")
         }}</v-btn>
       </v-card-actions>
@@ -1083,10 +1233,20 @@ const updateDialogPluginLogo = computed(() => {
   </v-dialog>
 
   <!-- Update plugin confirmation dialog -->
-  <v-dialog v-model="updateConfirmDialog.show" width="500">
+  <v-dialog
+    v-model="updateConfirmDialog.show"
+    :width="showUpdateChangelog ? 720 : 500"
+    :persistent="updateSubmitting"
+    :scrollable="showUpdateChangelog"
+  >
     <v-card class="rounded-lg">
-      <v-card-title class="text-h3 pa-4 pb-0 pl-6">
-        {{ tm("dialogs.update.title") }}
+      <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center">
+        <v-icon v-if="updateConfirmDialog.force" color="info" class="mr-2">
+          mdi-information-outline
+        </v-icon>
+        {{
+          tm(updateConfirmDialog.force ? "dialogs.forceUpdate.title" : "dialogs.update.title")
+        }}
       </v-card-title>
       <v-card-text>
         <div class="market-install-confirm">
@@ -1117,6 +1277,22 @@ const updateDialogPluginLogo = computed(() => {
             </div>
           </div>
 
+          <p v-if="updateConfirmDialog.force" class="mt-4">
+            {{ tm("dialogs.forceUpdate.message") }}
+          </p>
+
+          <template v-if="updateConfirmDialog.show && showUpdateChangelog">
+            <v-divider class="my-4" />
+            <div class="market-install-confirm__section-title">
+              {{ tm("detail.changelogTitle") }}
+            </div>
+            <PluginUpdateChangelog
+              :key="updateChangelogKey"
+              :url="updateDialogChangelogUrl"
+              @missing="updateChangelogMissing = true"
+            />
+          </template>
+
           <v-divider class="my-4" />
 
           <div
@@ -1136,54 +1312,60 @@ const updateDialogPluginLogo = computed(() => {
           </div>
 
           <v-alert
-            v-if="updateUsesGithubSource"
+            v-if="updateUsesRepositorySource"
             type="warning"
             variant="tonal"
             density="comfortable"
             class="market-install-alert mt-4 mb-4"
           >
-            {{ tm("dialogs.install.githubSecurityWarning") }}
+            {{ tm("dialogs.install.repositorySecurityWarning") }}
           </v-alert>
 
-          <ProxySelector v-if="!selectedUpdateDownloadUrl" class="mt-4" />
+          <ProxySelector
+            v-if="updateUsesGithubArchiveSource"
+            class="mt-4"
+          />
         </div>
       </v-card-text>
       <v-card-actions>
         <v-spacer></v-spacer>
-        <v-btn color="grey" variant="text" @click="closeUpdateConfirmDialog">
+        <v-btn
+          color="grey"
+          variant="text"
+          :disabled="updateSubmitting"
+          @click="updateConfirmDialog.show = false"
+        >
           {{ tm("buttons.cancel") }}
         </v-btn>
-        <v-btn color="primary" variant="flat" @click="confirmUpdatePlugin">
-          {{ tm("dialogs.update.confirm") }}
+        <v-btn
+          color="primary"
+          variant="tonal"
+          :loading="updateSubmitting"
+          :disabled="updateSubmitting || !selectedUpdateExtension"
+          @click="confirmUpdatePlugin"
+        >
+          {{
+            tm(updateConfirmDialog.force ? "dialogs.forceUpdate.confirm" : "dialogs.update.confirm")
+          }}
         </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
-
-  <!-- 强制更新确认对话框 -->
-  <v-dialog v-model="forceUpdateDialog.show" max-width="420">
-    <v-card class="rounded-lg">
-      <v-card-title class="text-h6 d-flex align-center">
-        <v-icon color="info" class="mr-2">mdi-information-outline</v-icon>
-        {{ tm("dialogs.forceUpdate.title") }}
-      </v-card-title>
-      <v-card-text>
-        {{ tm("dialogs.forceUpdate.message") }}
-      </v-card-text>
-      <v-card-actions>
-        <v-spacer></v-spacer>
-        <v-btn variant="text" @click="forceUpdateDialog.show = false">{{
-          tm("buttons.cancel")
-        }}</v-btn>
-        <v-btn color="primary" variant="flat" @click="confirmForceUpdate">{{
-          tm("dialogs.forceUpdate.confirm")
-        }}</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
 </template>
 
 <style scoped>
+.plugin-config-form {
+  /* v-card-text padding, published for the fold headers so their hover highlight
+     reaches the card edges. */
+  --config-group-inset: 16px;
+}
+
+.extension-page {
+  margin: 0 auto;
+  max-width: 1200px;
+  width: 100%;
+}
+
 .plugin-handler-item {
   margin-bottom: 10px;
   padding: 5px;
@@ -1199,12 +1381,6 @@ const updateDialogPluginLogo = computed(() => {
 .fab-button:hover {
   transform: translateY(-4px) scale(1.05);
   box-shadow: 0 12px 20px rgba(var(--v-theme-primary), 0.4);
-}
-
-.extension-detail-width {
-  margin: 0 auto;
-  max-width: 1040px;
-  width: 100%;
 }
 
 .market-install-confirm {
@@ -1271,3 +1447,5 @@ const updateDialogPluginLogo = computed(() => {
   background-color: rgb(var(--v-theme-mcpCardBg));
 }
 </style>
+
+<style scoped src="@/styles/config-form.css"></style>

@@ -27,7 +27,7 @@
   <!-- Knowledge Base Selection Dialog -->
   <v-dialog v-model="dialog" max-width="600px">
     <v-card>
-      <v-card-title class="text-h3 py-4" style="font-weight: normal;">
+      <v-card-title class="text-h3 pa-4 pb-0 pl-6">
         {{ tm('knowledgeBaseSelector.dialogTitle') }}
       </v-card-title>
       
@@ -41,12 +41,12 @@
             v-for="kb in knowledgeBaseList"
             :key="kb.kb_id"
             :value="kb.kb_name"
-            @click="selectKnowledgeBase(kb.kb_name)"
-            :active="isSelected(kb.kb_name)"
+            @click="selectKnowledgeBase(kb)"
+            :active="isSelected(kb)"
             rounded="md"
             class="ma-1">
             <template v-slot:prepend>
-              <span class="emoji-icon">{{ kb.emoji || '📚' }}</span>
+              <span class="emoji-icon" aria-hidden="true">{{ kb.emoji || '📚' }}</span>
             </template>
             <v-list-item-title>{{ kb.kb_name }}</v-list-item-title>
             <v-list-item-subtitle>
@@ -56,7 +56,7 @@
             </v-list-item-subtitle>
             
             <template v-slot:append>
-              <v-icon v-if="isSelected(kb.kb_name)" color="primary">
+              <v-icon v-if="isSelected(kb)" color="primary">
                 mdi-checkbox-marked
               </v-icon>
               <v-icon v-else color="grey-lighten-1">
@@ -84,6 +84,7 @@
         <v-btn variant="text" @click="cancelSelection">{{ tm('knowledgeBaseSelector.cancelSelection') }}</v-btn>
         <v-btn 
           color="primary" 
+          variant="tonal"
           @click="confirmSelection">
           {{ tm('knowledgeBaseSelector.confirmSelection') }}
         </v-btn>
@@ -94,7 +95,7 @@
 
 <script setup>
 import { ref, watch } from 'vue'
-import axios from 'axios'
+import { knowledgeApi } from '@/api/v1'
 import { useRouter } from 'vue-router'
 import { useModuleI18n } from '@/i18n/composables'
 
@@ -136,11 +137,9 @@ async function openDialog() {
 async function loadKnowledgeBases() {
   loading.value = true
   try {
-    const response = await axios.get('/api/kb/list', {
-      params: {
-        page: 1,
-        page_size: 100
-      }
+    const response = await knowledgeApi.list({
+      page: 1,
+      page_size: 100
     })
     
     if (response.data.status === 'ok') {
@@ -157,17 +156,19 @@ async function loadKnowledgeBases() {
   }
 }
 
-function isSelected(kbName) {
-  return selectedKnowledgeBases.value.includes(kbName)
+function isSelected(kb) {
+  return selectedKnowledgeBases.value.includes(kb.kb_name) ||
+    selectedKnowledgeBases.value.includes(kb.kb_id)
 }
 
-function selectKnowledgeBase(kbName) {
-  // 多选模式：切换选中状态
-  const index = selectedKnowledgeBases.value.indexOf(kbName)
-  if (index > -1) {
-    selectedKnowledgeBases.value.splice(index, 1)
+function selectKnowledgeBase(kb) {
+  // Preserve stored IDs and recognize both representations when toggling.
+  if (isSelected(kb)) {
+    selectedKnowledgeBases.value = selectedKnowledgeBases.value.filter(
+      value => value !== kb.kb_name && value !== kb.kb_id
+    )
   } else {
-    selectedKnowledgeBases.value.push(kbName)
+    selectedKnowledgeBases.value.push(kb.kb_name)
   }
 }
 
