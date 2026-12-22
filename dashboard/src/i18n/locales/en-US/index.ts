@@ -26,7 +26,6 @@ import enUSPersona from './features/persona.json';
 import enUSCommand from './features/command.json';
 import enUSSubagent from './features/subagent.json';
 import enUSWelcome from './features/welcome.json';
-import enUSSuccess from './messages/success.json';
 import enUSValidation from './messages/validation.json';
 
 export default {
@@ -64,7 +63,6 @@ export default {
       welcome: enUSWelcome
     },
     messages: {
-      success: enUSSuccess,
       validation: enUSValidation
     }
   };

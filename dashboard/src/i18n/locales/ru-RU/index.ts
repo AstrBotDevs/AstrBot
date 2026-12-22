@@ -26,7 +26,6 @@ import ruRUPersona from './features/persona.json';
 import ruRUCommand from './features/command.json';
 import ruRUSubagent from './features/subagent.json';
 import ruRUWelcome from './features/welcome.json';
-import ruRUSuccess from './messages/success.json';
 import ruRUValidation from './messages/validation.json';
 
 export default {
@@ -64,7 +63,6 @@ export default {
       welcome: ruRUWelcome
     },
     messages: {
-      success: ruRUSuccess,
       validation: ruRUValidation
     }
   };

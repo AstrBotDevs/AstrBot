@@ -26,7 +26,6 @@ import jaJPPersona from './features/persona.json';
 import jaJPCommand from './features/command.json';
 import jaJPSubagent from './features/subagent.json';
 import jaJPWelcome from './features/welcome.json';
-import jaJPSuccess from './messages/success.json';
 import jaJPValidation from './messages/validation.json';
 
 export default {
@@ -64,7 +63,6 @@ export default {
       welcome: jaJPWelcome
     },
     messages: {
-      success: jaJPSuccess,
       validation: jaJPValidation
     }
   };

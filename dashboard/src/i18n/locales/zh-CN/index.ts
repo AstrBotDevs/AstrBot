@@ -26,7 +26,6 @@ import zhCNPersona from './features/persona.json';
 import zhCNCommand from './features/command.json';
 import zhCNSubagent from './features/subagent.json';
 import zhCNWelcome from './features/welcome.json';
-import zhCNSuccess from './messages/success.json';
 import zhCNValidation from './messages/validation.json';
 
 export default {
@@ -64,7 +63,6 @@ export default {
       welcome: zhCNWelcome
     },
     messages: {
-      success: zhCNSuccess,
       validation: zhCNValidation
     }
   };

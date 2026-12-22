@@ -13,70 +13,6 @@
 | `BaseCreateFolderDialog` | 创建文件夹对话框 |
 | `BaseMoveTargetNode` | 移动对话框中的目标文件夹节点（内部使用） |
 
-## Composable
-
-### `useFolderManager`
-
-提供文件夹管理的核心逻辑，包括状态管理、导航、CRUD 操作等。
-
-```typescript
-import { useFolderManager } from '@/components/folder/useFolderManager';
-
-const {
-  // 状态
-  folderTree,
-  currentFolderId,
-  currentFolders,
-  breadcrumbPath,
-  expandedFolderIds,
-  loading,
-  treeLoading,
-  
-  // 计算属性
-  currentFolderName,
-  breadcrumbItems,
-  
-  // 方法
-  loadFolderTree,
-  navigateToFolder,
-  refreshCurrentFolder,
-  createFolder,
-  updateFolder,
-  deleteFolder,
-  moveFolder,
-  toggleFolderExpansion,
-  setFolderExpansion,
-  findFolderInTree,
-  findPathToFolder,
-  filterTreeBySearch,
-} = useFolderManager({
-  operations: {
-    loadFolderTree: async () => {
-      const response = await pluginExtensionApi.get('your-module/folder/tree');
-      return response.data.data;
-    },
-    loadSubFolders: async (parentId) => {
-      const response = await pluginExtensionApi.get('your-module/folder/list', {
-        params: { parent_id: parentId ?? '' }
-      });
-      return response.data.data;
-    },
-    createFolder: async (data) => {
-      const response = await pluginExtensionApi.post('your-module/folder/create', data);
-      return response.data.data.folder;
-    },
-    updateFolder: async (data) => {
-      await pluginExtensionApi.post('your-module/folder/update', data);
-    },
-    deleteFolder: async (folderId) => {
-      await pluginExtensionApi.post('your-module/folder/delete', { folder_id: folderId });
-    },
-  },
-  rootFolderName: '根目录',
-  autoLoad: true,
-});
-```
-
 ## 使用示例
 
 ### 基础用法
@@ -146,25 +82,6 @@ import BaseFolderTree from '@/components/folder/BaseFolderTree.vue';
 import BaseFolderCard from '@/components/folder/BaseFolderCard.vue';
 import BaseFolderBreadcrumb from '@/components/folder/BaseFolderBreadcrumb.vue';
 import BaseCreateFolderDialog from '@/components/folder/BaseCreateFolderDialog.vue';
-import { useFolderManager } from '@/components/folder/useFolderManager';
-
-const folderManager = useFolderManager({
-  operations: {
-    // ... 实现你的 API 调用
-  },
-});
-
-const {
-  folderTree,
-  currentFolderId,
-  currentFolders,
-  breadcrumbPath,
-  expandedFolderIds,
-  treeLoading,
-  navigateToFolder,
-  toggleFolderExpansion,
-  createFolder,
-} = folderManager;
 
 const showCreateDialog = ref(false);
 
