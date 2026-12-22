@@ -1,8 +1,8 @@
 <template>
-  <div class="dashboard-page cron-page">
+  <div class="dashboard-page cron-page pb-10">
     <v-container fluid class="dashboard-shell cron-shell pa-4 pa-md-6">
-      <div class="cron-detail-width">
-        <div class="cron-header mb-4 pb-4">
+      <div class="cron-detail-width w-100">
+        <div class="cron-header mb-4 pb-4 d-flex justify-space-between">
           <div class="cron-header-copy">
             <h1 class="dashboard-title">{{ tm("page.title") }}</h1>
             <div class="dashboard-subtitle">
@@ -55,7 +55,7 @@
           </div>
 
           <template v-else>
-            <div class="task-filter-bar d-flex ga-3">
+            <div class="task-filter-bar d-flex ga-3 flex-wrap">
               <v-text-field
                 v-model="taskSearch"
                 :label="tm('filters.search')"
@@ -92,7 +92,7 @@
               <p class="text-medium-emphasis mt-4">{{ tm("filters.noMatches") }}</p>
             </div>
 
-            <div v-else class="task-list pb-3">
+            <div v-else class="task-list pb-3 d-flex flex-column">
               <OutlinedActionListItem
                 v-for="item in sortedJobs"
                 :key="item.job_id"
@@ -110,11 +110,11 @@
                   </v-chip>
                 </template>
 
-                <div class="task-description text-body-2 text-medium-emphasis">
+                <div class="task-description text-body-2 text-medium-emphasis overflow-hidden">
                   {{ taskPreview(item) }}
                 </div>
 
-                <div class="task-meta text-caption text-medium-emphasis">
+                <div class="task-meta text-caption text-medium-emphasis d-flex flex-wrap">
                   <span class="task-meta-item">
                     <v-icon size="small" class="me-1">mdi-send-outline</v-icon>
                     {{ deliveryTargetText(item) }}
@@ -204,7 +204,7 @@
                 <div
                   v-for="platform in proactivePlatforms"
                   :key="platform.id"
-                  class="platform-list-item"
+                  class="platform-list-item align-center rounded-md"
                 >
                   <div class="platform-name text-truncate">
                     {{ platform.display_name || platform.name }}
@@ -1117,7 +1117,6 @@ onMounted(() => {
 @use "@/styles/dashboard-shell";
 
 .cron-page {
-  padding-bottom: 40px;
   background: transparent;
 }
 
@@ -1126,15 +1125,12 @@ onMounted(() => {
 }
 
 .cron-detail-width {
-  width: 100%;
   max-width: 1040px;
   margin: 0 auto;
 }
 
 .cron-header {
-  display: flex;
   align-items: flex-end;
-  justify-content: space-between;
   gap: var(--astrbot-space-6);
 }
 
@@ -1151,7 +1147,6 @@ onMounted(() => {
 }
 
 .task-filter-bar {
-  flex-wrap: wrap;
   align-items: center;
   margin-bottom: var(--astrbot-space-3-5);
 }
@@ -1179,21 +1174,16 @@ onMounted(() => {
 }
 
 .task-list {
-  display: flex;
-  flex-direction: column;
   gap: var(--astrbot-space-3);
 }
 
 .task-description {
   display: -webkit-box;
-  overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
 }
 
 .task-meta {
-  display: flex;
-  flex-wrap: wrap;
   gap: var(--astrbot-space-2-5) var(--astrbot-space-4-5);
   margin-top: var(--astrbot-space-1-5);
 }
@@ -1242,10 +1232,8 @@ onMounted(() => {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--astrbot-space-3);
-  align-items: center;
   padding: var(--astrbot-space-2-5) var(--astrbot-space-3);
   border: 1px solid var(--astrbot-color-outline);
-  border-radius: var(--astrbot-radius-md);
 }
 
 .platform-name {

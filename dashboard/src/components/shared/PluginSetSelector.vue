@@ -28,13 +28,13 @@
         <div
           v-for="plugin in filteredPluginList"
           :key="plugin.name"
-          class="inline-plugin-card d-flex align-center"
+          class="inline-plugin-card d-flex align-center cursor-pointer"
           @click="toggleInlinePlugin(plugin)"
         >
           <div class="inline-plugin-card__body">
             <div class="inline-plugin-card__title-row d-flex align-center ga-2">
               <span class="inline-plugin-card__title text-truncate">{{ pluginDisplayName(plugin) }}</span>
-              <span v-if="plugin.reserved" class="inline-plugin-card__preset">
+              <span v-if="plugin.reserved" class="inline-plugin-card__preset flex-0-0 rounded-pill">
                 {{ tm('pluginSetSelector.preset') }}
               </span>
             </div>
@@ -423,7 +423,6 @@ function cancelSelection() {
   padding: 13px 14px 13px 16px;
   border-radius: var(--astrbot-radius-lg);
   background: rgba(var(--v-theme-on-surface), 0.045);
-  cursor: pointer;
   transition: background-color 120ms ease;
 }
 
@@ -448,9 +447,7 @@ function cancelSelection() {
 }
 
 .inline-plugin-card__preset {
-  flex: 0 0 auto;
   padding: 2px 7px;
-  border-radius: var(--astrbot-radius-pill);
   background: rgba(var(--v-theme-primary), 0.1);
   color: var(--astrbot-color-primary);
   font-size: 0.68rem;

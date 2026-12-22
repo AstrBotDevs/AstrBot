@@ -6,7 +6,7 @@
     <div v-if="!embedded" class="session-toolbar d-flex align-center">
       <button
         type="button"
-        class="session-picker"
+        class="session-picker rounded-md text-left"
         :title="selectedUmo"
         :disabled="busy"
         @click="pickerDialog = true"
@@ -29,7 +29,7 @@
         @click:close="groupId = ''"
         >{{ activeGroup.name }}</v-chip
       >
-      <div class="session-toolbar__actions d-flex align-center">
+      <div class="session-toolbar__actions d-flex align-center flex-shrink-0 ml-auto">
         <v-checkbox
           v-if="details"
           v-model="onlyOverrides"
@@ -183,9 +183,9 @@
       </div>
       <footer v-if="!embedded" class="session-editor__footer d-flex align-center justify-space-between">
         <div v-if="dirty" class="session-save-state d-flex align-center ga-2">
-          <span class="save-dot" /><span>{{ tm("unsaved") }}</span>
+          <span class="save-dot rounded-circle" /><span>{{ tm("unsaved") }}</span>
         </div>
-        <div class="session-save-actions d-flex align-center ga-2">
+        <div class="session-save-actions d-flex align-center ga-2 flex-wrap ml-auto">
           <v-btn variant="text" :disabled="!canReset" @click="resetAll">{{
             tm("resetAll")
           }}</v-btn>
@@ -397,12 +397,12 @@
             color="primary"
             class="mt-3"
           />
-          <div class="session-index__list">
+          <div class="session-index__list overflow-auto">
             <button
               v-for="item in visibleSessions"
               :key="item.umo"
               type="button"
-              class="session-row"
+              class="session-row w-100 rounded-md text-left"
               :class="{ 'session-row--active': selectedUmo === item.umo }"
               :aria-pressed="selectedUmo === item.umo"
               :disabled="busy"
@@ -424,7 +424,7 @@
             </button>
             <p
               v-if="!listLoading && !visibleSessions.length"
-              class="session-index__empty"
+              class="session-index__empty text-center"
             >
               {{ tm("noSessions") }}
             </p>
@@ -962,9 +962,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   max-width: 60%;
   padding: var(--astrbot-space-1) var(--astrbot-space-2);
-  border-radius: var(--astrbot-radius-md);
   color: inherit;
-  text-align: left;
 }
 .session-picker:hover {
   background: rgba(var(--v-theme-on-surface), 0.04);
@@ -990,8 +988,6 @@ onBeforeUnmount(() => {
 }
 .session-toolbar__actions {
   gap: var(--astrbot-space-3);
-  margin-left: auto;
-  flex-shrink: 0;
 }
 .session-toolbar__actions :deep(.v-label) {
   font-size: var(--astrbot-font-size-sm);
@@ -1051,12 +1047,9 @@ h2 {
 .save-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
   background: currentColor;
 }
 .session-save-actions {
-  margin-left: auto;
-  flex-wrap: wrap;
   justify-content: flex-end;
 }
 .session-editor__empty {
@@ -1082,16 +1075,12 @@ h2 {
   display: grid;
   gap: var(--astrbot-space-1-5);
   max-height: 50vh;
-  overflow: auto;
 }
 .session-row {
-  text-align: left;
   border: 1px solid transparent;
-  border-radius: var(--astrbot-radius-md);
   padding: var(--astrbot-space-3);
   display: grid;
   gap: var(--astrbot-space-1);
-  width: 100%;
   color: inherit;
 }
 .session-row:hover {
@@ -1119,7 +1108,6 @@ h2 {
   padding: var(--astrbot-space-6) var(--astrbot-space-3);
   font-size: var(--astrbot-font-size-md);
   color: rgba(var(--v-theme-on-surface), 0.5);
-  text-align: center;
 }
 button:focus-visible {
   outline: 2px solid var(--astrbot-color-primary);

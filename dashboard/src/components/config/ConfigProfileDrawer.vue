@@ -46,7 +46,7 @@ function close() {
         </v-btn>
       </div>
       <v-divider />
-      <div class="config-profile-drawer-content">
+      <div class="config-profile-drawer-content overflow-y-auto">
         <ConfigPage v-if="open && configId" :initial-config-id="configId" />
       </div>
     </v-card>
@@ -79,7 +79,6 @@ function close() {
 
 .config-profile-drawer-content {
   flex: 1;
-  overflow-y: auto;
   padding: var(--astrbot-space-4) var(--astrbot-space-4) var(--astrbot-space-6);
 }
 </style>

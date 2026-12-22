@@ -1049,7 +1049,7 @@ onMounted(async () => {
 
     <!-- Pages register their contextual toolbar content through the
          headerContext store (e.g. the chat page's model selector and title). -->
-    <div class="app-header-context d-flex align-center ga-2">
+    <div class="app-header-context d-flex align-center ga-2 h-100">
       <component :is="headerContext.component" v-if="headerContext.component" />
     </div>
 
@@ -1393,7 +1393,7 @@ onMounted(async () => {
 
             <div
               v-if="installLoading || updateProgress.status !== 'idle'"
-              class="update-progress-panel mt-5"
+              class="update-progress-panel mt-5 position-relative overflow-hidden rounded-md"
               :class="{ 'update-progress-panel--success': restartCompleted }"
             >
               <div
@@ -1472,7 +1472,7 @@ onMounted(async () => {
                   color="primary"
                 ></v-progress-linear>
 
-                <div class="update-stage-list mt-4">
+                <div class="update-stage-list mt-4 d-flex flex-column">
                   <div
                     v-for="stage in updateStageItems"
                     :key="stage.key"
@@ -1532,7 +1532,7 @@ onMounted(async () => {
                   {{ t("core.header.updateDialog.table.view") }}
                 </v-btn>
               </div>
-              <div class="release-message-preview">
+              <div class="release-message-preview position-relative overflow-hidden rounded-md">
                 <MarkdownContent
                   :content="releaseMessage"
                   :is-dark="isDarkTheme"
@@ -1645,7 +1645,7 @@ onMounted(async () => {
 
             <div v-if="!installLoading" class="advanced-update-settings mt-5">
               <button
-                class="advanced-settings-toggle d-inline-flex align-center ga-1"
+                class="advanced-settings-toggle d-inline-flex align-center ga-1 text-left cursor-pointer"
                 type="button"
                 @click="
                   showAdvancedUpdateSettings = !showAdvancedUpdateSettings
@@ -1666,7 +1666,7 @@ onMounted(async () => {
 
               <div
                 v-if="showAdvancedUpdateSettings"
-                class="dashboard-update-banner mt-3"
+                class="dashboard-update-banner mt-3 d-flex justify-space-between rounded-md"
               >
                 <div>
                   <div class="font-weight-medium">
@@ -2058,13 +2058,10 @@ onMounted(async () => {
 .dashboard-update-banner,
 .release-message-preview {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: var(--astrbot-radius-md);
   padding: var(--astrbot-space-4);
 }
 
 .update-progress-panel {
-  overflow: hidden;
-  position: relative;
   transition:
     border-color 0.9s ease,
     box-shadow 0.9s ease;
@@ -2091,8 +2088,6 @@ onMounted(async () => {
 
 .release-message-preview {
   max-height: 220px;
-  overflow: hidden;
-  position: relative;
 }
 
 .release-message-preview::after {
@@ -2111,9 +2106,7 @@ onMounted(async () => {
 }
 
 .dashboard-update-banner {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--astrbot-space-4);
 }
 
@@ -2169,11 +2162,9 @@ onMounted(async () => {
   border-radius: var(--astrbot-radius-sm);
   background: transparent;
   color: var(--astrbot-color-on-surface);
-  cursor: pointer;
   font: inherit;
   font-weight: var(--astrbot-weight-medium);
   padding: var(--astrbot-space-2) 0;
-  text-align: left;
 }
 
 .advanced-settings-toggle:hover {
@@ -2181,8 +2172,6 @@ onMounted(async () => {
 }
 
 .update-stage-list {
-  display: flex;
-  flex-direction: column;
   gap: var(--astrbot-space-3-5);
 }
 
@@ -2225,7 +2214,6 @@ onMounted(async () => {
 
 /* Mount point for page-contextual toolbar content (see the template note). */
 .app-header-context {
-  height: 100%;
   min-width: 0;
 }
 

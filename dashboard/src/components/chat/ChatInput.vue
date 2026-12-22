@@ -1,22 +1,22 @@
 <template>
-  <div class="input-area fade-in" :class="{ 'is-dark': isDark }">
+  <div class="input-area fade-in flex-shrink-0" :class="{ 'is-dark': isDark }">
     <div
-      class="input-container"
+      class="input-container d-flex flex-column position-relative"
       :class="{
         'has-attachments': hasStagedAttachments,
       }"
     >
       <!-- 引用预览区 -->
       <transition name="slideReply" @after-leave="handleReplyAfterLeave">
-        <div class="reply-preview d-flex align-center justify-space-between ga-2" v-if="props.replyTo && !isReplyClosing">
-          <div class="reply-content d-flex align-center">
-            <v-icon size="small" class="reply-icon">mdi-reply</v-icon>
+        <div class="reply-preview d-flex align-center justify-space-between ga-2 flex-0-0 overflow-hidden" v-if="props.replyTo && !isReplyClosing">
+          <div class="reply-content d-flex align-center overflow-hidden">
+            <v-icon size="small" class="reply-icon flex-shrink-0">mdi-reply</v-icon>
             "<span class="reply-text text-truncate">{{ props.replyTo.selectedText }}</span
             >"
           </div>
           <v-btn
             @click="handleClearReply"
-            class="remove-reply-btn"
+            class="remove-reply-btn flex-shrink-0"
             icon="mdi-close"
             size="x-small"
             color="grey"
@@ -26,7 +26,7 @@
       </transition>
 
       <transition name="attachments">
-        <div class="attachments-preview d-flex align-center" v-if="hasStagedAttachments">
+        <div class="attachments-preview d-flex align-center flex-nowrap flex-0-0 overflow-x-auto overflow-y-hidden" v-if="hasStagedAttachments">
           <div
             v-for="(img, index) in stagedImagesUrl"
             :key="'img-' + index"
@@ -34,7 +34,7 @@
           >
             <img
               :src="img"
-              class="preview-image"
+              class="preview-image rounded-md"
               alt="attachment preview"
               @click="openImagePreview(img)"
             />
@@ -52,7 +52,7 @@
             <div class="attachment-icon attachment-icon--audio">
               <v-icon icon="mdi-microphone" size="24"></v-icon>
             </div>
-            <span class="attachment-name">{{ tm("voice.recording") }}</span>
+            <span class="attachment-name text-truncate">{{ tm("voice.recording") }}</span>
             <v-btn
               @click="$emit('removeAudio')"
               class="remove-attachment-btn"
@@ -73,11 +73,11 @@
               :style="{ '--attachment-color': filePresentation(file).color }"
             >
               <v-icon :icon="filePresentation(file).icon" size="24"></v-icon>
-              <span class="attachment-ext">{{
+              <span class="attachment-ext text-truncate">{{
                 filePresentation(file).label
               }}</span>
             </div>
-            <span class="attachment-name">{{ file.original_name }}</span>
+            <span class="attachment-name text-truncate">{{ file.original_name }}</span>
             <v-btn
               @click="$emit('removeFile', index)"
               class="remove-attachment-btn"
@@ -103,15 +103,15 @@
                 :icon="activePresentation(active).icon"
                 size="24"
               ></v-icon>
-              <span class="attachment-ext">{{
+              <span class="attachment-ext text-truncate">{{
                 activePresentation(active).label
               }}</span>
             </div>
-            <span class="attachment-name">{{ active.name }}</span>
-            <span class="attachment-progress-text">{{ active.percent }}%</span>
+            <span class="attachment-name text-truncate">{{ active.name }}</span>
+            <span class="attachment-progress-text flex-shrink-0">{{ active.percent }}%</span>
             <v-btn
               @click="$emit('cancelActiveUpload', index)"
-              class="cancel-active-btn"
+              class="cancel-active-btn flex-shrink-0"
               icon="mdi-close"
               size="x-small"
               color="grey-darken-1"
@@ -135,7 +135,7 @@
             <div class="attachment-icon attachment-icon--failed">
               <v-icon icon="mdi-alert-circle-outline" size="24"></v-icon>
             </div>
-            <span class="attachment-name" :title="failed.error">{{
+            <span class="attachment-name text-truncate" :title="failed.error">{{
               failed.name
             }}</span>
             <v-btn
@@ -167,7 +167,7 @@
         @update-selected-index="selectedCommandIndex = $event"
       />
 
-      <div class="composer-row">
+      <div class="composer-row align-center w-100">
         <div class="input-field-shell">
           <textarea
             rows="1"
@@ -186,14 +186,14 @@
                 ? tm('voice.transcribing')
                 : props.placeholder || tm('input.placeholder')
             "
-            class="chat-textarea"
+            class="chat-textarea ma-0 rounded-0"
             autocomplete="off"
             autocorrect="off"
             autocapitalize="sentences"
             spellcheck="false"
           ></textarea>
         </div>
-        <div v-if="!minimal" class="input-left-actions">
+        <div v-if="!minimal" class="input-left-actions d-flex">
           <!-- Settings Menu -->
           <StyledMenu
             offset="8"
@@ -293,13 +293,13 @@
           :levels="audioLevels"
           :active="isRecording"
         />
-        <div class="input-right-actions">
+        <div class="input-right-actions d-flex flex-shrink-0 justify-end">
           <input
             v-if="!minimal"
             type="file"
             ref="imageInputRef"
             @change="handleFileSelect"
-            style="display: none"
+            class="d-none"
             multiple
           />
           <!-- Provider/Model Selector Menu -->
@@ -1071,7 +1071,6 @@ defineExpose({
   background-color: transparent;
   position: relative;
   border-top: 1px solid var(--astrbot-color-border);
-  flex-shrink: 0;
 }
 
 .input-action-btn,
@@ -1130,12 +1129,9 @@ defineExpose({
 }
 
 .input-container {
-  position: relative;
   width: var(--chat-content-width, 76%);
   max-width: var(--chat-content-max-width, 760px);
   margin: 0 auto;
-  display: flex;
-  flex-direction: column;
   padding: 8px 14px !important;
   border: 1px solid #d9d9d9;
   border-radius: var(--astrbot-radius-card) !important;
@@ -1152,18 +1148,15 @@ defineExpose({
 .reply-preview,
 .attachments-preview {
   width: 100%;
-  flex: 0 0 auto;
 }
 
 .composer-row {
-  width: 100%;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-rows: auto 28px;
   grid-template-areas:
     "field field field"
     "left waveform right";
-  align-items: center;
   gap: var(--astrbot-space-1) var(--astrbot-space-2);
 }
 
@@ -1183,10 +1176,8 @@ defineExpose({
   min-width: 0;
   min-height: 48px;
   max-height: min(48vh, 420px);
-  margin: 0;
   padding: var(--astrbot-space-1) var(--astrbot-space-0-5);
   border: 0;
-  border-radius: 0;
   background: transparent;
   box-shadow: none;
   resize: none;
@@ -1210,7 +1201,6 @@ defineExpose({
 .input-left-actions {
   grid-area: left;
   margin-inline-start: -6px;
-  display: flex;
   align-items: center;
   flex: 0 0 auto !important;
   justify-content: center !important;
@@ -1222,10 +1212,7 @@ defineExpose({
 
 .input-right-actions {
   grid-area: right;
-  display: flex;
   align-items: center;
-  justify-content: flex-end;
-  flex-shrink: 0;
   gap: var(--astrbot-space-2);
   margin-top: 0 !important;
 }
@@ -1242,7 +1229,6 @@ defineExpose({
   background-color: rgba(var(--v-theme-primary), 0.06);
   border-radius: var(--astrbot-radius-lg);
   max-height: 500px;
-  overflow: hidden;
 }
 
 /* Transition animations for reply preview */
@@ -1294,12 +1280,10 @@ defineExpose({
   gap: var(--astrbot-space-1-5);
   flex: 1;
   min-width: 0;
-  overflow: hidden;
 }
 
 .reply-icon {
   color: var(--astrbot-color-secondary);
-  flex-shrink: 0;
 }
 
 .reply-text {
@@ -1310,7 +1294,6 @@ defineExpose({
 }
 
 .remove-reply-btn {
-  flex-shrink: 0;
   opacity: 0.6;
 }
 
@@ -1318,9 +1301,6 @@ defineExpose({
   gap: var(--astrbot-space-2-5);
   margin: var(--astrbot-space-2-5) var(--astrbot-space-3) 0;
   padding: var(--astrbot-space-0-5) var(--astrbot-space-0-5) var(--astrbot-space-1);
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
   scrollbar-width: thin;
   max-height: 72px;
 }
@@ -1369,7 +1349,6 @@ defineExpose({
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: var(--astrbot-radius-md);
   cursor: zoom-in;
 }
 
@@ -1403,9 +1382,6 @@ defineExpose({
 
 .attachment-ext {
   max-width: 58px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: var(--astrbot-font-size-xxs);
   font-weight: var(--astrbot-weight-bold);
   line-height: 12px;
@@ -1414,9 +1390,6 @@ defineExpose({
 
 .attachment-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: var(--astrbot-font-size-md);
   line-height: 17px;
 }
@@ -1454,14 +1427,12 @@ defineExpose({
 }
 
 .attachment-progress-text {
-  flex-shrink: 0;
   font-size: var(--astrbot-font-size-sm);
   font-weight: var(--astrbot-weight-semibold);
   color: var(--astrbot-color-primary);
 }
 
 .cancel-active-btn {
-  flex-shrink: 0;
   width: 22px !important;
   height: 22px !important;
   min-width: 22px !important;

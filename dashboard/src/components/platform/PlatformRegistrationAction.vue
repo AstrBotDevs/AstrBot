@@ -1,13 +1,13 @@
 <template>
   <div v-if="action" class="platform-registration-panel d-flex flex-column align-start">
-    <div class="registration-scan-title">
+    <div class="registration-scan-title text-left">
       {{ tm(action.scanTitleKey) }}
     </div>
 
     <div class="ml-2">
-      <div class="registration-qr-stage d-flex align-center justify-center">
+      <div class="registration-qr-stage d-flex align-center justify-center position-relative">
         <div
-          class="registration-qr-shell"
+          class="registration-qr-shell d-flex align-center justify-center"
           :class="{ 'registration-qr-shell-created': flow.status === 'created' }"
         >
           <QrCodeViewer
@@ -17,19 +17,19 @@
             :size="150"
             :margin="1"
           />
-          <div v-else class="registration-qr-loading d-flex align-center justify-center">
+          <div v-else class="registration-qr-loading d-flex align-center justify-center rounded-md">
             <v-progress-circular indeterminate color="primary"></v-progress-circular>
           </div>
         </div>
 
         <div v-if="flow.status === 'created'" class="registration-created-overlay d-flex align-center justify-center">
-          <div class="registration-created-mark d-flex align-center justify-center">
+          <div class="registration-created-mark d-flex align-center justify-center rounded-circle">
             <v-icon size="58" color="white">mdi-check</v-icon>
           </div>
         </div>
       </div>
 
-      <div class="registration-action-status mt-2">
+      <div class="registration-action-status mt-2 text-center">
         <v-icon size="small" class="me-1" :color="getStatusColor(flow.status)">
           {{ getStatusIcon(flow.status) }}
         </v-icon>
@@ -49,7 +49,7 @@
     >
       {{ tm('registrationAction.weixinOc.newQr') }}
     </v-btn>
-    <div v-if="flow.message" class="registration-action-message mt-2">
+    <div v-if="flow.message" class="registration-action-message mt-2 text-center">
       {{ flow.message }}
     </div>
   </div>
@@ -410,12 +410,10 @@ export default {
   margin-bottom: var(--astrbot-space-1);
   font-size: var(--astrbot-font-size-body);
   font-weight: var(--astrbot-weight-semibold);
-  text-align: left;
   color: rgba(var(--v-theme-on-surface), 0.88);
 }
 
 .registration-qr-stage {
-  position: relative;
   width: 190px;
   min-height: 190px;
 }
@@ -423,9 +421,6 @@ export default {
 .registration-qr-shell {
   width: 190px;
   min-height: 190px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   transition: filter 160ms ease, opacity 160ms ease;
 }
 
@@ -442,7 +437,6 @@ export default {
   width: 160px;
   height: 160px;
   border: 1px solid var(--astrbot-color-outline);
-  border-radius: var(--astrbot-radius-md);
 }
 
 .registration-created-overlay {
@@ -454,14 +448,12 @@ export default {
 .registration-created-mark {
   width: 86px;
   height: 86px;
-  border-radius: 50%;
   background: rgb(var(--v-theme-success));
 }
 
 .registration-action-status,
 .registration-action-message {
   width: 190px;
-  text-align: center;
   font-size: var(--astrbot-font-size-md);
   color: rgba(var(--v-theme-on-surface), 0.72);
   word-break: break-word;

@@ -4,7 +4,7 @@
       v-if="imageSrc"
       :src="imageSrc"
       :alt="alt"
-      class="qr-code-image"
+      class="qr-code-image d-block rounded-md"
     />
     <div v-else class="qr-code-empty">
       {{ emptyHint }}
@@ -74,10 +74,8 @@ export default {
 
 <style lang="scss" scoped>
 .qr-code-image {
-  display: block;
   width: 180px;
   max-width: 100%;
-  border-radius: var(--astrbot-radius-md);
 }
 
 .qr-code-empty {

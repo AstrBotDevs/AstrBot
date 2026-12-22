@@ -1,6 +1,6 @@
 <template>
     <div class="storage-cleanup-panel">
-        <div class="storage-cleanup-card">
+        <div class="storage-cleanup-card overflow-hidden">
             <div class="storage-cleanup-row">
                 <div class="storage-cleanup-info">
                     <div class="storage-cleanup-title">{{ tm('system.cleanup.title') }}</div>
@@ -190,7 +190,6 @@ onMounted(() => {
 }
 
 .storage-cleanup-card {
-    overflow: hidden;
     border: 1px solid var(--settings-border, rgba(17, 24, 39, 0.13));
     border-radius: var(--astrbot-radius-card);
     background: var(--astrbot-color-surface);

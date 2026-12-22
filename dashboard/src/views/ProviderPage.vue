@@ -1,7 +1,7 @@
 <template>
-  <div class="provider-page" :class="{ 'provider-page--embedded': embedded }">
+  <div class="provider-page d-flex flex-column w-100 overflow-hidden" :class="{ 'provider-page--embedded': embedded }">
     <v-container fluid class="pa-0">
-      <div v-if="!embedded" class="provider-tabs-scroll">
+      <div v-if="!embedded" class="provider-tabs-scroll flex-0-0 overflow-x-auto">
         <div
           class="provider-tabs align-center d-inline-flex"
           role="tablist"
@@ -11,7 +11,7 @@
             v-for="type in providerTypes"
             :key="type.value"
             type="button"
-            class="provider-tab"
+            class="provider-tab d-inline-flex align-center rounded-control text-no-wrap cursor-pointer"
             :class="{ 'provider-tab--active': selectedProviderType === type.value }"
             role="tab"
             :aria-selected="selectedProviderType === type.value"
@@ -23,8 +23,8 @@
         </div>
       </div>
 
-      <div class="provider-content">
-        <div class="provider-workbench">
+      <div class="provider-content d-flex w-100">
+        <div class="provider-workbench w-100 overflow-hidden">
           <div class="provider-workbench__sidebar">
             <ProviderSourcesPanel
               :displayed-provider-sources="selectedProviderType === 'chat_completion'
@@ -61,9 +61,9 @@
 
           <div class="provider-workbench__divider"></div>
 
-          <div class="provider-workbench__main">
+          <div class="provider-workbench__main d-flex">
             <template v-if="selectedProviderType === 'chat_completion'">
-            <div v-if="selectedProviderSource" class="provider-config-shell">
+            <div v-if="selectedProviderSource" class="provider-config-shell d-flex flex-column">
               <div class="provider-config-header">
                 <div class="provider-config-headline">
                   <div class="provider-config-title">{{ selectedProviderSource.id }}</div>
@@ -75,7 +75,7 @@
                   />
                 </div>
 
-                <div class="provider-config-actions">
+                <div class="provider-config-actions flex-shrink-0">
                   <v-btn
                     color="primary"
                     prepend-icon="mdi-content-save-outline"
@@ -162,7 +162,7 @@
             </template>
 
             <template v-else>
-            <div v-if="selectedLegacyProvider" class="provider-config-shell">
+            <div v-if="selectedLegacyProvider" class="provider-config-shell d-flex flex-column">
               <div class="provider-config-header">
                 <div class="provider-config-headline">
                   <div class="provider-config-title">
@@ -179,7 +179,7 @@
                   </div>
                 </div>
 
-                <div class="provider-config-actions d-flex align-center ga-2">
+                <div class="provider-config-actions d-flex align-center ga-2 flex-shrink-0">
                   <v-btn
                     v-if="updatingMode"
                     color="primary"
@@ -772,12 +772,8 @@ async function testSingleProvider(provider) {
 .provider-page {
   --provider-surface: var(--astrbot-color-surface);
   --provider-border: rgba(var(--v-theme-on-surface), 0.08);
-  display: flex;
-  flex-direction: column;
   height: 100%;
   min-width: 0;
-  overflow: hidden;
-  width: 100%;
 }
 
 .provider-page > .v-container {
@@ -798,8 +794,6 @@ async function testSingleProvider(provider) {
 }
 
 .provider-tabs-scroll {
-  flex: 0 0 auto;
-  overflow-x: auto;
   padding: var(--astrbot-space-1) var(--astrbot-space-3) var(--astrbot-space-2);
   scrollbar-width: none;
 }
@@ -814,20 +808,15 @@ async function testSingleProvider(provider) {
 }
 
 .provider-tab {
-  align-items: center;
   background: transparent;
   border: 0;
-  border-radius: var(--astrbot-radius-control);
   color: var(--astrbot-color-subtle);
-  cursor: pointer;
-  display: inline-flex;
   font: inherit;
   font-size: 0.8125rem;
   font-weight: var(--astrbot-weight-medium);
   gap: var(--astrbot-space-1-5);
   height: 34px;
   padding: 0 var(--astrbot-space-3);
-  white-space: nowrap;
 }
 
 .provider-tab:hover {
@@ -847,13 +836,11 @@ async function testSingleProvider(provider) {
 
 .provider-content {
   container: provider-workbench / inline-size;
-  display: flex;
   flex: 1;
   margin: 0 auto;
   max-width: 1200px;
   min-height: 0;
   padding: var(--astrbot-space-4) var(--astrbot-space-3) var(--astrbot-space-3);
-  width: 100%;
 }
 
 .provider-workbench {
@@ -864,8 +851,6 @@ async function testSingleProvider(provider) {
   flex: 1;
   grid-template-columns: minmax(280px, 320px) 1px minmax(0, 1fr);
   min-height: 0;
-  overflow: hidden;
-  width: 100%;
 }
 
 .provider-workbench__sidebar,
@@ -880,7 +865,6 @@ async function testSingleProvider(provider) {
 }
 
 .provider-workbench__main {
-  display: flex;
   overflow: auto;
 }
 
@@ -889,8 +873,6 @@ async function testSingleProvider(provider) {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
 }
 
 .provider-config-header {
@@ -928,10 +910,6 @@ async function testSingleProvider(provider) {
   font-size: var(--astrbot-font-size-md);
   line-height: 1.6;
   overflow-wrap: anywhere;
-}
-
-.provider-config-actions {
-  flex-shrink: 0;
 }
 
 .provider-config-body {

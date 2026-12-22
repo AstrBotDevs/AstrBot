@@ -770,10 +770,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="plugin-detail-page">
+  <div class="plugin-detail-page w-100">
     <div
       ref="detailHeaderRef"
-      class="detail-header"
+      class="detail-header d-flex align-center"
       :class="{ 'detail-header--stuck': isHeaderStuck }"
     >
       <button class="detail-back d-inline-flex align-center ga-1" type="button" @click="goBack">
@@ -786,7 +786,7 @@ onBeforeUnmount(() => {
       <img
         :src="logoSrc"
         alt=""
-        class="plugin-summary__icon"
+        class="plugin-summary__icon flex-shrink-0"
         @error="logoLoadFailed = true"
       />
       <div>
@@ -859,7 +859,7 @@ onBeforeUnmount(() => {
         class="handler-groups"
       >
         <section v-for="group in groupedComponentSections" :key="group.key">
-          <h3 class="section-title">
+          <h3 class="section-title d-flex align-center">
             <v-icon :icon="group.icon" size="20" />
             {{ group.title }}
             <span class="section-count">{{ group.count }}</span>
@@ -879,7 +879,7 @@ onBeforeUnmount(() => {
               <button
                 v-if="row.childCount"
                 type="button"
-                class="handler-name command-cell__toggle"
+                class="handler-name command-cell__toggle d-flex flex-wrap align-center text-start"
                 :aria-expanded="isCommandGroupExpanded(row.key)"
                 @click="toggleCommandGroup(row.key)"
               >
@@ -892,7 +892,7 @@ onBeforeUnmount(() => {
                   size="18"
                 />
                 {{ row.name }}
-                <span class="handler-meta">{{
+                <span class="handler-meta d-inline-block">{{
                   tm("detail.subCommandsCount", { count: row.childCount })
                 }}</span>
               </button>
@@ -901,7 +901,7 @@ onBeforeUnmount(() => {
                 v-if="row.description || row.timing"
                 class="handler-description"
               >
-                <span v-if="row.timing" class="handler-meta">{{
+                <span v-if="row.timing" class="handler-meta d-inline-block">{{
                   row.timing
                 }}</span>
                 {{ row.description }}
@@ -935,7 +935,7 @@ onBeforeUnmount(() => {
             <dd>
               <a
                 v-if="row.href"
-                class="fact-link d-inline-flex align-center ga-1"
+                class="fact-link d-inline-flex align-center ga-1 text-decoration-none"
                 :href="row.href"
                 :title="row.href"
                 target="_blank"
@@ -973,7 +973,7 @@ onBeforeUnmount(() => {
         </dl>
 
         <section v-if="contributorsDisplay.length">
-          <h3 class="section-title">
+          <h3 class="section-title d-flex align-center">
             <v-icon icon="mdi-account-multiple-outline" size="20" />
             {{ tm("detail.info.contributors") }}
             <span class="section-count">{{ contributorsDisplay.length }}</span>
@@ -1007,7 +1007,7 @@ onBeforeUnmount(() => {
         </section>
 
         <section v-if="resourceLinks.length > 1" class="resources">
-          <h3 class="section-title">
+          <h3 class="section-title d-flex align-center">
             <v-icon icon="mdi-link-variant" size="20" />
             {{ tm("detail.info.links") }}
           </h3>
@@ -1019,18 +1019,18 @@ onBeforeUnmount(() => {
               :title="link.href"
               rel="noopener noreferrer"
               target="_blank"
-              class="resource-link"
+              class="resource-link d-flex align-center rounded-control"
             >
               <v-icon :icon="link.icon" size="18" />
               {{ link.label }}
-              <span class="resource-host text-truncate">{{ link.host }}</span>
+              <span class="resource-host text-truncate ms-auto">{{ link.host }}</span>
               <v-icon icon="mdi-arrow-top-right" size="16" />
             </a>
           </div>
         </section>
 
         <section v-if="fundingDisplay.length" class="funding">
-          <h3 class="section-title">
+          <h3 class="section-title d-flex align-center">
             <v-icon icon="mdi-heart-outline" size="20" />
             {{ tm("detail.info.funding") }}
           </h3>
@@ -1042,7 +1042,7 @@ onBeforeUnmount(() => {
               :title="link.href"
               rel="noopener noreferrer"
               target="_blank"
-              class="resource-link"
+              class="resource-link d-flex align-center rounded-control"
             >
               {{ link.label }}
               <v-icon icon="mdi-arrow-top-right" size="16" />
@@ -1059,12 +1059,9 @@ onBeforeUnmount(() => {
   margin: 0 auto;
   max-width: 1200px;
   padding: 16px 24px 32px;
-  width: 100%;
 }
 
 .detail-header {
-  align-items: center;
-  display: flex;
   gap: var(--astrbot-space-2);
   isolation: isolate;
   margin-bottom: var(--astrbot-space-4);
@@ -1104,7 +1101,6 @@ onBeforeUnmount(() => {
 .plugin-summary__icon {
   width: 72px;
   height: 72px;
-  flex-shrink: 0;
   object-fit: cover;
   border-radius: var(--astrbot-radius-menu);
 }
@@ -1151,8 +1147,6 @@ onBeforeUnmount(() => {
 }
 
 .section-title {
-  display: flex;
-  align-items: center;
   gap: var(--astrbot-space-2);
   font-size: 1rem;
   font-weight: 650;
@@ -1204,7 +1198,6 @@ onBeforeUnmount(() => {
 
 .fact-link {
   color: inherit;
-  text-decoration: none;
 }
 
 .fact-tags {
@@ -1267,12 +1260,9 @@ onBeforeUnmount(() => {
 }
 
 .resource-link {
-  display: flex;
-  align-items: center;
   gap: var(--astrbot-space-2);
   max-width: 100%;
   padding: var(--astrbot-space-2) var(--astrbot-space-3);
-  border-radius: var(--astrbot-radius-control);
   background: var(--soft-bg);
   font-size: 0.875rem;
 }
@@ -1280,7 +1270,6 @@ onBeforeUnmount(() => {
 .resource-host {
   font-size: 0.8125rem;
   color: var(--muted);
-  margin-inline-start: auto;
   min-width: 0;
 }
 
@@ -1321,11 +1310,7 @@ a.contributor:hover,
 }
 
 .command-cell__toggle {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   gap: var(--astrbot-space-1-5);
-  text-align: start;
   color: inherit;
 }
 
@@ -1335,7 +1320,6 @@ a.contributor:hover,
 }
 
 .handler-meta {
-  display: inline-block;
   border-radius: var(--astrbot-radius-sm);
   font-size: 0.8125rem;
   padding: 2px 7px;

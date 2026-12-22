@@ -18,14 +18,14 @@
       <button
         v-if="hasChildren"
         type="button"
-        class="expand-btn d-inline-flex align-center justify-center"
+        class="expand-btn d-inline-flex align-center justify-center pa-0 cursor-pointer"
         @click.stop="toggleExpand"
       >
         <v-icon size="14">{{
           isExpanded ? "mdi-chevron-down" : "mdi-chevron-right"
         }}</v-icon>
       </button>
-      <span v-else class="expand-placeholder"></span>
+      <span v-else class="expand-placeholder flex-shrink-0"></span>
       <v-icon size="17" class="folder-icon">
         {{ isExpanded ? "mdi-folder-open-outline" : "mdi-folder-outline" }}
       </v-icon>
@@ -34,7 +34,7 @@
 
     <!-- 子文件夹 -->
     <v-expand-transition>
-      <div v-show="isExpanded && hasChildren" class="child-nodes">
+      <div v-show="isExpanded && hasChildren" class="child-nodes flex-column">
         <BaseFolderTreeNode
           v-for="child in folder.children"
           :key="child.folder_id"
@@ -164,7 +164,6 @@ export default defineComponent({
 <style lang="scss" scoped>
 .child-nodes {
   display: flex;
-  flex-direction: column;
   gap: var(--astrbot-space-1);
   padding-top: var(--astrbot-space-1);
 }
@@ -194,16 +193,13 @@ export default defineComponent({
 .expand-btn {
   width: 22px;
   height: 22px;
-  padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
-  cursor: pointer;
 }
 
 .expand-placeholder {
   width: 22px;
-  flex-shrink: 0;
 }
 
 .folder-icon {

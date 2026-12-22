@@ -142,7 +142,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="login-page-container">
+  <div class="login-page-container d-flex align-center justify-center position-relative overflow-hidden">
     <v-card class="login-card" elevation="1">
       <v-card-title>
         <div class="d-flex justify-space-between align-center w-100">
@@ -155,8 +155,8 @@ onMounted(async () => {
       <v-card-text>
         <AuthLogin ref="authLoginRef" />
       </v-card-text>
-      <div v-if="versionItems.length" class="login-version-info">
-        <span v-for="item in versionItems" :key="item.key" class="login-version-item">
+      <div v-if="versionItems.length" class="login-version-info d-flex flex-wrap align-center justify-center text-center">
+        <span v-for="item in versionItems" :key="item.key" class="login-version-item text-truncate">
           <span class="login-version-label">{{ item.label }}</span>
           <span class="login-version-value">{{ item.value }}</span>
         </span>
@@ -178,7 +178,7 @@ onMounted(async () => {
     </v-card>
     <v-dialog v-model="versionDialogVisible" max-width="460">
       <v-card class="version-dialog-card">
-        <v-card-title class="text-h3 pa-4 pb-0 pl-6 version-dialog-title">
+        <v-card-title class="text-h3 pa-4 pb-0 pl-6 version-dialog-title d-flex align-center">
           <v-icon size="20" color="warning">mdi-alert-circle-outline</v-icon>
           <span>{{ t('versions.dialogTitle') }}</span>
         </v-card-title>
@@ -215,13 +215,8 @@ onMounted(async () => {
 <style lang="scss" scoped>
 .login-page-container {
   background-color: rgb(var(--v-theme-containerBg));
-  position: relative;
   width: 100vw;
   height: 100vh;
-  overflow: hidden;
-  display: flex;
-  justify-content: center;
-  align-items: center;
 }
 
 .login-card {
@@ -230,23 +225,15 @@ onMounted(async () => {
 }
 
 .login-version-info {
-  align-items: center;
   color: rgba(var(--v-theme-on-surface), 0.56);
-  display: flex;
-  flex-wrap: wrap;
   gap: var(--astrbot-space-1) var(--astrbot-space-2);
-  justify-content: center;
   line-height: 1.45;
   padding: 0 var(--astrbot-space-3-5) var(--astrbot-space-2-5);
-  text-align: center;
   font-size: var(--astrbot-font-size-sm);
 }
 
 .login-version-item {
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .login-version-label {
@@ -263,8 +250,6 @@ onMounted(async () => {
 }
 
 .version-dialog-title {
-  align-items: center;
-  display: flex;
   gap: var(--astrbot-space-2);
 }
 

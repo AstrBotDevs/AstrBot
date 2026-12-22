@@ -74,9 +74,9 @@
           <v-list-item-title class="text-body-2">
             {{ provider.id }}
           </v-list-item-title>
-          <v-list-item-subtitle class="regenerate-model-subtitle">
+          <v-list-item-subtitle class="regenerate-model-subtitle d-flex align-center">
             <span class="regenerate-model-name text-truncate">{{ provider.model }}</span>
-            <span class="regenerate-model-icons d-flex align-center ga-1">
+            <span class="regenerate-model-icons d-flex align-center ga-1 flex-0-0">
               <v-tooltip
                 v-for="item in capabilityBadges(provider)"
                 :key="item.key"
@@ -133,7 +133,7 @@
 
         <div
           v-if="!loadingProviders && !providerConfigs.length"
-          class="regenerate-empty"
+          class="regenerate-empty text-center"
         >
           {{ tm("actions.noAvailableModels") }}
         </div>
@@ -257,8 +257,6 @@ function metadataForProvider(provider: ProviderConfig) {
 }
 
 .regenerate-model-subtitle {
-  display: flex;
-  align-items: center;
   gap: var(--astrbot-space-2);
 }
 
@@ -268,7 +266,6 @@ function metadataForProvider(provider: ProviderConfig) {
 }
 
 .regenerate-model-icons {
-  flex: 0 0 auto;
   color: var(--chat-muted, var(--astrbot-color-muted));
 }
 
@@ -299,6 +296,5 @@ function metadataForProvider(provider: ProviderConfig) {
   padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
   color: var(--chat-muted, var(--astrbot-color-muted));
   font-size: var(--astrbot-font-size-sm);
-  text-align: center;
 }
 </style>

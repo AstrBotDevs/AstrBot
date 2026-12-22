@@ -1,5 +1,5 @@
 <template>
-  <div class="persona-page">
+  <div class="persona-page w-100">
     <v-container fluid class="pa-0">
       <PersonaManager />
     </v-container>
@@ -22,7 +22,6 @@ export default {
   margin: 0 auto;
   max-width: 1200px;
   padding: var(--astrbot-space-6);
-  width: 100%;
 }
 
 @media (max-width: 768px) {

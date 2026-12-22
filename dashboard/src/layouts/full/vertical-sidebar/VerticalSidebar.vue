@@ -234,10 +234,14 @@ function toggleSidebar() {
     :class="{ 'sidebar-page-navigation': customizer.chatNavigationInSidebar, 'navigation-rail': isRailSidebar, 'chat-navigation-rail': isChatNavigation }"
   >
     <div class="sidebar-container d-flex flex-column h-100">
-      <div class="dashboard-sidebar-brand" :class="{ collapsed: isRailSidebar }" data-tauri-drag-region>
+      <div
+        class="dashboard-sidebar-brand d-flex flex-shrink-0 align-center position-relative overflow-hidden"
+        :class="{ collapsed: isRailSidebar }"
+        data-tauri-drag-region
+      >
         <div class="dashboard-sidebar-brand-title Outfit d-flex align-center ga-2 flex-shrink-0">
           <button
-            class="dashboard-sidebar-logo-button"
+            class="dashboard-sidebar-logo-button pa-0"
             type="button"
             :disabled="!isRailSidebar"
             :aria-label="t(isChatNavigation ? 'core.navigation.backToNavigation' : 'core.navigation.expandSidebar')"
@@ -291,7 +295,7 @@ function toggleSidebar() {
             v-if="item.header"
             :inert="isRailSidebar || undefined"
             :aria-hidden="isRailSidebar"
-            class="sidebar-group-header"
+            class="sidebar-group-header d-flex flex-shrink-0 align-center justify-space-between overflow-hidden text-uppercase"
             :class="{ 'sidebar-group-header--toggle': item.collapsible }"
             @click="item.collapsible && toggleGroup(item.header)"
           >
@@ -320,12 +324,12 @@ function toggleSidebar() {
               <ChevronRight
                 v-if="item.collapsible && collapsedGroups.includes(item.header)"
                 :size="14"
-                class="sidebar-group-header-chevron"
+                class="flex-0-0"
               />
               <ChevronDown
                 v-else-if="item.collapsible"
                 :size="14"
-                class="sidebar-group-header-chevron"
+                class="flex-0-0"
               />
             </span>
           </div>
@@ -340,10 +344,14 @@ function toggleSidebar() {
           />
         </template>
       </v-list>
-      <div class="sidebar-footer" :inert="isChatNavigation || undefined" :aria-hidden="isChatNavigation">
+      <div
+        class="sidebar-footer d-flex flex-column flex-0-0 align-stretch text-left"
+        :inert="isChatNavigation || undefined"
+        :aria-hidden="isChatNavigation"
+      >
         <v-btn class="sidebar-footer-btn" :class="{ 'sidebar-footer-icon-btn': isRailSidebar }"
           variant="text" to="/settings" :aria-label="t('core.navigation.settings')">
-          <Settings :size="20" class="sidebar-footer-lucide-icon" />
+          <Settings :size="20" class="sidebar-footer-lucide-icon flex-0-0" />
           <span class="sidebar-footer-label">{{ t('core.navigation.settings') }}</span>
           <v-tooltip
             v-if="isRailSidebar"
@@ -354,7 +362,7 @@ function toggleSidebar() {
             content-class="sidebar-rail-tooltip"
           />
         </v-btn>
-        <div v-if="botVersion" class="sidebar-footer-version">{{ botVersion }}</div>
+        <div v-if="botVersion" class="sidebar-footer-version text-left text-no-wrap">{{ botVersion }}</div>
       </div>
     </div>
   </v-navigation-drawer>
@@ -395,16 +403,12 @@ function toggleSidebar() {
 }
 
 .sidebar-group-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   padding: var(--astrbot-space-4) var(--astrbot-space-2-5) var(--astrbot-space-2);
   color: rgba(var(--v-theme-on-surface), 0.45);
   font-size: var(--astrbot-font-size-xs);
   font-weight: var(--astrbot-weight-semibold);
   letter-spacing: 0.08em;
   line-height: 16px;
-  text-transform: uppercase;
   user-select: none;
 }
 
@@ -418,10 +422,6 @@ function toggleSidebar() {
 
 .sidebar-group-header--toggle:hover {
   color: rgba(var(--v-theme-on-surface), 0.7);
-}
-
-.sidebar-group-header-chevron {
-  flex: 0 0 auto;
 }
 
 .sidebar-group-header-icon {
@@ -484,9 +484,7 @@ html:not([data-astrbot-desktop-platform='macos']) .leftSidebar {
 }
 
 .dashboard-sidebar-brand {
-  display: flex;
   min-height: 50px;
-  align-items: center;
   justify-content: space-between;
   gap: var(--astrbot-space-2-5);
   padding: 0 var(--astrbot-space-4) var(--astrbot-space-0-5) var(--astrbot-space-6);
@@ -600,22 +598,15 @@ html:not([data-astrbot-desktop-platform='macos']) .leftSidebar {
 .sidebar-footer {
   background: inherit;
   font-size: var(--astrbot-font-size-md);
-  text-align: left;
-  display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
-  align-items: stretch;
   padding: 8px 16px 14px !important;
 }
 
 .sidebar-footer-version {
   margin-top: var(--astrbot-space-0-5);
   padding-inline: var(--astrbot-space-2-5);
-  text-align: left;
   color: rgba(var(--v-theme-on-surface), 0.46);
   font-size: var(--astrbot-font-size-xs);
   font-weight: var(--astrbot-weight-medium);
-  white-space: nowrap;
 }
 
 .sidebar-footer-btn {
@@ -653,7 +644,6 @@ html:not([data-astrbot-desktop-platform='macos']) .leftSidebar {
 }
 
 .sidebar-footer-lucide-icon {
-  flex: 0 0 auto;
   stroke-width: 2;
 }
 
@@ -666,11 +656,6 @@ html:not([data-astrbot-desktop-platform='macos']) .leftSidebar {
 .dashboard-sidebar-list, .sidebar-footer, .dashboard-sidebar-brand {
   transition: padding var(--navigation-motion), opacity 140ms ease, visibility 140ms;
 }
-.dashboard-sidebar-brand {
-  position: relative;
-  flex-shrink: 0;
-  overflow: hidden;
-}
 .dashboard-sidebar-brand.collapsed {
   width: auto;
   justify-content: space-between;
@@ -682,7 +667,6 @@ html:not([data-astrbot-desktop-platform='macos']) .leftSidebar {
   border: 0;
   background: transparent;
   color: inherit;
-  padding: 0;
   border-radius: var(--astrbot-radius-sm);
   cursor: pointer;
 }
@@ -708,8 +692,6 @@ html:not([data-astrbot-desktop-platform='macos']) .leftSidebar {
 .leftSidebar :deep(.dashboard-nav-item .v-list-item__prepend) { flex-shrink: 0; }
 .sidebar-group-header {
   height: 40px;
-  flex-shrink: 0;
-  overflow: hidden;
   white-space: nowrap;
   transition: height var(--navigation-motion), padding var(--navigation-motion), opacity 120ms ease;
 }

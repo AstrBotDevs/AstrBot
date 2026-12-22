@@ -106,7 +106,7 @@
           </template>
 
           <div
-            class="mcp-server-config text-body-2 text-medium-emphasis"
+            class="mcp-server-config text-body-2 text-medium-emphasis d-flex align-center overflow-hidden"
             :title="getServerConfigSummary(server)"
           >
             <v-icon
@@ -117,7 +117,7 @@
             <span>{{ getServerConfigSummary(server) }}</span>
           </div>
 
-          <div class="mcp-server-tools text-caption text-medium-emphasis">
+          <div class="mcp-server-tools text-caption text-medium-emphasis d-flex align-center">
             <template v-if="server.tools && server.tools.length > 0">
               <v-dialog max-width="600px">
                 <template v-slot:activator="{ props: listToolsProps }">
@@ -731,9 +731,6 @@ export default {
 }
 
 .mcp-server-config {
-  align-items: center;
-  display: flex;
-  overflow: hidden;
   word-break: break-all;
 }
 
@@ -744,8 +741,6 @@ export default {
 }
 
 .mcp-server-tools {
-  align-items: center;
-  display: flex;
   margin-top: var(--astrbot-space-1-5);
 }
 

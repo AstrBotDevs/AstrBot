@@ -131,7 +131,7 @@ function onTitleMousemove(event: MouseEvent) {
       v-if="editing"
       ref="titleInput"
       v-model="draft"
-      class="chat-toolbar-context-title chat-toolbar-title-input"
+      class="chat-toolbar-context-title chat-toolbar-title-input text-truncate"
       :aria-label="tmChat('conversation.displayName')"
       @keydown="onTitleInputKeydown"
       @blur="finishRename(true)"
@@ -139,7 +139,7 @@ function onTitleMousemove(event: MouseEvent) {
     <span
       v-else-if="title"
       ref="titleEl"
-      class="chat-toolbar-context-title"
+      class="chat-toolbar-context-title text-truncate"
       :class="{ renamable }"
       :title="renamable ? `${title}\n${renameHint}` : title"
       :tabindex="renamable ? 0 : undefined"
@@ -222,9 +222,6 @@ function onTitleMousemove(event: MouseEvent) {
   font-size: 0.6875rem;
   font-weight: var(--astrbot-weight-medium);
   line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 @media (max-width: 959.98px) {

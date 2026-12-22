@@ -19,7 +19,7 @@
           <section
             v-for="card in overviewCards"
             :key="card.label"
-            class="stat-card overview-card"
+            class="stat-card overview-card position-relative overflow-hidden"
           >
             <div class="card-icon align-center d-inline-flex justify-center">
               <v-icon size="88">{{ card.icon }}</v-icon>
@@ -33,12 +33,12 @@
           <div>
             <div class="section-title">{{ t('messageOverview.title') }}</div>
           </div>
-          <div class="range-switch d-inline-flex ga-2">
+          <div class="range-switch d-inline-flex ga-2 rounded-pill">
             <button
               v-for="option in rangeOptions"
               :key="`toolbar-${option.value}`"
               type="button"
-              class="range-chip"
+              class="range-chip rounded-pill cursor-pointer"
               :class="{ active: selectedRange === option.value }"
               @click="selectedRange = option.value"
             >
@@ -47,13 +47,13 @@
           </div>
         </div>
 
-        <div class="panel-grid">
+        <div class="panel-grid align-stretch">
           <section class="stat-card chart-card chart-card-wide">
-            <div class="card-head">
+            <div class="card-head d-flex justify-space-between">
               <div>
                 <div class="section-title">{{ t('messageTrend.title') }}</div>
               </div>
-              <div class="card-head-actions d-flex justify-end">
+              <div class="card-head-actions d-flex justify-end flex-wrap">
                 <div class="d-flex flex-column align-end ga-1">
                   <span class="metric-label">{{ t('messageTrend.totalMessages') }}</span>
                   <span class="metric-value">{{ formatNumber(baseStats?.message_count ?? 0) }}</span>
@@ -68,8 +68,8 @@
             />
           </section>
 
-          <section class="stat-card provider-list-card">
-            <div class="card-head compact">
+          <section class="stat-card provider-list-card w-100">
+            <div class="card-head compact d-flex justify-space-between">
               <div>
                 <div class="section-title">{{ t('platformRanking.title') }}</div>
               </div>
@@ -78,14 +78,14 @@
               <div
                 v-for="platform in platformRanking"
                 :key="platform.name"
-                class="provider-row"
+                class="provider-row w-100"
               >
-                <div class="provider-identity">
+                <div class="provider-identity d-flex align-center">
                   <img
                     v-if="platform.icon"
                     :src="platform.icon"
                     alt=""
-                    class="platform-icon"
+                    class="platform-icon flex-0-0"
                   />
                   <MessageCircle v-else :size="18" aria-hidden="true" />
                   <span class="provider-name">{{ platform.name }}</span>
@@ -103,9 +103,9 @@
           </div>
         </div>
 
-        <div class="token-grid">
+        <div class="token-grid align-stretch">
           <section class="stat-card chart-card chart-card-wide provider-trend-card">
-            <div class="card-head">
+            <div class="card-head d-flex justify-space-between">
               <div>
                 <div class="section-title">{{ t('modelTrend.title') }}</div>
               </div>
@@ -118,8 +118,8 @@
             />
           </section>
 
-          <section class="token-side-column">
-            <section class="stat-card token-total-card">
+          <section class="token-side-column w-100">
+            <section class="stat-card token-total-card d-flex flex-column justify-center w-100">
               <div class="card-label">{{ t('modelTotal.title', { range: rangeLabel }) }}</div>
               <div class="token-total-value d-flex flex-wrap align-baseline ga-2">{{ formatNumber(providerStats?.range_total_tokens ?? 0) }} <span style="font-size: var(--astrbot-font-size-xl);">{{ t('units.tokens') }}</span></div>
               <div class="card-note">{{ t('modelTotal.callCount', { count: formatNumber(providerStats?.range_total_calls ?? 0) }) }}</div>
@@ -147,12 +147,12 @@
               </div>
             </section>
 
-            <section class="stat-card provider-list-card">
-              <div class="card-head compact">
+            <section class="stat-card provider-list-card w-100">
+              <div class="card-head compact d-flex justify-space-between">
                 <div class="section-title">{{ t('modelRanking.title') }}</div>
               </div>
-              <div v-if="rangeProviderRanking.length" class="provider-list provider-list--scrollable">
-                <div v-for="provider in rangeProviderRanking" :key="provider.provider_id" class="provider-row">
+              <div v-if="rangeProviderRanking.length" class="provider-list provider-list--scrollable overflow-y-auto">
+                <div v-for="provider in rangeProviderRanking" :key="provider.provider_id" class="provider-row w-100">
                   <span class="provider-name">{{ provider.provider_id }}</span>
                   <strong>{{ formatNumber(provider.tokens) }}</strong>
                 </div>
@@ -162,8 +162,8 @@
           </section>
         </div>
 
-        <section class="stat-card provider-list-card">
-          <div class="card-head compact">
+        <section class="stat-card provider-list-card w-100">
+          <div class="card-head compact d-flex justify-space-between">
             <div>
               <div class="section-title">{{ t('sessionRanking.title', { range: rangeLabel }) }}</div>
             </div>
@@ -172,14 +172,14 @@
             <div
               v-for="item in rangeUmoRanking"
               :key="item.umo"
-              class="provider-row"
+              class="provider-row w-100"
             >
-              <div class="provider-identity provider-identity--umo">
+              <div class="provider-identity d-flex flex-fill align-center">
                 <img
                   v-if="item.icon"
                   :src="item.icon"
                   alt=""
-                  class="platform-icon"
+                  class="platform-icon flex-0-0"
                 />
                 <MessageCircle v-else :size="18" aria-hidden="true" />
                 <v-tooltip
@@ -804,7 +804,6 @@ onBeforeUnmount(() => {
   grid-template-columns: 1.6fr 0.9fr;
   gap: var(--astrbot-space-5);
   margin-bottom: var(--astrbot-space-5);
-  align-items: stretch;
 }
 
 .panel-grid > *,
@@ -818,7 +817,6 @@ onBeforeUnmount(() => {
   grid-template-rows: auto 1fr;
   gap: var(--astrbot-space-5);
   min-width: 0;
-  width: 100%;
 }
 
 .token-side-column > * {
@@ -833,9 +831,7 @@ onBeforeUnmount(() => {
 
 .overview-card {
   isolation: isolate;
-  overflow: hidden;
   padding: var(--astrbot-space-5) var(--astrbot-space-5) var(--astrbot-space-4-5);
-  position: relative;
 }
 
 .card-icon {
@@ -902,8 +898,6 @@ onBeforeUnmount(() => {
 }
 
 .card-head {
-  display: flex;
-  justify-content: space-between;
   align-items: flex-start;
   gap: var(--astrbot-space-5);
   margin-bottom: var(--astrbot-space-4-5);
@@ -918,7 +912,6 @@ onBeforeUnmount(() => {
 .card-head-actions {
   align-items: flex-start;
   gap: var(--astrbot-space-3-5);
-  flex-wrap: wrap;
 }
 
 .card-head.compact {
@@ -1001,7 +994,6 @@ onBeforeUnmount(() => {
 .range-switch {
   padding: var(--astrbot-space-1-5);
   border: 1px solid var(--stats-border);
-  border-radius: var(--astrbot-radius-pill);
   background: var(--stats-surface);
 }
 
@@ -1012,13 +1004,11 @@ onBeforeUnmount(() => {
 
 .range-chip {
   border: 0;
-  border-radius: var(--astrbot-radius-pill);
   background: transparent;
   color: var(--stats-muted);
   padding: 9px 14px;
   font-size: var(--astrbot-font-size-md);
   font-weight: var(--astrbot-weight-semibold);
-  cursor: pointer;
   transition: background-color 0.18s ease, color 0.18s ease;
 }
 
@@ -1037,19 +1027,11 @@ onBeforeUnmount(() => {
 }
 
 .token-total-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
   min-height: 170px;
-  width: 100%;
 }
 
 .provider-trend-card {
   min-height: 520px;
-}
-
-.provider-list-card {
-  width: 100%;
 }
 
 .token-total-value {
@@ -1085,7 +1067,6 @@ onBeforeUnmount(() => {
 
 .provider-list--scrollable {
   max-height: 296px;
-  overflow-y: auto;
   padding-right: var(--astrbot-space-1-5);
 }
 
@@ -1094,7 +1075,6 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--stats-border);
   font-size: var(--astrbot-font-size-body);
   min-width: 0;
-  width: 100%;
 }
 
 .provider-row > strong {
@@ -1113,18 +1093,11 @@ onBeforeUnmount(() => {
 }
 
 .provider-identity {
-  align-items: center;
-  display: flex;
   gap: 9px;
   min-width: 0;
 }
 
-.provider-identity--umo {
-  flex: 1 1 auto;
-}
-
 .platform-icon {
-  flex: 0 0 auto;
   height: 20px;
   object-fit: contain;
   width: 20px;

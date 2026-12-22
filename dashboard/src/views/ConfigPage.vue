@@ -1,7 +1,7 @@
 <template>
   <div class="config-workspace-shell d-flex flex-column h-100">
     <div class="config-toolbar-header config-toolbar-header--profiles">
-      <div class="config-toolbar d-flex align-center justify-start ga-4">
+      <div class="config-toolbar d-flex align-center justify-start ga-4 w-100">
         <div class="config-toolbar-controls d-flex align-center">
           <ConfigProfileMenu
             v-if="!isSystemConfig"
@@ -36,23 +36,23 @@
         />
         <v-btn
           v-if="!initialConfigId && !isSystemConfig"
-          class="config-mappings-trigger"
+          class="config-mappings-trigger flex-0-0"
           variant="text"
           prepend-icon="mdi-sitemap-outline"
           @click="mappingsDialog = true"
         >{{ tm('mappings.title') }}</v-btn>
       </div>
-      <div class="config-toolbar-separator">
+      <div class="config-toolbar-separator w-100 position-relative ml-0">
         <v-progress-linear v-if="!fetched" indeterminate color="primary" class="config-loading" />
       </div>
     </div>
 
     <SessionMappingsDialog ref="mappingsDialogRef" :model-value="mappingsDialog" @update:model-value="onMappingsChange" />
 
-    <div class="config-page-shell d-flex flex-column align-center">
+    <div class="config-page-shell d-flex flex-column align-center w-100">
     <div
       v-if="selectedConfigID || isSystemConfig"
-      class="config-panel d-flex flex-column"
+      class="config-panel d-flex flex-column align-stretch h-100"
     >
 
       <v-slide-y-transition mode="out-in">
@@ -100,7 +100,7 @@
   <v-slide-y-reverse-transition>
     <div
       v-if="fetched && hasUnsavedChanges"
-      class="unsaved-changes-pill d-flex align-center ga-2"
+      class="unsaved-changes-pill d-flex align-center ga-2 rounded-pill"
       role="status"
       aria-live="polite"
     >
@@ -119,10 +119,10 @@
         </v-btn>
         <v-toolbar-title>{{ tm('codeEditor.title') }}</v-toolbar-title>
         <v-spacer></v-spacer>
-        <v-toolbar-items style="display: flex; align-items: center;">
-          <v-btn style="margin-left: 16px;" size="small" variant="text" @click="configToString()">{{
+        <v-toolbar-items class="d-flex align-center">
+          <v-btn class="ml-4" size="small" variant="text" @click="configToString()">{{
             tm('editor.revertCode') }}</v-btn>
-          <v-btn v-if="config_data_has_changed" style="margin-left: 16px;" size="small" variant="tonal" @click="applyStrConfig()">{{
+          <v-btn v-if="config_data_has_changed" class="ml-4" size="small" variant="tonal" @click="applyStrConfig()">{{
             tm('editor.applyConfig') }}</v-btn>
           <small class="ml-4"><span aria-hidden="true">💡</span> {{ tm('editor.applyTip') }}</small>
         </v-toolbar-items>
@@ -233,7 +233,7 @@
         </v-btn>
       </div>
       <v-divider></v-divider>
-      <div class="test-chat-content">
+      <div class="test-chat-content overflow-hidden pa-0">
         <StandaloneChat v-if="testChatDrawer" :configId="testConfigId" />
       </div>
     </v-card>
@@ -1011,15 +1011,12 @@ export default {
 
 <style lang="scss" scoped>
 .config-page-shell {
-  width: 100%;
   flex: 1;
   min-height: 0;
 }
 
 .config-panel {
-  align-items: stretch;
   width: min(100%, 940px);
-  height: 100%;
   min-height: 0;
   padding: 0 var(--astrbot-space-4-5) var(--astrbot-space-2);
 }
@@ -1051,7 +1048,7 @@ export default {
   max-width: 840px;
 }
 .config-toolbar-separator { background: rgba(var(--v-theme-on-surface), .1); margin-top: var(--astrbot-space-3); }
-.config-mappings-trigger { margin-left: auto; flex: 0 0 auto; font-size: var(--astrbot-font-size-md); color: rgba(var(--v-theme-on-surface), .7); }
+.config-mappings-trigger { margin-left: auto; font-size: var(--astrbot-font-size-md); color: rgba(var(--v-theme-on-surface), .7); }
 @media (max-width: 720px) {
   .config-workspace-shell > .config-toolbar-header { padding: 0; margin-bottom: var(--astrbot-space-4); }
   .config-toolbar { flex-wrap: wrap; }
@@ -1095,7 +1092,6 @@ export default {
 }
 
 .config-toolbar {
-  width: 100%;
   padding: 0;
 }
 
@@ -1114,10 +1110,7 @@ export default {
 }
 
 .config-toolbar-separator {
-  position: relative;
-  width: 100%;
   height: 1px;
-  margin-left: 0;
 }
 
 .config-toolbar-separator :deep(.v-divider) {
@@ -1139,7 +1132,6 @@ export default {
   z-index: 1005;
   max-width: min(440px, calc(100vw - var(--v-layout-left, 0px) - 160px));
   padding: 9px 14px 9px 12px;
-  border-radius: var(--astrbot-radius-pill);
   background: rgba(var(--v-theme-surface), 0.94);
   color: rgba(var(--v-theme-on-surface), 0.82);
   box-shadow: var(--astrbot-drawer-shadow);
@@ -1200,8 +1192,6 @@ export default {
 
 .test-chat-content {
   flex: 1;
-  overflow: hidden;
-  padding: 0;
   border-radius: 0 0 16px 16px;
 }
 </style>

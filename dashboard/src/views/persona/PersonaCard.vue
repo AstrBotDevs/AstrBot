@@ -13,7 +13,7 @@
         <div class="persona-name text-truncate">
           {{ personaDisplayName(persona) }}
         </div>
-        <div class="system-prompt-preview">
+        <div class="system-prompt-preview overflow-hidden">
           {{ truncateText(persona.system_prompt, 160) }}
         </div>
       </div>
@@ -124,7 +124,7 @@
   </v-card>
 
   <!-- Custom Drag Preview -->
-  <div ref="dragPreview" class="drag-preview d-flex align-center">
+  <div ref="dragPreview" class="drag-preview d-flex align-center rounded-md">
     <v-icon size="small" class="mr-2">mdi-account</v-icon>
     <span class="text-subtitle-2">{{ personaDisplayName(persona) }}</span>
   </div>
@@ -298,7 +298,6 @@ export default defineComponent({
   font-size: 0.82rem;
   line-height: 1.45;
   color: var(--astrbot-color-subtle);
-  overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   line-clamp: 2;
@@ -325,7 +324,6 @@ export default defineComponent({
   left: -1000px;
   background: var(--astrbot-color-surface);
   padding: var(--astrbot-space-3) var(--astrbot-space-5);
-  border-radius: var(--astrbot-radius-md);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   z-index: 9999;

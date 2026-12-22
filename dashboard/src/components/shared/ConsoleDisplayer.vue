@@ -10,10 +10,10 @@ const { tm } = useModuleI18n("features/console");
 <template>
   <div
     id="console-wrapper"
-    class="console-displayer-wrapper"
+    class="console-displayer-wrapper flex-column"
     :class="{ 'console-displayer-wrapper--workspace': workspaceMode }"
   >
-    <div class="filter-controls mb-2" v-if="showLevelBtns || showSearch">
+    <div class="filter-controls mb-2 d-flex flex-nowrap align-center" v-if="showLevelBtns || showSearch">
       <v-chip-group
         v-if="showLevelBtns && !workspaceMode"
         v-model="selectedLevels"
@@ -38,7 +38,7 @@ const { tm } = useModuleI18n("features/console");
       </v-chip-group>
       <v-btn
         v-if="workspaceMode"
-        class="filter-toggle-btn"
+        class="filter-toggle-btn flex-0-0"
         size="small"
         :variant="filtersOpen || hasActiveFilters ? 'tonal' : 'text'"
         :aria-expanded="filtersOpen"
@@ -46,7 +46,7 @@ const { tm } = useModuleI18n("features/console");
       >
         <v-icon icon="mdi-filter-variant" size="17" />
         <span>{{ tm("filters.button") }}</span>
-        <span v-if="hasActiveFilters" class="filter-status-dot" />
+        <span v-if="hasActiveFilters" class="filter-status-dot rounded-circle" />
       </v-btn>
       <v-text-field
         v-if="showSearch"
@@ -74,8 +74,8 @@ const { tm } = useModuleI18n("features/console");
       ></v-btn>
     </div>
 
-    <div class="console-body">
-      <aside v-if="workspaceMode && filtersOpen" class="console-filter-panel">
+    <div class="console-body d-flex flex-fill position-relative overflow-hidden">
+      <aside v-if="workspaceMode && filtersOpen" class="console-filter-panel overflow-y-auto">
         <div class="console-filter-heading align-center d-flex justify-space-between">
           <span>{{ tm("filters.title") }}</span>
           <v-btn
@@ -94,7 +94,7 @@ const { tm } = useModuleI18n("features/console");
           <label
             v-for="(level, index) in logLevels"
             :key="level"
-            class="console-filter-option align-center d-flex"
+            class="console-filter-option align-center d-flex cursor-pointer"
           >
             <v-checkbox-btn
               v-model="selectedLevels"
@@ -103,7 +103,7 @@ const { tm } = useModuleI18n("features/console");
               hide-details
             />
             <span
-              class="level-indicator"
+              class="level-indicator flex-0-0 rounded-circle"
               :style="{ backgroundColor: getLevelIndicatorColor(level) }"
             />
             <span>{{ level }}</span>
@@ -178,7 +178,7 @@ const { tm } = useModuleI18n("features/console");
 
       <div
         ref="term"
-        class="console-term"
+        class="console-term overflow-x-auto overflow-y-auto"
         :style="{ '--console-log-font-size': `${fontSize}px` }"
       ></div>
     </div>
@@ -777,7 +777,6 @@ export default {
 .console-displayer-wrapper {
   height: 100%;
   display: flex;
-  flex-direction: column;
   min-height: 0;
 }
 
@@ -806,9 +805,6 @@ export default {
 }
 
 .filter-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
   gap: var(--astrbot-space-2);
   margin-bottom: var(--astrbot-space-2);
 }
@@ -819,29 +815,20 @@ export default {
   min-width: 160px;
 }
 
-.filter-toggle-btn {
-  flex: 0 0 auto;
-}
-
 .filter-toggle-btn :deep(.v-btn__content) {
   gap: 5px;
 }
 
 .filter-status-dot {
   background: var(--astrbot-color-primary);
-  border-radius: 50%;
   height: 6px;
   width: 6px;
 }
 
 .console-body {
-  display: flex;
-  flex: 1 1 auto;
   gap: var(--astrbot-space-2-5);
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
-  position: relative;
 }
 
 .console-term {
@@ -850,8 +837,6 @@ export default {
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
-  overflow-x: auto;
-  overflow-y: auto;
   padding: var(--astrbot-space-4);
 }
 
@@ -874,7 +859,6 @@ export default {
   border: 1px solid var(--astrbot-color-divider);
   border-radius: var(--astrbot-radius-lg);
   flex: 0 0 238px;
-  overflow-y: auto;
   padding: var(--astrbot-space-3-5);
   width: 238px;
 }
@@ -919,7 +903,6 @@ export default {
 }
 
 .console-filter-option {
-  cursor: pointer;
   font-size: 0.78rem;
   min-height: 30px;
 }
@@ -929,8 +912,6 @@ export default {
 }
 
 .level-indicator {
-  border-radius: 50%;
-  flex: 0 0 auto;
   height: 7px;
   margin: 0 var(--astrbot-space-2) 0 var(--astrbot-space-0-5);
   width: 7px;

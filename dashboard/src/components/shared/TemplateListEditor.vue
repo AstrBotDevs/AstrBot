@@ -81,7 +81,7 @@
               <!-- Nested Object -->
               <div
                 v-if="itemMeta?.type === 'object' && !itemMeta?.invisible && shouldShowItem(itemMeta, entry)"
-                class="nested-container mx-4"
+                class="nested-container mx-4 rounded-md"
               >
                 <div class="config-section mb-2">
                   <v-list-item-title class="config-title">
@@ -516,7 +516,6 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
 
 .nested-container {
   border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: var(--astrbot-radius-md);
   padding: var(--astrbot-space-3);
   margin: var(--astrbot-space-3) 0;
   background-color: rgba(0, 0, 0, 0.02);

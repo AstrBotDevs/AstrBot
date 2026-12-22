@@ -576,7 +576,8 @@ const updateDialogPluginLogo = computed(() => {
           v-if="updateAllError"
           type="error"
           variant="tonal"
-          style="white-space: pre-wrap; overflow-wrap: anywhere"
+          class="text-pre-wrap"
+          style="overflow-wrap: anywhere"
         >
           {{ updateAllError }}
         </v-alert>
@@ -688,7 +689,7 @@ const updateDialogPluginLogo = computed(() => {
         <div v-if="marketInstallLink && !selectedMarketInstallPlugin">
           <template v-if="marketInstallLink.needsSource">
             <p>{{ tm("dialogs.install.sourceRequired") }}</p>
-            <p class="market-install-source__url text-medium-emphasis mt-2">
+            <p class="text-medium-emphasis mt-2 overflow-x-auto text-no-wrap">
               {{ marketInstallLink.registryUrl }}
             </p>
           </template>
@@ -716,7 +717,7 @@ const updateDialogPluginLogo = computed(() => {
               @error="$event.target.getAttribute('src') !== defaultPluginIcon && ($event.target.src = defaultPluginIcon)"
             />
             <div class="market-install-confirm__meta">
-              <div class="market-install-confirm__name">
+              <div class="market-install-confirm__name text-truncate">
                 {{ installDialogPluginName }}
               </div>
               <div
@@ -801,7 +802,7 @@ const updateDialogPluginLogo = computed(() => {
             class="market-install-source text-caption text-medium-emphasis mb-3"
           >
             <div>{{ tm("dialogs.install.downloadSource") }}</div>
-            <div class="market-install-source__url">
+            <div class="overflow-x-auto text-no-wrap">
               {{ selectedInstallSourceUrl }}
             </div>
           </div>
@@ -937,7 +938,7 @@ const updateDialogPluginLogo = computed(() => {
                   class="market-install-source text-caption text-medium-emphasis mb-3"
                 >
                   <div>{{ tm("dialogs.install.downloadSource") }}</div>
-                  <div class="market-install-source__url">
+                  <div class="overflow-x-auto text-no-wrap">
                     {{ selectedInstallSourceUrl }}
                   </div>
                 </div>
@@ -1256,7 +1257,7 @@ const updateDialogPluginLogo = computed(() => {
               class="market-install-confirm__logo"
             />
             <div class="market-install-confirm__meta">
-              <div class="market-install-confirm__name">
+              <div class="market-install-confirm__name text-truncate">
                 {{ updateDialogPluginName }}
               </div>
               <div
@@ -1305,7 +1306,7 @@ const updateDialogPluginLogo = computed(() => {
             class="market-install-source text-caption text-medium-emphasis mb-3"
           >
             <div>{{ tm("dialogs.update.downloadSource") }}</div>
-            <div class="market-install-source__url">
+            <div class="overflow-x-auto text-no-wrap">
               {{ selectedUpdateSourceUrl }}
             </div>
           </div>
@@ -1398,9 +1399,6 @@ const updateDialogPluginLogo = computed(() => {
   font-size: 1.25rem;
   font-weight: var(--astrbot-weight-bold);
   line-height: 1.3;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .market-install-confirm__author,
@@ -1423,11 +1421,6 @@ const updateDialogPluginLogo = computed(() => {
 
 .market-install-source {
   min-width: 0;
-}
-
-.market-install-source__url {
-  overflow-x: auto;
-  white-space: nowrap;
 }
 
 .v-theme--PurpleThemeDark .extension-page .plugin-handler-item {

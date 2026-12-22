@@ -14,7 +14,7 @@
     />
 
     <!-- 根目录节点 -->
-    <div class="tree-list">
+    <div class="tree-list d-flex flex-column overflow-y-auto">
       <button
         type="button"
         @click="handleFolderClick(null)"
@@ -59,7 +59,7 @@
       <!-- 空状态 -->
       <div
         v-if="!treeLoading && folderTree.length === 0"
-        class="empty-tree text-medium-emphasis"
+        class="empty-tree text-medium-emphasis text-left"
       >
         {{ labels.noFolders }}
       </div>
@@ -303,11 +303,8 @@ export default defineComponent({
 
 <style lang="scss" scoped>
 .tree-list {
-  display: flex;
-  flex-direction: column;
   gap: var(--astrbot-space-1);
   flex: 1;
-  overflow-y: auto;
   padding: var(--astrbot-space-0-5) 0;
 }
 
@@ -352,6 +349,5 @@ export default defineComponent({
 .empty-tree {
   padding: var(--astrbot-space-3) var(--astrbot-space-2);
   font-size: 0.78rem;
-  text-align: left;
 }
 </style>

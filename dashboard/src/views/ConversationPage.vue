@@ -105,42 +105,42 @@
                         <template v-slot:item.title="{ item }">
                             <div class="conversation-title-cell">
                                 <div class="conversation-title-row d-flex align-center">
-                                    <span class="conversation-title-text text-truncate">{{ item.title || tm('status.noTitle') }}</span>
+                                    <span class="conversation-title-text text-truncate d-inline-block">{{ item.title || tm('status.noTitle') }}</span>
                                     <v-btn
                                         icon
                                         variant="plain"
                                         size="x-small"
                                         density="compact"
                                         :ripple="false"
-                                        class="conversation-inline-edit"
+                                        class="conversation-inline-edit flex-shrink-0"
                                         @click.stop="editConversation(item)"
                                         :disabled="actionLoading"
                                     >
                                         <v-icon size="14">mdi-pencil</v-icon>
                                     </v-btn>
                                 </div>
-                                <span class="conversation-title-meta text-truncate">{{ item.cid || tm('status.unknown') }}</span>
+                                <span class="conversation-title-meta text-truncate d-block">{{ item.cid || tm('status.unknown') }}</span>
                             </div>
                         </template>
 
                         <template v-slot:item.umo_source="{ item }">
                             <div class="umo-source-cell d-flex align-center justify-space-between">
-                                <div class="umo-source-content d-flex align-center ga-1">
+                                <div class="umo-source-content d-flex align-center ga-1 flex-fill overflow-hidden">
                                     <template v-if="umoDisplayMode === 'parsed'">
-                                        <div class="conversation-umo-stack d-flex flex-column ga-1">
+                                        <div class="conversation-umo-stack d-flex flex-column ga-1 w-100">
                                             <UmoDisplay v-if="hasConversationUmoReadableName(item)"
                                                 v-bind="getConversationUmoDisplayProps(item)" compact
                                                 :show-info="false" :show-platform="false" :show-meta="false"
                                                 class="conversation-umo-display" />
-                                            <div class="conversation-umo-parsed">
+                                            <div class="conversation-umo-parsed d-flex align-center">
                                                 <v-chip size="x-small" label>
                                                     {{ getConversationUmoInfo(item).platform || tm('status.unknown') }}
                                                 </v-chip>
-                                                <span class="umo-separator">:</span>
+                                                <span class="umo-separator flex-shrink-0">:</span>
                                                 <v-chip size="x-small" label>
                                                     {{ getMessageTypeDisplay(getConversationUmoInfo(item).message_type) }}
                                                 </v-chip>
-                                                <span class="umo-separator">:</span>
+                                                <span class="umo-separator flex-shrink-0">:</span>
                                                 <span class="umo-session-id">{{ getConversationUmoInfo(item).session_id || tm('status.unknown') }}</span>
                                             </div>
                                         </div>
@@ -151,7 +151,7 @@
                                     icon
                                     variant="plain"
                                     size="x-small"
-                                    class="umo-copy-button"
+                                    class="flex-shrink-0"
                                     @click.stop="copyUmoSource(item)"
                                 >
                                     <v-icon size="16">mdi-content-copy</v-icon>
@@ -228,22 +228,22 @@
         <!-- 对话详情对话框 -->
         <v-dialog v-model="dialogView" max-width="900px" scrollable>
             <v-card class="conversation-detail-card" :class="{ 'conversation-detail-card--edit': isEditingHistory }">
-                <v-card-title class="text-h3 pa-4 pb-0 pl-6 conversation-detail-title">
-                    <div class="conversation-detail-heading d-flex flex-column">
+                <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center">
+                    <div class="conversation-detail-heading d-flex flex-column w-100">
                         <span class="d-inline-block text-truncate">{{ selectedConversation?.title || tm('status.noTitle') }}</span>
                         <UmoDisplay v-if="selectedConversation?.user_id && hasConversationUmoReadableName(selectedConversation)"
                             v-bind="getConversationUmoDisplayProps(selectedConversation)" compact :show-info="false"
                             :show-platform="false" :show-meta="false" class="conversation-umo-display" />
                         <div v-if="selectedConversation?.user_id"
-                            class="conversation-umo-parsed conversation-detail-umo-parsed">
+                            class="conversation-umo-parsed conversation-detail-umo-parsed d-flex align-center">
                             <v-chip size="x-small" label>
                                 {{ getConversationUmoInfo(selectedConversation).platform || tm('status.unknown') }}
                             </v-chip>
-                            <span class="umo-separator">:</span>
+                            <span class="umo-separator flex-shrink-0">:</span>
                             <v-chip size="x-small" label>
                                 {{ getMessageTypeDisplay(getConversationUmoInfo(selectedConversation).message_type) }}
                             </v-chip>
-                            <span class="umo-separator">:</span>
+                            <span class="umo-separator flex-shrink-0">:</span>
                             <span class="umo-session-id">{{ getConversationUmoInfo(selectedConversation).session_id || tm('status.unknown') }}</span>
                         </div>
                     </div>
@@ -264,7 +264,7 @@
 
                 <v-card-text>
                     <!-- 编辑模式 - Monaco编辑器 -->
-                    <div v-if="isEditingHistory" class="monaco-editor-container">
+                    <div v-if="isEditingHistory" class="monaco-editor-container overflow-hidden rounded-md">
                         <VueMonacoEditor v-model:value="editedHistory" theme="vs-dark" language="json" :options="{
                             automaticLayout: true,
                             fontSize: 13,
@@ -1287,8 +1287,6 @@ export default {
 .monaco-editor-container {
     flex: 1;
     min-height: 0;
-    border-radius: var(--astrbot-radius-md);
-    overflow: hidden;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
 }
 
@@ -1322,15 +1320,9 @@ export default {
     flex: 0 0 90vh;
 }
 
-.conversation-detail-title {
-    display: flex;
-    align-items: center;
-}
-
 .conversation-detail-heading {
     gap: var(--astrbot-space-1-5);
     min-width: 0;
-    width: 100%;
 }
 
 .conversation-title-cell {
@@ -1345,7 +1337,6 @@ export default {
 }
 
 .conversation-title-text {
-    display: inline-block;
     flex: 1;
     min-width: 0;
 }
@@ -1354,11 +1345,9 @@ export default {
     width: 18px;
     height: 18px;
     min-width: 18px;
-    flex-shrink: 0;
 }
 
 .conversation-title-meta {
-    display: block;
     color: var(--astrbot-color-subtle);
     font-size: var(--astrbot-font-size-xxs);
 }
@@ -1376,9 +1365,7 @@ export default {
 }
 
 .umo-source-content {
-    flex: 1 1 auto;
     min-width: 0;
-    overflow: hidden;
 }
 
 .conversation-umo-display {
@@ -1387,12 +1374,9 @@ export default {
 
 .conversation-umo-stack {
     min-width: 0;
-    width: 100%;
 }
 
 .conversation-umo-parsed {
-    display: flex;
-    align-items: center;
     gap: var(--astrbot-space-1);
     min-width: 0;
     color: var(--astrbot-color-muted);
@@ -1405,7 +1389,6 @@ export default {
 
 .umo-separator {
     color: rgba(var(--v-theme-on-surface), 0.5);
-    flex-shrink: 0;
 }
 
 .umo-session-id,
@@ -1414,10 +1397,6 @@ export default {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-}
-
-.umo-copy-button {
-    flex-shrink: 0;
 }
 
 /* 动画 */

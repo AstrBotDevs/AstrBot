@@ -23,7 +23,7 @@
           :text="tm('system_group.system.dashboard.totp.recoveryWarning')"
           hide-details
         ></v-alert>
-        <div class="totp-recovery-card">
+        <div class="totp-recovery-card rounded-md text-center">
           <code class="totp-recovery-text">{{ recoveryCode }}</code>
         </div>
         <v-checkbox
@@ -85,9 +85,7 @@ function onClose() {
 .totp-recovery-card {
   background: rgba(var(--v-theme-on-surface), 0.04);
   border: 1px solid var(--astrbot-color-outline);
-  border-radius: var(--astrbot-radius-md);
   padding: var(--astrbot-space-3);
-  text-align: center;
   margin: var(--astrbot-space-2) 0;
 }
 

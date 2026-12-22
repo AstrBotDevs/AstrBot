@@ -46,7 +46,7 @@ function resetToDefault() {
       size="x-small"
       variant="text"
       color="primary"
-      class="config-default-reset__button"
+      class="flex-0-0"
       :title="t('core.common.restoreDefault')"
       :aria-label="t('core.common.restoreDefault')"
       @click="resetToDefault"
@@ -62,7 +62,4 @@ function resetToDefault() {
   min-width: 0;
 }
 
-.config-default-reset__button {
-  flex: 0 0 auto;
-}
 </style>

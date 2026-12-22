@@ -40,12 +40,12 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="setup-page-container">
+  <div class="setup-page-container d-flex align-center justify-center w-100 position-relative">
     <v-progress-circular v-if="!ready" indeterminate color="primary" />
     <v-card v-else class="setup-card" elevation="1">
       <v-card-title>
-        <div class="setup-header">
-          <div class="setup-brand">
+        <div class="setup-header d-flex align-start justify-space-between w-100">
+          <div class="setup-brand d-flex align-center">
             <img width="80" src="/favicon.svg" alt="AstrBot Logo">
           </div>
           <AuthAppearanceControls class="flex-shrink-0" />
@@ -63,13 +63,8 @@ onMounted(async () => {
 <style lang="scss" scoped>
 .setup-page-container {
   background-color: rgb(var(--v-theme-containerBg));
-  position: relative;
-  width: 100%;
   min-height: 100dvh;
   padding: var(--astrbot-space-6) var(--astrbot-space-4);
-  display: flex;
-  justify-content: center;
-  align-items: center;
 }
 
 .setup-card {
@@ -83,16 +78,10 @@ onMounted(async () => {
 }
 
 .setup-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
   gap: var(--astrbot-space-4);
-  width: 100%;
 }
 
 .setup-brand {
-  display: flex;
-  align-items: center;
   min-width: 0;
 }
 

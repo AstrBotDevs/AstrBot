@@ -14,14 +14,14 @@
       <section>
         <v-progress-linear v-if="loading" indeterminate color="primary" />
         <v-alert v-if="loadError" type="error" variant="tonal" class="ma-4">{{ loadError }}</v-alert>
-        <div v-if="!loading && !agents.length" class="empty-state">
+        <div v-if="!loading && !agents.length" class="empty-state text-center">
           <v-icon size="48" color="primary">mdi-robot-outline</v-icon>
           <p class="text-medium-emphasis mt-3">{{ tm('section.empty') }}</p>
         </div>
         <div v-else class="agent-grid">
           <OutlinedActionListItem v-for="agent in agents" :key="agent.config_id" :title="agent.name" clickable @click="openEditor(agent)">
             <template #title-extra><v-chip size="x-small" variant="tonal" :color="runtimeAvailable(agent.runtime) ? 'primary' : 'warning'">{{ agent.runtime }}</v-chip></template>
-            <p class="agent-description text-body-2 text-medium-emphasis">{{ agent.description || tm('section.noDescription') }}</p>
+            <p class="agent-description text-body-2 text-medium-emphasis ma-0">{{ agent.description || tm('section.noDescription') }}</p>
             <div class="text-caption text-medium-emphasis mt-2">{{ summary(agent) }}</div>
             <div v-if="!runtimeAvailable(agent.runtime)" class="text-caption text-warning">{{ tm('status.unavailable') }}</div>
             <template #actions>
@@ -186,8 +186,8 @@ onMounted(load);
 .agent-editor { font-size: .875rem; }
 .agent-header { justify-content: space-between; margin-bottom: var(--astrbot-space-6); }
 .agent-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--astrbot-space-3); }
-.agent-description { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.empty-state { text-align: center; padding: 48px 20px; }
+.agent-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.empty-state { padding: 48px 20px; }
 .json-editor :deep(textarea) { font-family: monospace; }
 @media (max-width: 959px) { .agent-grid { grid-template-columns: 1fr; } }
 @media (max-width: 599px) { .agent-header { flex-direction: column; } }

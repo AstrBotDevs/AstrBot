@@ -1,11 +1,11 @@
 <template>
-  <div class="kb-container">
-    <div class="page-header">
+  <div class="kb-container w-100 h-100 position-relative">
+    <div class="page-header d-flex align-start justify-space-between">
       <div>
         <h1 class="kb-page-title align-center d-flex flex-wrap">
           <button
             v-if="isDetailRoute"
-            class="kb-page-title__parent"
+            class="kb-page-title__parent pa-0 cursor-pointer"
             type="button"
             @click="goToList"
           >
@@ -58,15 +58,9 @@ const goToList = () => {
   margin: 0 auto;
   max-width: 1040px;
   padding: var(--astrbot-space-6);
-  width: 100%;
-  height: 100%;
-  position: relative;
 }
 
 .page-header {
-  align-items: flex-start;
-  display: flex;
-  justify-content: space-between;
   margin-bottom: var(--astrbot-space-6);
 }
 
@@ -84,9 +78,7 @@ const goToList = () => {
   background: transparent;
   border: 0;
   color: inherit;
-  cursor: pointer;
   font: inherit;
-  padding: 0;
 }
 
 .kb-page-title__parent:hover {

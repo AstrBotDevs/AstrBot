@@ -1,6 +1,6 @@
 <template>
   <div class="w-100">
-    <div v-if="loading && kbList.length === 0" class="loading-container">
+    <div v-if="loading && kbList.length === 0" class="loading-container d-flex flex-column align-center justify-center">
       <v-progress-circular indeterminate color="primary" size="64" />
       <p class="mt-4 text-medium-emphasis">{{ t('list.loading') }}</p>
     </div>
@@ -37,24 +37,24 @@
           </v-chip>
         </template>
 
-        <div v-if="!kb.init_error" class="kb-description text-body-2 text-medium-emphasis">
+        <div v-if="!kb.init_error" class="kb-description text-body-2 text-medium-emphasis overflow-hidden">
           {{ kb.description || t('list.noDescription') }}
         </div>
 
-        <div v-if="kb.init_error" class="kb-error-panel">
+        <div v-if="kb.init_error" class="kb-error-panel w-100 text-left">
             <div class="kb-error-title d-flex align-center ga-2">
               <v-icon size="16" color="error">mdi-close-circle</v-icon>
               <span>{{ t('list.initError') }}</span>
             </div>
-            <div class="kb-error-detail" :title="kb.init_error">{{ kb.init_error }}</div>
+            <div class="kb-error-detail overflow-hidden" :title="kb.init_error">{{ kb.init_error }}</div>
         </div>
 
         <div class="kb-stats d-flex ga-4" v-if="!kb.init_error">
-            <div class="stat-item">
+            <div class="stat-item d-flex align-center">
               <v-icon size="small">mdi-file-document</v-icon>
               <span>{{ kb.doc_count || 0 }} {{ t('list.documents') }}</span>
             </div>
-            <div class="stat-item">
+            <div class="stat-item d-flex align-center">
               <v-icon size="small">mdi-text-box</v-icon>
               <span>{{ kb.chunk_count || 0 }} {{ t('list.chunks') }}</span>
             </div>
@@ -492,7 +492,6 @@ onMounted(() => {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
-  overflow: hidden;
 }
 
 .kb-stats {
@@ -500,8 +499,6 @@ onMounted(() => {
 }
 
 .kb-error-panel {
-  width: 100%;
-  text-align: left;
   background: rgba(var(--v-theme-error), 0.08);
   border: 1px solid rgba(var(--v-theme-error), 0.18);
   border-radius: 10px;
@@ -523,12 +520,9 @@ onMounted(() => {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .stat-item {
-  display: flex;
-  align-items: center;
   gap: var(--astrbot-space-1-5);
   font-size: 0.875rem;
   color: var(--astrbot-color-muted);
@@ -573,10 +567,6 @@ onMounted(() => {
 
 /* 加载状态 */
 .loading-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
   min-height: 400px;
 }
 

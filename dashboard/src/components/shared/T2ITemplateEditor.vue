@@ -156,11 +156,12 @@
                 {{ tm('t2iTemplateEditor.refreshPreview') }}
               </v-btn>
             </v-toolbar>
-            <div class="flex-grow-1 preview-container">
+            <div class="flex-grow-1 preview-container position-relative">
               <iframe
                 ref="previewFrame"
                 :srcdoc="previewContent"
-                style="width: 100%; height: 100%; border: none; zoom: 0.6;"
+                class="w-100 h-100"
+                style="border: none; zoom: 0.6;"
               />
             </div>
           </v-col>
@@ -616,7 +617,6 @@ defineExpose({
 
 .preview-container {
   background-color: #f5f5f5;
-  position: relative;
 }
 
 .preview-container::before {

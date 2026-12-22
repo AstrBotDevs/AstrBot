@@ -39,8 +39,8 @@ const activeTab = computed(() =>
 </script>
 
 <template>
-  <div class="plugin-workspace">
-    <div class="plugin-tabs-scroll">
+  <div class="plugin-workspace w-100">
+    <div class="plugin-tabs-scroll overflow-x-auto">
       <nav
         class="plugin-tabs align-center d-inline-flex"
         role="tablist"
@@ -55,7 +55,7 @@ const activeTab = computed(() =>
         >
           <a
             :href="href"
-            class="plugin-tab"
+            class="plugin-tab d-inline-flex align-center rounded-control text-decoration-none"
             :class="{ 'plugin-tab--active': activeTab === tab.value }"
             role="tab"
             :aria-selected="activeTab === tab.value"
@@ -84,11 +84,9 @@ const activeTab = computed(() =>
 <style lang="scss" scoped>
 .plugin-workspace {
   min-width: 0;
-  width: 100%;
 }
 
 .plugin-tabs-scroll {
-  overflow-x: auto;
   padding: var(--astrbot-space-1) var(--astrbot-space-3) var(--astrbot-space-2);
   scrollbar-width: none;
 }
@@ -103,16 +101,12 @@ const activeTab = computed(() =>
 }
 
 .plugin-tab {
-  align-items: center;
-  border-radius: var(--astrbot-radius-control);
   color: var(--astrbot-color-subtle);
-  display: inline-flex;
   font-size: 0.8125rem;
   font-weight: var(--astrbot-weight-medium);
   gap: var(--astrbot-space-1-5);
   height: 34px;
   padding: 0 var(--astrbot-space-3);
-  text-decoration: none;
 }
 
 .plugin-tab:hover {

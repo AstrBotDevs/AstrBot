@@ -1,6 +1,6 @@
 <template>
   <div
-    class="widget-card"
+    class="widget-card w-100 overflow-hidden rounded-card"
     :class="variant === 'welcome' ? 'widget-card--welcome' : `widget-card--${status}`"
   >
     <template v-if="variant === 'welcome'">
@@ -23,7 +23,7 @@
 
         <div
           v-if="$slots.footer"
-          class="widget-card__footer"
+          class="widget-card__footer flex-wrap"
           :class="footerLayout !== 'end' ? `widget-card__footer--${footerLayout}` : undefined"
         >
           <slot name="footer" />
@@ -88,13 +88,10 @@ const emit = defineEmits<{ action: [] }>();
 
 <style lang="scss" scoped>
 .widget-card {
-  width: 100%;
   max-width: 100%;
   min-width: 0;
   margin-top: var(--astrbot-space-1);
-  border-radius: var(--astrbot-radius-card);
   background: var(--astrbot-color-surface);
-  overflow: hidden;
   transform-origin: center top;
   animation: widget-spring-up 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
   transition: background-color 0.2s ease;
@@ -214,7 +211,6 @@ const emit = defineEmits<{ action: [] }>();
   align-items: center;
   justify-content: flex-end;
   gap: var(--astrbot-space-2);
-  flex-wrap: wrap;
   padding: var(--astrbot-space-3) var(--astrbot-space-5) var(--astrbot-space-3-5);
   border-top: 1px solid rgba(var(--v-theme-borderLight), 0.32);
 }

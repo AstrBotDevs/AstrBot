@@ -23,9 +23,9 @@
     </template>
 
     <v-card class="source-dialog" elevation="0">
-      <v-card-title class="text-h3 pa-4 pb-0 pl-6 source-dialog__header">
+      <v-card-title class="text-h3 pa-4 pb-0 pl-6 source-dialog__header flex-shrink-0 align-center">
         <span>{{ tm('providerSources.selector.title') }}</span>
-        <div class="source-dialog__search">
+        <div class="source-dialog__search font-weight-regular">
           <v-text-field
             v-model="search"
             :placeholder="tm('providerSources.selector.search')"
@@ -86,7 +86,7 @@
                 </template>
                 <div class="sponsor-tooltip">
                   <div class="sponsor-tooltip__title d-flex align-center">
-                    <Heart :size="16" class="sponsor-tooltip__heart" aria-hidden="true" />
+                    <Heart :size="16" class="flex-shrink-0" aria-hidden="true" />
                     {{ tm('providerSources.selector.sponsorInfoTitle') }}
                   </div>
                   <div>{{ tm('providerSources.selector.sponsorInfoBody') }}</div>
@@ -99,12 +99,12 @@
             <div
               v-for="source in group.items"
               :key="source.value"
-              class="source-card"
+              class="source-card d-flex align-center justify-start position-relative text-left"
               :class="`source-card--${group.id}`"
             >
               <button
                 type="button"
-                class="source-card__select"
+                class="source-card__select w-100 h-100 cursor-pointer"
                 :aria-label="source.label"
                 :aria-description="source.isSponsor ? source.subtitle : undefined"
                 @click="selectSource(source.value)"
@@ -123,7 +123,7 @@
               <span class="source-card__copy d-flex flex-column">
                 <a
                   v-if="source.isSponsor && source.website_url"
-                  class="source-card__name source-card__link"
+                  class="source-card__name source-card__link d-inline-flex align-self-start align-center position-relative"
                   :href="source.website_url"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -232,11 +232,9 @@ function selectSource(value) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(200px, 300px) auto;
   margin-bottom: var(--astrbot-space-6);
-  align-items: center;
   justify-content: space-between;
   gap: var(--astrbot-space-4);
   white-space: normal;
-  flex-shrink: 0;
   font-family: inherit !important;
   font-weight: var(--astrbot-weight-semibold);
 }
@@ -244,7 +242,6 @@ function selectSource(value) {
 .source-dialog__search {
   min-width: 0;
   padding: 0 var(--astrbot-space-3);
-  font-weight: 400;
   border: 1px solid var(--astrbot-color-outline);
   border-radius: var(--astrbot-radius-lg);
   background: rgba(var(--v-theme-on-surface), 0.025);
@@ -331,10 +328,6 @@ function selectSource(value) {
   font-weight: var(--astrbot-weight-semibold);
 }
 
-.sponsor-tooltip__heart {
-  flex-shrink: 0;
-}
-
 .source-group__count {
   color: rgba(var(--v-theme-on-surface), 0.42);
   font-size: var(--astrbot-font-size-sm);
@@ -353,11 +346,7 @@ function selectSource(value) {
 }
 
 .source-card {
-  position: relative;
-  display: flex;
-  align-items: center;
   gap: var(--astrbot-space-3);
-  justify-content: flex-start;
   min-width: 0;
   height: auto !important;
   min-height: 48px;
@@ -367,7 +356,6 @@ function selectSource(value) {
   background: var(--astrbot-color-surface);
   color: var(--astrbot-color-on-surface);
   font: inherit;
-  text-align: left;
   text-transform: none;
   letter-spacing: normal;
   box-shadow: none;
@@ -377,10 +365,7 @@ function selectSource(value) {
 .source-card__select {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
   border-radius: inherit;
-  cursor: pointer;
 }
 
 .source-card__select:focus-visible,
@@ -395,11 +380,7 @@ function selectSource(value) {
 }
 
 .source-card__link {
-  position: relative;
-  align-self: flex-start;
   max-width: 100%;
-  display: inline-flex;
-  align-items: center;
   gap: 5px;
   pointer-events: auto;
   color: inherit;

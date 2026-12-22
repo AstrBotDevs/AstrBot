@@ -1,11 +1,11 @@
 <template>
   <div class="config-workspace">
-    <nav class="config-workspace__nav" :aria-label="tm('title')">
+    <nav class="config-workspace__nav d-flex" :aria-label="tm('title')">
       <button
         v-for="section in visibleSections"
         :key="section.key"
         type="button"
-        class="config-workspace__nav-item"
+        class="config-workspace__nav-item d-flex align-center position-relative rounded-control text-left"
         :class="{ 'config-workspace__nav-item--active': tab === section.key }"
         :aria-pressed="tab === section.key"
         @click="tab = section.key"
@@ -16,7 +16,7 @@
     </nav>
 
     <main
-      class="config-workspace__main config-form"
+      class="config-workspace__main config-form w-100"
       :class="{ 'config-workspace__main--readonly': readonly }"
     >
       <template v-for="section in visibleSections" :key="section.key">
@@ -32,7 +32,7 @@
           class="config-plugin-section"
         >
           <header class="config-standard-section__heading">
-            <h2 class="config-standard-section__title">
+            <h2 class="config-standard-section__title ma-0">
               {{ sharedTm('pluginSetSelector.title') }}
             </h2>
             <p class="config-plugin-section__subtitle">
@@ -57,7 +57,7 @@
           class="config-standard-section"
         >
           <header class="config-standard-section__heading">
-            <h2 class="config-standard-section__title">
+            <h2 class="config-standard-section__title ma-0">
               {{ tm(section.value.name) }}
             </h2>
           </header>
@@ -245,22 +245,17 @@ export default {
 .config-workspace__nav {
   position: sticky;
   top: calc(var(--v-layout-top, 64px) + 52px);
-  display: flex;
   flex-direction: column;
   gap: 5px;
   padding-top: var(--astrbot-space-0-5);
 }
 
 .config-workspace__nav-item {
-  position: relative;
-  display: flex;
-  align-items: center;
   gap: var(--astrbot-space-2);
   width: 100%;
   min-height: 34px;
   padding: 6px 9px 6px 12px;
   border: 0;
-  border-radius: var(--astrbot-radius-control);
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.64);
   cursor: pointer;
@@ -268,7 +263,6 @@ export default {
   font-size: 0.84rem;
   font-weight: 680;
   line-height: 1.25;
-  text-align: left;
 }
 
 .config-workspace__nav-item:hover {
@@ -283,7 +277,6 @@ export default {
 }
 
 .config-workspace__main {
-  width: 100%;
   max-width: 680px;
   min-width: 0;
 }
@@ -298,7 +291,6 @@ export default {
 }
 
 .config-standard-section__title {
-  margin: 0;
   color: var(--astrbot-color-on-surface);
   font-size: 1.34rem;
   font-weight: 780;

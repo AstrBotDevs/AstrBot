@@ -1,14 +1,14 @@
 <template>
-  <div class="standalone-chat d-flex flex-column" v-on="dragEvents">
+  <div class="standalone-chat d-flex flex-column h-100 position-relative" v-on="dragEvents">
     <transition name="drop-fade">
-      <div v-if="isDragging" class="chat-drop-overlay">
-        <div class="chat-drop-overlay-content">
+      <div v-if="isDragging" class="chat-drop-overlay align-center justify-center rounded-lg">
+        <div class="chat-drop-overlay-content flex-column align-center">
           <v-icon size="48" color="primary">mdi-cloud-upload</v-icon>
           <span class="chat-drop-text">{{ tm("input.dropToUpload") }}</span>
         </div>
       </div>
     </transition>
-    <section ref="messagesContainer" class="standalone-messages">
+    <section ref="messagesContainer" class="standalone-messages overflow-y-auto">
       <div v-if="initializing" class="standalone-state">
         <v-progress-circular indeterminate size="28" width="3" />
       </div>
@@ -21,7 +21,7 @@
         <div
           v-for="(msg, msgIndex) in activeMessages"
           :key="msg.id || `${msgIndex}-${msg.created_at || ''}`"
-          class="message-row"
+          class="message-row d-flex"
           :class="isUserMessage(msg) ? 'from-user' : 'from-bot'"
         >
           <div class="message-stack">
@@ -54,7 +54,7 @@
                     >
                       <div
                         v-if="part.type === 'plain' && isUserMessage(msg)"
-                        class="plain-content"
+                        class="text-pre-wrap"
                       >
                         {{ part.text || "" }}
                       </div>
@@ -70,7 +70,7 @@
 
                       <button
                         v-else-if="part.type === 'image'"
-                        class="image-part"
+                        class="image-part d-block pa-0 text-left"
                         type="button"
                         @click="openImage(partUrl(part))"
                       >
@@ -82,21 +82,21 @@
 
                       <audio
                         v-else-if="part.type === 'record'"
-                        class="audio-part"
+                        class="audio-part d-block"
                         controls
                         :src="partUrl(part)"
                       />
 
                       <video
                         v-else-if="part.type === 'video'"
-                        class="video-part"
+                        class="video-part d-block rounded-md"
                         controls
                         :src="partUrl(part)"
                       />
 
                       <div
                         v-else-if="part.type === 'file'"
-                        class="file-part"
+                        class="file-part align-center rounded-md"
                         :style="{
                           '--attachment-color':
                             attachmentPresentation(part).color,
@@ -107,11 +107,11 @@
                           :icon="attachmentPresentation(part).icon"
                           size="24"
                         />
-                        <div class="file-part-meta">
-                          <span class="file-part-name">
+                        <div class="file-part-meta d-flex flex-column">
+                          <span class="file-part-name text-truncate">
                             {{ attachmentName(part) }}
                           </span>
-                          <span class="file-part-kind">
+                          <span class="file-part-kind text-truncate">
                             {{ attachmentPresentation(part).label }}
                           </span>
                         </div>
@@ -124,7 +124,7 @@
                       />
                       <div
                         v-else-if="part.type === 'tool_call'"
-                        class="tool-call-block"
+                        class="tool-call-block d-flex flex-column"
                       >
                         <template
                           v-for="tool in part.tool_calls || []"
@@ -164,7 +164,7 @@
                         @callback="handleButtonClick(msg, $event)"
                       />
 
-                      <pre v-else class="unknown-part">{{
+                      <pre v-else class="unknown-part overflow-x-auto rounded-md">{{
                         formatJson(part)
                       }}</pre>
                     </template>
@@ -177,7 +177,7 @@
       </div>
     </section>
 
-    <section class="standalone-composer">
+    <section class="standalone-composer position-relative">
       <ChatInput
         ref="inputRef"
         v-model:prompt="draft"
@@ -589,9 +589,7 @@ function closeImage() {
 <style lang="scss" scoped>
 .standalone-chat {
   --standalone-muted: rgba(var(--v-theme-on-surface), 0.62);
-  height: 100%;
   min-height: 0;
-  position: relative;
   background: var(--astrbot-color-background);
 }
 
@@ -605,17 +603,12 @@ function closeImage() {
   z-index: 100;
   pointer-events: none;
   display: flex;
-  align-items: center;
-  justify-content: center;
   background-color: rgba(var(--v-theme-primary), 0.12);
   border: 2px dashed rgba(var(--v-theme-primary), 0.45);
-  border-radius: var(--astrbot-radius-xl);
 }
 
 .chat-drop-overlay-content {
   display: flex;
-  flex-direction: column;
-  align-items: center;
   gap: var(--astrbot-space-2);
 }
 
@@ -638,7 +631,6 @@ function closeImage() {
 .standalone-messages {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
   padding: var(--astrbot-space-5) var(--astrbot-space-5-5) var(--astrbot-space-3-5);
 }
 
@@ -659,10 +651,6 @@ function closeImage() {
 .message-list {
   gap: var(--astrbot-space-4-5);
   font-weight: 410;
-}
-
-.message-row {
-  display: flex;
 }
 
 .message-row.from-user {
@@ -701,24 +689,17 @@ function closeImage() {
   background: transparent;
 }
 
-.plain-content {
-  white-space: pre-wrap;
-}
-
 .tool-call-inline-status {
   color: var(--standalone-muted);
 }
 
 .image-part {
-  display: block;
   width: fit-content;
   max-width: 100%;
   border: 0;
-  padding: 0;
   margin-top: var(--astrbot-space-2);
   background: transparent;
   cursor: zoom-in;
-  text-align: left;
 }
 
 .image-part img {
@@ -730,26 +711,22 @@ function closeImage() {
 
 .audio-part,
 .video-part {
-  display: block;
   max-width: 100%;
   margin-top: var(--astrbot-space-2);
 }
 
 .video-part {
   max-height: 320px;
-  border-radius: var(--astrbot-radius-md);
 }
 
 .file-part {
   --attachment-color: #607d8b;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
   gap: var(--astrbot-space-2-5);
   width: min(420px, 100%);
   margin-top: var(--astrbot-space-2);
   padding: 9px 10px;
-  border-radius: var(--astrbot-radius-md);
   background: rgba(var(--v-theme-on-surface), 0.055);
   background: linear-gradient(
     90deg,
@@ -764,24 +741,16 @@ function closeImage() {
 
 .file-part-meta {
   min-width: 0;
-  display: flex;
-  flex-direction: column;
   gap: 1px;
 }
 
 .file-part-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: var(--astrbot-font-size-body);
   font-weight: var(--astrbot-weight-medium);
   line-height: 20px;
 }
 
 .file-part-kind {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--attachment-color);
   font-size: var(--astrbot-font-size-xs);
   font-weight: var(--astrbot-weight-bold);
@@ -790,8 +759,6 @@ function closeImage() {
 
 .tool-call-block {
   margin: var(--astrbot-space-2) 0;
-  display: flex;
-  flex-direction: column;
   gap: var(--astrbot-space-1-5);
 }
 
@@ -803,8 +770,6 @@ function closeImage() {
 
 .unknown-part {
   max-width: 100%;
-  overflow-x: auto;
-  border-radius: var(--astrbot-radius-md);
   padding: var(--astrbot-space-2-5);
   background: var(--astrbot-color-hover);
   font-size: var(--astrbot-font-size-md);
@@ -812,7 +777,6 @@ function closeImage() {
 }
 
 .standalone-composer {
-  position: relative;
   z-index: 1;
   padding-bottom: var(--astrbot-space-2-5);
   background: var(--astrbot-color-background);

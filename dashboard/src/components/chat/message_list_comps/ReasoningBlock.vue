@@ -30,7 +30,7 @@
       :inert="isExpanded ? undefined : ''"
     >
       <div class="process-collapse-inner">
-        <div v-if="visited" class="reasoning-content">
+        <div v-if="visited" class="reasoning-content pa-0">
           <ReasoningTimeline
             :parts="renderParts"
             :reasoning="reasoning"
@@ -130,7 +130,6 @@ const reasoningTitle = computed(() =>
 
 .reasoning-content {
   margin-top: var(--astrbot-space-1-5);
-  padding: 0;
   color: rgba(var(--v-theme-on-surface), 0.72);
   font-style: normal;
 }

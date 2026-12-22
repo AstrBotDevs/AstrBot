@@ -167,10 +167,10 @@ const records = computed(() =>
 
 <template>
   <div
-    class="history-preview"
+    class="history-preview flex-column"
     :style="{ '--preview-font-size': `${fontSize}px` }"
   >
-    <div class="reading-toolbar">
+    <div class="reading-toolbar flex-wrap flex-0-0 justify-space-between">
       <span class="record-count">{{
         tm("workspace.preview.messageCount", { count: props.messages.length })
       }}</span>
@@ -184,11 +184,11 @@ const records = computed(() =>
           :title="tm('workspace.preview.markdown')"
           @click="markdownEnabled = !markdownEnabled"
         >
-          <span class="toggle-indicator" aria-hidden="true" />
+          <span class="toggle-indicator rounded-circle" aria-hidden="true" />
           Markdown
         </button>
         <div
-          class="font-controls"
+          class="font-controls overflow-hidden"
           role="group"
           :aria-label="tm('workspace.preview.fontSize')"
         >
@@ -220,18 +220,18 @@ const records = computed(() =>
     </div>
 
     <div
-      class="history-records"
+      class="history-records overflow-auto"
       tabindex="0"
       role="region"
       :aria-label="tm('workspace.preview.title')"
     >
-      <div v-if="!records.length" class="history-empty">
+      <div v-if="!records.length" class="history-empty text-center">
         {{ tm("workspace.preview.empty") }}
       </div>
       <button
         v-if="windowStart > 0"
         type="button"
-        class="show-earlier"
+        class="show-earlier text-center"
         @click="visibleLimit += PREVIEW_PAGE_SIZE"
       >
         {{ tm("workspace.preview.showEarlier", { count: earlierCount }) }}
@@ -247,14 +247,14 @@ const records = computed(() =>
             String(windowStart + index + 1).padStart(2, "0")
           }}</span>
           <span
-            class="record-role"
+            class="record-role flex-shrink-0"
             :class="{ 'record-role--assistant': record.role === 'assistant' }"
             >{{ record.label }}</span
           >
           <span v-if="record.name" class="record-name">{{ record.name }}</span>
           <span
             v-if="record.toolCallId"
-            class="record-call-id"
+            class="record-call-id ml-auto text-mono"
             :title="record.toolCallId"
             >{{ record.toolCallId }}</span
           >
@@ -284,7 +284,7 @@ const records = computed(() =>
               loading="lazy"
               referrerpolicy="no-referrer"
             />
-            <details v-else class="record-data">
+            <details v-else class="record-data overflow-hidden">
               <summary>
                 <ChevronRight :size="13" aria-hidden="true" />{{
                   part.label || tm("workspace.preview.structuredData")
@@ -303,7 +303,6 @@ const records = computed(() =>
 .history-preview {
   display: flex;
   flex: 1;
-  flex-direction: column;
   min-height: 0;
   min-width: 0;
   color: var(--astrbot-color-on-surface);
@@ -319,9 +318,6 @@ const records = computed(() =>
 }
 
 .reading-toolbar {
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  justify-content: space-between;
   gap: var(--astrbot-space-2);
   padding: var(--astrbot-space-2) var(--astrbot-space-4);
   border-block: 1px solid rgba(var(--v-theme-on-surface), 0.07);
@@ -355,7 +351,6 @@ const records = computed(() =>
 .toggle-indicator {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
   background: currentColor;
   opacity: 0.4;
 }
@@ -367,7 +362,6 @@ const records = computed(() =>
 .font-controls {
   border: 1px solid var(--astrbot-color-outline);
   border-radius: var(--astrbot-radius-sm);
-  overflow: hidden;
 }
 
 .font-controls button {
@@ -398,14 +392,12 @@ const records = computed(() =>
 .history-records {
   flex: 1;
   min-height: 0;
-  overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
 
 .history-empty {
   padding: 48px 16px;
-  text-align: center;
   font-size: var(--astrbot-font-size-md);
 }
 .show-earlier {
@@ -415,7 +407,6 @@ const records = computed(() =>
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.07);
   color: var(--astrbot-color-primary);
   font-size: var(--astrbot-font-size-sm);
-  text-align: center;
   cursor: pointer;
 }
 .show-earlier:hover {
@@ -446,7 +437,6 @@ const records = computed(() =>
 }
 .record-role {
   font-weight: 650;
-  flex-shrink: 0;
 }
 .record-role--assistant {
   color: var(--astrbot-color-primary);
@@ -458,8 +448,6 @@ const records = computed(() =>
   white-space: nowrap;
 }
 .record-call-id {
-  margin-left: auto;
-  font-family: monospace;
   font-size: var(--astrbot-font-size-xxs);
 }
 .record-body {
@@ -489,7 +477,6 @@ const records = computed(() =>
 .record-data {
   border: 1px solid var(--astrbot-color-divider);
   border-radius: 7px;
-  overflow: hidden;
 }
 
 .record-data summary {

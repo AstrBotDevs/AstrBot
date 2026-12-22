@@ -2,11 +2,11 @@
   <section class="ai-config-panel">
     <header class="ai-config-panel__header d-flex justify-space-between">
       <div class="ai-config-panel__heading">
-        <h2 class="ai-config-panel__title">{{ tm('aiSettings.title') }}</h2>
+        <h2 class="ai-config-panel__title ma-0">{{ tm('aiSettings.title') }}</h2>
         <p class="ai-config-panel__subtitle">{{ currentRunner.summary }}</p>
       </div>
 
-      <div class="ai-config-panel__actions d-flex align-center ga-1">
+      <div class="ai-config-panel__actions d-flex align-center ga-1 flex-0-0">
         <label class="ai-enable-control d-flex align-center cursor-pointer">
           <v-switch
             v-model="aiEnabled"
@@ -42,9 +42,9 @@
 
     <template v-if="aiEnabled">
       <section class="ai-config-panel__section">
-        <div class="ai-config-panel__section-heading">
+        <div class="ai-config-panel__section-heading d-flex align-start justify-space-between">
           <div>
-            <h3 class="ai-config-panel__section-title">
+            <h3 class="ai-config-panel__section-title d-flex align-center ma-0">
               <span>{{ runnerSettingsTitle }}</span>
               <AstrBotLogo
                 v-if="runnerType === 'astrbot'"
@@ -58,12 +58,12 @@
         </div>
 
         <template v-if="runnerType === 'astrbot'">
-          <div class="ai-config-tabs d-flex align-center ga-1" role="tablist" :aria-label="runnerSettingsTitle">
+          <div class="ai-config-tabs d-flex align-center ga-1 overflow-x-auto" role="tablist" :aria-label="runnerSettingsTitle">
             <button
               v-for="item in localTabs"
               :key="item.value"
               type="button"
-              class="ai-config-tabs__item"
+              class="ai-config-tabs__item flex-0-0 rounded-control cursor-pointer"
               :class="{ 'ai-config-tabs__item--active': activeLocalTab === item.value }"
               role="tab"
               :aria-selected="activeLocalTab === item.value"
@@ -96,10 +96,10 @@
         </div>
       </section>
 
-      <section v-if="commonGroups.length" class="ai-config-panel__section ai-config-panel__section--common">
-        <div class="ai-config-panel__section-heading">
+      <section v-if="commonGroups.length" class="ai-config-panel__section ai-config-panel__section--common mt-8 pt-7">
+        <div class="ai-config-panel__section-heading d-flex align-start justify-space-between">
           <div>
-            <h3 class="ai-config-panel__section-title">{{ tm('aiSettings.common.title') }}</h3>
+            <h3 class="ai-config-panel__section-title d-flex align-center ma-0">{{ tm('aiSettings.common.title') }}</h3>
             <p class="ai-config-panel__section-subtitle">
               {{ tm('aiSettings.common.subtitle') }}
             </p>
@@ -119,7 +119,7 @@
       </section>
     </template>
 
-    <div v-else class="ai-disabled-state d-flex align-center">
+    <div v-else class="ai-disabled-state d-flex align-center rounded-card">
       <v-icon size="30">mdi-robot-off-outline</v-icon>
       <div>
         <div class="ai-disabled-state__title">{{ tm('aiSettings.disabled.title') }}</div>
@@ -137,12 +137,12 @@
             {{ tm('aiSettings.runnerDialog.subtitle') }}
           </p>
 
-          <div class="runner-option-list" role="radiogroup">
+          <div class="runner-option-list overflow-hidden rounded-card" role="radiogroup">
             <button
               v-for="runner in runnerOptions"
               :key="runner.value"
               type="button"
-              class="runner-option"
+              class="runner-option d-flex align-center justify-space-between w-100 text-left"
               :class="{ 'runner-option--active': pendingRunnerType === runner.value }"
               role="radio"
               :aria-checked="pendingRunnerType === runner.value"
@@ -414,7 +414,6 @@ function confirmRunnerChange() {
 }
 
 .ai-config-panel__title {
-  margin: 0;
   color: var(--astrbot-color-on-surface);
   font-size: 1.34rem;
   font-weight: 780;
@@ -430,10 +429,6 @@ function confirmRunnerChange() {
   line-height: 1.45;
 }
 
-.ai-config-panel__actions {
-  flex: 0 0 auto;
-}
-
 .ai-enable-control :deep(.v-switch) {
   flex: 0 0 auto;
 }
@@ -443,24 +438,16 @@ function confirmRunnerChange() {
 }
 
 .ai-config-panel__section--common {
-  margin-top: 32px;
-  padding-top: 28px;
   border-top: 1px solid rgba(17, 24, 39, 0.09);
 }
 
 .ai-config-panel__section-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
   gap: var(--astrbot-space-4);
   margin-bottom: var(--astrbot-space-3);
 }
 
 .ai-config-panel__section-title {
-  display: flex;
-  align-items: center;
   gap: 7px;
-  margin: 0;
   color: var(--astrbot-color-on-surface);
   font-size: 1.04rem;
   font-weight: 760;
@@ -475,18 +462,14 @@ function confirmRunnerChange() {
 
 .ai-config-tabs {
   margin-bottom: var(--astrbot-space-3-5);
-  overflow-x: auto;
 }
 
 .ai-config-tabs__item {
-  flex: 0 0 auto;
   min-height: 30px;
   padding: 5px 12px;
   border: 0;
-  border-radius: var(--astrbot-radius-control);
   background: transparent;
   color: var(--astrbot-color-subtle);
-  cursor: pointer;
   font: inherit;
   font-size: 0.78rem;
   font-weight: 650;
@@ -508,7 +491,6 @@ function confirmRunnerChange() {
   min-height: 88px;
   padding: var(--astrbot-space-4) var(--astrbot-space-4-5);
   border: 1px solid rgba(17, 24, 39, 0.13);
-  border-radius: var(--astrbot-radius-card);
   color: rgba(var(--v-theme-on-surface), 0.5);
   background: var(--astrbot-color-surface);
 }
@@ -537,17 +519,11 @@ function confirmRunnerChange() {
 }
 
 .runner-option-list {
-  overflow: hidden;
   border: 1px solid rgba(17, 24, 39, 0.13);
-  border-radius: var(--astrbot-radius-card);
 }
 
 .runner-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: var(--astrbot-space-4);
-  width: 100%;
   min-height: 64px;
   padding: 11px 14px;
   border: 0;
@@ -556,7 +532,6 @@ function confirmRunnerChange() {
   color: inherit;
   cursor: pointer;
   font: inherit;
-  text-align: left;
 }
 
 .runner-option:last-child {

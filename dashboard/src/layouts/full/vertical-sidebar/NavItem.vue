@@ -75,7 +75,7 @@ const markIconFailed = (event) => {
         :style="{ '--indent-padding': '0px' }" :aria-label="itemTitle">
         <template #prepend>
           <img v-if="iconUrl" :key="iconUrl" :src="iconUrl" alt="" width="18" height="18"
-            class="sidebar-image-icon" @error="markIconFailed" />
+            class="sidebar-image-icon flex-0-0" @error="markIconFailed" />
           <v-icon v-else-if="isVuetifyIcon" :icon="item.icon" size="18" />
           <component :is="item.icon" v-else-if="item.icon" :size="18" class="sidebar-lucide-icon" />
         </template>
@@ -114,7 +114,7 @@ const markIconFailed = (event) => {
         :target="item.type === 'external' ? '_blank' : ''" :style="itemStyle" :aria-label="itemTitle">
         <template v-slot:prepend>
           <img v-if="iconUrl" :key="iconUrl" :src="iconUrl" alt="" width="18" height="18"
-            class="sidebar-image-icon hide-menu" @error="markIconFailed" />
+            class="sidebar-image-icon hide-menu flex-0-0" @error="markIconFailed" />
           <v-icon v-else-if="item.icon && isVuetifyIcon" size="18" class="hide-menu" :icon="item.icon" />
           <component :is="item.icon" v-else-if="item.icon" :size="18" class="sidebar-lucide-icon hide-menu" />
         </template>
@@ -142,30 +142,30 @@ const markIconFailed = (event) => {
                 <CircleHelp :size="18" />
               </button>
             </template>
-            <div class="plugin-hover-card plugin-hover-card--mobile">
+            <div class="plugin-hover-card plugin-hover-card--mobile position-relative text-wrap">
               <button
                 type="button"
-                class="plugin-hover-card__close"
+                class="plugin-hover-card__close rounded-circle cursor-pointer"
                 :aria-label="t('core.actions.close')"
                 @click="pluginInfoMenuOpen = false"
               >
                 <X :size="18" />
               </button>
               <div class="plugin-hover-card__title">{{ itemTitle }}</div>
-              <div class="plugin-hover-card__row">
-                <Puzzle :size="13" class="plugin-hover-card__icon" />
+              <div class="plugin-hover-card__row d-flex align-center">
+                <Puzzle :size="13" class="plugin-hover-card__icon flex-0-0" />
                 <template v-if="pluginDisplayName">
                   <span class="plugin-hover-card__name">{{ pluginDisplayName }}</span>
-                  <span class="plugin-hover-card__id">({{ item.pluginInfo.id }})</span>
+                  <span class="plugin-hover-card__id text-mono">({{ item.pluginInfo.id }})</span>
                 </template>
-                <span v-else class="plugin-hover-card__id">{{ item.pluginInfo.id }}</span>
+                <span v-else class="plugin-hover-card__id text-mono">{{ item.pluginInfo.id }}</span>
               </div>
-              <div v-if="item.pluginInfo.author" class="plugin-hover-card__row">
-                <User :size="13" class="plugin-hover-card__icon" />
+              <div v-if="item.pluginInfo.author" class="plugin-hover-card__row d-flex align-center">
+                <User :size="13" class="plugin-hover-card__icon flex-0-0" />
                 <span>{{ item.pluginInfo.author }}</span>
               </div>
-              <div class="plugin-hover-card__row">
-                <AppWindow :size="13" class="plugin-hover-card__icon" />
+              <div class="plugin-hover-card__row d-flex align-center">
+                <AppWindow :size="13" class="plugin-hover-card__icon flex-0-0" />
                 <span>{{ t('core.navigation.pluginViewType') }}</span>
               </div>
             </div>
@@ -177,7 +177,7 @@ const markIconFailed = (event) => {
           <button
             v-if="pinnable && !rail"
             type="button"
-            class="nav-item-pin"
+            class="nav-item-pin rounded-sm cursor-pointer"
             :class="{ 'nav-item-pin--active': isPinned }"
             :aria-label="isPinned ? t('core.navigation.unpin') : t('core.navigation.pin')"
             @click.prevent.stop="emit('togglePin', item)"
@@ -191,20 +191,20 @@ const markIconFailed = (event) => {
     <span v-if="rail">{{ itemTitle }}</span>
     <div v-else-if="item.pluginInfo" class="plugin-hover-card">
       <div class="plugin-hover-card__title">{{ itemTitle }}</div>
-      <div class="plugin-hover-card__row">
-        <Puzzle :size="13" class="plugin-hover-card__icon" />
+      <div class="plugin-hover-card__row d-flex align-center">
+        <Puzzle :size="13" class="plugin-hover-card__icon flex-0-0" />
         <template v-if="pluginDisplayName">
           <span class="plugin-hover-card__name">{{ pluginDisplayName }}</span>
-          <span class="plugin-hover-card__id">({{ item.pluginInfo.id }})</span>
+          <span class="plugin-hover-card__id text-mono">({{ item.pluginInfo.id }})</span>
         </template>
-        <span v-else class="plugin-hover-card__id">{{ item.pluginInfo.id }}</span>
+        <span v-else class="plugin-hover-card__id text-mono">{{ item.pluginInfo.id }}</span>
       </div>
-      <div v-if="item.pluginInfo.author" class="plugin-hover-card__row">
-        <User :size="13" class="plugin-hover-card__icon" />
+      <div v-if="item.pluginInfo.author" class="plugin-hover-card__row d-flex align-center">
+        <User :size="13" class="plugin-hover-card__icon flex-0-0" />
         <span>{{ item.pluginInfo.author }}</span>
       </div>
-      <div class="plugin-hover-card__row">
-        <AppWindow :size="13" class="plugin-hover-card__icon" />
+      <div class="plugin-hover-card__row d-flex align-center">
+        <AppWindow :size="13" class="plugin-hover-card__icon flex-0-0" />
         <span>{{ t('core.navigation.pluginViewType') }}</span>
       </div>
     </div>
@@ -226,7 +226,6 @@ const markIconFailed = (event) => {
 }
 
 .sidebar-image-icon {
-  flex: 0 0 auto;
   object-fit: contain;
   border-radius: 10px;
 }
@@ -249,7 +248,6 @@ const markIconFailed = (event) => {
 }
 
 .plugin-hover-card--mobile {
-  position: relative;
   width: min(360px, calc(100vw - 32px));
   padding: 12px 38px 12px 14px;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
@@ -257,7 +255,6 @@ const markIconFailed = (event) => {
   background: var(--astrbot-color-surface);
   box-shadow: var(--astrbot-popover-shadow);
   color: var(--astrbot-color-on-surface);
-  white-space: normal;
 }
 
 :global(.v-overlay__content.plugin-page-mobile-menu) {
@@ -273,10 +270,8 @@ const markIconFailed = (event) => {
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: 50%;
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.55);
-  cursor: pointer;
 }
 
 .plugin-hover-card__close:hover {
@@ -297,8 +292,6 @@ const markIconFailed = (event) => {
 }
 
 .plugin-hover-card__row {
-  display: flex;
-  align-items: center;
   gap: var(--astrbot-space-1-5);
   margin-top: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.65);
@@ -307,7 +300,6 @@ const markIconFailed = (event) => {
 }
 
 .plugin-hover-card__icon {
-  flex: 0 0 auto;
   color: rgba(var(--v-theme-on-surface), 0.45);
 }
 
@@ -318,7 +310,6 @@ const markIconFailed = (event) => {
 
 .plugin-hover-card__id {
   color: rgba(var(--v-theme-on-surface), 0.55);
-  font-family: monospace;
   overflow-wrap: anywhere;
 }
 
@@ -327,10 +318,8 @@ const markIconFailed = (event) => {
   place-items: center;
   padding: var(--astrbot-space-0-5);
   border: 0;
-  border-radius: var(--astrbot-radius-xs);
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.45);
-  cursor: pointer;
   opacity: 0;
   transition: opacity 0.15s ease;
 }

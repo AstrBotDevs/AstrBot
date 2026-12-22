@@ -1,5 +1,5 @@
 <template>
-  <div class="umo-selector">
+  <div class="umo-selector w-100">
     <slot name="activator" :open="openDialog">
       <v-text-field
         :model-value="selectionText"
@@ -464,7 +464,6 @@ defineExpose({ openDialog });
 <style lang="scss" scoped>
 .umo-selector {
   min-width: 0;
-  width: 100%;
 }
 
 .umo-selector-list {

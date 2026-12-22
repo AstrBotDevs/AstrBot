@@ -19,7 +19,7 @@
           <span class="provider-trigger-copy d-inline-flex align-baseline">
             <span class="provider-trigger-title">{{ triggerTitle }}</span>
           </span>
-          <v-icon class="provider-trigger-chevron" size="18">
+          <v-icon class="provider-trigger-chevron flex-0-0" size="18">
             mdi-chevron-down
           </v-icon>
         </button>
@@ -171,7 +171,7 @@
                     : sharedTm("providerSelector.defaultModel")
                 }}
               </v-list-item-title>
-              <v-list-item-subtitle class="provider-subtitle">
+              <v-list-item-subtitle class="provider-subtitle d-flex align-center">
                 {{
                   variant === "config"
                     ? sharedTm("providerSelector.clearSelectionSubtitle")
@@ -217,7 +217,7 @@
                 <v-list-item-title class="provider-item-title">
                   {{ provider.id }}
                 </v-list-item-title>
-                <v-list-item-subtitle class="provider-subtitle">
+                <v-list-item-subtitle class="provider-subtitle d-flex align-center">
                   <span class="model-name text-truncate">
                     {{
                       provider.model || provider.type || provider.provider_type
@@ -231,7 +231,7 @@
                         metadataForProvider(provider),
                       )
                     "
-                    class="meta-icons d-flex align-center ga-1"
+                    class="meta-icons d-flex align-center ga-1 flex-0-0"
                   >
                     <v-tooltip
                       v-for="item in capabilityBadges(provider)"
@@ -350,7 +350,7 @@
 
           <div
             v-if="!loadingProviders && filteredProviders.length === 0"
-            class="empty-hint"
+            class="empty-hint text-center"
           >
             {{ sharedTm("providerSelector.noProviders") }}
           </div>
@@ -1010,7 +1010,6 @@ defineExpose({ getCurrentSelection });
 }
 
 .provider-trigger-chevron {
-  flex: 0 0 auto;
   opacity: 0.64;
 }
 
@@ -1156,9 +1155,7 @@ defineExpose({ getCurrentSelection });
 }
 
 .provider-subtitle {
-  display: flex;
   min-width: 0;
-  align-items: center;
   gap: var(--astrbot-space-2);
 }
 
@@ -1170,7 +1167,6 @@ defineExpose({ getCurrentSelection });
 }
 
 .meta-icons {
-  flex: 0 0 auto;
   color: rgba(var(--v-theme-on-surface), 0.5);
 }
 
@@ -1209,7 +1205,6 @@ defineExpose({ getCurrentSelection });
   padding: var(--astrbot-space-4);
   color: rgba(var(--v-theme-on-surface), 0.5);
   font-size: var(--astrbot-font-size-sm);
-  text-align: center;
 }
 
 .provider-menu-divider {

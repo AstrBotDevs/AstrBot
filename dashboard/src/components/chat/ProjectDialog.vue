@@ -9,7 +9,7 @@
                     <EmojiPicker v-model="form.emoji" />
                     <input
                         v-model="form.title"
-                        class="project-name-input"
+                        class="project-name-input flex-fill"
                         type="text"
                         :placeholder="tm('project.name')"
                         :aria-label="tm('project.name')"
@@ -19,7 +19,7 @@
                 </div>
 
                 <div class="mt-4">
-                    <label class="field-label" for="project-workspace-type">{{ tm('project.workspace.type') }}</label>
+                    <label class="field-label d-block" for="project-workspace-type">{{ tm('project.workspace.type') }}</label>
                     <v-menu location="bottom start" offset="6">
                         <template #activator="{ props: activatorProps }">
                             <button
@@ -33,11 +33,11 @@
                                 @click="syncWorkspaceMenuWidth"
                             >
                                 <span>{{ currentWorkspaceLabel }}</span>
-                                <v-icon class="select-chevron" size="18" aria-hidden="true">mdi-chevron-down</v-icon>
+                                <v-icon class="select-chevron flex-0-0" size="18" aria-hidden="true">mdi-chevron-down</v-icon>
                             </button>
                         </template>
                         <div
-                            class="project-select-menu"
+                            class="project-select-menu d-flex flex-column"
                             role="listbox"
                             :style="{ minWidth: workspaceMenuWidth ? `${workspaceMenuWidth}px` : undefined }"
                         >
@@ -46,7 +46,7 @@
                                 :key="item.value"
                                 type="button"
                                 role="option"
-                                class="project-select-option"
+                                class="project-select-option d-flex align-center justify-space-between rounded-md text-left"
                                 :class="{ 'is-selected': form.workspace_type === item.value }"
                                 :aria-selected="form.workspace_type === item.value"
                                 @click="form.workspace_type = item.value"
@@ -59,19 +59,19 @@
                 </div>
 
                 <div v-if="form.workspace_type === 'custom'" class="mt-4">
-                    <label class="field-label" for="project-workspace-path">{{ tm('project.workspace.path') }}</label>
+                    <label class="field-label d-block" for="project-workspace-path">{{ tm('project.workspace.path') }}</label>
                     <div class="d-flex align-center ga-2">
                         <input
                             id="project-workspace-path"
                             v-model="form.workspace_path"
-                            class="project-path-input"
+                            class="project-path-input flex-fill"
                             type="text"
                             :aria-label="tm('project.workspace.path')"
                         />
                         <button
                             v-if="canPickWorkspaceDirectory"
                             type="button"
-                            class="folder-picker-button d-inline-flex align-center"
+                            class="folder-picker-button d-inline-flex align-center flex-0-0 text-no-wrap"
                             :disabled="props.saving"
                             @click.stop="handlePickWorkspaceDirectory"
                         >
@@ -84,7 +84,7 @@
                 <div class="more-settings">
                     <button
                         type="button"
-                        class="more-settings-toggle d-flex align-center ga-1"
+                        class="more-settings-toggle d-flex align-center ga-1 pa-0 cursor-pointer"
                         :aria-expanded="moreSettingsOpen"
                         @click="moreSettingsOpen = !moreSettingsOpen"
                     >
@@ -99,7 +99,7 @@
                     <textarea
                         v-if="moreSettingsOpen"
                         v-model="form.description"
-                        class="project-description-input"
+                        class="project-description-input d-block w-100"
                         :placeholder="tm('project.description')"
                         :aria-label="tm('project.description')"
                         rows="3"
@@ -117,12 +117,12 @@
                 </v-alert>
             </v-card-text>
             <div class="project-dialog-actions d-flex justify-end ga-1">
-                <button type="button" class="dialog-action" :disabled="props.saving" @click="handleCancel">
+                <button type="button" class="dialog-action rounded-pill" :disabled="props.saving" @click="handleCancel">
                     {{ t('core.common.cancel') }}
                 </button>
                 <button
                     type="button"
-                    class="dialog-action dialog-action-save"
+                    class="dialog-action dialog-action-save rounded-pill"
                     :disabled="!canSave || props.saving"
                     :aria-busy="props.saving"
                     @click="handleSave"
@@ -344,7 +344,6 @@ function handleSave() {
 
 .project-name-input,
 .project-path-input {
-    flex: 1 1 auto;
     min-width: 0;
     height: 100%;
     padding: 0 var(--astrbot-space-3);
@@ -367,7 +366,6 @@ function handleSave() {
 }
 
 .field-label {
-    display: block;
     margin-bottom: var(--astrbot-space-1-5);
     color: var(--project-muted);
     font-size: 0.78rem;
@@ -403,15 +401,12 @@ function handleSave() {
 }
 
 .select-chevron {
-    flex: 0 0 auto;
     color: var(--project-muted);
 }
 
 .project-select-menu {
     --project-border: rgba(var(--v-theme-on-surface), 0.13);
     --project-muted: rgba(var(--v-theme-on-surface), 0.64);
-    display: flex;
-    flex-direction: column;
     gap: var(--astrbot-space-0-5);
     padding: var(--astrbot-space-1);
     border: 1px solid var(--project-border);
@@ -421,20 +416,15 @@ function handleSave() {
 }
 
 .project-select-option {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     gap: var(--astrbot-space-2);
     height: 34px;
     padding: 0 var(--astrbot-space-2-5);
     border: 0;
-    border-radius: var(--astrbot-radius-md);
     background: transparent;
     color: var(--astrbot-color-on-surface);
     cursor: pointer;
     font: inherit;
     font-size: 0.86rem;
-    text-align: left;
 }
 
 .project-select-option:hover {
@@ -460,7 +450,6 @@ function handleSave() {
 }
 
 .folder-picker-button {
-    flex: 0 0 auto;
     gap: var(--astrbot-space-1-5);
     height: 40px;
     padding: 0 var(--astrbot-space-3);
@@ -471,7 +460,6 @@ function handleSave() {
     cursor: pointer;
     font: inherit;
     font-size: 0.82rem;
-    white-space: nowrap;
 }
 
 .folder-picker-button:hover:not(:disabled) {
@@ -488,11 +476,9 @@ function handleSave() {
 }
 
 .more-settings-toggle {
-    padding: 0;
     border: 0;
     background: transparent;
     color: var(--project-muted);
-    cursor: pointer;
     font: inherit;
     font-size: 0.78rem;
 }
@@ -510,8 +496,6 @@ function handleSave() {
 }
 
 .project-description-input {
-    display: block;
-    width: 100%;
     min-height: 76px;
     margin-top: var(--astrbot-space-2-5);
     padding: var(--astrbot-space-2-5) var(--astrbot-space-3);
@@ -541,7 +525,6 @@ function handleSave() {
     height: 36px;
     padding: 0 var(--astrbot-space-3);
     border: 0;
-    border-radius: var(--astrbot-radius-pill);
     background: transparent;
     color: var(--astrbot-color-on-surface);
     cursor: pointer;

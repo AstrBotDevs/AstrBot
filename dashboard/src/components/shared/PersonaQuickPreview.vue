@@ -1,6 +1,6 @@
 <template>
   <div class="persona-preview-card">
-    <div class="preview-header">
+    <div class="preview-header d-flex align-start justify-space-between">
       <div>
         <div class="preview-title">{{ previewTitle }}</div>
         <small v-if="editable && canEdit" class="text-medium-emphasis">
@@ -19,7 +19,7 @@
       </div>
     </div>
 
-    <div v-if="loading" class="preview-loading">
+    <div v-if="loading" class="preview-loading d-flex align-center">
       <v-progress-circular
         indeterminate
         size="18"
@@ -30,13 +30,13 @@
       <small class="text-medium-emphasis">{{ tm("personaQuickPreview.loading") }}</small>
     </div>
 
-    <div v-else-if="!modelValue" class="preview-empty">
+    <div v-else-if="!modelValue" class="preview-empty d-flex align-center">
       <small class="text-medium-emphasis">{{
         tm("personaQuickPreview.noPersonaSelected")
       }}</small>
     </div>
 
-    <div v-else-if="!personaData" class="preview-empty">
+    <div v-else-if="!personaData" class="preview-empty d-flex align-center">
       <small class="text-medium-emphasis">{{
         tm("personaQuickPreview.personaNotFound")
       }}</small>
@@ -46,7 +46,7 @@
       <div class="section-title">
         {{ tm("personaQuickPreview.systemPromptLabel") }}
       </div>
-      <pre class="prompt-content">{{ personaData.system_prompt || "" }}</pre>
+      <pre class="prompt-content overflow-auto text-pre-wrap">{{ personaData.system_prompt || "" }}</pre>
 
       <v-alert
         v-if="saveError"
@@ -244,9 +244,6 @@ onBeforeUnmount(() => {
 }
 
 .preview-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
   min-height: 24px;
   margin-bottom: var(--astrbot-space-2-5);
   gap: var(--astrbot-space-3);
@@ -266,8 +263,6 @@ onBeforeUnmount(() => {
 
 .preview-loading,
 .preview-empty {
-  display: flex;
-  align-items: center;
   min-height: 48px;
 }
 
@@ -282,12 +277,10 @@ onBeforeUnmount(() => {
   max-height: 120px;
   padding: 9px 10px;
   margin-top: var(--astrbot-space-1-5);
-  overflow: auto;
   border-radius: 7px;
   background: rgba(var(--v-theme-on-surface), 0.035);
   font-size: 0.78rem;
   line-height: 1.45;
-  white-space: pre-wrap;
   word-break: break-word;
 }
 

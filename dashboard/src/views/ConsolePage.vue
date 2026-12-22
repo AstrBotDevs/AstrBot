@@ -55,7 +55,7 @@ async function pipInstall() {
 </script>
 
 <template>
-  <div class="console-page" :class="{ 'is-dark': customizerStore.isDark }">
+  <div class="console-page w-100" :class="{ 'is-dark': customizerStore.isDark }">
     <ConsoleDisplayer
       class="console-display"
       workspace-mode
@@ -64,10 +64,10 @@ async function pipInstall() {
       v-model:hide-user-chat="hideUserChatEnabled"
     >
       <template #header-actions>
-        <div class="console-header-actions align-center d-flex flex-nowrap">
+        <div class="console-header-actions align-center d-flex flex-nowrap flex-0-0">
           <LogExportButton />
           <div
-            class="console-font-controls align-center d-flex"
+            class="console-font-controls align-center d-flex text-no-wrap"
             role="group"
             :aria-label="tm('fontSize.label')"
           >
@@ -164,7 +164,6 @@ async function pipInstall() {
   max-width: 1560px;
   min-height: 0;
   padding: 0 var(--astrbot-space-3) var(--astrbot-space-2);
-  width: 100%;
 }
 
 .console-page.is-dark {
@@ -178,13 +177,11 @@ async function pipInstall() {
 }
 
 .console-header-actions {
-  flex: 0 0 auto;
   gap: var(--astrbot-space-1-5) var(--astrbot-space-3-5);
 }
 
 .console-font-controls {
   gap: var(--astrbot-space-0-5);
-  white-space: nowrap;
 }
 
 .console-font-controls output {

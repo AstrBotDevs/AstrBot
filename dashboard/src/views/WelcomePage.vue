@@ -12,8 +12,8 @@
       <template #append><v-btn variant="text" :loading="statsLoading" @click="loadOverview">{{ tm('health.refresh') }}</v-btn></template>
     </v-alert>
     <section class="metrics-grid" :aria-label="tm('metrics.title')" :aria-busy="statsLoading">
-      <article v-for="metric in metrics" :key="metric.key" class="metric-card" :class="`metric-card--${metric.tone}`">
-        <div class="metric-icon"><v-icon size="24">{{ metric.icon }}</v-icon></div>
+      <article v-for="metric in metrics" :key="metric.key" class="metric-card d-flex align-start" :class="`metric-card--${metric.tone}`">
+        <div class="metric-icon flex-shrink-0 rounded-circle"><v-icon size="24">{{ metric.icon }}</v-icon></div>
         <div class="metric-content">
           <h2 class="metric-label">{{ tm(`metrics.${metric.key}`) }}</h2>
           <div class="metric-value" :title="metric.exact">{{ metric.value }}</div>
@@ -32,16 +32,16 @@
 
     <div class="overview-panels">
       <section class="overview-panel">
-        <div class="panel-header">
-          <div class="panel-icon"><v-icon size="22">mdi-rocket-launch-outline</v-icon></div>
+        <div class="panel-header d-flex align-center">
+          <div class="panel-icon flex-shrink-0 rounded-circle"><v-icon size="22">mdi-rocket-launch-outline</v-icon></div>
           <div class="panel-heading">
             <h2>{{ tm('onboard.title') }}</h2>
             <p>{{ tm('onboard.subtitle') }}</p>
           </div>
         </div>
-        <ol class="onboarding-steps">
-          <li v-for="(step, index) in onboardingSteps" :key="step.key" class="onboarding-step">
-            <div class="step-marker" :class="{ 'step-marker--completed': step.completed }">
+        <ol class="onboarding-steps ma-0 pa-0">
+          <li v-for="(step, index) in onboardingSteps" :key="step.key" class="onboarding-step align-center position-relative">
+            <div class="step-marker flex-shrink-0 rounded-circle" :class="{ 'step-marker--completed': step.completed }">
               <v-icon v-if="step.completed" size="16">mdi-check</v-icon>
               <span v-else>{{ index + 1 }}</span>
             </div>
@@ -58,9 +58,9 @@
         </ol>
       </section>
 
-      <section class="overview-panel resources-panel">
-        <div class="panel-header">
-          <div class="panel-icon"><v-icon size="22">mdi-book-open-outline</v-icon></div>
+      <section class="overview-panel d-flex flex-column">
+        <div class="panel-header d-flex align-center">
+          <div class="panel-icon flex-shrink-0 rounded-circle"><v-icon size="22">mdi-book-open-outline</v-icon></div>
           <div class="panel-heading">
             <h2>{{ tm('resources.title') }}</h2>
             <p>{{ tm('resources.subtitle') }}</p>
@@ -68,7 +68,7 @@
         </div>
         <div class="resources-grid">
           <a v-for="resource in resources" :key="resource.key" :href="resource.href" target="_blank" rel="noopener noreferrer"
-            class="resource-card" :class="`resource-card--${resource.key}`">
+            class="resource-card d-flex flex-column align-start position-relative rounded-lg" :class="`resource-card--${resource.key}`">
             <v-icon class="resource-external" size="18">mdi-open-in-new</v-icon>
             <v-icon class="resource-icon" size="26">{{ resource.icon }}</v-icon>
             <h3>{{ resource.key === 'github' ? 'GitHub' : tm(`resources.${resource.key}Title`) }}</h3>
@@ -109,7 +109,7 @@
           {{ tm('onboard.step3HelpTitle') }}
         </v-card-title>
         <v-card-text>
-          <ol class="computer-access-help-list">
+          <ol class="computer-access-help-list ma-0">
             <li>{{ tm('onboard.step3HelpItem1') }}</li>
             <li>{{ tm('onboard.step3HelpItem2') }}</li>
             <li>{{ tm('onboard.step3HelpItem3') }}</li>
@@ -554,32 +554,31 @@ watch(computerAccessRuntime, async (value, oldValue) => {
 .overview-greeting { font-size: clamp(22px, 2vw, 26px); line-height: 1.3; font-weight: var(--astrbot-weight-bold); letter-spacing: -.4px; overflow-wrap: anywhere; }
 .overview-greeting span { display: inline-block; margin-inline-start: var(--astrbot-space-2); }
 .metrics-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--astrbot-space-4); margin-bottom: var(--astrbot-space-5); }
-.metric-card { --metric-color: var(--v-theme-primary); display: flex; align-items: flex-start; gap: var(--astrbot-space-4); padding: var(--astrbot-space-5); border-radius: 18px; background: rgba(var(--metric-color), .07); }
+.metric-card { --metric-color: var(--v-theme-primary); gap: var(--astrbot-space-4); padding: var(--astrbot-space-5); border-radius: 18px; background: rgba(var(--metric-color), .07); }
 .metric-card--info { --metric-color: var(--v-theme-info); }
 .metric-card--success { --metric-color: var(--v-theme-success); }
-.metric-icon, .panel-icon { display: grid; place-items: center; flex-shrink: 0; width: 44px; height: 44px; border-radius: 50%; background: rgba(var(--metric-color, var(--v-theme-primary)), .09); color: rgb(var(--metric-color, var(--v-theme-primary))); }
+.metric-icon, .panel-icon { display: grid; place-items: center; width: 44px; height: 44px; background: rgba(var(--metric-color, var(--v-theme-primary)), .09); color: rgb(var(--metric-color, var(--v-theme-primary))); }
 .metric-content { min-width: 0; }
 .metric-label { font-size: var(--astrbot-font-size-body); font-weight: var(--astrbot-weight-semibold); line-height: 1.5; }
 .metric-value { font-size: clamp(26px, 2.4vw, 30px); line-height: 1.25; font-weight: var(--astrbot-weight-bold); margin: var(--astrbot-space-1-5) 0; letter-spacing: -1px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .metric-comparison { gap: var(--astrbot-space-1-5); font-size: var(--astrbot-font-size-md); }
 .overview-panels { display: grid; grid-template-columns: 1.08fr 1fr; gap: var(--astrbot-space-5); }
 .overview-panel { min-width: 0; padding: var(--astrbot-space-5); border: 1px solid rgba(var(--v-theme-primary), .08); border-radius: 18px; background: var(--astrbot-color-surface); box-shadow: 0 3px 16px rgba(var(--v-theme-primary), .025); }
-.panel-header { display: flex; align-items: center; gap: var(--astrbot-space-3); margin-bottom: var(--astrbot-space-4); }
+.panel-header { gap: var(--astrbot-space-3); margin-bottom: var(--astrbot-space-4); }
 .panel-heading { flex: 1; min-width: 0; }
 .panel-heading h2 { font-size: var(--astrbot-font-size-xl); line-height: 1.4; font-weight: var(--astrbot-weight-bold); }
 .panel-heading p, .step-copy p, .resource-card p { color: var(--astrbot-color-muted); font-size: var(--astrbot-font-size-md); line-height: 1.6; margin: var(--astrbot-space-1) 0 0; }
 .panel-icon { width: 40px; height: 40px; }
-.onboarding-steps { list-style: none; padding: 0; margin: 0; }
-.onboarding-step { position: relative; display: flex; align-items: center; gap: var(--astrbot-space-3); padding: var(--astrbot-space-2-5) 0; min-height: 66px; }
+.onboarding-steps { list-style: none; }
+.onboarding-step { display: flex; gap: var(--astrbot-space-3); padding: var(--astrbot-space-2-5) 0; min-height: 66px; }
 .onboarding-step:not(:last-child)::after { position: absolute; content: ''; top: calc(50% + 13px); bottom: calc(-50% + 13px); left: 13px; width: 2px; background: rgba(var(--v-theme-primary), .13); }
-.step-marker { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: 50%; color: rgb(var(--v-theme-on-primary)); background: var(--astrbot-color-primary); font-size: var(--astrbot-font-size-md); z-index: 1; }
+.step-marker { display: grid; place-items: center; width: 28px; height: 28px; color: rgb(var(--v-theme-on-primary)); background: var(--astrbot-color-primary); font-size: var(--astrbot-font-size-md); z-index: 1; }
 .step-marker--completed { background: rgb(var(--v-theme-success)); color: #fff; }
 .step-copy { flex: 1; min-width: 0; }
 .step-copy h3 { font-size: var(--astrbot-font-size-body); line-height: 1.5; font-weight: var(--astrbot-weight-semibold); }
 .onboarding-step .v-btn { flex-shrink: 0; font-size: var(--astrbot-font-size-sm); letter-spacing: 0; }
-.resources-panel { display: flex; flex-direction: column; }
 .resources-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--astrbot-space-3); margin: auto 0; }
-.resource-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; padding: var(--astrbot-space-4-5) var(--astrbot-space-3-5); border-radius: var(--astrbot-radius-xl); background: rgba(var(--v-theme-primary), .06); color: var(--astrbot-color-on-surface); text-decoration: none; transition: background .2s; }
+.resource-card { padding: var(--astrbot-space-4-5) var(--astrbot-space-3-5); background: rgba(var(--v-theme-primary), .06); color: var(--astrbot-color-on-surface); text-decoration: none; transition: background .2s; }
 .resource-card:hover, .resource-card:focus-visible { background: rgba(var(--v-theme-primary), .13); }
 .resource-card:focus-visible { outline: 2px solid var(--astrbot-color-primary); outline-offset: 3px; }
 .resource-card--github { background: rgba(var(--v-theme-info), .06); }
@@ -590,7 +589,7 @@ watch(computerAccessRuntime, async (value, oldValue) => {
 .resource-card--afdian .resource-icon { color: rgb(var(--v-theme-error)); }
 .resource-card h3 { font-size: 15px; font-weight: var(--astrbot-weight-semibold); }
 .announcement-panel { margin-top: var(--astrbot-space-6); }
-.computer-access-help-list { margin: 0; padding-left: 1.25rem; }
+.computer-access-help-list { padding-left: 1.25rem; }
 @media (max-width: 1200px) {
   .welcome-page { padding: var(--astrbot-space-6) var(--astrbot-space-4); }
   .metric-card { padding: var(--astrbot-space-4-5); gap: var(--astrbot-space-3); }

@@ -1,9 +1,9 @@
 <template>
-  <div class="chat-load-error d-flex align-center ga-2" role="alert">
-    <CircleAlert class="chat-load-error-icon" :size="16" aria-hidden="true" />
+  <div class="chat-load-error d-flex align-center ga-2 text-start" role="alert">
+    <CircleAlert class="chat-load-error-icon flex-shrink-0" :size="16" aria-hidden="true" />
     <span class="chat-load-error-message">{{ message }}</span>
     <v-btn
-      class="chat-load-error-retry"
+      class="chat-load-error-retry flex-shrink-0"
       size="small"
       variant="text"
       rounded="pill"
@@ -33,11 +33,9 @@ const { tm } = useModuleI18n("features/chat");
   color: var(--astrbot-color-muted);
   font-size: 0.8125rem;
   line-height: 1.5;
-  text-align: start;
 }
 
 .chat-load-error-icon {
-  flex-shrink: 0;
   color: rgba(var(--v-theme-on-surface), 0.45);
 }
 
@@ -47,7 +45,6 @@ const { tm } = useModuleI18n("features/chat");
 }
 
 .chat-load-error-retry {
-  flex-shrink: 0;
   color: rgba(var(--v-theme-on-surface), 0.82);
   font: inherit;
   letter-spacing: normal;

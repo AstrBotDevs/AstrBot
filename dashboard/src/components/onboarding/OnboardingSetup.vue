@@ -1,5 +1,5 @@
 <template>
-  <section class="onboarding-chat conversation-stack">
+  <section class="onboarding-chat conversation-stack flex-column w-100 h-100 position-relative">
     <div v-if="!ready" class="onboarding-loading d-flex align-center justify-center">
       <v-progress-circular indeterminate size="32" width="3" color="primary" />
     </div>
@@ -7,11 +7,11 @@
     <template v-else>
       <section
         ref="scrollContainer"
-        class="messages-panel onboarding-stream"
+        class="messages-panel onboarding-stream overflow-x-hidden overflow-y-auto"
         tabindex="0"
         @scroll.passive="handleStreamScroll"
       >
-        <div ref="streamFeed" class="messages-list-shell stream-feed">
+        <div ref="streamFeed" class="messages-list-shell stream-feed d-flex flex-column">
           <template v-for="entry in timeline" :key="entry.id">
             <!-- Real LLM chat segment rendered with native ChatMessageList -->
             <div v-if="entry.kind === 'chat'" class="stream-chat-segment">
@@ -52,11 +52,11 @@
             <!-- Guide User turn -->
             <div
               v-else-if="entry.role === 'user' && entry.revealed !== false"
-              class="message-row from-user"
+              class="message-row from-user d-flex w-100"
             >
-              <div class="message-stack">
+              <div class="message-stack d-flex flex-column">
                 <div class="message-bubble user">
-                  <div class="plain-content">{{ resolveDisplayedText(entry) }}</div>
+                  <div class="text-pre-wrap">{{ resolveDisplayedText(entry) }}</div>
                 </div>
               </div>
             </div>
@@ -64,15 +64,15 @@
             <!-- Guide Assistant turn + optional interactive Widget -->
             <div
               v-else-if="entry.role === 'assistant' && entry.revealed !== false"
-              class="message-row from-bot"
+              class="message-row from-bot d-flex w-100"
             >
-              <v-avatar class="bot-avatar" :size="32">
-                <span class="bot-avatar-symbol" aria-hidden="true">✦</span>
+              <v-avatar class="bot-avatar flex-shrink-0" :size="32">
+                <span class="bot-avatar-symbol d-inline-flex align-center justify-center" aria-hidden="true">✦</span>
               </v-avatar>
 
-              <div class="message-stack">
+              <div class="message-stack d-flex flex-column">
                 <div v-if="resolveEntryText(entry)" class="message-bubble bot">
-                  <p v-if="entry.widget === 'deepseek-tools'" class="agent-copy">
+                  <p v-if="entry.widget === 'deepseek-tools'" class="agent-copy ma-0">
                     <component
                       v-for="(part, index) in resolveDisplayedText(entry).split('**')"
                       :is="index % 2 ? 'strong' : 'span'"
@@ -80,7 +80,7 @@
                       v-text="part.replace(/\*$/, '')"
                     />
                   </p>
-                  <p v-else class="agent-copy">{{ resolveDisplayedText(entry) }}</p>
+                  <p v-else class="agent-copy ma-0">{{ resolveDisplayedText(entry) }}</p>
                 </div>
 
                 <!-- Inline Widget: Usage Notice -->
@@ -114,10 +114,10 @@
                       class="notice-expand-grid"
                       :class="{ 'notice-expand-grid--open': entry.expanded }"
                     >
-                      <div class="notice-expand-grid__inner">
+                      <div class="notice-expand-grid__inner overflow-hidden">
                         <div
                           v-if="entry.expandedMounted"
-                          class="widget-card__body widget-card__body--notice widget-card__body--reopened"
+                          class="widget-card__body widget-card__body--notice widget-card__body--reopened overflow-y-auto"
                         >
                           <ReadmeDialog embedded :show="true" mode="first-notice" />
                         </div>
@@ -155,13 +155,13 @@
                   body-variant="trial"
                   :summary="resolveSummaryText(entry)"
                 >
-                  <p class="trial-hint">{{ tm('guide.trialHint') }}</p>
+                  <p class="trial-hint ma-0">{{ tm('guide.trialHint') }}</p>
                   <div class="d-flex flex-wrap ga-2">
                     <button
                       v-for="(promptKey, chipIndex) in starterPromptKeys"
                       :key="promptKey"
                       type="button"
-                      class="starter-chip"
+                      class="starter-chip d-inline-flex align-center rounded-pill"
                       :style="{ '--chip-index': chipIndex }"
                       :disabled="busy || isChatRunning || chatInitializing"
                       @click="sendLiveMessage(tm(promptKey))"
@@ -344,7 +344,7 @@
         <Transition name="float-pop">
           <button
             v-if="isAwayFromBottom && !shouldStickToBottom"
-            class="scroll-to-bottom"
+            class="scroll-to-bottom align-center justify-center rounded-circle cursor-pointer"
             type="button"
             :aria-label="chatTm('actions.scrollToBottom')"
             :title="chatTm('actions.scrollToBottom')"
@@ -357,7 +357,7 @@
         <Transition name="float-pop">
           <div
             v-if="showQuickBar"
-            class="onboarding-quickbar"
+            class="onboarding-quickbar justify-center"
             :class="{ 'onboarding-quickbar--standalone': !modelReady }"
           >
             <v-btn
@@ -1052,12 +1052,8 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 .onboarding-chat {
   flex: 1;
   min-height: 0;
-  height: 100%;
   display: flex;
-  flex-direction: column;
-  position: relative;
   min-width: 0;
-  width: 100%;
 }
 
 .onboarding-loading {
@@ -1067,8 +1063,6 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 .messages-panel {
   flex: 1;
   min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
   overscroll-behavior-y: contain;
   overflow-anchor: auto;
   padding: 24px 0 calc(var(--chat-composer-height, 108px) + 34px);
@@ -1082,8 +1076,6 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 }
 
 .stream-feed {
-  display: flex;
-  flex-direction: column;
   gap: var(--astrbot-space-5);
 }
 
@@ -1108,10 +1100,8 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 }
 
 .message-row {
-  display: flex;
   align-items: flex-start;
   gap: var(--astrbot-space-3);
-  width: 100%;
 }
 
 .message-row.from-user {
@@ -1130,8 +1120,6 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 }
 
 .message-stack {
-  display: flex;
-  flex-direction: column;
   gap: var(--astrbot-space-2-5);
   min-width: 0;
   flex: 1;
@@ -1144,16 +1132,12 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 }
 
 .bot-avatar {
-  flex-shrink: 0;
   margin-top: var(--astrbot-space-0-5);
   color: var(--astrbot-color-primary);
   user-select: none;
 }
 
 .bot-avatar-symbol {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   font-size: 30px;
   margin-top: -2px;
   line-height: 0;
@@ -1181,30 +1165,21 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 }
 
 .agent-copy {
-  margin: 0;
   font-size: 15px;
   line-height: 1.65;
   color: var(--astrbot-color-on-surface);
 }
 
-.plain-content {
-  white-space: pre-wrap;
-}
-
 .trial-hint {
-  margin: 0;
   font-size: var(--astrbot-font-size-body);
   line-height: 1.6;
   color: rgba(var(--v-theme-on-surface), 0.78);
 }
 
 .starter-chip {
-  display: inline-flex;
-  align-items: center;
   gap: var(--astrbot-space-1-5);
   padding: var(--astrbot-space-2) var(--astrbot-space-3-5);
   border: 1px solid rgba(var(--v-theme-primary), 0.22);
-  border-radius: var(--astrbot-radius-pill);
   background: rgba(var(--v-theme-primary), 0.05);
   color: var(--astrbot-color-on-surface);
   font-size: var(--astrbot-font-size-md);
@@ -1242,13 +1217,11 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 
 .notice-expand-grid__inner {
   min-height: 0;
-  overflow: hidden;
 }
 
 .widget-card__body--reopened {
   padding: var(--astrbot-space-3-5) var(--astrbot-space-5);
   max-height: 360px;
-  overflow-y: auto;
   overscroll-behavior: contain;
   border-top: 1px solid rgba(var(--v-theme-borderLight), 0.32);
 }
@@ -1296,13 +1269,9 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
   width: 36px;
   height: 36px;
   display: flex;
-  align-items: center;
-  justify-content: center;
   border: 1px solid var(--astrbot-color-outline);
-  border-radius: 50%;
   background: var(--astrbot-color-surface);
   color: var(--astrbot-color-on-surface);
-  cursor: pointer;
   pointer-events: auto;
 }
 
@@ -1314,7 +1283,6 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
   position: relative;
   z-index: 1;
   display: flex;
-  justify-content: center;
   width: var(--chat-content-width, 76%);
   max-width: var(--chat-content-max-width, 760px);
   margin: 0 auto var(--astrbot-space-2);

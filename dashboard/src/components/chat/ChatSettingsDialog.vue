@@ -19,12 +19,12 @@
           />
           <span>{{ t("core.common.settings") }}</span>
         </div>
-        <nav class="settings-nav" :aria-label="t('core.common.settings')">
+        <nav class="settings-nav d-flex" :aria-label="t('core.common.settings')">
           <button
             v-for="section in sections"
             :key="section.id"
             type="button"
-            class="settings-nav-item"
+            class="settings-nav-item d-flex align-center rounded-md text-left"
             :class="{ active: activeSection === section.id }"
             :aria-pressed="activeSection === section.id"
             @click="activeSection = section.id"
@@ -36,12 +36,12 @@
       </aside>
 
       <div class="settings-main d-flex flex-column">
-        <v-card-title class="text-h3 pa-4 pb-0 pl-6 settings-heading">
+        <v-card-title class="text-h3 pa-4 pb-0 pl-6 settings-heading flex-0-0">
           {{ tm(`settings.${activeSection}`) }}
         </v-card-title>
         <v-card-text class="settings-content">
-          <div v-if="activeSection === 'general'" class="settings-list">
-            <div class="settings-item">
+          <div v-if="activeSection === 'general'" class="settings-list overflow-hidden">
+            <div class="settings-item align-center">
               <div class="settings-item-title">
                 {{ tm("settings.appearance") }}
               </div>
@@ -55,7 +55,7 @@
                 @update:model-value="customizer.SET_THEME_MODE($event)"
               />
             </div>
-            <div class="settings-item">
+            <div class="settings-item align-center">
               <div class="settings-item-title">
                 {{ t("core.common.language") }}
               </div>
@@ -73,8 +73,8 @@
             </div>
           </div>
 
-          <div v-else class="settings-list">
-            <div class="settings-item">
+          <div v-else class="settings-list overflow-hidden">
+            <div class="settings-item align-center">
               <div class="settings-item-title">{{ tm("voice.sttModel") }}</div>
               <v-select
                 :model-value="sttProvider"
@@ -98,7 +98,7 @@
                 </template>
               </v-select>
             </div>
-            <div class="settings-item settings-item-switch">
+            <div class="settings-item settings-item-switch align-center">
               <div>
                 <div class="settings-item-title">
                   {{ tm("settings.streaming") }}
@@ -117,7 +117,7 @@
                 @update:model-value="emit('update:enableStreaming', !!$event)"
               />
             </div>
-            <div class="settings-item settings-item-switch">
+            <div class="settings-item settings-item-switch align-center">
               <div>
                 <div class="settings-item-title">
                   {{ tm("settings.reasoning") }}
@@ -136,7 +136,7 @@
                 @update:model-value="emit('update:enableReasoning', !!$event)"
               />
             </div>
-            <div class="settings-item">
+            <div class="settings-item align-center">
               <div class="settings-item-title">
                 {{ tm("shortcuts.sendKey.title") }}
               </div>
@@ -150,7 +150,7 @@
                 @update:model-value="emit('update:sendShortcut', $event)"
               />
             </div>
-            <div class="settings-item">
+            <div class="settings-item align-center">
               <div class="settings-item-title">{{ tm("transport.title") }}</div>
               <v-select
                 :model-value="transportMode"
@@ -249,23 +249,18 @@ const transportOptions = computed(() => [
 }
 
 .settings-nav {
-  display: flex;
   flex-direction: column;
   gap: var(--astrbot-space-1-5);
 }
 
 .settings-nav-item {
-  display: flex;
-  align-items: center;
   gap: var(--astrbot-space-2-5);
   min-height: 42px;
   padding: var(--astrbot-space-2) var(--astrbot-space-3);
-  border-radius: var(--astrbot-radius-md);
   color: var(--astrbot-color-on-surface);
   font: inherit;
   font-size: 0.88rem;
   font-weight: 680;
-  text-align: left;
 }
 
 .settings-nav-item:hover {
@@ -288,7 +283,6 @@ const transportOptions = computed(() => [
 }
 
 .settings-heading {
-  flex: 0 0 auto;
   padding-top: 28px !important;
   font-weight: 780;
 }
@@ -302,14 +296,12 @@ const transportOptions = computed(() => [
 .settings-list {
   border: 1px solid var(--settings-border);
   border-radius: 10px;
-  overflow: hidden;
 }
 
 .settings-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(160px, 42%);
   gap: var(--astrbot-space-4-5);
-  align-items: center;
   min-height: 76px;
   padding: var(--astrbot-space-4);
   border-bottom: 1px solid var(--settings-divider);

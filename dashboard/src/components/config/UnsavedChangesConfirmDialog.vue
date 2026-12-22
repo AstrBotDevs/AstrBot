@@ -7,7 +7,7 @@
       </v-card-title>
       <v-card-text>
         <div class="message-text">{{ message }}</div>
-        <div class="action-hints">
+        <div class="action-hints d-flex">
           <span class="hint-item">{{ confirmHint }}</span>
           <span class="hint-item">{{ cancelHint }}</span>
           <span class="hint-item">{{ closeHint }}</span>
@@ -77,7 +77,6 @@ defineExpose({ open });
 }
 
 .action-hints {
-  display: flex;
   gap: 15px;
 }
 

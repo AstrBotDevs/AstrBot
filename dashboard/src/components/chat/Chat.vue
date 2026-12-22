@@ -26,7 +26,7 @@
     >
       <div class="sidebar-top">
         <div
-          class="chat-sidebar-brand"
+          class="chat-sidebar-brand d-flex align-center"
           :class="{ collapsed: isSidebarCollapsed }"
           data-tauri-drag-region
         >
@@ -42,7 +42,7 @@
           </div>
           <button
             v-if="isSidebarCollapsed"
-            class="chat-sidebar-brand-toggle chat-sidebar-rail-btn"
+            class="chat-sidebar-brand-toggle chat-sidebar-rail-btn cursor-pointer"
             type="button"
             :aria-label="t('core.navigation.expandSidebar')"
             @click.stop="toggleChatSidebar"
@@ -52,7 +52,7 @@
                 v-if="!pairedNavigation"
                 class="chat-sidebar-brand-logo chat-sidebar-brand-logo--collapsed"
               />
-              <PanelLeft :size="20" class="sidebar-panel-toggle-icon" />
+              <PanelLeft :size="20" class="sidebar-panel-toggle-icon flex-0-0" />
             </span>
           </button>
           <v-btn
@@ -65,7 +65,7 @@
             :aria-label="t('core.navigation.collapseSidebar')"
             @click.stop="toggleChatSidebar"
           >
-            <PanelLeft :size="20" class="sidebar-panel-toggle-icon" />
+            <PanelLeft :size="20" class="sidebar-panel-toggle-icon flex-0-0" />
           </v-btn>
         </div>
 
@@ -86,7 +86,7 @@
 
         <button
           v-if="isSidebarCollapsed"
-          class="new-chat-btn sidebar-provider-btn icon-only chat-sidebar-rail-btn"
+          class="new-chat-btn sidebar-provider-btn icon-only chat-sidebar-rail-btn cursor-pointer"
           :class="{ 'sidebar-workspace-btn--active': isProviderWorkspace }"
           type="button"
           :title="tm('actions.providerConfig')"
@@ -107,7 +107,7 @@
 
         <button
           v-if="isSidebarCollapsed"
-          class="new-chat-btn icon-only chat-sidebar-rail-btn"
+          class="new-chat-btn icon-only chat-sidebar-rail-btn cursor-pointer"
           type="button"
           :title="tm('actions.newChat')"
           @click="startNewChat"
@@ -144,11 +144,11 @@
           @delete-session="deleteProjectSession"
         />
 
-        <section class="sidebar-section session-list">
-          <div class="sidebar-section-header">
+        <section class="sidebar-section session-list d-flex flex-column pa-0">
+          <div class="sidebar-section-header d-flex align-center">
             <button
               type="button"
-              class="session-section-toggle d-inline-flex align-center ga-1"
+              class="session-section-toggle d-inline-flex align-center ga-1 cursor-pointer"
               :aria-expanded="sessionsExpanded"
               @click="sessionsExpanded = !sessionsExpanded"
             >
@@ -166,7 +166,7 @@
             v-for="session in sidebarSessions"
             v-show="sessionsExpanded"
             :key="session.session_id"
-            class="session-item"
+            class="session-item align-center w-100 position-relative text-left cursor-pointer"
             :class="{
               active:
                 !isProviderWorkspace &&
@@ -181,7 +181,7 @@
             @keydown.space.prevent="selectSession(session.session_id)"
           >
             <span class="session-title text-truncate">{{ sessionTitle(session) }}</span>
-            <div class="session-actions" @click.stop>
+            <div class="session-actions d-flex flex-shrink-0 align-center" @click.stop>
               <v-btn
                 icon
                 size="x-small"
@@ -227,7 +227,7 @@
         </section>
       </div>
 
-      <div class="sidebar-footer" :class="{ 'd-flex justify-center ga-2': isSidebarCollapsed }">
+      <div class="sidebar-footer mt-auto" :class="{ 'd-flex justify-center ga-2': isSidebarCollapsed }">
         <v-btn
           class="settings-btn"
           :class="{ 'icon-only': isSidebarCollapsed }"
@@ -278,7 +278,7 @@
     />
 
     <main
-      class="chat-main"
+      class="chat-main d-flex flex-column h-100 position-relative"
       :class="{
         'empty-chat': isEmptyChat,
         'has-side-panel':
@@ -292,15 +292,15 @@
       <transition name="drop-fade">
         <div
           v-if="isDragging && !isProviderWorkspace && !isOnboardingWorkspace"
-          class="chat-drop-overlay"
+          class="chat-drop-overlay align-center justify-center rounded-lg"
         >
-          <div class="chat-drop-overlay-content">
+          <div class="chat-drop-overlay-content flex-column align-center">
             <v-icon size="48" color="primary">mdi-cloud-upload</v-icon>
             <span class="chat-drop-text">{{ tm("input.dropToUpload") }}</span>
           </div>
         </div>
       </transition>
-      <section v-if="isProviderWorkspace" class="provider-workspace-shell">
+      <section v-if="isProviderWorkspace" class="provider-workspace-shell overflow-hidden">
         <ProviderChatCompletionPanel
           v-if="providerWorkspaceType === 'chat_completion'"
           class="provider-workspace-page"
@@ -314,7 +314,7 @@
         />
       </section>
 
-      <section v-else-if="isOnboardingWorkspace" class="onboarding-workspace-shell d-flex flex-column">
+      <section v-else-if="isOnboardingWorkspace" class="onboarding-workspace-shell d-flex flex-column overflow-hidden">
         <OnboardingSetup
           @model-saved="handleOnboardingModelSaved"
           @session-created="handleOnboardingSessionCreated"
@@ -380,7 +380,7 @@
           <button
             v-if="!workbenchVisible"
             type="button"
-            class="workbench-launcher"
+            class="workbench-launcher d-inline-flex align-center justify-center rounded-control cursor-pointer"
             :title="tm('workbench.title')"
             :aria-label="tm('workbench.title')"
             @click="workbench?.tabs.length ? (workbench.open = true) : openWorkbenchPage()"
@@ -471,7 +471,7 @@
         <section ref="composerShell" class="composer-shell">
           <button
             v-if="isAwayFromBottom && !shouldStickToBottom"
-            class="scroll-to-bottom"
+            class="scroll-to-bottom d-flex align-center justify-center rounded-circle cursor-pointer"
             type="button"
             :aria-label="tm('actions.scrollToBottom')"
             :title="tm('actions.scrollToBottom')"
@@ -479,7 +479,7 @@
           >
             <span
               v-if="currSessionId && isSessionRunning(currSessionId)"
-              class="scroll-running-dots"
+              class="scroll-running-dots d-flex"
               aria-hidden="true"
             >
               <span v-for="dot in 3" :key="dot" />
@@ -544,7 +544,7 @@
       }"
     >
       <button
-        class="thread-selection-button"
+        class="thread-selection-button rounded-pill"
         type="button"
         :disabled="threadSelection.message?.can_fork === false"
         :title="
@@ -2517,8 +2517,6 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
 
 .chat-sidebar-brand {
   min-height: 50px;
-  display: flex;
-  align-items: center;
   justify-content: space-between;
   gap: var(--astrbot-space-2-5);
   padding: 0 var(--astrbot-space-2-5) var(--astrbot-space-0-5);
@@ -2592,7 +2590,6 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
   border-radius: var(--astrbot-radius-navigation);
   background: transparent;
   color: var(--astrbot-color-on-surface);
-  cursor: pointer;
   display: grid;
   place-items: center;
   padding: 0;
@@ -2642,10 +2639,6 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
 .chat-sidebar-brand-toggle:focus-visible .sidebar-panel-toggle-icon {
   opacity: 1;
   visibility: visible;
-}
-
-.sidebar-panel-toggle-icon {
-  flex: 0 0 auto;
 }
 
 .new-chat-btn,
@@ -2737,8 +2730,6 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
 
 .sidebar-section-header {
   min-height: 24px;
-  display: flex;
-  align-items: center;
   padding: 0 var(--astrbot-space-2-5);
   color: var(--chat-section-label);
   font-size: var(--astrbot-font-size-sm);
@@ -2749,7 +2740,6 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
   min-height: 36px;
   color: inherit;
   font: inherit;
-  cursor: pointer;
 }
 
 .session-section-toggle:hover {
@@ -2766,27 +2756,19 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
 }
 
 .session-list {
-  padding: 0;
-  display: flex;
-  flex-direction: column;
   gap: var(--astrbot-space-0-5);
 }
 
 .session-item {
-  width: 100%;
   min-height: 30px;
   border: 0;
   border-radius: var(--astrbot-radius-navigation);
   background: transparent;
   color: inherit;
   display: flex;
-  align-items: center;
   gap: 7px;
   padding: var(--astrbot-space-1) var(--astrbot-space-2-5);
-  position: relative;
   box-sizing: border-box;
-  cursor: pointer;
-  text-align: left;
 }
 
 .session-item:hover {
@@ -2826,10 +2808,7 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
 }
 
 .session-actions {
-  display: flex;
-  align-items: center;
   gap: var(--astrbot-space-0-5);
-  flex-shrink: 0;
   opacity: 0;
   pointer-events: none;
   position: absolute;
@@ -2861,7 +2840,6 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
 }
 
 .sidebar-footer {
-  margin-top: auto;
   padding: var(--astrbot-space-2-5) var(--astrbot-space-4) var(--astrbot-space-3-5);
 }
 
@@ -2874,23 +2852,17 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
 .chat-main {
   flex: 1;
   min-width: 0;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  position: relative;
   box-sizing: border-box;
 }
 
 .provider-workspace-shell {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
 }
 
 .onboarding-workspace-shell {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
 }
 
 .provider-workspace-page {
@@ -2916,17 +2888,12 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
   z-index: 100;
   pointer-events: none;
   display: flex;
-  align-items: center;
-  justify-content: center;
   background-color: rgba(var(--v-theme-primary), 0.12);
   border: 2px dashed rgba(var(--v-theme-primary), 0.45);
-  border-radius: var(--astrbot-radius-xl);
 }
 
 .chat-drop-overlay-content {
   display: flex;
-  flex-direction: column;
-  align-items: center;
   gap: var(--astrbot-space-2);
 }
 
@@ -2953,14 +2920,9 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
   gap: 28px;
 }
 .workbench-launcher {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 30px;
   height: 30px;
-  border-radius: var(--astrbot-radius-control);
   color: var(--astrbot-color-on-surface);
-  cursor: pointer;
   -webkit-app-region: no-drag;
 }
 .workbench-launcher:hover {
@@ -3040,7 +3002,6 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
   min-height: 34px;
   padding: 0 var(--astrbot-space-3-5);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
-  border-radius: var(--astrbot-radius-pill);
   background: var(--astrbot-color-surface);
   color: var(--astrbot-color-on-surface);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
@@ -3065,14 +3026,9 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
   z-index: 2;
   width: 36px;
   height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   border: 1px solid var(--astrbot-color-outline);
-  border-radius: 50%;
   background: var(--astrbot-color-surface);
   color: var(--astrbot-color-on-surface);
-  cursor: pointer;
   pointer-events: auto;
 }
 
@@ -3081,7 +3037,6 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
 }
 
 .scroll-running-dots {
-  display: flex;
   gap: 3px;
 }
 

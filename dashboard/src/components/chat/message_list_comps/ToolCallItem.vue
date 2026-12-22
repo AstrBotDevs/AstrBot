@@ -1,7 +1,7 @@
 <template>
   <div class="tool-call-item">
     <button
-      class="tool-call-line d-inline-flex align-center ga-2"
+      class="tool-call-line d-inline-flex align-center ga-2 pa-0 cursor-pointer"
       type="button"
       :aria-expanded="isExpanded"
       @click="toggleExpanded"
@@ -42,12 +42,10 @@ const toggleExpanded = () => {
 <style lang="scss" scoped>
 .tool-call-line {
   border: 0;
-  padding: 0;
   background: transparent;
   font: inherit;
   line-height: inherit;
   color: rgba(var(--v-theme-on-surface), 0.7);
-  cursor: pointer;
   user-select: none;
   transition:
     color 0.2s ease,

@@ -1,16 +1,16 @@
 <template>
-    <div class="settings-page d-flex flex-column">
+    <div class="settings-page d-flex flex-column h-100">
         <header class="settings-page__header">
-            <h1 class="settings-page__title">{{ tm('page.title') }}</h1>
+            <h1 class="settings-page__title ma-0">{{ tm('page.title') }}</h1>
         </header>
 
-        <div class="settings-layout">
+        <div class="settings-layout align-stretch">
             <nav class="settings-nav" :aria-label="tm('page.title')">
                 <button
                     v-for="item in settingsNavItems"
                     :key="item.id"
                     type="button"
-                    class="settings-nav__item"
+                    class="settings-nav__item d-flex align-center position-relative rounded-control text-left"
                     :class="{
                         'settings-nav__item--active': activeSettingsSection === item.id,
                         'settings-nav__item--divider': item.dividerBefore
@@ -23,11 +23,11 @@
                 </button>
             </nav>
 
-            <main class="settings-main pe-3">
+            <main class="settings-main pe-3 h-100 overflow-y-auto">
             <v-form ref="systemConfigForm" @submit.prevent>
                 <v-slide-y-reverse-transition>
-                    <div v-if="systemConfigRestartRequired" class="system-config-restart-bar" role="status">
-                        <div class="system-config-restart-bar__inner d-flex justify-space-between">
+                    <div v-if="systemConfigRestartRequired" class="system-config-restart-bar rounded-card" role="status">
+                        <div class="system-config-restart-bar__inner d-flex justify-space-between w-100">
                             <div class="system-config-restart-bar__message d-flex align-center ga-2">
                                 <v-icon size="18">mdi-alert-circle</v-icon>
                                 <span>{{ tm('systemConfig.restartRequired') }}</span>
@@ -35,7 +35,7 @@
                             <v-btn
                                 size="small"
                                 variant="tonal"
-                                class="system-config-restart-bar__button"
+                                class="system-config-restart-bar__button flex-0-0"
                                 @click="restartAstrBot"
                             >
                                 <v-icon class="mr-1" size="17">mdi-restart</v-icon>
@@ -72,7 +72,7 @@
                                         class="timezone-time-preview d-flex flex-wrap"
                                     >
                                         <span
-                                            class="timezone-time-preview__item"
+                                            class="timezone-time-preview__item text-no-wrap"
                                         >
                                             {{ tm('systemConfig.timePreview.label') }} ·
                                             {{ timezoneTimePreview.offsetLabel }} {{ timezoneTimePreview.localTime }}
@@ -98,13 +98,13 @@
                         <div class="settings-section__title">{{ tm('sections.appearance.title') }}</div>
                     </div>
                     <div class="settings-section__content">
-                        <div class="settings-list-card">
+                        <div class="settings-list-card overflow-hidden rounded-card">
                             <div class="settings-item">
                                 <div class="settings-item__label">
-                                    <div class="settings-item__title">{{ tm('chatNavigation.title') }}</div>
+                                    <div class="settings-item__title d-flex align-center">{{ tm('chatNavigation.title') }}</div>
                                     <div class="settings-item__subtitle">{{ tm('chatNavigation.subtitle') }}</div>
                                 </div>
-                                <div class="settings-item__control">
+                                <div class="settings-item__control d-flex align-center">
                                     <v-switch
                                         :model-value="customizer.chatNavigationInSidebar"
                                         @update:model-value="customizer.SET_CHAT_NAVIGATION_IN_SIDEBAR(Boolean($event))"
@@ -118,11 +118,11 @@
                             </div>
                             <div class="settings-item settings-item--color">
                                 <div class="settings-item__label">
-                                    <div class="settings-item__title">{{ tm('theme.customize.title') }}</div>
+                                    <div class="settings-item__title d-flex align-center">{{ tm('theme.customize.title') }}</div>
                                     <div class="settings-item__subtitle">{{ tm('theme.subtitle') }}</div>
                                 </div>
-                                <div class="settings-item__control settings-item__control--wide">
-                                    <div class="color-controls d-flex align-center">
+                                <div class="settings-item__control settings-item__control--wide d-flex align-center">
+                                    <div class="color-controls d-flex align-center flex-wrap">
                                         <v-text-field
                                             v-model="primaryColor"
                                             type="color"
@@ -172,25 +172,25 @@
                             </div>
                         </template>
 
-                        <div class="settings-list-card">
+                        <div class="settings-list-card overflow-hidden rounded-card">
                             <div class="settings-item settings-item--stack settings-item--proxy">
                                 <div class="settings-item__label">
-                                    <div class="settings-item__title">{{ tm('network.pypiMirror.title') }}</div>
+                                    <div class="settings-item__title d-flex align-center">{{ tm('network.pypiMirror.title') }}</div>
                                     <div class="settings-item__subtitle">{{ tm('network.pypiMirror.subtitle') }}</div>
                                 </div>
-                                <div class="settings-item__control settings-item__control--proxy">
+                                <div class="settings-item__control settings-item__control--proxy d-flex align-center">
                                     <PypiMirrorSelector v-model="systemConfigData.pypi_index_url" />
                                 </div>
                             </div>
                         </div>
 
-                        <div class="settings-list-card">
+                        <div class="settings-list-card overflow-hidden rounded-card">
                             <div class="settings-item settings-item--stack settings-item--proxy">
                                 <div class="settings-item__label">
-                                    <div class="settings-item__title">{{ tm('network.githubProxy.title') }}</div>
+                                    <div class="settings-item__title d-flex align-center">{{ tm('network.githubProxy.title') }}</div>
                                     <div class="settings-item__subtitle">{{ tm('network.githubProxy.subtitle') }}</div>
                                 </div>
-                                <div class="settings-item__control settings-item__control--proxy">
+                                <div class="settings-item__control settings-item__control--proxy d-flex align-center">
                                     <ProxySelector />
                                 </div>
                             </div>
@@ -226,13 +226,13 @@
                         <div class="settings-section__title">{{ tm('sections.maintenance.title') }}</div>
                     </div>
                     <div class="settings-section__content">
-                        <div class="settings-list-card">
+                        <div class="settings-list-card overflow-hidden rounded-card">
                             <div class="settings-item">
                                 <div class="settings-item__label">
-                                    <div class="settings-item__title">{{ tm('system.onboarding.title') }}</div>
+                                    <div class="settings-item__title d-flex align-center">{{ tm('system.onboarding.title') }}</div>
                                     <div class="settings-item__subtitle">{{ tm('system.onboarding.subtitle') }}</div>
                                 </div>
-                                <div class="settings-item__control">
+                                <div class="settings-item__control d-flex align-center">
                                     <v-btn color="primary" variant="tonal" prepend-icon="mdi-restart" to="/chat/onboarding">
                                         {{ tm('system.onboarding.button') }}
                                     </v-btn>
@@ -241,10 +241,10 @@
 
                             <div class="settings-item">
                                 <div class="settings-item__label">
-                                    <div class="settings-item__title">{{ tm('system.backup.title') }}</div>
+                                    <div class="settings-item__title d-flex align-center">{{ tm('system.backup.title') }}</div>
                                     <div class="settings-item__subtitle">{{ tm('system.backup.subtitle') }}</div>
                                 </div>
-                                <div class="settings-item__control">
+                                <div class="settings-item__control d-flex align-center">
                                     <v-btn color="primary" variant="tonal" @click="openBackupDialog">
                                         <v-icon class="mr-2">mdi-backup-restore</v-icon>
                                         {{ tm('system.backup.button') }}
@@ -254,20 +254,20 @@
 
                             <div class="settings-item">
                                 <div class="settings-item__label">
-                                    <div class="settings-item__title">{{ tm('system.diagnostics.title') }}</div>
+                                    <div class="settings-item__title d-flex align-center">{{ tm('system.diagnostics.title') }}</div>
                                     <div class="settings-item__subtitle">{{ tm('system.diagnostics.subtitle') }}</div>
                                 </div>
-                                <div class="settings-item__control">
+                                <div class="settings-item__control d-flex align-center">
                                     <LogExportButton />
                                 </div>
                             </div>
 
                             <div class="settings-item">
                                 <div class="settings-item__label">
-                                    <div class="settings-item__title">{{ tm('system.restart.title') }}</div>
+                                    <div class="settings-item__title d-flex align-center">{{ tm('system.restart.title') }}</div>
                                     <div class="settings-item__subtitle">{{ tm('system.restart.subtitle') }}</div>
                                 </div>
-                                <div class="settings-item__control">
+                                <div class="settings-item__control d-flex align-center">
                                     <v-btn color="error" variant="tonal" @click="restartAstrBot">
                                         <v-icon class="mr-2">mdi-restart</v-icon>
                                         {{ tm('system.restart.button') }}
@@ -283,10 +283,10 @@
                         <div class="settings-section__title">{{ tm('sections.openapi.title') }}</div>
                     </div>
                     <div class="settings-section__content">
-                        <div class="settings-list-card">
+                        <div class="settings-list-card overflow-hidden rounded-card">
                             <div class="settings-item settings-item--stack">
                                 <div class="settings-item__label">
-                                    <div class="settings-item__title">
+                                    <div class="settings-item__title d-flex align-center">
                                         <span>{{ tm('apiKey.manageTitle') }}</span>
                                         <v-tooltip location="top">
                                             <template #activator="{ props }">
@@ -311,7 +311,7 @@
                                 </div>
 
                                 <div class="api-key-panel">
-                                    <div class="api-key-create-row">
+                                    <div class="api-key-create-row align-center">
                                         <v-text-field
                                             v-model="newApiKeyName"
                                             :label="tm('apiKey.name')"
@@ -349,7 +349,7 @@
                                     </v-alert>
 
                                     <div class="text-caption text-medium-emphasis mb-1">{{ tm('apiKey.scopes') }}</div>
-                                    <div class="api-key-scope-list mb-3">
+                                    <div class="api-key-scope-list mb-3 overflow-hidden rounded-card">
                                         <div
                                             v-for="scope in availableScopes"
                                             :key="scope.value"
@@ -373,7 +373,7 @@
                                                 v-if="scope.children?.length && newApiKeyScopes.includes(scope.value)"
                                                 class="api-key-subscope-list"
                                             >
-                                                <div class="api-key-subscope-heading">
+                                                <div class="api-key-subscope-heading text-uppercase">
                                                     {{ tm('apiKey.sensitiveSubscope') }}
                                                 </div>
                                                 <v-checkbox
@@ -413,10 +413,10 @@
                                                 <v-icon class="mr-1">mdi-content-copy</v-icon>{{ tm('apiKey.copy') }}
                                             </v-btn>
                                         </div>
-                                        <code class="api-key-plain">{{ createdApiKeyPlaintext }}</code>
+                                        <code class="api-key-plain d-block">{{ createdApiKeyPlaintext }}</code>
                                     </v-alert>
 
-                                    <div class="settings-table-wrap">
+                                    <div class="settings-table-wrap w-100 overflow-x-auto rounded-card">
                                         <v-table density="compact">
                                             <thead>
                                                 <tr>
@@ -489,17 +489,17 @@
                         <div class="settings-section__title">{{ tm('sections.resources.title') }}</div>
                     </div>
                     <div class="settings-section__content">
-                        <div class="settings-list-card">
+                        <div class="settings-list-card overflow-hidden rounded-card">
                             <div
                                 v-for="item in resourceItems"
                                 :key="item.key"
                                 class="settings-item"
                             >
                                 <div class="settings-item__label">
-                                    <div class="settings-item__title">{{ item.title }}</div>
+                                    <div class="settings-item__title d-flex align-center">{{ item.title }}</div>
                                     <div class="settings-item__subtitle">{{ item.subtitle }}</div>
                                 </div>
-                                <div class="settings-item__control">
+                                <div class="settings-item__control d-flex align-center">
                                     <v-btn variant="tonal" @click="item.action()">
                                         <v-icon class="mr-2">{{ item.icon }}</v-icon>
                                         {{ item.title }}
@@ -1204,7 +1204,6 @@ onUnmounted(() => {
     --settings-border: rgba(17, 24, 39, 0.13);
     --settings-divider: rgba(17, 24, 39, 0.09);
     width: min(100%, 940px);
-    height: 100%;
     margin: 0 auto;
     padding: 36px 18px 8px;
 }
@@ -1214,7 +1213,6 @@ onUnmounted(() => {
 }
 
 .settings-page__title {
-    margin: 0;
     color: var(--astrbot-color-on-surface);
     font-size: 1.72rem;
     font-weight: 780;
@@ -1227,15 +1225,12 @@ onUnmounted(() => {
     grid-template-columns: 126px minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     gap: 34px;
-    align-items: stretch;
     flex: 1;
     min-height: 0;
 }
 
 .settings-main {
     min-width: 0;
-    height: 100%;
-    overflow-y: auto;
 }
 
 .settings-nav {
@@ -1250,15 +1245,11 @@ onUnmounted(() => {
 }
 
 .settings-nav__item {
-    position: relative;
-    display: flex;
-    align-items: center;
     gap: var(--astrbot-space-2);
     width: 100%;
     min-height: 34px;
     padding: 6px 9px 6px 12px;
     border: 0;
-    border-radius: var(--astrbot-radius-control);
     background: transparent;
     color: rgba(var(--v-theme-on-surface), 0.64);
     cursor: pointer;
@@ -1266,7 +1257,6 @@ onUnmounted(() => {
     font-size: 0.84rem;
     font-weight: 680;
     line-height: 1.25;
-    text-align: left;
     text-decoration: none;
 }
 
@@ -1332,9 +1322,7 @@ onUnmounted(() => {
 }
 
 .settings-list-card {
-    overflow: hidden;
     border: 1px solid var(--settings-border);
-    border-radius: var(--astrbot-radius-card);
     background: var(--astrbot-color-surface);
     box-shadow: none;
 }
@@ -1375,8 +1363,6 @@ onUnmounted(() => {
 }
 
 .settings-item__title {
-    display: flex;
-    align-items: center;
     color: var(--astrbot-color-on-surface);
     font-size: 0.88rem;
     font-weight: var(--astrbot-weight-bold);
@@ -1392,8 +1378,6 @@ onUnmounted(() => {
 }
 
 .settings-item__control {
-    display: flex;
-    align-items: center;
     justify-content: flex-end;
     min-width: 0;
     width: 100%;
@@ -1464,7 +1448,6 @@ onUnmounted(() => {
     font-size: 0.72rem;
     font-weight: var(--astrbot-weight-semibold);
     line-height: 1.3;
-    white-space: nowrap;
 }
 
 .system-config-group :deep(.v-card) {
@@ -1507,7 +1490,6 @@ onUnmounted(() => {
     display: grid;
     grid-template-columns: minmax(150px, 1fr) minmax(118px, 160px) auto;
     gap: var(--astrbot-space-2);
-    align-items: center;
     margin-bottom: var(--astrbot-space-2-5);
 }
 
@@ -1540,9 +1522,7 @@ onUnmounted(() => {
 }
 
 .api-key-scope-list {
-    overflow: hidden;
     border: 1px solid var(--settings-border);
-    border-radius: var(--astrbot-radius-card);
 }
 
 .api-key-scope-item {
@@ -1590,11 +1570,9 @@ onUnmounted(() => {
     font-size: 0.72rem;
     font-weight: var(--astrbot-weight-bold);
     letter-spacing: 0.04em;
-    text-transform: uppercase;
 }
 
 .api-key-plain {
-    display: block;
     margin-top: var(--astrbot-space-2);
     word-break: break-all;
 }
@@ -1610,10 +1588,7 @@ onUnmounted(() => {
 }
 
 .settings-table-wrap {
-    width: 100%;
-    overflow-x: auto;
     border: 1px solid var(--settings-border);
-    border-radius: var(--astrbot-radius-card);
 }
 
 .settings-table-wrap :deep(.v-table) {
@@ -1639,7 +1614,6 @@ onUnmounted(() => {
 }
 
 .color-controls {
-    flex-wrap: wrap;
     gap: var(--astrbot-space-2-5);
     justify-content: flex-end;
 }
@@ -1671,7 +1645,6 @@ onUnmounted(() => {
     z-index: 30;
     width: min(420px, calc(100vw - 48px));
     border: 0;
-    border-radius: var(--astrbot-radius-card);
     background:
         linear-gradient(rgba(var(--v-theme-on-surface), 0.055), rgba(var(--v-theme-on-surface), 0.055)),
         rgba(var(--v-theme-surface), 0.74);
@@ -1683,7 +1656,6 @@ onUnmounted(() => {
 .system-config-restart-bar__inner {
     align-items: center;
     gap: var(--astrbot-space-4);
-    width: 100%;
     min-height: 48px;
     padding: var(--astrbot-space-2) var(--astrbot-space-3) var(--astrbot-space-2) var(--astrbot-space-4);
 }
@@ -1701,7 +1673,6 @@ onUnmounted(() => {
 }
 
 .system-config-restart-bar__button {
-    flex: 0 0 auto;
     min-height: 32px;
     border: 0;
     border-radius: var(--astrbot-radius-control);

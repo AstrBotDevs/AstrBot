@@ -31,10 +31,10 @@ const author = computed(() => {
 
 <template>
   <v-card class="plugin-card" variant="flat" :ripple="false">
-    <div class="plugin-layout">
+    <div class="plugin-layout h-100">
       <img class="logo" :src="logo" alt="" @error="failedLogo = logo" />
       <div class="summary">
-        <div class="heading">
+        <div class="heading justify-space-between">
           <div class="identity">
             <span
               class="name"
@@ -71,7 +71,7 @@ const author = computed(() => {
       <div v-if="$slots.platforms" class="platforms">
         <slot name="platforms" />
       </div>
-      <div class="footer">
+      <div class="footer justify-space-between">
         <div class="metadata">
           <slot name="metadata" />
         </div>
@@ -112,7 +112,6 @@ const author = computed(() => {
   grid-template-rows: 1fr auto;
   gap: var(--astrbot-space-3-5);
   padding: var(--astrbot-space-4);
-  height: 100%;
 }
 
 .logo {
@@ -138,11 +137,6 @@ const author = computed(() => {
   display: flex;
   align-items: center;
   gap: var(--astrbot-space-2);
-}
-
-.heading,
-.footer {
-  justify-content: space-between;
 }
 
 .identity {

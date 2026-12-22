@@ -45,7 +45,7 @@ function onSubmit() {
     @keyup.enter="onSubmit"
   ></v-text-field>
 
-  <div class="totp-actions mt-1">
+  <div class="totp-actions mt-1 align-center justify-space-between">
     <v-checkbox
       :model-value="props.trustDevice"
       :label="t('totp.trustDevice')"
@@ -77,8 +77,6 @@ function onSubmit() {
 <style lang="scss" scoped>
 .totp-actions {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: var(--astrbot-space-2);
 }
 </style>

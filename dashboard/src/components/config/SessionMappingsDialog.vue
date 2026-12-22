@@ -283,7 +283,7 @@
               </v-btn-toggle>
               <p
                 v-if="!targets.length"
-                class="mapping-editor__empty text-medium-emphasis"
+                class="mapping-editor__empty text-medium-emphasis text-center"
               >
                 {{ tm("selectTargetsHint") }}
               </p>
@@ -752,7 +752,6 @@ watch(
 }
 .mapping-editor__empty {
   padding: 40px 0;
-  text-align: center;
 }
 .mapping-profile {
   max-width: 600px;

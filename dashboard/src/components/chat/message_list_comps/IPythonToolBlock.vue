@@ -5,7 +5,7 @@
             <div class="mb-3">
                 <div v-if="shikiReady && code" class="code-highlighted"
                     v-html="highlightedCode"></div>
-                <pre v-else class="code-fallback"
+                <pre v-else class="code-fallback overflow-x-auto ma-0"
                     :class="{ 'dark-theme': isDark }">{{ code || 'No code available' }}</pre>
             </div>
 
@@ -14,7 +14,7 @@
                 <div class="result-label">
                     {{ tm('ipython.output') }}:
                 </div>
-                <pre class="result-content"
+                <pre class="result-content overflow-x-auto overflow-y-auto ma-0"
                     :class="{ 'dark-theme': isDark }">{{ formattedResult }}</pre>
             </div>
         </div>
@@ -147,10 +147,8 @@ onMounted(async () => {
 }
 
 .code-fallback {
-    margin: 0;
     padding: var(--astrbot-space-3);
     border-radius: var(--astrbot-radius-sm);
-    overflow-x: auto;
     font-size: var(--astrbot-font-size-sm);
     line-height: 1.5;
     background-color: #f5f5f5;
@@ -169,15 +167,12 @@ onMounted(async () => {
 }
 
 .result-content {
-    margin: 0;
     padding: var(--astrbot-space-3);
     border-radius: var(--astrbot-radius-sm);
-    overflow-x: auto;
     font-size: var(--astrbot-font-size-sm);
     line-height: 1.5;
     background-color: #f5f5f5;
     max-height: 300px;
-    overflow-y: auto;
 }
 
 .result-content.dark-theme {

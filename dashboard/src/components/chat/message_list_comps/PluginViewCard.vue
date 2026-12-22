@@ -1,5 +1,5 @@
 <template>
-  <div class="plugin-view-card" :class="{ 'workbench-view': workbench }">
+  <div class="plugin-view-card overflow-hidden" :class="{ 'workbench-view': workbench }">
     <iframe
       v-if="srcdoc"
       ref="frame"
@@ -189,7 +189,6 @@ onBeforeUnmount(() => {
 <style lang="scss" scoped>
 .plugin-view-card {
   margin: var(--astrbot-space-3) 0;
-  overflow: hidden;
   background: transparent;
 }
 iframe {

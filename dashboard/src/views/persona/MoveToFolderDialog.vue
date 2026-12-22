@@ -11,7 +11,7 @@
                 </p>
 
                 <!-- 文件夹选择树 -->
-                <div class="folder-select-tree">
+                <div class="folder-select-tree overflow-y-auto rounded-md">
                     <v-list density="compact" nav class="tree-list">
                         <!-- 根目录选项 -->
                         <v-list-item :active="selectedFolderId === null" @click="selectFolder(null)" rounded="lg"
@@ -190,9 +190,7 @@ export default defineComponent({
 <style lang="scss" scoped>
 .folder-select-tree {
     max-height: 400px;
-    overflow-y: auto;
     border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-    border-radius: var(--astrbot-radius-md);
 }
 
 .tree-list {

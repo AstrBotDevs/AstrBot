@@ -38,8 +38,8 @@ defineEmits(["toggle", "configure"]);
 </script>
 
 <template>
-  <div class="capability-list" role="group" :aria-label="title">
-    <div v-if="loading || items.length === 0" class="capability-list__empty d-flex align-center justify-center">
+  <div class="capability-list overflow-hidden rounded-md" role="group" :aria-label="title">
+    <div v-if="loading || items.length === 0" class="capability-list__empty d-flex align-center justify-center text-center">
       <v-progress-circular v-if="loading" indeterminate size="18" width="2" />
       <span v-else>{{ emptyText }}</span>
     </div>
@@ -63,7 +63,7 @@ defineEmits(["toggle", "configure"]);
           />
         </template>
 
-        <v-list-item-title class="capability-list__item-title">
+        <v-list-item-title class="capability-list__item-title d-flex flex-wrap align-center">
           <span>{{ item.name }}</span>
           <v-chip v-if="item.badge" size="x-small" variant="tonal">
             {{ item.badge }}
@@ -112,9 +112,7 @@ defineEmits(["toggle", "configure"]);
 <style lang="scss" scoped>
 .capability-list {
   min-width: 0;
-  overflow: hidden;
   border: 1px solid var(--astrbot-color-outline);
-  border-radius: var(--astrbot-radius-md);
   background: var(--astrbot-color-surface);
 }
 
@@ -130,9 +128,6 @@ defineEmits(["toggle", "configure"]);
 }
 
 .capability-list__item-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   font-size: 0.8rem;
   gap: var(--astrbot-space-2);
   white-space: normal;
@@ -152,6 +147,5 @@ defineEmits(["toggle", "configure"]);
   color: var(--astrbot-color-on-surface);
   font-size: 0.76rem;
   opacity: 0.55;
-  text-align: center;
 }
 </style>

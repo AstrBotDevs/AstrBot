@@ -25,19 +25,19 @@
         </v-card-title>
 
         <v-card-text class="pa-0 selector-content">
-          <div class="selector-layout">
+          <div class="selector-layout d-flex">
             <!-- 左侧文件夹树 -->
-            <div v-if="!isCompactLayout && hasFolders" class="folder-sidebar">
+            <div v-if="!isCompactLayout && hasFolders" class="folder-sidebar flex-shrink-0 overflow-y-auto rounded-md">
               <div
                 class="sidebar-header d-flex align-center justify-space-between"
               >
                 <span>文件夹</span>
               </div>
-              <div class="tree-list">
+              <div class="tree-list d-flex flex-column">
                 <!-- 根目录 -->
                 <button
                   type="button"
-                  class="folder-tree-root"
+                  class="folder-tree-root d-flex align-center w-100 text-left cursor-pointer"
                   :class="{
                     'folder-tree-root--active': currentFolderId === null,
                   }"
@@ -69,7 +69,7 @@
             <div class="items-panel d-flex flex-column">
               <div
                 v-if="isCompactLayout && hasFolders"
-                class="mobile-folder-bar px-4 py-2"
+                class="mobile-folder-bar px-4 py-2 d-flex align-center"
               >
                 <v-btn
                   icon="mdi-arrow-left"
@@ -94,7 +94,7 @@
               </div>
 
               <!-- 面包屑导航 -->
-              <div v-if="hasFolders" class="breadcrumb-bar px-4 py-3">
+              <div v-if="hasFolders" class="breadcrumb-bar px-4 py-3 d-flex align-center">
                 <v-breadcrumbs
                   :items="breadcrumbItems"
                   density="compact"
@@ -119,7 +119,7 @@
               </div>
 
               <!-- 项目列表 -->
-              <div class="items-list">
+              <div class="items-list overflow-y-auto">
                 <v-progress-linear
                   v-if="itemsLoading"
                   indeterminate
@@ -216,7 +216,7 @@
                       currentSubFolders.length === 0 &&
                       currentItems.length === 0
                     "
-                    class="empty-state text-center py-12"
+                    class="empty-state text-center py-12 d-flex flex-column align-center justify-center"
                   >
                     <v-icon size="64" color="grey-lighten-2"
                       >mdi-folder-open-outline</v-icon
@@ -557,7 +557,6 @@ export default defineComponent({
 }
 
 .selector-layout {
-  display: flex;
   height: 100%;
   min-width: 0;
 }
@@ -571,9 +570,6 @@ export default defineComponent({
 .folder-sidebar {
   width: 232px;
   margin: var(--astrbot-space-2) 0 var(--astrbot-space-2) var(--astrbot-space-6);
-  overflow-y: auto;
-  flex-shrink: 0;
-  border-radius: var(--astrbot-radius-md);
   background: rgba(var(--v-theme-on-surface), 0.025);
 }
 
@@ -593,14 +589,11 @@ export default defineComponent({
 .breadcrumb-bar {
   background-color: transparent;
   min-height: 44px;
-  display: flex;
-  align-items: center;
   color: var(--astrbot-color-subtle);
 }
 
 .items-list {
   flex: 1;
-  overflow-y: auto;
 }
 
 .items-content {
@@ -609,8 +602,6 @@ export default defineComponent({
 }
 
 .mobile-folder-bar {
-  display: flex;
-  align-items: center;
   gap: var(--astrbot-space-2);
 }
 
@@ -620,26 +611,19 @@ export default defineComponent({
 }
 
 .tree-list {
-  display: flex;
-  flex-direction: column;
   gap: var(--astrbot-space-0-5);
   padding: var(--astrbot-space-0-5) var(--astrbot-space-2) var(--astrbot-space-2-5);
 }
 
 .folder-tree-root {
-  display: flex;
-  align-items: center;
-  width: 100%;
   height: 30px;
   padding: 0 var(--astrbot-space-4);
   border: 0;
   border-radius: var(--astrbot-radius-sm);
   background: transparent;
   color: inherit;
-  cursor: pointer;
   font: inherit;
   font-size: var(--astrbot-font-size-md);
-  text-align: left;
 }
 
 .folder-tree-root:hover,
@@ -689,10 +673,6 @@ export default defineComponent({
 }
 
 .empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
   min-height: 200px;
 }
 

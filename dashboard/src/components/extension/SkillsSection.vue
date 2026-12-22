@@ -183,11 +183,11 @@
                 </div>
               </template>
 
-              <div class="skill-description text-body-2 text-medium-emphasis">
+              <div class="skill-description text-body-2 text-medium-emphasis overflow-hidden">
                 {{ skill.description || tm("skills.noDescription") }}
               </div>
 
-              <div class="skill-path text-caption text-medium-emphasis">
+              <div class="skill-path text-caption text-medium-emphasis overflow-hidden">
                 <v-icon size="small" class="me-1">mdi-file-document</v-icon>
                 {{ tm("skills.path") }}: {{ skill.path }}
               </div>
@@ -508,9 +508,9 @@
     <v-dialog v-model="uploadDialog" max-width="880px" :persistent="uploading">
       <v-card class="skills-upload-dialog">
         <v-card-title
-          class="text-h3 pa-4 pb-0 pl-6 skills-upload-dialog__header"
+          class="text-h3 pa-4 pb-0 pl-6 skills-upload-dialog__header align-start"
         >
-          <div class="skills-upload-dialog__heading">
+          <div class="skills-upload-dialog__heading text-wrap">
             <div>
               {{ tm("skills.uploadDialogTitle") }}
             </div>
@@ -526,12 +526,12 @@
 
         <v-card-text class="skills-upload-dialog__body px-6 pb-5 pt-2">
           <p
-            class="skills-upload-dialog__description skills-upload-dialog__description--body"
+            class="skills-upload-dialog__description skills-upload-dialog__description--body text-wrap"
           >
             {{ tm("skills.uploadHint") }}
           </p>
 
-          <div class="skills-upload-structure-note d-flex align-center">
+          <div class="skills-upload-structure-note d-flex align-center rounded-lg">
             <v-icon size="18">mdi-information-outline</v-icon>
             <span>{{ tm("skills.structureRequirement") }}</span>
           </div>
@@ -558,7 +558,7 @@
           </div>
 
           <div
-            class="skills-dropzone"
+            class="skills-dropzone text-center cursor-pointer"
             :class="{ 'skills-dropzone--dragover': isUploadDragging }"
             role="button"
             tabindex="0"
@@ -570,7 +570,7 @@
             @dragleave.prevent="isUploadDragging = false"
             @drop.prevent="handleUploadDrop"
           >
-            <div class="skills-dropzone__icon d-flex align-center justify-center">
+            <div class="skills-dropzone__icon d-flex align-center justify-center rounded-card">
               <v-icon size="34">mdi-folder-zip-outline</v-icon>
             </div>
             <div class="text-h6 font-weight-medium">
@@ -647,7 +647,7 @@
             </v-chip>
           </div>
 
-          <div v-if="uploadItems.length > 0" class="skills-upload-list">
+          <div v-if="uploadItems.length > 0" class="skills-upload-list overflow-hidden rounded-card">
             <div class="skills-upload-list__header">
               <span>{{ tm("skills.fileListTitle") }}</span>
             </div>
@@ -665,7 +665,7 @@
                   {{ item.validationMessage }}
                 </div>
               </div>
-              <div class="skills-upload-row__actions">
+              <div class="skills-upload-row__actions d-flex">
                 <v-chip
                   size="small"
                   variant="flat"
@@ -683,13 +683,13 @@
               </div>
             </div>
           </div>
-          <div v-else class="skills-upload-empty">
+          <div v-else class="skills-upload-empty rounded-card text-center">
             {{ tm("skills.fileListEmpty") }}
           </div>
         </v-card-text>
 
         <v-card-actions
-          class="skills-upload-dialog__actions justify-end px-6 pb-3 pt-2"
+          class="skills-upload-dialog__actions d-flex justify-end px-6 pb-3 pt-2 flex-0-0"
         >
           <v-btn
             class="skills-upload-dialog__action-btn"
@@ -796,7 +796,7 @@
     >
       <v-card class="skill-editor-dialog">
         <v-card-title
-          class="text-h3 pa-4 pb-0 pl-6 skill-editor-dialog__header"
+          class="text-h3 pa-4 pb-0 pl-6 skill-editor-dialog__header d-flex align-start"
         >
           <div>
             <div>
@@ -813,7 +813,7 @@
 
         <v-card-text class="skill-editor-dialog__body">
           <div class="skill-editor">
-            <div class="skill-editor__files d-flex flex-column">
+            <div class="skill-editor__files d-flex flex-column overflow-hidden">
               <div class="skill-editor__files-header align-center d-flex ga-2">
                 <v-btn
                   icon="mdi-arrow-up"
@@ -833,11 +833,11 @@
                 color="primary"
               />
 
-              <div v-else class="skill-editor__file-list d-flex flex-column">
+              <div v-else class="skill-editor__file-list d-flex flex-column overflow-y-auto">
                 <button
                   v-for="entry in editorDialog.entries"
                   :key="`${entry.type}:${entry.path}`"
-                  class="skill-editor__file-row"
+                  class="skill-editor__file-row align-center rounded-md text-left"
                   :class="{
                     'skill-editor__file-row--active':
                       editorDialog.filePath === entry.path,
@@ -889,7 +889,7 @@
                 {{ editorDialog.error }}
               </v-alert>
 
-              <div class="skill-editor__monaco">
+              <div class="skill-editor__monaco flex-fill position-relative overflow-hidden">
                 <VueMonacoEditor
                   v-model:value="editorDialog.content"
                   :theme="editorTheme"
@@ -935,7 +935,7 @@
           tm("skills.neoPayloadTitle")
         }}</v-card-title>
         <v-card-text>
-          <pre class="payload-preview">{{ payloadDialog.content }}</pre>
+          <pre class="payload-preview overflow-auto rounded-md">{{ payloadDialog.content }}</pre>
         </v-card-text>
         <v-card-actions class="d-flex justify-end">
           <v-btn variant="text" @click="payloadDialog.show = false">{{
@@ -2351,7 +2351,6 @@ export default {
   display: -webkit-box;
   -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .skill-path {
@@ -2359,7 +2358,6 @@ export default {
   -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
   margin-top: var(--astrbot-space-1-5);
-  overflow: hidden;
   word-break: break-all;
 }
 
@@ -2369,8 +2367,6 @@ export default {
 }
 
 .skill-editor-dialog__header {
-  align-items: flex-start;
-  display: flex;
   justify-content: space-between;
   gap: var(--astrbot-space-4);
 }
@@ -2396,7 +2392,6 @@ export default {
   border: 1px solid rgba(128, 128, 128, 0.28);
   border-radius: 10px;
   min-height: 0;
-  overflow: hidden;
 }
 
 .skill-editor__files-header {
@@ -2413,20 +2408,16 @@ export default {
 
 .skill-editor__file-list {
   gap: var(--astrbot-space-1-5);
-  overflow-y: auto;
   padding: var(--astrbot-space-1-5);
 }
 
 .skill-editor__file-row {
-  align-items: center;
-  border-radius: var(--astrbot-radius-md);
   color: var(--astrbot-color-on-surface);
   display: grid;
   gap: var(--astrbot-space-2);
   grid-template-columns: auto minmax(0, 1fr) auto;
   min-height: 34px;
   padding: var(--astrbot-space-1-5) var(--astrbot-space-2);
-  text-align: left;
 }
 
 .skill-editor__file-row:hover,
@@ -2456,11 +2447,8 @@ export default {
 .skill-editor__monaco {
   border: 1px solid rgba(128, 128, 128, 0.28);
   border-radius: 10px;
-  flex: 1 1 auto;
   margin-top: var(--astrbot-space-3);
   min-height: 520px;
-  overflow: hidden;
-  position: relative;
 }
 
 .skills-upload-dialog {
@@ -2480,7 +2468,6 @@ export default {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: flex-start;
   gap: var(--astrbot-space-4);
   white-space: normal;
   overflow: visible;
@@ -2489,7 +2476,6 @@ export default {
 .skills-upload-dialog__heading {
   min-width: 0;
   padding-right: 0;
-  white-space: normal;
 }
 
 .skills-upload-dialog__description {
@@ -2497,7 +2483,6 @@ export default {
   color: var(--astrbot-color-text-secondary);
   line-height: 1.7;
   word-break: break-word;
-  white-space: normal;
   overflow-wrap: anywhere;
 }
 
@@ -2518,8 +2503,6 @@ export default {
 }
 
 .skills-upload-dialog__actions {
-  flex: 0 0 auto;
-  display: flex;
   align-items: center;
   gap: var(--astrbot-space-2-5);
   border-top: 1px solid var(--astrbot-color-border);
@@ -2539,7 +2522,6 @@ export default {
   gap: var(--astrbot-space-2-5);
   margin-bottom: var(--astrbot-space-4-5);
   padding: var(--astrbot-space-3) var(--astrbot-space-3-5);
-  border-radius: var(--astrbot-radius-xl);
   border: 1px solid rgba(var(--v-theme-primary), 0.18);
   background: rgba(var(--v-theme-surface), 0.96);
   color: var(--astrbot-color-text-secondary);
@@ -2581,8 +2563,6 @@ export default {
   border-radius: 22px;
   border: 1.5px dashed rgba(var(--v-theme-primary), 0.24);
   background: rgba(var(--v-theme-surface), 0.94);
-  text-align: center;
-  cursor: pointer;
   transition:
     border-color 0.2s ease,
     transform 0.2s ease,
@@ -2600,7 +2580,6 @@ export default {
   width: 66px;
   height: 66px;
   margin: 0 auto var(--astrbot-space-4-5);
-  border-radius: var(--astrbot-radius-card);
   background: rgba(var(--v-theme-primary), 0.15);
   color: rgba(var(--v-theme-primary), 0.96);
 }
@@ -2639,10 +2618,8 @@ export default {
 
 .skills-upload-list {
   margin-top: var(--astrbot-space-4);
-  border-radius: var(--astrbot-radius-card);
   border: 1px solid rgba(var(--v-theme-primary), 0.2);
   background: rgba(var(--v-theme-surface), 0.94);
-  overflow: hidden;
 }
 
 .skills-upload-list__header {
@@ -2686,7 +2663,6 @@ export default {
 }
 
 .skills-upload-row__actions {
-  display: flex;
   align-items: flex-start;
   gap: var(--astrbot-space-2-5);
 }
@@ -2727,20 +2703,16 @@ export default {
 .skills-upload-empty {
   margin-top: var(--astrbot-space-4);
   padding: var(--astrbot-space-5) var(--astrbot-space-4-5);
-  border-radius: var(--astrbot-radius-card);
   border: 1px dashed rgba(var(--v-theme-primary), 0.24);
   background: rgba(var(--v-theme-surface), 0.94);
-  text-align: center;
   color: var(--astrbot-color-text-secondary);
 }
 
 .payload-preview {
   max-height: 480px;
-  overflow: auto;
   background: #111;
   color: #ececec;
   padding: var(--astrbot-space-3);
-  border-radius: var(--astrbot-radius-md);
   font-size: var(--astrbot-font-size-sm);
 }
 

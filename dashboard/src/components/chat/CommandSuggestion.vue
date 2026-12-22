@@ -5,11 +5,11 @@
     :class="{ 'is-dark': isDark }"
     :style="panelStyle"
   >
-    <div class="command-suggestion-list">
+    <div class="command-suggestion-list overflow-y-auto">
       <div
         v-for="(cmd, index) in filteredCommands"
         :key="`${cmd.handler_full_name}:${cmd.effective_command}`"
-        class="command-suggestion-item"
+        class="command-suggestion-item rounded-md cursor-pointer"
         :class="{ active: index === selectedIndex }"
         @click="handleSelect(index)"
         @mouseenter="handleMouseEnter(index)"
@@ -18,7 +18,7 @@
       >
         <div class="d-flex align-center justify-space-between ga-2">
           <span class="command-name text-truncate">{{ cmd.effective_command }}</span>
-          <span v-if="cmd.plugin_display_name" class="command-plugin">
+          <span v-if="cmd.plugin_display_name" class="command-plugin flex-shrink-0 rounded-sm">
             {{ cmd.plugin_display_name }}
           </span>
         </div>
@@ -27,7 +27,7 @@
         </div>
       </div>
     </div>
-    <div class="command-suggestion-hint d-flex ga-3">
+    <div class="command-suggestion-hint d-flex ga-3 flex-shrink-0">
       <span>↑↓ {{ tm("commandSuggestion.navigate") }}</span>
       <span>Enter {{ tm("commandSuggestion.select") }}</span>
       <span>Esc {{ tm("commandSuggestion.close") }}</span>
@@ -169,15 +169,12 @@ function handleMouseLeave() {
 }
 
 .command-suggestion-list {
-  overflow-y: auto;
   flex: 1;
   padding: var(--astrbot-space-1);
 }
 
 .command-suggestion-item {
   padding: var(--astrbot-space-2) var(--astrbot-space-3);
-  border-radius: var(--astrbot-radius-md);
-  cursor: pointer;
   transition: background-color 0.15s ease;
 }
 
@@ -203,9 +200,7 @@ function handleMouseLeave() {
   color: #888;
   background: rgba(0, 0, 0, 0.05);
   padding: 1px 6px;
-  border-radius: var(--astrbot-radius-xs);
   white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .is-dark .command-plugin {
@@ -228,7 +223,6 @@ function handleMouseLeave() {
   border-top: 1px solid #f0f0f0;
   font-size: var(--astrbot-font-size-xs);
   color: #aaa;
-  flex-shrink: 0;
 }
 
 .is-dark .command-suggestion-hint {

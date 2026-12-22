@@ -1,12 +1,12 @@
 <template>
-  <div class="project-sessions-container fade-in">
-    <section class="project-header">
+  <div class="project-sessions-container fade-in flex-column align-center h-100 overflow-hidden">
+    <section class="project-header flex-0-0">
       <div class="project-title-row d-flex align-center">
-        <span class="project-header-emoji" aria-hidden="true">
+        <span class="project-header-emoji flex-0-0" aria-hidden="true">
           {{ project?.emoji || "📁" }}
         </span>
         <div class="project-title-copy">
-          <h2 class="project-header-title text-truncate">{{ project?.title }}</h2>
+          <h2 class="project-header-title text-truncate ma-0">{{ project?.title }}</h2>
           <p class="project-header-description" v-if="project?.description">
             {{ project.description }}
           </p>
@@ -22,14 +22,14 @@
       </div>
     </section>
 
-    <section class="project-sessions-list">
-      <div v-if="sessions.length > 0" class="project-session-list">
+    <section class="project-sessions-list overflow-y-auto">
+      <div v-if="sessions.length > 0" class="project-session-list d-flex flex-column">
         <button
           v-for="session in sessions"
           :key="session.session_id"
           type="button"
           @click="$emit('selectSession', session.session_id)"
-          class="project-session-item"
+          class="project-session-item d-flex align-center justify-space-between w-100 text-left"
         >
           <span class="project-session-copy d-flex flex-column">
             <span class="project-session-title">
@@ -39,7 +39,7 @@
               {{ formatDate(session.updated_at) }}
             </span>
           </span>
-          <span class="session-actions">
+          <span class="session-actions d-flex flex-0-0 align-center">
             <button
               type="button"
               class="project-session-action"
@@ -71,7 +71,7 @@
       </div>
     </section>
 
-    <div class="project-input-slot">
+    <div class="project-input-slot flex-0-0 w-100">
       <slot></slot>
     </div>
   </div>
@@ -141,17 +141,12 @@ async function handleDeleteSession(session: Session) {
 
 <style lang="scss" scoped>
 .project-sessions-container {
-  height: 100%;
   box-sizing: border-box;
   display: flex;
-  flex-direction: column;
-  align-items: center;
   padding: clamp(44px, 8vh, 88px) 32px 24px;
-  overflow: hidden;
 }
 
 .project-header {
-  flex: 0 0 auto;
   width: var(--chat-content-width, 76%);
   max-width: var(--chat-content-max-width, 760px);
   margin: 0 auto var(--astrbot-space-4-5);
@@ -163,7 +158,6 @@ async function handleDeleteSession(session: Session) {
 }
 
 .project-header-emoji {
-  flex: 0 0 auto;
   font-size: 28px;
   line-height: 1;
 }
@@ -173,7 +167,6 @@ async function handleDeleteSession(session: Session) {
 }
 
 .project-header-title {
-  margin: 0;
   color: var(--astrbot-color-on-surface);
   font-size: 28px;
   font-weight: 750;
@@ -208,8 +201,6 @@ async function handleDeleteSession(session: Session) {
 }
 
 .project-input-slot {
-  flex: 0 0 auto;
-  width: 100%;
   padding-top: var(--astrbot-space-4-5);
 }
 
@@ -218,30 +209,22 @@ async function handleDeleteSession(session: Session) {
   min-height: 0;
   width: var(--chat-content-width, 76%);
   max-width: var(--chat-content-max-width, 760px);
-  overflow-y: auto;
   background-color: transparent !important;
 }
 
 .project-session-list {
-  display: flex;
-  flex-direction: column;
   gap: var(--astrbot-space-0-5);
 }
 
 .project-session-item {
-  width: 100%;
   min-height: 54px;
   border: 0;
   border-radius: var(--astrbot-radius-navigation);
   background: transparent !important;
   color: var(--astrbot-color-on-surface);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: var(--astrbot-space-4);
   padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
   cursor: pointer;
-  text-align: left;
 }
 
 .project-session-item:hover {
@@ -275,10 +258,7 @@ async function handleDeleteSession(session: Session) {
 }
 
 .session-actions {
-  display: flex;
-  align-items: center;
   gap: var(--astrbot-space-1);
-  flex: 0 0 auto;
   opacity: 0;
   transition: opacity 0.14s ease;
   visibility: hidden;

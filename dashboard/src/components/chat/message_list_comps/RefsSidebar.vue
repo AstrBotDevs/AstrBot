@@ -1,8 +1,8 @@
 <template>
   <transition name="chat-panel">
-    <div v-if="isOpen" class="refs-sidebar chat-side-panel d-flex flex-column">
-      <div class="sidebar-header d-flex justify-space-between align-center">
-        <h3 class="sidebar-title">{{ tm("refs.title") }}</h3>
+    <div v-if="isOpen" class="refs-sidebar chat-side-panel d-flex flex-column flex-shrink-0">
+      <div class="sidebar-header d-flex justify-space-between align-center flex-shrink-0">
+        <h3 class="sidebar-title ma-0">{{ tm("refs.title") }}</h3>
         <v-btn
           icon="mdi-close"
           size="small"
@@ -11,14 +11,14 @@
         ></v-btn>
       </div>
 
-      <div class="refs-list">
+      <div class="refs-list overflow-y-auto">
         <div
           v-for="(ref, index) in normalizedRefs"
           :key="ref.index || index"
-          class="ref-item d-flex align-start ga-3"
+          class="ref-item d-flex align-start ga-3 rounded-md cursor-pointer"
           @click="openLink(ref.url)"
         >
-          <div class="ref-item-icon d-flex align-center justify-center">
+          <div class="ref-item-icon d-flex align-center justify-center flex-shrink-0 overflow-hidden rounded-circle">
             <img
               v-if="ref.favicon"
               :src="ref.favicon"
@@ -30,13 +30,13 @@
             </div>
           </div>
           <div class="ref-item-content">
-            <div class="ref-item-title">{{ ref.title }}</div>
+            <div class="ref-item-title overflow-hidden">{{ ref.title }}</div>
             <div class="ref-item-url text-truncate">{{ formatUrl(ref.url) }}</div>
-            <div v-if="ref.snippet" class="ref-item-snippet">
+            <div v-if="ref.snippet" class="ref-item-snippet overflow-hidden">
               {{ ref.snippet }}
             </div>
           </div>
-          <v-icon size="small" class="ref-item-arrow">mdi-open-in-new</v-icon>
+          <v-icon size="small" class="ref-item-arrow flex-shrink-0">mdi-open-in-new</v-icon>
         </div>
       </div>
     </div>
@@ -128,13 +128,11 @@ export default {
   margin-top: var(--chat-panel-top-offset, 0px);
   background: var(--chat-page-bg, var(--astrbot-color-surface));
   border-left: 1px solid var(--chat-border, rgba(var(--v-border-color), 0.16));
-  flex-shrink: 0;
   color: var(--astrbot-color-on-surface);
 }
 
 .sidebar-header {
   padding: var(--astrbot-space-3-5) var(--astrbot-space-4) var(--astrbot-space-2);
-  flex-shrink: 0;
 }
 
 .sidebar-title {
@@ -142,22 +140,18 @@ export default {
   font-weight: var(--astrbot-weight-semibold);
   color: var(--astrbot-color-on-surface);
   line-height: 1.4;
-  margin: 0;
 }
 
 .refs-list {
   padding: var(--astrbot-space-3);
   padding-top: 0;
-  overflow-y: auto;
   flex: 1;
 }
 
 .ref-item {
   padding: var(--astrbot-space-3);
   margin-bottom: var(--astrbot-space-2);
-  border-radius: var(--astrbot-radius-md);
   border: 1px solid var(--astrbot-color-border);
-  cursor: pointer;
   transition: all 0.2s ease;
 }
 
@@ -167,11 +161,8 @@ export default {
 }
 
 .ref-item-icon {
-  flex-shrink: 0;
   width: 32px;
   height: 32px;
-  border-radius: 50%;
-  overflow: hidden;
 }
 
 .ref-item-favicon {
@@ -196,7 +187,6 @@ export default {
   font-weight: var(--astrbot-weight-medium);
   color: var(--astrbot-color-text);
   margin-bottom: var(--astrbot-space-1);
-  overflow: hidden;
   text-overflow: ellipsis;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -215,7 +205,6 @@ export default {
   color: var(--astrbot-color-text-secondary);
   opacity: 0.8;
   line-height: 1.5;
-  overflow: hidden;
   text-overflow: ellipsis;
   display: -webkit-box;
   -webkit-line-clamp: 3;
@@ -223,7 +212,6 @@ export default {
 }
 
 .ref-item-arrow {
-  flex-shrink: 0;
   margin-top: var(--astrbot-space-1);
   color: var(--astrbot-color-text-secondary);
   opacity: 0.5;

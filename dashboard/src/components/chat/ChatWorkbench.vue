@@ -3,7 +3,7 @@
     <aside
       v-show="open"
       ref="panel"
-      class="chat-workbench chat-side-panel"
+      class="chat-workbench chat-side-panel flex-column flex-shrink-0"
       :class="{ expanded, resizing }"
       :aria-label="tm('workbench.title')"
       @keydown.esc="expanded ? (expanded = false) : emit('close')"
@@ -30,16 +30,16 @@
         :to="headerTarget || 'body'"
         :disabled="!headerTarget || expanded || smAndDown"
       >
-        <header v-if="open" class="workbench-header">
+        <header v-if="open" class="workbench-header flex-shrink-0 align-center">
           <div
-            class="workbench-tabs hidden-scrollbar d-flex ga-1"
+            class="workbench-tabs hidden-scrollbar d-flex ga-1 overflow-x-auto"
             role="tablist"
             :aria-label="tm('workbench.title')"
           >
             <div
               v-for="tab in tabs"
               :key="`${sessionId || ''}:${tab.part.id}`"
-              class="workbench-tab"
+              class="workbench-tab flex-shrink-0 align-center rounded-control"
               :class="{ active: String(tab.part.id) === activeId }"
             >
               <button
@@ -125,7 +125,7 @@
         v-show="String(tab.part.id) === activeId"
         :id="`workbench-panel-${tab.part.id}`"
         :key="`${sessionId || ''}:${tab.part.id}`"
-        class="workbench-content"
+        class="workbench-content overflow-hidden"
         role="tabpanel"
         :aria-labelledby="`workbench-tab-${tab.part.id}`"
       >
@@ -322,9 +322,7 @@ async function navigateTabs(event: KeyboardEvent, id: string) {
   height: 100%;
   position: relative;
   min-height: 0;
-  flex-shrink: 0;
   display: flex;
-  flex-direction: column;
   border-left: 1px solid var(--astrbot-color-outline);
   background: var(--chat-page-bg, var(--astrbot-color-background));
   color: var(--astrbot-color-on-surface);
@@ -338,8 +336,6 @@ async function navigateTabs(event: KeyboardEvent, id: string) {
 }
 .workbench-header {
   display: flex;
-  align-items: center;
-  flex-shrink: 0;
   min-width: 0;
   height: var(--astrbot-toolbar-height, 42px);
   padding: var(--astrbot-space-1) var(--astrbot-space-2);
@@ -372,16 +368,12 @@ button:focus-visible {
 .workbench-tabs {
   min-width: 0;
   flex: 1;
-  overflow-x: auto;
 }
 .workbench-tab {
   display: flex;
-  align-items: center;
   gap: var(--astrbot-space-0-5);
   min-width: 90px;
   max-width: 220px;
-  flex-shrink: 0;
-  border-radius: var(--astrbot-radius-control);
   padding: 0 var(--astrbot-space-1);
   opacity: 0.65;
 }
@@ -412,7 +404,6 @@ button:focus-visible {
 .workbench-content {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
 }
 .workbench-resize-handle {
   position: absolute;

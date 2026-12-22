@@ -1,6 +1,6 @@
 <template>
   <div
-    class="chat-error-card"
+    class="chat-error-card w-100"
     :class="{ 'is-warning': configurationError }"
     role="status"
   >
@@ -69,7 +69,6 @@ const configurationError = computed(() =>
   --error-accent: var(--v-theme-error);
   display: flex;
   gap: var(--astrbot-space-3);
-  width: 100%;
   max-width: 520px;
   margin: var(--astrbot-space-2) 0;
   padding: var(--astrbot-space-4);

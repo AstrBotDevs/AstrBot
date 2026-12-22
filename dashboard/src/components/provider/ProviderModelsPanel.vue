@@ -1,9 +1,9 @@
 <template>
   <div class="provider-models-panel" :class="{ 'provider-models-panel--select': isSelecting }">
-    <div class="provider-models-toolbar d-flex justify-space-between ga-3">
+    <div class="provider-models-toolbar d-flex justify-space-between ga-3 flex-nowrap">
       <div v-if="!isSelecting" class="provider-models-title-wrap">
-        <h3 class="provider-models-title">{{ tm('models.title') }}</h3>
-        <small class="provider-models-subtitle">{{ tm('models.available') }} {{ availableCount }}</small>
+        <h3 class="provider-models-title ma-0">{{ tm('models.title') }}</h3>
+        <small class="provider-models-subtitle d-block">{{ tm('models.available') }} {{ availableCount }}</small>
       </div>
 
       <div class="provider-models-toolbar__actions d-flex ga-2">
@@ -44,14 +44,14 @@
 
     <slot name="before-list" />
 
-    <div class="provider-models-sections">
+    <div class="provider-models-sections d-flex flex-column">
       <section v-if="!isSelecting || configuredEntries.length" class="provider-models-section">
-        <div class="provider-models-section__head">
+        <div class="provider-models-section__head d-flex align-center justify-space-between">
           <div class="provider-models-section__title">{{ tm('models.configured') }}</div>
           <v-chip size="x-small" variant="tonal" label>{{ configuredEntries.length }}</v-chip>
         </div>
 
-        <div v-if="configuredEntries.length" class="provider-models-list">
+        <div v-if="configuredEntries.length" class="provider-models-list d-flex flex-column">
           <v-tooltip
             v-for="entry in configuredEntries"
             :key="entry.provider.id"
@@ -67,7 +67,7 @@
               >
                 <button
                   type="button"
-                  class="provider-model-row__main"
+                  class="provider-model-row__main text-left cursor-pointer"
                   :aria-pressed="isSelecting ? selectedModel === entry.provider.model : undefined"
                   @click="isSelecting ? emit('select-model', entry.provider.model) : emit('open-provider-edit', entry.provider)"
                 >
@@ -75,7 +75,7 @@
                     {{ isSelecting ? entry.provider.model : entry.provider.id }}
                   </div>
                   <div v-if="!isSelecting" class="provider-model-row__subtitle">{{ entry.provider.model }}</div>
-                  <div class="provider-model-row__meta">
+                  <div class="provider-model-row__meta flex-wrap align-center">
                     <v-tooltip
                       v-for="item in capabilityBadges(entry)"
                       :key="item.key"
@@ -128,7 +128,7 @@
                   />
                 </button>
 
-                <div v-if="!isSelecting" class="provider-model-row__actions" @click.stop>
+                <div v-if="!isSelecting" class="provider-model-row__actions d-flex flex-shrink-0 align-center" @click.stop>
                   <v-switch
                     :model-value="entry.provider.enable"
                     density="compact"
@@ -189,12 +189,12 @@
       <v-divider v-if="!isSelecting || configuredEntries.length"></v-divider>
 
       <section class="provider-models-section provider-models-section--available">
-        <div class="provider-models-section__head">
+        <div class="provider-models-section__head d-flex align-center justify-space-between">
           <div class="provider-models-section__title">{{ tm('models.available') }}</div>
           <v-chip size="x-small" variant="tonal" label>{{ availableEntries.length }}</v-chip>
         </div>
 
-        <div v-if="availableEntries.length" class="provider-models-list provider-models-list--available">
+        <div v-if="availableEntries.length" class="provider-models-list provider-models-list--available d-flex flex-column">
           <v-tooltip
             v-for="entry in availableEntries"
             :key="entry.model"
@@ -210,12 +210,12 @@
               >
                 <button
                   type="button"
-                  class="provider-model-row__main"
+                  class="provider-model-row__main text-left cursor-pointer"
                   :aria-pressed="isSelecting ? selectedModel === entry.model : undefined"
                   @click="emit(isSelecting ? 'select-model' : 'add-model-provider', entry.model)"
                 >
                   <div class="provider-model-row__title provider-model-row__title--mono">{{ entry.model }}</div>
-                  <div class="provider-model-row__meta">
+                  <div class="provider-model-row__meta flex-wrap align-center">
                     <v-tooltip
                       v-for="item in capabilityBadges(entry)"
                       :key="item.key"
@@ -268,7 +268,7 @@
                   />
                 </button>
 
-                <div v-if="!isSelecting" class="provider-model-row__actions">
+                <div v-if="!isSelecting" class="provider-model-row__actions d-flex flex-shrink-0 align-center">
                   <v-btn
                     icon="mdi-plus"
                     size="small"
@@ -475,11 +475,9 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 
 .provider-models-toolbar {
   align-items: center;
-  flex-wrap: nowrap;
 }
 
 .provider-models-title {
-  margin: 0;
   font-size: var(--astrbot-font-size-lg);
   font-weight: 650;
   line-height: 1.3;
@@ -491,7 +489,6 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 }
 
 .provider-models-subtitle {
-  display: block;
   margin-top: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.56);
   font-size: var(--astrbot-font-size-sm);
@@ -511,11 +508,6 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
   max-width: 260px;
 }
 
-.provider-models-sections {
-  display: flex;
-  flex-direction: column;
-}
-
 .provider-models-section {
   padding: var(--astrbot-space-1) 0;
 }
@@ -525,9 +517,6 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 }
 
 .provider-models-section__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: var(--astrbot-space-2);
   margin-bottom: var(--astrbot-space-3);
 }
@@ -538,8 +527,6 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 }
 
 .provider-models-list {
-  display: flex;
-  flex-direction: column;
   gap: var(--astrbot-space-2);
 }
 
@@ -607,8 +594,6 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
   background: none;
   color: inherit;
   padding: 0;
-  text-align: left;
-  cursor: pointer;
 }
 
 .provider-model-row__title {
@@ -640,9 +625,7 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 
 .provider-model-row__meta {
   display: flex;
-  align-items: center;
   gap: var(--astrbot-space-1-5);
-  flex-wrap: wrap;
   margin-top: var(--astrbot-space-2);
 }
 
@@ -673,10 +656,7 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 }
 
 .provider-model-row__actions {
-  display: flex;
-  align-items: center;
   gap: var(--astrbot-space-0-5);
-  flex-shrink: 0;
 }
 
 .provider-model-row__switch {

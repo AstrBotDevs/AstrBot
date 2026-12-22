@@ -1,7 +1,7 @@
 <template>
   <div class="document-detail-page">
     <!-- 页面头部 -->
-    <div class="page-header">
+    <div class="page-header d-flex align-start mb-8">
       <v-btn
         icon="mdi-arrow-left"
         variant="text"
@@ -34,7 +34,7 @@
         <v-card-text>
           <v-row>
             <v-col cols="12" md="3">
-              <div class="info-item">
+              <div class="info-item d-flex align-start">
                 <v-icon start>mdi-label</v-icon>
                 <div>
                   <div class="text-caption text-medium-emphasis">{{ t('info.name') }}</div>
@@ -43,7 +43,7 @@
               </div>
             </v-col>
             <v-col cols="12" md="2">
-              <div class="info-item">
+              <div class="info-item d-flex align-start">
                 <v-icon start :color="getFileColor(document.file_type)">
                   {{ getFileIcon(document.file_type) }}
                 </v-icon>
@@ -54,7 +54,7 @@
               </div>
             </v-col>
             <v-col cols="12" md="2">
-              <div class="info-item">
+              <div class="info-item d-flex align-start">
                 <v-icon start>mdi-file-chart</v-icon>
                 <div>
                   <div class="text-caption text-medium-emphasis">{{ t('info.size') }}</div>
@@ -63,7 +63,7 @@
               </div>
             </v-col>
             <v-col cols="12" md="2">
-              <div class="info-item">
+              <div class="info-item d-flex align-start">
                 <v-icon start>mdi-text-box</v-icon>
                 <div>
                   <div class="text-caption text-medium-emphasis">{{ t('info.chunkCount') }}</div>
@@ -72,7 +72,7 @@
               </div>
             </v-col>
             <v-col cols="12" md="3">
-              <div class="info-item">
+              <div class="info-item d-flex align-start">
                 <v-icon start>mdi-calendar</v-icon>
                 <div>
                   <div class="text-caption text-medium-emphasis">{{ t('info.createdAt') }}</div>
@@ -229,7 +229,7 @@
           </v-list>
 
           <div class="text-caption text-medium-emphasis mb-2">{{ t('view.content') }}</div>
-          <div class="chunk-content-view">
+          <div class="chunk-content-view rounded-md text-pre-wrap">
             {{ selectedChunk?.content }}
           </div>
         </v-card-text>
@@ -472,10 +472,7 @@ onMounted(() => {
 }
 
 .page-header {
-  display: flex;
-  align-items: flex-start;
   gap: var(--astrbot-space-4);
-  margin-bottom: 32px;
 }
 
 .header-content {
@@ -506,9 +503,7 @@ onMounted(() => {
 }
 
 .info-item {
-  display: flex;
   gap: var(--astrbot-space-3);
-  align-items: flex-start;
 }
 
 .chunk-content-preview {
@@ -520,8 +515,6 @@ onMounted(() => {
 .chunk-content-view {
   padding: var(--astrbot-space-4);
   background: rgba(var(--v-theme-surface-variant), 0.3);
-  border-radius: var(--astrbot-radius-md);
-  white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.6;
   font-family: 'Consolas', 'Monaco', monospace;

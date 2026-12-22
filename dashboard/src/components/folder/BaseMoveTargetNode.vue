@@ -2,7 +2,7 @@
   <div class="w-100">
     <button
       type="button"
-      class="folder-tree-row"
+      class="folder-tree-row d-flex align-center w-100 text-left"
       :class="{
         'folder-tree-row--active': selectedFolderId === folder.folder_id,
       }"
@@ -15,7 +15,7 @@
           {{ isExpanded ? "mdi-chevron-down" : "mdi-chevron-right" }}
         </v-icon>
       </span>
-      <v-icon size="17" class="folder-tree-icon">
+      <v-icon size="17" class="folder-tree-icon flex-0-0">
         {{
           isExpanded && hasChildren
             ? "mdi-folder-open-outline"
@@ -93,9 +93,6 @@ export default defineComponent({
 
 <style lang="scss" scoped>
 .folder-tree-row {
-  display: flex;
-  align-items: center;
-  width: 100%;
   height: 30px;
   padding-right: var(--astrbot-space-2);
   border: 0;
@@ -105,7 +102,6 @@ export default defineComponent({
   gap: var(--astrbot-space-1-5);
   cursor: pointer;
   font: inherit;
-  text-align: left;
 }
 
 .folder-tree-row:hover,
@@ -128,7 +124,6 @@ export default defineComponent({
 }
 
 .folder-tree-icon {
-  flex: 0 0 auto;
   color: var(--astrbot-color-subtle);
 }
 

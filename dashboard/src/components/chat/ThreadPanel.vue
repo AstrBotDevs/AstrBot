@@ -1,6 +1,6 @@
 <template>
   <transition name="chat-panel">
-    <aside v-if="modelValue && thread" class="thread-panel chat-side-panel d-flex flex-column">
+    <aside v-if="modelValue && thread" class="thread-panel chat-side-panel d-flex flex-column flex-shrink-0">
       <div class="thread-panel-header d-flex align-center justify-space-between">
         <div class="thread-panel-title">{{ tm("thread.title") }}</div>
         <div class="d-flex align-center ga-1">
@@ -18,11 +18,11 @@
         </div>
       </div>
 
-      <blockquote class="thread-selected-text">
+      <blockquote class="thread-selected-text overflow-y-auto">
         {{ thread.selected_text }}
       </blockquote>
 
-      <div ref="messagesEl" class="thread-messages">
+      <div ref="messagesEl" class="thread-messages overflow-y-auto">
         <ChatMessageList
           :messages="messages"
           :is-dark="isDark"
@@ -480,7 +480,6 @@ function scrollToBottom() {
     var(--chat-border, rgba(var(--v-theme-on-surface), 0.1));
   background: var(--chat-page-bg, var(--astrbot-color-surface));
   color: var(--astrbot-color-on-surface);
-  flex-shrink: 0;
 }
 
 .thread-panel-header {
@@ -512,13 +511,11 @@ function scrollToBottom() {
   font-size: var(--astrbot-font-size-md);
   line-height: 1.6;
   max-height: 120px;
-  overflow-y: auto;
 }
 
 .thread-messages {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
   padding: 0 var(--astrbot-space-3-5) var(--astrbot-space-3);
 }
 

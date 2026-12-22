@@ -165,7 +165,7 @@
       hide-details
     ></v-select>
 
-    <div v-else-if="itemMeta?.editor_mode" class="editor-container">
+    <div v-else-if="itemMeta?.editor_mode" class="d-flex w-100 position-relative">
       <VueMonacoEditor
         :theme="itemMeta?.editor_theme || 'vs-light'"
         :language="itemMeta?.editor_language || 'json'"
@@ -507,12 +507,6 @@ function getSelectItems(itemMeta) {
 <style lang="scss" scoped>
 .config-field {
   margin-bottom: 0;
-}
-
-.editor-container {
-  position: relative;
-  display: flex;
-  width: 100%;
 }
 
 .editor-fullscreen-btn {

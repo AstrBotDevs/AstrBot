@@ -1,7 +1,7 @@
 <template>
   <div class="documents-tab">
     <!-- 操作栏 -->
-    <div class="action-bar mb-4">
+    <div class="action-bar mb-4 d-flex flex-wrap justify-space-between">
       <v-btn prepend-icon="mdi-upload" color="primary" variant="outlined" @click="showUploadDialog = true">
         {{ t('documents.upload') }}
       </v-btn>
@@ -81,7 +81,7 @@
             <!-- 文件上传 -->
             <v-window-item value="file">
               <!-- 文件选择 -->
-              <div class="upload-dropzone" :class="{ 'dragover': isDragging }" @drop.prevent="handleDrop"
+              <div class="upload-dropzone text-center cursor-pointer" :class="{ 'dragover': isDragging }" @drop.prevent="handleDrop"
                 @dragover.prevent="isDragging = true" @dragleave="isDragging = false" @click="fileInput?.click()">
                 <v-icon size="64" color="primary">mdi-cloud-upload</v-icon>
                 <p class="mt-4 text-h6">{{ t('upload.dropzone') }}</p>
@@ -96,7 +96,7 @@
                   <span class="text-subtitle-2">已选择 {{ selectedFiles.length }} 个文件</span>
                   <v-btn variant="text" size="small" @click="selectedFiles = []">清空</v-btn>
                 </div>
-                <div class="files-list">
+                <div class="files-list overflow-y-auto">
                   <div v-for="(file, index) in selectedFiles" :key="index"
                     class="file-item pa-3 mb-2 rounded bg-surface-variant">
                     <div class="d-flex align-center justify-space-between">
@@ -847,19 +847,14 @@ onUnmounted(() => {
 }
 
 .action-bar {
-  display: flex;
-  justify-content: space-between;
   align-items: center;
   gap: var(--astrbot-space-4);
-  flex-wrap: wrap;
 }
 
 .upload-dropzone {
   border: 2px dashed rgba(var(--v-theme-primary), 0.3);
   border-radius: var(--astrbot-radius-lg);
   padding: 48px 24px;
-  text-align: center;
-  cursor: pointer;
   transition: all 0.3s ease;
   background: rgba(var(--v-theme-surface-variant), 0.3);
 }
@@ -873,7 +868,6 @@ onUnmounted(() => {
 
 .files-list {
   max-height: 300px;
-  overflow-y: auto;
 }
 
 .file-item {

@@ -268,7 +268,7 @@ function toggleSection() {
     v-if="showSectionHeader && iterable && metadata[metadataKey]?.type === 'object'"
   >
     <div
-      class="config-section-head"
+      class="config-section-head d-flex align-start"
       :class="{ 'config-section-head--foldable': isFoldable }"
       :role="isFoldable ? 'button' : undefined"
       :tabindex="isFoldable ? 0 : undefined"
@@ -278,7 +278,7 @@ function toggleSection() {
       @keydown.enter.prevent="toggleSection"
       @keydown.space.prevent="toggleSection"
     >
-      <v-icon v-if="isFoldable" size="18" class="config-section-head__chevron">
+      <v-icon v-if="isFoldable" size="18" class="config-section-head__chevron flex-shrink-0">
         {{ isSectionCollapsed ? 'mdi-chevron-right' : 'mdi-chevron-down' }}
       </v-icon>
       <div class="config-section-head__text">
@@ -419,7 +419,7 @@ function toggleSection() {
                 <span>{{ resolveConfigText(getItemPath(key), 'hint', getItemHint(key, metadata[metadataKey].items[key])) }}</span>
                 <a
                   v-if="fieldLinks[key]"
-                  class="property-link"
+                  class="property-link text-no-wrap"
                   :href="fieldLinks[key].href"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -542,8 +542,6 @@ function toggleSection() {
 }
 
 .config-section-head {
-  display: flex;
-  align-items: flex-start;
   gap: var(--astrbot-space-1);
 }
 
@@ -596,7 +594,6 @@ function toggleSection() {
 .config-section-head__chevron {
   margin-top: var(--astrbot-space-1);
   color: var(--astrbot-color-text-secondary);
-  flex-shrink: 0;
 }
 
 .config-section-head__text {
@@ -658,7 +655,6 @@ function toggleSection() {
   font-size: 0.75rem;
   font-weight: var(--astrbot-weight-medium);
   text-decoration: none;
-  white-space: nowrap;
 }
 
 .property-link:hover {

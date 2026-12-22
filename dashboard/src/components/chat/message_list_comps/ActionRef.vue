@@ -1,20 +1,20 @@
 <template>
   <div
     v-if="refs && refs.used && refs.used.length > 0"
-    class="refs-container d-flex align-center"
+    class="refs-container d-flex align-center rounded-md cursor-pointer"
     @click="handleClick"
   >
-    <div class="refs-avatars d-flex align-center">
+    <div class="refs-avatars d-flex align-center position-relative">
       <div
         v-for="(ref, refIdx) in refs.used.slice(0, 3)"
         :key="refIdx"
-        class="ref-avatar"
+        class="ref-avatar d-flex align-center justify-center position-relative overflow-hidden"
         :style="{ zIndex: 3 - refIdx }"
       >
         <img
           v-if="ref.favicon"
           :src="ref.favicon"
-          class="ref-favicon"
+          class="ref-favicon w-100 h-100"
           @error="(e) => (e.target.style.display = 'none')"
         />
         <span v-else class="ref-initial">{{ getRefInitial(ref.title) }}</span>
@@ -64,9 +64,7 @@ export default {
 .refs-container {
   min-height: 24px;
   padding: 0 var(--astrbot-space-1-5);
-  border-radius: var(--astrbot-radius-md);
   color: inherit;
-  cursor: pointer;
   font-size: var(--astrbot-font-size-sm);
   line-height: 24px;
   transition: background-color;
@@ -77,7 +75,6 @@ export default {
 }
 
 .refs-avatars {
-  position: relative;
   min-height: 24px;
 }
 
@@ -86,11 +83,6 @@ export default {
   height: 20px;
   border-radius: 50%;
   opacity: 0.9;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  position: relative;
 }
 
 .ref-avatar:not(:first-child) {
@@ -98,8 +90,6 @@ export default {
 }
 
 .ref-favicon {
-  width: 100%;
-  height: 100%;
   object-fit: cover;
 }
 

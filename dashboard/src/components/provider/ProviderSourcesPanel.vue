@@ -1,8 +1,8 @@
 <template>
-  <div class="provider-sources-panel d-flex flex-column">
-    <div class="provider-sources-head d-flex justify-space-between">
+  <div class="provider-sources-panel d-flex flex-column overflow-hidden">
+    <div class="provider-sources-head d-flex justify-space-between flex-0-0 position-relative">
       <div class="provider-sources-head__copy">
-        <h3 class="provider-sources-title">{{ title || tm('providerSources.title') }}</h3>
+        <h3 class="provider-sources-title ma-0">{{ title || tm('providerSources.title') }}</h3>
       </div>
 
       <div class="provider-sources-controls d-flex align-center ga-2">
@@ -59,7 +59,7 @@
 
         <v-btn
           v-if="canDeleteSelectedSource"
-          class="provider-sources-mobile-delete"
+          class="provider-sources-mobile-delete flex-shrink-0"
           icon="mdi-delete-outline"
           variant="text"
           size="small"
@@ -85,7 +85,7 @@
       />
     </div>
 
-    <div v-if="displayedProviderSources.length > 0" class="provider-sources-list">
+    <div v-if="displayedProviderSources.length > 0" class="provider-sources-list flex-column overflow-y-auto">
       <button
         v-for="source in displayedProviderSources"
         :key="source.isPlaceholder ? `template-${source.templateKey}` : source.id"
@@ -132,9 +132,9 @@
       </button>
     </div>
 
-    <div v-else-if="!loading" class="provider-sources-empty d-flex flex-column align-center justify-center ga-3">
+    <div v-else-if="!loading" class="provider-sources-empty d-flex flex-column align-center justify-center ga-3 text-center">
       <v-icon size="44" color="grey-lighten-1">mdi-api-off</v-icon>
-      <p class="provider-sources-empty__text">
+      <p class="provider-sources-empty__text ma-0">
         {{ emptyText || tm('providerSources.empty') }}
       </p>
     </div>
@@ -254,15 +254,12 @@ const selectSourceByValue = (value) => {
 .provider-sources-panel {
   height: 100%;
   min-height: 0;
-  overflow: hidden;
 }
 
 .provider-sources-head {
   align-items: center;
-  flex: 0 0 auto;
   gap: var(--astrbot-space-3);
   padding: var(--astrbot-space-6) var(--astrbot-space-5) var(--astrbot-space-4);
-  position: relative;
 }
 
 .provider-sources-progress {
@@ -281,7 +278,6 @@ const selectSourceByValue = (value) => {
 }
 
 .provider-sources-title {
-  margin: 0;
   font-size: var(--astrbot-font-size-body);
   font-weight: 650;
   line-height: 1.3;
@@ -299,7 +295,6 @@ const selectSourceByValue = (value) => {
 
 .provider-sources-mobile-delete {
   display: none;
-  flex-shrink: 0;
 }
 
 .provider-source-select-value {
@@ -317,10 +312,8 @@ const selectSourceByValue = (value) => {
   flex: 1;
   min-height: 0;
   overscroll-behavior: contain;
-  overflow-y: auto;
   padding: var(--astrbot-space-1-5) var(--astrbot-space-3) var(--astrbot-space-4);
   display: flex;
-  flex-direction: column;
   gap: var(--astrbot-space-1);
 }
 
@@ -386,11 +379,9 @@ const selectSourceByValue = (value) => {
 .provider-sources-empty {
   flex: 1;
   padding: var(--astrbot-space-6);
-  text-align: center;
 }
 
 .provider-sources-empty__text {
-  margin: 0;
   color: rgba(var(--v-theme-on-surface), 0.56);
   font-size: var(--astrbot-font-size-md);
 }

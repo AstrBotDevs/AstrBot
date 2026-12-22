@@ -51,7 +51,7 @@
           ref="importFileInput"
           type="file"
           accept=".json"
-          style="display: none"
+          class="d-none"
           @change="handleImportFile"
         />
       </div>
@@ -62,9 +62,9 @@
       <FolderBreadcrumb />
     </div>
 
-    <div class="manager-layout">
+    <div class="manager-layout d-flex h-100">
       <!-- 左侧边栏 - 仅桌面端显示 -->
-      <div v-if="hasFolders" class="sidebar d-none d-md-flex">
+      <div v-if="hasFolders" class="sidebar d-none d-md-flex flex-column flex-shrink-0 overflow-hidden pa-0">
         <div class="sidebar-header d-flex justify-space-between align-center">
           <span>{{ tm("folder.sidebarTitle") }}</span>
           <v-btn
@@ -107,7 +107,7 @@
         <div v-if="!loading">
           <!-- 子文件夹区域 -->
           <div v-if="currentFolders.length > 0" class="folders-section mb-7">
-            <div class="section-heading mb-2">
+            <div class="section-heading mb-2 d-flex align-center">
               <span>{{ tm("folder.foldersTitle") }}</span>
               <span class="section-count">{{ currentFolders.length }}</span>
             </div>
@@ -128,7 +128,7 @@
 
           <!-- Persona 区域 -->
           <div v-if="currentPersonas.length > 0" class="personas-section">
-            <div v-if="currentFolders.length > 0" class="section-heading mb-2">
+            <div v-if="currentFolders.length > 0" class="section-heading mb-2 d-flex align-center">
               <span>{{ tm("persona.personasTitle") }}</span>
               <span class="section-count">{{ currentPersonas.length }}</span>
             </div>
@@ -221,14 +221,14 @@
         <v-card-text>
           <div class="mb-4">
             <h4 class="text-h6 mb-2">{{ tm("form.systemPrompt") }}</h4>
-            <pre class="system-prompt-content">{{
+            <pre class="system-prompt-content overflow-auto rounded-md text-pre-wrap">{{
               viewingPersona.system_prompt
             }}</pre>
           </div>
 
           <div v-if="viewingPersona.custom_error_message" class="mb-4">
             <h4 class="text-h6 mb-2">{{ tm("form.customErrorMessage") }}</h4>
-            <pre class="system-prompt-content">{{
+            <pre class="system-prompt-content overflow-auto rounded-md text-pre-wrap">{{
               viewingPersona.custom_error_message
             }}</pre>
           </div>
@@ -258,7 +258,7 @@
                     : tm("form.assistantMessage")
                 }}
               </v-chip>
-              <div class="dialog-content ml-2">{{ dialog }}</div>
+              <div class="dialog-content ml-2 rounded-md text-pre-wrap">{{ dialog }}</div>
             </div>
           </div>
 
@@ -867,19 +867,13 @@ export default defineComponent({
 }
 
 .manager-layout {
-  display: flex;
   gap: 28px;
-  height: 100%;
 }
 
 .sidebar {
   width: 232px;
-  flex-shrink: 0;
-  padding: 0;
   height: fit-content;
   max-height: calc(100vh - 200px);
-  overflow: hidden;
-  flex-direction: column;
 }
 
 .sidebar-header {
@@ -901,8 +895,6 @@ export default defineComponent({
 }
 
 .section-heading {
-  display: flex;
-  align-items: center;
   gap: var(--astrbot-space-2);
   min-height: 32px;
   font-size: 0.95rem;
@@ -923,12 +915,9 @@ export default defineComponent({
 
 .system-prompt-content {
   max-height: 400px;
-  overflow: auto;
   padding: var(--astrbot-space-3);
-  border-radius: var(--astrbot-radius-md);
   font-size: var(--astrbot-font-size-body);
   line-height: 1.5;
-  white-space: pre-wrap;
   word-break: break-word;
   background: rgba(var(--v-theme-on-surface), 0.035);
 }
@@ -936,11 +925,9 @@ export default defineComponent({
 .dialog-content {
   background-color: rgba(var(--v-theme-on-surface), 0.035);
   padding: var(--astrbot-space-2) var(--astrbot-space-3);
-  border-radius: var(--astrbot-radius-md);
   font-size: var(--astrbot-font-size-body);
   line-height: 1.4;
   margin-bottom: var(--astrbot-space-2);
-  white-space: pre-wrap;
   word-break: break-word;
 }
 

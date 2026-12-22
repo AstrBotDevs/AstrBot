@@ -54,8 +54,8 @@ watch(
 </script>
 
 <template>
-  <div class="data-workspace">
-    <div class="data-tabs-scroll">
+  <div class="data-workspace w-100">
+    <div class="data-tabs-scroll overflow-x-auto">
       <nav
         class="data-tabs align-center d-inline-flex"
         role="tablist"
@@ -70,7 +70,7 @@ watch(
         >
           <a
             :href="href"
-            class="data-tab"
+            class="data-tab d-inline-flex align-center rounded-control text-decoration-none"
             :class="{ 'data-tab--active': activeTab === tab.value }"
             role="tab"
             :aria-selected="activeTab === tab.value"
@@ -95,11 +95,9 @@ watch(
 <style lang="scss" scoped>
 .data-workspace {
   min-width: 0;
-  width: 100%;
 }
 
 .data-tabs-scroll {
-  overflow-x: auto;
   padding: var(--astrbot-space-1) var(--astrbot-space-3) var(--astrbot-space-2);
   scrollbar-width: none;
 }
@@ -114,16 +112,12 @@ watch(
 }
 
 .data-tab {
-  align-items: center;
-  border-radius: var(--astrbot-radius-control);
   color: var(--astrbot-color-subtle);
-  display: inline-flex;
   font-size: 0.8125rem;
   font-weight: var(--astrbot-weight-medium);
   gap: var(--astrbot-space-1-5);
   height: 34px;
   padding: 0 var(--astrbot-space-3);
-  text-decoration: none;
 }
 
 .data-tab:hover {

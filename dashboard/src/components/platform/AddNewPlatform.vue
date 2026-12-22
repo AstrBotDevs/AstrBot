@@ -54,12 +54,8 @@
                           :src="
                             getPlatformIcon(platformTemplates[item.raw].type)
                           "
-                          style="
-                            width: 32px;
-                            height: 32px;
-                            object-fit: contain;
-                            margin-right: 16px;
-                          "
+                          class="mr-4"
+                          style="width: 32px; height: 32px; object-fit: contain;"
                         />
                       </template>
                       <v-tooltip
@@ -599,7 +595,7 @@
                       </div>
                       <span
                         v-if="updatingMode && isEditingRoutes"
-                        class="route-source-mode-link"
+                        class="route-source-mode-link cursor-pointer"
                         @click="toggleRouteSourceMode(item)"
                       >
                         {{ getRouteSourceModeLinkText(item) }}
@@ -1847,7 +1843,6 @@ export default {
 
 .route-source-mode-link {
   color: #0000ee;
-  cursor: pointer;
   font-size: var(--astrbot-font-size-sm);
   line-height: 1;
   padding: var(--astrbot-space-0-5) 0;

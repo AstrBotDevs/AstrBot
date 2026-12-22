@@ -91,7 +91,7 @@
               </v-card-title>
 
               <v-card-text class="pa-4">
-                <div class="content-box">
+                <div class="content-box overflow-y-auto rounded-md text-pre-wrap">
                   {{ result.content }}
                 </div>
               </v-card-text>
@@ -229,15 +229,12 @@ const getScoreColor = (score: number) => {
 
 .content-box {
   background: rgba(var(--v-theme-surface-variant), 0.1);
-  border-radius: var(--astrbot-radius-md);
   padding: var(--astrbot-space-4);
-  white-space: pre-wrap;
   word-break: break-word;
   font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
   font-size: 0.9rem;
   line-height: 1.6;
   height: 120px;
-  overflow-y: auto;
   font-size: var(--astrbot-font-size-md);
 }
 </style>

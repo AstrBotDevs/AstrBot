@@ -72,7 +72,7 @@
                 alt="TOTP QR Code"
                 :size="220"
               />
-              <div class="totp-new-secret-wrap mt-3">
+              <div class="totp-new-secret-wrap mt-3 rounded-md">
                 <code class="totp-secret">{{ newSecret }}</code>
               </div>
               <v-text-field
@@ -292,7 +292,6 @@ async function confirmSetup() {
 .totp-new-secret-wrap {
   background: rgba(var(--v-theme-on-surface), 0.04);
   border: 1px solid var(--astrbot-color-outline);
-  border-radius: var(--astrbot-radius-md);
   padding: var(--astrbot-space-2-5);
 }
 

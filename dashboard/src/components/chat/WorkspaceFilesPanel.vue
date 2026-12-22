@@ -1,8 +1,8 @@
 <template>
   <transition name="chat-panel">
-    <aside v-if="modelValue" class="workspace-files-panel chat-side-panel d-flex flex-column">
+    <aside v-if="modelValue" class="workspace-files-panel chat-side-panel d-flex flex-column flex-0-0">
       <div class="workspace-toolbar d-flex align-center ga-1">
-        <div class="workspace-filter">
+        <div class="workspace-filter align-center">
           <Search :size="17" />
           <input
             v-model="filterQuery"
@@ -18,7 +18,7 @@
             <X :size="15" />
           </button>
         </div>
-        <div class="workspace-files-actions d-flex align-center">
+        <div class="workspace-files-actions d-flex align-center flex-0-0">
           <v-btn
             icon
             size="small"
@@ -52,13 +52,13 @@
       </v-alert>
 
       <div
-        class="workspace-tree"
+        class="workspace-tree flex-column overflow-auto"
         :class="{ 'workspace-tree--with-preview': selectedFilePath }"
       >
-        <div v-if="rootLoading && !rootEntries.length" class="workspace-state">
+        <div v-if="rootLoading && !rootEntries.length" class="workspace-state text-center">
           <v-progress-circular indeterminate size="24" width="2" />
         </div>
-        <div v-else-if="!visibleEntries.length" class="workspace-state">
+        <div v-else-if="!visibleEntries.length" class="workspace-state text-center">
           {{
             needsSession
               ? tm("workspaceFiles.selectSession")
@@ -71,7 +71,7 @@
           <button
             v-for="{ entry, depth } in visibleEntries"
             :key="entry.path"
-            class="workspace-tree-row"
+            class="workspace-tree-row text-left"
             :class="{
               'workspace-tree-row--active': selectedFilePath === entry.path,
             }"
@@ -96,16 +96,16 @@
             <FolderOpen
               v-if="entry.type === 'directory' && entry.expanded"
               :size="17"
-              class="workspace-folder-icon"
+              class="workspace-folder-icon flex-0-0"
             />
             <Folder
               v-else-if="entry.type === 'directory'"
               :size="17"
-              class="workspace-folder-icon"
+              class="workspace-folder-icon flex-0-0"
             />
-            <FileText v-else :size="16" class="workspace-file-icon" />
+            <FileText v-else :size="16" class="workspace-file-icon flex-0-0" />
             <span class="workspace-tree-name text-truncate">{{ entry.name }}</span>
-            <span v-if="entry.type === 'file'" class="workspace-tree-size">
+            <span v-if="entry.type === 'file'" class="workspace-tree-size flex-0-0">
               {{ formatSize(entry.size) }}
             </span>
           </button>
@@ -114,10 +114,10 @@
 
       <section v-if="selectedFilePath" class="workspace-preview d-flex flex-column">
         <header class="workspace-preview-header d-flex align-center justify-space-between ga-3">
-          <div class="workspace-preview-path" :title="selectedFilePath">
+          <div class="workspace-preview-path text-truncate" :title="selectedFilePath">
             {{ selectedFilePath }}
           </div>
-          <div class="workspace-preview-actions">
+          <div class="workspace-preview-actions flex-0-0 align-center">
             <v-btn
               icon
               size="x-small"
@@ -148,20 +148,20 @@
             </v-btn>
           </div>
         </header>
-        <div v-if="fileLoading" class="workspace-preview-state">
+        <div v-if="fileLoading" class="workspace-preview-state text-center">
           <v-progress-circular indeterminate size="24" width="2" />
         </div>
-        <div v-else-if="fileError" class="workspace-preview-state">
+        <div v-else-if="fileError" class="workspace-preview-state text-center">
           {{ fileError }}
         </div>
         <div
           v-else-if="highlightedContent"
-          class="workspace-preview-content"
+          class="workspace-preview-content overflow-auto text-pre"
           v-html="highlightedContent"
         />
         <pre
           v-else
-          class="workspace-preview-content"
+          class="workspace-preview-content overflow-auto text-pre"
         ><code>{{ fileContent }}</code></pre>
       </section>
 
@@ -172,10 +172,10 @@
       >
         <v-card class="workspace-dialog-preview">
           <header class="workspace-dialog-preview-header d-flex align-center justify-space-between ga-3">
-            <div class="workspace-preview-path" :title="selectedFilePath">
+            <div class="workspace-preview-path text-truncate" :title="selectedFilePath">
               {{ selectedFilePath }}
             </div>
-            <div class="workspace-preview-actions">
+            <div class="workspace-preview-actions flex-0-0 align-center">
               <v-btn
                 icon
                 variant="text"
@@ -195,20 +195,20 @@
               </v-btn>
             </div>
           </header>
-          <div v-if="fileLoading" class="workspace-preview-state">
+          <div v-if="fileLoading" class="workspace-preview-state text-center">
             <v-progress-circular indeterminate size="28" width="2" />
           </div>
-          <div v-else-if="fileError" class="workspace-preview-state">
+          <div v-else-if="fileError" class="workspace-preview-state text-center">
             {{ fileError }}
           </div>
           <div
             v-else-if="highlightedContent"
-            class="workspace-preview-content workspace-dialog-preview-content"
+            class="workspace-preview-content workspace-dialog-preview-content overflow-auto text-pre"
             v-html="highlightedContent"
           />
           <pre
             v-else
-            class="workspace-preview-content workspace-dialog-preview-content"
+            class="workspace-preview-content workspace-dialog-preview-content overflow-auto text-pre"
           ><code>{{ fileContent }}</code></pre>
         </v-card>
       </v-dialog>
@@ -529,7 +529,6 @@ function formatSize(size: number) {
   border-left: 1px solid var(--chat-border, rgba(var(--v-border-color), 0.14));
   background: var(--chat-page-bg, var(--astrbot-color-surface));
   color: var(--astrbot-color-on-surface);
-  flex: 0 0 auto;
   min-width: 0;
 }
 
@@ -540,7 +539,6 @@ function formatSize(size: number) {
 
 .workspace-files-actions {
   min-width: 0;
-  flex: 0 0 auto;
   gap: var(--astrbot-space-0-5);
 }
 
@@ -552,7 +550,6 @@ function formatSize(size: number) {
   border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
   border-radius: 9px;
   display: flex;
-  align-items: center;
   gap: var(--astrbot-space-2);
   color: rgba(var(--v-theme-on-surface), 0.52);
 }
@@ -601,10 +598,8 @@ function formatSize(size: number) {
 .workspace-tree {
   min-height: 0;
   flex: 1 1 auto;
-  overflow: auto;
   padding: var(--astrbot-space-0-5) var(--astrbot-space-2) var(--astrbot-space-2-5);
   display: flex;
-  flex-direction: column;
   gap: var(--astrbot-space-0-5);
 }
 
@@ -622,7 +617,6 @@ function formatSize(size: number) {
   place-items: center;
   color: rgba(var(--v-theme-on-surface), 0.5);
   font-size: var(--astrbot-font-size-md);
-  text-align: center;
 }
 
 .workspace-tree-row {
@@ -637,7 +631,6 @@ function formatSize(size: number) {
   align-items: center;
   gap: var(--astrbot-space-1-5);
   cursor: pointer;
-  text-align: left;
 }
 
 .workspace-tree-row:hover,
@@ -655,12 +648,10 @@ function formatSize(size: number) {
 }
 
 .workspace-folder-icon {
-  flex: 0 0 auto;
   color: #d5a84a;
 }
 
 .workspace-file-icon {
-  flex: 0 0 auto;
   color: var(--astrbot-color-subtle);
 }
 
@@ -671,7 +662,6 @@ function formatSize(size: number) {
 }
 
 .workspace-tree-size {
-  flex: 0 0 auto;
   color: rgba(var(--v-theme-on-surface), 0.42);
   font-size: var(--astrbot-font-size-xxs);
 }
@@ -689,17 +679,12 @@ function formatSize(size: number) {
 
 .workspace-preview-path {
   min-width: 0;
-  overflow: hidden;
   font-size: var(--astrbot-font-size-sm);
   font-weight: var(--astrbot-weight-semibold);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .workspace-preview-actions {
-  flex: 0 0 auto;
   display: flex;
-  align-items: center;
   gap: var(--astrbot-space-0-5);
 }
 
@@ -711,7 +696,6 @@ function formatSize(size: number) {
   min-height: 0;
   flex: 1;
   margin: 0;
-  overflow: auto;
   padding: var(--astrbot-space-3) var(--astrbot-space-3-5) var(--astrbot-space-5);
   background: rgba(var(--v-theme-on-surface), 0.025);
   color: var(--astrbot-color-on-surface);
@@ -719,7 +703,6 @@ function formatSize(size: number) {
   font-size: var(--astrbot-font-size-sm);
   line-height: 1.55;
   tab-size: 2;
-  white-space: pre;
 }
 
 .workspace-preview-content :deep(pre),

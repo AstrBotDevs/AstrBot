@@ -102,7 +102,7 @@
     </v-dialog>
 
     <div
-      class="model-step onboarding-action-card model-test-card rounded-lg"
+      class="model-step onboarding-action-card model-test-card rounded-lg d-flex align-center"
       :class="{ 'onboarding-action-card--disabled': !model || disabled }"
     >
       <span v-if="testPassed" class="model-test-result d-inline-flex align-center ga-2" role="status">
@@ -130,7 +130,7 @@
         color="primary"
         variant="tonal"
         size="small"
-        class="model-continue"
+        class="model-continue flex-shrink-0"
         :loading="disabled && !testing"
         :disabled="disabled"
         @click="emit('continue')"
@@ -139,11 +139,11 @@
       </v-btn>
     </div>
 
-    <p v-if="testMessage" class="model-feedback" role="status">
+    <p v-if="testMessage" class="model-feedback d-flex align-start" role="status">
       <v-icon icon="mdi-alert-circle-outline" color="error" size="16" />
       <span>{{ testMessage }}</span>
     </p>
-    <p v-if="saveError" class="model-feedback" role="alert">
+    <p v-if="saveError" class="model-feedback d-flex align-start" role="alert">
       <v-icon icon="mdi-alert-circle-outline" color="error" size="16" />
       <span>{{ saveError }}</span>
     </p>
@@ -178,7 +178,7 @@
             />
           </div>
         </v-card-text>
-        <v-card-actions class="source-dialog-actions">
+        <v-card-actions class="flex-wrap">
           <ProviderSourceDialog
             v-if="selectedProviderSource"
             :source-types="availableSourceTypes"
@@ -451,13 +451,7 @@ defineExpose({ save });
   min-height: 0;
 }
 
-.source-dialog-actions {
-  flex-wrap: wrap;
-}
-
 .model-feedback {
-  display: flex;
-  align-items: flex-start;
   gap: var(--astrbot-space-2);
   padding-inline: var(--astrbot-space-3);
   font-size: var(--astrbot-font-size-md);
@@ -470,8 +464,6 @@ defineExpose({ save });
 }
 
 .model-test-card {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
   padding: 0;
 }
@@ -502,7 +494,6 @@ defineExpose({ save });
 }
 
 .model-continue {
-  flex-shrink: 0;
   margin-inline-end: var(--astrbot-space-2);
 }
 

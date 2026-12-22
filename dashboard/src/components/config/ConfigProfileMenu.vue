@@ -15,7 +15,7 @@
         :aria-label="tm('configSelection.selectConfig')"
       >
         <span class="config-profile-trigger__title">{{ selectedName }}</span>
-        <v-icon class="config-profile-trigger__chevron" size="18">
+        <v-icon class="config-profile-trigger__chevron flex-0-0" size="18">
           mdi-chevron-down
         </v-icon>
       </button>
@@ -59,12 +59,12 @@
           </v-list-item>
         </v-list>
 
-        <div v-if="filteredItems.length === 0" class="config-profile-menu__empty">
+        <div v-if="filteredItems.length === 0" class="config-profile-menu__empty text-center">
           {{ tm('configSelection.noResults') }}
         </div>
 
         <v-divider class="config-profile-menu__divider" />
-        <button type="button" class="config-profile-menu__manage d-flex align-center" @click="openManager">
+        <button type="button" class="config-profile-menu__manage d-flex align-center w-100 rounded-control text-left cursor-pointer" @click="openManager">
           <v-icon size="17">mdi-cog-outline</v-icon>
           <span>{{ tm('configManagement.manageConfigs') }}</span>
         </button>
@@ -189,7 +189,6 @@ function openManager() {
 }
 
 .config-profile-trigger__chevron {
-  flex: 0 0 auto;
   opacity: 0.64;
 }
 
@@ -256,7 +255,6 @@ function openManager() {
   padding: var(--astrbot-space-4);
   color: rgba(var(--v-theme-on-surface), 0.5);
   font-size: var(--astrbot-font-size-sm);
-  text-align: center;
 }
 
 .config-profile-menu__divider {
@@ -266,18 +264,14 @@ function openManager() {
 
 .config-profile-menu__manage {
   gap: 9px;
-  width: 100%;
   min-height: 40px;
   padding: var(--astrbot-space-2) var(--astrbot-space-3);
   border: 0;
-  border-radius: var(--astrbot-radius-control);
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.72);
-  cursor: pointer;
   font: inherit;
   font-size: var(--astrbot-font-size-md);
   font-weight: var(--astrbot-weight-semibold);
-  text-align: left;
 }
 
 .config-profile-menu__manage:hover {

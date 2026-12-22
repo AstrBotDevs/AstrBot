@@ -712,7 +712,7 @@ function changePage(nextPage: number) {
       >
         <SlidersHorizontal :size="15" aria-hidden="true" />
         <span>{{ tm("workspace.filters.title") }}</span>
-        <span v-if="hasFilters" class="filter-status-dot" aria-hidden="true" />
+        <span v-if="hasFilters" class="filter-status-dot rounded-pill" aria-hidden="true" />
       </v-btn>
       <v-btn
         size="small"
@@ -757,7 +757,7 @@ function changePage(nextPage: number) {
         class="workspace-card filter-panel"
         :class="{ 'filter-panel--mobile-open': mobileFiltersOpen }"
       >
-        <div class="panel-heading">
+        <div class="panel-heading align-center justify-space-between">
           <span>{{ tm("workspace.filters.title") }}</span>
           <div class="align-center d-flex">
             <v-btn
@@ -787,7 +787,7 @@ function changePage(nextPage: number) {
         </div>
 
         <div class="filter-block filter-block--first">
-          <label class="filter-label" for="conversation-keyword">
+          <label class="filter-label d-block" for="conversation-keyword">
             {{ tm("workspace.filters.keyword") }}
           </label>
           <v-text-field
@@ -807,12 +807,12 @@ function changePage(nextPage: number) {
         </div>
 
         <div class="filter-block">
-          <div class="filter-label">{{ tm("workspace.filters.robots") }}</div>
-          <div v-if="availableBots.length" class="robot-options d-flex flex-column">
+          <div class="filter-label d-block">{{ tm("workspace.filters.robots") }}</div>
+          <div v-if="availableBots.length" class="robot-options d-flex flex-column overflow-y-auto">
             <label
               v-for="botOption in availableBots"
               :key="botOption.id"
-              class="robot-option"
+              class="robot-option align-center cursor-pointer"
             >
               <span class="robot-select align-center d-flex justify-center">
                 <v-checkbox-btn
@@ -828,7 +828,7 @@ function changePage(nextPage: number) {
                 alt=""
                 class="platform-icon"
               />
-              <span v-else class="platform-icon platform-icon--fallback">
+              <span v-else class="platform-icon platform-icon--fallback align-center justify-center">
                 <Bot :size="15" aria-hidden="true" />
               </span>
               <span class="robot-id text-truncate">{{ botOption.id }}</span>
@@ -840,13 +840,13 @@ function changePage(nextPage: number) {
         </div>
 
         <div class="filter-block">
-          <div class="filter-label">{{ tm("workspace.filters.types") }}</div>
+          <div class="filter-label d-block">{{ tm("workspace.filters.types") }}</div>
           <div class="type-options">
             <button
               v-for="typeOption in messageTypes"
               :key="typeOption.value"
               type="button"
-              class="type-option"
+              class="type-option d-flex align-center justify-center cursor-pointer"
               :class="{
                 'type-option--selected': selectedTypes.includes(
                   typeOption.value,
@@ -869,7 +869,7 @@ function changePage(nextPage: number) {
         </div>
 
         <div class="filter-block">
-          <div class="filter-label">
+          <div class="filter-label d-block">
             {{ tm("workspace.filters.umo") }}
           </div>
           <UmoSelector
@@ -880,7 +880,7 @@ function changePage(nextPage: number) {
         </div>
 
         <div class="filter-block filter-block--last">
-          <label class="filter-label" for="conversation-sort">
+          <label class="filter-label d-block" for="conversation-sort">
             {{ tm("workspace.filters.sort") }}
           </label>
           <v-select
@@ -901,10 +901,10 @@ function changePage(nextPage: number) {
         </div>
       </aside>
 
-      <section class="workspace-card conversation-panel">
+      <section class="workspace-card conversation-panel d-flex flex-column">
         <header class="conversation-toolbar align-center d-flex justify-space-between">
           <div>
-            <div class="panel-heading panel-heading--list">
+            <div class="panel-heading panel-heading--list align-center justify-space-between">
               {{ tm("workspace.list.title") }}
             </div>
             <div class="toolbar-meta">
@@ -923,7 +923,7 @@ function changePage(nextPage: number) {
             </div>
           </div>
           <div class="toolbar-actions align-center d-flex">
-            <div class="group-switch align-center d-flex">
+            <div class="group-switch align-center d-flex text-no-wrap">
               <span>{{ tm("workspace.list.groupBySession") }}</span>
               <v-switch
                 v-model="groupBySession"
@@ -977,7 +977,7 @@ function changePage(nextPage: number) {
           <span>{{ tm("workspace.list.selectPage") }}</span>
         </label>
 
-        <div class="conversation-list d-flex flex-column">
+        <div class="conversation-list d-flex flex-column flex-fill position-relative">
           <div v-if="listLoading && !conversations.length" class="panel-state">
             <v-progress-circular indeterminate size="28" width="3" />
           </div>
@@ -1009,7 +1009,7 @@ function changePage(nextPage: number) {
           >
             <div
               v-if="entry.kind === 'session'"
-              class="session-group-row"
+              class="session-group-row align-center"
               :class="{
                 'session-group-row--active': activeSessionKey === entry.group.key,
               }"
@@ -1035,19 +1035,19 @@ function changePage(nextPage: number) {
                   alt=""
                   class="platform-icon platform-icon--row"
                 />
-                <span v-else class="platform-icon platform-icon--fallback">
+                <span v-else class="platform-icon platform-icon--fallback align-center justify-center">
                   <Bot :size="16" aria-hidden="true" />
                 </span>
               </span>
               <button
                 type="button"
-                class="session-group-main"
+                class="session-group-main align-center w-100 pa-0 text-left cursor-pointer"
                 :aria-expanded="Boolean(expandedSessions[entry.group.key])"
                 @click="toggleSessionExpanded(entry.group.key)"
               >
-                <span class="row-content">
+                <span class="row-content flex-column">
                   <span
-                    class="session-group-name"
+                    class="session-group-name text-truncate"
                     :class="{
                       'row-identity--named':
                         !entry.group.isWebChat &&
@@ -1063,7 +1063,7 @@ function changePage(nextPage: number) {
                         : conversationIdentity(entry.group.sample)
                     }}
                   </span>
-                  <span class="row-meta">
+                  <span class="row-meta align-center overflow-hidden text-no-wrap">
                     <template v-if="!entry.group.isWebChat">
                       <span>{{ entry.group.sample.platform_id }}</span>
                       <span aria-hidden="true">·</span>
@@ -1090,7 +1090,7 @@ function changePage(nextPage: number) {
             <button
               v-else
               type="button"
-              class="conversation-row"
+              class="conversation-row align-center w-100 text-left cursor-pointer"
               :class="{
                 'conversation-row--grouped': entry.grouped,
                 'conversation-row--active':
@@ -1117,17 +1117,17 @@ function changePage(nextPage: number) {
                   alt=""
                   class="platform-icon platform-icon--row"
                 />
-                <span v-else class="platform-icon platform-icon--fallback">
+                <span v-else class="platform-icon platform-icon--fallback align-center justify-center">
                   <Bot :size="16" aria-hidden="true" />
                 </span>
               </span>
-              <span class="row-content">
+              <span class="row-content flex-column">
                 <span class="row-title-line align-center d-flex ga-1">
                   <span class="row-title text-truncate">
                     {{ entry.item.title || tm("status.noTitle") }}
                   </span>
                   <span
-                    class="row-edit align-center d-inline-flex justify-center"
+                    class="row-edit align-center d-inline-flex justify-center flex-0-0"
                     role="button"
                     tabindex="0"
                     :aria-label="tm('workspace.actions.editTitle')"
@@ -1137,14 +1137,14 @@ function changePage(nextPage: number) {
                     <Pencil :size="13" aria-hidden="true" />
                   </span>
                 </span>
-                <span class="row-meta">
+                <span class="row-meta align-center overflow-hidden text-no-wrap">
                   <span>{{ entry.item.platform_id }}</span>
                   <span aria-hidden="true">·</span>
                   <span>{{ messageTypeLabel(entry.item) }}</span>
                   <template v-if="!entry.grouped">
                     <span aria-hidden="true">·</span>
                     <span
-                      class="row-identity"
+                      class="row-identity overflow-hidden"
                       :class="{
                         'row-identity--named': hasReadableIdentity(entry.item),
                       }"
@@ -1155,7 +1155,7 @@ function changePage(nextPage: number) {
                   </template>
                 </span>
               </span>
-              <span class="row-time">
+              <span class="row-time text-no-wrap">
                 {{ formatTimestamp(entry.item.updated_at) }}
               </span>
             </button>
@@ -1189,8 +1189,8 @@ function changePage(nextPage: number) {
         </footer>
       </section>
 
-      <section v-if="activeConversation" class="workspace-card preview-panel">
-        <header class="preview-header">
+      <section v-if="activeConversation" class="workspace-card preview-panel d-flex flex-column">
+        <header class="preview-header d-flex align-start justify-space-between">
           <div class="preview-heading d-flex flex-column">
             <span class="preview-eyebrow">{{
               tm("workspace.preview.title")
@@ -1199,7 +1199,7 @@ function changePage(nextPage: number) {
               {{ activeConversation.title || tm("status.noTitle") }}
             </span>
           </div>
-          <div class="preview-actions">
+          <div class="d-flex flex-0-0">
             <v-btn
               icon
               size="small"
@@ -1234,19 +1234,19 @@ function changePage(nextPage: number) {
           </div>
         </header>
 
-        <div class="preview-identity">
+        <div class="preview-identity align-center">
           <img
             v-if="platformIcon(activeConversation)"
             :src="platformIcon(activeConversation)"
             alt=""
             class="platform-icon platform-icon--preview"
           />
-          <span v-else class="platform-icon platform-icon--fallback">
+          <span v-else class="platform-icon platform-icon--fallback align-center justify-center">
             <Bot :size="16" aria-hidden="true" />
           </span>
           <div class="preview-identity-copy d-flex flex-column">
             <span
-              class="preview-name"
+              class="preview-name text-truncate"
               :class="{
                 'preview-name--named': hasReadableIdentity(activeConversation),
               }"
@@ -1271,7 +1271,7 @@ function changePage(nextPage: number) {
           </v-btn>
         </div>
 
-        <div v-if="previewLoading" class="preview-messages">
+        <div v-if="previewLoading" class="preview-messages flex-fill overflow-auto">
           <div class="panel-state">
             <v-progress-circular indeterminate size="28" width="3" />
             <span>{{ tm("workspace.preview.loading") }}</span>
@@ -1287,7 +1287,7 @@ function changePage(nextPage: number) {
 
     <v-dialog v-model="rawDataDialog" max-width="900" scrollable>
       <v-card class="raw-data-card">
-        <v-card-title class="text-h3 pa-4 pb-0 pl-6 raw-data-title">
+        <v-card-title class="text-h3 pa-4 pb-0 pl-6 raw-data-title d-flex align-center">
           <span>{{ tm("workspace.preview.rawData") }}</span>
           <v-btn
             icon
@@ -1303,7 +1303,7 @@ function changePage(nextPage: number) {
           </v-btn>
         </v-card-title>
         <v-card-text class="pa-6">
-          <div class="raw-data-editor">
+          <div class="raw-data-editor overflow-hidden">
             <VueMonacoEditor
               v-model:value="rawHistoryText"
               theme="vs-dark"
@@ -1418,7 +1418,6 @@ function changePage(nextPage: number) {
 
 .filter-status-dot {
   background: var(--astrbot-color-primary);
-  border-radius: var(--astrbot-radius-pill);
   height: 6px;
   width: 6px;
 }
@@ -1454,11 +1453,9 @@ function changePage(nextPage: number) {
 }
 
 .panel-heading {
-  align-items: center;
   display: flex;
   font-size: 0.92rem;
   font-weight: 650;
-  justify-content: space-between;
   min-height: 28px;
 }
 
@@ -1485,7 +1482,6 @@ function changePage(nextPage: number) {
 
 .filter-label {
   color: rgba(var(--v-theme-on-surface), 0.76);
-  display: block;
   font-size: 0.75rem;
   font-weight: var(--astrbot-weight-semibold);
   margin-bottom: var(--astrbot-space-2);
@@ -1528,13 +1524,10 @@ function changePage(nextPage: number) {
   gap: var(--astrbot-space-0-5);
   margin-inline: -6px;
   max-height: clamp(112px, calc(100dvh - 666px), 238px);
-  overflow-y: auto;
 }
 
 .robot-option {
-  align-items: center;
   border-radius: 9px;
-  cursor: pointer;
   display: grid;
   gap: 7px;
   grid-template-columns: 28px 22px minmax(0, 1fr);
@@ -1575,11 +1568,9 @@ function changePage(nextPage: number) {
 }
 
 .platform-icon--fallback {
-  align-items: center;
   background: rgba(var(--v-theme-primary), 0.1);
   color: var(--astrbot-color-primary);
   display: inline-flex;
-  justify-content: center;
 }
 
 .robot-id {
@@ -1600,17 +1591,13 @@ function changePage(nextPage: number) {
 }
 
 .type-option {
-  align-items: center;
   background: var(--workspace-surface);
   border: 0;
   border-radius: 9px;
   color: rgba(var(--v-theme-on-surface), 0.7);
-  cursor: pointer;
-  display: flex;
   font-size: 0.76rem;
   gap: 5px;
   height: 34px;
-  justify-content: center;
 }
 
 .type-option:hover {
@@ -1625,8 +1612,6 @@ function changePage(nextPage: number) {
 
 .conversation-panel,
 .preview-panel {
-  display: flex;
-  flex-direction: column;
   min-height: 0;
 }
 
@@ -1650,7 +1635,6 @@ function changePage(nextPage: number) {
   font-size: 0.72rem;
   gap: 7px;
   margin-right: var(--astrbot-space-1);
-  white-space: nowrap;
 }
 
 .group-switch :deep(.v-switch) {
@@ -1669,15 +1653,12 @@ function changePage(nextPage: number) {
 }
 
 .conversation-list {
-  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  position: relative;
 }
 
 .session-group-row {
-  align-items: center;
   border-top: 1px solid var(--workspace-subtle);
   display: grid;
   gap: 9px;
@@ -1700,26 +1681,18 @@ function changePage(nextPage: number) {
 }
 
 .session-group-main {
-  align-items: center;
   background: transparent;
   border: 0;
   color: inherit;
-  cursor: pointer;
   display: grid;
   gap: var(--astrbot-space-2);
   grid-template-columns: minmax(0, 1fr) auto;
   min-width: 0;
-  padding: 0;
-  text-align: left;
-  width: 100%;
 }
 
 .session-group-name {
   font-size: 0.82rem;
   font-weight: 650;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .session-group-main:hover .session-group-name {
@@ -1727,20 +1700,16 @@ function changePage(nextPage: number) {
 }
 
 .conversation-row {
-  align-items: center;
   background: transparent;
   border: 0;
   border-top: 1px solid var(--workspace-subtle);
   color: inherit;
-  cursor: pointer;
   display: grid;
   gap: 9px;
   grid-template-columns: 30px 28px minmax(0, 1fr) auto;
   min-height: 66px;
   padding: 8px 15px 8px 10px;
-  text-align: left;
   transition: background-color 0.15s ease;
-  width: 100%;
 }
 
 .conversation-row--grouped {
@@ -1779,7 +1748,6 @@ function changePage(nextPage: number) {
 
 .row-content {
   display: flex;
-  flex-direction: column;
   gap: 5px;
 }
 
@@ -1791,7 +1759,6 @@ function changePage(nextPage: number) {
 .row-edit {
   border-radius: 5px;
   color: var(--workspace-muted);
-  flex: 0 0 auto;
   opacity: 0;
   padding: 3px;
 }
@@ -1802,17 +1769,13 @@ function changePage(nextPage: number) {
 }
 
 .row-meta {
-  align-items: center;
   color: var(--workspace-muted);
   display: flex;
   font-size: 0.69rem;
   gap: 5px;
-  overflow: hidden;
-  white-space: nowrap;
 }
 
 .row-identity {
-  overflow: hidden;
   text-overflow: ellipsis;
 }
 
@@ -1827,7 +1790,6 @@ function changePage(nextPage: number) {
   color: var(--workspace-muted);
   font-size: 0.66rem;
   padding-top: 3px;
-  white-space: nowrap;
 }
 
 .panel-state {
@@ -1855,9 +1817,6 @@ function changePage(nextPage: number) {
 }
 
 .preview-header {
-  align-items: flex-start;
-  display: flex;
-  justify-content: space-between;
   min-height: 68px;
   padding: var(--astrbot-space-3-5) var(--astrbot-space-3-5) var(--astrbot-space-2-5) var(--astrbot-space-4-5);
 }
@@ -1877,13 +1836,7 @@ function changePage(nextPage: number) {
   font-weight: 650;
 }
 
-.preview-actions {
-  display: flex;
-  flex: 0 0 auto;
-}
-
 .preview-identity {
-  align-items: center;
   background: var(--workspace-surface);
   border-radius: 11px;
   display: grid;
@@ -1906,9 +1859,6 @@ function changePage(nextPage: number) {
 .preview-name {
   font-size: 0.78rem;
   font-weight: var(--astrbot-weight-semibold);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .preview-meta {
@@ -1918,9 +1868,7 @@ function changePage(nextPage: number) {
 }
 
 .preview-messages {
-  flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
   overscroll-behavior: contain;
   padding: var(--astrbot-space-0-5) var(--astrbot-space-1-5) var(--astrbot-space-2-5);
 }
@@ -1930,8 +1878,6 @@ function changePage(nextPage: number) {
 }
 
 .raw-data-title {
-  align-items: center;
-  display: flex;
   justify-content: space-between;
 }
 
@@ -1939,7 +1885,6 @@ function changePage(nextPage: number) {
   border-radius: var(--astrbot-radius-lg);
   height: min(62dvh, 580px);
   min-height: 360px;
-  overflow: hidden;
 }
 
 @media (min-width: 801px) {

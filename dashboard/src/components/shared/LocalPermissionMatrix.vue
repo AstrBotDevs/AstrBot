@@ -1,5 +1,5 @@
 <template>
-  <div class="local-permission-matrix">
+  <div class="local-permission-matrix w-100">
     <v-progress-linear v-if="runtimeLoading && !runtime" indeterminate color="primary" />
     <v-alert v-else-if="!runtime" type="warning" variant="tonal" density="compact">
       {{ tm('runtimeUnknown') }}
@@ -40,7 +40,7 @@
               </v-tooltip>
               <div
                 v-else-if="executionBlockedRoles.includes(role)"
-                class="execution-blocked-pill d-inline-flex align-center"
+                class="execution-blocked-pill d-inline-flex align-center rounded-md"
               >
                 <v-checkbox-btn
                   :model-value="policy(role, false).allow_execution"
@@ -138,7 +138,7 @@
               <template #item="{ props: itemProps, item }">
                 <v-list-item v-bind="itemProps" :lines="false" role="option" :aria-selected="policy(role).filesystem_scope === item.value">
                   <template #subtitle>
-                    <div class="scope-hint">
+                    <div class="scope-hint text-wrap">
                       {{ tm(`scopeHints.${item.value}`) }}
                       <v-menu
                         v-if="item.value === 'host'"
@@ -339,7 +339,6 @@ const memberHasElevatedAccess = computed(() => {
 <style lang="scss" scoped>
 .scope-hint {
   padding-top: var(--astrbot-space-1);
-  white-space: normal;
   overflow-wrap: anywhere;
   font-size: 0.75rem;
   line-height: 1.5;
@@ -400,7 +399,6 @@ const memberHasElevatedAccess = computed(() => {
   min-height: 30px;
   padding: 0 var(--astrbot-space-0-5) 0 var(--astrbot-space-1);
   border: 1px solid rgba(var(--v-theme-warning), 0.35);
-  border-radius: var(--astrbot-radius-md);
   background: rgba(var(--v-theme-warning), 0.12);
   color: var(--warning-readable);
 }
@@ -451,7 +449,6 @@ const memberHasElevatedAccess = computed(() => {
 .local-permission-matrix {
   display: grid;
   gap: var(--astrbot-space-3);
-  width: 100%;
   min-width: 0;
   padding-top: var(--astrbot-space-3);
 }

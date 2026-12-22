@@ -1,6 +1,6 @@
 <template>
-  <div class="logo-container d-flex justify-start align-center">
-    <div class="logo-content d-flex align-start">
+  <div class="logo-container d-flex justify-start align-center w-100">
+    <div class="logo-content d-flex align-start overflow-visible">
       <div class="logo-image d-flex justify-center align-center">
         <img width="80" src="/favicon.svg" alt="AstrBot Logo">
       </div>
@@ -40,7 +40,6 @@ const formatTitle = (title: string) => {
 
 <style lang="scss" scoped>
 .logo-container {
-  width: 100%;
   margin-bottom: var(--astrbot-space-2-5);
 }
 
@@ -48,7 +47,6 @@ const formatTitle = (title: string) => {
   gap: var(--astrbot-space-4);
   padding: var(--astrbot-space-2-5) 0;
   max-width: 100%;
-  overflow: visible;
 }
 
 .logo-image img {

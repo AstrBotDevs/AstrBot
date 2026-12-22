@@ -329,7 +329,7 @@ function getSpecialSubtype(value) {
           class="plugin-set-display-row">
           <v-col cols="12" class="plugin-set-display">
             <div v-if="createSelectorModel(itemKey).value && createSelectorModel(itemKey).value.length > 0"
-              class="selected-plugins-full-width">
+              class="selected-plugins-full-width rounded-md">
               <div class="mb-1">
                 <small class="text-medium-emphasis">{{ t('core.shared.pluginSetSelector.selectedPluginsLabel') }}</small>
               </div>
@@ -359,7 +359,7 @@ function getSpecialSubtype(value) {
       <div v-if="hasCollapsedItems()" class="w-100">
         <div class="collapsed-config-toggle-row">
           <span
-            class="collapsed-config-toggle"
+            class="collapsed-config-toggle cursor-pointer"
             @click="toggleCollapsedItems"
           >
             {{ tmConfig('sections.moreConfig') }}
@@ -416,7 +416,7 @@ function getSpecialSubtype(value) {
                 class="plugin-set-display-row">
                 <v-col cols="12" class="plugin-set-display">
                   <div v-if="createSelectorModel(itemKey).value && createSelectorModel(itemKey).value.length > 0"
-                    class="selected-plugins-full-width">
+                    class="selected-plugins-full-width rounded-md">
                     <div class="mb-1">
                       <small class="text-medium-emphasis">{{ t('core.shared.pluginSetSelector.selectedPluginsLabel') }}</small>
                     </div>
@@ -611,7 +611,6 @@ function getSpecialSubtype(value) {
 .selected-plugins-full-width {
   background-color: rgba(var(--v-theme-primary), 0.05);
   border: 1px solid rgba(var(--v-theme-primary), 0.1);
-  border-radius: var(--astrbot-radius-md);
   padding: var(--astrbot-space-3);
 }
 
@@ -621,7 +620,6 @@ function getSpecialSubtype(value) {
 
 .collapsed-config-toggle {
   min-height: auto;
-  cursor: pointer;
   margin-left: var(--astrbot-space-4);
   font-size: 0.875rem;
 }

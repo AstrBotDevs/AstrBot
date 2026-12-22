@@ -1,12 +1,12 @@
 <template>
-  <div class="platform-page">
+  <div class="platform-page d-flex flex-column w-100 h-100 overflow-hidden">
     <v-container fluid class="pa-0">
-      <div class="platform-content">
-        <div class="platform-workbench">
-          <aside class="platform-workbench__sidebar">
-            <div class="bot-list-panel d-flex flex-column">
-              <div class="bot-list-panel__head d-flex justify-space-between">
-                <h3 class="bot-list-panel__title">
+      <div class="platform-content d-flex w-100">
+        <div class="platform-workbench w-100 overflow-hidden">
+          <aside class="platform-workbench__sidebar overflow-hidden">
+            <div class="bot-list-panel d-flex flex-column overflow-hidden">
+              <div class="bot-list-panel__head d-flex justify-space-between flex-0-0 position-relative">
+                <h3 class="bot-list-panel__title ma-0">
                   {{ tm("workspace.listTitle") }}
                 </h3>
                 <v-btn
@@ -30,7 +30,7 @@
 
               <div
                 v-if="platforms.length"
-                class="bot-list-panel__mobile-controls"
+                class="bot-list-panel__mobile-controls align-center"
               >
                 <v-select
                   v-model="selectedPlatformId"
@@ -47,7 +47,7 @@
                     <div class="bot-mobile-selection align-center d-flex ga-2">
                       <img
                         :src="getPlatformIconFor(item.raw.platform)"
-                        class="bot-list-icon bot-list-icon--mobile"
+                        class="bot-list-icon bot-list-icon--mobile flex-0-0"
                         alt="bot logo"
                       />
                       <span>{{ item.raw.title }}</span>
@@ -61,7 +61,7 @@
                       <template #prepend>
                         <img
                           :src="getPlatformIconFor(item.raw.platform)"
-                          class="bot-list-icon bot-list-icon--mobile me-2"
+                          class="bot-list-icon bot-list-icon--mobile me-2 flex-0-0"
                           alt="bot logo"
                         />
                       </template>
@@ -79,23 +79,23 @@
                 />
               </div>
 
-              <div v-if="platforms.length" class="bot-list">
+              <div v-if="platforms.length" class="bot-list flex-column overflow-y-auto">
                 <div
                   v-for="platform in platforms"
                   :key="platform.id"
-                  class="bot-list-item"
+                  class="bot-list-item d-flex align-center"
                   :class="{
                     'bot-list-item--active': selectedPlatformId === platform.id,
                   }"
                 >
                   <button
                     type="button"
-                    class="bot-list-item__main align-center d-flex"
+                    class="bot-list-item__main align-center d-flex text-left cursor-pointer"
                     @click="selectedPlatformId = platform.id"
                   >
                     <img
                       :src="getPlatformIconFor(platform)"
-                      class="bot-list-icon"
+                      class="bot-list-icon flex-0-0"
                       alt="bot logo"
                     />
                     <div class="bot-list-item__copy">
@@ -110,7 +110,7 @@
                       </div>
                     </div>
                   </button>
-                  <div class="bot-list-item__actions align-center d-flex">
+                  <div class="bot-list-item__actions align-center d-flex flex-0-0">
                     <v-btn
                       icon="mdi-delete-outline"
                       size="small"
@@ -143,7 +143,7 @@
 
           <div class="platform-workbench__divider"></div>
 
-          <main class="platform-workbench__main">
+          <main class="platform-workbench__main d-flex overflow-hidden">
             <PlatformEditor
               v-if="selectedPlatform"
               :key="selectedPlatform.id"
@@ -295,7 +295,7 @@
               <div class="mb-2">
                 <strong>{{ tm("errorDialog.traceback") }}:</strong>
               </div>
-              <pre class="traceback-box">{{
+              <pre class="traceback-box overflow-auto rounded-md text-pre-wrap">{{
                 currentErrorPlatform.last_error.traceback
               }}</pre>
             </div>
@@ -598,12 +598,7 @@ function showError(error) {
 .platform-page {
   --platform-border: rgba(var(--v-theme-on-surface), 0.08);
   --platform-surface: var(--astrbot-color-surface);
-  display: flex;
-  flex-direction: column;
-  height: 100%;
   min-width: 0;
-  overflow: hidden;
-  width: 100%;
 }
 
 .platform-page > .v-container {
@@ -614,13 +609,11 @@ function showError(error) {
 }
 
 .platform-content {
-  display: flex;
   flex: 1;
   margin: 0 auto;
   max-width: 1200px;
   min-height: 0;
   padding: var(--astrbot-space-4) var(--astrbot-space-3) var(--astrbot-space-3);
-  width: 100%;
 }
 
 .platform-workbench {
@@ -631,37 +624,27 @@ function showError(error) {
   flex: 1;
   grid-template-columns: minmax(280px, 320px) 1px minmax(0, 1fr);
   min-height: 0;
-  overflow: hidden;
-  width: 100%;
 }
 
 .platform-workbench__sidebar,
 .platform-workbench__main {
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
 }
 
 .platform-workbench__divider {
   background: var(--platform-border);
 }
 
-.platform-workbench__main {
-  display: flex;
-}
-
 .bot-list-panel {
   height: 100%;
   min-height: 0;
-  overflow: hidden;
 }
 
 .bot-list-panel__head {
   align-items: center;
-  flex: 0 0 auto;
   gap: var(--astrbot-space-3);
   padding: var(--astrbot-space-5) var(--astrbot-space-5) var(--astrbot-space-3);
-  position: relative;
 }
 
 .bot-list-panel__progress {
@@ -675,11 +658,9 @@ function showError(error) {
   font-size: var(--astrbot-font-size-lg);
   font-weight: 650;
   line-height: 1.3;
-  margin: 0;
 }
 
 .bot-list-panel__mobile-controls {
-  align-items: center;
   display: none;
   gap: var(--astrbot-space-2);
   padding: 0 var(--astrbot-space-4) var(--astrbot-space-3);
@@ -703,18 +684,14 @@ function showError(error) {
 .bot-list {
   display: flex;
   flex: 1;
-  flex-direction: column;
   gap: var(--astrbot-space-1);
   min-height: 0;
-  overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--astrbot-space-1-5) var(--astrbot-space-3) var(--astrbot-space-4);
 }
 
 .bot-list-item {
-  align-items: center;
   border-radius: var(--astrbot-radius-lg);
-  display: flex;
   min-width: 0;
 }
 
@@ -727,16 +704,13 @@ function showError(error) {
   background: transparent;
   border: 0;
   color: inherit;
-  cursor: pointer;
   flex: 1;
   gap: var(--astrbot-space-2-5);
   min-width: 0;
   padding: var(--astrbot-space-2-5) var(--astrbot-space-1) var(--astrbot-space-2-5) var(--astrbot-space-3);
-  text-align: left;
 }
 
 .bot-list-icon {
-  flex: 0 0 auto;
   height: 30px;
   object-fit: contain;
   width: 30px;
@@ -786,7 +760,6 @@ function showError(error) {
 }
 
 .bot-list-item__actions {
-  flex: 0 0 auto;
   opacity: 0;
   padding-right: var(--astrbot-space-1);
 }
@@ -831,14 +804,11 @@ function showError(error) {
 
 .traceback-box {
   background: #1e1e1e;
-  border-radius: var(--astrbot-radius-md);
   color: #d4d4d4;
   font-size: var(--astrbot-font-size-sm);
   line-height: 1.5;
   max-height: 300px;
-  overflow: auto;
   padding: var(--astrbot-space-3);
-  white-space: pre-wrap;
   word-break: break-word;
 }
 

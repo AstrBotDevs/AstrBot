@@ -23,7 +23,7 @@
           v-for="category in emojiCategories"
           :key="category.key"
           type="button"
-          class="emoji-category-tab"
+          class="emoji-category-tab rounded-sm cursor-pointer"
           :class="{ 'is-active': activeCategory === category.key }"
           :aria-label="tm(`emoji.categories.${category.key}`)"
           @click="activeCategory = category.key"
@@ -38,7 +38,7 @@
             v-for="emoji in activeEmojis"
             :key="emoji"
             type="button"
-            class="emoji-option"
+            class="emoji-option pa-0 rounded-sm cursor-pointer"
             :aria-label="emoji"
             @click="selectEmoji(emoji)"
           >
@@ -141,9 +141,7 @@ function selectEmoji(emoji: string) {
 .emoji-category-tab {
   height: 32px;
   border: 0;
-  border-radius: var(--astrbot-radius-xs);
   background: transparent;
-  cursor: pointer;
   font-size: var(--astrbot-font-size-xl);
 }
 
@@ -154,12 +152,9 @@ function selectEmoji(emoji: string) {
 
 .emoji-option {
   min-width: 0;
-  padding: 0;
   border: 0;
-  border-radius: var(--astrbot-radius-xs);
   background: transparent;
   color: inherit;
-  cursor: pointer;
   font-size: 22px;
   line-height: 36px;
 }

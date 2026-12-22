@@ -37,7 +37,7 @@
       </v-tabs>
 
       <!-- 标签页内容 -->
-      <v-window v-model="activeTab" style="padding: 8px;">
+      <v-window v-model="activeTab" class="pa-2">
         <!-- 概览 -->
         <v-window-item value="overview">
           <v-row>

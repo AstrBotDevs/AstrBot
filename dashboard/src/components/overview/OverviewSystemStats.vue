@@ -1,7 +1,13 @@
 <template>
   <section class="system-status-bar d-flex flex-wrap align-center" :aria-label="tm('system.title')">
-    <span class="system-title">{{ tm('system.title') }}</span>
-    <div v-for="item in systemItems" :key="item.key" class="system-metric" :class="`system-metric--${item.key}`" :title="systemUnavailable ? tm('system.unavailable') : tm('system.scope')">
+    <span class="system-title text-no-wrap">{{ tm('system.title') }}</span>
+    <div
+      v-for="item in systemItems"
+      :key="item.key"
+      class="system-metric d-flex align-center text-no-wrap"
+      :class="`system-metric--${item.key}`"
+      :title="systemUnavailable ? tm('system.unavailable') : tm('system.scope')"
+    >
       <component :is="item.icon" :size="18" aria-hidden="true" />
       <span>{{ tm(`system.${item.key}`) }}</span>
       <strong>{{ systemUnavailable ? '—' : item.value }}</strong>
@@ -44,8 +50,8 @@ const systemItems = computed(() => {
 
 <style lang="scss" scoped>
 .system-status-bar { gap: var(--astrbot-space-4); padding: var(--astrbot-space-3) var(--astrbot-space-4); margin-bottom: var(--astrbot-space-5); border: 1px solid rgba(var(--v-theme-primary), .08); border-radius: 18px; background: var(--astrbot-color-surface); font-size: var(--astrbot-font-size-sm); }
-.system-title { font-size: var(--astrbot-font-size-md); font-weight: var(--astrbot-weight-semibold); white-space: nowrap; }
-.system-metric { display: flex; align-items: center; gap: var(--astrbot-space-1-5); white-space: nowrap; border-inline-start: 1px solid rgba(var(--v-theme-on-surface), .08); padding-inline-start: var(--astrbot-space-4); flex: 1 0 auto; }
+.system-title { font-size: var(--astrbot-font-size-md); font-weight: var(--astrbot-weight-semibold); }
+.system-metric { gap: var(--astrbot-space-1-5); border-inline-start: 1px solid rgba(var(--v-theme-on-surface), .08); padding-inline-start: var(--astrbot-space-4); flex: 1 0 auto; }
 .system-metric svg { color: rgba(var(--v-theme-on-surface), .55); flex-shrink: 0; }
 .system-metric strong { font-weight: var(--astrbot-weight-semibold); font-variant-numeric: tabular-nums; }
 .system-metric--cpu { flex: 0.6 0 auto; }

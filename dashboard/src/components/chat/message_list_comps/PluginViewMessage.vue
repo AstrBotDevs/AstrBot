@@ -2,7 +2,7 @@
   <button
     v-if="inWorkbench"
     type="button"
-    class="workbench-link d-inline-flex align-center ga-2"
+    class="workbench-link d-inline-flex align-center ga-2 rounded-control text-start cursor-pointer"
     @click="workbench?.open(part, action)"
   >
     <PanelsTopLeft :size="17" :stroke-width="1.6" />
@@ -52,11 +52,8 @@ onMounted(() => {
   margin-inline-end: var(--astrbot-space-2);
   padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
-  border-radius: var(--astrbot-radius-control);
   background: transparent;
   color: inherit;
-  text-align: start;
-  cursor: pointer;
 }
 .workbench-link:hover {
   background: rgba(var(--v-theme-on-surface), 0.04);

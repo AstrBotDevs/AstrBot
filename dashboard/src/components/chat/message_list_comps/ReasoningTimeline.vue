@@ -18,14 +18,14 @@
           >
             <button
               type="button"
-              class="thought-first-line-toggle"
+              class="thought-first-line-toggle pa-0 cursor-pointer"
               :aria-label="entry.preview"
               :aria-expanded="Boolean(expandedThoughts[entry.key])"
               @click="
                 expandedThoughts[entry.key] = !expandedThoughts[entry.key]
               "
             ></button>
-            <div class="thought-clip">
+            <div class="thought-clip overflow-hidden">
               <MarkdownContent
                 :content="entry.think"
                 custom-id="chat-message"
@@ -43,7 +43,7 @@
           </div>
           <button
             type="button"
-            class="thought-toggle"
+            class="thought-toggle d-flex pa-0 cursor-pointer"
             :aria-label="tm('reasoning.think')"
             :aria-expanded="Boolean(expandedThoughts[entry.key])"
             @click="expandedThoughts[entry.key] = !expandedThoughts[entry.key]"
@@ -239,27 +239,18 @@ function parseJsonSafe(value: unknown) {
   z-index: 1;
   height: 22px;
   border: 0;
-  padding: 0;
   background: transparent;
-  cursor: pointer;
 }
 
 .thought-clip {
   min-height: 0;
-  overflow: hidden;
 }
 
 .thought-toggle {
   border: 0;
-  padding: 0;
   background: transparent;
   color: inherit;
   font: inherit;
-  cursor: pointer;
-}
-
-.thought-toggle {
-  display: flex;
 }
 
 .thought-first-line-toggle:focus-visible,

@@ -1,9 +1,9 @@
 <template>
-    <div class="proxy-selector">
+    <div class="proxy-selector w-100">
         <div class="d-flex flex-wrap align-center ga-2">
-            <h5 class="proxy-selector__title">{{ tm('network.proxySelector.title') }}</h5>
+            <h5 class="proxy-selector__title ma-0">{{ tm('network.proxySelector.title') }}</h5>
             <v-btn
-                class="proxy-selector__test-button"
+                class="flex-0-0"
                 size="x-small"
                 variant="tonal"
                 :loading="testing"
@@ -378,16 +378,10 @@ export default {
 
 <style lang="scss" scoped>
 .proxy-selector {
-    width: 100%;
     min-width: 0;
 }
 
-.proxy-selector__test-button {
-    flex: 0 0 auto;
-}
-
 .proxy-selector__title {
-    margin: 0;
     color: var(--astrbot-color-on-surface);
     font-size: 0.88rem;
     font-weight: var(--astrbot-weight-bold);

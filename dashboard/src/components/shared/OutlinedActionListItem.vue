@@ -21,7 +21,7 @@
 
       <div
         v-if="$slots.actions || $slots.control"
-        class="outlined-action-list-item__actions align-center d-flex"
+        class="outlined-action-list-item__actions align-center d-flex flex-shrink-0"
       >
         <div
           v-if="$slots.actions"
@@ -98,7 +98,6 @@ const handleClick = (event) => {
 }
 
 .outlined-action-list-item__actions {
-  flex-shrink: 0;
   gap: var(--astrbot-space-2);
   margin-left: auto;
 }

@@ -12,7 +12,7 @@ const { tm } = useModuleI18n("features/chat");
 </script>
 
 <template>
-  <section class="workbench-launcher-page">
+  <section class="workbench-launcher-page h-100 overflow-auto">
     <h1>{{ tm("workbench.newTab") }}</h1>
     <p>{{ tm("workbench.chooseView") }}</p>
     <v-progress-linear v-if="loading" indeterminate color="primary" />
@@ -25,7 +25,7 @@ const { tm } = useModuleI18n("features/chat");
       v-for="view in views"
       :key="`${view.plugin_name}/${view.name}`"
       type="button"
-      class="view-choice d-flex align-start"
+      class="view-choice d-flex align-start w-100 rounded-control text-start"
       @click="$emit('open', view)"
     >
       <PanelsTopLeft :size="20" :stroke-width="1.5" />
@@ -41,8 +41,6 @@ const { tm } = useModuleI18n("features/chat");
 
 <style lang="scss" scoped>
 .workbench-launcher-page {
-  height: 100%;
-  overflow: auto;
   padding: 32px 24px;
 }
 h1 {
@@ -56,11 +54,8 @@ p {
   margin: 8px 0 28px;
 }
 .view-choice {
-  width: 100%;
   gap: var(--astrbot-space-3-5);
   padding: var(--astrbot-space-4-5) var(--astrbot-space-3);
-  text-align: start;
-  border-radius: var(--astrbot-radius-control);
   color: inherit;
 }
 .view-choice:hover {
