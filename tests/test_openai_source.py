@@ -3299,3 +3299,98 @@ async def test_openai_handle_api_error_reraises_parser_errors(err):
             )
     finally:
         await provider.terminate()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True], ids=["standard", "stream"])
+@pytest.mark.parametrize(
+    ("base_model", "call_model", "custom_extra_body", "expected_cache"),
+    [
+        ("anthropic/claude-sonnet-4", None, None, {"type": "ephemeral"}),
+        ("openai/gpt-4o", "anthropic/claude-sonnet-4", None, {"type": "ephemeral"}),
+        (
+            "openai/gpt-4o",
+            None,
+            {"extra_body": {"model": "anthropic/claude-sonnet-4"}},
+            {"type": "ephemeral"},
+        ),
+        ("openai/gpt-4o", None, None, None),
+        (
+            "anthropic/claude-sonnet-4",
+            None,
+            {"cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            {"type": "ephemeral", "ttl": "1h"},
+        ),
+        ("anthropic/claude-sonnet-4", None, {"cache_control": None}, None),
+    ],
+)
+async def test_openrouter_anthropic_cache_control_overrides(
+    monkeypatch, streaming, base_model, call_model, custom_extra_body, expected_cache
+):
+    from astrbot.core.provider.sources.openrouter_source import ProviderOpenRouter
+
+    cfg = {
+        "id": "or-test",
+        "type": "openrouter_chat_completion",
+        "model": base_model,
+        "key": ["sk-or"],
+        "api_base": "https://openrouter.ai/api/v1",
+    }
+    if custom_extra_body is not None:
+        cfg["custom_extra_body"] = copy.deepcopy(custom_extra_body)
+    provider = ProviderOpenRouter(cfg, {})
+    captured: dict = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        base = {"id": "or-1", "created": 0, "model": kwargs["model"]}
+        if streaming:
+            async def _stream():
+                yield ChatCompletionChunk.model_validate(
+                    {
+                        **base,
+                        "object": "chat.completion.chunk",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {"content": "ok"},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                    }
+                )
+
+            return _stream()
+        return ChatCompletion.model_validate(
+            {
+                **base,
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": "ok"},
+                    }
+                ],
+            }
+        )
+
+    monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+    payloads = {
+        "model": call_model or base_model,
+        "messages": [{"role": "user", "content": "hi"}],
+    }
+    try:
+        if streaming:
+            results = [r async for r in provider._query_stream(payloads, None)]
+            assert results[-1].completion_text == "ok"
+        else:
+            result = await provider._query(payloads, None)
+            assert result.completion_text == "ok"
+    finally:
+        await provider.terminate()
+
+    extra_body = captured.get("extra_body", {})
+    if expected_cache is None:
+        assert "cache_control" not in extra_body
+    else:
+        assert extra_body.get("cache_control") == expected_cache
