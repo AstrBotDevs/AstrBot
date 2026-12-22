@@ -26,9 +26,9 @@ sudo docker compose up -d
 > 如果您的网络环境在中国大陆境内，上述命令将无法正常拉取。您可能需要修改 compose.yml 文件，将其中的 `image: soulter/astrbot:latest` 替换为 `image: m.daocloud.io/docker.io/soulter/astrbot:latest`。
 :::
 
-::: details 带 Agent 沙盒环境的部署
+::: details 带 Agent 沙盒环境的部署（旧版沙盒）
 
-支持原生的 Python 代码执行、Shell 代码执行等功能。
+支持原生的 Python 代码执行、Shell 代码执行等功能。此配置使用的是旧版沙盒环境，新版沙盒请参考下方文档。
 
 部署方式如下：
 
@@ -40,22 +40,8 @@ docker compose -f compose-with-shipyard.yml up -d
 docker pull soulter/shipyard-ship:latest
 ```
 
-配置和使用详见 [Agent 沙盒环境](/use/astrbot-agent-sandbox.md) 文档。
+配置和使用详见 [Agent 沙盒环境](../../use/astrbot-agent-sandbox.md) 文档。
 :::
-
-::: details 和 NapCat 一起部署
-
-如果您想对接 NapCat，使用这种方式可以同时部署 AstrBot 和 NapCat。
-
-```bash
-mkdir astrbot
-cd astrbot
-wget https://raw.githubusercontent.com/NapNeko/NapCat-Docker/main/compose/astrbot.yml
-sudo docker compose -f astrbot.yml up -d
-```
-
-:::
-
 
 ## 通过 Docker 部署
 
@@ -130,7 +116,7 @@ docker run -itd -p 6185:6185 -p 6199:6199 -e TZ=Asia/Shanghai -v "${PWD}\data:/A
 
 如果一切顺利，你会看到 AstrBot 打印出的日志。
 
-如果没有报错，你会看到一条日志显示类似 `🌈 管理面板已启动，可访问` 并附带了几条链接。打开其中一个链接即可访问 AstrBot 管理面板。
+如果没有报错，你会看到一条日志显示类似 `AstrBot v<版本号> WebUI is ready` 并附带了几条访问链接。打开其中一个链接即可访问 AstrBot 管理面板。
 
 > [!TIP]
 > 由于 Docker 隔离了网络环境，所以不能使用 `localhost` 访问管理面板。

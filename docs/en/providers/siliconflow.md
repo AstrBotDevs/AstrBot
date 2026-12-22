@@ -4,6 +4,8 @@ SiliconFlow leverages its proprietary inference engine to deliver efficient acce
 
 ## Configuring the Chat Model
 
+Visit the [SiliconFlow](https://cloud.siliconflow.cn/) platform to register and complete identity verification.
+
 Navigate to the SiliconFlow [API Keys](https://cloud.siliconflow.cn/me/account/ak) page and create a new API Key. Save it for later use.
 
 Visit the SiliconFlow [Models page](https://cloud.siliconflow.cn/me/models) to select your desired model. Note down the model name for later use.

@@ -16,8 +16,8 @@ from astrbot.core.provider.entities import LLMResponse, TokenUsage, ToolCallsRes
 
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
+from .chat_request import chat_request
 from .openai_source import ProviderOpenAIOfficial
-from .request_retry import retry_provider_request
 
 
 @register_provider_adapter(
@@ -60,18 +60,29 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
     def _convert_chat_messages_to_response_input(
         self,
         messages: list[dict],
+        *,
+        replay_origin: str | None = None,
     ) -> list[dict]:
         """Convert AstrBot's OpenAI chat history to Responses input items.
 
-        The conversion preserves function call IDs and serialized reasoning output
-        items so the complete history can be replayed without server-side state.
+        The conversion sanitizes legacy tool-call history and preserves valid
+        function call IDs and serialized reasoning output items so the complete
+        history can be replayed without server-side state.
 
         Args:
             messages: AstrBot context in OpenAI Chat Completions format.
+            replay_origin: Expected replay origin fingerprint for this request.
 
         Returns:
             A list of Responses API input items.
         """
+        expected_origin = replay_origin or self.get_replay_origin()
+        sanitized_payload: dict[str, Any] = {
+            "messages": [dict(m) if isinstance(m, dict) else m for m in messages]
+        }
+        self._sanitize_assistant_messages(sanitized_payload)
+        messages = sanitized_payload["messages"]
+
         response_input: list[dict] = []
         host = (self.client.base_url.host or "").rstrip(".").lower()
         is_deepseek = (
@@ -117,9 +128,13 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                         continue
                     part_type = part.get("type")
                     if part_type == "think":
+                        if role != "assistant":
+                            continue
                         serialized_state = part.get("encrypted")
                         restored_items: list[dict] = []
-                        if isinstance(serialized_state, str):
+                        if part.get("replay_origin") == expected_origin and isinstance(
+                            serialized_state, str
+                        ):
                             try:
                                 state = json.loads(serialized_state)
                             except json.JSONDecodeError:
@@ -133,6 +148,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                                     item
                                     for item in state["items"]
                                     if isinstance(item, dict)
+                                    and item.get("type") == "reasoning"
                                 ]
                         if restored_items:
                             reasoning_items.extend(restored_items)
@@ -260,7 +276,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         Returns:
             The Responses payload and its chat-format source context.
         """
-        context_query = copy.deepcopy(self._ensure_message_to_dicts(contexts))
+        context_query = [dict(m) for m in self._ensure_message_to_dicts(contexts)]
         if prompt is not None:
             context_query.append(
                 await self.assemble_context(
@@ -285,9 +301,14 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         if self._context_contains_image(context_query):
             context_query = await self._materialize_context_image_parts(context_query)
 
+        effective_model = model or self.get_model()
+        replay_origin = self.get_replay_origin(model=effective_model)
         payloads: dict[str, Any] = {
-            "input": self._convert_chat_messages_to_response_input(context_query),
-            "model": model or self.get_model(),
+            "input": self._convert_chat_messages_to_response_input(
+                context_query,
+                replay_origin=replay_origin,
+            ),
+            "model": effective_model,
             "store": False,
         }
         if system_prompt:
@@ -334,9 +355,6 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             if key not in self.default_params:
                 extra_body[key] = payloads.pop(key)
 
-        max_tokens = extra_body.pop("max_tokens", None)
-        if max_tokens is not None and "max_output_tokens" not in extra_body:
-            extra_body["max_output_tokens"] = max_tokens
         reasoning_effort = extra_body.pop("reasoning_effort", None)
         if reasoning_effort is not None and "reasoning" not in extra_body:
             extra_body["reasoning"] = {"effort": reasoning_effort}
@@ -347,16 +365,27 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("conversation", None)
         payloads["store"] = False
 
-        response = await retry_provider_request(
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
+        async with chat_request(
+            self,
             "OpenAI Responses",
+            extra_body.get("model") or payloads.get("model") or self.get_model(),
             lambda: self.client.responses.create(
                 **payloads,
                 stream=False,
                 extra_body=extra_body,
                 extra_headers=build_conversation_headers(conversation_id),
             ),
+            conversation_id=conversation_id,
             max_attempts=request_max_retries,
-        )
+        ) as (response, request):
+            request.usage = self._extract_response_usage(response)
+            if self._field(response, "status") == "failed":
+                request.status = "error"
+
         if not isinstance(response, Response):
             raise TypeError(
                 f"Responses API returned an unexpected type: {type(response)}: "
@@ -364,7 +393,11 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             )
 
         logger.debug("response: %s", response)
-        return await self._parse_response(response, tools)
+        return await self._parse_response(
+            response,
+            tools,
+            replay_origin=replay_origin,
+        )
 
     async def _query_stream(
         self,
@@ -405,9 +438,6 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             if key not in self.default_params:
                 extra_body[key] = payloads.pop(key)
 
-        max_tokens = extra_body.pop("max_tokens", None)
-        if max_tokens is not None and "max_output_tokens" not in extra_body:
-            extra_body["max_output_tokens"] = max_tokens
         reasoning_effort = extra_body.pop("reasoning_effort", None)
         if reasoning_effort is not None and "reasoning" not in extra_body:
             extra_body["reasoning"] = {"effort": reasoning_effort}
@@ -418,80 +448,120 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("conversation", None)
         payloads["store"] = False
 
-        stream = await retry_provider_request(
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
+        async with chat_request(
+            self,
             "OpenAI Responses",
+            extra_body.get("model") or payloads.get("model") or self.get_model(),
             lambda: self.client.responses.create(
                 **payloads,
                 stream=True,
                 extra_body=extra_body,
                 extra_headers=build_conversation_headers(conversation_id),
             ),
+            streaming=True,
+            conversation_id=conversation_id,
             max_attempts=request_max_retries,
+        ) as (stream, request):
+            response_id: str | None = None
+            async for event in stream:
+                event_type = self._field(event, "type", "")
+                event_response = self._field(event, "response")
+                if event_response is not None:
+                    response_id = self._field(event_response, "id", response_id)
+                    usage = self._extract_response_usage(event_response)
+                    if usage is not None:
+                        request.usage = usage
+
+                if event_type == "error":
+                    code = self._field(event, "code", "stream_error")
+                    message = self._field(event, "message", "Responses stream failed")
+                    raise RuntimeError(
+                        f"Responses API stream failed: {code}: {message}. "
+                        f"response_id={response_id}"
+                    )
+
+                if event_type in {
+                    "response.output_text.delta",
+                    "response.refusal.delta",
+                }:
+                    delta = self._field(event, "delta", "")
+                    if delta:
+                        request.mark_first_token()
+                        yield LLMResponse(
+                            "assistant",
+                            result_chain=MessageChain(chain=[Comp.Plain(str(delta))]),
+                            is_chunk=True,
+                            id=response_id,
+                        )
+                    continue
+
+                if event_type in {
+                    "response.reasoning_text.delta",
+                    "response.reasoning_summary_text.delta",
+                }:
+                    delta = self._field(event, "delta", "")
+                    if delta:
+                        request.mark_first_token()
+                        yield LLMResponse(
+                            "assistant",
+                            reasoning_content=str(delta),
+                            is_chunk=True,
+                            id=response_id,
+                        )
+                    continue
+
+                if event_type in {
+                    "response.completed",
+                    "response.incomplete",
+                    "response.failed",
+                }:
+                    if event_response is None:
+                        raise EmptyModelOutputError(
+                            f"Responses stream terminal event has no response: {event_type}"
+                        )
+                    if event_type == "response.failed":
+                        request.status = "error"
+                    break
+            else:
+                raise EmptyModelOutputError(
+                    f"Responses stream ended without a terminal event. response_id={response_id}"
+                )
+        yield await self._parse_response(
+            event_response,
+            tools,
+            replay_origin=replay_origin,
         )
 
-        response_id: str | None = None
-        async for event in stream:
-            event_type = self._field(event, "type", "")
-            event_response = self._field(event, "response")
-            if event_response is not None:
-                response_id = self._field(event_response, "id", response_id)
+    def _extract_response_usage(self, response: Response) -> TokenUsage | None:
+        """Normalize an upstream Responses API usage report.
 
-            if event_type == "error":
-                code = self._field(event, "code", "stream_error")
-                message = self._field(event, "message", "Responses stream failed")
-                raise RuntimeError(
-                    f"Responses API stream failed: {code}: {message}. "
-                    f"response_id={response_id}"
-                )
+        Args:
+            response: Upstream response or a snapshot from a stream event.
 
-            if event_type in {
-                "response.output_text.delta",
-                "response.refusal.delta",
-            }:
-                delta = self._field(event, "delta", "")
-                if delta:
-                    yield LLMResponse(
-                        "assistant",
-                        result_chain=MessageChain(chain=[Comp.Plain(str(delta))]),
-                        is_chunk=True,
-                        id=response_id,
-                    )
-                continue
-
-            if event_type in {
-                "response.reasoning_text.delta",
-                "response.reasoning_summary_text.delta",
-            }:
-                delta = self._field(event, "delta", "")
-                if delta:
-                    yield LLMResponse(
-                        "assistant",
-                        reasoning_content=str(delta),
-                        is_chunk=True,
-                        id=response_id,
-                    )
-                continue
-
-            if event_type in {
-                "response.completed",
-                "response.incomplete",
-                "response.failed",
-            }:
-                if event_response is None:
-                    raise EmptyModelOutputError(
-                        f"Responses stream terminal event has no response: {event_type}"
-                    )
-                yield await self._parse_response(event_response, tools)
-                return
-
-        raise EmptyModelOutputError(
-            f"Responses stream ended without a terminal event. response_id={response_id}"
+        Returns:
+            Normalized token counts, or None when usage was not reported.
+        """
+        usage = self._field(response, "usage")
+        if usage is None:
+            return None
+        input_details = self._field(usage, "input_tokens_details")
+        cached = self._field(input_details, "cached_tokens", 0) or 0
+        return TokenUsage(
+            input_other=(self._field(usage, "input_tokens", 0) or 0) - cached,
+            input_cached=cached,
+            output=self._field(usage, "output_tokens", 0) or 0,
         )
 
     async def _parse_response(
         self,
         response: Response,
         tools: ToolSet | None,
+        *,
+        replay_origin: str | None = None,
     ) -> LLMResponse:
         """Normalize a Responses API response into AstrBot's LLM response.
 
@@ -586,6 +656,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         if reasoning_parts:
             llm_response.reasoning_content = "\n".join(reasoning_parts)
         if serialized_reasoning_items:
+            llm_response.replay_origin = replay_origin or self.get_replay_origin()
             llm_response.reasoning_signature = json.dumps(
                 {
                     "type": self._REASONING_STATE_TYPE,
@@ -596,19 +667,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         if llm_response.tools_call_args:
             llm_response.role = "tool"
 
-        usage = self._field(response, "usage")
-        if usage is not None:
-            input_details = self._field(usage, "input_tokens_details")
-            cached_tokens = self._field(input_details, "cached_tokens", 0) or 0
-            input_tokens = self._field(usage, "input_tokens", 0) or 0
-            output_tokens = self._field(usage, "output_tokens", 0) or 0
-            llm_response.usage = TokenUsage(
-                input_other=input_tokens - cached_tokens,
-                input_cached=cached_tokens,
-                output=output_tokens,
-            )
-        else:
-            llm_response.usage = TokenUsage()
+        llm_response.usage = self._extract_response_usage(response) or TokenUsage()
 
         has_text = bool((llm_response.completion_text or "").strip())
         has_reasoning = bool((llm_response.reasoning_content or "").strip())
@@ -673,8 +732,10 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             image_fallback_used,
         ) = result
         retry_payloads.pop("messages", None)
+        replay_origin = self.get_replay_origin(model=retry_payloads.get("model"))
         retry_payloads["input"] = self._convert_chat_messages_to_response_input(
-            context_query
+            context_query,
+            replay_origin=replay_origin,
         )
         retry_payloads["store"] = False
         return (

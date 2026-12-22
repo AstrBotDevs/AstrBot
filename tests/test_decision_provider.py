@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
+import astrbot.core.provider.sources.request_retry as request_retry
 from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.core.provider.decision import DecisionService
 from astrbot.core.provider.entities import (
@@ -14,6 +15,7 @@ from astrbot.core.provider.entities import (
     DecisionChoiceAnswer,
     DecisionChoiceQuestion,
     DecisionError,
+    DecisionScoreQuestion,
     ProviderType,
 )
 from astrbot.core.provider.manager import ProviderManager
@@ -106,6 +108,50 @@ async def test_system_one_decisions_share_one_request_and_parse_all_heads():
 
 
 @pytest.mark.asyncio
+async def test_system_one_connection_test_accepts_endpoint_requiring_noul_criteria():
+    def handler(request: httpx.Request) -> httpx.Response:
+        question = json.loads(request.content)["questions"]["test"]
+        if set(question.get("criteria", {})) != {"true", "false"}:
+            return httpx.Response(400, json={"error": "Missing boolean criteria"})
+        return httpx.Response(
+            200, json={"answers": {"test": {"type": "noul", "noul": 0.9}}}
+        )
+
+    provider = _provider(handler)
+    try:
+        await provider.test()
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "criteria",
+    [
+        {"true": "", "false": ""},
+        {"false": "The user did not ask to cancel."},
+    ],
+)
+async def test_system_one_sends_caller_supplied_noul_criteria(criteria):
+    def handler(request: httpx.Request) -> httpx.Response:
+        question = json.loads(request.content)["questions"]["cancel"]
+        assert question["criteria"] == criteria
+        return httpx.Response(
+            200, json={"answers": {"cancel": {"type": "noul", "noul": 0.8}}}
+        )
+
+    provider = _provider(handler)
+    try:
+        answers = await provider.ask(
+            {"cancel": DecisionBooleanQuestion("Cancel?", criteria=criteria)}
+        )
+    finally:
+        await provider.terminate()
+
+    assert answers["cancel"] == DecisionBooleanAnswer(probability=0.8)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("api_base", "expected_url"),
     [
@@ -138,7 +184,7 @@ async def test_system_one_resolves_api_base(api_base, expected_url):
     assert captured["url"] == expected_url
 
 
-def test_system_one_templates_use_a_single_key_and_two_second_timeout():
+def test_system_one_templates_expose_required_defaults():
     templates = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"][
         "config_template"
     ]
@@ -148,34 +194,11 @@ def test_system_one_templates_use_a_single_key_and_two_second_timeout():
         "Vercel System One",
         "Custom System One",
     ):
-        assert templates[name]["key"] == ""
-        assert templates[name]["timeout"] == 2
-
-
-def test_system_one_templates_expose_total_timeout():
-    templates = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"][
-        "config_template"
-    ]
-    for name in (
-        "TypeSafe System One",
-        "OpenRouter System One",
-        "Vercel System One",
-        "Custom System One",
-    ):
-        assert templates[name]["total_timeout"] == 5
-
-
-def test_system_one_templates_expose_max_concurrency():
-    templates = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"][
-        "config_template"
-    ]
-    for name in (
-        "TypeSafe System One",
-        "OpenRouter System One",
-        "Vercel System One",
-        "Custom System One",
-    ):
-        assert templates[name]["max_concurrency"] == 4
+        template = templates[name]
+        assert template["key"] == ""
+        assert template["timeout"] == 2
+        assert template["total_timeout"] == 5
+        assert template["max_concurrency"] == 4
 
 
 @pytest.mark.asyncio
@@ -248,6 +271,79 @@ async def test_system_one_limits_concurrent_requests():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("head", "choice", "probabilities"),
+    [
+        (
+            "relation",
+            "conflict",
+            {
+                "merge": 0.019595,
+                "link": 0.334226,
+                "conflict": 0.567173,
+                "none": 0.079005,
+            },
+        ),
+        (
+            "link_type",
+            "supersedes",
+            {
+                "supports": 0.022035,
+                "supersedes": 0.93695,
+                "context": 0.020015,
+                "related": 0.021001,
+            },
+        ),
+    ],
+)
+async def test_system_one_accepts_rounded_choice_answers(head, choice, probabilities):
+    answer = {"choice": choice, "probabilities": probabilities, "confidence": 0.9}
+    provider = _provider(
+        lambda _: httpx.Response(200, json={"answers": {head: answer}})
+    )
+    criteria = {option: option for option in probabilities}
+    try:
+        answers = await provider.ask(
+            {head: DecisionChoiceQuestion("Choose one", criteria)}
+        )
+    finally:
+        await provider.terminate()
+
+    assert answers[head].choice == choice
+    assert answers[head].probability == probabilities[choice]
+    assert answers[head].probabilities == probabilities
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("last_probability", "accepted"),
+    [(0.399998, True), (0.400002, True), (0.400003, False), (0.3, False)],
+)
+async def test_system_one_score_probability_rounding(last_probability, accepted):
+    legend = {"0": "Low", "1": "Medium", "2": "High", "3": "Very high"}
+    probabilities = {"0": 0.1, "1": 0.2, "2": 0.3, "3": last_probability}
+    answer = {
+        "score": 2.0,
+        "probabilities": probabilities,
+        "confidence": 0.9,
+        "legend": legend,
+    }
+    provider = _provider(
+        lambda _: httpx.Response(200, json={"answers": {"rating": answer}})
+    )
+    questions = {"rating": DecisionScoreQuestion("Rate it", list(legend.values()))}
+    try:
+        if accepted:
+            answers = await provider.ask(questions)
+            assert answers["rating"].probabilities == probabilities
+        else:
+            with pytest.raises(DecisionError, match="invalid score answer"):
+                await provider.ask(questions)
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "choice_answer",
     [
         {
@@ -259,6 +355,11 @@ async def test_system_one_limits_concurrent_requests():
             "choice": "respond",
             "confidence": 0.9,
             "probabilities": {"respond": 0.8, "ignore": 0.3},
+        },
+        {
+            "choice": "respond",
+            "confidence": 0.9,
+            "probabilities": {"respond": 0.8, "ignore": 0.199998},
         },
         {
             "choice": "respond",
@@ -438,7 +539,10 @@ async def test_system_one_ask_does_not_retry_by_default():
 
 
 @pytest.mark.asyncio
-async def test_system_one_retries_only_after_the_initial_request():
+async def test_system_one_retries_only_after_the_initial_request(monkeypatch):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+
     attempts = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -654,7 +758,9 @@ async def test_provider_manager_ignores_unknown_provider_id():
     persona_manager.default_persona = ""
     manager = ProviderManager(acm, MagicMock(), persona_manager)
 
+    assert manager.inst_map == {}
     await manager.terminate_provider("missing")
+    assert manager.inst_map == {}
 
 
 @pytest.mark.asyncio

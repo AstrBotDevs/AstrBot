@@ -65,6 +65,8 @@ AstrBot 支持接入优云智算提供的模型 API。
 
 ## 接入到消息平台
 
+您可以在 [AstrBot 官方文档](../../what-is-astrbot.md) 中查看最新的平台接入指南，打开文档后可在左侧边栏的「接入消息平台」分类下选择对应平台。
+
 - 飞书：[接入到飞书](https://docs.astrbot.app/platform/lark.html)
 - LINE：[接入到 LINE](https://docs.astrbot.app/platform/line.html)
 - 钉钉：[接入到钉钉](https://docs.astrbot.app/platform/dingtalk.html)

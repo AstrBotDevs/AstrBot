@@ -1,24 +1,39 @@
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import TypedDict
+from datetime import UTC, datetime
+from typing import Any, ClassVar, TypedDict
 
 from deprecated import deprecated
-from sqlalchemy import DateTime, Index, desc
+from sqlalchemy import BigInteger, CheckConstraint, Column, DateTime, Index, desc, text
 from sqlmodel import JSON, Field, SQLModel, Text, UniqueConstraint
+
+from astrbot.core.utils.event_id import new_event_id
 
 
 class TimestampMixin(SQLModel):
     # Preserve legacy storage instead of SQLModel's inferred UTCDateTime type.
     created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
-        sa_type=DateTime(timezone=False),
+        default_factory=lambda: datetime.now(UTC),
+        sa_type=DateTime,
     )
     updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
-        sa_type=DateTime(timezone=False),
-        sa_column_kwargs={"onupdate": lambda: datetime.now(timezone.utc)},
+        default_factory=lambda: datetime.now(UTC),
+        sa_type=DateTime,
+        sa_column_kwargs={"onupdate": lambda: datetime.now(UTC)},
     )
+
+
+class AgentConfigRecord(TimestampMixin, SQLModel, table=True):
+    """Reusable agent configuration; session state is stored by its runtime."""
+
+    __tablename__: ClassVar[str] = "agent_configs"
+
+    config_id: str = Field(default_factory=lambda: str(uuid.uuid4()), primary_key=True)
+    name: str = Field(max_length=128, nullable=False)
+    description: str = Field(default="", sa_type=Text)
+    enabled: bool = True
+    runtime: str = Field(nullable=False)
+    config: dict = Field(default_factory=dict, sa_type=JSON)
 
 
 class PlatformStat(SQLModel, table=True):
@@ -27,10 +42,10 @@ class PlatformStat(SQLModel, table=True):
     Note: In astrbot v4, we moved `platform` table to here.
     """
 
-    __tablename__: str = "platform_stats"
+    __tablename__: ClassVar[str] = "platform_stats"
 
     id: int = Field(primary_key=True, sa_column_kwargs={"autoincrement": True})
-    timestamp: datetime = Field(nullable=False, sa_type=DateTime(timezone=False))
+    timestamp: datetime = Field(nullable=False, sa_type=DateTime)
     platform_id: str = Field(nullable=False)
     platform_type: str = Field(nullable=False)  # such as "aiocqhttp", "slack", etc.
     count: int = Field(default=0, nullable=False)
@@ -46,9 +61,12 @@ class PlatformStat(SQLModel, table=True):
 
 
 class ProviderStat(TimestampMixin, SQLModel, table=True):
-    """Per-response provider stats for internal agent runs."""
+    """Deprecated per-turn statistics retained for historical totals and backups.
 
-    __tablename__: str = "provider_stats"
+    See https://github.com/AstrBotDevs/AstrBot/issues/11400 for the migration plan.
+    """
+
+    __tablename__: ClassVar[str] = "provider_stats"
 
     id: int | None = Field(
         default=None,
@@ -69,8 +87,36 @@ class ProviderStat(TimestampMixin, SQLModel, table=True):
     time_to_first_token: float = Field(default=0.0, nullable=False)
 
 
-class ConversationV2(TimestampMixin, SQLModel, table=True):
-    __tablename__: str = "conversations"
+class ChatRequestStat(SQLModel, table=True):
+    """Usage reported for one upstream chat request attempt."""
+
+    __tablename__: ClassVar[str] = "chat_request_stats"
+
+    id: int | None = Field(default=None, primary_key=True)
+    created_at: datetime = Field(sa_type=DateTime, index=True)
+    provider_id: str
+    provider_model: str
+    umo: str | None = Field(default=None, index=True)
+    conversation_id: str | None = Field(default=None, index=True)
+    plugin_id: str | None = None
+    status: str
+    token_input_other: int | None = None
+    token_input_cached: int | None = None
+    token_output: int | None = None
+    duration: float
+    time_to_first_token: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationRevision:
+    """Derived event head and context position observed by a reader."""
+
+    head_seq: int
+    leaf_event_id: str | None
+
+
+class ConversationData(TimestampMixin):
+    """Conversation fields retained by the legacy plugin-facing read API."""
 
     inner_conversation_id: int | None = Field(
         default=None,
@@ -95,6 +141,18 @@ class ConversationV2(TimestampMixin, SQLModel, table=True):
     when 0, will use estimated token counter.
     """
 
+
+class ConversationRead(ConversationData):
+    """Detached read result; content is None when history was not requested."""
+
+    revision: ConversationRevision
+
+
+class ConversationV2(ConversationData, table=True):
+    """Legacy table mapping used only to migrate existing data and backups."""
+
+    __tablename__: ClassVar[str] = "conversations"
+
     __table_args__ = (
         Index(
             "ix_conversations_created_at_inner_id",
@@ -114,13 +172,64 @@ class ConversationV2(TimestampMixin, SQLModel, table=True):
     )
 
 
+class ConversationV3(TimestampMixin, SQLModel, table=True):
+    """Conversation metadata; event positions are derived from the journal."""
+
+    __tablename__: ClassVar[str] = "conversations_v3"
+
+    id: int | None = Field(default=None, primary_key=True)
+    conversation_id: str = Field(default_factory=lambda: str(uuid.uuid4()), unique=True)
+    platform_id: str
+    umo: str = Field(index=True)
+    title: str | None = None
+    persona_id: str | None = None
+
+    __table_args__ = (
+        Index("ix_conversations_v3_created_id", "created_at", "id"),
+        Index(
+            "ix_conversations_v3_platform_created_id", "platform_id", "created_at", "id"
+        ),
+    )
+
+
+class ConversationEvent(SQLModel, table=True):
+    """A context or execution record with reclaimable plugin rebase bodies."""
+
+    __tablename__: ClassVar[str] = "conversation_events"
+
+    conversation_ref: int = Field(foreign_key="conversations_v3.id", primary_key=True)
+    seq: int = Field(primary_key=True, sa_type=BigInteger)
+    event_id: str = Field(default_factory=new_event_id, unique=True)
+    type: str
+    version: int = Field(default=1)
+    payload: dict | None = Field(
+        default_factory=dict, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        sa_type=DateTime,
+    )
+
+    __table_args__ = (
+        CheckConstraint("seq > 0"),
+        CheckConstraint("version > 0"),
+        Index("ix_conversation_events_type_seq", "conversation_ref", "type", "seq"),
+        Index(
+            "ix_conversation_events_context_seq",
+            "conversation_ref",
+            "seq",
+            sqlite_where=text("type IN ('message.appended', 'context.rebased')"),
+        ),
+    )
+
+
 class PersonaFolder(TimestampMixin, SQLModel, table=True):
     """Persona 文件夹，支持递归层级结构。
 
     用于组织和管理多个 Persona，类似于文件系统的目录结构。
     """
 
-    __tablename__: str = "persona_folders"
+    __tablename__: ClassVar[str] = "persona_folders"
 
     id: int | None = Field(
         primary_key=True,
@@ -153,7 +262,7 @@ class Persona(TimestampMixin, SQLModel, table=True):
     It can be used to customize the behavior of LLMs.
     """
 
-    __tablename__: str = "personas"
+    __tablename__: ClassVar[str] = "personas"
 
     id: int | None = Field(
         primary_key=True,
@@ -186,7 +295,7 @@ class Persona(TimestampMixin, SQLModel, table=True):
 class CronJob(TimestampMixin, SQLModel, table=True):
     """Cron job definition for scheduler and WebUI management."""
 
-    __tablename__: str = "cron_jobs"
+    __tablename__: ClassVar[str] = "cron_jobs"
 
     id: int | None = Field(
         default=None,
@@ -203,23 +312,23 @@ class CronJob(TimestampMixin, SQLModel, table=True):
     description: str | None = Field(default=None, sa_type=Text)
     job_type: str = Field(max_length=32, nullable=False)  # basic | active_agent
     cron_expression: str | None = Field(default=None, max_length=255)
+    interval_seconds: int | None = Field(default=None)
+    interval_anchor_at: datetime | None = Field(default=None, sa_type=DateTime)
     timezone: str | None = Field(default=None, max_length=64)
     payload: dict = Field(default_factory=dict, sa_type=JSON)
     enabled: bool = Field(default=True)
     persistent: bool = Field(default=True)
     run_once: bool = Field(default=False)
     status: str = Field(default="scheduled", max_length=32)
-    last_run_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=False))
-    next_run_time: datetime | None = Field(
-        default=None, sa_type=DateTime(timezone=False)
-    )
+    last_run_at: datetime | None = Field(default=None, sa_type=DateTime)
+    next_run_time: datetime | None = Field(default=None, sa_type=DateTime)
     last_error: str | None = Field(default=None, sa_type=Text)
 
 
 class Preference(TimestampMixin, SQLModel, table=True):
     """This class represents preferences for bots."""
 
-    __tablename__: str = "preferences"
+    __tablename__: ClassVar[str] = "preferences"
 
     id: int | None = Field(
         default=None,
@@ -247,10 +356,10 @@ class PlatformMessageHistory(TimestampMixin, SQLModel, table=True):
     """This class represents the message history for a specific platform.
 
     It stores user, bot, and platform-specific messages independently from LLM
-    conversation checkpoints.
+    conversation events.
     """
 
-    __tablename__: str = "platform_message_history"
+    __tablename__: ClassVar[str] = "platform_message_history"
 
     id: int | None = Field(
         primary_key=True,
@@ -263,8 +372,12 @@ class PlatformMessageHistory(TimestampMixin, SQLModel, table=True):
     sender_name: str | None = Field(
         default=None,
     )  # Name of the sender in the platform
-    content: dict = Field(sa_type=JSON, nullable=False)  # a message chain list
-    llm_checkpoint_id: str | None = Field(default=None, index=True)
+    content: list[dict[str, Any]] | dict[str, Any] = Field(
+        sa_type=JSON, nullable=False
+    )  # a message chain list
+    turn_id: str | None = Field(default=None, index=True)
+    context_event_id: str | None = Field(default=None, index=True)
+    is_active: bool = Field(default=True)
 
     __table_args__ = (
         Index(
@@ -276,10 +389,43 @@ class PlatformMessageHistory(TimestampMixin, SQLModel, table=True):
     )
 
 
+class InteractiveViewRecord(SQLModel, table=True):
+    """Persist the source and snapshot of an interactive message."""
+
+    __tablename__: ClassVar[str] = "interactive_views"
+
+    id: str = Field(primary_key=True)
+    owner: str
+    session_id: str
+    platform_id: str
+    history_platform_id: str
+    module: str
+    name: str
+    version: int
+    revision: int
+    data: str = Field(sa_type=Text)
+    text: str = Field(sa_type=Text)
+    message_id: str | None = None
+    run_id: str
+
+
+class InteractiveViewActionRecord(SQLModel, table=True):
+    """Persist an action reservation and its replayable receipt."""
+
+    __tablename__: ClassVar[str] = "interactive_view_actions"
+
+    view_id: str = Field(primary_key=True)
+    id: str = Field(primary_key=True)
+    request: str = Field(sa_type=Text)
+    started: float
+    status: str
+    result: str | None = Field(default=None, sa_type=Text)
+
+
 class WebChatThread(TimestampMixin, SQLModel, table=True):
     """A side thread created from a selected WebChat assistant response."""
 
-    __tablename__: str = "webchat_threads"
+    __tablename__: ClassVar[str] = "webchat_threads"
 
     id: int | None = Field(
         primary_key=True,
@@ -295,7 +441,7 @@ class WebChatThread(TimestampMixin, SQLModel, table=True):
     creator: str = Field(nullable=False, index=True)
     parent_session_id: str = Field(nullable=False, index=True)
     parent_message_id: int = Field(nullable=False, index=True)
-    base_checkpoint_id: str = Field(nullable=False, index=True)
+    base_event_id: str = Field(nullable=False, index=True)
     selected_text: str = Field(sa_type=Text, nullable=False)
 
     __table_args__ = (
@@ -313,7 +459,7 @@ class PlatformSession(TimestampMixin, SQLModel, table=True):
     Each session can have multiple conversations (对话) associated with it.
     """
 
-    __tablename__: str = "platform_sessions"
+    __tablename__: ClassVar[str] = "platform_sessions"
 
     inner_id: int | None = Field(
         primary_key=True,
@@ -346,7 +492,7 @@ class PlatformSession(TimestampMixin, SQLModel, table=True):
 class UmoAlias(TimestampMixin, SQLModel, table=True):
     """User-facing names for unified message origins."""
 
-    __tablename__: str = "umo_aliases"
+    __tablename__: ClassVar[str] = "umo_aliases"
 
     id: int | None = Field(
         primary_key=True,
@@ -369,7 +515,7 @@ class UmoAlias(TimestampMixin, SQLModel, table=True):
 class UmoSender(TimestampMixin, SQLModel, table=True):
     """Latest sender names observed within each unified message origin."""
 
-    __tablename__: str = "umo_senders"
+    __tablename__: ClassVar[str] = "umo_senders"
 
     id: int | None = Field(default=None, primary_key=True)
     umo: str = Field(nullable=False, max_length=512)
@@ -385,7 +531,7 @@ class Attachment(TimestampMixin, SQLModel, table=True):
     Attachments can be images, files, or other media types.
     """
 
-    __tablename__: str = "attachments"
+    __tablename__: ClassVar[str] = "attachments"
 
     inner_attachment_id: int | None = Field(
         primary_key=True,
@@ -413,7 +559,7 @@ class Attachment(TimestampMixin, SQLModel, table=True):
 class ApiKey(TimestampMixin, SQLModel, table=True):
     """API keys used by external developers to access Open APIs."""
 
-    __tablename__: str = "api_keys"
+    __tablename__: ClassVar[str] = "api_keys"
 
     inner_id: int | None = Field(
         primary_key=True,
@@ -431,11 +577,9 @@ class ApiKey(TimestampMixin, SQLModel, table=True):
     key_prefix: str = Field(max_length=24, nullable=False)
     scopes: list | None = Field(default=None, sa_type=JSON)
     created_by: str = Field(max_length=255, nullable=False)
-    last_used_at: datetime | None = Field(
-        default=None, sa_type=DateTime(timezone=False)
-    )
-    expires_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=False))
-    revoked_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=False))
+    last_used_at: datetime | None = Field(default=None, sa_type=DateTime)
+    expires_at: datetime | None = Field(default=None, sa_type=DateTime)
+    revoked_at: datetime | None = Field(default=None, sa_type=DateTime)
 
     __table_args__ = (
         UniqueConstraint(
@@ -452,7 +596,7 @@ class ApiKey(TimestampMixin, SQLModel, table=True):
 class DashboardTrustedDevice(TimestampMixin, SQLModel, table=True):
     """Trusted dashboard device token used to skip TOTP for a limited time."""
 
-    __tablename__: str = "dashboard_trusted_devices"
+    __tablename__: ClassVar[str] = "dashboard_trusted_devices"
 
     id: int | None = Field(
         default=None,
@@ -461,9 +605,7 @@ class DashboardTrustedDevice(TimestampMixin, SQLModel, table=True):
     )
     token_hash: str = Field(max_length=64, nullable=False, unique=True, index=True)
     totp_secret_hash: str = Field(max_length=64, nullable=False, index=True)
-    expires_at: datetime = Field(
-        nullable=False, index=True, sa_type=DateTime(timezone=False)
-    )
+    expires_at: datetime = Field(nullable=False, index=True, sa_type=DateTime)
 
 
 class ChatUIProject(TimestampMixin, SQLModel, table=True):
@@ -472,7 +614,7 @@ class ChatUIProject(TimestampMixin, SQLModel, table=True):
     Projects allow users to group related conversations together.
     """
 
-    __tablename__: str = "chatui_projects"
+    __tablename__: ClassVar[str] = "chatui_projects"
 
     inner_id: int | None = Field(
         primary_key=True,
@@ -509,7 +651,7 @@ class ChatUIProject(TimestampMixin, SQLModel, table=True):
 class SessionProjectRelation(SQLModel, table=True):
     """This class represents the relationship between platform sessions and ChatUI projects."""
 
-    __tablename__: str = "session_project_relations"
+    __tablename__: ClassVar[str] = "session_project_relations"
 
     id: int | None = Field(
         primary_key=True,
@@ -600,6 +742,8 @@ class Conversation:
     updated_at: int = 0
     token_usage: int = 0
     """对话的总 token 数量。AstrBot 会保留最近一次 LLM 请求返回的总 token 数，方便统计。token_usage 可能为 0，表示未知。"""
+    revision: ConversationRevision | None = None
+    """Read revision, absent for conversations constructed by legacy plugins."""
 
 
 class Personality(TypedDict):
@@ -613,9 +757,9 @@ class Personality(TypedDict):
     begin_dialogs: list[str]
     mood_imitation_dialogs: list[str]
     """情感模拟对话预设。在 v4.0.0 版本及之后，已被废弃。"""
-    tools: list[str] | None
+    tools: list[str | dict] | None
     """工具列表。None 表示使用所有工具，空列表表示不使用任何工具"""
-    skills: list[str] | None
+    skills: list[str | dict] | None
     """Skills 列表。None 表示使用所有 Skills，空列表表示不使用任何 Skills"""
     custom_error_message: str | None
     """可选的人格自定义报错回复信息。配置后将优先发送给最终用户。"""

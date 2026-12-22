@@ -1,6 +1,6 @@
 # 接入企业微信智能机器人平台
 
-企业微信智能机器人是企业微信官方推出的 AI 友好的机器人平台，可在单聊或群聊（企业微信内部群）中直接使用，并且支持流式传输。
+企业微信智能机器人是企业微信官方推出的 AI 友好的机器人平台，可在单聊或群聊（企业微信内部群）中直接使用，并且支持流式传输。AstrBot 从 v4.3.5 起支持该平台。
 
 ## 支持的基本消息类型
 
@@ -24,7 +24,10 @@
 
 ![管理工具-智能机器人](https://files.astrbot.app/docs/source/images/wecom_ai_bot/image-1.png)
 
-3. 在创建智能机器人页面下方找到并点击 `API模式创建`。填写机器人名称、头像等基本信息。Token、EncodingAESKey 请点击 `随机获取` 按钮生成。生成之后，先不要点击创建，接下来将配置 AstrBot。
+3. 在创建智能机器人页面下方选择连接方式：
+
+   - **长连接模式（默认推荐）**：创建后记下机器人的 `BotID` 和 `Secret`，不需要公网 IP 或回调域名。
+   - **API / Webhook 模式**：在页面下方点击 `API模式创建`，填写机器人名称、头像等基本信息，并通过 `随机获取` 生成 `Token` 与 `EncodingAESKey`。生成之后先不要点击创建，接下来先配置 AstrBot。
 
 ![创建智能机器人账号](https://files.astrbot.app/docs/source/images/wecom_ai_bot/image.png)
 
@@ -32,9 +35,12 @@
 
 1. 进入 AstrBot 的管理面板，点击左侧栏 `机器人`，点击机器人列表上方的 `创建机器人`，选择 `企业微信智能机器人`，进入配置页面。
 
-2. 在弹出的配置项中将 `企业微信智能机器人的名字`、`token`、`encoding_aes_key` 从上一步创建智能机器人时填写的值复制粘贴到对应的输入框中。ID 可以随意填写，用于区分不同的消息平台实例。`port` 默认为 `6198`，可以根据需要修改，但请确保该端口未被占用。请保持 `统一 Webhook 模式 (unified_webhook_mode)` 为开启状态。点击 `保存`。
+2. 按在企业微信后台选择的连接方式填写对应配置（ID 可任意填写以区分不同实例，也可以按需设置好友欢迎语）：
 
-3. 回到企业微信智能机器人创建页面，填写 `URL`：
+   - **长连接模式（默认）**：填入前面获得的 `BotID` 与 `Secret`，点击 `保存` 即可完成连接，不用配置回调地址。
+   - **Webhook 模式**：将连接方式切到 Webhook，填入机器人名称、`Token`、`EncodingAESKey`（端口默认 `6198`），建议保持开启 `统一 Webhook 模式`，点击 `保存`。
+
+3. （仅 Webhook 模式）回到企业微信智能机器人创建页面，填写 `URL`：
 
    - 如果开启了 `统一 Webhook 模式`，点击保存之后，AstrBot 将会自动为你生成唯一的 Webhook 回调链接，你可以在 `数据与日志 → 日志` 中查看，或在 `机器人` 页选中该机器人，点击 `查看 Webhook 链接`，将该链接填入 `URL` 处。
 
@@ -42,7 +48,7 @@
 
 > 建议有能力的用户自行配置域名和反向代理，将请求转发到 AstrBot 所在服务器的 `6185` 端口（如果开启了统一 Webhook 模式）或配置指定的端口（如果没有开启统一 Webhook 模式），并使用 HTTPS 协议。如果没有域名，也可以使用 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/tunnel-guide/)。
 
-4. 点击 `创建` 按钮，如果一切无误，将进入智能机器人详情页面。如果报错 `服务没有正确响应，请确认后重试`，请检查 AstrBot 的配置、服务器防火墙端口放行规则等。
+4. （仅 Webhook 模式）点击 `创建` 按钮，如果一切无误，将进入智能机器人详情页面。如果报错 `服务没有正确响应，请确认后重试`，请检查 AstrBot 的配置、服务器防火墙端口放行规则等。
 
 ![创建智能机器人详情页面](https://files.astrbot.app/docs/source/images/wecom_ai_bot/image-3.png)
 
@@ -70,4 +76,4 @@
 
 ## 帮助与支持
 
-如您在配置或使用过程中遇到问题，或需要其他企业支持服务，可发送邮件至 [community@astrbot.app](mailto://community@astrbot.app)。
+如您在配置或使用过程中遇到问题，或需要其他企业支持服务，可发送邮件至 [community@astrbot.app](mailto:community@astrbot.app)。

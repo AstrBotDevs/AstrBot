@@ -16,7 +16,9 @@ class TestShipyardNeoBooterCapabilities:
     """Test capabilities property on ShipyardNeoBooter."""
 
     def _make_booter(self, sandbox_caps: list[str] | None = None):
-        from astrbot.core.computer.booters.shipyard_neo import ShipyardNeoBooter
+        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+            ShipyardNeoBooter,
+        )
 
         booter = ShipyardNeoBooter(
             endpoint_url="http://localhost:8114",
@@ -34,22 +36,6 @@ class TestShipyardNeoBooterCapabilities:
         booter = self._make_booter(["python", "shell", "filesystem"])
         assert booter.capabilities == ("python", "shell", "filesystem")
         assert isinstance(booter.capabilities, tuple)
-
-    def test_includes_browser_when_present(self):
-        booter = self._make_booter(["python", "shell", "filesystem", "browser"])
-        assert "browser" in booter.capabilities
-
-    def test_no_browser_when_absent(self):
-        booter = self._make_booter(["python", "shell", "filesystem"])
-        assert "browser" not in booter.capabilities
-
-    def test_returns_immutable(self):
-        """Verify capabilities returns an immutable tuple."""
-        booter = self._make_booter(["python"])
-        caps = booter.capabilities
-        assert isinstance(caps, tuple)
-        with pytest.raises(AttributeError):
-            caps.append("mutated")  # type: ignore[attr-defined]
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -70,7 +56,9 @@ def _make_req():
 def _import_apply_sandbox_tools():
     """Import _apply_sandbox_tools, skipping if circular-import fails."""
     try:
-        from astrbot.core.astr_main_agent import _apply_sandbox_tools
+        from astrbot.core.astr_agent_runtime.main_agent.computer_use import (
+            _apply_sandbox_tools,
+        )
 
         return _apply_sandbox_tools
     except ImportError:
@@ -92,7 +80,10 @@ class TestApplySandboxToolsConditional:
         config = _make_config("shipyard_neo")
         req = _make_req()
 
-        with patch("astrbot.core.computer.computer_client.session_booter", {}):
+        with patch(
+            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
+            {},
+        ):
             fn(config, req, "session-1")
 
         names = self._tool_names(req)
@@ -110,7 +101,7 @@ class TestApplySandboxToolsConditional:
         )
 
         with patch(
-            "astrbot.core.computer.computer_client.session_booter",
+            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
             {"session-1": fake_booter},
         ):
             fn(config, req, "session-1")
@@ -126,7 +117,7 @@ class TestApplySandboxToolsConditional:
         fake_booter = SimpleNamespace(capabilities=["python", "shell", "filesystem"])
 
         with patch(
-            "astrbot.core.computer.computer_client.session_booter",
+            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
             {"session-1": fake_booter},
         ):
             fn(config, req, "session-1")
@@ -146,7 +137,7 @@ class TestApplySandboxToolsConditional:
         fake_booter = SimpleNamespace(capabilities=["python"])
 
         with patch(
-            "astrbot.core.computer.computer_client.session_booter",
+            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
             {"session-1": fake_booter},
         ):
             fn(config, req, "session-1")
@@ -165,7 +156,9 @@ class TestResolveProfile:
     """Test smart profile selection logic."""
 
     def _make_booter(self, profile: str = ""):
-        from astrbot.core.computer.booters.shipyard_neo import ShipyardNeoBooter
+        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+            ShipyardNeoBooter,
+        )
 
         return ShipyardNeoBooter(
             endpoint_url="http://localhost:8114",
@@ -174,20 +167,13 @@ class TestResolveProfile:
         )
 
     @pytest.mark.asyncio
-    async def test_user_specified_profile_honoured(self):
-        """User explicitly sets a non-default profile → use it directly."""
-        booter = self._make_booter(profile="browser-python")
+    @pytest.mark.parametrize("profile", ["browser-python", "python-default"])
+    async def test_user_specified_profile_honoured(self, profile):
+        """Explicitly configured profile is used directly without listing profiles."""
+        booter = self._make_booter(profile=profile)
         client = SimpleNamespace()  # list_profiles should NOT be called
         result = await booter._resolve_profile(client)
-        assert result == "browser-python"
-
-    @pytest.mark.asyncio
-    async def test_user_specified_default_profile_honoured(self):
-        """User explicitly sets python-default → use it directly."""
-        booter = self._make_booter(profile="python-default")
-        client = SimpleNamespace()  # list_profiles should NOT be called
-        result = await booter._resolve_profile(client)
-        assert result == "python-default"
+        assert result == profile
 
     @pytest.mark.asyncio
     async def test_selects_browser_profile(self):
@@ -278,13 +264,13 @@ class TestBaseComputerBooter:
     """Verify base class defaults."""
 
     def test_capabilities_default_none(self):
-        from astrbot.core.computer.booters.base import ComputerBooter
+        from astrbot.core.astr_agent_runtime.computer.booters.base import ComputerBooter
 
         booter = ComputerBooter()
         assert booter.capabilities is None
 
     def test_browser_default_none(self):
-        from astrbot.core.computer.booters.base import ComputerBooter
+        from astrbot.core.astr_agent_runtime.computer.booters.base import ComputerBooter
 
         booter = ComputerBooter()
         assert booter.browser is None

@@ -20,4 +20,4 @@ onMounted(() => {
 })
 </script>
 
-[查看 Agent 沙盒环境文档](/use/astrbot-agent-sandbox.html)
+[查看 Agent 沙盒环境文档](./astrbot-agent-sandbox.md)

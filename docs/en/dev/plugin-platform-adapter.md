@@ -52,12 +52,16 @@ Now create `fake_platform_adapter.py`:
 ```py
 import asyncio
 
+# Before AstrBot v4.30.0:
+# from astrbot.core.platform.message_session import MessageSesion as MessageSession
 from astrbot.api.platform import (
     Platform,
     AstrBotMessage,
     MessageMember,
+    MessageSession,
     PlatformMetadata,
     MessageType,
+    register_platform_adapter,
 )
 from astrbot.api.event import MessageChain
 from astrbot.api.message_components import (
@@ -65,14 +69,14 @@ from astrbot.api.message_components import (
     Image,
     Record,
 )  # Message chain components, import as needed
-from astrbot.core.platform.message_session import MessageSesion
-from astrbot.api.platform import register_platform_adapter
 from astrbot import logger
 from .client import FakeClient
 from .fake_platform_event import FakePlatformEvent
 
 
 # Register the platform adapter. First param: platform name, second: description, third: default config.
+# Optional arguments also include adapter_display_name, logo_path, support_streaming_message,
+# i18n_resources, config_metadata, and support_ui_interaction.
 @register_platform_adapter(
     "fake",
     "fake adapter",
@@ -82,12 +86,12 @@ class FakePlatformAdapter(Platform):
     def __init__(
         self, platform_config: dict, platform_settings: dict, event_queue: asyncio.Queue
     ) -> None:
-        super().__init__(event_queue)
+        super().__init__(platform_config, event_queue)
         self.config = platform_config  # The default config above; filled in by the user and passed here
         self.settings = platform_settings  # platform_settings: platform settings
 
     async def send_by_session(
-        self, session: MessageSesion, message_chain: MessageChain
+        self, session: MessageSession, message_chain: MessageChain
     ):
         # Must be implemented
         await super().send_by_session(session, message_chain)
@@ -95,8 +99,9 @@ class FakePlatformAdapter(Platform):
     def meta(self) -> PlatformMetadata:
         # Must be implemented. Simply return as shown below.
         return PlatformMetadata(
-            "fake",
-            "fake adapter",
+            name="fake",
+            description="fake adapter",
+            id=self.config.get("id", "fake"),
         )
 
     async def run(self):
@@ -190,6 +195,8 @@ class FakePlatformEvent(AstrMessageEvent):
             message
         )  # Must be called at the end to invoke the parent class's send method.
 ```
+
+If your platform receives events over HTTP callbacks, you can integrate with AstrBot's Unified Webhook mode: include `unified_webhook_mode` and `webhook_uuid` in your adapter's config template, generate and persist a unique, non-empty `webhook_uuid` per adapter instance (`ensure_platform_webhook_config()` only auto-generates UUIDs for built-in platforms in `WEBHOOK_SUPPORTED_PLATFORMS`, while `Platform.unified_webhook()` requires both), and implement `Platform.webhook_callback(self, request)` to handle requests to `/api/platform/webhook/{webhook_uuid}` (see [Unified Webhook Mode](../use/unified-webhook.md)).
 
 ## Media Message Handling
 

@@ -1,15 +1,31 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { ChevronRight, Minus, Plus } from "@lucide/vue";
-import MarkdownIt from "markdown-it";
-import DOMPurify from "dompurify";
+import MarkdownContent from "@/components/shared/MarkdownContent.vue";
 import { useModuleI18n } from "@/i18n/composables";
+
+const PREVIEW_PAGE_SIZE = 30;
 
 const props = defineProps<{ messages: unknown[] }>();
 const { tm } = useModuleI18n("features/conversation");
 const markdownEnabled = ref(true);
 const fontSize = ref(13);
+const visibleLimit = ref(PREVIEW_PAGE_SIZE);
 const settingsKey = "conversation.preview.reading";
+
+const windowStart = computed(() =>
+  Math.max(0, props.messages.length - visibleLimit.value),
+);
+const visibleMessages = computed(() =>
+  props.messages.slice(windowStart.value),
+);
+const earlierCount = computed(() =>
+  Math.min(windowStart.value, PREVIEW_PAGE_SIZE),
+);
+
+watch([() => props.messages, () => props.messages.length], () => {
+  visibleLimit.value = PREVIEW_PAGE_SIZE;
+});
 
 try {
   const saved = JSON.parse(localStorage.getItem(settingsKey) || "null");
@@ -40,7 +56,6 @@ watch([markdownEnabled, fontSize], () => {
   }
 });
 
-const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true });
 const knownRoles = [
   "user",
   "assistant",
@@ -52,19 +67,11 @@ const knownRoles = [
 type PreviewPart = {
   kind: "text" | "image" | "data";
   text: string;
-  html?: string;
   label?: string;
 };
 
 const records = computed(() =>
-  props.messages
-    .filter(
-      (entry) =>
-        !entry ||
-        typeof entry !== "object" ||
-        !("role" in entry) ||
-        entry.role !== "_checkpoint",
-    )
+  visibleMessages.value
     .map((entry) => {
       const message =
         entry && typeof entry === "object" && !Array.isArray(entry)
@@ -85,15 +92,7 @@ const records = computed(() =>
         ) {
           const text = typeof item === "string" ? item : item.text;
           if (text.length) {
-            parts.push({
-              kind: "text",
-              text,
-              html: markdownEnabled.value
-                ? DOMPurify.sanitize(markdown.render(text), {
-                    USE_PROFILES: { html: true },
-                  })
-                : undefined,
-            });
+            parts.push({ kind: "text", text });
           }
         } else if (
           item?.type === "image_url" &&
@@ -173,7 +172,7 @@ const records = computed(() =>
   >
     <div class="reading-toolbar">
       <span class="record-count">{{
-        tm("workspace.preview.messageCount", { count: records.length })
+        tm("workspace.preview.messageCount", { count: props.messages.length })
       }}</span>
       <div class="reading-controls">
         <button
@@ -229,15 +228,23 @@ const records = computed(() =>
       <div v-if="!records.length" class="history-empty">
         {{ tm("workspace.preview.empty") }}
       </div>
+      <button
+        v-if="windowStart > 0"
+        type="button"
+        class="show-earlier"
+        @click="visibleLimit += PREVIEW_PAGE_SIZE"
+      >
+        {{ tm("workspace.preview.showEarlier", { count: earlierCount }) }}
+      </button>
       <article
         v-for="(record, index) in records"
-        :key="index"
+        :key="windowStart + index"
         class="history-record"
         :class="{ 'history-record--user': record.role === 'user' }"
       >
         <header class="record-header">
           <span class="record-index">{{
-            String(index + 1).padStart(2, "0")
+            String(windowStart + index + 1).padStart(2, "0")
           }}</span>
           <span
             class="record-role"
@@ -257,10 +264,14 @@ const records = computed(() =>
             tm("status.emptyContent")
           }}</span>
           <template v-for="(part, partIndex) in record.parts" :key="partIndex">
-            <div
+            <MarkdownContent
               v-if="part.kind === 'text' && markdownEnabled"
               class="record-markdown"
-              v-html="part.html"
+              :content="part.text"
+              :style="{
+                '--ms-text-body': 'var(--preview-font-size)',
+                '--ms-leading-body': '1.6',
+              }"
             />
             <pre v-else-if="part.kind === 'text'" class="record-text">{{
               part.text
@@ -396,6 +407,23 @@ const records = computed(() =>
   padding: 48px 16px;
   text-align: center;
   font-size: 13px;
+}
+.show-earlier {
+  display: block;
+  width: 100%;
+  padding: 12px 18px;
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.07);
+  color: rgb(var(--v-theme-primary));
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+.show-earlier:hover {
+  background: rgba(var(--v-theme-on-surface), 0.05);
+}
+.show-earlier:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: -2px;
 }
 .history-record {
   padding: 16px 18px;
