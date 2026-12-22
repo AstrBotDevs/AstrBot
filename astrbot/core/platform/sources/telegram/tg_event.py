@@ -859,7 +859,15 @@ class TelegramPlatformEvent(AstrMessageEvent):
                 core = text.strip()
                 try:
                     plain, entities = telegramify_markdown.convert(core)
-                    if entities and len(plain) + len(text) - len(core) <= limit:
+                    html_stripped = any(
+                        tag not in plain
+                        for tag in re.findall(r"</?[A-Za-z][A-Za-z0-9-]*\b[^>]*>", core)
+                    )
+                    if (
+                        entities
+                        and not html_stripped
+                        and len(plain) + len(text) - len(core) <= limit
+                    ):
                         md = telegramify_markdown.entities_to_markdownv2(
                             plain, entities
                         )
@@ -898,7 +906,7 @@ class TelegramPlatformEvent(AstrMessageEvent):
                         wait.total_seconds() if isinstance(wait, timedelta) else wait
                     )
                 except BadRequest as exc:
-                    reason = str(exc).lower()
+                    reason = str(exc).lower().replace("_", " ")
                     if message_id is not None and "message is not modified" in reason:
                         break
                     if rendered is None or not any(
@@ -932,17 +940,10 @@ class TelegramPlatformEvent(AstrMessageEvent):
             )
 
             # Telegram counts code points for text, UTF-16 units for entities.
-            # If the next chunk is blank, carry a visible character over with
-            # it when possible. Telegram rejects standalone whitespace.
             start = 0
             while len(delta) - start > limit:
-                end = start + limit
-                if not delta[end : end + limit].strip():
-                    anchor = len(delta[start:end].rstrip()) - 1
-                    if anchor > 0 and delta[start : start + anchor].strip():
-                        end = start + anchor
-                await write(delta[start:end], final=True)
-                start = end
+                await write(delta[start : start + limit], final=True)
+                start += limit
             delta = delta[start:]
 
             if not delta.strip() or delta == current_content:
