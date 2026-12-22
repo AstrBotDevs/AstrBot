@@ -214,11 +214,13 @@
             "Brave",
             "Firecrawl",
             "Exa",
-            "AnySearch"
+            "AnySearch",
+            "TinyFish"
           ],
           "subtitles": [
             "Google web, news, image, scholar, and finance search",
             "Official DeepSeek search API",
+            "",
             "",
             "",
             "",
@@ -258,6 +260,10 @@
         "websearch_anysearch_key": {
           "description": "AnySearch API Key",
           "hint": "Multiple keys can be added for rotation. Leave empty to use anonymous mode with a daily free quota."
+        },
+        "websearch_tinyfish_key": {
+          "description": "TinyFish API Key",
+          "hint": "Multiple keys can be added for rotation. Get a key at https://agent.tinyfish.ai/api-keys"
         },
         "websearch_serpapi_key": {
           "description": "SerpApi API Key",

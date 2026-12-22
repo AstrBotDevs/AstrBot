@@ -23,6 +23,8 @@ WEB_SEARCH_TOOL_NAMES = [
     "firecrawl_extract_web_page",
     "web_search_exa",
     "exa_get_contents",
+    "web_search_tinyfish",
+    "tinyfish_fetch_web_page",
     "web_search_anysearch",
     "web_search_serpapi",
     "news_search_serpapi",
@@ -101,6 +103,7 @@ _ANYSEARCH_RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({401, 402, 403, 4
 _TAVILY_RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({401, 403, 429, 432, 433})
 _FIRECRAWL_RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({401, 402, 403, 429})
 _EXA_RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({401, 402, 429})
+_TINYFISH_RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({401, 402, 403, 429})
 _DEEPSEEK_RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({401, 402, 429})
 
 _TAVILY_KEY_ROTATOR = _KeyRotator("websearch_tavily_key", "Tavily")
@@ -108,6 +111,7 @@ _BOCHA_KEY_ROTATOR = _KeyRotator("websearch_bocha_key", "BoCha")
 _BRAVE_KEY_ROTATOR = _KeyRotator("websearch_brave_key", "Brave")
 _FIRECRAWL_KEY_ROTATOR = _KeyRotator("websearch_firecrawl_key", "Firecrawl")
 _EXA_KEY_ROTATOR = _KeyRotator("websearch_exa_key", "Exa")
+_TINYFISH_KEY_ROTATOR = _KeyRotator("websearch_tinyfish_key", "TinyFish")
 _ANYSEARCH_KEY_ROTATOR = _KeyRotator("websearch_anysearch_key", "AnySearch")
 _DEEPSEEK_KEY_ROTATOR = _KeyRotator("websearch_deepseek_key", "DeepSeek")
 _SERPAPI_KEY_ROTATOR = _KeyRotator("websearch_serpapi_key", "SerpApi")
@@ -1845,6 +1849,203 @@ class ExaGetContentsTool(FunctionTool[AstrAgentContext]):
         return ret or "Error: Exa get contents does not return any results."
 
 
+async def _tinyfish_request(
+    provider_settings: dict,
+    method: str,
+    url: str,
+    action: str,
+    **request_kwargs,
+) -> dict:
+    """Call a TinyFish API endpoint with API key failover.
+
+    Args:
+        provider_settings: Provider settings containing TinyFish API keys.
+        method: HTTP method.
+        url: TinyFish endpoint URL.
+        action: Action name used in error messages.
+        **request_kwargs: Extra arguments for the aiohttp request (params or json).
+
+    Returns:
+        The decoded JSON response.
+
+    Raises:
+        ValueError: If TinyFish API keys are not configured.
+        Exception: If all keys fail or a non-retryable HTTP error is returned.
+    """
+    keys = provider_settings.get("websearch_tinyfish_key", [])
+    if not keys:
+        raise ValueError("Error: TinyFish API key is not configured in AstrBot.")
+
+    last_error = None
+    tried_keys: set[str] = set()
+    for _ in range(len(set(keys))):
+        tinyfish_key = await _TINYFISH_KEY_ROTATOR.get(provider_settings, tried_keys)
+        headers = {
+            "X-API-Key": tinyfish_key,
+            "X-TF-Client-Name": "astrbot",
+        }
+        async with aiohttp.ClientSession(trust_env=True) as session:
+            async with session.request(
+                method,
+                url,
+                headers=headers,
+                allow_redirects=False,
+                **request_kwargs,
+            ) as response:
+                if response.status != 200:
+                    reason = await response.text()
+                    last_error = Exception(
+                        f"TinyFish {action} failed: {reason}, status: {response.status}",
+                    )
+                    if response.status in _TINYFISH_RETRYABLE_HTTP_STATUSES:
+                        continue
+                    raise last_error
+                return await response.json()
+
+    if last_error is not None:
+        raise last_error
+    raise Exception(f"TinyFish {action} failed with all configured keys.")
+
+
+@pydantic_dataclass
+class TinyFishWebSearchTool(FunctionTool[AstrAgentContext]):
+    """Web search tool powered by the TinyFish Search API."""
+
+    name: str = "web_search_tinyfish"
+    description: str = (
+        "A web search tool powered by TinyFish Search. "
+        "Returns titles, URLs and snippets, with optional country, language "
+        "and domain filters."
+    )
+    parameters: dict = Field(
+        default_factory=lambda: {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Required. Search query."},
+                "location": {
+                    "type": "string",
+                    "description": 'Optional. Country code for results, e.g. "US", "GB", "JP".',
+                },
+                "language": {
+                    "type": "string",
+                    "description": 'Optional. Language code for results, e.g. "en", "fr", "ja".',
+                },
+                "include_domains": {
+                    "type": "string",
+                    "description": "Optional. Comma-separated domains to restrict results to.",
+                },
+                "exclude_domains": {
+                    "type": "string",
+                    "description": "Optional. Comma-separated domains to exclude from results.",
+                },
+            },
+            "required": ["query"],
+        }
+    )
+
+    async def call(self, context, **kwargs) -> ToolExecResult:
+        _, provider_settings, _ = _get_runtime(context)
+        if not provider_settings.get("websearch_tinyfish_key", []):
+            return "Error: TinyFish API key is not configured in AstrBot."
+
+        query = str(kwargs.get("query", "")).strip()
+        if not query:
+            return "Error: query must be a non-empty string."
+
+        # TinyFish Search rejects queries over 2000 characters.
+        params = {"query": query[:2000]}
+        for name in ("location", "language", "include_domains", "exclude_domains"):
+            value = str(kwargs.get(name) or "").strip()
+            if value:
+                params[name] = value
+
+        data = await _tinyfish_request(
+            provider_settings,
+            "GET",
+            "https://api.search.tinyfish.ai",
+            "web search",
+            params=params,
+        )
+        results = [
+            SearchResult(
+                title=item.get("title") or "",
+                url=item["url"],
+                snippet=item.get("snippet") or "",
+            )
+            for item in data.get("results") or []
+            if isinstance(item, dict) and item.get("url")
+        ]
+        if not results:
+            return "Error: TinyFish web search does not return any results."
+        return _search_result_payload(results)
+
+
+@pydantic_dataclass
+class TinyFishFetchWebPageTool(FunctionTool[AstrAgentContext]):
+    """Extract page content from a URL using the TinyFish Fetch API."""
+
+    name: str = "tinyfish_fetch_web_page"
+    description: str = "Extract the content of a web page as markdown using TinyFish."
+    parameters: dict = Field(
+        default_factory=lambda: {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "Required. An http(s) URL to extract content from.",
+                },
+                "max_characters": {
+                    "type": "integer",
+                    "description": "Optional. Maximum number of characters to return. Default is 3000.",
+                },
+            },
+            "required": ["url"],
+        }
+    )
+
+    async def call(self, context, **kwargs) -> ToolExecResult:
+        _, provider_settings, _ = _get_runtime(context)
+        if not provider_settings.get("websearch_tinyfish_key", []):
+            return "Error: TinyFish API key is not configured in AstrBot."
+
+        url = str(kwargs.get("url", "")).strip()
+        if urlsplit(url).scheme.lower() not in ("http", "https"):
+            return "Error: url must be an http(s) URL."
+
+        try:
+            max_characters = int(kwargs.get("max_characters", 3000))
+        except (TypeError, ValueError):
+            max_characters = 3000
+        if max_characters < 1:
+            max_characters = 3000
+
+        data = await _tinyfish_request(
+            provider_settings,
+            "POST",
+            "https://api.fetch.tinyfish.ai",
+            "fetch",
+            json={"urls": [url], "format": "markdown"},
+            # Fetch renders pages; TinyFish recommends a client timeout of at least 150s.
+            timeout=aiohttp.ClientTimeout(total=150),
+        )
+        ret_ls = []
+        for result in data.get("results") or []:
+            if not isinstance(result, dict):
+                continue
+            text = result.get("text")
+            if not isinstance(text, str):
+                text = json.dumps(text, ensure_ascii=False) if text else ""
+            ret_ls.append(f"URL: {result.get('url') or url}")
+            ret_ls.append(f"Content: {text[:max_characters] or 'No content'}")
+        for error in data.get("errors") or []:
+            if isinstance(error, dict):
+                ret_ls.append(
+                    f"Error: {error.get('url') or url}: {error.get('error') or 'fetch failed'}"
+                )
+        ret = "\n".join(ret_ls)
+        return ret or "Error: TinyFish fetch does not return any results."
+
+
 async def _anysearch_search(
     provider_settings: dict,
     payload: dict,
@@ -2287,6 +2488,8 @@ __all__ = [
     "SerpApiWebSearchTool",
     "TavilyExtractWebPageTool",
     "TavilyWebSearchTool",
+    "TinyFishFetchWebPageTool",
+    "TinyFishWebSearchTool",
     "WEB_SEARCH_TOOL_NAMES",
     "normalize_legacy_web_search_config",
 ]

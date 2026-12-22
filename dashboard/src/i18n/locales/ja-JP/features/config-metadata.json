@@ -302,11 +302,13 @@
             "Brave",
             "Firecrawl",
             "Exa",
-            "AnySearch"
+            "AnySearch",
+            "TinyFish"
           ],
           "subtitles": [
             "Google のウェブ・ニュース・画像・学術・金融検索",
             "DeepSeek 公式検索 API",
+            "",
             "",
             "",
             "",
@@ -335,6 +337,10 @@
         "websearch_anysearch_key": {
           "description": "AnySearch API Key",
           "hint": "複数の Key を追加してローテーションできます。空欄の場合は匿名モードを使用します（1 日あたりの無料枠あり）。"
+        },
+        "websearch_tinyfish_key": {
+          "description": "TinyFish API Key",
+          "hint": "複数の Key を追加してローテーションできます。Key の取得: https://agent.tinyfish.ai/api-keys"
         },
         "websearch_baidu_app_builder_key": {
           "description": "Baidu Qianfan Smart Cloud APP Builder API Key",

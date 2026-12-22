@@ -71,6 +71,7 @@ The default AstrBot configuration is as follows:
         "websearch_baidu_app_builder_key": "",
         "websearch_firecrawl_key": [],
         "websearch_exa_key": [],
+        "websearch_tinyfish_key": [],
         "websearch_anysearch_key": [],
         "websearch_deepseek_key": [],
         "websearch_serpapi_key": [],
@@ -442,7 +443,7 @@ Whether to enable AstrBot's built-in web search capability. Default is `false`. 
 
 #### `provider_settings.websearch_provider`
 
-Web search provider type. Default is `tavily`. Currently supports `serpapi`, `deepseek`, `tavily`, `bocha`, `baidu_ai_search`, `brave`, `firecrawl`, `exa`, and `anysearch`.
+Web search provider type. Default is `tavily`. Currently supports `serpapi`, `deepseek`, `tavily`, `bocha`, `baidu_ai_search`, `brave`, `firecrawl`, `exa`, `anysearch`, and `tinyfish`.
 
 - `serpapi`: Uses SerpApi Google Search, Google News, Google Images Light, Google Finance, and Google Scholar.
 - `deepseek`: Uses the DeepSeek Search API.
@@ -453,6 +454,7 @@ Web search provider type. Default is `tavily`. Currently supports `serpapi`, `de
 - `firecrawl`: Uses the Firecrawl Search API.
 - `exa`: Uses the Exa Search API.
 - `anysearch`: Uses the AnySearch API.
+- `tinyfish`: Uses the TinyFish Search and Fetch APIs.
 
 #### `provider_settings.websearch_tavily_key`
 
@@ -477,6 +479,10 @@ Baidu Cloud AppBuilder API Key (single string). Required when using `baidu_ai_se
 #### `provider_settings.websearch_exa_key`
 
 API Key list for the Exa search engine. Required when using `exa`.
+
+#### `provider_settings.websearch_tinyfish_key`
+
+API Key list for TinyFish. Required when using `tinyfish`.
 
 #### `provider_settings.websearch_anysearch_key`
 

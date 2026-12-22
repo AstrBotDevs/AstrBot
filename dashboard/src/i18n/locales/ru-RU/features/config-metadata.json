@@ -302,11 +302,13 @@
                         "Brave",
                         "Firecrawl",
                         "Exa",
-                        "AnySearch"
+                        "AnySearch",
+                        "TinyFish"
                     ],
                     "subtitles": [
                         "Веб-поиск, новости, изображения, научные публикации и финансы Google",
                         "Официальный поисковый API DeepSeek",
+                        "",
                         "",
                         "",
                         "",
@@ -346,6 +348,10 @@
                 "websearch_anysearch_key": {
                     "description": "AnySearch API-ключ",
                     "hint": "Можно добавить несколько ключей для ротации. Оставьте пустым для анонимного режима с ежедневной бесплатной квотой."
+                },
+                "websearch_tinyfish_key": {
+                    "description": "TinyFish API-ключ",
+                    "hint": "Можно добавить несколько ключей для ротации. Получить ключ: https://agent.tinyfish.ai/api-keys"
                 },
                 "websearch_serpapi_key": {
                     "description": "SerpApi API Key",

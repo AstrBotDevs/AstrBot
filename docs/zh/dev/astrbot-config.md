@@ -71,6 +71,7 @@ AstrBot 默认配置如下：
         "websearch_baidu_app_builder_key": "",
         "websearch_firecrawl_key": [],
         "websearch_exa_key": [],
+        "websearch_tinyfish_key": [],
         "websearch_anysearch_key": [],
         "websearch_deepseek_key": [],
         "websearch_serpapi_key": [],
@@ -442,7 +443,7 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 
 #### `provider_settings.websearch_provider`
 
-网页搜索提供商类型。默认为 `tavily`。目前支持 `serpapi`、`deepseek`、`tavily`、`bocha`、`baidu_ai_search`、`brave`、`firecrawl`、`exa`、`anysearch`。
+网页搜索提供商类型。默认为 `tavily`。目前支持 `serpapi`、`deepseek`、`tavily`、`bocha`、`baidu_ai_search`、`brave`、`firecrawl`、`exa`、`anysearch`、`tinyfish`。
 
 - `serpapi`：使用 SerpApi Google Search、Google News、Google Images Light、Google Finance 和 Google Scholar。
 - `deepseek`：使用 DeepSeek Search API。
@@ -453,6 +454,7 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 - `firecrawl`：使用 Firecrawl Search API。
 - `exa`：使用 Exa Search API。
 - `anysearch`：使用 AnySearch API。
+- `tinyfish`：使用 TinyFish Search 和 Fetch API。
 
 #### `provider_settings.websearch_tavily_key`
 
@@ -477,6 +479,10 @@ Firecrawl 搜索引擎的 API Key 列表。使用 `firecrawl` 作为网页搜索
 #### `provider_settings.websearch_exa_key`
 
 Exa 搜索引擎的 API Key 列表。使用 `exa` 时填写。
+
+#### `provider_settings.websearch_tinyfish_key`
+
+TinyFish 的 API Key 列表。使用 `tinyfish` 时填写。
 
 #### `provider_settings.websearch_anysearch_key`
 

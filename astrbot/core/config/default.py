@@ -155,6 +155,7 @@ DEFAULT_CONFIG = {
         "websearch_baidu_app_builder_key": "",
         "websearch_firecrawl_key": [],
         "websearch_exa_key": [],
+        "websearch_tinyfish_key": [],
         "websearch_anysearch_key": [],
         "websearch_deepseek_key": [],
         "websearch_serpapi_key": [],
@@ -3888,6 +3889,7 @@ CONFIG_METADATA_3 = {
                             "firecrawl",
                             "exa",
                             "anysearch",
+                            "tinyfish",
                         ],
                         "labels": [
                             "SerpApi",
@@ -3899,10 +3901,12 @@ CONFIG_METADATA_3 = {
                             "Firecrawl",
                             "Exa",
                             "AnySearch",
+                            "TinyFish",
                         ],
                         "subtitles": [
                             "Google 网页、新闻、图片、学术和财经搜索",
                             "DeepSeek 官方搜索接口",
+                            "",
                             "",
                             "",
                             "",
@@ -3977,6 +3981,17 @@ CONFIG_METADATA_3 = {
                         "secret": True,
                         "condition": {
                             "provider_settings.websearch_provider": "exa",
+                            "provider_settings.web_search": True,
+                        },
+                    },
+                    "provider_settings.websearch_tinyfish_key": {
+                        "description": "TinyFish API Key",
+                        "type": "list",
+                        "items": {"type": "string"},
+                        "hint": "可添加多个 Key 进行轮询。申请地址：https://agent.tinyfish.ai/api-keys",
+                        "secret": True,
+                        "condition": {
+                            "provider_settings.websearch_provider": "tinyfish",
                             "provider_settings.web_search": True,
                         },
                     },

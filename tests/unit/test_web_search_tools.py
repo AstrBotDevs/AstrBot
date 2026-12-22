@@ -2044,3 +2044,145 @@ async def test_key_rotator_keeps_request_attempts_independent():
     assert await rotator.get(settings) == "first"
     assert await rotator.get(settings) == "first"
     assert await rotator.get(settings) == "second"
+
+
+# --- TinyFish tool tests ---
+
+
+class _TinyFishSession:
+    """Fake ClientSession that records request() calls and replays responses."""
+
+    def __init__(self, responses: list):
+        self.responses = responses
+        self.calls: list[dict] = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return None
+
+    def request(self, method, url, headers, allow_redirects, **kwargs):
+        self.calls.append(
+            {
+                "method": method,
+                "url": url,
+                "headers": headers,
+                "allow_redirects": allow_redirects,
+                **kwargs,
+            }
+        )
+        return self.responses[len(self.calls) - 1]
+
+
+def _patch_tinyfish(monkeypatch, responses):
+    session = _TinyFishSession(responses)
+    monkeypatch.setattr(tools.aiohttp, "ClientSession", lambda **kwargs: session)
+    monkeypatch.setattr(
+        tools,
+        "_TINYFISH_KEY_ROTATOR",
+        tools._KeyRotator("websearch_tinyfish_key", "TinyFish"),
+    )
+    return session
+
+
+@pytest.mark.asyncio
+async def test_tinyfish_search_sends_filters_and_maps_results(monkeypatch):
+    session = _patch_tinyfish(
+        monkeypatch,
+        [
+            _FakeFirecrawlResponse(
+                status=200,
+                json_data={
+                    "results": [
+                        {
+                            "title": "AstrBot",
+                            "url": "https://example.com",
+                            "snippet": "Bot",
+                        },
+                        {"title": "No URL"},
+                    ]
+                },
+            )
+        ],
+    )
+    context = _context_with_provider_settings({"websearch_tinyfish_key": ["tf-key"]})
+
+    result = await tools.TinyFishWebSearchTool().call(
+        context, query=" AstrBot ", location="US", language="", exclude_domains="a.com"
+    )
+
+    call = session.calls[0]
+    assert (call["method"], call["url"]) == ("GET", "https://api.search.tinyfish.ai")
+    assert call["params"] == {
+        "query": "AstrBot",
+        "location": "US",
+        "exclude_domains": "a.com",
+    }
+    assert call["headers"]["X-API-Key"] == "tf-key"
+    assert call["allow_redirects"] is False
+    parsed = json.loads(result)["results"]
+    assert [(r["title"], r["url"], r["snippet"]) for r in parsed] == [
+        ("AstrBot", "https://example.com", "Bot")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_tinyfish_fetch_truncates_text_and_reports_errors(monkeypatch):
+    session = _patch_tinyfish(
+        monkeypatch,
+        [
+            _FakeFirecrawlResponse(
+                status=200,
+                json_data={
+                    "results": [
+                        {"url": "https://example.com", "text": "# Example Content"}
+                    ],
+                    "errors": [{"url": "https://example.com/2", "error": "timeout"}],
+                },
+            )
+        ],
+    )
+    context = _context_with_provider_settings({"websearch_tinyfish_key": ["tf-key"]})
+    tool = tools.TinyFishFetchWebPageTool()
+
+    assert await tool.call(context, url="file:///etc/passwd") == (
+        "Error: url must be an http(s) URL."
+    )
+    result = await tool.call(context, url="https://example.com", max_characters=9)
+
+    assert len(session.calls) == 1
+    assert session.calls[0]["method"] == "POST"
+    assert session.calls[0]["json"] == {
+        "urls": ["https://example.com"],
+        "format": "markdown",
+    }
+    assert result == (
+        "URL: https://example.com\nContent: # Example\n"
+        "Error: https://example.com/2: timeout"
+    )
+
+
+@pytest.mark.asyncio
+async def test_tinyfish_rotates_to_next_key_on_auth_error(monkeypatch):
+    session = _patch_tinyfish(
+        monkeypatch,
+        [
+            _FakeFirecrawlResponse(status=401, text_data="bad key"),
+            _FakeFirecrawlResponse(status=200, json_data={"results": []}),
+        ],
+    )
+
+    data = await tools._tinyfish_request(
+        {"websearch_tinyfish_key": ["first-key", "second-key"]},
+        "GET",
+        "https://api.search.tinyfish.ai",
+        "web search",
+        params={"query": "AstrBot"},
+    )
+
+    assert data == {"results": []}
+    assert [c["headers"]["X-API-Key"] for c in session.calls] == [
+        "first-key",
+        "second-key",
+    ]

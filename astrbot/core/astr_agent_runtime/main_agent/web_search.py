@@ -19,6 +19,8 @@ from astrbot.core.astr_agent_runtime.tools.web_search_tools import (
     SerpApiWebSearchTool,
     TavilyExtractWebPageTool,
     TavilyWebSearchTool,
+    TinyFishFetchWebPageTool,
+    TinyFishWebSearchTool,
 )
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
@@ -30,6 +32,7 @@ WEB_SEARCH_CITATION_TOOL_NAMES = frozenset(
         "web_search_bocha",
         "web_search_brave",
         "web_search_exa",
+        "web_search_tinyfish",
         "web_search_anysearch",
         "web_search_deepseek",
         "web_search_serpapi",
@@ -85,6 +88,9 @@ def apply_web_search(
         elif provider == "exa":
             req.func_tool.add_tool(ExaWebSearchTool())
             req.func_tool.add_tool(ExaGetContentsTool())
+        elif provider == "tinyfish":
+            req.func_tool.add_tool(TinyFishWebSearchTool())
+            req.func_tool.add_tool(TinyFishFetchWebPageTool())
         elif provider == "anysearch":
             req.func_tool.add_tool(AnySearchWebSearchTool())
         elif provider == "deepseek":
