@@ -44,11 +44,21 @@ class CustomBuildHook(BuildHookInterface):
             )
             return
 
+        # ── Resolve pnpm from PATH before invoking it ────────────────────────
+        # shutil.which also resolves the pnpm.cmd shim on Windows.
+        pnpm = shutil.which("pnpm")
+        if pnpm is None:
+            raise RuntimeError(
+                "ASTRBOT_BUILD_DASHBOARD is enabled but pnpm was not found on "
+                "PATH. Install pnpm (https://pnpm.io/installation) or unset "
+                "ASTRBOT_BUILD_DASHBOARD."
+            )
+
         # ── Install Node dependencies if node_modules is absent ─────────────
         if not (dashboard_src / "node_modules").exists():
             print("[hatch_build] Installing dashboard Node dependencies...")
             subprocess.run(
-                ["pnpm", "install", "--frozen-lockfile"],
+                [pnpm, "install", "--frozen-lockfile"],
                 cwd=dashboard_src,
                 check=True,
             )
@@ -56,7 +66,7 @@ class CustomBuildHook(BuildHookInterface):
         # ── Build the Vue/Vite dashboard ──────────────────────────────────────
         print("[hatch_build] Building Vue dashboard (pnpm run build)...")
         subprocess.run(
-            ["pnpm", "run", "build"],
+            [pnpm, "run", "build"],
             cwd=dashboard_src,
             check=True,
         )
