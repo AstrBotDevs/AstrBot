@@ -575,3 +575,169 @@ async def test_responses_skips_untagged_cross_origin_non_reasoning_and_retry(
             "content": [{"type": "input_text", "text": "hello"}],
         }
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("arguments", "item_status", "incomplete_reason", "expected_finish", "error_match"),
+    [
+        (
+            '{"id":',
+            "completed",
+            "max_output_tokens",
+            "length",
+            "Invalid JSON arguments",
+        ),
+        ("{}", "completed", "max_output_tokens", "length", None),
+        ("{}", "incomplete", None, "completed", "unfinished"),
+        ("{}", "in_progress", None, "completed", "unfinished"),
+        ('{"id":', "completed", None, "completed", "Invalid JSON arguments"),
+        ("[1]", "completed", None, "completed", "JSON object"),
+        ("", "completed", None, "completed", None),
+    ],
+)
+async def test_responses_surfaces_incomplete_and_malformed_function_calls(
+    arguments, item_status, incomplete_reason, expected_finish, error_match
+):
+    from astrbot.core.agent.tool import FunctionTool, ToolSet
+
+    provider = _make_provider({"key": ["k1", "k2"]})
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="customer_support_lookup",
+                description="Lookup.",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+    )
+    output = [
+        {
+            "id": "fc_1",
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "customer_support_lookup",
+            "arguments": arguments,
+            "status": item_status,
+        }
+    ]
+    overrides = (
+        {"status": "incomplete", "incomplete_details": {"reason": incomplete_reason}}
+        if incomplete_reason
+        else {}
+    )
+    resp = await provider._parse_response(_make_response(output, **overrides), tools)
+    assert resp.finish_reason == expected_finish
+    assert resp.tools_call_args == [{}]
+    if error_match is None:
+        assert resp.tools_call_errors == {}
+    else:
+        assert error_match in resp.tools_call_errors["call_1"]
+        assert "raw=" not in resp.tools_call_errors["call_1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "calls",
+    [
+        [(None, '{"bad":')],
+        [("", '{"bad":')],
+        [("call_1", '{"ok": true}'), ("call_1", '{"bad":')],
+    ],
+)
+async def test_responses_rejects_ambiguous_ids_with_invalid_function_calls(calls):
+    from astrbot.core.agent.tool import FunctionTool, ToolSet
+    from astrbot.core.exceptions import ToolCallArgumentError
+
+    provider = _make_provider({"key": ["k1", "k2"]})
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="customer_support_lookup",
+                description="Lookup.",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+    )
+    output = [
+        {
+            "id": f"fc_{idx}",
+            "type": "function_call",
+            "call_id": call_id,
+            "name": "customer_support_lookup",
+            "arguments": args,
+            "status": "completed",
+        }
+        for idx, (call_id, args) in enumerate(calls, start=1)
+    ]
+    raw_response = (
+        SimpleNamespace(
+            id="resp_1",
+            status="completed",
+            incomplete_details=None,
+            output=output,
+            usage=None,
+        )
+        if any(call_id is None for call_id, _ in calls)
+        else _make_response(output)
+    )
+    with pytest.raises(ToolCallArgumentError, match="empty or duplicate"):
+        await provider._parse_response(raw_response, tools)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_responses_content_filter_and_stream_max_output_tokens(monkeypatch):
+    from astrbot.core.agent.tool import FunctionTool, ToolSet
+
+    provider = _make_provider({"key": ["k1", "k2"]})
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="customer_support_lookup",
+                description="Lookup.",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+    )
+    with pytest.raises(RuntimeError, match="content filter"):
+        await provider._parse_response(
+            _make_response(
+                [],
+                status="incomplete",
+                incomplete_details={"reason": "content_filter"},
+            ),
+            tools,
+        )
+
+    incomplete_response = _make_response(
+        [
+            {
+                "id": "fc_1",
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "customer_support_lookup",
+                "arguments": '{"id":',
+                "status": "incomplete",
+            }
+        ],
+        status="incomplete",
+        incomplete_details={"reason": "max_output_tokens"},
+    )
+
+    async def fake_stream():
+        yield SimpleNamespace(type="response.incomplete", response=incomplete_response)
+
+    async def fake_create(**kwargs):
+        return fake_stream()
+
+    monkeypatch.setattr(provider.client.responses, "create", fake_create)
+    responses = [
+        item
+        async for item in provider._query_stream(
+            {"input": [{"role": "user", "content": "hi"}], "model": "gpt-test"},
+            tools,
+        )
+    ]
+    assert responses[-1].finish_reason == "length"
+    assert responses[-1].tools_call_args == [{}]
+    assert "Invalid JSON arguments" in responses[-1].tools_call_errors["call_1"]
