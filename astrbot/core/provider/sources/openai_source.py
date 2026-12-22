@@ -34,7 +34,12 @@ from astrbot.core.agent.message import (
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.message.message_event_result import MessageChain
-from astrbot.core.provider.entities import LLMResponse, TokenUsage, ToolCallsResult
+from astrbot.core.provider.entities import (
+    LLMResponse,
+    TokenUsage,
+    ToolCallsResult,
+    parse_tool_call_arguments,
+)
 from astrbot.core.utils.media_utils import (
     describe_media_ref,
     resolve_media_ref_to_base64_data,
@@ -1092,21 +1097,8 @@ class ProviderOpenAIOfficial(Provider):
 
         try:
             final_completion = state.get_final_completion()
-        except LengthFinishReasonError as e:
-            # The SDK refuses parsed output for a cut-off finish reason; the
-            # snapshot still holds the accumulated reply.
+        except (LengthFinishReasonError, ContentFilterFinishReasonError):
             final_completion = state.current_completion_snapshot
-            if any(choice.message.tool_calls for choice in final_completion.choices):
-                raise ToolCallArgumentError(
-                    "OpenAI response reached the output token limit; incomplete "
-                    "tool call arguments were not executed."
-                ) from e
-            tools = None
-        except ContentFilterFinishReasonError:
-            final_completion = state.current_completion_snapshot
-            tools = None
-        except ToolCallArgumentError:
-            raise
         except Exception as e:
             logger.error("get_final_completion error: " + str(e))
             return
@@ -1114,6 +1106,16 @@ class ProviderOpenAIOfficial(Provider):
             model=payloads.get("model"),
             extra_body=extra_body,
         )
+        if (
+            tools is not None
+            and final_completion.choices
+            and final_completion.choices[0].message.tool_calls
+            and final_completion.choices[0].finish_reason is None
+        ):
+            raise ToolCallArgumentError(
+                "OpenAI stream ended without finish_reason while emitting tool "
+                "calls; tool execution was skipped."
+            )
         yield await self._parse_openai_completion(
             final_completion,
             tools,
@@ -1308,43 +1310,42 @@ class ProviderOpenAIOfficial(Provider):
         if reasoning_content is not None:
             llm_response.reasoning_content = reasoning_content
 
+        llm_response.finish_reason = choice.finish_reason
+
+        # Content filter takes precedence over tool-call argument validation.
+        if choice.finish_reason == "content_filter":
+            raise Exception(
+                "API 返回的 completion 由于内容安全过滤被拒绝(非 AstrBot)。",
+            )
+
         # parse tool calls if any
         if choice.message.tool_calls and tools is not None:
-            if choice.finish_reason == "length":
-                raise ToolCallArgumentError(
-                    "OpenAI response reached the output token limit; tool calls "
-                    "were not executed."
-                )
             args_ls = []
             func_name_ls = []
             tool_call_ids = []
             tool_call_extra_content_dict = {}
+            tool_call_errors: dict[str, str] = {}
+            seen_call_ids: set[str] = set()
+            has_ambiguous_ids = False
             for tool_call in choice.message.tool_calls:
                 if isinstance(tool_call, str):
                     # workaround for #1359
                     tool_call = json.loads(tool_call)
-                if tools is None:
-                    # 工具集未提供
-                    # Should be unreachable
-                    raise Exception("工具集未提供")
 
                 if tool_call.type == "function":
                     # workaround for #1454
-                    if isinstance(tool_call.function.arguments, str):
-                        try:
-                            args = json.loads(tool_call.function.arguments)
-                        except json.JSONDecodeError as e:
-                            raise ToolCallArgumentError(
-                                f"OpenAI tool call '{tool_call.function.name}' has "
-                                "invalid JSON arguments "
-                                f"(finish_reason={choice.finish_reason}); tool "
-                                "execution was skipped."
-                            ) from e
+                    args, arg_err = parse_tool_call_arguments(
+                        tool_call.function.arguments
+                    )
+                    raw_id = tool_call.id
+                    stripped_id = raw_id.strip() if isinstance(raw_id, str) else ""
+                    if not stripped_id or stripped_id in seen_call_ids:
+                        has_ambiguous_ids = True
                     else:
-                        args = tool_call.function.arguments
-                    # Some API may return None for tools with no parameters
-                    if args is None:
-                        args = {}
+                        seen_call_ids.add(stripped_id)
+                    if arg_err is not None:
+                        error_key = raw_id if isinstance(raw_id, str) else ""
+                        tool_call_errors[error_key] = arg_err
                     args_ls.append(args)
                     func_name_ls.append(tool_call.function.name)
                     tool_call_ids.append(tool_call.id)
@@ -1365,16 +1366,18 @@ class ProviderOpenAIOfficial(Provider):
                             }
                         tool_call_extra_content_dict[tool_call.id] = extra_content
 
+            if (tool_call_errors or llm_response.is_truncated) and has_ambiguous_ids:
+                raise ToolCallArgumentError(
+                    "OpenAI returned truncated or invalid tool calls with empty or "
+                    "duplicate tool call IDs; tool execution was skipped."
+                )
+
             llm_response.role = "tool"
             llm_response.tools_call_args = args_ls
             llm_response.tools_call_name = func_name_ls
             llm_response.tools_call_ids = tool_call_ids
             llm_response.tools_call_extra_content = tool_call_extra_content_dict
-        # specially handle finish reason
-        if choice.finish_reason == "content_filter":
-            raise Exception(
-                "API 返回的 completion 由于内容安全过滤被拒绝(非 AstrBot)。",
-            )
+            llm_response.tools_call_errors = tool_call_errors
         has_text_output = bool((llm_response.completion_text or "").strip())
         has_reasoning_output = bool((llm_response.reasoning_content or "").strip())
         if (
@@ -1590,6 +1593,8 @@ class ProviderOpenAIOfficial(Provider):
         image_fallback_used: bool = False,
     ) -> tuple:
         """处理API错误并尝试恢复"""
+        if isinstance(e, (ToolCallArgumentError, EmptyModelOutputError)):
+            raise e
         # An overflow message can mention tool support or token counts containing "429".
         if "context length" in str(e).lower():
             raise e

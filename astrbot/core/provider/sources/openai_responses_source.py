@@ -12,7 +12,12 @@ from astrbot.core.agent.message import ContentPart, Message
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.message.message_event_result import MessageChain
-from astrbot.core.provider.entities import LLMResponse, TokenUsage, ToolCallsResult
+from astrbot.core.provider.entities import (
+    LLMResponse,
+    TokenUsage,
+    ToolCallsResult,
+    parse_tool_call_arguments,
+)
 
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
@@ -596,9 +601,16 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             )
 
         llm_response = LLMResponse("assistant", id=response_id)
+        llm_response.finish_reason = (
+            "length"
+            if status == "incomplete" and incomplete_reason == "max_output_tokens"
+            else (str(status) if status is not None else None)
+        )
         text_parts: list[str] = []
         reasoning_parts: list[str] = []
         serialized_reasoning_items: list[dict] = []
+        seen_call_ids: set[str] = set()
+        has_ambiguous_ids = False
 
         for item in self._field(response, "output", []) or []:
             item_type = self._field(item, "type")
@@ -634,33 +646,39 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 continue
 
             if item_type == "function_call" and tools is not None:
-                if status == "incomplete" and incomplete_reason == "max_output_tokens":
-                    raise ToolCallArgumentError(
-                        "OpenAI Responses reached the output token limit; tool "
-                        "calls were not executed."
-                    )
-                tool_name = str(self._field(item, "name", ""))
-                arguments = self._field(item, "arguments", "{}")
-                if isinstance(arguments, str):
-                    try:
-                        parsed_arguments = json.loads(arguments)
-                    except json.JSONDecodeError as exc:
-                        detail = (
-                            f"status={status}, incomplete_reason={incomplete_reason}"
-                        )
-                        raise ToolCallArgumentError(
-                            f"OpenAI Responses tool call '{tool_name}' has invalid "
-                            f"JSON arguments ({detail}); tool execution was skipped."
-                        ) from exc
+                raw_call_id = self._field(item, "call_id", None)
+                call_id = raw_call_id if isinstance(raw_call_id, str) else ""
+                stripped_id = call_id.strip()
+                if not stripped_id or stripped_id in seen_call_ids:
+                    has_ambiguous_ids = True
                 else:
-                    parsed_arguments = arguments
-                if parsed_arguments is None:
+                    seen_call_ids.add(stripped_id)
+                tool_name = str(self._field(item, "name", ""))
+                item_status = self._field(item, "status")
+                parsed_arguments, arg_err = parse_tool_call_arguments(
+                    self._field(item, "arguments", None)
+                )
+                if arg_err is not None:
+                    llm_response.tools_call_errors[call_id] = arg_err
+                if (
+                    item_status in {"incomplete", "in_progress"}
+                    and call_id not in llm_response.tools_call_errors
+                ):
+                    llm_response.tools_call_errors[call_id] = (
+                        f"Tool call is unfinished (status={item_status})."
+                    )
                     parsed_arguments = {}
                 llm_response.tools_call_args.append(parsed_arguments)
                 llm_response.tools_call_name.append(tool_name)
-                llm_response.tools_call_ids.append(
-                    str(self._field(item, "call_id", ""))
-                )
+                llm_response.tools_call_ids.append(call_id)
+
+        if (
+            llm_response.tools_call_errors or llm_response.is_truncated
+        ) and has_ambiguous_ids:
+            raise ToolCallArgumentError(
+                "OpenAI Responses returned truncated or invalid tool calls with "
+                "empty or duplicate tool call IDs; tool execution was skipped."
+            )
 
         completion_text = "".join(text_parts)
         if completion_text:

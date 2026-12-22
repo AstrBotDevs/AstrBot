@@ -3877,3 +3877,319 @@ async def test_append_tool_result_images_bounds_size_and_keeps_original(
         "original 2000x400" in t and "multiply coordinates by" in t for t in texts
     )
     assert any(bad.file_path in t and "omitted:" in t for t in texts)
+
+
+class _ScriptedToolResponseProvider(MockProvider):
+    """Return scripted LLMResponse steps for tool-argument feedback tests."""
+
+    def __init__(self, responses: list[LLMResponse], stream_prefix: str = ""):
+        super().__init__()
+        self._responses = list(responses)
+        self._stream_prefix = stream_prefix
+
+    async def text_chat(self, **kwargs) -> LLMResponse:
+        self.call_count += 1
+        return self._responses.pop(0)
+
+    async def text_chat_stream(self, **kwargs):
+        self.call_count += 1
+        if self.call_count == 1 and self._stream_prefix:
+            yield LLMResponse(
+                role="assistant",
+                completion_text=self._stream_prefix,
+                is_chunk=True,
+            )
+        yield self._responses.pop(0)
+
+
+def _tool_resp(
+    cid: str,
+    args: dict | None = None,
+    *,
+    finish: str = "tool_calls",
+    errors: dict[str, str] | None = None,
+    text: str = "",
+) -> LLMResponse:
+    return LLMResponse(
+        role="tool",
+        completion_text=text,
+        tools_call_name=["demo_tool"],
+        tools_call_args=[args or {}],
+        tools_call_ids=[cid],
+        tools_call_errors=errors or {},
+        finish_reason=finish,
+    )
+
+
+def _make_demo_tools(executed: list[str]) -> ToolSet:
+    async def handler(_event, target: str = ""):
+        executed.append(target)
+        return f"ran:{target}"
+
+    return ToolSet(
+        tools=[
+            FunctionTool(
+                name="demo_tool",
+                description="demo",
+                parameters={
+                    "type": "object",
+                    "properties": {"target": {"type": "string"}},
+                },
+                handler=handler,
+            )
+        ]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("finish_reason", "errors", "expected_code", "expected_fragment"),
+    [
+        ("length", {}, "tool_call_truncated", "max_tokens"),
+        (
+            "tool_calls",
+            {"c1": "Invalid JSON arguments (Unterminated string)"},
+            "invalid_tool_arguments",
+            "Invalid JSON arguments",
+        ),
+    ],
+)
+async def test_tool_arg_errors_feed_back_and_self_heal_with_streaming(
+    runner, mock_hooks, finish_reason, errors, expected_code, expected_fragment
+):
+    from astrbot.core.agent.runners.base import AgentState
+
+    executed: list[str] = []
+    provider = _ScriptedToolResponseProvider(
+        [
+            _tool_resp("c1", finish=finish_reason, errors=errors, text="Let me check."),
+            _tool_resp("c2", {"target": "ok"}),
+            LLMResponse(role="assistant", completion_text="done", finish_reason="stop"),
+        ],
+        stream_prefix="Let me check.",
+    )
+    await runner.reset(
+        provider=provider,
+        request=ProviderRequest(
+            prompt="run it", func_tool=_make_demo_tools(executed), contexts=[]
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=cast(Any, HandlerToolExecutor()),
+        agent_hooks=mock_hooks,
+        streaming=True,
+    )
+    events = await collect_events(runner.step_until_done(max_step=5))
+
+    assert runner.state == AgentState.DONE
+    assert executed == ["ok"]
+    assert provider.call_count == 3
+    completed = [e for e in events if e.type == "message.completed"]
+    assert len(completed) == 2
+    rejected = [e for e in events if e.type == "tool.rejected"]
+    assert len(rejected) == 1 and rejected[0].error.code == expected_code
+    assert [m.role for m in runner.run_context.messages] == [
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "tool",
+        "assistant",
+    ]
+    tool_msgs = [
+        m
+        for m in runner.run_context.messages
+        if m.role == "tool" and getattr(m, "tool_call_id", None) == "c1"
+    ]
+    assert len(tool_msgs) == 1 and expected_fragment in str(tool_msgs[0].content)
+
+
+@pytest.mark.asyncio
+async def test_tool_arg_error_breaker_stops_after_two_consecutive_rounds_and_resets(
+    runner, mock_hooks
+):
+    from astrbot.core.agent.runners.base import AgentState
+
+    executed: list[str] = []
+    # Mixed parallel valid + invalid resets the streak; valid call runs, bad call gets error result.
+    interleaved = _ScriptedToolResponseProvider(
+        [
+            _tool_resp("bad1", finish="length"),
+            LLMResponse(
+                role="tool",
+                tools_call_name=["demo_tool", "demo_tool"],
+                tools_call_args=[{"target": "first"}, {}],
+                tools_call_ids=["ok1", "bad_mixed"],
+                tools_call_errors={"bad_mixed": "Invalid JSON arguments"},
+                finish_reason="tool_calls",
+            ),
+            _tool_resp("bad2", errors={"bad2": "Invalid JSON arguments"}),
+            _tool_resp("ok2", {"target": "second"}),
+            LLMResponse(role="assistant", completion_text="all good"),
+        ]
+    )
+    await runner.reset(
+        provider=interleaved,
+        request=ProviderRequest(
+            prompt="go", func_tool=_make_demo_tools(executed), contexts=[]
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=cast(Any, HandlerToolExecutor()),
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    await collect_events(runner.step_until_done(max_step=6))
+    assert runner.state == AgentState.DONE and executed == ["first", "second"]
+    mixed_tool_ids = {
+        getattr(m, "tool_call_id", None)
+        for m in runner.run_context.messages
+        if m.role == "tool"
+    }
+    assert {"bad1", "ok1", "bad_mixed", "bad2", "ok2"} <= mixed_tool_ids
+
+    for finish, error_msg, expected_text in [
+        ("length", None, "max_tokens"),
+        ("tool_calls", "Invalid JSON arguments (bad)", "invalid tool arguments"),
+    ]:
+        executed.clear()
+        failing = _ScriptedToolResponseProvider(
+            [
+                _tool_resp(
+                    "f1",
+                    finish=finish,
+                    errors={"f1": error_msg} if error_msg else None,
+                ),
+                _tool_resp(
+                    "f2",
+                    finish=finish,
+                    errors={"f2": error_msg} if error_msg else None,
+                ),
+                LLMResponse(role="assistant", completion_text="unreachable"),
+            ]
+        )
+        await runner.reset(
+            provider=failing,
+            request=ProviderRequest(
+                prompt="go", func_tool=_make_demo_tools(executed), contexts=[]
+            ),
+            run_context=ContextWrapper(context=None),
+            tool_executor=cast(Any, HandlerToolExecutor()),
+            agent_hooks=mock_hooks,
+            streaming=False,
+        )
+        await collect_events(runner.step_until_done(max_step=5))
+        assert runner.state == AgentState.ERROR and runner.done()
+        assert runner.run_context.run_end_reason == "error"
+        assert runner.final_llm_resp is not None and runner.final_llm_resp.role == "err"
+        assert expected_text in runner.final_llm_resp.completion_text
+        assert executed == [] and failing.call_count == 2
+        assert [m.role for m in runner.run_context.messages] == [
+            "user",
+            "assistant",
+            "tool",
+        ]
+
+
+@pytest.mark.asyncio
+async def test_skills_like_stage1_mixed_and_stage2_errors_and_tools_unavailable(
+    runner, mock_hooks
+):
+    from astrbot.core.agent.runners.base import AgentState
+
+    # Stage 1 mixed valid + invalid skips Stage 2 and rejects BOTH calls without executing either.
+    executed: list[str] = []
+    stage1_mixed = _ScriptedToolResponseProvider(
+        [
+            LLMResponse(
+                role="tool",
+                tools_call_name=["demo_tool", "demo_tool"],
+                tools_call_args=[{}, {}],
+                tools_call_ids=["bad_a", "ok_b"],
+                tools_call_errors={"bad_a": "Invalid JSON arguments"},
+                finish_reason="tool_calls",
+            ),
+            _tool_resp("s2_pick"),
+            _tool_resp("s2_exec", {"target": "recovered"}),
+            LLMResponse(role="assistant", completion_text="done"),
+        ]
+    )
+    await runner.reset(
+        provider=stage1_mixed,
+        request=ProviderRequest(
+            prompt="go", func_tool=_make_demo_tools(executed), contexts=[]
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=cast(Any, HandlerToolExecutor()),
+        agent_hooks=mock_hooks,
+        tool_schema_mode="skills_like",
+    )
+    await collect_events(runner.step_until_done(max_step=5))
+    assert runner.state == AgentState.DONE
+    assert executed == ["recovered"] and stage1_mixed.call_count == 4
+    stage1_tool_msgs = {
+        getattr(m, "tool_call_id", None): str(m.content)
+        for m in runner.run_context.messages
+        if m.role == "tool"
+    }
+    assert "bad_a" in stage1_tool_msgs and "ok_b" in stage1_tool_msgs
+    assert "tool-selection stage" in stage1_tool_msgs["ok_b"]
+
+    # Two consecutive truncated Stage 2 responses trip the breaker.
+    executed.clear()
+    failing = _ScriptedToolResponseProvider(
+        [
+            _tool_resp("a1"),
+            _tool_resp("a2_bad", finish="length"),
+            _tool_resp("b1"),
+            _tool_resp("b2_bad", finish="length"),
+        ]
+    )
+    await runner.reset(
+        provider=failing,
+        request=ProviderRequest(
+            prompt="go", func_tool=_make_demo_tools(executed), contexts=[]
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=cast(Any, HandlerToolExecutor()),
+        agent_hooks=mock_hooks,
+        tool_schema_mode="skills_like",
+    )
+    await collect_events(runner.step_until_done(max_step=5))
+    assert (
+        runner.state == AgentState.ERROR
+        and runner.run_context.run_end_reason == "error"
+    )
+    assert executed == [] and failing.call_count == 4
+
+    # When req.func_tool is None, every tool call still receives a paired tool result.
+    no_tools_provider = _ScriptedToolResponseProvider(
+        [
+            LLMResponse(
+                role="tool",
+                tools_call_name=["demo_tool", "demo_tool"],
+                tools_call_args=[{}, {}],
+                tools_call_ids=["u1", "u2"],
+                finish_reason="tool_calls",
+            ),
+            LLMResponse(role="assistant", completion_text="no tools"),
+        ]
+    )
+    await runner.reset(
+        provider=no_tools_provider,
+        request=ProviderRequest(prompt="go", func_tool=None, contexts=[]),
+        run_context=ContextWrapper(context=None),
+        tool_executor=cast(Any, HandlerToolExecutor()),
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    events = await collect_events(runner.step_until_done(max_step=3))
+    rejected = [e for e in events if e.type == "tool.rejected"]
+    assert [e.error.code for e in rejected] == [
+        "tools_unavailable",
+        "tools_unavailable",
+    ]
+    unavail_ids = [
+        getattr(m, "tool_call_id", None)
+        for m in runner.run_context.messages
+        if m.role == "tool"
+    ]
+    assert unavail_ids == ["u1", "u2"]
