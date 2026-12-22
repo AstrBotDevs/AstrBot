@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from deprecated import deprecated
-from sqlalchemy import CursorResult, Row, bindparam, case, event, literal, not_
+from sqlalchemy import CursorResult, Row, String, bindparam, case, event, literal, not_
 from sqlalchemy.dialects.sqlite import dialect as sqlite_dialect
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import OperationalError
@@ -1804,6 +1804,36 @@ class SQLiteDatabase(BaseDatabase):
                             .where(col(PersonaFolder.folder_id) == item_id)
                             .values(sort_order=sort_order)
                         )
+
+    async def upsert_plugin_preferences(
+        self, items: list[tuple[str, str, str]]
+    ) -> None:
+        """Persist adjacent plugin writes in submission order in one transaction.
+
+        Args:
+            items: Plugin ID, key and serialized JSON value from the preference queue.
+        """
+        # Bind the encoded JSON as text to avoid serializing each value twice.
+        statement = sqlite_insert(Preference).values(
+            scope="plugin", value=bindparam("payload", type_=String)
+        )
+        statement = statement.on_conflict_do_update(
+            index_elements=[Preference.scope, Preference.scope_id, Preference.key],
+            set_={
+                "value": statement.excluded.value,
+                "updated_at": statement.excluded.updated_at,
+            },
+            where=col(Preference.value) != statement.excluded.value,
+        )
+        async with self.get_db() as session, session.begin():
+            connection = await session.connection()
+            await connection.execute(
+                statement,
+                [
+                    {"scope_id": owner, "key": key, "payload": payload}
+                    for owner, key, payload in items
+                ],
+            )
 
     async def insert_preference_or_update(self, scope, scope_id, key, value):
         """Insert a new preference record or update if it exists."""

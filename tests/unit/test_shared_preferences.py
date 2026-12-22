@@ -5,6 +5,8 @@ import time
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import event
+from sqlalchemy.exc import IntegrityError
 
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.star.base import Star
@@ -60,6 +62,96 @@ async def test_plugin_storage_shares_legacy_data_and_keeps_its_owner(
         await storage.clear()
         assert await storage.count() == 0 and not await storage.has("z")
         assert await other.items() == [("z", "other")]
+
+
+@pytest.mark.asyncio
+async def test_plugin_writes_share_bounded_transactions_and_preserve_order(preferences):
+    store, database = preferences
+    commits = 0
+
+    @event.listens_for(database.engine.sync_engine, "commit")
+    def count_commit(_connection):
+        nonlocal commits
+        commits += 1
+
+    await asyncio.gather(
+        *(store.put_async("plugin", "a", "count", i) for i in range(65)),
+        store.put_async("plugin", "b", "count", None),
+    )
+    assert commits == 2
+    assert (await database.get_preference("plugin", "a", "count")).value == {"val": 64}
+    assert (await database.get_preference("plugin", "b", "count")).value == {
+        "val": None
+    }
+
+    await asyncio.gather(
+        store.put_async("plugin", "a", "x", 1),
+        store.put_async("plugin", "b", "x", 2),
+        store.remove_async("plugin", "a", "x"),
+        store.clear_async("plugin", "b"),
+        store.put_async("plugin", "a", 123, 4),
+        store.put_async("plugin", "b", "x", 5),
+    )
+    assert await database.get_preference("plugin", "a", "x") is None
+    assert await database.get_preference("plugin", "b", "count") is None
+    assert (await database.get_preference("plugin", "a", "123")).value == {"val": 4}
+    assert (await database.get_preference("plugin", "b", "x")).value == {"val": 5}
+
+
+@pytest.mark.asyncio
+async def test_plugin_transaction_byte_limit_is_applied_before_commit(preferences):
+    store, database = preferences
+    commits = 0
+
+    @event.listens_for(database.engine.sync_engine, "commit")
+    def count_commit(_connection):
+        nonlocal commits
+        commits += 1
+
+    # Each pair fits. The third item exceeds the budget after JSON encoding.
+    values = ["界" * 65_536] * 3 + ["x" * (1024 * 1024), "end"]
+    await asyncio.gather(
+        *(
+            store.put_async("plugin", "a", str(i), value)
+            for i, value in enumerate(values)
+        )
+    )
+    assert commits == 4
+    assert (await database.get_preference("plugin", "a", "3")).value == {
+        "val": values[3]
+    }
+    assert (await database.get_preference("plugin", "a", "4")).value == {"val": "end"}
+
+
+@pytest.mark.asyncio
+async def test_plugin_upsert_preserves_json_types_even_after_batch_failure(preferences):
+    store, database = preferences
+    for key in ("single", "batch", "retry"):
+        await store.put_async("plugin", "a", key, True)
+    await store.put_async("plugin", "a", "single", 1)
+    await asyncio.gather(
+        store.put_async("plugin", "a", "batch", 1),
+        store.put_async("plugin", "b", "other", 2),
+    )
+    async with database.engine.begin() as conn:
+        await conn.exec_driver_sql("""
+            CREATE TRIGGER reject_key BEFORE INSERT ON preferences WHEN NEW.key = 'bad'
+            BEGIN SELECT RAISE(ABORT, 'invalid key'); END
+        """)
+
+    before, failed, after = await asyncio.gather(
+        store.put_async("plugin", "a", "retry", 1),
+        store.put_async("plugin", "b", "bad", 2),
+        store.put_async("plugin", "a", "last", 3),
+        return_exceptions=True,
+    )
+    assert before is after is None
+    assert isinstance(failed, IntegrityError)
+    assert await database.get_preference("plugin", "b", "bad") is None
+    assert (await database.get_preference("plugin", "a", "last")).value == {"val": 3}
+    for key in ("single", "batch", "retry"):
+        value = (await database.get_preference("plugin", "a", key)).value["val"]
+        assert type(value) is int and value == 1
 
 
 @pytest.mark.asyncio
