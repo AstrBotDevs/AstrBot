@@ -8,6 +8,7 @@ from deprecated import deprecated
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from astrbot.core.db.chat_usage_writer import ChatUsageWriter
 from astrbot.core.db.po import (
     ApiKey,
     Attachment,
@@ -55,6 +56,7 @@ class BaseDatabase(abc.ABC):
         from astrbot.core.db.conversation import ConversationStore
 
         self.conversation_store = ConversationStore(self)
+        self.chat_usage_writer = ChatUsageWriter(self)
         self.AsyncSessionLocal = async_sessionmaker(
             self.engine,
             class_=AsyncSession,
@@ -83,6 +85,16 @@ class BaseDatabase(abc.ABC):
         async with self.AsyncSessionLocal() as session:
             if consistent_read:
                 await session.execute(text("BEGIN"))
+            yield session
+
+    @asynccontextmanager
+    async def write_transaction(self) -> T.AsyncGenerator[AsyncSession, None]:
+        """Open a transaction for database mutations.
+
+        Yields:
+            A native session committed on successful exit and rolled back on failure.
+        """
+        async with self.get_db() as session, session.begin():
             yield session
 
     @deprecated(version="4.0.0", reason="Use get_platform_stats instead")
@@ -126,6 +138,10 @@ class BaseDatabase(abc.ABC):
         """Get platform statistics within the specified offset in seconds and group by platform_id."""
         ...
 
+    @deprecated(
+        version="4.30.0",
+        reason="Managed Chat Providers record request usage automatically.",
+    )
     @abc.abstractmethod
     async def insert_provider_stat(
         self,
@@ -138,7 +154,7 @@ class BaseDatabase(abc.ABC):
         stats: dict | None = None,
         agent_type: str = "internal",
     ) -> ProviderStat:
-        """Insert a per-response provider stat record."""
+        """Insert a legacy provider statistic for an Agent turn."""
         ...
 
     @abc.abstractmethod
@@ -463,8 +479,8 @@ class BaseDatabase(abc.ABC):
         persona_id: str,
         system_prompt: str,
         begin_dialogs: list[str] | None = None,
-        tools: list[str] | None = None,
-        skills: list[str] | None = None,
+        tools: list[str | dict] | None = None,
+        skills: list[str | dict] | None = None,
         custom_error_message: str | None = None,
         folder_id: str | None = None,
         sort_order: int = 0,
@@ -499,8 +515,8 @@ class BaseDatabase(abc.ABC):
         persona_id: str,
         system_prompt: str | None = None,
         begin_dialogs: list[str] | None = None,
-        tools: list[str] | None | object = NOT_GIVEN,
-        skills: list[str] | None | object = NOT_GIVEN,
+        tools: list[str | dict] | None | object = NOT_GIVEN,
+        skills: list[str | dict] | None | object = NOT_GIVEN,
         custom_error_message: str | None | object = NOT_GIVEN,
     ) -> Persona | None:
         """Update a persona record.
@@ -747,6 +763,8 @@ class BaseDatabase(abc.ABC):
         job_type: str,
         cron_expression: str | None,
         *,
+        interval_seconds: int | None = None,
+        interval_anchor_at: datetime.datetime | None = None,
         timezone: str | None = None,
         payload: dict | None = None,
         description: str | None = None,
@@ -766,6 +784,8 @@ class BaseDatabase(abc.ABC):
         *,
         name: str | None = None,
         cron_expression: str | None = None,
+        interval_seconds: int | None = None,
+        interval_anchor_at: datetime.datetime | None = None,
         timezone: str | None = None,
         payload: dict | None = None,
         description: str | None = None,
