@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from PIL import Image as PILImage
 
+from astrbot.core.agent.mcp_client import MCPTool
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.subagents.caller import DelegatedAgentInput
 from astrbot.core.astr_agent_runtime.subagents.store import AgentState
@@ -455,6 +456,38 @@ async def test_expert_and_parent_tools_cannot_expand_core_plugin_contributions(
     )
     await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
     assert create_runner.call_args.args[2].func_tool is None
+
+
+@pytest.mark.asyncio
+async def test_expert_resolves_mcp_tool_from_profile_without_parent_snapshot(
+    environment,
+):
+    """An expert can use only the servers its caller's profile selected."""
+    env = environment
+    config = env.context.get_config()
+    config["mcp"] = {"mode": "selected", "servers": ["work"]}
+    env.context.get_config = lambda **kwargs: config
+    for server in ("work", "personal"):
+        env.manager.func_list.append(
+            MCPTool(
+                SimpleNamespace(name="search", description=server, inputSchema={}),
+                SimpleNamespace(),
+                server,
+            )
+        )
+    env.context.persona_manager.get_persona_v3_by_id.return_value = {
+        "prompt": "Expert",
+        "tools": ["mcp__work__search", "mcp__personal__search"],
+    }
+    selected = await env.save_agent("expert", persona_id="expert")
+    agent = await env.native.spawn_agent(
+        env.root, [{"type": "plain", "text": "Search"}], config_id=selected.config_id
+    )
+    result = await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    assert result["agents"][0]["state"] == "completed"
+    tools = env.provider.text_chat.await_args.kwargs["func_tool"]
+    assert tools.get_tool("mcp__work__search").description == "work"
+    assert tools.get_tool("mcp__personal__search") is None
 
 
 @pytest.mark.asyncio

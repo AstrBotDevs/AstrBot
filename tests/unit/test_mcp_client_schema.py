@@ -8,6 +8,8 @@ import pytest
 
 from astrbot.core.agent import mcp_client
 from astrbot.core.agent.mcp_client import MCPTool, _normalize_mcp_input_schema
+from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
+from astrbot.core.config.runtime import MessageConfig, current_message_config
 
 
 class TestNormalizeMcpInputSchema:
@@ -161,11 +163,101 @@ class TestMCPToolSchemaNormalization:
         assert re.fullmatch(
             r"mcp__tencent-docs__t_drive_create_doc_[0-9a-f]{12}", tool.name
         )
-        await tool.call(SimpleNamespace(tool_call_timeout=30), title="Example")
+        # A resolved legacy profile without an MCP section inherits available tools.
+        agent = SimpleNamespace(
+            context=SimpleNamespace(get_config=lambda umo: {}),
+            event=SimpleNamespace(unified_msg_origin="test:GroupMessage:room"),
+        )
+        await tool.call(
+            SimpleNamespace(context=agent, tool_call_timeout=30), title="Example"
+        )
         assert (
             client.call_tool_with_reconnect.call_args.kwargs["tool_name"]
             == "t_drive.create_doc"
         )
+
+    @pytest.mark.asyncio
+    async def test_mcp_tool_requires_context_to_resolve_profile(self):
+        client = SimpleNamespace(call_tool_with_reconnect=AsyncMock())
+        tool = MCPTool(
+            SimpleNamespace(name="search", description="", inputSchema={}),
+            client,
+            "public",
+        )
+        event = SimpleNamespace(unified_msg_origin="test:GroupMessage:room")
+        host = SimpleNamespace(get_config=lambda umo: {"mcp": {"mode": "disabled"}})
+        for agent in (
+            None,
+            SimpleNamespace(event=event),
+            SimpleNamespace(context=host),
+        ):
+            result = await tool.call(
+                SimpleNamespace(context=agent, tool_call_timeout=30)
+            )
+            assert result.isError
+        client.call_tool_with_reconnect.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("with_snapshot", [False, True])
+    async def test_reconnect_rechecks_server_access_before_resending(
+        self, with_snapshot, monkeypatch
+    ):
+        """An in-flight call cannot reuse an account revoked during reconnect."""
+        room = "test:GroupMessage:room"
+        binding = {}
+        manager = AstrBotConfigManager(
+            {"mcp": {"mode": "selected", "servers": ["team"]}},
+            SimpleNamespace(get_conf_id_for_umop=lambda *_: "default"),
+            SimpleNamespace(get=lambda *args, **kwargs: binding),
+        )
+        manager.abconf_data = {"new": {"name": "private", "path": "private.json"}}
+        manager.confs["new"] = {"mcp": {"mode": "selected", "servers": ["personal"]}}
+        host = SimpleNamespace(get_config=manager.get_conf)
+        if with_snapshot:
+            host.astrbot_config_mgr = manager
+        context = SimpleNamespace(
+            tool_call_timeout=10,
+            context=SimpleNamespace(
+                context=host, event=SimpleNamespace(unified_msg_origin=room)
+            ),
+        )
+        client = mcp_client.MCPClient()
+        tool = MCPTool(
+            SimpleNamespace(name="search", description="", inputSchema={}),
+            client,
+            "team",
+        )
+        first = AsyncMock(side_effect=TimeoutError())
+        retry = AsyncMock(return_value=mcp_client.mcp.types.CallToolResult(content=[]))
+        client.session = SimpleNamespace(call_tool=first)
+
+        async def reconnect():
+            binding["profile_id"] = "new"
+            client.session = SimpleNamespace(call_tool=retry)
+
+        monkeypatch.setattr(client, "_reconnect", reconnect)
+        monkeypatch.setattr(mcp_client, "wait_exponential", lambda **_: lambda _: 0)
+        snapshot = MessageConfig(
+            room,
+            manager.default_conf,
+            SimpleNamespace(plugin_manager=SimpleNamespace(context=host)),
+            frozenset(),
+        )
+        token = current_message_config.set(snapshot if with_snapshot else None)
+        try:
+            result = await tool.call(context)
+            first.assert_awaited_once()
+            retry.assert_not_awaited()
+            assert result.isError
+            if with_snapshot:
+                assert manager.get_conf(room) is snapshot.config
+            binding.clear()
+            client.session = None
+            manager.confs["new"] = manager.default_conf
+            assert not (await tool.call(context)).isError
+            retry.assert_awaited_once()
+        finally:
+            current_message_config.reset(token)
 
     def test_mcp_tool_names_distinguish_servers_and_unicode_tools(self):
         def name(server, tool):

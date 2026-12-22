@@ -1905,6 +1905,7 @@ export const createMcpServer = <ThrowOnError extends boolean = false>(options: O
 
 /**
  * Update an MCP server by body name
+ * Deselect the server in all profiles before renaming it.
  */
 export const updateMcpServerByName = <ThrowOnError extends boolean = false>(options: OptionsLegacyParser<UpdateMcpServerByNameData, ThrowOnError>) => {
     return (options?.client ?? client).put<UpdateMcpServerByNameResponse, UpdateMcpServerByNameError, ThrowOnError>({
@@ -1945,6 +1946,7 @@ export const testMcpServerByName = <ThrowOnError extends boolean = false>(option
 
 /**
  * Update an MCP server
+ * Deselect the server in all profiles before renaming it.
  */
 export const updateMcpServer = <ThrowOnError extends boolean = false>(options: OptionsLegacyParser<UpdateMcpServerData, ThrowOnError>) => {
     return (options?.client ?? client).put<UpdateMcpServerResponse, UpdateMcpServerError, ThrowOnError>({

@@ -13,6 +13,7 @@ from astrbot.core.astr_agent_runtime.tools.computer_tools.shell import (
     LocalExecuteShellTool,
     ShellSessionTool,
 )
+from astrbot.core.mcp_selection import filter_mcp_tools
 from astrbot.core.provider import func_tool_manager as ftm
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
 
@@ -914,6 +915,95 @@ async def test_mcp_shutdown_cleanup_runs_in_lifecycle_task(monkeypatch):
     assert "dummy" not in manager.mcp_client_dict
 
 
+def test_mcp_profile_filters_supplied_tools_by_real_server():
+    manager = FunctionToolManager()
+    inherited = {"mode": "inherit", "servers": []}
+    selected = {"mode": "selected", "servers": ["work"]}
+    expected = []
+    for server in ("work", "personal"):
+        manager.func_list.append(
+            ftm.MCPTool(
+                SimpleNamespace(name="search", description=server, inputSchema={}),
+                ftm.MCPClient(),
+                server,
+            )
+        )
+        # Only inheritance follows servers added after the initial selection.
+        expected.append(f"mcp__{server}__search")
+        assert manager.get_full_tool_set().names() == expected
+        assert manager.get_full_tool_set(mcp_settings=inherited).names() == expected
+        assert manager.get_full_tool_set(mcp_settings=selected).names() == [
+            "mcp__work__search"
+        ]
+    for settings in (
+        {"mode": "disabled", "servers": []},
+        {"mode": "selected", "servers": []},
+        {"mode": "selected", "servers": ["work", "work"]},
+        {"mode": "selected", "servers": ["offline"]},
+        {"mode": "inherit", "servers": ["personal"]},
+        {"mode": "invalid"},
+    ):
+        assert manager.get_full_tool_set(mcp_settings=settings).empty()
+
+    settings = {"mode": "selected", "servers": ["personal"]}
+    host = SimpleNamespace(
+        get_config=lambda umo: {"mcp": settings}, get_llm_tool_manager=lambda: manager
+    )
+    event = SimpleNamespace(unified_msg_origin="test:GroupMessage:room")
+    supplied = ftm.ToolSet(manager.func_list)
+    allowed = filter_mcp_tools(supplied, host, event)
+    assert allowed.names() == ["mcp__personal__search"]
+    assert allowed.tools[0] is not manager.func_list[1]
+    assert supplied.names() == ["mcp__work__search", "mcp__personal__search"]
+    settings["servers"] = ["work"]
+    assert filter_mcp_tools(allowed, host, event).empty()
+
+
+@pytest.mark.asyncio
+async def test_mcp_rechecks_profile_and_permissions_at_dispatch(monkeypatch):
+    """A retained tool cannot outlive the caller's permission or selected server."""
+    manager = FunctionToolManager()
+    client = ftm.MCPClient()
+    client.call_tool_with_reconnect = AsyncMock(return_value="private")
+    raw = ftm.MCPTool(
+        SimpleNamespace(name="kb.search", description="", inputSchema={}),
+        client,
+        "personal",
+    )
+    manager.func_list.append(raw)
+    settings = {"mode": "selected", "servers": ["personal"]}
+    event = SimpleNamespace(unified_msg_origin="test:GroupMessage:room")
+    host = SimpleNamespace(get_config=lambda umo: {"mcp": settings})
+    context = SimpleNamespace(
+        context=SimpleNamespace(event=event, context=host), tool_call_timeout=30
+    )
+    (tool,) = manager.get_registered_tools(mcp_settings=settings)
+    assert ftm.tool_ref(tool) == ftm.tool_ref(raw)
+    read_rule = AsyncMock(return_value={"permission": "admin"})
+    monkeypatch.setattr(ftm.sp, "get_async", read_rule)
+    monkeypatch.setattr(ftm, "legacy_setting", AsyncMock(return_value={}))
+    assert "Permission denied" in await tool.call(context)
+    read_rule.return_value = {"enabled": False}
+    assert "disabled" in await tool.call(context)
+    client.call_tool_with_reconnect.assert_not_awaited()
+
+    read_rule.return_value = {}
+    assert await tool.call(context, server="query") == "private"
+    args = client.call_tool_with_reconnect.await_args.kwargs
+    assert args["tool_name"] == "kb.search"
+    assert args["arguments"] == {"server": "query"}
+    settings["servers"] = ["work"]
+    assert (await tool.call(context)).isError
+    settings.update(mode="inherit", servers=[])
+    assert await raw.call(context) == "private"
+    settings["mode"] = "disabled"
+    assert (await tool.call(context)).isError
+    settings["mode"] = "inherit"
+    raw.active = False
+    assert (await tool.call(context)).isError
+    assert client.call_tool_with_reconnect.await_count == 2
+
+
 @pytest.mark.asyncio
 async def test_mcp_namespace_collision_and_inactive_state(monkeypatch):
     manager = FunctionToolManager()
@@ -930,11 +1020,15 @@ async def test_mcp_namespace_collision_and_inactive_state(monkeypatch):
         ftm, "legacy_setting", AsyncMock(return_value=[f"mcp__{namespace}__search"])
     )
     monkeypatch.setattr(ftm, "global_settings", AsyncMock(return_value={}))
-    config = {"command": "python"}
+    config = {"mcpServers": {server: {"command": "python"}}}
     await manager.enable_mcp_server(server, config, timeout=5)
     try:
         tool = manager.get_func(f"mcp__{namespace}__search")
         assert tool is not None and not tool.active
+        selected = {"mode": "selected", "servers": [server]}
+        for settings in (None, selected):
+            (guarded,) = manager.get_registered_tools(mcp_settings=settings)
+            assert guarded.name == tool.name and not guarded.active
         with pytest.raises(ftm.MCPInitError, match="share tool namespace"):
             await manager.enable_mcp_server(namespace, config, timeout=5)
     finally:
@@ -1054,14 +1148,29 @@ async def test_modelscope_sync_enables_only_synced_servers(monkeypatch):
     default_config = {"mcpServers": {}}
     manager = FunctionToolManager()
 
-    async def fake_enable_mcp_server(name, config):
+    async def fake_enable_mcp_server(name, config, **kwargs):
         enabled_servers.append((name, config))
 
-    monkeypatch.setattr(ftm.aiohttp, "ClientSession", lambda: FakeSession())
-    monkeypatch.setattr(manager, "load_mcp_config", lambda: default_config)
-    monkeypatch.setattr(manager, "save_mcp_config", saved_configs.append)
+    def save_config(config):
+        saved_configs.append(config)
+        return True
+
+    monkeypatch.setattr(ftm.aiohttp, "ClientSession", FakeSession)
+    monkeypatch.setattr(
+        manager,
+        "load_mcp_config",
+        lambda **kwargs: saved_configs[-1] if saved_configs else default_config,
+    )
+    monkeypatch.setattr(manager, "save_mcp_config", save_config)
     monkeypatch.setattr(manager, "enable_mcp_server", fake_enable_mcp_server)
 
+    def reject_reuse(names):
+        assert names == {"valid"}
+        raise ValueError("confirmation required")
+
+    with pytest.raises(ValueError, match="confirmation required"):
+        await manager.sync_modelscope_mcp_servers("token", before_save=reject_reuse)
+    assert not saved_configs and not enabled_servers
     await manager.sync_modelscope_mcp_servers("token")
 
     assert default_config == {"mcpServers": {}}

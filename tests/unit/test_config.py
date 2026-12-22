@@ -54,6 +54,18 @@ def minimal_default_config():
 class TestAstrBotConfigLoad:
     """Tests for AstrBotConfig loading and initialization."""
 
+    def test_only_legacy_profiles_inherit_mcp_by_default(self, temp_config_path):
+        """Integrity repair must not turn a broken selection into global access."""
+        path = Path(temp_config_path)
+        path.write_text("{}", encoding="utf-8")
+        config = AstrBotConfig(temp_config_path)
+        assert config["mcp"] == {"mode": "inherit", "servers": []}
+        selected = {"mode": "selected", "servers": ["personal"]}
+        config.save_config({"mcp": selected})
+        assert AstrBotConfig(temp_config_path)["mcp"] == selected
+        config.save_config({"mcp": {"servers": ["personal"]}})
+        assert AstrBotConfig(temp_config_path)["mcp"]["mode"] == "disabled"
+
     def test_init_creates_file_if_not_exists(
         self, temp_config_path, minimal_default_config
     ):

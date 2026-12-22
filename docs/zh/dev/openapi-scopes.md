@@ -98,7 +98,7 @@ outline: deep
 
 ## `config`
 
-管理配置文件、系统配置和通用配置，但不包含修改 `admins_id` 的能力。
+管理配置文件、系统配置和通用配置。修改 `admins_id` 还需 `config:edit_admin` 权限，修改配置文件中的 MCP 设置还需 `mcp` 权限。
 
 - **包含权限:** `bot`、`provider`
 
@@ -114,10 +114,10 @@ outline: deep
 | `GET` | `/api/v1/agent-runtimes` | — |
 | `POST` | `/api/v1/bot-types/{bot_type}/registration` | — |
 | `GET` | `/api/v1/config-profiles` | — |
-| `POST` | `/api/v1/config-profiles` | `config:edit_admin` |
+| `POST` | `/api/v1/config-profiles` | `config:edit_admin`, `mcp` |
 | `GET` | `/api/v1/config-profiles/schema` | — |
 | `GET` | `/api/v1/config-profiles/{config_id}` | — |
-| `PUT` | `/api/v1/config-profiles/{config_id}` | `config:edit_admin` |
+| `PUT` | `/api/v1/config-profiles/{config_id}` | `config:edit_admin`, `mcp` |
 | `PATCH` | `/api/v1/config-profiles/{config_id}` | — |
 | `DELETE` | `/api/v1/config-profiles/{config_id}` | — |
 | `GET` | `/api/v1/config-routes` | — |
@@ -125,7 +125,7 @@ outline: deep
 | `PUT` | `/api/v1/config-routes/{umo}` | — |
 | `DELETE` | `/api/v1/config-routes/{umo}` | — |
 | `GET` | `/api/v1/system-config` | — |
-| `PUT` | `/api/v1/system-config` | `config:edit_admin` |
+| `PUT` | `/api/v1/system-config` | `config:edit_admin`, `mcp` |
 | `GET` | `/api/v1/system-config/runtime` | — |
 | `GET` | `/api/v1/system-config/schema` | — |
 | `GET` | `/api/v1/t2i/templates` | — |
@@ -291,18 +291,18 @@ outline: deep
 
 ## `mcp`
 
-管理 MCP 服务器配置和服务端同步。
+管理 MCP 服务器配置和服务端同步。确认复用配置文件明确选中的名称还需 `config` 权限。
 
 | 方法 | 接口 | 条件性敏感子权限 |
 | --- | --- | --- |
-| `POST` | `/api/v1/mcp/providers/modelscope/sync` | — |
+| `POST` | `/api/v1/mcp/providers/modelscope/sync` | `config` |
 | `GET` | `/api/v1/mcp/servers` | — |
-| `POST` | `/api/v1/mcp/servers` | — |
-| `PUT` | `/api/v1/mcp/servers/by-name` | — |
+| `POST` | `/api/v1/mcp/servers` | `config` |
+| `PUT` | `/api/v1/mcp/servers/by-name` | `config` |
 | `DELETE` | `/api/v1/mcp/servers/by-name` | — |
 | `PATCH` | `/api/v1/mcp/servers/enabled` | — |
 | `POST` | `/api/v1/mcp/servers/test` | — |
-| `PUT` | `/api/v1/mcp/servers/{server_name}` | — |
+| `PUT` | `/api/v1/mcp/servers/{server_name}` | `config` |
 | `DELETE` | `/api/v1/mcp/servers/{server_name}` | — |
 | `PATCH` | `/api/v1/mcp/servers/{server_name}/enabled` | — |
 | `POST` | `/api/v1/mcp/servers/{server_name}/test` | — |

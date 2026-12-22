@@ -18,6 +18,7 @@ These paths use the current default sidebar with a fixed menu order. Extension i
 | Logs / Console | Data & Logs → Logs |
 | Trace | Data & Logs → Trace |
 | Config → Normal Config | Config → Select a profile |
+| Config → Plugin (plugin selection) | Config → Plugin → AstrBot Plugins |
 | Config → System Config | System Settings → General, Appearance, Network, or Security, depending on the setting |
 | Gear and update icons on plugin cards | Installed → **Configure** or **Update to** at the bottom of the card |
 | Book icon on installed plugin cards or the Documentation section | Click the card → **Overview** (when documentation is available) |
@@ -133,7 +134,7 @@ Select `Config` in the sidebar, then choose the profile to edit from the selecto
 - In `AI → Capabilities`, settings appear in this order: Web Search, Agent Computer Use, Subagents, Knowledge Base, and Proactive Agent.
 - `Access Control` contains administrator IDs and the session whitelist, including whitelist logs and administrator exemptions.
 - `Platforms & Messages` contains message-trigger, session-isolation, and delivery settings.
-- `Plugin` selects the plugins enabled for this profile. To edit an individual plugin's parameters, open `Extensions → Installed` and click `Configure` on the plugin card.
+- Under `Plugin`, choose plugins in `AstrBot Plugins` and [servers](./mcp.md#profile-connections) in `MCP`. Edit plugin settings in `Extensions → Installed` and manage connections in `Extensions → MCP Servers`.
 - `Ext.` contains segmented reply, group chat context, and text-to-image settings (output toggle, word count threshold, rendering strategy, service endpoint, and custom templates).
 
 Under `Ext. → Segmented Reply`, turn on `Enable Segmented Reply` to configure segmentation, intervals, and content cleanup. Turning it off hides the detailed options. Random intervals, the log base, the segmentation regex, and split-word lists also depend on the selected mode.

@@ -25,8 +25,8 @@ x-astrbot-scope-definitions:
     description: Send proactive IM messages and query bot or platform identifiers.
     description_zh: 主动发送 IM 消息，并查询机器人或平台标识。
   config:
-    description: Manage configuration profiles, system configuration, and shared configuration, excluding changes to `admins_id`.
-    description_zh: 管理配置文件、系统配置和通用配置，但不包含修改 `admins_id` 的能力。
+    description: Manage configuration profiles, system configuration, and shared configuration. Changing `admins_id` requires `config:edit_admin`. Changing profile MCP settings also requires `mcp`.
+    description_zh: 管理配置文件、系统配置和通用配置。修改 `admins_id` 还需 `config:edit_admin` 权限，修改配置文件中的 MCP 设置还需 `mcp` 权限。
     includes: [bot, provider]
   "config:edit_admin":
     description: Allow a `config`-scoped key to change `admins_id`. This sub-scope must be granted explicitly.
@@ -51,8 +51,8 @@ x-astrbot-scope-definitions:
     description: Manage plugins, plugin configuration, plugin sources, and marketplace data.
     description_zh: 管理插件、插件配置、插件源和插件市场数据。
   mcp:
-    description: Manage MCP server configuration and provider synchronization.
-    description_zh: 管理 MCP 服务器配置和服务端同步。
+    description: Manage MCP server configuration and provider synchronization. Confirming reuse of a name explicitly selected by a profile also requires `config`.
+    description_zh: 管理 MCP 服务器配置和服务端同步。确认复用配置文件明确选中的名称还需 `config` 权限。
   skill:
     description: Manage Skills, archives, files, and Shipyard Neo Skill workflows.
     description_zh: 管理 Skills、Skill 压缩包、Skill 文件和 Shipyard Neo Skill 流程。
@@ -258,7 +258,7 @@ paths:
       summary: Replace the system configuration
       operationId: updateSystemConfig
       x-astrbot-scope: config
-      x-astrbot-sensitive-scopes: ["config:edit_admin"]
+      x-astrbot-sensitive-scopes: ["config:edit_admin", mcp]
       requestBody:
         required: true
         content:
@@ -303,7 +303,7 @@ paths:
       summary: Create a configuration profile
       operationId: createConfigProfile
       x-astrbot-scope: config
-      x-astrbot-sensitive-scopes: ["config:edit_admin"]
+      x-astrbot-sensitive-scopes: ["config:edit_admin", mcp]
       requestBody:
         required: true
         content:
@@ -330,7 +330,7 @@ paths:
       summary: Replace a configuration profile
       operationId: updateConfigProfileContent
       x-astrbot-scope: config
-      x-astrbot-sensitive-scopes: ["config:edit_admin"]
+      x-astrbot-sensitive-scopes: ["config:edit_admin", mcp]
       parameters:
         - $ref: "#/components/parameters/ConfigId"
       requestBody:
@@ -3205,6 +3205,7 @@ paths:
       summary: Add an MCP server
       operationId: createMcpServer
       x-astrbot-scope: mcp
+      x-astrbot-sensitive-scopes: [config]
       requestBody:
         required: true
         content:
@@ -3214,13 +3215,17 @@ paths:
       responses:
         "200":
           $ref: "#/components/responses/Ok"
+        "409":
+          $ref: "#/components/responses/McpNameReuse"
 
   /api/v1/mcp/servers/by-name:
     put:
       tags: [MCP]
       summary: Update an MCP server by body name
+      description: Deselect the server in all profiles before renaming it.
       operationId: updateMcpServerByName
       x-astrbot-scope: mcp
+      x-astrbot-sensitive-scopes: [config]
       requestBody:
         required: true
         content:
@@ -3233,12 +3238,16 @@ paths:
                   type: string
                 config:
                   $ref: "#/components/schemas/DynamicConfig"
+                confirmed_profiles:
+                  $ref: "#/components/schemas/McpProfileConfirmation"
                 enabled:
                   type: boolean
               additionalProperties: true
       responses:
         "200":
           $ref: "#/components/responses/Ok"
+        "409":
+          $ref: "#/components/responses/McpNameReuse"
     delete:
       tags: [MCP]
       summary: Delete an MCP server by query name
@@ -3306,8 +3315,10 @@ paths:
     put:
       tags: [MCP]
       summary: Update an MCP server
+      description: Deselect the server in all profiles before renaming it.
       operationId: updateMcpServer
       x-astrbot-scope: mcp
+      x-astrbot-sensitive-scopes: [config]
       parameters:
         - $ref: "#/components/parameters/ServerName"
       requestBody:
@@ -3319,6 +3330,8 @@ paths:
       responses:
         "200":
           $ref: "#/components/responses/Ok"
+        "409":
+          $ref: "#/components/responses/McpNameReuse"
     delete:
       tags: [MCP]
       summary: Delete an MCP server
@@ -3377,6 +3390,7 @@ paths:
       summary: Sync MCP servers from ModelScope
       operationId: syncModelScopeMcpServers
       x-astrbot-scope: mcp
+      x-astrbot-sensitive-scopes: [config]
       requestBody:
         required: false
         content:
@@ -3386,6 +3400,8 @@ paths:
       responses:
         "200":
           $ref: "#/components/responses/Ok"
+        "409":
+          $ref: "#/components/responses/McpNameReuse"
 
   /api/v1/skills:
     get:
@@ -5769,6 +5785,16 @@ components:
       bearerFormat: JWT
 
   responses:
+    McpNameReuse:
+      description: >-
+        Explicit profile selections would grant access to a replacement server.
+        Show data.profiles to the user and retry only after confirmation, sending
+        that mapping as confirmed_profiles at the request root. API keys also
+        need config scope for this operation or receive HTTP 403.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
     Ok:
       description: Standard AstrBot success response
       content:
@@ -6796,10 +6822,20 @@ components:
           type: string
       additionalProperties: false
 
+    McpProfileConfirmation:
+      type: object
+      description: Affected server names and profile labels from a 409 mcp_name_reuse response.
+      additionalProperties:
+        type: array
+        items:
+          type: string
+
     McpServerConfig:
       type: object
       required: [name]
       properties:
+        confirmed_profiles:
+          $ref: "#/components/schemas/McpProfileConfirmation"
         name:
           type: string
         enabled:
@@ -6827,6 +6863,8 @@ components:
     ModelScopeSyncRequest:
       type: object
       properties:
+        confirmed_profiles:
+          $ref: "#/components/schemas/McpProfileConfirmation"
         access_token:
           type: string
       additionalProperties: false

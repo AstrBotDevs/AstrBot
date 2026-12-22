@@ -31,25 +31,40 @@
           v-else-if="section.key === 'plugin_group' && tab === section.key"
           class="config-plugin-section"
         >
-          <header class="config-standard-section__heading">
-            <h2 class="config-standard-section__title">
-              {{ sharedTm('pluginSetSelector.title') }}
-            </h2>
-            <p class="config-plugin-section__subtitle">
+          <v-tabs
+            v-model="pluginTab"
+            :aria-label="tm(section.value.name)"
+            class="mb-4"
+            density="compact"
+            color="primary"
+          >
+            <v-tab value="plugin" class="text-none">{{ extensionTm('tabs.installedPlugins') }}</v-tab>
+            <v-tab v-for="item in resourceTabs" :key="item.key" :value="item.key" class="text-none">
+              {{ extensionTm(item.label) }}
+            </v-tab>
+          </v-tabs>
+
+          <component
+            v-if="activeResource"
+            :is="activeResource.component"
+            v-model="config_data[activeResource.model]"
+            v-bind="activeResource.props(section.value.metadata[activeResource.key], config_data)"
+          />
+          <template v-else>
+            <p class="config-plugin-section__subtitle mb-4">
               {{ sharedTm('pluginSetSelector.subtitle') }}
             </p>
-          </header>
-
-          <PluginSetSelector
-            v-model="config_data.plugin_set"
-            :search-keyword="searchKeyword"
-            inline
-          />
-          <div v-if="config_data.disabled_plugins?.length" class="mt-8">
-            <h3 class="text-subtitle-1 mb-2">{{ tm('overrides.fields.disabledPlugins') }}</h3>
-            <p class="text-body-2 text-medium-emphasis mb-4">{{ tm('overrides.disabledPluginsHint') }}</p>
-            <PluginSetSelector v-model="config_data.disabled_plugins" selection-only />
-          </div>
+            <PluginSetSelector
+              v-model="config_data.plugin_set"
+              :search-keyword="searchKeyword"
+              inline
+            />
+            <div v-if="config_data.disabled_plugins?.length" class="mt-8">
+              <h3 class="text-subtitle-1 mb-2">{{ tm('overrides.fields.disabledPlugins') }}</h3>
+              <p class="text-body-2 text-medium-emphasis mb-4">{{ tm('overrides.disabledPluginsHint') }}</p>
+              <PluginSetSelector v-model="config_data.disabled_plugins" selection-only />
+            </div>
+          </template>
         </section>
 
         <section
@@ -104,6 +119,10 @@ import AstrBotConfigV4 from '@/components/shared/AstrBotConfigV4.vue';
 import PluginSetSelector from '@/components/shared/PluginSetSelector.vue';
 import { useModuleI18n } from '@/i18n/composables';
 
+const RESOURCE_TABS = Object.values(import.meta.glob('./profile-tabs/*.js', {
+  eager: true,
+  import: 'default'
+}));
 const SECTION_ORDER = ['ai_group', 'platform_group', 'access_group', 'plugin_group', 'ext_group'];
 const SECTION_ICONS = {
   ai_group: 'mdi-auto-fix',
@@ -144,6 +163,7 @@ export default {
     const { tm: tmConfig } = useModuleI18n('features/config');
     const { tm: tmMetadata } = useModuleI18n('features/config-metadata');
     const { tm: sharedTm } = useModuleI18n('core/shared');
+    const { tm: extensionTm } = useModuleI18n('features/extension');
 
     const tm = (key) => {
       const metadataResult = tmMetadata(key);
@@ -153,16 +173,24 @@ export default {
       return tmConfig(key);
     };
 
-    return { tm, sharedTm };
+    return { tm, sharedTm, extensionTm };
   },
   data() {
     return {
-      tab: null
+      tab: null,
+      pluginTab: 'plugin'
     };
   },
   computed: {
     normalizedSearchKeyword() {
       return String(this.searchKeyword || '').trim().toLowerCase();
+    },
+    resourceTabs() {
+      const groups = this.metadata?.plugin_group?.metadata;
+      return RESOURCE_TABS.filter(item => groups?.[item.key]);
+    },
+    activeResource() {
+      return this.resourceTabs.find(item => item.key === this.pluginTab);
     },
     visibleSections() {
       if (!this.metadata || typeof this.metadata !== 'object') {
@@ -186,6 +214,13 @@ export default {
     }
   },
   watch: {
+    normalizedSearchKeyword(keyword) {
+      if (keyword) {
+        const groups = this.metadata?.plugin_group?.metadata;
+        const match = this.resourceTabs.find(item => this.metaObjectHasSearchMatch(groups[item.key], keyword));
+        this.pluginTab = match?.key ?? 'plugin';
+      }
+    },
     visibleSections(newSections) {
       const sectionKeys = newSections.map((section) => section.key);
       if (!sectionKeys.includes(this.tab)) {
@@ -409,6 +444,11 @@ export default {
 
   .config-workspace__main {
     max-width: none;
+  }
+
+  /* Keep the checkboxes clear of the floating actions on narrow screens. */
+  .config-plugin-section :deep(.inline-resource-card) {
+    flex-direction: row-reverse;
   }
 
   .config-workspace__nav-item {

@@ -7,6 +7,7 @@ from typing import Any
 from astrbot.core import logger, sp
 from astrbot.core.agent.mcp_client import MCPTool, validate_mcp_stdio_config
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
+from astrbot.core.mcp_selection import selected_mcp_servers
 from astrbot.core.resource_settings import (
     SETTINGS_SCOPE,
     global_settings,
@@ -20,6 +21,12 @@ from astrbot.core.star import star_map
 
 class ToolsServiceError(Exception):
     pass
+
+
+class McpNameReuseError(ToolsServiceError):
+    def __init__(self, profiles: dict[str, list[str]] | None) -> None:
+        self.profiles = profiles
+        super().__init__("Confirm reuse of MCP server names selected by profiles")
 
 
 class EmptyMcpServersError(ValueError):
@@ -43,19 +50,9 @@ def extract_mcp_server_config(mcp_servers_value: object) -> dict:
 
 class ToolsService:
     def __init__(self, core_lifecycle: AstrBotCoreLifecycle) -> None:
+        self._core_lifecycle = core_lifecycle
         self.tool_mgr = core_lifecycle.provider_manager.llm_tools
         self._tool_settings_lock = asyncio.Lock()
-
-    def rollback_mcp_server(self, name: str) -> bool:
-        try:
-            rollback_config = self.tool_mgr.load_mcp_config()
-            if name in rollback_config["mcpServers"]:
-                rollback_config["mcpServers"].pop(name)
-                return self.tool_mgr.save_mcp_config(rollback_config)
-            return True
-        except Exception:
-            logger.error(traceback.format_exc())
-            return False
 
     def get_mcp_servers(self) -> list[dict]:
         try:
@@ -111,48 +108,95 @@ class ToolsService:
             return None
         return dict(server_config)
 
+    def _profiles_selecting(self, names: set[str]) -> dict[str, list[str]]:
+        """Find explicit references, excluding profiles that select all servers."""
+        manager = self._core_lifecycle.astrbot_config_mgr
+        affected: dict[str, list[str]] = {}
+        for profile_id, profile in manager.confs.items():
+            selection = selected_mcp_servers(profile.get("mcp"))
+            if selection:
+                for name in names.intersection(selection):
+                    affected.setdefault(name, []).append(profile_id)
+        return affected
+
+    def _check_profile_reuse(
+        self, names: set[str], confirmed: dict[str, list[str]] | None
+    ) -> None:
+        """Check explicit selections again immediately before saving a connection."""
+        manager = self._core_lifecycle.astrbot_config_mgr
+        affected = self._profiles_selecting(names)
+        if not affected:
+            return
+        if confirmed is None:
+            # MCP-only API keys may neither see profile names nor confirm for them.
+            raise McpNameReuseError(None)
+        labels = {item["id"]: item["name"] for item in manager.get_conf_list()}
+        for ids in affected.values():
+            ids[:] = [
+                f"{labels[key]} ({key})" if labels.get(key, key) != key else key
+                for key in sorted(ids)
+            ]
+        if affected != confirmed:
+            raise McpNameReuseError(affected)
+
     async def add_mcp_server(self, server_data: Any) -> str:
         try:
             name = server_data.get("name", "")
             if not name:
                 raise ToolsServiceError("Server name cannot be empty")
 
-            has_valid_config, server_config = self._build_server_config(server_data)
-            if not has_valid_config:
+            server_config = self._build_server_config(server_data)
+            if server_config.keys() <= {"active"}:
                 raise ToolsServiceError("A valid server configuration is required")
 
+            active = server_config.setdefault("active", True)
             self._validate_server_config(server_config)
 
-            config = self.tool_mgr.load_mcp_config()
-            if name in config["mcpServers"]:
-                raise ToolsServiceError(f"Server {name} already exists")
-            namespace = MCPTool.server_namespace(name)
-            for other, other_config in config["mcpServers"].items():
-                if not isinstance(other_config, dict):
-                    continue
-                if MCPTool.server_namespace(other) == namespace:
+            confirmed = server_data.get("confirmed_profiles", {})
+            lock = self._core_lifecycle.agent_configs.lock
+            if active:
+                # Ask for confirmation before contacting a replacement endpoint.
+                self.tool_mgr.validate_mcp_server_name(
+                    self.tool_mgr.load_mcp_config(strict=True)["mcpServers"], name
+                )
+                self._check_profile_reuse({name}, confirmed)
+                try:
+                    await self.tool_mgr.test_mcp_server_connection(server_config)
+                except Exception as exc:
                     raise ToolsServiceError(
-                        f"Server {other!r} already uses tool namespace {namespace!r}. "
-                        "Choose another server name."
-                    )
+                        f"MCP connection test failed: {exc!s}"
+                    ) from exc
 
-            try:
-                await self.tool_mgr.test_mcp_server_connection(server_config)
-            except Exception as exc:
-                logger.error(traceback.format_exc())
-                raise ToolsServiceError(f"MCP connection test failed: {exc!s}") from exc
+            async with self.tool_mgr.edit_mcp_servers(lock) as servers:
+                self.tool_mgr.validate_mcp_server_name(servers, name)
+                self._check_profile_reuse({name}, confirmed)
+                servers[name] = server_config
 
-            config["mcpServers"][name] = server_config
-
-            if self.tool_mgr.save_mcp_config(config):
-                await self._enable_added_server(name, server_config)
-                return f"Successfully added MCP server {name}"
-            raise ToolsServiceError("Failed to save configuration")
+            await self._apply_added_server(name, server_config)
+            return f"Successfully added MCP server {name}"
         except ToolsServiceError:
             raise
         except Exception as exc:
             logger.error(traceback.format_exc())
             raise ToolsServiceError(f"Failed to add MCP server: {exc!s}") from exc
+
+    async def _apply_added_server(self, name: str, config: dict) -> None:
+        """Roll back only the failed addition, preserving concurrent edits."""
+        try:
+            await self.tool_mgr.apply_mcp_server(name, config, timeout=30)
+        except Exception as exc:
+            message = f"Failed to apply MCP server {name}: {exc!s}"
+            try:
+                lock = self._core_lifecycle.agent_configs.lock
+                async with self.tool_mgr.edit_mcp_servers(lock) as servers:
+                    if servers.get(name) == config:
+                        del servers[name]
+            except Exception:
+                logger.exception("Failed to roll back MCP server %s", name)
+                message += (
+                    " Configuration rollback failed. Please check the config manually."
+                )
+            raise ToolsServiceError(message) from exc
 
     async def update_mcp_server(self, server_data: Any) -> str:
         try:
@@ -162,55 +206,35 @@ class ToolsService:
             if not name:
                 raise ToolsServiceError("Server name cannot be empty")
 
-            config = self.tool_mgr.load_mcp_config()
+            lock = self._core_lifecycle.agent_configs.lock
+            async with self.tool_mgr.edit_mcp_servers(lock) as servers:
+                if old_name not in servers:
+                    raise ToolsServiceError(f"Server {old_name} does not exist")
 
-            if old_name not in config["mcpServers"]:
-                raise ToolsServiceError(f"Server {old_name} does not exist")
-
-            is_rename = name != old_name
-            if is_rename:
-                if name in config["mcpServers"]:
-                    raise ToolsServiceError(f"Server {name} already exists")
-                namespace = MCPTool.server_namespace(name)
-                for other, other_config in config["mcpServers"].items():
-                    if (
-                        other != old_name
-                        and isinstance(other_config, dict)
-                        and MCPTool.server_namespace(other) == namespace
-                    ):
+                if name != old_name:
+                    self.tool_mgr.validate_mcp_server_name(servers, name, old_name)
+                    if self._profiles_selecting({old_name}):
                         raise ToolsServiceError(
-                            f"Server {other!r} already uses tool namespace {namespace!r}. "
-                            "Choose another server name."
+                            f"Cannot rename MCP server {old_name}: "
+                            "deselect it in all configuration profiles first."
                         )
+                    self._check_profile_reuse(
+                        {name}, server_data.get("confirmed_profiles", {})
+                    )
 
-            old_config = config["mcpServers"][old_name]
-            old_active = (
-                old_config.get("active", True) if isinstance(old_config, dict) else True
-            )
-            active = server_data.get("active", old_active)
+                old_config = servers.pop(old_name)
+                server_config = self._build_server_config(server_data)
+                if isinstance(old_config, dict):
+                    server_config.setdefault("active", old_config.get("active", True))
+                    if server_config.keys() <= {"active"}:
+                        server_config = {**old_config, **server_config}
+                self._validate_server_config(server_config)
+                servers[name] = server_config
 
-            only_update_active, server_config = self._build_updated_server_config(
-                server_data,
-                old_config,
-                active,
-            )
-            self._validate_server_config(server_config)
-
-            if is_rename:
-                config["mcpServers"].pop(old_name)
-            config["mcpServers"][name] = server_config
-
-            if self.tool_mgr.save_mcp_config(config):
-                await self._sync_updated_server_runtime(
-                    name=name,
-                    old_name=old_name,
-                    active=active,
-                    is_rename=is_rename,
-                    only_update_active=only_update_active,
-                    server_config=config["mcpServers"][name],
-                )
-                return f"Successfully updated MCP server {name}"
-            raise ToolsServiceError("Failed to save configuration")
+            if name != old_name:
+                await self.tool_mgr.apply_mcp_server(old_name, None)
+            await self.tool_mgr.apply_mcp_server(name, server_config, timeout=30)
+            return f"Successfully updated MCP server {name}"
         except ToolsServiceError:
             raise
         except Exception as exc:
@@ -224,18 +248,14 @@ class ToolsService:
             if not name:
                 raise ToolsServiceError("Server name cannot be empty")
 
-            config = self.tool_mgr.load_mcp_config()
+            lock = self._core_lifecycle.agent_configs.lock
+            async with self.tool_mgr.edit_mcp_servers(lock) as servers:
+                if name not in servers:
+                    raise ToolsServiceError(f"Server {name} does not exist")
+                del servers[name]
 
-            if name not in config["mcpServers"]:
-                raise ToolsServiceError(f"Server {name} does not exist")
-
-            del config["mcpServers"][name]
-
-            if self.tool_mgr.save_mcp_config(config):
-                if name in self.tool_mgr.mcp_server_runtime_view:
-                    await self._disable_server(name)
-                return f"Successfully deleted MCP server {name}"
-            raise ToolsServiceError("Failed to save configuration")
+            await self.tool_mgr.apply_mcp_server(name, None)
+            return f"Successfully deleted MCP server {name}"
         except ToolsServiceError:
             raise
         except Exception as exc:
@@ -505,7 +525,13 @@ class ToolsService:
             match provider_name:
                 case "modelscope":
                     access_token = data.get("access_token", "")
-                    await self.tool_mgr.sync_modelscope_mcp_servers(access_token)
+                    await self.tool_mgr.sync_modelscope_mcp_servers(
+                        access_token,
+                        profile_lock=self._core_lifecycle.agent_configs.lock,
+                        before_save=lambda names: self._check_profile_reuse(
+                            names, data.get("confirmed_profiles", {})
+                        ),
+                    )
                 case _:
                     raise ToolsServiceError(f"Unknown provider: {provider_name}")
 
@@ -517,58 +543,24 @@ class ToolsService:
             raise ToolsServiceError(f"Sync failed: {exc!s}") from exc
 
     @staticmethod
-    def _build_server_config(server_data: dict) -> tuple[bool, dict]:
-        has_valid_config = False
-        server_config = {"active": server_data.get("active", True)}
-
-        for key, value in server_data.items():
-            if key in ["name", "active", "tools", "errlogs"]:
-                continue
-            if key == "mcpServers":
-                try:
-                    server_config = extract_mcp_server_config(server_data["mcpServers"])
-                except ValueError as exc:
-                    raise ToolsServiceError(f"{exc!s}") from exc
-            else:
-                server_config[key] = value
-            has_valid_config = True
-
-        return has_valid_config, server_config
-
-    @staticmethod
-    def _build_updated_server_config(
-        server_data: dict,
-        old_config: object,
-        active: bool,
-    ) -> tuple[bool, dict]:
-        server_config = {"active": active}
-        only_update_active = True
-
-        for key, value in server_data.items():
-            if key in [
-                "name",
-                "active",
-                "connected",
-                "tools",
-                "errlogs",
-                "oldName",
-            ]:
-                continue
-            if key == "mcpServers":
-                try:
-                    server_config = extract_mcp_server_config(server_data["mcpServers"])
-                except ValueError as exc:
-                    raise ToolsServiceError(f"{exc!s}") from exc
-            else:
-                server_config[key] = value
-            only_update_active = False
-
-        if only_update_active and isinstance(old_config, dict):
-            for key, value in old_config.items():
-                if key != "active":
-                    server_config[key] = value
-
-        return only_update_active, server_config
+    def _build_server_config(server_data: dict) -> dict:
+        """Use the supplied active state when importing a nested MCP configuration."""
+        if "mcpServers" in server_data:
+            try:
+                nested = extract_mcp_server_config(server_data["mcpServers"])
+            except ValueError as exc:
+                raise ToolsServiceError(str(exc)) from exc
+            server_data = {**nested, **server_data}
+        excluded = {
+            "name",
+            "oldName",
+            "confirmed_profiles",
+            "connected",
+            "tools",
+            "errlogs",
+            "mcpServers",
+        }
+        return {key: value for key, value in server_data.items() if key not in excluded}
 
     @staticmethod
     def _validate_server_config(server_config: dict) -> None:
@@ -576,87 +568,6 @@ class ToolsService:
             validate_mcp_stdio_config(server_config)
         except ValueError as exc:
             raise ToolsServiceError(f"{exc!s}") from exc
-
-    async def _enable_added_server(self, name: str, server_config: dict) -> None:
-        try:
-            await self.tool_mgr.enable_mcp_server(name, server_config, timeout=30)
-        except TimeoutError as exc:
-            rollback_ok = self.rollback_mcp_server(name)
-            err_msg = f"Timed out while enabling MCP server {name}."
-            if not rollback_ok:
-                err_msg += (
-                    " Configuration rollback failed. Please check the config manually."
-                )
-            raise ToolsServiceError(err_msg) from exc
-        except Exception as exc:
-            logger.error(traceback.format_exc())
-            rollback_ok = self.rollback_mcp_server(name)
-            err_msg = f"Failed to enable MCP server {name}: {exc!s}"
-            if not rollback_ok:
-                err_msg += (
-                    " Configuration rollback failed. Please check the config manually."
-                )
-            raise ToolsServiceError(err_msg) from exc
-
-    async def _sync_updated_server_runtime(
-        self,
-        *,
-        name: str,
-        old_name: str,
-        active: bool,
-        is_rename: bool,
-        only_update_active: bool,
-        server_config: dict,
-    ) -> None:
-        if active:
-            if (
-                old_name in self.tool_mgr.mcp_server_runtime_view
-                or not only_update_active
-                or is_rename
-            ):
-                await self._disable_server_before_enable(old_name)
-            await self._enable_updated_server(name, server_config)
-        elif old_name in self.tool_mgr.mcp_server_runtime_view:
-            await self._disable_server(old_name)
-
-    async def _disable_server_before_enable(self, old_name: str) -> None:
-        try:
-            await self.tool_mgr.disable_mcp_server(old_name, timeout=10)
-        except TimeoutError as exc:
-            raise ToolsServiceError(
-                f"Timed out while disabling MCP server {old_name} before enabling: {exc!s}"
-            ) from exc
-        except Exception as exc:
-            logger.error(traceback.format_exc())
-            raise ToolsServiceError(
-                f"Failed to disable MCP server {old_name} before enabling: {exc!s}"
-            ) from exc
-
-    async def _enable_updated_server(self, name: str, server_config: dict) -> None:
-        try:
-            await self.tool_mgr.enable_mcp_server(name, server_config, timeout=30)
-        except TimeoutError as exc:
-            raise ToolsServiceError(
-                f"Timed out while enabling MCP server {name}."
-            ) from exc
-        except Exception as exc:
-            logger.error(traceback.format_exc())
-            raise ToolsServiceError(
-                f"Failed to enable MCP server {name}: {exc!s}"
-            ) from exc
-
-    async def _disable_server(self, name: str) -> None:
-        try:
-            await self.tool_mgr.disable_mcp_server(name, timeout=10)
-        except TimeoutError as exc:
-            raise ToolsServiceError(
-                f"Timed out while disabling MCP server {name}."
-            ) from exc
-        except Exception as exc:
-            logger.error(traceback.format_exc())
-            raise ToolsServiceError(
-                f"Failed to disable MCP server {name}: {exc!s}"
-            ) from exc
 
     def _serialize_tool(
         self,

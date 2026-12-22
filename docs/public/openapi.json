@@ -23,8 +23,8 @@
       "description_zh": "主动发送 IM 消息，并查询机器人或平台标识。"
     },
     "config": {
-      "description": "Manage configuration profiles, system configuration, and shared configuration, excluding changes to `admins_id`.",
-      "description_zh": "管理配置文件、系统配置和通用配置，但不包含修改 `admins_id` 的能力。",
+      "description": "Manage configuration profiles, system configuration, and shared configuration. Changing `admins_id` requires `config:edit_admin`. Changing profile MCP settings also requires `mcp`.",
+      "description_zh": "管理配置文件、系统配置和通用配置。修改 `admins_id` 还需 `config:edit_admin` 权限，修改配置文件中的 MCP 设置还需 `mcp` 权限。",
       "includes": [
         "bot",
         "provider"
@@ -59,8 +59,8 @@
       "description_zh": "管理插件、插件配置、插件源和插件市场数据。"
     },
     "mcp": {
-      "description": "Manage MCP server configuration and provider synchronization.",
-      "description_zh": "管理 MCP 服务器配置和服务端同步。"
+      "description": "Manage MCP server configuration and provider synchronization. Confirming reuse of a name explicitly selected by a profile also requires `config`.",
+      "description_zh": "管理 MCP 服务器配置和服务端同步。确认复用配置文件明确选中的名称还需 `config` 权限。"
     },
     "skill": {
       "description": "Manage Skills, archives, files, and Shipyard Neo Skill workflows.",
@@ -180,7 +180,8 @@
         "operationId": "updateSystemConfig",
         "x-astrbot-scope": "config",
         "x-astrbot-sensitive-scopes": [
-          "config:edit_admin"
+          "config:edit_admin",
+          "mcp"
         ],
         "requestBody": {
           "required": true,
@@ -197,7 +198,7 @@
             "$ref": "#/components/responses/Ok"
           }
         },
-        "description": "**Required scope:** `config`\n\n**Conditional sensitive scope:** `config:edit_admin`"
+        "description": "**Required scope:** `config`\n\n**Conditional sensitive scope:** `config:edit_admin`, `mcp`"
       }
     },
     "/api/v1/system-config/runtime": {
@@ -255,7 +256,8 @@
         "operationId": "createConfigProfile",
         "x-astrbot-scope": "config",
         "x-astrbot-sensitive-scopes": [
-          "config:edit_admin"
+          "config:edit_admin",
+          "mcp"
         ],
         "requestBody": {
           "required": true,
@@ -272,7 +274,7 @@
             "$ref": "#/components/responses/Ok"
           }
         },
-        "description": "**Required scope:** `config`\n\n**Conditional sensitive scope:** `config:edit_admin`"
+        "description": "**Required scope:** `config`\n\n**Conditional sensitive scope:** `config:edit_admin`, `mcp`"
       }
     },
     "/api/v1/config-profiles/{config_id}": {
@@ -303,7 +305,8 @@
         "operationId": "updateConfigProfileContent",
         "x-astrbot-scope": "config",
         "x-astrbot-sensitive-scopes": [
-          "config:edit_admin"
+          "config:edit_admin",
+          "mcp"
         ],
         "parameters": [
           {
@@ -325,7 +328,7 @@
             "$ref": "#/components/responses/Ok"
           }
         },
-        "description": "**Required scope:** `config`\n\n**Conditional sensitive scope:** `config:edit_admin`"
+        "description": "**Required scope:** `config`\n\n**Conditional sensitive scope:** `config:edit_admin`, `mcp`"
       },
       "patch": {
         "tags": [
@@ -4697,6 +4700,9 @@
         "summary": "Add an MCP server",
         "operationId": "createMcpServer",
         "x-astrbot-scope": "mcp",
+        "x-astrbot-sensitive-scopes": [
+          "config"
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4710,9 +4716,12 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
+          },
+          "409": {
+            "$ref": "#/components/responses/McpNameReuse"
           }
         },
-        "description": "**Required scope:** `mcp`"
+        "description": "**Required scope:** `mcp`\n\n**Conditional sensitive scope:** `config`"
       }
     },
     "/api/v1/mcp/servers/by-name": {
@@ -4721,8 +4730,12 @@
           "MCP"
         ],
         "summary": "Update an MCP server by body name",
+        "description": "Deselect the server in all profiles before renaming it.\n\n**Required scope:** `mcp`\n\n**Conditional sensitive scope:** `config`",
         "operationId": "updateMcpServerByName",
         "x-astrbot-scope": "mcp",
+        "x-astrbot-sensitive-scopes": [
+          "config"
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4739,6 +4752,9 @@
                   "config": {
                     "$ref": "#/components/schemas/DynamicConfig"
                   },
+                  "confirmed_profiles": {
+                    "$ref": "#/components/schemas/McpProfileConfirmation"
+                  },
                   "enabled": {
                     "type": "boolean"
                   }
@@ -4751,9 +4767,11 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
+          },
+          "409": {
+            "$ref": "#/components/responses/McpNameReuse"
           }
-        },
-        "description": "**Required scope:** `mcp`"
+        }
       },
       "delete": {
         "tags": [
@@ -4866,8 +4884,12 @@
           "MCP"
         ],
         "summary": "Update an MCP server",
+        "description": "Deselect the server in all profiles before renaming it.\n\n**Required scope:** `mcp`\n\n**Conditional sensitive scope:** `config`",
         "operationId": "updateMcpServer",
         "x-astrbot-scope": "mcp",
+        "x-astrbot-sensitive-scopes": [
+          "config"
+        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/ServerName"
@@ -4886,9 +4908,11 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
+          },
+          "409": {
+            "$ref": "#/components/responses/McpNameReuse"
           }
-        },
-        "description": "**Required scope:** `mcp`"
+        }
       },
       "delete": {
         "tags": [
@@ -4987,6 +5011,9 @@
         "summary": "Sync MCP servers from ModelScope",
         "operationId": "syncModelScopeMcpServers",
         "x-astrbot-scope": "mcp",
+        "x-astrbot-sensitive-scopes": [
+          "config"
+        ],
         "requestBody": {
           "required": false,
           "content": {
@@ -5000,9 +5027,12 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/Ok"
+          },
+          "409": {
+            "$ref": "#/components/responses/McpNameReuse"
           }
         },
-        "description": "**Required scope:** `mcp`"
+        "description": "**Required scope:** `mcp`\n\n**Conditional sensitive scope:** `config`"
       }
     },
     "/api/v1/skills": {
@@ -7223,6 +7253,16 @@
       }
     },
     "responses": {
+      "McpNameReuse": {
+        "description": "Explicit profile selections would grant access to a replacement server. Show data.profiles to the user and retry only after confirmation, sending that mapping as confirmed_profiles at the request root. API keys also need config scope for this operation or receive HTTP 403.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
       "Ok": {
         "description": "Standard AstrBot success response",
         "content": {
@@ -7542,6 +7582,24 @@
           "status": {
             "type": "string",
             "const": "ok"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {}
+        },
+        "additionalProperties": false
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "required": [
+          "status",
+          "message"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "error"
           },
           "message": {
             "type": "string"
@@ -8358,12 +8416,25 @@
         },
         "additionalProperties": false
       },
+      "McpProfileConfirmation": {
+        "type": "object",
+        "description": "Affected server names and profile labels from a 409 mcp_name_reuse response.",
+        "additionalProperties": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
       "McpServerConfig": {
         "type": "object",
         "required": [
           "name"
         ],
         "properties": {
+          "confirmed_profiles": {
+            "$ref": "#/components/schemas/McpProfileConfirmation"
+          },
           "name": {
             "type": "string"
           },
@@ -8406,6 +8477,9 @@
       "ModelScopeSyncRequest": {
         "type": "object",
         "properties": {
+          "confirmed_profiles": {
+            "$ref": "#/components/schemas/McpProfileConfirmation"
+          },
           "access_token": {
             "type": "string"
           }

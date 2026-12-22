@@ -32,6 +32,7 @@ legacy_router = APIRouter(
 
 
 require_config_scope = ScopeDependency("config")
+_CONFIG_WRITE_SCOPES = {"x-astrbot-sensitive-scopes": [CONFIG_EDIT_ADMIN_SCOPE, "mcp"]}
 
 
 async def get_service(request: Request) -> ConfigProfileService:
@@ -66,20 +67,9 @@ def _model_dict(payload) -> dict[str, Any]:
     return payload.model_dump(exclude_none=True)
 
 
-def _can_edit_admin_ids(auth: AuthContext) -> bool:
-    """Return whether an authenticated caller may change administrator IDs.
-
-    Args:
-        auth: Authentication context for the current request.
-
-    Returns:
-        True for dashboard users or API keys with the dedicated subscope.
-    """
-    return (
-        auth.via != "api_key"
-        or "*" in auth.scopes
-        or CONFIG_EDIT_ADMIN_SCOPE in auth.scopes
-    )
+def _can_edit(auth: AuthContext, scope: str) -> bool:
+    """Check a conditional scope after the caller has passed the config gate."""
+    return auth.via != "api_key" or "*" in auth.scopes or scope in auth.scopes
 
 
 @router.get("/config-profiles/schema")
@@ -98,10 +88,7 @@ async def list_config_profiles(
     return ok(service.list_profiles())
 
 
-@router.post(
-    "/config-profiles",
-    openapi_extra={"x-astrbot-sensitive-scopes": [CONFIG_EDIT_ADMIN_SCOPE]},
-)
+@router.post("/config-profiles", openapi_extra=_CONFIG_WRITE_SCOPES)
 async def create_config_profile(
     payload: ConfigProfileCreateRequest,
     auth: AuthContext = Depends(require_config_scope),
@@ -111,7 +98,8 @@ async def create_config_profile(
         await service.create_profile(
             payload.name,
             payload.config,
-            allow_admin_id_change=_can_edit_admin_ids(auth),
+            allow_admin_id_change=_can_edit(auth, CONFIG_EDIT_ADMIN_SCOPE),
+            allow_mcp_change=_can_edit(auth, "mcp"),
         ),
         "创建成功",
     )
@@ -126,10 +114,7 @@ async def get_config_profile(
     return ok(service.get_profile(config_id))
 
 
-@router.put(
-    "/config-profiles/{config_id}",
-    openapi_extra={"x-astrbot-sensitive-scopes": [CONFIG_EDIT_ADMIN_SCOPE]},
-)
+@router.put("/config-profiles/{config_id}", openapi_extra=_CONFIG_WRITE_SCOPES)
 async def update_config_profile(
     config_id: str,
     payload: ConfigContentRequest,
@@ -141,7 +126,8 @@ async def update_config_profile(
         config_id,
         _model_dict(payload),
         two_factor_code=request.headers.get("X-2FA-Code"),
-        allow_admin_id_change=_can_edit_admin_ids(auth),
+        allow_admin_id_change=_can_edit(auth, CONFIG_EDIT_ADMIN_SCOPE),
+        allow_mcp_change=_can_edit(auth, "mcp"),
     )
     return ok(message=message or "保存成功")
 
@@ -191,10 +177,7 @@ async def get_system_config_runtime(
     return ok(await service.get_configs())
 
 
-@router.put(
-    "/system-config",
-    openapi_extra={"x-astrbot-sensitive-scopes": [CONFIG_EDIT_ADMIN_SCOPE]},
-)
+@router.put("/system-config", openapi_extra=_CONFIG_WRITE_SCOPES)
 async def update_system_config(
     payload: ConfigContentRequest,
     request: Request,
@@ -205,7 +188,8 @@ async def update_system_config(
         "default",
         _model_dict(payload),
         two_factor_code=request.headers.get("X-2FA-Code"),
-        allow_admin_id_change=_can_edit_admin_ids(auth),
+        allow_admin_id_change=_can_edit(auth, CONFIG_EDIT_ADMIN_SCOPE),
+        allow_mcp_change=_can_edit(auth, "mcp"),
     )
     return ok(message=message or "保存成功")
 
@@ -277,7 +261,8 @@ async def create_dashboard_alias_config_profile(
             await service.create_profile(
                 body.get("name"),
                 body.get("config"),
-                allow_admin_id_change=_can_edit_admin_ids(auth),
+                allow_admin_id_change=_can_edit(auth, CONFIG_EDIT_ADMIN_SCOPE),
+                allow_mcp_change=_can_edit(auth, "mcp"),
             ),
             "创建成功",
         )
@@ -354,7 +339,8 @@ async def update_dashboard_alias_astrbot_config(
             str(config_id),
             config,
             two_factor_code=request.headers.get("X-2FA-Code"),
-            allow_admin_id_change=_can_edit_admin_ids(auth),
+            allow_admin_id_change=_can_edit(auth, CONFIG_EDIT_ADMIN_SCOPE),
+            allow_mcp_change=_can_edit(auth, "mcp"),
         )
         return ok(message=message or "保存成功~")
     except ValueError as exc:
