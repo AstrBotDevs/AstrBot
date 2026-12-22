@@ -49,7 +49,7 @@ kubectl apply -f k8s/astrbot/02-deployment.yaml
     kubectl get svc -n astrbot-standalone-ns
     ```
 
-    在输出中找到 `astrbot-webui-svc` 的 `PORT(S)` 列，格式为 `<内部端口>:<NodePort端口>/TCP`。例如 `8080:30185/TCP`，则访问地址为 `http://<NodeIP>:30185`。
+    在输出中找到 `astrbot-standalone-nodeport` 的 `PORT(S)` 列，格式为 `<内部端口>:<NodePort端口>/TCP`。例如 `6185:30185/TCP`，则访问地址为 `http://<NodeIP>:30185`。
 
 *   **方式 B: LoadBalancer**
 

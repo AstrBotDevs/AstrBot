@@ -50,7 +50,7 @@ Fill in these fields:
 - `Enable`: Checked
 - `LINE Channel Access Token`: your `channel_access_token`
 - `LINE Channel Secret`: your `channel_secret`
-- `LINE Bot User ID`: optional; if empty, AstrBot uses webhook `destination`
+- `LINE Bot User ID`: optional; leave empty to detect automatically from incoming callbacks
 
 Click Save.
 
@@ -72,7 +72,7 @@ Then in LINE Developers Console:
 
 ## Test
 
-1. Add your Official Account as a friend in LINE
+1. Add your Official Account as a friend in LINE (by scanning the QR code)
 2. Send a message to the bot (for example, `hi`)
 3. If the bot replies, setup is successful
 

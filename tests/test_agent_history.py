@@ -48,6 +48,30 @@ def test_working_messages_round_trip_preserves_temporary_markers():
     ]
 
 
+@pytest.mark.parametrize("include_temporary", [False, True])
+def test_turn_continuation_survives_history_without_provider_metadata(
+    include_temporary,
+):
+    """Retain internal turn boundaries in storage but omit them from API messages."""
+    history = [
+        {"role": "user", "content": "Actual request"},
+        {"role": "user", "content": "Internal notice", "_turn_continuation": True},
+        {"role": "assistant", "content": "Done"},
+    ]
+    messages = load_messages(history)
+
+    assert messages[0]._turn_continuation is False
+    assert messages[1]._turn_continuation is True
+    assert dump_messages(messages, include_temporary=include_temporary) == history
+    expected = [
+        {key: value for key, value in item.items() if key != "_turn_continuation"}
+        for item in history
+    ]
+    assert Provider._ensure_message_to_dicts(object(), messages) == expected
+    assert Provider._ensure_message_to_dicts(object(), history) == expected
+    assert history[1]["_turn_continuation"] is True
+
+
 def test_dump_messages_filters_temp_content_parts():
     messages = [
         Message(
@@ -139,6 +163,7 @@ async def test_failed_llm_response_preserves_input_for_linked_turn_retry():
         [
             {"role": "user", "content": "hello"},
         ],
+        token_usage=0,
     )
     commit.assert_not_awaited()
 
@@ -192,7 +217,7 @@ async def test_aborted_response_persists_synthetic_stop_turn():
                 "content": [{"type": "text", "text": "Output stopped."}],
             },
         ],
-        token_usage=None,
+        token_usage=0,
     )
 
 
@@ -269,12 +294,12 @@ async def test_terminal_tool_result_persists_private_history():
                 "tool_call_id": "call-1",
             },
         ],
-        token_usage=1234,
+        token_usage=0,
     )
 
 
 @pytest.mark.asyncio
-async def test_terminal_tool_result_with_turn_uses_none_token_usage():
+async def test_terminal_tool_result_with_turn_clears_stale_token_usage():
     writer = SimpleNamespace(turn_id="turn-1", save_history=AsyncMock())
     commit = AsyncMock()
     tool_call = ToolCall(
@@ -335,6 +360,7 @@ async def test_terminal_tool_result_with_turn_uses_none_token_usage():
                 "tool_call_id": "call-1",
             },
         ],
+        token_usage=0,
     )
     commit.assert_not_awaited()
 
