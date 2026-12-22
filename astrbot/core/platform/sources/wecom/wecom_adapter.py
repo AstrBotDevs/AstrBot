@@ -1,5 +1,4 @@
 import asyncio
-import os
 import time
 import uuid
 from collections import OrderedDict
@@ -13,10 +12,11 @@ from urllib.parse import unquote
 
 import requests
 from fastapi.responses import Response as FastAPIResponse
+from wechatpy.constants import WeChatErrorCode
 from wechatpy.enterprise import WeChatClient, parse_message
 from wechatpy.enterprise.crypto import WeChatCrypto
 from wechatpy.enterprise.messages import ImageMessage, TextMessage, VoiceMessage
-from wechatpy.exceptions import InvalidSignatureException
+from wechatpy.exceptions import InvalidSignatureException, WeChatClientException
 from wechatpy.messages import BaseMessage
 
 from astrbot.api.event import MessageChain
@@ -45,124 +45,81 @@ from .wecom_event import WecomPlatformEvent
 from .wecom_kf import WeChatKF
 from .wecom_kf_message import WeChatKFMessage
 
+_KF_RECOVERY_DELAY = 60
+
+
+class _UnavailableMedia(Exception):
+    """The requested media is missing or its ID is invalid."""
+
+
+def _error_summary(exc: Exception) -> str:
+    # Request URLs and SDK error messages can include access tokens or secrets.
+    details = [type(exc).__name__]
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(status, int):
+        details.append(f"HTTP {status}")
+    code = getattr(exc, "errcode", None)
+    if isinstance(code, int):
+        details.append(f"errcode={code}")
+    return " ".join(details)
+
 
 def _stripped(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
 def _extract_wecom_media_filename(disposition: str | None) -> str | None:
-    if not disposition:
-        return None
-
-    for part in disposition.split(";"):
-        token = part.strip()
-        token_lower = token.lower()
-        if token_lower.startswith("filename*="):
-            value = token.split("=", 1)[1].strip().strip('"')
-            if value.lower().startswith("utf-8''"):
-                value = value[7:]
-            filename = Path(unquote(value).replace("\\", "/")).name
-            return filename or None
-        if token_lower.startswith("filename="):
-            value = token.split("=", 1)[1].strip().strip('"')
-            filename = Path(value.replace("\\", "/")).name
-            return filename or None
-
+    for part in (disposition or "").split(";"):
+        key, sep, value = part.strip().partition("=")
+        if not sep or key.lower() not in ("filename", "filename*"):
+            continue
+        value = value.strip().strip('"')
+        if key.endswith("*"):
+            value = unquote(value[7:] if value.lower().startswith("utf-8''") else value)
+        return Path(value.replace("\\", "/")).name or None
     return None
 
 
-class WecomServer:
-    def __init__(self, event_queue: asyncio.Queue, config: dict) -> None:
-        self.server = FastAPIWebhookServer("wecom-webhook")
-        self.port = int(cast(str, config.get("port")))
-        self.callback_server_host = config.get("callback_server_host", "0.0.0.0")
-        self.server.add_url_rule(
-            "/callback/command",
-            view_func=self.verify,
-            methods=["GET"],
-        )
-        self.server.add_url_rule(
-            "/callback/command",
-            view_func=self.callback_command,
-            methods=["POST"],
-        )
-        self.event_queue = event_queue
-
+class WecomServer(FastAPIWebhookServer):
+    def __init__(
+        self, config: dict, callback: Callable[[BaseMessage], Awaitable[None]]
+    ) -> None:
+        super().__init__("wecom-webhook")
+        self.callback = callback
+        self.shutdown_event = asyncio.Event()
         self.crypto = WeChatCrypto(
             config["token"].strip(),
             config["encoding_aes_key"].strip(),
             config["corpid"].strip(),
         )
+        self.add_url_rule("/callback/command", self.handle_callback, ["GET", "POST"])
 
-        self.callback: Callable[[BaseMessage], Awaitable[None]] | None = None
-        self.shutdown_event = asyncio.Event()
-
-    async def verify(self, request):
-        """内部服务器的 GET 验证入口"""
-        return await self.handle_verify(request)
-
-    async def handle_verify(self, request) -> FastAPIResponse:
-        """处理验证请求，可被统一 webhook 入口复用
+    async def handle_callback(self, request) -> FastAPIResponse | str:
+        """Handle both standalone and unified WeCom webhooks.
 
         Args:
-            request: FastAPI webhook request 对象
+            request: Incoming verification or message request.
 
         Returns:
-            验证响应
+            The verification challenge or the message acknowledgement.
+
+        Raises:
+            InvalidSignatureException: The request signature is invalid.
         """
-        logger.info(f"验证请求有效性: {request.args}")
         args = request.args
+        signature = args.get("msg_signature"), args.get("timestamp"), args.get("nonce")
         try:
-            echo_str = self.crypto.check_signature(
-                args.get("msg_signature"),
-                args.get("timestamp"),
-                args.get("nonce"),
-                args.get("echostr"),
+            if request.method == "GET":
+                echo = self.crypto.check_signature(*signature, args.get("echostr"))
+                return FastAPIResponse(content=echo, media_type="text/plain")
+            xml = self.crypto.decrypt_message(await request.get_data(), *signature)
+        except InvalidSignatureException:
+            logger.error(
+                "Invalid WeCom webhook signature. Check the adapter configuration."
             )
-            logger.info("验证请求有效性成功。")
-            return FastAPIResponse(content=echo_str, media_type="text/plain")
-        except InvalidSignatureException:
-            logger.error("验证请求有效性失败，签名异常，请检查配置。")
             raise
-
-    async def callback_command(self, request):
-        """内部服务器的 POST 回调入口"""
-        return await self.handle_callback(request)
-
-    async def handle_callback(self, request) -> str:
-        """处理回调请求，可被统一 webhook 入口复用
-
-        Args:
-            request: FastAPI webhook request 对象
-
-        Returns:
-            响应内容
-        """
-        data = await request.get_data()
-        msg_signature = request.args.get("msg_signature")
-        timestamp = request.args.get("timestamp")
-        nonce = request.args.get("nonce")
-        try:
-            xml = self.crypto.decrypt_message(data, msg_signature, timestamp, nonce)
-        except InvalidSignatureException:
-            logger.error("解密失败，签名异常，请检查配置。")
-            raise
-        if self.callback:
-            await self.callback(cast(BaseMessage, parse_message(xml)))
+        await self.callback(cast(BaseMessage, parse_message(xml)))
         return "success"
-
-    async def start_polling(self) -> None:
-        logger.info(
-            f"将在 {self.callback_server_host}:{self.port} 端口启动 企业微信 适配器。",
-        )
-        await self.server.run_task(
-            host=self.callback_server_host,
-            port=self.port,
-            shutdown_trigger=self.shutdown_trigger,
-        )
-
-    async def shutdown_trigger(self) -> None:
-        await self.shutdown_event.wait()
 
 
 @dataclass
@@ -170,8 +127,9 @@ class _KFState:
     cutoff: int | None
     cursor: str | None = None
     dirty: bool = False
-    pending_token: str = ""
+    pending_token: str | None = None
     task: asyncio.Task[None] | None = None
+    retry_handle: asyncio.TimerHandle | None = None
     msgids: OrderedDict[str, None] = field(default_factory=OrderedDict)
 
 
@@ -185,24 +143,13 @@ class WecomPlatformAdapter(Platform):
     ) -> None:
         super().__init__(platform_config, event_queue)
         self.settingss = platform_settings
-        self.api_base_url = platform_config.get(
-            "api_base_url",
-            "https://qyapi.weixin.qq.com/cgi-bin/",
-        )
         self.unified_webhook_mode = platform_config.get("unified_webhook_mode", False)
+        base = platform_config.get("api_base_url") or WeChatClient.API_BASE_URL
+        self.api_base_url = (
+            base.removesuffix("/").removesuffix("/cgi-bin") + "/cgi-bin/"
+        )
 
-        if not self.api_base_url:
-            self.api_base_url = "https://qyapi.weixin.qq.com/cgi-bin/"
-
-        self.api_base_url = self.api_base_url.removesuffix("/")
-        if not self.api_base_url.endswith("/cgi-bin"):
-            self.api_base_url += "/cgi-bin"
-
-        if not self.api_base_url.endswith("/"):
-            self.api_base_url += "/"
-
-        self.server = WecomServer(self._event_queue, self.config)
-        self.server.callback = self._on_message
+        self.server = WecomServer(self.config, self._on_message)
         self.agent_id: str | None = None
         self._kf_states: dict[str, _KFState] = {}
         self._executor = ThreadPoolExecutor(max_workers=1)
@@ -215,18 +162,15 @@ class WecomPlatformAdapter(Platform):
         )
         # wechatpy's _fetch_access_token bypasses the client timeout.
         http = self.client._http
-        http.request = partial(http.request, timeout=self.client.timeout)
+        http.get = partial(http.get, timeout=self.client.timeout)
 
-        # 微信客服
-        self.kf_name = self.config.get("kf_name", None)
+        setattr(self.client, "API_BASE_URL", self.api_base_url)
+        self.kf_name = self.config.get("kf_name")
         if self.kf_name:
-            # inject
             self.wechat_kf_api = WeChatKF(client=self.client)
             self.wechat_kf_message_api = WeChatKFMessage(self.client)
-            self.client.__setattr__("kf", self.wechat_kf_api)
-            self.client.__setattr__("kf_message", self.wechat_kf_message_api)
-
-        self.client.__setattr__("API_BASE_URL", self.api_base_url)
+            setattr(self.client, "kf", self.wechat_kf_api)
+            setattr(self.client, "kf_message", self.wechat_kf_message_api)
 
     async def _on_message(self, msg: BaseMessage) -> None:
         data = getattr(msg, "_data", None)
@@ -235,11 +179,9 @@ class WecomPlatformAdapter(Platform):
         if msg.type != "unknown" or data.get("Event") != "kf_msg_or_event":
             await self.convert_message(msg)
             return
-        if not self.kf_name or self.server.shutdown_event.is_set():
-            return
         kfid = _stripped(data.get("OpenKfId"))
         token = _stripped(data.get("Token"))
-        if not kfid or not token:
+        if not self.kf_name or not kfid or not token:
             return
 
         state = self._kf_states.get(kfid)
@@ -252,30 +194,60 @@ class WecomPlatformAdapter(Platform):
             if not 0 < created <= now + 300:
                 created = now
             state = self._kf_states[kfid] = _KFState(cutoff=created - 60)
+        self._schedule_kf_sync(kfid, state, token)
+
+    def _schedule_kf_sync(self, kfid: str, state: _KFState, token: str) -> None:
+        if state.retry_handle is not None:
+            state.retry_handle.cancel()
+            state.retry_handle = None
+        if self.server.shutdown_event.is_set():
+            return
         state.pending_token = token
         if state.task is None:
             state.task = asyncio.create_task(self._kf_worker(kfid, state))
 
-    def _run_api(self, func: Callable, *args: Any) -> asyncio.Future:
-        return asyncio.get_running_loop().run_in_executor(
-            getattr(self, "_executor", None), func, *args
-        )
+    async def _run_api(self, func: Callable, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return await asyncio.get_running_loop().run_in_executor(
+                self._executor, partial(func, *args, **kwargs)
+            )
+        except (requests.RequestException, WeChatClientException) as exc:
+            # Send failures can also reach the pipeline's exception logger.
+            # Preserve numeric codes for SDK consumers such as the 40096 fallback.
+            code = getattr(exc, "errcode", None)
+            raise WeChatClientException(
+                code if isinstance(code, int) else None,
+                _error_summary(exc),
+                response=exc.response,
+            ) from None
 
     async def _kf_worker(self, kfid: str, state: _KFState) -> None:
         try:
-            while state.pending_token:
-                token, state.pending_token = state.pending_token, ""
+            while state.pending_token is not None:
+                token, state.pending_token = state.pending_token, None
                 cursors: set[str] = set()
-                for delay in (0, 1, 2, 4):
-                    if delay and not state.pending_token:
+                # Recovery runs without a short-lived callback token. WeCom
+                # rate limits these requests more strictly, so try only once.
+                delays = (0, 1, 2, 4) if token else (0,)
+                for delay in delays:
+                    if delay and state.pending_token is None:
                         await asyncio.sleep(delay)
-                    if state.pending_token:
+                    if state.pending_token is not None:
                         break
                     try:
                         await self._sync_pages(kfid, token, state, cursors)
                         break
                     except Exception as exc:
-                        logger.warning("WeChat KF sync failed for %s: %s", kfid, exc)
+                        logger.warning(
+                            "WeChat KF sync failed for %s: %s",
+                            kfid,
+                            _error_summary(exc),
+                        )
+                else:
+                    if state.pending_token is None:
+                        state.retry_handle = asyncio.get_running_loop().call_later(
+                            _KF_RECOVERY_DELAY, self._schedule_kf_sync, kfid, state, ""
+                        )
         finally:
             # No await between checking for a new token and releasing the worker.
             state.task = None
@@ -328,8 +300,7 @@ class WecomPlatformAdapter(Platform):
                 if not isinstance(item, dict) or item.get("origin") != 3:
                     continue
                 account = item.get("open_kfid") or item.get("OpenKfId")
-                user = _stripped(item.get("external_userid"))
-                if not user or _stripped(account) not in ("", kfid):
+                if _stripped(account) not in ("", kfid):
                     continue
                 sent = item.get("send_time")
                 if state.cutoff is not None and (
@@ -343,6 +314,14 @@ class WecomPlatformAdapter(Platform):
                     message = await self.convert_wechat_kf_message(
                         {**item, "open_kfid": kfid}
                     )
+                except _UnavailableMedia as exc:
+                    logger.warning(
+                        "Skipping unavailable WeChat KF media for %s, msgid=%s: %s",
+                        kfid,
+                        msgid,
+                        exc,
+                    )
+                    continue
                 except Exception as exc:
                     error = exc
                     continue
@@ -363,12 +342,71 @@ class WecomPlatformAdapter(Platform):
         resp = requests.get(
             self.client.media.get_url(media_id), timeout=self.client.timeout
         )
+        if resp.status_code in (404, 410):
+            raise _UnavailableMedia(f"HTTP {resp.status_code}")
         resp.raise_for_status()
-        if resp.headers.get("Content-Type", "").lower().startswith("application/json"):
-            payload = resp.json()
-            if isinstance(payload, dict) and payload.get("errcode", 0) != 0:
-                raise RuntimeError(f"WeChat KF media error: {payload['errcode']}")
+        mime = resp.headers.get("Content-Type", "").lower()
+        if resp.headers.get("Content-Disposition") or not mime.startswith(
+            "application/json"
+        ):
+            return resp
+
+        payload = resp.json()
+        if isinstance(payload, dict) and payload.get("errcode") not in (None, 0, "0"):
+            code = int(payload["errcode"])
+            if code in (
+                WeChatErrorCode.INVALID_MEDIA_ID,
+                WeChatErrorCode.MEDIA_DATA_NO_EXIST,
+            ):
+                raise _UnavailableMedia(f"errcode={code}")
+            raise WeChatClientException(code, "WeCom media download failed")
         return resp
+
+    async def _receive_media(
+        self, kind: str, media_id: str, *, kf_msgid: str | None = None
+    ) -> Image | File | Record | None:
+        resp = await self._run_api(self._download_media, media_id)
+        temp_dir = Path(get_astrbot_temp_path())
+        if kind == "image":
+            mime = await detect_image_mime_type_async(resp.content)
+            suffix = MEDIA_MIME_EXTENSIONS.get(mime or "", ".jpg")
+            path = temp_dir / f"weixinkefu_{media_id}{suffix}"
+            await asyncio.to_thread(path.write_bytes, resp.content)
+            return Image(file=str(path), url=str(path))
+
+        if kind == "file":
+            name = _extract_wecom_media_filename(
+                resp.headers.get("Content-Disposition")
+            )
+            name = name or f"weixinkefu_{media_id}.bin"
+            # Keep long display names out of the filesystem path.
+            suffix = Path(name).suffix
+            if len(suffix) > 16 or not suffix[1:].isalnum():
+                suffix = ".bin"
+            path = temp_dir / f"weixinkefu_{uuid.uuid4().hex}{suffix}"
+            await asyncio.to_thread(path.write_bytes, resp.content)
+            return File(name=name, file=str(path))
+
+        prefix = "wecom" if kf_msgid is None else "weixinkefu"
+        path = temp_dir / f"{prefix}_{media_id}.amr"
+        await asyncio.to_thread(path.write_bytes, resp.content)
+        resolver = MediaResolver(str(path), media_type="audio", default_suffix=".wav")
+        for delay in (0, 1):
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                wav = await resolver.to_path(target_format="wav")
+                return Record(file=wav, url=wav)
+            except Exception as exc:
+                reason = _error_summary(exc)
+                if kf_msgid is None:
+                    logger.error("WeCom voice conversion failed: %s", reason)
+                    return None
+                logger.warning(
+                    "KF voice conversion failed for %s: %s", kf_msgid, reason
+                )
+        # Deliver the original recording if the KF retry also failed.
+        return Record(file=str(path), url=str(path))
 
     @override
     async def send_by_session(
@@ -415,16 +453,14 @@ class WecomPlatformAdapter(Platform):
         if self.kf_name:
             try:
                 accounts = await self._run_api(self.wechat_kf_api.get_account_list)
-                acc_list = accounts.get("account_list", [])
-                logger.debug(f"获取到微信客服列表: {acc_list!s}")
-                for acc in acc_list:
-                    name = acc.get("name", None)
-                    if name != self.kf_name:
+                for acc in accounts.get("account_list", []):
+                    if acc.get("name") != self.kf_name:
                         continue
-                    open_kfid = acc.get("open_kfid", None)
+                    open_kfid = acc.get("open_kfid")
                     if not open_kfid:
-                        logger.error("获取微信客服失败，open_kfid 为空。")
-                    logger.debug(f"Found open_kfid: {open_kfid!s}")
+                        logger.error(
+                            "Missing open_kfid for the configured WeChat KF account."
+                        )
                     contact = await self._run_api(
                         self.wechat_kf_api.add_contact_way,
                         open_kfid,
@@ -434,41 +470,46 @@ class WecomPlatformAdapter(Platform):
                     logger.info(
                         f"请打开以下链接，在微信扫码以获取客服微信: https://api.cl2wm.cn/api/qrcode/code?text={kf_url}",
                     )
-            except Exception as e:
-                logger.error(e)
+            except Exception as exc:
+                logger.error("WeChat KF account setup failed: %s", _error_summary(exc))
 
-        # 如果启用统一 webhook 模式，则不启动独立服务器
         webhook_uuid = self.config.get("webhook_uuid")
         if self.unified_webhook_mode and webhook_uuid:
             log_webhook_info(f"{self.meta().id}(企业微信)", webhook_uuid)
-            # 保持运行状态，等待 shutdown
             await self.server.shutdown_event.wait()
-        else:
-            await self.server.start_polling()
+            return
 
-    async def webhook_callback(self, request: Any) -> Any:
-        """统一 Webhook 回调入口"""
-        # 根据请求方法分发到不同的处理函数
-        if request.method == "GET":
-            return await self.server.handle_verify(request)
-        else:
-            return await self.server.handle_callback(request)
+        host = self.config.get("callback_server_host", "0.0.0.0")
+        port = int(self.config["port"])
+        logger.info("Starting WeCom webhook on %s:%s", host, port)
+        await self.server.run_task(
+            host=host, port=port, shutdown_trigger=self.server.shutdown_event.wait
+        )
+
+    @override
+    async def webhook_callback(self, request: Any) -> FastAPIResponse | str:
+        """Forward a request from the unified webhook endpoint."""
+        return await self.server.handle_callback(request)
 
     async def convert_message(self, msg: BaseMessage) -> AstrBotMessage | None:
         abm = AstrBotMessage()
-        if isinstance(msg, TextMessage):
-            abm.message_str = msg.content
+        if isinstance(msg, (TextMessage, ImageMessage, VoiceMessage)):
+            sender_id = cast(str, msg.source)
             abm.self_id = str(msg.agent)
-            abm.message = [Plain(msg.content)]
-            abm.type = MessageType.FRIEND_MESSAGE
-            abm.sender = MessageMember(
-                cast(str, msg.source),
-                cast(str, msg.source),
-            )
             abm.message_id = str(msg.id)
             abm.timestamp = int(cast(int | str, msg.time))
-            abm.session_id = abm.sender.user_id
-            abm.raw_message = msg
+            if isinstance(msg, TextMessage):
+                abm.message_str = msg.content
+                abm.message = [Plain(msg.content)]
+            elif isinstance(msg, ImageMessage):
+                abm.message_str = "[图片]"
+                abm.message = [Image(file=msg.image, url=msg.image)]
+            else:
+                record = await self._receive_media("voice", cast(str, msg.media_id))
+                if record is None:
+                    return None
+                abm.message_str = ""
+                abm.message = [record]
         elif msg.type == "unknown" and msg._data.get("Event") == "template_card_event":
             callback_payload = msg._data.get("EventKey")
             if not isinstance(callback_payload, str):
@@ -500,60 +541,18 @@ class WecomPlatformAdapter(Platform):
                     callback_data=callback_payload,
                 )
             ]
-            abm.type = MessageType.FRIEND_MESSAGE
-            abm.sender = MessageMember(sender_id, sender_id)
             abm.message_id = interaction_id
             create_time = msg._data.get("CreateTime")
             if create_time:
                 abm.timestamp = int(cast(int | str, create_time))
-            abm.session_id = sender_id
-            abm.raw_message = msg
-        elif isinstance(msg, ImageMessage):
-            abm.message_str = "[图片]"
-            abm.self_id = str(msg.agent)
-            abm.message = [Image(file=msg.image, url=msg.image)]
-            abm.type = MessageType.FRIEND_MESSAGE
-            abm.sender = MessageMember(
-                cast(str, msg.source),
-                cast(str, msg.source),
-            )
-            abm.message_id = str(msg.id)
-            abm.timestamp = int(cast(int | str, msg.time))
-            abm.session_id = abm.sender.user_id
-            abm.raw_message = msg
-        elif isinstance(msg, VoiceMessage):
-            resp = await self._run_api(self._download_media, msg.media_id)
-            temp_dir = get_astrbot_temp_path()
-            path = os.path.join(temp_dir, f"wecom_{msg.media_id}.amr")
-            await asyncio.to_thread(Path(path).write_bytes, resp.content)
-
-            try:
-                path_wav = await MediaResolver(
-                    path,
-                    media_type="audio",
-                    default_suffix=".wav",
-                ).to_path(target_format="wav")
-            except Exception as e:
-                logger.error(f"转换音频失败: {e}。如果没有安装 ffmpeg 请先安装。")
-                path_wav = path
-                return
-
-            abm.message_str = ""
-            abm.self_id = str(msg.agent)
-            abm.message = [Record(file=path_wav, url=path_wav)]
-            abm.type = MessageType.FRIEND_MESSAGE
-            abm.sender = MessageMember(
-                cast(str, msg.source),
-                cast(str, msg.source),
-            )
-            abm.message_id = str(msg.id)
-            abm.timestamp = int(cast(int | str, msg.time))
-            abm.session_id = abm.sender.user_id
-            abm.raw_message = msg
         else:
-            logger.warning(f"暂未实现的事件: {msg.type}")
-            return
+            logger.warning("Unsupported WeCom event: %s", msg.type)
+            return None
 
+        abm.type = MessageType.FRIEND_MESSAGE
+        abm.sender = MessageMember(sender_id, sender_id)
+        abm.session_id = sender_id
+        abm.raw_message = msg
         self.agent_id = abm.self_id
         logger.info(f"abm: {abm}")
         await self.handle_msg(abm)
@@ -578,7 +577,6 @@ class WecomPlatformAdapter(Platform):
         abm.type = MessageType.FRIEND_MESSAGE
         abm.message_id = msgid or uuid.uuid4().hex[:8]
         abm.message_str = ""
-        cache = getattr(self, "_wechat_kf_seen_text_messages", {})
         text_key = None
         if msgtype == "text":
             menu_id = body.get("menu_id")
@@ -589,14 +587,9 @@ class WecomPlatformAdapter(Platform):
                     )
                 except ValueError:
                     if menu_id.startswith("astrbot:"):
-                        logger.debug(
-                            "Ignored an expired or invalid AstrBot menu action."
-                        )
+                        logger.debug("Ignored an invalid AstrBot menu action.")
                         return None
-                    logger.debug(
-                        "Treating an unrecognized WeCom customer-service menu "
-                        "callback as a regular text message."
-                    )
+                    logger.debug("Treating a foreign KF menu callback as text.")
                 else:
                     abm.message = [
                         ButtonInteraction(
@@ -613,6 +606,7 @@ class WecomPlatformAdapter(Platform):
             text = _stripped(body.get("content"))
             if not msgid and text:
                 text_key = (abm.self_id, external_userid, text)
+                cache = self._wechat_kf_seen_text_messages
                 now = time.monotonic()
                 for key in [k for k, expiry in cache.items() if expiry <= now]:
                     del cache[key]
@@ -624,36 +618,13 @@ class WecomPlatformAdapter(Platform):
             media_id = _stripped(body.get("media_id"))
             if not media_id:
                 return None
-            resp = await self._run_api(self._download_media, media_id)
-            temp_dir = Path(get_astrbot_temp_path())
-            if msgtype == "image":
-                mime = await detect_image_mime_type_async(resp.content)
-                suffix = MEDIA_MIME_EXTENSIONS.get(mime or "", ".jpg")
-                path = temp_dir / f"weixinkefu_{media_id}{suffix}"
-                await asyncio.to_thread(path.write_bytes, resp.content)
-                abm.message = [Image(file=str(path), url=str(path))]
-            elif msgtype == "voice":
-                path = temp_dir / f"weixinkefu_{media_id}.amr"
-                await asyncio.to_thread(path.write_bytes, resp.content)
-                try:
-                    wav = await MediaResolver(
-                        str(path), media_type="audio", default_suffix=".wav"
-                    ).to_path(target_format="wav")
-                except Exception as exc:
-                    logger.error(f"转换音频失败: {exc}。如果没有安装 ffmpeg 请先安装。")
-                    return None
-                abm.message = [Record(file=wav, url=wav)]
-            else:
-                name = _extract_wecom_media_filename(
-                    resp.headers.get("Content-Disposition")
-                )
-                name = name or f"weixinkefu_{media_id}.bin"
-                path = temp_dir / f"weixinkefu_{uuid.uuid4().hex}_{name}"
-                await asyncio.to_thread(path.write_bytes, resp.content)
-                abm.message = [File(name=name, file=str(path))]
+            media = await self._receive_media(msgtype, media_id, kf_msgid=msgid)
+            if media is None:
+                return None
+            abm.message = [media]
         await self.handle_msg(abm)
         if text_key:
-            cache[text_key] = time.monotonic() + 15
+            self._wechat_kf_seen_text_messages[text_key] = time.monotonic() + 15
         return abm
 
     def create_event(self, message: AstrBotMessage) -> WecomPlatformEvent:
@@ -671,6 +642,7 @@ class WecomPlatformAdapter(Platform):
             platform_meta=self.meta(),
             session_id=message.session_id,
             client=self.client,
+            run_api=self._run_api,
         )
 
     async def handle_msg(self, message: AstrBotMessage) -> None:
@@ -681,13 +653,15 @@ class WecomPlatformAdapter(Platform):
 
     async def terminate(self) -> None:
         self.server.shutdown_event.set()
-        tasks = [state.task for state in self._kf_states.values() if state.task]
-        for task in tasks:
-            task.cancel()
+        tasks = []
+        for state in self._kf_states.values():
+            if state.retry_handle is not None:
+                state.retry_handle.cancel()
+                state.retry_handle = None
+            if state.task is not None:
+                state.task.cancel()
+                tasks.append(state.task)
         self._executor.shutdown(wait=False, cancel_futures=True)
         await asyncio.gather(*tasks, return_exceptions=True)
-        try:
-            await self.server.server.shutdown()
-        except Exception as _:
-            pass
-        logger.info("企业微信 适配器已被关闭")
+        await self.server.shutdown()
+        logger.info("WeCom adapter stopped.")

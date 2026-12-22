@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -69,12 +70,9 @@ def _row() -> ActionRow:
 
 
 @pytest.mark.asyncio
-async def test_wecom_application_sends_action_row_as_template_card():
-    class AppClient:
-        def __init__(self) -> None:
-            self.message = MagicMock()
-
-    client = AppClient()
+async def test_wecom_application_sends_action_row_as_template_card(monkeypatch):
+    monkeypatch.setattr("astrbot.core.utils.metrics.Metric.upload", AsyncMock())
+    client = SimpleNamespace(message=MagicMock())
 
     await _event(client).send(MessageChain([_row()]))
 
@@ -102,14 +100,11 @@ async def test_wecom_application_sends_action_row_as_template_card():
 
 
 @pytest.mark.asyncio
-async def test_wecom_customer_service_sends_action_row_as_menu():
+async def test_wecom_customer_service_sends_action_row_as_menu(monkeypatch):
+    monkeypatch.setattr("astrbot.core.utils.metrics.Metric.upload", AsyncMock())
     kf_message = MagicMock(spec=WeChatKFMessage)
-
-    class CustomerServiceClient:
-        def __init__(self) -> None:
-            self.kf_message = kf_message
-
-    await _event(CustomerServiceClient()).send(MessageChain([_row()]))
+    client = SimpleNamespace(kf_message=kf_message)
+    await _event(client).send(MessageChain([_row()]))
 
     kf_message.send_msgmenu.assert_called_once()
     user_id, open_kfid, head, menu, tail = kf_message.send_msgmenu.call_args.args
