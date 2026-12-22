@@ -740,7 +740,8 @@ watch(
       selectedWorkDetailsId.value !== null &&
         !props.messages.some(
           (message, index) =>
-            workDetailsMessageId(message, index) === selectedWorkDetailsId.value,
+            workDetailsMessageId(message, index) ===
+            selectedWorkDetailsId.value,
         ),
     ),
   (messageWasRemoved) => {
