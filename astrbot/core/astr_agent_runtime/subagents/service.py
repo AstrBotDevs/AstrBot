@@ -74,18 +74,22 @@ class SubAgentService:
             if self._closing or self._started:
                 return
             self.delivery.context = context
-            active_ids = (
-                {aid for aid, task in self._workers.items() if not task.done()}
-                | set(self._turn_handles)
-                | {aid for aid, _ in self._task_callers}
-                | {aid for aid, tasks in self._deliveries.items() if tasks}
-            )
             scopes: set[AgentScope] = set()
             settled_agents = 0
             settled_turns = 0
             current_agent_id: str | None = None
             try:
-                await self.store.load(skip_ids=active_ids)
+                while pending_cleanups := [
+                    task for task in self._cleanup_tasks if not task.done()
+                ]:
+                    await asyncio.gather(*pending_cleanups, return_exceptions=True)
+                active_ids = (
+                    {aid for aid, task in self._workers.items() if not task.done()}
+                    | set(self._turn_handles)
+                    | {aid for aid, _ in self._task_callers}
+                    | {aid for aid, tasks in self._deliveries.items() if tasks}
+                )
+                decode_errors = await self.store.load(skip_ids=active_ids)
                 for agent in list(self.store.agents.values()):
                     if agent.agent_id in active_ids:
                         continue
@@ -122,7 +126,10 @@ class SubAgentService:
                         settled_turns += settled
                     scopes.add(agent.scope)
                 current_agent_id = None
-                self._started = True
+                for scope in scopes:
+                    self.delivery.schedule(scope)
+                if not decode_errors:
+                    self._started = True
             except Exception:
                 if current_agent_id is not None:
                     logger.exception(
@@ -131,7 +138,7 @@ class SubAgentService:
                     )
                 else:
                     logger.exception(
-                        "Failed to load persisted subagent sessions during startup"
+                        "Failed to restore persisted subagent sessions during startup"
                     )
                 raise
             if settled_turns:
@@ -140,8 +147,6 @@ class SubAgentService:
                     settled_turns,
                     settled_agents,
                 )
-            for scope in scopes:
-                self.delivery.schedule(scope)
 
     def _caller(self, context: SubAgentContext) -> AgentCaller:
         """Resolve ownership and reject nested delegation or stopped sessions.

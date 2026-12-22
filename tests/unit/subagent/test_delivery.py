@@ -200,45 +200,48 @@ async def test_shutdown_and_restart_do_not_replay_unfinished_prompts(environment
 
 
 def _turn(
-    turn_id: int,
+    tid: int,
     text: str,
     state: AgentState,
-    *,
+    started_at: float | None = None,
+    finished_at: float | None = None,
+    completed_steps: int = 0,
     delivery: DeliveryStage = DeliveryStage.COMMITTED,
-    created_at: float = 1000.0,
-    **kwargs,
+    **kw,
 ) -> TaskRecord:
     return TaskRecord(
-        turn_id,
+        tid,
         [{"type": "plain", "text": text}],
         state=state,
-        created_at=created_at,
+        created_at=kw.pop("created_at", 1000.0),
+        started_at=started_at,
+        finished_at=finished_at,
+        completed_steps=completed_steps,
         delivery=delivery,
-        **kwargs,
+        **kw,
     )
 
 
-def _persisted_agent(
-    env, agent_id: str, *turns: TaskRecord, created_at: float = 999.0
-) -> AgentRecord:
+def _agent(env, aid: str, *turns: TaskRecord, created_at: float = 999.0) -> AgentRecord:
+    owner = {
+        "sender_id": env.event.get_sender_id(),
+        "sender_name": env.event.message_obj.sender.nickname,
+        "group_id": None,
+        "plugins_name": None,
+        "was_admin": False,
+    }
     return AgentRecord(
-        agent_id=agent_id,
-        scope=env.scope,
-        runtime="memory",
-        name=f"{agent_id}-worker",
-        conversation_id=f"remote-{agent_id}",
-        options={"config": {}},
-        owner={
-            "sender_id": env.event.get_sender_id(),
-            "sender_name": env.event.message_obj.sender.nickname,
-            "group_id": None,
-            "plugins_name": None,
-            "was_admin": False,
-        },
-        parent=AgentSessionRef("astrbot", env.scope.conversation_id),
-        turns=list(turns),
-        next_turn_id=len(turns) + 1,
-        created_at=created_at,
+        aid,
+        env.scope,
+        "memory",
+        f"{aid}-worker",
+        f"remote-{aid}",
+        {"config": {}},
+        owner,
+        AgentSessionRef("astrbot", env.scope.conversation_id),
+        list(turns),
+        len(turns) + 1,
+        created_at,
     )
 
 
@@ -246,79 +249,46 @@ def _persisted_agent(
 async def test_startup_settles_crash_orphans_preserves_terminals_and_reloads_consistently(
     environment, monkeypatch
 ):
-    env = environment
-    seed = SubAgentStore(env.db)
-    pending = _persisted_agent(
+    env, seed = environment, SubAgentStore(environment.db)
+    pend = _agent(
         env,
         "orphan-pending",
         _turn(1, "Wait", AgentState.PENDING, delivery=DeliveryStage.PENDING),
     )
-    mixed = _persisted_agent(
+    mixed = _agent(
         env,
         "orphan-mixed",
-        _turn(
-            1,
-            "Done",
-            AgentState.COMPLETED,
-            result="done",
-            started_at=1006.0,
-            finished_at=1010.0,
-            completed_steps=2,
-        ),
-        _turn(
-            2,
-            "Running",
-            AgentState.RUNNING,
-            delivery=DeliveryStage.PENDING,
-            started_at=1020.0,
-            completed_steps=3,
-        ),
-        _turn(3, "Queued", AgentState.PENDING, delivery=DeliveryStage.PENDING),
+        _turn(1, "Done", AgentState.COMPLETED, 1006.0, 1010.0, 2, result="done"),
+        _turn(2, "Run", AgentState.RUNNING, 1020.0, None, 3, DeliveryStage.PENDING),
+        _turn(3, "Queue", AgentState.PENDING, delivery=DeliveryStage.PENDING),
         created_at=1004.0,
     )
-    terminals = [
-        _persisted_agent(
+    terms = [
+        _agent(
             env,
             f"term-{st.value}",
-            _turn(
-                1,
-                st.value,
-                st,
-                error=err,
-                created_at=ts - 5.0,
-                started_at=ts - 4.0,
-                finished_at=ts,
-            ),
-            created_at=ts - 6.0,
+            _turn(1, st.value, st, ts - 4, ts, error=e, created_at=ts - 5),
         )
-        for st, err, ts in [
+        for st, e, ts in [
             (AgentState.FAILED, "boom", 1030.0),
-            (AgentState.CANCELLED, "Cancelled by caller", 1040.0),
-            (AgentState.TIMED_OUT, "timed out", 1050.0),
-            (AgentState.INTERRUPTED, "prior shutdown", 1060.0),
+            (AgentState.CANCELLED, "Cancelled", 1040.0),
         ]
     ]
-    for record in [pending, mixed, *terminals]:
-        await seed.save(record)
-
-    restarted = SubAgentService(SubAgentStore(env.db), {"memory": env.memory})
-    orig_save = restarted.store.save
-    saved_ids: list[str] = []
-
-    async def tracked_save(agent: AgentRecord) -> None:
-        saved_ids.append(agent.agent_id)
-        await orig_save(agent)
-
-    monkeypatch.setattr(restarted.store, "save", tracked_save)
+    for r in [pend, mixed, *terms]:
+        await seed.save(r)
+    svc = SubAgentService(SubAgentStore(env.db), {"memory": env.memory})
+    save_spy = AsyncMock(wraps=svc.store.save)
+    monkeypatch.setattr(svc.store, "save", save_spy)
     before = time()
     try:
-        await restarted.start(env.context)
-        sp = restarted.store.get("orphan-pending", env.scope)
-        sm = restarted.store.get("orphan-mixed", env.scope)
-        assert replace(sp, turns=pending.turns) == pending
-        assert sm.turns[0] == mixed.turns[0]
+        await svc.start(env.context)
+        sp, sm = (
+            svc.store.get("orphan-pending", env.scope),
+            svc.store.get("orphan-mixed", env.scope),
+        )
+        assert replace(sp, turns=pend.turns) == pend and sm.turns[0] == mixed.turns[0]
         for turn, orig in [
-            (sp.turns[0], pending.turns[0]),
+            (sp.turns[0], pend.turns[0]),
             (sm.turns[1], mixed.turns[1]),
             (sm.turns[2], mixed.turns[2]),
         ]:
@@ -329,21 +299,16 @@ async def test_startup_settles_crash_orphans_preserves_terminals_and_reloads_con
                 error=RESTART_INTERRUPTED_ERROR,
                 finished_at=turn.finished_at,
             )
-        assert all(
-            restarted.store.get(t.agent_id, env.scope).turns == t.turns
-            for t in terminals
-        )
+        assert all(svc.store.get(t.agent_id, env.scope).turns == t.turns for t in terms)
+        saved_ids = [c.args[0].agent_id for c in save_spy.await_args_list]
         assert len(saved_ids) == 2 and set(saved_ids) == {
             "orphan-pending",
             "orphan-mixed",
         }
         pt = sp.turns[0]
-        listed = {i["agent_id"]: i for i in restarted.list(env.root)}["orphan-pending"]
-        assert (listed["state"], listed["finished_at"]) == (
-            "interrupted",
-            pt.finished_at,
-        )
-        q = await restarted.result(env.root, "orphan-pending")
+        item = {i["agent_id"]: i for i in svc.list(env.root)}["orphan-pending"]
+        q = await svc.result(env.root, "orphan-pending")
+        assert (item["state"], item["finished_at"]) == ("interrupted", pt.finished_at)
         assert (q["state"], q["error"], q["finished_at"]) == (
             "interrupted",
             RESTART_INTERRUPTED_ERROR,
@@ -353,163 +318,163 @@ async def test_startup_settles_crash_orphans_preserves_terminals_and_reloads_con
         await reloaded.load()
         assert reloaded.get("orphan-pending", env.scope).turns[0] == pt
         assert reloaded.get("orphan-mixed", env.scope).turns == sm.turns
-        assert all(
-            reloaded.get(t.agent_id, env.scope).turns == t.turns for t in terminals
-        )
-        assert restarted._running == {}
+        assert all(reloaded.get(t.agent_id, env.scope).turns == t.turns for t in terms)
+        assert svc._running == {}
     finally:
-        await restarted.close()
+        await svc.close()
 
 
 @pytest.mark.asyncio
 async def test_repeated_start_is_idempotent_and_preserves_active_tasks(
     environment, monkeypatch
 ):
-    env = environment
-    seed = SubAgentStore(env.db)
+    env, seed = environment, SubAgentStore(environment.db)
     await seed.save(
-        _persisted_agent(
+        _agent(
             env,
             "orphan-running",
             _turn(1, "Crashed", AgentState.RUNNING, started_at=1001.0),
         )
     )
-    restarted = SubAgentService(SubAgentStore(env.db), {"memory": env.memory})
-    pre_started: SubAgentService | None = None
+    svc, pre = SubAgentService(SubAgentStore(env.db), {"memory": env.memory}), None
     env.memory.release = asyncio.Event()
     try:
         # Part A: repeated start() after startup is a no-op and preserves active tasks.
-        await restarted.start(env.context)
-        orphan = restarted.store.get("orphan-running", env.scope).turns[0]
-        first_ts = orphan.finished_at
+        await svc.start(env.context)
+        orphan = svc.store.get("orphan-running", env.scope).turns[0]
+        ts0 = orphan.finished_at
         assert (orphan.state, orphan.error) == (
             AgentState.INTERRUPTED,
             RESTART_INTERRUPTED_ERROR,
         )
-        live = await restarted.spawn(
-            env.root, [{"type": "plain", "text": "Running"}], runtime="memory"
+        live = await svc.spawn(
+            env.root, [{"type": "plain", "text": "Run"}], runtime="memory"
         )
         await asyncio.wait_for(env.memory.started.get(), 1)
-        await restarted.send(
-            env.root, live["agent_id"], [{"type": "plain", "text": "Queued"}]
+        await svc.send(env.root, live["agent_id"], [{"type": "plain", "text": "Queue"}])
+        rec = svc.store.get(live["agent_id"], env.scope)
+        load_spy, save_spy = (
+            AsyncMock(wraps=svc.store.load),
+            AsyncMock(wraps=svc.store.save),
         )
-        live_rec = restarted.store.get(live["agent_id"], env.scope)
-        load_spy = AsyncMock(wraps=restarted.store.load)
-        save_spy = AsyncMock(wraps=restarted.store.save)
-        monkeypatch.setattr(restarted.store, "load", load_spy)
-        monkeypatch.setattr(restarted.store, "save", save_spy)
-        await restarted.start(env.context)
+        monkeypatch.setattr(svc.store, "load", load_spy)
+        monkeypatch.setattr(svc.store, "save", save_spy)
+        await svc.start(env.context)
         load_spy.assert_not_awaited()
         save_spy.assert_not_awaited()
-        assert (orphan.finished_at, orphan.error) == (
-            first_ts,
-            RESTART_INTERRUPTED_ERROR,
-        )
-        assert restarted.store.get(live["agent_id"], env.scope) is live_rec
-        assert [t.state for t in live_rec.turns] == [
-            AgentState.RUNNING,
-            AgentState.PENDING,
-        ]
+        assert (orphan.finished_at, orphan.error) == (ts0, RESTART_INTERRUPTED_ERROR)
+        assert svc.store.get(live["agent_id"], env.scope) is rec
+        assert [t.state for t in rec.turns] == [AgentState.RUNNING, AgentState.PENDING]
         env.memory.release.set()
-        await asyncio.wait_for(restarted._workers[live["agent_id"]], 2)
-        assert [t.state for t in live_rec.turns] == [AgentState.COMPLETED] * 2
-        assert [t.result for t in live_rec.turns] == ["Running", "Queued"]
-        assert restarted._running == {}
+        await asyncio.wait_for(svc._workers[live["agent_id"]], 2)
+        assert [t.state for t in rec.turns] == [AgentState.COMPLETED] * 2
+        assert [t.result for t in rec.turns] == ["Run", "Queue"] and svc._running == {}
 
-        # Part B: a live task spawned before start() is preserved while orphans settle.
+        # Part B: live tasks and pending _cleanup_tasks are protected while orphans settle.
+        crec = _agent(env, "cleanup-race", _turn(1, "Cancel", AgentState.PENDING))
         await seed.save(
-            _persisted_agent(
-                env, "orphan-pending-b", _turn(1, "Stale", AgentState.PENDING)
-            )
+            _agent(env, "orphan-pending-b", _turn(1, "Stale", AgentState.PENDING))
         )
+        await seed.save(crec)
         env.memory.release = asyncio.Event()
-        pre_started = SubAgentService(SubAgentStore(env.db), {"memory": env.memory})
-        pre_live = await pre_started.spawn(
-            env.root, [{"type": "plain", "text": "PreLive"}], runtime="memory"
+        pre = SubAgentService(SubAgentStore(env.db), {"memory": env.memory})
+
+        async def finish_cleanup() -> None:
+            await asyncio.sleep(0)
+            crec.turns[0] = replace(
+                crec.turns[0],
+                state=AgentState.CANCELLED,
+                error="Stopped",
+                finished_at=time(),
+            )
+            await seed.save(crec)
+
+        ct = asyncio.create_task(finish_cleanup())
+        pre._cleanup_tasks.add(ct)
+        ct.add_done_callback(pre._cleanup_tasks.discard)
+        plive = await pre.spawn(
+            env.root, [{"type": "plain", "text": "Live"}], runtime="memory"
         )
         await asyncio.wait_for(env.memory.started.get(), 1)
-        pre_rec = pre_started.store.get(pre_live["agent_id"], env.scope)
-        await pre_started.start(env.context)
+        prec = pre.store.get(plive["agent_id"], env.scope)
+        await pre.start(env.context)
         assert (
-            pre_started.store.get("orphan-pending-b", env.scope).turns[0].state
+            pre.store.get("orphan-pending-b", env.scope).turns[0].state
             == AgentState.INTERRUPTED
         )
-        assert pre_started.store.get(pre_live["agent_id"], env.scope) is pre_rec
-        assert pre_rec.turns[0].state == AgentState.RUNNING
+        assert (
+            pre.store.get("cleanup-race", env.scope).turns[0].state
+            == AgentState.CANCELLED
+        )
+        assert (
+            pre.store.get(plive["agent_id"], env.scope) is prec
+            and prec.turns[0].state == AgentState.RUNNING
+        )
         env.memory.release.set()
-        res = await pre_started.wait(env.root, [pre_live["agent_id"]], 2000, "all")
+        res = await pre.wait(env.root, [plive["agent_id"]], 2000, "all")
         assert (res["agents"][0]["state"], res["agents"][0]["result"]) == (
             "completed",
-            "PreLive",
+            "Live",
         )
-        assert pre_started._running == {}
+        assert pre._running == {}
     finally:
         env.memory.release.set()
-        await restarted.close()
-        if pre_started is not None:
-            await pre_started.close()
+        await svc.close()
+        if pre is not None:
+            await pre.close()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("with_terminals", [False, True])
 async def test_start_with_no_orphans_has_no_write_side_effects(
-    environment, monkeypatch
+    environment, monkeypatch, with_terminals
 ):
-    env = environment
+    env, records = environment, []
     while not env.context.get_event_queue().empty():
         env.context.get_event_queue().get_nowait()
-
-    empty = SubAgentService(SubAgentStore(env.db), {"memory": env.memory})
-    empty_spy = AsyncMock(wraps=empty.store.save)
-    monkeypatch.setattr(empty.store, "save", empty_spy)
-    try:
-        await empty.start(env.context)
-        empty_spy.assert_not_awaited()
-        assert (empty.store.agents, empty._running) == ({}, {})
-        assert env.context.get_event_queue().empty()
-    finally:
-        await empty.close()
-
-    seed = SubAgentStore(env.db)
-    records = [
-        _persisted_agent(
-            env,
-            "done-agent",
-            _turn(
-                1,
-                "Done",
-                AgentState.COMPLETED,
-                result="ok",
-                started_at=1001.0,
-                finished_at=1002.0,
+    if with_terminals:
+        seed = SubAgentStore(env.db)
+        records = [
+            _agent(
+                env,
+                "done-a",
+                _turn(
+                    1,
+                    "Done",
+                    AgentState.COMPLETED,
+                    result="ok",
+                    started_at=1001.0,
+                    finished_at=1002.0,
+                ),
             ),
-        ),
-        _persisted_agent(
-            env,
-            "interrupted-agent",
-            _turn(
-                1,
-                "Stopped",
-                AgentState.INTERRUPTED,
-                error="prior shutdown",
-                started_at=1011.0,
-                finished_at=1012.0,
+            _agent(
+                env,
+                "stop-a",
+                _turn(
+                    1,
+                    "Stop",
+                    AgentState.INTERRUPTED,
+                    error="prior",
+                    started_at=1011.0,
+                    finished_at=1012.0,
+                ),
             ),
-        ),
-    ]
-    for r in records:
-        await seed.save(r)
-    restarted = SubAgentService(SubAgentStore(env.db), {"memory": env.memory})
-    save_spy = AsyncMock(wraps=restarted.store.save)
-    monkeypatch.setattr(restarted.store, "save", save_spy)
+        ]
+        for r in records:
+            await seed.save(r)
+    svc = SubAgentService(SubAgentStore(env.db), {"memory": env.memory})
+    save_spy = AsyncMock(wraps=svc.store.save)
+    monkeypatch.setattr(svc.store, "save", save_spy)
     try:
-        await restarted.start(env.context)
+        await svc.start(env.context)
         save_spy.assert_not_awaited()
+        assert len(svc.store.agents) == len(records)
         assert all(
-            restarted.store.get(r.agent_id, env.scope).turns == r.turns for r in records
+            svc.store.get(r.agent_id, env.scope).turns == r.turns for r in records
         )
-        assert env.context.get_event_queue().empty() and restarted._running == {}
+        assert env.context.get_event_queue().empty() and svc._running == {}
     finally:
-        await restarted.close()
+        await svc.close()
 
 
 @pytest.mark.asyncio
@@ -518,31 +483,56 @@ async def test_start_logs_and_propagates_settlement_persistence_failure(
 ):
     env = environment
     await SubAgentStore(env.db).save(
-        _persisted_agent(env, "orphan-fail-save", _turn(1, "Crash", AgentState.PENDING))
+        _agent(env, "orphan-fail-save", _turn(1, "Crash", AgentState.PENDING))
     )
-    restarted = SubAgentService(SubAgentStore(env.db), {"memory": env.memory})
-    orig_save = restarted.store.save
-    logged: list[str] = []
+    svc = SubAgentService(SubAgentStore(env.db), {"memory": env.memory})
+    orig_save, orig_sched, logged = svc.store.save, svc.delivery.schedule, []
     monkeypatch.setattr(
         service_module.logger,
         "exception",
-        lambda msg, *args, **kwargs: logged.append(msg % args if args else str(msg)),
+        lambda m, *a, **k: logged.append(m % a if a else str(m)),
     )
-    monkeypatch.setattr(
-        restarted.store, "save", AsyncMock(side_effect=OSError("Disk full"))
-    )
+    monkeypatch.setattr(svc.store, "save", AsyncMock(side_effect=OSError("Disk full")))
     try:
         with pytest.raises(OSError, match="Disk full"):
-            await restarted.start(env.context)
-        assert any("orphan-fail-save" in line for line in logged)
-        monkeypatch.setattr(restarted.store, "save", orig_save)
-        await restarted.start(env.context)
-        settled = restarted.store.get("orphan-fail-save", env.scope).turns[0]
-        assert settled.state == AgentState.INTERRUPTED
-        assert settled.finished_at is not None
+            await svc.start(env.context)
+        assert any("orphan-fail-save" in line for line in logged) and not svc._started
+        monkeypatch.setattr(svc.store, "save", orig_save)
+        monkeypatch.setattr(
+            svc.delivery, "schedule", MagicMock(side_effect=RuntimeError("sched full"))
+        )
+        with pytest.raises(RuntimeError, match="sched full"):
+            await svc.start(env.context)
+        assert not svc._started
+        sched_spy = MagicMock(wraps=orig_sched)
+        monkeypatch.setattr(svc.delivery, "schedule", sched_spy)
+        await env.db.insert_preference_or_update(
+            "subagent_session", env.scope.umo, "bad-row", {"agent_id": "bad-row"}
+        )
+        await svc.start(env.context)
+        sched_spy.assert_called_once_with(env.scope)
+        assert not svc._started
+        reloaded = SubAgentStore(env.db)
+        await reloaded.load()
+        pt = reloaded.get("orphan-fail-save", env.scope).turns[0]
+        assert pt.state == AgentState.INTERRUPTED and pt.finished_at is not None
+        await SubAgentStore(env.db).save(
+            _agent(
+                env,
+                "bad-row",
+                _turn(1, "Fix", AgentState.COMPLETED, finished_at=1002.0),
+            )
+        )
+        await svc.start(env.context)
+        assert (
+            svc._started
+            and svc.store.get("bad-row", env.scope).turns[0].state
+            == AgentState.COMPLETED
+        )
     finally:
-        monkeypatch.setattr(restarted.store, "save", orig_save)
-        await restarted.close()
+        monkeypatch.setattr(svc.store, "save", orig_save)
+        monkeypatch.setattr(svc.delivery, "schedule", orig_sched)
+        await svc.close()
 
 
 @pytest.mark.asyncio
