@@ -78,7 +78,7 @@ class MyEventHandler(dingtalk_stream.EventHandler):
 
 
 @register_platform_adapter(
-    "dingtalk", "钉钉机器人官方 API 适配器", support_streaming_message=True
+    "dingtalk", "钉钉机器人官方 API 适配器", support_streaming_message=False
 )
 class DingtalkPlatformAdapter(Platform):
     def __init__(
@@ -185,7 +185,7 @@ class DingtalkPlatformAdapter(Platform):
             name="dingtalk",
             description="钉钉机器人官方 API 适配器",
             id=cast(str, self.config.get("id")),
-            support_streaming_message=True,
+            support_streaming_message=False,
             support_proactive_message=True,
         )
 
