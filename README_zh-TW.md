@@ -60,13 +60,13 @@ AstrBot 是一個開源的一站式 Agent 聊天機器人平台，可接入主�
 
 ### 一鍵部署
 
-**macOS / Linux / WSL**
+macOS / Linux / WSL:
 
 ```bash
 curl -fsSL https://docs.astrbot.app/install.sh | bash
 ```
 
-**Windows（PowerShell）**
+Windows (PowerShell):
 
 ```powershell
 irm https://docs.astrbot.app/install.ps1 | iex
@@ -114,6 +114,7 @@ irm https://docs.astrbot.app/install.ps1 | iex
 |---------|---------------|
 | QQ | 官方維護 |
 | OneBot v11 協議實作 | 官方維護 |
+| 個人微信 | 官方維護 |
 | Telegram | 官方維護 |
 | 企微應用 & 企微智慧機器人 | 官方維護 |
 | 微信公眾號 | 官方維護 |
@@ -183,19 +184,23 @@ irm https://docs.astrbot.app/install.ps1 | iex
 
 ### 開發環境
 
-AstrBot 使用 `ruff` 進行程式碼格式化和檢查。
+AstrBot 使用 `uv` 管理相依套件，並使用 `ruff` 進行程式碼格式化和檢查。
 
 ```bash
 git clone https://github.com/AstrBotDevs/AstrBot
+cd AstrBot
+uv sync --group dev
 pip install pre-commit
 pre-commit install
+uv run ruff format .
+uv run ruff check .
 ```
 
 ## 🌍 社群
 
 ### QQ 群組
 
-我們有 15 個以上的交流群，詳情請參閱[社群](https://docs.astrbot.app/community.html)。
+我們有 18 個以上的交流群，詳情請參閱[社群](https://docs.astrbot.app/community.html)。
 
 ### Discord 群組
 

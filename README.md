@@ -61,14 +61,14 @@ For users who want one-click 24-hour-online deployment and do not want to manage
 
 ### One-Click Deployment
 
-MacOS / Linux / Windows WSL:
+macOS / Linux / Windows WSL:
 
 ```bash
 curl -fsSL https://docs.astrbot.app/install.sh | bash
 # For future upgrades, please use `uv tool upgrade astrbot --python 3.12`
 ```
 
-Windows:
+Windows (PowerShell):
 
 ```powershell
 irm https://docs.astrbot.app/install.ps1 | iex
@@ -117,6 +117,7 @@ Connect AstrBot to your favorite chat platform.
 |---------|---------------|
 | QQ | Official |
 | OneBot v11 protocol implementation | Official |
+| Personal WeChat | Official |
 | Telegram | Official |
 | Wecom & Wecom AI Bot | Official |
 | WeChat Official Accounts | Official |
@@ -186,12 +187,16 @@ You can contribute by reviewing issues or helping with pull request reviews. Any
 
 ### Development Environment
 
-AstrBot uses `ruff` for code formatting and linting.
+AstrBot uses `uv` for dependency management and `ruff` for code formatting and linting.
 
 ```bash
 git clone https://github.com/AstrBotDevs/AstrBot
+cd AstrBot
+uv sync --group dev
 pip install pre-commit
 pre-commit install
+uv run ruff format .
+uv run ruff check .
 ```
 
 
@@ -199,7 +204,7 @@ pre-commit install
 
 ### QQ Groups
 
-We have 15+ chat groups, please see: [Community](https://docs.astrbot.app/community.html) for details.
+We have 18+ chat groups, please see: [Community](https://docs.astrbot.app/community.html) for details.
 
 ### Discord Server
 

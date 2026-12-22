@@ -168,24 +168,24 @@ class SharedPreferences:
                 elif action == "clear":
                     await self.db_helper.clear_preferences(scope, scope_id)
                 elif action == "replace_scope_key" and key is not None:
-                    async with self.db_helper.get_db() as session:
-                        async with session.begin():
-                            await session.execute(
-                                delete(Preference).where(
-                                    Preference.scope == scope, Preference.key == key
+                    async with self.db_helper.write_transaction() as session:
+                        await session.execute(
+                            delete(Preference).where(
+                                col(Preference.scope) == scope,
+                                col(Preference.key) == key,
+                            )
+                        )
+                        session.add_all(
+                            [
+                                Preference(
+                                    scope=scope,
+                                    scope_id=target_id,
+                                    key=key,
+                                    value={"val": target_value},
                                 )
-                            )
-                            session.add_all(
-                                [
-                                    Preference(
-                                        scope=scope,
-                                        scope_id=target_id,
-                                        key=key,
-                                        value={"val": target_value},
-                                    )
-                                    for target_id, target_value in value.items()
-                                ]
-                            )
+                                for target_id, target_value in value.items()
+                            ]
+                        )
                 else:
                     raise ValueError(f"Unknown preference write operation: {action}")
             except Exception as exc:

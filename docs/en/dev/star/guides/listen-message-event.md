@@ -304,6 +304,7 @@ async def my_custom_hook_1(
 ):  # Note there are three parameters
     print(req)  # Print the request text
     req.system_prompt += "Custom system_prompt"  # If there is another suitable approach, avoid using this to append prompts that change every round. It can break prompt caching and greatly increase cost (7 - 20x).
+    req.extra_user_content_parts.append(...)
 ```
 
 > [!WARNING]
@@ -333,7 +334,7 @@ async def my_custom_hook_1(
 >     )
 > ```
 >
-> If the appended content should only affect the current LLM request and should not be persisted into conversation history, call `.mark_as_temp()` to mark it as temporary:
+> If the appended content should only affect the current LLM request and should not be persisted into conversation history, call `.mark_as_temp()` to mark it as temporary (`>= v4.24.0`):
 >
 > ```python
 > req.extra_user_content_parts.append(
