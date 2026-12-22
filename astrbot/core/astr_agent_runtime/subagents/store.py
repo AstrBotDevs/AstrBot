@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Collection
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from time import time
@@ -138,9 +139,15 @@ class SubAgentStore:
         self.agents: dict[str, AgentRecord] = {}
         self._write_lock = asyncio.Lock()
 
-    async def load(self) -> None:
-        """Load session records without starting or replaying any agent execution."""
+    async def load(self, *, skip_ids: Collection[str] = ()) -> None:
+        """Load session records without starting or replaying any agent execution.
+
+        Args:
+            skip_ids: Agent IDs already active in memory that must not be overwritten.
+        """
         for row in await self.db.get_preferences(scope="subagent_session"):
+            if row.key in skip_ids:
+                continue
             try:
                 data = row.value
                 scope = AgentScope(
