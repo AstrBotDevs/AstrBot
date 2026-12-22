@@ -1224,6 +1224,45 @@ async def test_runner_builds_placeholder_for_unsupported_request_image(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("configured_modalities", [None, ["tool_use"]])
+async def test_runner_preserves_temp_content_part_marker_for_provider(
+    runner, tool_set, mock_hooks, configured_modalities
+):
+    provider = CapturingProvider(modalities=[])
+    provider.provider_config["modalities"] = configured_modalities
+    request = ProviderRequest(
+        prompt="hello",
+        func_tool=tool_set,
+        extra_user_content_parts=[
+            TextPart(text="temporary").mark_as_temp(),
+            TextPart(text="persistent"),
+        ],
+    )
+
+    await runner.reset(
+        provider=provider,
+        request=request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=MockToolExecutor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+
+    async for _ in runner.step_until_done(1):
+        pass
+
+    contexts = Provider._ensure_message_to_dicts(
+        provider, provider.received_contexts[0]
+    )
+    user_context = next(message for message in contexts if message["role"] == "user")
+    assert user_context["content"] == [
+        {"type": "text", "text": "hello"},
+        {"type": "text", "text": "temporary", "_no_save": True},
+        {"type": "text", "text": "persistent"},
+    ]
+
+
+@pytest.mark.asyncio
 async def test_runner_clears_tools_for_provider_without_tool_use(
     runner, provider_request, mock_hooks, mock_tool_executor
 ):

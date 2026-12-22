@@ -276,7 +276,9 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         Returns:
             The Responses payload and its chat-format source context.
         """
-        context_query = [dict(m) for m in self._ensure_message_to_dicts(contexts)]
+        context_query = self._strip_context_markers(
+            [dict(m) for m in self._ensure_message_to_dicts(contexts)]
+        )
         if prompt is not None:
             context_query.append(
                 await self.assemble_context(
@@ -286,10 +288,6 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                     extra_user_content_parts,
                 )
             )
-
-        for message in context_query:
-            if isinstance(message, dict):
-                message.pop("_no_save", None)
 
         if tool_calls_result:
             if isinstance(tool_calls_result, ToolCallsResult):

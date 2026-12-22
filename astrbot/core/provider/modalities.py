@@ -27,7 +27,7 @@ class ContextSanitizeStats:
 
 def _message_to_dict(message: dict[str, Any] | Message) -> dict[str, Any] | None:
     if isinstance(message, Message):
-        return dict(message.model_dump())
+        return dict(message.model_dump_for_context())
     if isinstance(message, dict):
         return dict(message)
     return None
@@ -93,7 +93,10 @@ def sanitize_contexts_by_modalities(
                         if not supports_image and part_type in {"image_url", "image"}:
                             removed_any_multimodal = True
                             stats.fixed_image_blocks += 1
-                            filtered_parts.append({"type": "text", "text": "[Image]"})
+                            placeholder = {"type": "text", "text": "[Image]"}
+                            if part.get("_no_save"):
+                                placeholder["_no_save"] = True
+                            filtered_parts.append(placeholder)
                             continue
                         if not supports_audio and part_type in {
                             "audio_url",
@@ -101,7 +104,10 @@ def sanitize_contexts_by_modalities(
                         }:
                             removed_any_multimodal = True
                             stats.fixed_audio_blocks += 1
-                            filtered_parts.append({"type": "text", "text": "[Audio]"})
+                            placeholder = {"type": "text", "text": "[Audio]"}
+                            if part.get("_no_save"):
+                                placeholder["_no_save"] = True
+                            filtered_parts.append(placeholder)
                             continue
                     filtered_parts.append(part)
                 if removed_any_multimodal:

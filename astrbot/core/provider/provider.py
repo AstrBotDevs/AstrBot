@@ -322,7 +322,7 @@ class Provider(AbstractProvider):
         dicts: list[dict] = []
         for message in messages:
             if isinstance(message, Message):
-                dicts.append(message.model_dump())
+                dicts.append(message.model_dump_for_context())
             elif "_turn_continuation" in message:
                 dicts.append(
                     {k: v for k, v in message.items() if k != "_turn_continuation"}
@@ -331,6 +331,34 @@ class Provider(AbstractProvider):
                 dicts.append(message)
 
         return dicts
+
+    @staticmethod
+    def _strip_context_markers(contexts: list[dict]) -> list[dict]:
+        """Copy provider contexts without internal temporary-content markers.
+
+        Args:
+            contexts: Provider-ready message dictionaries.
+
+        Returns:
+            Copied messages without ``_no_save`` markers on messages or parts.
+        """
+        cleaned: list[dict] = []
+        for message in contexts:
+            if not isinstance(message, dict):
+                cleaned.append(message)
+                continue
+            copied = dict(message)
+            copied.pop("_no_save", None)
+            content = copied.get("content")
+            if isinstance(content, list):
+                copied["content"] = [
+                    {k: v for k, v in part.items() if k != "_no_save"}
+                    if isinstance(part, dict)
+                    else part
+                    for part in content
+                ]
+            cleaned.append(copied)
+        return cleaned
 
     async def test(self, timeout: float = 45.0) -> None:
         # Health checks must fail fast on a single attempt rather than silently
