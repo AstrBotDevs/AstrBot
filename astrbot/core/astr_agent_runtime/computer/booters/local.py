@@ -41,8 +41,8 @@ from astrbot.core.utils.astrbot_path import (
 from astrbot.core.utils.runtime_env import resolve_windows_shell
 
 from ..olayer import FileSystemComponent, PythonComponent, ShellComponent
+from ..search_output import MAX_SEARCH_LINE_COLUMNS, bounded_join
 from .base import ComputerBooter
-from .shipyard_search_file_util import _MAX_SEARCH_LINE_COLUMNS, _truncate_long_lines
 
 _BLOCKED_COMMAND_PATTERNS = [
     " rm -rf ",
@@ -78,7 +78,10 @@ results = search(
     max_count=max_count,
     line_number=True,
 )
-sys.stdout.write("".join(results))
+for index, chunk in enumerate(results):
+    if index and (after_context or before_context):
+        print("--")
+    sys.stdout.write(chunk)
 """
 
 
@@ -87,34 +90,54 @@ def _is_safe_command(command: str) -> bool:
     return not any(pat in cmd for pat in _BLOCKED_COMMAND_PATTERNS)
 
 
-def _bounded_join(chunks: list[str], *, max_groups: int) -> tuple[str, bool]:
-    """Join ripgrep output chunks, stopping once `max_groups` are collected.
+def _search_with_rg(
+    command: list[str], result_limit: int, has_context: bool
+) -> dict[str, Any]:
+    # Drain stderr separately so diagnostic output cannot block stdout. The
+    # timeout also covers reads that block before rg finds its first match.
+    with (
+        tempfile.TemporaryFile() as errors,
+        subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors) as proc,
+    ):
+        assert proc.stdout is not None
+        timed_out = threading.Event()
 
-    `python_ripgrep.search()` returns one string per matched file, and ripgrep
-    separates match groups with a `--` line when context flags are used. Both
-    are bounded here before the caller ever joins the full result, so a broad
-    pattern cannot pull every match into memory before `result_limit` applies.
+        def expire() -> None:
+            timed_out.set()
+            proc.kill()
 
-    A `max_groups` below 1 means "no limit" and joins everything. Returns the
-    joined text and whether it was truncated.
-    """
-    if max_groups < 1:
-        return "".join(chunks), False
-
-    collected: list[str] = []
-    groups = 0
-    for chunk in chunks:
-        separators = chunk.count("\n--\n")
-        if separators:
-            groups += separators
-        else:
-            groups += 1
-        collected.append(chunk)
-        if groups >= max_groups:
-            # Hitting the cap means more matches may exist; ripgrep was asked
-            # for at most this many per file, so the caller cannot tell.
-            return "".join(collected), True
-    return "".join(collected), False
+        timer = threading.Timer(30, expire)
+        timer.start()
+        try:
+            content, truncated = bounded_join(
+                (
+                    _decode_bytes_with_fallback(line, preferred_encoding="utf-8")
+                    for line in proc.stdout
+                ),
+                max_groups=result_limit,
+                has_context=has_context,
+            )
+            if truncated:
+                return {"success": True, "content": content, "truncated": True}
+            code = proc.wait()
+            if timed_out.is_set():
+                raise subprocess.TimeoutExpired(command, 30)
+            if code in (0, 1):
+                return {"success": True, "content": content}
+            errors.seek(0)
+            error = _decode_bytes_with_fallback(
+                errors.read(8192), preferred_encoding="utf-8"
+            )
+            return {
+                "success": False,
+                "content": "",
+                "error": error.strip() or f"ripgrep exited with code {code}",
+                "exit_code": code,
+            }
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
 
 
 def _decode_bytes_with_fallback(
@@ -1201,14 +1224,26 @@ class LocalFileSystemComponent(FileSystemComponent):
         glob: str | None = None,
         after_context: int | None = None,
         before_context: int | None = None,
-        result_limit: int | None = None,
         sandboxed: bool = False,
         sandbox_root: str | None = None,
+        result_limit: int | None = None,
     ) -> dict[str, Any]:
         def _run() -> dict[str, Any]:
-            if not sandboxed and sys.version_info < (3, 14):
-                # -m bounds matches per file inside ripgrep; _bounded_join stops
-                # accumulating once result_limit groups are in hand.
+            has_context = bool(after_context or before_context)
+            # The Python binding materializes all matching files. Prefer streaming
+            # rg for limited local searches, without changing the sandbox runtime.
+            use_cli = sys.version_info >= (3, 14) or (
+                result_limit is not None and not sandboxed
+            )
+            rg_path = shutil.which("rg") if use_cli else None
+            use_binding = sys.version_info < (3, 14) and not rg_path
+            # A per-file match cap may split a single contiguous context group.
+            max_count = (
+                result_limit + 1
+                if result_limit is not None and not has_context
+                else None
+            )
+            if not sandboxed and use_binding:
                 search_kwargs: dict[str, Any] = {
                     "patterns": [pattern],
                     "paths": [path] if path else None,
@@ -1217,25 +1252,24 @@ class LocalFileSystemComponent(FileSystemComponent):
                     "before_context": before_context,
                     "line_number": True,
                 }
-                if result_limit is not None:
-                    # Cap per-file matches inside ripgrep. Use a small multiple
-                    # of result_limit so the global group count stays
-                    # meaningful: a hard 1x cap would make a truncated result
-                    # indistinguishable from a complete one.
-                    search_kwargs["max_count"] = result_limit * 4
+                if max_count is not None:
+                    search_kwargs["max_count"] = max_count
                 results = search(**search_kwargs)
-                content, truncated = _bounded_join(
-                    list(results), max_groups=result_limit or 0
+                content, truncated = bounded_join(
+                    results,
+                    max_groups=result_limit or 0,
+                    has_context=has_context,
+                    chunks_are_files=has_context,
                 )
                 payload: dict[str, Any] = {
                     "success": True,
-                    "content": _truncate_long_lines(content),
+                    "content": content,
                 }
                 if truncated:
                     payload["truncated"] = True
                 return payload
 
-            if sandboxed and sys.version_info < (3, 14):
+            if use_binding:
                 site_packages = str(
                     Path(python_ripgrep.__file__).resolve().parent.parent
                 )
@@ -1251,10 +1285,9 @@ class LocalFileSystemComponent(FileSystemComponent):
                     glob or "",
                     "" if after_context is None else str(after_context),
                     "" if before_context is None else str(before_context),
-                    "" if result_limit is None else str(result_limit * 4),
+                    "" if max_count is None else str(max_count),
                 ]
             else:
-                rg_path = shutil.which("rg")
                 if not rg_path:
                     return {
                         "success": False,
@@ -1273,7 +1306,7 @@ class LocalFileSystemComponent(FileSystemComponent):
                     # Clip over-long lines inside ripgrep so a single huge line
                     # never has to be materialised before truncation.
                     "--max-columns",
-                    str(_MAX_SEARCH_LINE_COLUMNS),
+                    str(MAX_SEARCH_LINE_COLUMNS),
                     "--max-columns-preview",
                     "-e",
                     pattern,
@@ -1284,8 +1317,8 @@ class LocalFileSystemComponent(FileSystemComponent):
                     command.extend(["-A", str(after_context)])
                 if before_context is not None:
                     command.extend(["-B", str(before_context)])
-                if result_limit is not None:
-                    command.extend(["-m", str(result_limit * 4)])
+                if max_count is not None:
+                    command.extend(["-m", str(max_count)])
                 command.extend(["--", path or "."])
             sandbox_workspace: Path | None = None
             if sandboxed:
@@ -1307,13 +1340,22 @@ class LocalFileSystemComponent(FileSystemComponent):
                             workspace_writable=False,
                         ),
                         timeout=30,
+                        **(
+                            {"output_limit": _LOCAL_SANDBOX_MAX_OUTPUT_BYTES}
+                            if result_limit is not None
+                            else {}
+                        ),
                     )
+                    if result.stdout_limited:
+                        return {
+                            "success": False,
+                            "content": "",
+                            "error": "Search output exceeded the sandbox limit. Narrow the search.",
+                        }
+                elif result_limit is not None:
+                    return _search_with_rg(command, result_limit, has_context)
                 else:
-                    result = subprocess.run(
-                        command,
-                        capture_output=True,
-                        timeout=30,
-                    )
+                    result = subprocess.run(command, capture_output=True, timeout=30)
             except (SandboxTimeoutError, subprocess.TimeoutExpired):
                 return {
                     "success": False,
@@ -1327,17 +1369,17 @@ class LocalFileSystemComponent(FileSystemComponent):
                     "error": f"Unable to start ripgrep: {exc}",
                 }
 
-            stdout = _decode_bytes_with_fallback(
-                result.stdout, preferred_encoding="utf-8"
-            )
             if result.returncode == 0:
-                content, truncated = _bounded_join(
-                    [stdout], max_groups=result_limit or 0
+                content, truncated = bounded_join(
+                    (
+                        _decode_bytes_with_fallback(
+                            result.stdout, preferred_encoding="utf-8"
+                        ),
+                    ),
+                    max_groups=result_limit or 0,
+                    has_context=has_context,
                 )
-                payload: dict[str, Any] = {
-                    "success": True,
-                    "content": _truncate_long_lines(content),
-                }
+                payload = {"success": True, "content": content}
                 if truncated:
                     payload["truncated"] = True
                 return payload

@@ -4,27 +4,7 @@ import shlex
 from typing import Any
 
 from ..olayer import ShellComponent
-
-_MAX_SEARCH_LINE_COLUMNS = 1000
-
-
-def _truncate_long_lines(text: str) -> str:
-    output_lines: list[str] = []
-    for line in text.splitlines(keepends=True):
-        line_ending = ""
-        line_body = line
-        if line.endswith("\r\n"):
-            line_body = line[:-2]
-            line_ending = "\r\n"
-        elif line.endswith("\n") or line.endswith("\r"):
-            line_body = line[:-1]
-            line_ending = line[-1]
-
-        if len(line_body) > _MAX_SEARCH_LINE_COLUMNS:
-            line_body = line_body[:_MAX_SEARCH_LINE_COLUMNS]
-
-        output_lines.append(f"{line_body}{line_ending}")
-    return "".join(output_lines)
+from ..search_output import MAX_SEARCH_LINE_COLUMNS, bounded_join
 
 
 def _build_rg_command(
@@ -41,7 +21,7 @@ def _build_rg_command(
         "--color=never",
         "-n",
         "--max-columns",
-        str(_MAX_SEARCH_LINE_COLUMNS),
+        str(MAX_SEARCH_LINE_COLUMNS),
         "-e",
         pattern,
     ]
@@ -92,6 +72,13 @@ def build_search_command(
     before_context: int | None,
     result_limit: int | None = None,
 ) -> str:
+    # Probe one extra match so GrepTool can distinguish exact and truncated
+    # results. With context, many matches can belong to a single group.
+    max_count = (
+        result_limit + 1
+        if result_limit is not None and not (after_context or before_context)
+        else None
+    )
     rg_command = _quote_command(
         _build_rg_command(
             pattern=pattern,
@@ -99,7 +86,7 @@ def build_search_command(
             glob=glob,
             after_context=after_context,
             before_context=before_context,
-            result_limit=result_limit,
+            result_limit=max_count,
         )
     )
     grep_command = _quote_command(
@@ -109,7 +96,7 @@ def build_search_command(
             glob=glob,
             after_context=after_context,
             before_context=before_context,
-            result_limit=result_limit,
+            result_limit=max_count,
         )
     )
     return (
@@ -132,6 +119,7 @@ async def search_files_via_shell(
     glob: str | None = None,
     after_context: int | None = None,
     before_context: int | None = None,
+    result_limit: int | None = None,
     timeout: int = 30,
 ) -> dict[str, Any]:
     command = build_search_command(
@@ -140,13 +128,21 @@ async def search_files_via_shell(
         glob=glob,
         after_context=after_context,
         before_context=before_context,
+        result_limit=result_limit,
     )
     result = await shell.exec(command, timeout=timeout)
-    stdout = _truncate_long_lines(str(result.get("stdout", "") or ""))
     stderr = str(result.get("stderr", "") or "")
     exit_code = result.get("exit_code")
     if exit_code in (0, None):
-        return {"success": True, "content": stdout}
+        content, truncated = bounded_join(
+            (str(result.get("stdout") or ""),),
+            max_groups=result_limit or 0,
+            has_context=bool(after_context or before_context),
+        )
+        payload = {"success": True, "content": content}
+        if truncated:
+            payload["truncated"] = True
+        return payload
     if exit_code == 1:
         return {"success": True, "content": ""}
     return {

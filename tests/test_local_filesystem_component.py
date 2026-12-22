@@ -324,20 +324,42 @@ def test_local_file_system_component_handles_search_timeout(monkeypatch):
     }
 
 
-def test_local_file_system_component_bounds_search_before_joining(monkeypatch):
-    """A broad pattern must not pull every match into memory first.
+def test_local_file_system_component_preserves_legacy_sandbox_position(
+    monkeypatch, tmp_path: Path
+):
+    class FakeSandbox:
+        def run(self, argv, spec, *, timeout=None, **_kwargs):
+            assert spec.workspace == tmp_path
+            return process_sandbox.SandboxRunResult(
+                returncode=0,
+                stdout=b"inside.txt:1:needle\n",
+                stderr=b"",
+            )
 
-    The regression is about work done before `result_limit` applies, so the
-    assertion is on what reaches the backend and on the joined payload size,
-    not on the number of returned groups.
-    """
+    monkeypatch.setattr(local_booter.sys, "version_info", (3, 13))
+    monkeypatch.setattr(local_booter, "create_process_sandbox", lambda: FakeSandbox())
+
+    result = asyncio.run(
+        LocalFileSystemComponent().search_files(
+            "needle", None, None, None, None, True, sandbox_root=str(tmp_path)
+        )
+    )
+
+    assert result == {"success": True, "content": "inside.txt:1:needle\n"}
+
+
+def test_local_file_system_component_bounds_search_before_joining(monkeypatch):
     calls = []
 
     def fake_search(**kwargs):
         calls.append(kwargs)
-        # Simulate 50 matched files; only a bounded prefix may reach the caller.
-        return [f"file-{index}.py:1:needle\n" for index in range(50)]
+        yield "first.py:1:needle\nfirst.py:2:needle\n"
+        yield "second.py:1:needle\nsecond.py:2:needle\n"
+        pytest.fail(
+            "consumed more than the one extra match needed to detect truncation"
+        )
 
+    monkeypatch.setattr(local_booter.shutil, "which", lambda _: None)
     monkeypatch.setattr(local_booter.sys, "version_info", (3, 13))
     monkeypatch.setattr(local_booter, "search", fake_search)
     monkeypatch.setattr(
@@ -351,8 +373,7 @@ def test_local_file_system_component_bounds_search_before_joining(monkeypatch):
     )
 
     assert result["success"] is True
-    # -m was pushed down into ripgrep instead of filtering afterwards.
-    assert calls[0]["max_count"] == 12
-    # The payload stops at result_limit groups rather than all 50 files.
+    # -m asks ripgrep for one extra result so truncation can be confirmed.
+    assert calls[0]["max_count"] == 4
     assert result["content"].count("needle") == 3
     assert result.get("truncated") is True

@@ -609,6 +609,7 @@ class _PosixShellFileSystem(FileSystemComponent):
         glob: str | None = None,
         after_context: int | None = None,
         before_context: int | None = None,
+        result_limit: int | None = None,
     ) -> dict[str, Any]:
         search_path = path or "."
         if error := self._ensure_posix(search_path):
@@ -620,6 +621,7 @@ class _PosixShellFileSystem(FileSystemComponent):
             glob=glob,
             after_context=after_context,
             before_context=before_context,
+            result_limit=result_limit,
         )
 
 
