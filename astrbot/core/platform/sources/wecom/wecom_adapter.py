@@ -2,13 +2,17 @@ import asyncio
 import os
 import time
 import uuid
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, cast, override
 from urllib.parse import unquote
 
+import requests
 from fastapi.responses import Response as FastAPIResponse
-from requests import Response
 from wechatpy.enterprise import WeChatClient, parse_message
 from wechatpy.enterprise.crypto import WeChatCrypto
 from wechatpy.enterprise.messages import ImageMessage, TextMessage, VoiceMessage
@@ -25,7 +29,7 @@ from astrbot.api.platform import (
     PlatformMetadata,
     register_platform_adapter,
 )
-from astrbot.core import logger
+from astrbot.core import logger, sp
 from astrbot.core.platform.astr_message_event import MessageSesion
 from astrbot.core.platform.button_interaction import decode_button_callback_async
 from astrbot.core.platform.webhook_server import FastAPIWebhookServer
@@ -40,6 +44,10 @@ from astrbot.core.utils.webhook_utils import log_webhook_info
 from .wecom_event import WecomPlatformEvent
 from .wecom_kf import WeChatKF
 from .wecom_kf_message import WeChatKFMessage
+
+
+def _stripped(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
 
 
 def _extract_wecom_media_filename(disposition: str | None) -> str | None:
@@ -139,13 +147,8 @@ class WecomServer:
         except InvalidSignatureException:
             logger.error("解密失败，签名异常，请检查配置。")
             raise
-        else:
-            msg = cast(BaseMessage, parse_message(xml))
-            logger.info(f"解析成功: {msg}")
-
-            if self.callback:
-                await self.callback(msg)
-
+        if self.callback:
+            await self.callback(cast(BaseMessage, parse_message(xml)))
         return "success"
 
     async def start_polling(self) -> None:
@@ -162,10 +165,18 @@ class WecomServer:
         await self.shutdown_event.wait()
 
 
+@dataclass
+class _KFState:
+    cutoff: int | None
+    cursor: str | None = None
+    dirty: bool = False
+    pending_token: str = ""
+    task: asyncio.Task[None] | None = None
+    msgids: OrderedDict[str, None] = field(default_factory=OrderedDict)
+
+
 @register_platform_adapter("wecom", "wecom 适配器", support_streaming_message=False)
 class WecomPlatformAdapter(Platform):
-    WECHAT_KF_TEXT_CONTENT_DEDUP_TTL_SECONDS = 15
-
     def __init__(
         self,
         platform_config: dict,
@@ -191,13 +202,20 @@ class WecomPlatformAdapter(Platform):
             self.api_base_url += "/"
 
         self.server = WecomServer(self._event_queue, self.config)
+        self.server.callback = self._on_message
         self.agent_id: str | None = None
-        self._wechat_kf_seen_text_messages: dict[str, float] = {}
+        self._kf_states: dict[str, _KFState] = {}
+        self._executor = ThreadPoolExecutor(max_workers=1)
+        self._wechat_kf_seen_text_messages: dict[tuple[str, str, str], float] = {}
 
         self.client = WeChatClient(
             self.config["corpid"].strip(),
             self.config["secret"].strip(),
+            timeout=(5, 15),
         )
+        # wechatpy's _fetch_access_token bypasses the client timeout.
+        http = self.client._http
+        http.request = partial(http.request, timeout=self.client.timeout)
 
         # 微信客服
         self.kf_name = self.config.get("kf_name", None)
@@ -210,54 +228,147 @@ class WecomPlatformAdapter(Platform):
 
         self.client.__setattr__("API_BASE_URL", self.api_base_url)
 
-        async def callback(msg: BaseMessage) -> None:
-            if msg.type == "unknown" and msg._data["Event"] == "kf_msg_or_event":
-
-                def get_latest_msg_item() -> dict | None:
-                    token = msg._data["Token"]
-                    kfid = msg._data["OpenKfId"]
-                    has_more = 1
-                    ret = {}
-                    while has_more:
-                        ret = self.wechat_kf_api.sync_msg(token, kfid)
-                        has_more = ret["has_more"]
-                    msg_list = ret.get("msg_list", [])
-                    if msg_list:
-                        return msg_list[-1]
-                    return None
-
-                msg_new = await asyncio.get_running_loop().run_in_executor(
-                    None,
-                    get_latest_msg_item,
-                )
-                if msg_new:
-                    await self.convert_wechat_kf_message(msg_new)
-                return
+    async def _on_message(self, msg: BaseMessage) -> None:
+        data = getattr(msg, "_data", None)
+        if not isinstance(data, dict):
+            return
+        if msg.type != "unknown" or data.get("Event") != "kf_msg_or_event":
             await self.convert_message(msg)
+            return
+        if not self.kf_name or self.server.shutdown_event.is_set():
+            return
+        kfid = _stripped(data.get("OpenKfId"))
+        token = _stripped(data.get("Token"))
+        if not kfid or not token:
+            return
 
-        self.server.callback = callback
+        state = self._kf_states.get(kfid)
+        if state is None:
+            now = int(time.time())
+            try:
+                created = int(str(data.get("CreateTime")))
+            except ValueError:
+                created = now
+            if not 0 < created <= now + 300:
+                created = now
+            state = self._kf_states[kfid] = _KFState(cutoff=created - 60)
+        state.pending_token = token
+        if state.task is None:
+            state.task = asyncio.create_task(self._kf_worker(kfid, state))
 
-    def _is_duplicate_wechat_kf_text_message(self, session_id: str, text: str) -> bool:
-        normalized_text = text.strip()
-        if not normalized_text:
-            return False
-
-        now = time.monotonic()
-        expired_keys = [
-            key
-            for key, expires_at in self._wechat_kf_seen_text_messages.items()
-            if expires_at <= now
-        ]
-        for key in expired_keys:
-            self._wechat_kf_seen_text_messages.pop(key, None)
-
-        dedup_key = f"{session_id}:{normalized_text}"
-        if dedup_key in self._wechat_kf_seen_text_messages:
-            return True
-        self._wechat_kf_seen_text_messages[dedup_key] = (
-            now + self.WECHAT_KF_TEXT_CONTENT_DEDUP_TTL_SECONDS
+    def _run_api(self, func: Callable, *args: Any) -> asyncio.Future:
+        return asyncio.get_running_loop().run_in_executor(
+            getattr(self, "_executor", None), func, *args
         )
-        return False
+
+    async def _kf_worker(self, kfid: str, state: _KFState) -> None:
+        try:
+            while state.pending_token:
+                token, state.pending_token = state.pending_token, ""
+                cursors: set[str] = set()
+                for delay in (0, 1, 2, 4):
+                    if delay and not state.pending_token:
+                        await asyncio.sleep(delay)
+                    if state.pending_token:
+                        break
+                    try:
+                        await self._sync_pages(kfid, token, state, cursors)
+                        break
+                    except Exception as exc:
+                        logger.warning("WeChat KF sync failed for %s: %s", kfid, exc)
+        finally:
+            # No await between checking for a new token and releasing the worker.
+            state.task = None
+
+    async def _sync_pages(
+        self, kfid: str, token: str, state: _KFState, cursors: set[str]
+    ) -> None:
+        key = ("wecom_kf", f"{self.meta().id}:{self.client.corp_id}", f"cursor:{kfid}")
+        if state.cursor is None:
+            saved = await sp.get_async(*key)
+            if isinstance(saved, dict) and isinstance(saved.get("cursor"), str):
+                state.cursor = saved["cursor"]
+                cutoff = saved.get("cutoff")
+                state.cutoff = cutoff if type(cutoff) is int else None
+            else:
+                state.cursor, state.dirty = "", True
+
+        more = True
+        while True:
+            # A failed put is visible through get_async. Retry it before fetching.
+            if state.dirty:
+                await sp.put_async(
+                    *key, {"cursor": state.cursor, "cutoff": state.cutoff}
+                )
+                state.dirty = False
+            if not more:
+                return
+
+            if state.cursor:
+                cursors.add(state.cursor)
+            page = await self._run_api(
+                self.wechat_kf_api.sync_msg, token, kfid, state.cursor
+            )
+            match page:
+                case {"has_more": int(more), "msg_list": list(items)} if more in (0, 1):
+                    cursor = page.get("next_cursor", "")
+                case _:
+                    logger.warning("Invalid WeChat KF page for %s", kfid)
+                    return
+            if (
+                not isinstance(cursor, str)
+                or (more and not cursor)
+                or ((more or cursor != state.cursor) and cursor in cursors)
+            ):
+                logger.warning("Invalid WeChat KF cursor for %s", kfid)
+                return
+
+            error = None
+            for item in items:
+                if not isinstance(item, dict) or item.get("origin") != 3:
+                    continue
+                account = item.get("open_kfid") or item.get("OpenKfId")
+                user = _stripped(item.get("external_userid"))
+                if not user or _stripped(account) not in ("", kfid):
+                    continue
+                sent = item.get("send_time")
+                if state.cutoff is not None and (
+                    type(sent) is not int or sent < state.cutoff
+                ):
+                    continue
+                msgid = _stripped(item.get("msgid"))
+                if msgid in state.msgids:
+                    continue
+                try:
+                    message = await self.convert_wechat_kf_message(
+                        {**item, "open_kfid": kfid}
+                    )
+                except Exception as exc:
+                    error = exc
+                    continue
+                if message is not None and msgid:
+                    state.msgids[msgid] = None
+                    if len(state.msgids) > 2048:
+                        state.msgids.popitem(last=False)
+
+            if error is not None:
+                raise error
+            if not cursor:
+                return
+            next_cutoff = None if not more else state.cutoff
+            if (cursor, next_cutoff) != (state.cursor, state.cutoff):
+                state.cursor, state.cutoff, state.dirty = cursor, next_cutoff, True
+
+    def _download_media(self, media_id: str) -> requests.Response:
+        resp = requests.get(
+            self.client.media.get_url(media_id), timeout=self.client.timeout
+        )
+        resp.raise_for_status()
+        if resp.headers.get("Content-Type", "").lower().startswith("application/json"):
+            payload = resp.json()
+            if isinstance(payload, dict) and payload.get("errcode", 0) != 0:
+                raise RuntimeError(f"WeChat KF media error: {payload['errcode']}")
+        return resp
 
     @override
     async def send_by_session(
@@ -301,15 +412,10 @@ class WecomPlatformAdapter(Platform):
 
     @override
     async def run(self) -> None:
-        loop = asyncio.get_running_loop()
         if self.kf_name:
             try:
-                acc_list = (
-                    await loop.run_in_executor(
-                        None,
-                        self.wechat_kf_api.get_account_list,
-                    )
-                ).get("account_list", [])
+                accounts = await self._run_api(self.wechat_kf_api.get_account_list)
+                acc_list = accounts.get("account_list", [])
                 logger.debug(f"获取到微信客服列表: {acc_list!s}")
                 for acc in acc_list:
                     name = acc.get("name", None)
@@ -319,14 +425,12 @@ class WecomPlatformAdapter(Platform):
                     if not open_kfid:
                         logger.error("获取微信客服失败，open_kfid 为空。")
                     logger.debug(f"Found open_kfid: {open_kfid!s}")
-                    kf_url = (
-                        await loop.run_in_executor(
-                            None,
-                            self.wechat_kf_api.add_contact_way,
-                            open_kfid,
-                            "astrbot_placeholder",
-                        )
-                    ).get("url", "")
+                    contact = await self._run_api(
+                        self.wechat_kf_api.add_contact_way,
+                        open_kfid,
+                        "astrbot_placeholder",
+                    )
+                    kf_url = contact.get("url", "")
                     logger.info(
                         f"请打开以下链接，在微信扫码以获取客服微信: https://api.cl2wm.cn/api/qrcode/code?text={kf_url}",
                     )
@@ -418,11 +522,7 @@ class WecomPlatformAdapter(Platform):
             abm.session_id = abm.sender.user_id
             abm.raw_message = msg
         elif isinstance(msg, VoiceMessage):
-            resp: Response = await asyncio.get_running_loop().run_in_executor(
-                None,
-                self.client.media.download,
-                msg.media_id,
-            )
+            resp = await self._run_api(self._download_media, msg.media_id)
             temp_dir = get_astrbot_temp_path()
             path = os.path.join(temp_dir, f"wecom_{msg.media_id}.amr")
             await asyncio.to_thread(Path(path).write_bytes, resp.content)
@@ -461,7 +561,14 @@ class WecomPlatformAdapter(Platform):
 
     async def convert_wechat_kf_message(self, msg: dict) -> AstrBotMessage | None:
         msgtype = msg.get("msgtype")
-        external_userid = cast(str, msg.get("external_userid"))
+        if msgtype not in ("text", "image", "voice", "file"):
+            logger.warning("Unsupported WeChat KF message type: %s", msgtype)
+            return None
+        body = msg.get(msgtype)
+        external_userid = _stripped(msg.get("external_userid"))
+        if not external_userid or not isinstance(body, dict):
+            return None
+        msgid = _stripped(msg.get("msgid"))
         abm = AstrBotMessage()
         abm.raw_message = msg
         abm.raw_message["_wechat_kf_flag"] = None  # 方便处理
@@ -469,12 +576,12 @@ class WecomPlatformAdapter(Platform):
         abm.sender = MessageMember(external_userid, external_userid)
         abm.session_id = external_userid
         abm.type = MessageType.FRIEND_MESSAGE
-        abm.message_id = msg.get("msgid", uuid.uuid4().hex[:8])
+        abm.message_id = msgid or uuid.uuid4().hex[:8]
         abm.message_str = ""
+        cache = getattr(self, "_wechat_kf_seen_text_messages", {})
+        text_key = None
         if msgtype == "text":
-            text_data = msg.get("text", {})
-            text = text_data.get("content", "").strip()
-            menu_id = text_data.get("menu_id")
+            menu_id = body.get("menu_id")
             if isinstance(menu_id, str) and menu_id:
                 try:
                     action_id, data = await decode_button_callback_async(
@@ -503,82 +610,50 @@ class WecomPlatformAdapter(Platform):
                     abm.message_str = action_id
                     await self.handle_msg(abm)
                     return abm
-            if self._is_duplicate_wechat_kf_text_message(abm.session_id, text):
-                logger.debug(
-                    "忽略 15 秒内重复微信客服文本消息 session_id=%s text=%s",
-                    abm.session_id,
-                    text,
-                )
-                return None
+            text = _stripped(body.get("content"))
+            if not msgid and text:
+                text_key = (abm.self_id, external_userid, text)
+                now = time.monotonic()
+                for key in [k for k, expiry in cache.items() if expiry <= now]:
+                    del cache[key]
+                if text_key in cache:
+                    return None
             abm.message = [Plain(text=text)]
             abm.message_str = text
-        elif msgtype == "image":
-            media_id = msg.get("image", {}).get("media_id", "")
-            resp: Response = await asyncio.get_running_loop().run_in_executor(
-                None,
-                self.client.media.download,
-                media_id,
-            )
-            temp_dir = get_astrbot_temp_path()
-            mime_type = await detect_image_mime_type_async(
-                resp.content,
-                default_mime_type=None,
-            )
-            suffix = MEDIA_MIME_EXTENSIONS.get(mime_type or "", ".jpg")
-            path = os.path.join(temp_dir, f"weixinkefu_{media_id}{suffix}")
-            await asyncio.to_thread(Path(path).write_bytes, resp.content)
-            abm.message = [Image(file=path, url=path)]
-        elif msgtype == "voice":
-            media_id = msg.get("voice", {}).get("media_id", "")
-            resp: Response = await asyncio.get_running_loop().run_in_executor(
-                None,
-                self.client.media.download,
-                media_id,
-            )
-
-            temp_dir = get_astrbot_temp_path()
-            path = os.path.join(temp_dir, f"weixinkefu_{media_id}.amr")
-            await asyncio.to_thread(Path(path).write_bytes, resp.content)
-
-            try:
-                path_wav = await MediaResolver(
-                    path,
-                    media_type="audio",
-                    default_suffix=".wav",
-                ).to_path(target_format="wav")
-            except Exception as e:
-                logger.error(f"转换音频失败: {e}。如果没有安装 ffmpeg 请先安装。")
-                path_wav = path
-                return
-
-            abm.message = [Record(file=path_wav, url=path_wav)]
-        elif msgtype == "file":
-            media_id = msg.get("file", {}).get("media_id", "")
-            if not media_id:
-                logger.warning(f"微信客服文件消息缺少 media_id: {msg}")
-                return
-
-            resp: Response = await asyncio.get_running_loop().run_in_executor(
-                None,
-                self.client.media.download,
-                media_id,
-            )
-
-            file_name = (
-                _extract_wecom_media_filename(
-                    resp.headers.get("Content-Disposition"),
-                )
-                or f"weixinkefu_{media_id}.bin"
-            )
-            temp_dir = Path(get_astrbot_temp_path())
-            file_path = temp_dir / f"weixinkefu_{uuid.uuid4().hex}_{file_name}"
-            file_path.write_bytes(resp.content)
-
-            abm.message = [File(name=file_name, file=str(file_path))]
         else:
-            logger.warning(f"未实现的微信客服消息事件: {msg}")
-            return
+            media_id = _stripped(body.get("media_id"))
+            if not media_id:
+                return None
+            resp = await self._run_api(self._download_media, media_id)
+            temp_dir = Path(get_astrbot_temp_path())
+            if msgtype == "image":
+                mime = await detect_image_mime_type_async(resp.content)
+                suffix = MEDIA_MIME_EXTENSIONS.get(mime or "", ".jpg")
+                path = temp_dir / f"weixinkefu_{media_id}{suffix}"
+                await asyncio.to_thread(path.write_bytes, resp.content)
+                abm.message = [Image(file=str(path), url=str(path))]
+            elif msgtype == "voice":
+                path = temp_dir / f"weixinkefu_{media_id}.amr"
+                await asyncio.to_thread(path.write_bytes, resp.content)
+                try:
+                    wav = await MediaResolver(
+                        str(path), media_type="audio", default_suffix=".wav"
+                    ).to_path(target_format="wav")
+                except Exception as exc:
+                    logger.error(f"转换音频失败: {exc}。如果没有安装 ffmpeg 请先安装。")
+                    return None
+                abm.message = [Record(file=wav, url=wav)]
+            else:
+                name = _extract_wecom_media_filename(
+                    resp.headers.get("Content-Disposition")
+                )
+                name = name or f"weixinkefu_{media_id}.bin"
+                path = temp_dir / f"weixinkefu_{uuid.uuid4().hex}_{name}"
+                await asyncio.to_thread(path.write_bytes, resp.content)
+                abm.message = [File(name=name, file=str(path))]
         await self.handle_msg(abm)
+        if text_key:
+            cache[text_key] = time.monotonic() + 15
         return abm
 
     def create_event(self, message: AstrBotMessage) -> WecomPlatformEvent:
@@ -606,6 +681,11 @@ class WecomPlatformAdapter(Platform):
 
     async def terminate(self) -> None:
         self.server.shutdown_event.set()
+        tasks = [state.task for state in self._kf_states.values() if state.task]
+        for task in tasks:
+            task.cancel()
+        self._executor.shutdown(wait=False, cancel_futures=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
         try:
             await self.server.server.shutdown()
         except Exception as _:
