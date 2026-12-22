@@ -284,16 +284,14 @@ class SkillsService:
             include_same_names=True,
         )
         plugin_display_names = {}
-        plugin_activation_by_root_name = {}
+        plugins_by_root = {}
         for plugin in self.core_lifecycle.plugin_manager.context.get_all_stars():
             display_name = str(plugin.display_name or plugin.name or "").strip()
             for plugin_name in (plugin.name, plugin.root_dir_name):
                 if plugin_name:
                     plugin_display_names[str(plugin_name)] = display_name
             if plugin.root_dir_name:
-                plugin_activation_by_root_name[str(plugin.root_dir_name)] = bool(
-                    plugin.activated
-                )
+                plugins_by_root[str(plugin.root_dir_name)] = plugin
 
         serialized_skills = []
         for skill in skills:
@@ -302,11 +300,12 @@ class SkillsService:
                 "resource": skill.resource_ref.metadata(),
             }
             if skill.source_type == "plugin":
-                plugin_active = plugin_activation_by_root_name.get(
-                    skill.plugin_name,
-                    False,
+                owner = plugins_by_root.get(skill.plugin_name)
+                skill_data["plugin_active"] = bool(owner and owner.activated)
+                # Profile plugin lists use registered names, not skill directory names.
+                skill_data["plugin_config_name"] = (
+                    owner.name if owner and not owner.reserved else None
                 )
-                skill_data["plugin_active"] = plugin_active
                 skill_data["plugin_display_name"] = plugin_display_names.get(
                     skill.plugin_name,
                     "",

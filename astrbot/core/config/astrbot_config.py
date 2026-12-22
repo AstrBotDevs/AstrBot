@@ -18,6 +18,7 @@ from astrbot.core.utils.auth_password import (
 from astrbot.core.utils.migra_helper import migrate_config_on_load
 
 from .default import DEFAULT_CONFIG, DEFAULT_VALUE_MAP
+from .skill_selection import validate_skill_set
 
 ASTRBOT_CONFIG_PATH = os.path.join(get_astrbot_data_path(), "cmd_config.json")
 DASHBOARD_INITIAL_PASSWORD_ENV = "ASTRBOT_DASHBOARD_INITIAL_PASSWORD"
@@ -111,6 +112,14 @@ class AstrBotConfig(dict):
             permissions["admin"]["filesystem_scope"] = "host"
             provider_settings["computer_use_local_permissions"] = permissions
             config_migrated = True
+        if default_config is DEFAULT_CONFIG and "skill_set" in conf:
+            try:
+                validate_skill_set(conf["skill_set"])
+            except ValueError as exc:
+                # Default filling would otherwise turn an explicit null into ["*"].
+                logger.warning("Disabling profile skills in %s: %s", config_path, exc)
+                conf["skill_set"] = []
+                config_migrated = True
         # 检查配置完整性，并插入
         has_new = self.check_config_integrity(default_config, conf, schema=schema)
         has_new |= config_migrated

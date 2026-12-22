@@ -1217,6 +1217,13 @@
   },
   "plugin_group": {
     "name": "插件",
+    "skills": {
+      "description": "技能",
+      "skill_set": {
+        "description": "可用技能",
+        "hint": "默认或全选时自动包含以后新增的技能。取消所有勾选即停用本地和插件技能。全局开关、所属插件和人格的限制仍然生效。"
+      }
+    },
     "plugin": {
       "description": "插件",
       "plugin_set": {

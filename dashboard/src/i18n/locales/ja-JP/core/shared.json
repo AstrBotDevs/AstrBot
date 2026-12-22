@@ -18,6 +18,10 @@
     "documentCount": "{count} 件のドキュメント",
     "chunkCount": "{count} 件のチャンク"
   },
+  "skillSetSelector": {
+    "inactive": "無効",
+    "missing": "見つかりません"
+  },
   "pluginSetSelector": {
     "title": "プラグイン",
     "subtitle": "現在の設定ファイルで使用できるプラグインを選択します。",

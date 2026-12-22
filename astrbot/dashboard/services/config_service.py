@@ -24,6 +24,7 @@ from astrbot.core.config.default import (
     get_local_permission_defaults,
 )
 from astrbot.core.config.i18n_utils import ConfigMetadataI18n
+from astrbot.core.config.skill_selection import validate_skill_set
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db import BaseDatabase
 from astrbot.core.platform.register import platform_cls_map, platform_registry
@@ -327,6 +328,11 @@ def validate_config(
                 )
 
     if is_core:
+        if "skill_set" in data:
+            try:
+                validate_skill_set(data["skill_set"])
+            except ValueError as exc:
+                errors.append(str(exc))
         meta_all = {
             **schema["platform_group"]["metadata"],
             **schema["provider_group"]["metadata"],
@@ -541,7 +547,10 @@ def save_config(
         ValueError: If configuration validation fails.
     """
     if is_core:
+        current_config = dict(config)
         post_config["agent"] = normalize_agent(post_config.get("agent"))
+        if "skill_set" not in post_config and "skill_set" in current_config:
+            post_config["skill_set"] = copy.deepcopy(current_config["skill_set"])
 
     try:
         if is_core:
@@ -565,7 +574,7 @@ def save_config(
         raise ValueError(f"格式校验未通过: {errors}")
 
     if is_core:
-        _log_computer_config_changes(dict(config), post_config)
+        _log_computer_config_changes(current_config, post_config)
     config.save_config(post_config)
 
 

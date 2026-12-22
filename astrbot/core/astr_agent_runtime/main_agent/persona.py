@@ -203,16 +203,18 @@ async def apply_skills(
     skill_manager = None
     try:
         skill_manager = SkillManager()
-        skills = skill_manager.list_skills(
+        candidates = skill_manager.list_skills(
             active_only=True, runtime=runtime, include_same_names=True
         )
         if plugin_skills is not None:
-            skills = sorted(
-                [skill for skill in skills if skill.source_type != "plugin"]
-                + list(plugin_skills),
-                key=lambda skill: skill.name,
-            )
-        skills = plugins.filter_skills(skills, cfg)
+            # The parent grants access by identity. Paths and availability can change.
+            authorized = {skill.resource_ref for skill in plugin_skills if skill.active}
+            candidates = [
+                skill
+                for skill in candidates
+                if skill.source_type != "plugin" or skill.resource_ref in authorized
+            ]
+        skills = plugins.filter_skills(candidates, cfg)
     except Exception:
         logger.exception("Failed to list skills while preparing LLM request.")
     workspace_skills: list[SkillInfo] = []

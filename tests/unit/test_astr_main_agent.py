@@ -914,6 +914,64 @@ class TestApplyFileExtract:
 class TestEnsurePersonaAndSkills:
     """Tests for _ensure_persona_and_skills function."""
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("skill_set", "expected"),
+        [
+            (["plugin/author%2Fdemo/skills/shared"], "Plugin copy"),
+            (["skills/shared"], "Local copy"),
+            ([], None),
+            (["*", "skills/shared"], None),
+        ],
+    )
+    async def test_profile_selects_skill_by_source_without_limiting_sandbox_presets(
+        self, mock_event, mock_context, monkeypatch, skill_set, expected
+    ):
+        """A legacy persona name cannot restore the wrong source or bypass a profile."""
+        plugin = StarMetadata(
+            name="Demo", author="Author", root_dir_name="demo", activated=True
+        )
+        monkeypatch.setattr(plugins_build, "star_registry", [plugin])
+        config = ama.MainAgentBuildConfig.from_config(
+            {
+                "skill_set": skill_set,
+                "provider_settings": {"computer_use_runtime": "sandbox"},
+            }
+        )
+        req = ProviderRequest()
+        with patch.object(persona_build, "SkillManager") as manager:
+            manager.return_value.list_skills.return_value = [
+                SkillInfo(
+                    "shared", "Local copy", "local/SKILL.md", True, source_type="both"
+                ),
+                SkillInfo(
+                    "shared",
+                    "Plugin copy",
+                    "plugin/SKILL.md",
+                    True,
+                    source_type="plugin",
+                    plugin_name="demo",
+                    plugin_id=plugin.plugin_id,
+                ),
+                SkillInfo(
+                    "preset",
+                    "Sandbox preset",
+                    "preset/SKILL.md",
+                    True,
+                    source_type="sandbox_only",
+                ),
+            ]
+            await persona_build.apply_skills(
+                req,
+                config.provider_settings,
+                mock_context,
+                mock_event,
+                allowed_skills=["shared"],
+            )
+        for description in ("Local copy", "Plugin copy"):
+            assert (description in req.system_prompt) == (description == expected)
+        assert "Sandbox preset" in req.system_prompt
+
     def test_filter_plugin_skills_uses_current_config_plugin_set(self, monkeypatch):
         monkeypatch.setattr(
             plugins_build,
@@ -1442,6 +1500,11 @@ class TestEnsurePersonaAndSkills:
         )
         monkeypatch.setattr(
             "astrbot.core.skills.skill_manager.get_astrbot_plugin_path",
+            lambda: str(plugins_dir),
+        )
+        # A dashboard test may have registered the bundled plugin's skills.
+        monkeypatch.setattr(
+            "astrbot.core.skills.skill_manager.get_astrbot_builtin_plugin_path",
             lambda: str(plugins_dir),
         )
 

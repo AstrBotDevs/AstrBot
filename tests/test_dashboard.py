@@ -134,6 +134,7 @@ def test_skills_service_marks_inactive_plugin_skills(monkeypatch):
         "inactive-plugin-skill",
     ]
     assert result["skills"][1]["plugin_display_name"] == "Active Plugin"
+    assert result["skills"][1]["plugin_config_name"] == "active"
     assert result["skills"][1]["plugin_active"] is True
     assert result["skills"][2]["plugin_display_name"] == "Inactive Plugin"
     assert result["skills"][2]["plugin_active"] is False

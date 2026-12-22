@@ -62,8 +62,12 @@ def _alias_error(message: str):
     return error(message)
 
 
-def _model_dict(payload) -> dict[str, Any]:
-    return payload.model_dump(exclude_none=True)
+def _model_dict(payload: ConfigContentRequest) -> dict[str, Any]:
+    config = payload.model_dump(exclude_none=True)
+    # Explicit null is invalid. Only omission preserves the current selection.
+    if "skill_set" in payload.model_fields_set:
+        config["skill_set"] = payload.skill_set
+    return config
 
 
 def _can_edit_admin_ids(auth: AuthContext) -> bool:
