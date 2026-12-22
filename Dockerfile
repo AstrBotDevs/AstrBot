@@ -1,12 +1,25 @@
-FROM --platform=$BUILDPLATFORM python:3.12-slim-bookworm AS version
+ARG PYTHON_VERSION=3.12
+ARG PYTHON_IMAGE=python:${PYTHON_VERSION}-slim-bookworm
+ARG NODE_VERSION=24.13.0
+# Override for faster downloads in mainland China, e.g.:
+#   --build-arg NODEJS_DIST_MIRROR=https://mirrors.aliyun.com/nodejs-release
+ARG NODEJS_DIST_MIRROR=https://nodejs.org/dist
+ARG NODE_IMAGE=node:${NODE_VERSION}-bookworm-slim
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ARG PYPI_INDEX=https://pypi.org/simple
+
+FROM --platform=$BUILDPLATFORM ${PYTHON_IMAGE} AS version
 WORKDIR /src
 COPY pyproject.toml ./
 COPY astrbot/__init__.py ./astrbot_init.py
 COPY astrbot/core/dashboard_dist_validation.py ./
 RUN python -c "import pathlib, tomllib; from dashboard_dist_validation import verify_package_version; version = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version']; verify_package_version(version, 'astrbot_init.py'); print('v' + version)" > /version
 
-FROM --platform=$BUILDPLATFORM node:24.13.0-bookworm-slim AS dashboard-builder
-ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS dashboard-builder
+ARG NPM_REGISTRY
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    COREPACK_NPM_REGISTRY=${NPM_REGISTRY} \
+    npm_config_registry=${NPM_REGISTRY}
 WORKDIR /AstrBot
 RUN corepack enable
 COPY dashboard/package.json dashboard/pnpm-lock.yaml dashboard/pnpm-workspace.yaml ./dashboard/
@@ -19,7 +32,7 @@ RUN cd dashboard \
     && mkdir -p dist/assets \
     && cp /tmp/project-version dist/assets/version
 
-FROM python:3.12-slim-bookworm AS python-base
+FROM ${PYTHON_IMAGE} AS python-base
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     build-essential \
@@ -40,7 +53,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
 FROM python-base AS python-builder
-ENV PIP_DISABLE_PIP_VERSION_CHECK=1
+ARG PYPI_INDEX
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_INDEX_URL=${PYPI_INDEX} \
+    UV_DEFAULT_INDEX=${PYPI_INDEX}
 WORKDIR /build
 
 # Bootstrap pip from the hash-verified wheel before downloading other packages.
@@ -62,11 +78,21 @@ RUN uv pip install --python /opt/venv/bin/python --no-cache-dir -e /AstrBot --no
 
 FROM python-base AS runtime
 WORKDIR /AstrBot
+ARG NODE_VERSION
+ARG NODEJS_DIST_MIRROR
+ARG TARGETARCH
 
-RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
-    && apt-get install -y --no-install-recommends nodejs=24.13.0-1nodesource1 \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+        arm64) NODE_ARCH="arm64" ;; \
+        *) NODE_ARCH="x64" ;; \
+    esac; \
+    curl -fsSLO "${NODEJS_DIST_MIRROR}/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.gz"; \
+    curl -fsSLO "${NODEJS_DIST_MIRROR}/v${NODE_VERSION}/SHASUMS256.txt"; \
+    grep " node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.gz$" SHASUMS256.txt | sha256sum -c -; \
+    tar -xzf "node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.gz" -C /usr/local --strip-components=1 --no-same-owner; \
+    rm -f "node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.gz" SHASUMS256.txt; \
+    node --version
 COPY --from=python-builder /opt/venv /opt/venv
 COPY --from=python-builder /AstrBot /AstrBot
 COPY --from=dashboard-builder /AstrBot/dashboard/dist /AstrBot/astrbot/dashboard/dist
