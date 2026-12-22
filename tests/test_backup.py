@@ -1,17 +1,20 @@
 """备份功能单元测试"""
 
 import asyncio
+import errno
 import hashlib
 import json
 import os
 import re
 import shutil
 import sqlite3
+import tempfile
 import threading
 import warnings
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -23,6 +26,7 @@ from astrbot.core.backup import (
     MAIN_DB_MODELS,
     ImportPreCheckResult,
 )
+from astrbot.core.backup import exporter as exporter_module
 from astrbot.core.backup.constants import EXCLUDED_MAIN_DB_MODELS
 from astrbot.core.backup.exporter import AstrBotExporter
 from astrbot.core.backup.importer import (
@@ -1928,22 +1932,22 @@ class TestBackupIntegration:
 
             source = SQLiteDatabase(str(tmp_path / "source.db"))
             try:
-                with patch(
-                    "astrbot.core.backup.exporter.os.walk",
-                    side_effect=sidecars_first_walk,
-                ):
-                    exporter = AstrBotExporter(
-                        main_db=source,
-                        config_path=str(tmp_path / "missing-config.json"),
-                    )
-                    zip_path = await exporter.export_all(
-                        output_dir=str(tmp_path / "out")
-                    )
+                monkeypatch.setattr(
+                    exporter_module,
+                    "os",
+                    SimpleNamespace(**(vars(os) | {"walk": sidecars_first_walk})),
+                )
+                exporter = AstrBotExporter(
+                    main_db=source,
+                    config_path=str(tmp_path / "missing-config.json"),
+                )
+                zip_path = await exporter.export_all(output_dir=str(tmp_path / "out"))
             finally:
                 await source.engine.dispose()
         finally:
             conn.close()
 
+        assert list((tmp_path / "out").iterdir()) == [Path(zip_path)]
         with zipfile.ZipFile(zip_path, "r") as zf:
             names = set(zf.namelist())
             assert "directories/plugin_data/demo/state.db" in names
@@ -1963,6 +1967,183 @@ class TestBackupIntegration:
             ]
         finally:
             check_conn.close()
+
+    def test_sqlite_snapshot_busy_timeout_falls_back_to_raw_copy(
+        self, tmp_path, monkeypatch
+    ):
+        """Warn and fall back to raw copy + sidecars when a live DB stays locked."""
+        plugin_dir = tmp_path / "plugin_data" / "demo"
+        plugin_dir.mkdir(parents=True)
+        (out_dir := tmp_path / "out").mkdir()
+
+        conn = sqlite3.connect(str(plugin_dir / "locked.db"))
+        try:
+            conn.execute("PRAGMA locking_mode=EXCLUSIVE")
+            conn.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
+            conn.execute("INSERT INTO kv VALUES ('a', 'committed')")
+            conn.commit()
+            conn.execute("BEGIN EXCLUSIVE")
+            conn.execute("INSERT INTO kv VALUES ('b', 'uncommitted')")
+            assert (plugin_dir / "locked.db-journal").exists()
+
+            monkeypatch.setattr(exporter_module, "SQLITE_BACKUP_TIMEOUT_SECONDS", 0.05)
+            monkeypatch.setattr(
+                exporter_module,
+                "get_backup_directories",
+                lambda: {"plugin_data": str(plugin_dir.parent)},
+            )
+            zip_path = out_dir / "backup.zip"
+            with (
+                patch.object(exporter_module.logger, "warning") as warn_mock,
+                zipfile.ZipFile(zip_path, "w") as zf,
+            ):
+                AstrBotExporter(MagicMock())._export_directories(zf)
+        finally:
+            conn.rollback()
+            conn.close()
+
+        assert any("locked.db" in str(c.args[0]) for c in warn_mock.call_args_list)
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            names = set(zf.namelist())
+            assert "directories/plugin_data/demo/locked.db" in names
+            assert "directories/plugin_data/demo/locked.db-journal" in names
+
+    def test_sqlite_snapshot_cancel_event_aborts_export(self, tmp_path, monkeypatch):
+        """Cancel via cancel_event inside progress callback aborts without fallback."""
+        plugin_dir = tmp_path / "plugin_data" / "demo"
+        plugin_dir.mkdir(parents=True)
+        (out_dir := tmp_path / "out").mkdir()
+
+        conn = sqlite3.connect(str(plugin_dir / "locked.db"))
+        try:
+            conn.execute("PRAGMA locking_mode=EXCLUSIVE")
+            conn.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
+            conn.execute("INSERT INTO kv VALUES ('a', '1')")
+            conn.commit()
+            conn.execute("BEGIN EXCLUSIVE")
+            conn.execute("INSERT INTO kv VALUES ('b', '2')")
+
+            cancel_event = threading.Event()
+            real_connect = sqlite3.connect
+
+            def connect_and_cancel(*args, **kwargs):
+                opened = real_connect(*args, **kwargs)
+                if kwargs.get("uri"):
+                    cancel_event.set()
+                return opened
+
+            monkeypatch.setattr(
+                exporter_module,
+                "sqlite3",
+                SimpleNamespace(**(vars(sqlite3) | {"connect": connect_and_cancel})),
+            )
+            monkeypatch.setattr(
+                exporter_module,
+                "get_backup_directories",
+                lambda: {"plugin_data": str(plugin_dir.parent)},
+            )
+            zip_path = out_dir / "backup.zip"
+            with (
+                patch.object(exporter_module.logger, "warning") as warn_mock,
+                zipfile.ZipFile(zip_path, "w") as zf,
+                pytest.raises(asyncio.CancelledError),
+            ):
+                AstrBotExporter(MagicMock())._export_directories(
+                    zf, cancel_event=cancel_event
+                )
+        finally:
+            conn.rollback()
+            conn.close()
+
+        warn_mock.assert_not_called()
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            assert "directories/plugin_data/demo/locked.db" not in zf.namelist()
+
+    def test_sqlite_snapshot_non_corrupt_error_falls_back_to_raw_copy(
+        self, tmp_path, monkeypatch
+    ):
+        """Fall back to raw copy + sidecars on non-corrupt sqlite3.Error (hot journal)."""
+        (src_dir := tmp_path / "src").mkdir()
+        plugin_dir = tmp_path / "plugin_data" / "demo"
+        plugin_dir.mkdir(parents=True)
+        (out_dir := tmp_path / "out").mkdir()
+
+        # Copy mid-transaction to leave a real hot journal (SQLITE_READONLY_ROLLBACK on mode=ro)
+        src_db = src_dir / "hot.db"
+        conn = sqlite3.connect(str(src_db))
+        try:
+            conn.execute("PRAGMA journal_mode=DELETE")
+            conn.execute("PRAGMA cache_size=1")
+            conn.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
+            conn.execute("INSERT INTO kv VALUES ('a', '1')")
+            conn.commit()
+            conn.execute("BEGIN IMMEDIATE")
+            for i in range(50):
+                conn.execute("INSERT INTO kv VALUES (?, ?)", (f"k{i}", "x" * 500))
+            shutil.copy2(src_db, plugin_dir / "hot.db")
+            shutil.copy2(src_dir / "hot.db-journal", plugin_dir / "hot.db-journal")
+        finally:
+            conn.rollback()
+            conn.close()
+
+        monkeypatch.setattr(
+            exporter_module,
+            "get_backup_directories",
+            lambda: {"plugin_data": str(plugin_dir.parent)},
+        )
+        zip_path = out_dir / "backup.zip"
+        with (
+            patch.object(exporter_module.logger, "warning") as warn_mock,
+            zipfile.ZipFile(zip_path, "w") as zf,
+        ):
+            AstrBotExporter(MagicMock())._export_directories(zf)
+
+        assert any("hot.db" in str(c.args[0]) for c in warn_mock.call_args_list)
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            names = set(zf.namelist())
+            assert "directories/plugin_data/demo/hot.db" in names
+            assert "directories/plugin_data/demo/hot.db-journal" in names
+
+    def test_sqlite_snapshot_uses_archive_dir_and_surfaces_enospc(
+        self, tmp_path, monkeypatch
+    ):
+        """Place snapshot temp dir next to output archive and propagate ENOSPC."""
+        plugin_dir = tmp_path / "plugin_data" / "demo"
+        plugin_dir.mkdir(parents=True)
+        (out_dir := tmp_path / "out").mkdir()
+
+        conn = sqlite3.connect(str(plugin_dir / "state.db"))
+        try:
+            conn.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
+            conn.commit()
+        finally:
+            conn.close()
+
+        seen_dirs: list[Path | None] = []
+
+        def fail_enospc(*args, dir=None, **kwargs):
+            seen_dirs.append(dir)
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(
+            exporter_module,
+            "tempfile",
+            SimpleNamespace(**(vars(tempfile) | {"TemporaryDirectory": fail_enospc})),
+        )
+        monkeypatch.setattr(
+            exporter_module,
+            "get_backup_directories",
+            lambda: {"plugin_data": str(plugin_dir.parent)},
+        )
+        zip_path = out_dir / "backup.zip"
+        with (
+            zipfile.ZipFile(zip_path, "w") as zf,
+            pytest.raises(OSError) as exc_info,
+        ):
+            AstrBotExporter(MagicMock())._export_directories(zf)
+
+        assert exc_info.value.errno == errno.ENOSPC
+        assert seen_dirs == [out_dir.resolve()]
 
 
 class _StubUploadFile:

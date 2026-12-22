@@ -5,6 +5,7 @@
 """
 
 import asyncio
+import errno
 import hashlib
 import json
 import os
@@ -103,9 +104,10 @@ def _write_sqlite_snapshot(
 
     Detects SQLite databases via their 16-byte header regardless of file
     extension, creates a consistent point-in-time snapshot via
-    ``sqlite3.Connection.backup()`` in an isolated temporary directory, and
-    writes that clean snapshot into ``zf``. Preserve opaque files and their
-    sidecars. Abort the archive if the live database stays busy.
+    ``sqlite3.Connection.backup()`` in an isolated temporary directory next to
+    the output archive, and writes that clean snapshot into ``zf``. Falls back
+    to returning ``None`` with a warning on any SQLite error or busy timeout so
+    the caller preserves the raw database and sidecar files.
 
     Args:
         zf: Open backup ZIP archive receiving the snapshot.
@@ -116,25 +118,33 @@ def _write_sqlite_snapshot(
     Returns:
         Snapshot size in bytes if ``file_path`` is a SQLite database and was
         snapshotted into ``zf``, or ``None`` if ``file_path`` is not a SQLite
-        database or has an unrecognized SQLite payload.
+        database or could not be snapshotted cleanly.
     """
+    if cancel_event is not None and cancel_event.is_set():
+        raise asyncio.CancelledError()
+
     with open(file_path, "rb") as f:
         header = f.read(len(SQLITE_MAGIC_HEADER))
     if header != SQLITE_MAGIC_HEADER:
         return None
 
+    zip_filename = getattr(zf, "filename", None)
+    snapshot_parent: Path | None = None
+    if isinstance(zip_filename, (str, os.PathLike)) and zip_filename:
+        candidate = Path(zip_filename).resolve().parent
+        if candidate.is_dir():
+            snapshot_parent = candidate
+
     with tempfile.TemporaryDirectory(
-        prefix="astrbot_sqlite_snapshot_", ignore_cleanup_errors=True
+        prefix=".astrbot_sqlite_snapshot_",
+        dir=snapshot_parent,
+        ignore_cleanup_errors=True,
     ) as tmp_dir:
         snapshot_path = Path(tmp_dir) / "snapshot.db"
         try:
             source_uri = f"{file_path.resolve().as_uri()}?mode=ro"
             with (
-                closing(
-                    sqlite3.connect(
-                        source_uri, uri=True, timeout=SQLITE_BACKUP_TIMEOUT_SECONDS
-                    )
-                ) as src_conn,
+                closing(sqlite3.connect(source_uri, uri=True, timeout=0)) as src_conn,
                 closing(sqlite3.connect(str(snapshot_path))) as dst_conn,
             ):
                 deadline = time.monotonic() + SQLITE_BACKUP_TIMEOUT_SECONDS
@@ -151,13 +161,10 @@ def _write_sqlite_snapshot(
                         )
 
                 src_conn.backup(dst_conn, pages=256, progress=check_progress)
-        except sqlite3.Error as exc:
-            if getattr(exc, "sqlite_errorcode", None) not in {
-                sqlite3.SQLITE_CORRUPT,
-                sqlite3.SQLITE_NOTADB,
-            }:
-                raise
-            logger.warning("Unrecognized SQLite contents, preserving raw files")
+        except (sqlite3.Error, TimeoutError) as exc:
+            logger.warning(
+                f"SQLite snapshot failed for {archive_path}, falling back to raw copy: {exc}"
+            )
             return None
 
         snapshot_size = snapshot_path.stat().st_size
@@ -838,6 +845,8 @@ class AstrBotExporter:
 
                     snapshotted_dbs: set[str] = set()
                     for file, base_name in (*primary_files, *sidecar_files):
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise asyncio.CancelledError()
                         if (
                             base_name is not None
                             and os.path.normcase(base_name) in snapshotted_dbs
@@ -862,9 +871,9 @@ class AstrBotExporter:
                             else:
                                 file_size = file_path.stat().st_size
                                 zf.write(str(file_path), archive_path)
-                        except (TimeoutError, sqlite3.Error):
-                            raise
                         except Exception as e:
+                            if isinstance(e, OSError) and e.errno == errno.ENOSPC:
+                                raise
                             if isinstance(e, PermissionError) and file.endswith(
                                 ".lock"
                             ):
@@ -886,9 +895,9 @@ class AstrBotExporter:
                 logger.debug(
                     f"导出目录 {dir_name}: {file_count} 个文件, {total_size} 字节"
                 )
-            except (TimeoutError, sqlite3.Error):
-                raise
             except Exception as e:
+                if isinstance(e, OSError) and e.errno == errno.ENOSPC:
+                    raise
                 logger.warning(f"导出目录 {dir_path} 失败: {e}")
                 stats[dir_name] = {"files": 0, "size": 0}
 
