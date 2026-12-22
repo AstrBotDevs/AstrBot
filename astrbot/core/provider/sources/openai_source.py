@@ -46,6 +46,11 @@ from astrbot.core.utils.network_utils import (
 )
 from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 
+from ..dsml_tool_calls import (
+    canonical_tool_name,
+    parse_dsml_tool_calls,
+    strip_dsml_markup,
+)
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
 from .chat_request import chat_request
@@ -1270,6 +1275,7 @@ class ProviderOpenAIOfficial(Provider):
             )
         choice = completion.choices[0]
 
+        dsml_calls = []
         # parse the text completion
         if choice.message.content is not None:
             completion_text = self._normalize_content(choice.message.content)
@@ -1286,6 +1292,11 @@ class ProviderOpenAIOfficial(Provider):
             completion_text = re.sub(
                 r"</(?:think|thinking)>\s*$", "", completion_text
             ).strip()
+            # 部分兼容端点把工具调用写成 DSML 文本而不是原生 tool_calls。
+            # 先解析出来，正文里只保留真正给用户看的内容。
+            dsml_calls = parse_dsml_tool_calls(completion_text)
+            if dsml_calls:
+                completion_text = strip_dsml_markup(completion_text)
             llm_response.result_chain = MessageChain().message(completion_text)
         elif refusal := getattr(choice.message, "refusal", None):
             refusal_text = self._normalize_content(refusal)
@@ -1351,6 +1362,28 @@ class ProviderOpenAIOfficial(Provider):
             llm_response.tools_call_name = func_name_ls
             llm_response.tools_call_ids = tool_call_ids
             llm_response.tools_call_extra_content = tool_call_extra_content_dict
+        elif dsml_calls and tools is not None:
+            # DSML 文本式工具调用：映射到 ToolSet 的真实工具名后交给普通 agent 循环执行。
+            args_ls = []
+            func_name_ls = []
+            for call in dsml_calls:
+                canonical = canonical_tool_name(call.name, tools)
+                if not canonical:
+                    continue
+                args_ls.append(call.arguments)
+                func_name_ls.append(canonical)
+            if args_ls:
+                llm_response.role = "tool"
+                llm_response.tools_call_args = args_ls
+                llm_response.tools_call_name = func_name_ls
+                llm_response.tools_call_ids = [
+                    f"dsml-{index}" for index in range(len(args_ls))
+                ]
+                llm_response.tools_call_extra_content = {}
+                logger.info(
+                    "[DSML] 已将文本式工具调用还原为原生调用: %s",
+                    func_name_ls,
+                )
         # specially handle finish reason
         if choice.finish_reason == "content_filter":
             raise Exception(
