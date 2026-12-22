@@ -2,6 +2,7 @@
 
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 from deprecated import deprecated
 
@@ -409,25 +410,112 @@ def create_base_message(
     return message
 
 
+_MFM_MENTION_TOKEN = re.compile(
+    r"@(?P<username>[A-Za-z0-9_.-]+)(?:@(?P<host>[A-Za-z0-9_.-]+))?",
+)
+_MFM_PROTECTED_TOKEN = re.compile(
+    r"```.*?```"
+    r"|`[^`\n]*`"
+    r"|<plain>.*?</plain>"
+    r"|!?\[[^\]\n]+\]\([^)\n]*\)"
+    r"|https?://[A-Za-z0-9_/:%#@$&?!~=+.,-]+",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _get_instance_host(instance_url: str) -> str:
+    value = instance_url.strip()
+    if not value:
+        return ""
+    if "://" not in value:
+        value = f"https://{value}"
+    return (urlsplit(value).hostname or "").rstrip(".").casefold()
+
+
+def find_bot_mention_spans(
+    raw_text: str,
+    bot_username: str,
+    instance_url: str = "",
+) -> list[tuple[int, int]]:
+    """Find valid MFM account mentions that address the local bot.
+
+    MFM usernames and hosts may contain dots and hyphens. Trailing dots and
+    hyphens are left as plain text, and links or code spans take precedence
+    over mentions. A host-qualified mention only targets the bot when its host
+    matches ``instance_url``; mentions with another host are remote accounts.
+
+    Args:
+        raw_text: Note or chat message text in MFM.
+        bot_username: Local username of the bot (compared case-insensitively).
+        instance_url: Base URL of the bot's Misskey instance.
+
+    Returns:
+        Start and end offsets of matching mentions in ``raw_text``.
+    """
+    if not raw_text or not bot_username:
+        return []
+
+    bot_name = bot_username.casefold()
+    local_host = _get_instance_host(instance_url)
+    protected = [
+        (token.start(), token.end())
+        for token in _MFM_PROTECTED_TOKEN.finditer(raw_text)
+    ]
+    spans = []
+
+    for match in _MFM_MENTION_TOKEN.finditer(raw_text):
+        start = match.start()
+        if (
+            start > 0
+            and raw_text[start - 1].isascii()
+            and raw_text[start - 1].isalnum()
+        ):
+            continue
+        if any(start < end and start >= begin for begin, end in protected):
+            continue
+
+        username = match.group("username")
+        raw_host = match.group("host")
+        if raw_host is not None:
+            host = raw_host.rstrip(".-")
+            if (
+                not host
+                or host[0] in ".-"
+                or username[0] in ".-"
+                or username[-1] in ".-"
+            ):
+                continue
+            token_end = start + 1 + len(username) + 1 + len(host)
+            if (
+                username.casefold() == bot_name
+                and local_host
+                and host.casefold() == local_host
+            ):
+                spans.append((start, token_end))
+        else:
+            username = username.rstrip(".-")
+            if not username or username[0] in ".-":
+                continue
+            if username.casefold() == bot_name:
+                spans.append((start, start + 1 + len(username)))
+
+    return spans
+
+
 def process_at_mention(
     message: AstrBotMessage,
     raw_text: str,
     bot_username: str,
     bot_self_id: str,
+    instance_url: str = "",
 ) -> tuple[list[str], str]:
-    """Convert mentions of the bot in a note into At message segments."""
+    """Convert valid MFM mentions of the bot into At message segments."""
     message_parts = []
 
     if not raw_text:
         return message_parts, ""
 
-    if bot_username:
-        mention_pattern = re.compile(
-            rf"(?<![A-Za-z0-9_@-])@{re.escape(bot_username)}(?![A-Za-z0-9_@-])",
-        )
-        matches = list(mention_pattern.finditer(raw_text))
-    else:
-        matches = []
+    matches = find_bot_mention_spans(raw_text, bot_username, instance_url)
 
     if not matches:
         message.message.append(Comp.Plain(raw_text))
@@ -436,13 +524,13 @@ def process_at_mention(
 
     text_start = 0
     text_fragments = []
-    for match in matches:
-        text_fragment = raw_text[text_start : match.start()]
+    for start, end in matches:
+        text_fragment = raw_text[text_start:start]
         if text_fragment:
             message.message.append(Comp.Plain(text_fragment))
             text_fragments.append(text_fragment)
         message.message.append(Comp.At(qq=bot_self_id))
-        text_start = match.end()
+        text_start = end
 
     trailing_text = raw_text[text_start:]
     if trailing_text:
