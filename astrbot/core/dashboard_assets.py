@@ -299,52 +299,30 @@ async def _download_package(
         )
 
 
-def _extract_package(
-    zip_path: str | Path,
-    extract_path: str | Path,
-    expected_version: str | None = None,
+def _replace_dist_with_staged(
+    staged_dist: Path,
+    target_dist: Path,
+    staging_root: Path,
 ) -> None:
-    """Safely stage, validate, and replace a Dashboard package.
+    """Replace a managed dist with a staged, validated dist, rolling back on failure.
+
+    Both paths must live on the same filesystem so replacement and rollback are
+    atomic renames. On success the staging root, which holds the backup of the
+    previous dist, is removed; if rollback fails, the staging root with the
+    backup is left in place for manual recovery.
 
     Args:
-        zip_path: Dashboard ZIP archive path.
-        extract_path: Directory where package contents should be extracted.
-        expected_version: Optional Core version the Dashboard must match.
+        staged_dist: Validated dist directory staged inside ``staging_root``.
+        target_dist: Managed dist directory to replace.
+        staging_root: Temporary directory containing ``staged_dist``.
 
     Raises:
-        ValueError: If an archive member escapes the staging root.
-        RuntimeError: If the staged Dashboard is incomplete or mismatched.
+        RuntimeError: If replacement and rollback both fail.
     """
-    extract_root = Path(extract_path).resolve()
-    ensure_dir(extract_root)
-    staging_root = Path(
-        tempfile.mkdtemp(prefix=".dashboard-stage-", dir=extract_root)
-    ).resolve()
     backup_dist = staging_root / "previous-dist"
-    target_dist = extract_root / "dist"
     moved_existing = False
     cleanup_staging = True
     try:
-        with zipfile.ZipFile(zip_path, "r") as archive:
-            for member in archive.infolist():
-                target_path = (staging_root / member.filename).resolve()
-                if not target_path.is_relative_to(staging_root):
-                    raise ValueError(
-                        f"Unsafe dashboard archive path: {member.filename}"
-                    )
-                archive.extract(member, staging_root)
-
-        staged_dist = staging_root / "dist"
-        if not is_dist_complete(staged_dist):
-            raise RuntimeError("Downloaded Dashboard package is incomplete")
-        if expected_version is not None and not _is_version_compatible(
-            read_dist_version(staged_dist), expected_version
-        ):
-            raise RuntimeError(
-                "Downloaded Dashboard version does not match "
-                f"AstrBot {expected_version}"
-            )
-
         if target_dist.exists() or target_dist.is_symlink():
             target_dist.replace(backup_dist)
             moved_existing = True
@@ -378,3 +356,51 @@ def _extract_package(
     finally:
         if cleanup_staging:
             shutil.rmtree(staging_root, ignore_errors=True)
+
+
+def _extract_package(
+    zip_path: str | Path,
+    extract_path: str | Path,
+    expected_version: str | None = None,
+) -> None:
+    """Safely stage, validate, and replace a Dashboard package.
+
+    Args:
+        zip_path: Dashboard ZIP archive path.
+        extract_path: Directory where package contents should be extracted.
+        expected_version: Optional Core version the Dashboard must match.
+
+    Raises:
+        ValueError: If an archive member escapes the staging root.
+        RuntimeError: If the staged Dashboard is incomplete or mismatched.
+    """
+    extract_root = Path(extract_path).resolve()
+    ensure_dir(extract_root)
+    staging_root = Path(
+        tempfile.mkdtemp(prefix=".dashboard-stage-", dir=extract_root)
+    ).resolve()
+    try:
+        with zipfile.ZipFile(zip_path, "r") as archive:
+            for member in archive.infolist():
+                target_path = (staging_root / member.filename).resolve()
+                if not target_path.is_relative_to(staging_root):
+                    raise ValueError(
+                        f"Unsafe dashboard archive path: {member.filename}"
+                    )
+                archive.extract(member, staging_root)
+
+        staged_dist = staging_root / "dist"
+        if not is_dist_complete(staged_dist):
+            raise RuntimeError("Downloaded Dashboard package is incomplete")
+        if expected_version is not None and not _is_version_compatible(
+            read_dist_version(staged_dist), expected_version
+        ):
+            raise RuntimeError(
+                "Downloaded Dashboard version does not match "
+                f"AstrBot {expected_version}"
+            )
+    except BaseException:
+        shutil.rmtree(staging_root, ignore_errors=True)
+        raise
+
+    _replace_dist_with_staged(staged_dist, extract_root / "dist", staging_root)

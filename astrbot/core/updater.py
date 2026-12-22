@@ -2,7 +2,6 @@ import asyncio
 import os
 import shutil
 import tempfile
-import uuid
 import zipfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -16,6 +15,7 @@ from astrbot.core.dashboard_assets import (
     _extract_package,
     _get_bundled_dist_path,
     _is_dist_compatible,
+    _replace_dist_with_staged,
     _should_use_bundled_dist,
 )
 from astrbot.core.dashboard_dist_validation import (
@@ -29,7 +29,7 @@ from astrbot.core.utils.astrbot_path import (
     get_astrbot_path,
     get_astrbot_temp_path,
 )
-from astrbot.core.utils.io import ensure_dir, remove_dir
+from astrbot.core.utils.io import ensure_dir
 
 from .zip_updater import ReleaseInfo, _RepoZipUpdater
 
@@ -351,43 +351,30 @@ class AstrBotUpdater(_RepoZipUpdater):
             return bundled_dist
 
         if _should_use_bundled_dist(data_dist_path, VERSION, bundled_dist):
-            temporary = data_dist_path.with_name(
-                f"{data_dist_path.name}.{uuid.uuid4().hex}.tmp"
+            # Stage and validate a copy of the bundled dist next to the managed
+            # one, then swap through the shared tested replacement routine.
+            staging_root = Path(
+                tempfile.mkdtemp(prefix=".dashboard-stage-", dir=data_dist_path.parent)
             )
-            backup = data_dist_path.with_name(
-                f"{data_dist_path.name}.{uuid.uuid4().hex}.bak"
-            )
-            moved_existing = False
+            staged_dist = staging_root / "dist"
             try:
-                shutil.copytree(bundled_dist, temporary)
-                if data_dist_path.exists():
-                    data_dist_path.replace(backup)
-                    moved_existing = True
-                temporary.replace(data_dist_path)
-                if moved_existing:
-                    remove_dir(str(backup))
+                shutil.copytree(bundled_dist, staged_dist)
+                if not _is_dist_compatible(staged_dist, VERSION):
+                    raise RuntimeError("Bundled Dashboard dist is incomplete")
+            except Exception as exc:
+                shutil.rmtree(staging_root, ignore_errors=True)
+                logger.warning("Failed to stage the bundled Dashboard: %s", exc)
+                return bundled_dist
+
+            try:
+                _replace_dist_with_staged(staged_dist, data_dist_path, staging_root)
                 return data_dist_path
             except Exception as exc:
-                if moved_existing and not data_dist_path.exists():
-                    try:
-                        backup.replace(data_dist_path)
-                    except Exception as rollback_error:
-                        logger.critical(
-                            "Dashboard replacement and rollback both failed. "
-                            "The previous Dashboard remains at %s: %s",
-                            backup,
-                            rollback_error,
-                        )
                 logger.warning(
                     "Failed to replace the managed Dashboard with bundled assets: %s",
                     exc,
                 )
                 return bundled_dist
-            finally:
-                if temporary.exists():
-                    remove_dir(str(temporary))
-                if backup.exists() and data_dist_path.exists():
-                    remove_dir(str(backup))
 
         existing_version = read_dist_version(data_dist_path)
         try:
