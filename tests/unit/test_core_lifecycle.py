@@ -869,6 +869,16 @@ class TestAstrBotCoreLifecycleRestart:
             assert not platforms.get_insts()
 
     @pytest.mark.asyncio
+    async def test_overlapping_reloads_keep_one_adapter(self, platforms):
+        config = platforms.platforms_config[0]
+        async with asyncio.timeout(2):
+            await asyncio.gather(
+                platforms.reload(dict(config)), platforms.reload(dict(config))
+            )
+        assert len(platforms.get_insts()) == 1
+        assert platforms._inst_map["bot"]["inst"] is platforms.get_insts()[0]
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("stall", [False, True], ids=["normal", "stalled"])
     async def test_platform_restart(
         self, mock_log_broker, mock_db, platforms, monkeypatch, stall

@@ -31,6 +31,7 @@ class PlatformManager:
         self._terminating: set[asyncio.Task[None]] = set()
         self._shutting_down = False
         self._shutdown_lock = asyncio.Lock()
+        self._reload_lock = asyncio.Lock()
 
         self.astrbot_config = config
         self.platforms_config = config["platform"]
@@ -299,17 +300,20 @@ class PlatformManager:
                     platform.record_error(error_msg, tb_str)
 
     async def reload(self, platform_config: dict) -> None:
-        if self._shutting_down:
-            return
-        await self.terminate_platform(platform_config["id"])
-        if platform_config["enable"]:
-            await self.load_platform(platform_config)
+        # terminate_platform() drops the map entry before awaiting the adapter, so
+        # an overlapping reload would load a second adapter and orphan one of them.
+        async with self._reload_lock:
+            if self._shutting_down:
+                return
+            await self.terminate_platform(platform_config["id"])
+            if platform_config["enable"]:
+                await self.load_platform(platform_config)
 
-        # 和配置文件保持同步
-        config_ids = [provider["id"] for provider in self.platforms_config]
-        for key in list(self._inst_map.keys()):
-            if key not in config_ids:
-                await self.terminate_platform(key)
+            # 和配置文件保持同步
+            config_ids = [provider["id"] for provider in self.platforms_config]
+            for key in list(self._inst_map.keys()):
+                if key not in config_ids:
+                    await self.terminate_platform(key)
 
     async def terminate_platform(self, platform_id: str) -> None:
         info = self._inst_map.get(platform_id)
