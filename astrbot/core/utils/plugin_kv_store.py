@@ -1,3 +1,4 @@
+import math
 from typing import Any, TypeVar
 
 from pydantic import JsonValue, TypeAdapter
@@ -7,6 +8,34 @@ from astrbot.core import sp
 SUPPORTED_VALUE_TYPES = int | float | str | bytes | bool | dict | list | None
 _VT = TypeVar("_VT")
 _JSON_VALUE = TypeAdapter(JsonValue)
+
+
+def _validate_storage_numbers(value: Any) -> None:
+    """Reject values Python's JSON encoder cannot represent safely."""
+    stack = [value]
+    seen: set[int] = set()
+    while stack:
+        item = stack.pop()
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                raise ValueError("Storage values must contain only finite numbers")
+        elif isinstance(item, int) and not isinstance(item, bool):
+            try:
+                str(item)
+            except ValueError as exc:
+                raise ValueError(
+                    "Storage integers exceed Python's JSON digit limit",
+                ) from exc
+        elif isinstance(item, dict):
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            stack.extend(item)
 
 
 class PluginStorage:
@@ -52,17 +81,20 @@ class PluginStorage:
 
         Args:
             key: Storage key.
-            value: JSON-compatible value to persist.
+            value: JSON-compatible value with finite numbers to persist.
 
         Raises:
-            ValueError: The value contains unsupported data.
+            ValueError: The value is not valid JSON or contains non-finite numbers.
         """
+        validated = _JSON_VALUE.validate_python(value, strict=True)
+        _validate_storage_numbers(validated)
+
         # SharedPreferences updates its cache before the database serializes the value.
         await sp.put_async(
             "plugin",
             self._plugin_id,
             self._validate_key(key),
-            _JSON_VALUE.validate_python(value, strict=True),
+            validated,
         )
 
     async def delete(self, key: str) -> None:
@@ -116,6 +148,7 @@ class PluginKVStoreMixin:
         value: SUPPORTED_VALUE_TYPES,
     ) -> None:
         """为指定插件存储一个键值对"""
+        _validate_storage_numbers(value)
         await sp.put_async("plugin", self.plugin_id, key, value)
 
     async def get_kv_data(self, key: str, default: _VT) -> _VT | None:
