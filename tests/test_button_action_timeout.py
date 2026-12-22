@@ -135,6 +135,7 @@ async def test_platform_callback_honors_row_deadline(
             markup = await SatoriPlatformEvent._convert_component_to_satori_static(row)
         token = markup.split('id="', 1)[1].split('"', 1)[0]
     elif platform in {"wecom", "wecom_kf"}:
+        monkeypatch.setattr("astrbot.core.utils.metrics.Metric.upload", AsyncMock())
         message = AstrBotMessage()
         message.type = MessageType.FRIEND_MESSAGE
         message.self_id = "100001"

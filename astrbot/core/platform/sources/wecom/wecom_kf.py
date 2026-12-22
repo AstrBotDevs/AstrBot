@@ -44,11 +44,12 @@ class WeChatKF(BaseWeChatAPI):
         :return: 接口调用结果
         """
         data = {
-            "token": token,
             "cursor": cursor,
             "limit": limit,
             "open_kfid": open_kfid,
         }
+        if token:
+            data["token"] = token
         return self._post("kf/sync_msg", data=data)
 
     def get_service_state(self, open_kfid, external_userid):
