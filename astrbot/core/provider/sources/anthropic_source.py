@@ -1,6 +1,8 @@
+import asyncio
 import base64
 import builtins
 import json
+import random
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from typing import Any, Literal
@@ -129,24 +131,96 @@ class ProviderAnthropic(Provider):
         self.chosen_api_key: str = ""
         self.api_keys: list = super().get_keys()
         self.chosen_api_key = self.api_keys[0] if len(self.api_keys) > 0 else ""
-        if not self.chosen_api_key.strip():
+        self._create_client(provider_config, self.chosen_api_key)
+
+    def _create_client(self, provider_config: dict, api_key: str) -> None:
+        """Build an SDK client whose credentials match ``chosen_api_key``.
+
+        Key rotation goes through here as well: only changing the stored key
+        would leave the SDK client (and its X-Api-Key header) on the old key.
+        """
+        if not api_key.strip():
             raise ValueError(
                 "Anthropic API Key is required. Configure and save it first."
             )
         # SDK 2.x uses Bearer auth; compatible endpoints may require X-Api-Key.
-        default_headers = {"X-Api-Key": self.chosen_api_key}
+        default_headers = {"X-Api-Key": api_key}
         for name, value in (self.custom_headers or {}).items():
             # Match older SDK casing to avoid duplicate API key headers.
             name = "X-Api-Key" if name.lower() == "x-api-key" else name
             default_headers[name] = value
+        previous_client = getattr(self, "client", None)
+        self.chosen_api_key = api_key
         self.client = AsyncAnthropic(
-            api_key=self.chosen_api_key,
+            api_key=api_key,
             timeout=self.timeout,
             max_retries=0,  # Retry each attempt through the AstrBot request wrapper.
             base_url=self.base_url,
             default_headers=default_headers,
             http_client=self._create_http_client(provider_config),
         )
+        if previous_client is not None and previous_client is not self.client:
+            self._close_client_soon(previous_client)
+
+    @staticmethod
+    def _close_client_soon(client) -> None:
+        """Close a replaced SDK client without making set_key asynchronous."""
+
+        async def _close() -> None:
+            try:
+                await client.close()
+            except Exception as e:  # noqa: BLE001
+                logger.debug(f"Failed to close replaced Anthropic client: {e}")
+
+        close = getattr(client, "close", None)
+        if close is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # No running loop (e.g. synchronous setup code): drop the reference.
+            return
+        loop.create_task(_close())
+
+    @staticmethod
+    def _get_error_status_code(error: Exception) -> int | None:
+        for attr in ("status_code", "status", "code"):
+            value = getattr(error, attr, None)
+            if isinstance(value, int):
+                return value
+        response = getattr(error, "response", None)
+        status_code = getattr(response, "status_code", None)
+        return status_code if isinstance(status_code, int) else None
+
+    def _rotate_api_key(self, error: Exception, available_api_keys: list[str]) -> bool:
+        """Drop a rejected key and switch the client to a remaining one.
+
+        Returns True when another key is ready for a retry. Non-credential
+        errors and an exhausted key pool both leave the error to the caller.
+        """
+        status_code = self._get_error_status_code(error)
+        if status_code not in (401, 403, 429):
+            return False
+        failed_key = self.chosen_api_key
+        if failed_key in available_api_keys:
+            available_api_keys.remove(failed_key)
+        if not available_api_keys:
+            return False
+        next_key = random.choice(available_api_keys)
+        logger.warning(
+            "Anthropic request was rejected (status=%s); retrying with a different "
+            "API key. Current key: %s...",
+            status_code,
+            next_key[:12],
+        )
+        self.set_key(next_key)
+        return True
+
+    def _remaining_api_keys(self) -> list[str]:
+        keys = list(getattr(self, "api_keys", None) or [])
+        if not keys and getattr(self, "chosen_api_key", ""):
+            keys = [self.chosen_api_key]
+        return keys
 
     def _create_http_client(self, provider_config: dict) -> httpx.AsyncClient | None:
         """Create an HTTP client with optional proxy and system SSL trust store.
@@ -615,6 +689,28 @@ class ProviderAnthropic(Provider):
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
     ) -> LLMResponse:
+        """Run one logical request, trying the remaining keys on auth failures."""
+        available_api_keys = self._remaining_api_keys()
+        while True:
+            try:
+                return await self._query_once(
+                    payloads,
+                    tools,
+                    request_max_retries=request_max_retries,
+                    conversation_id=conversation_id,
+                )
+            except Exception as error:
+                if not self._rotate_api_key(error, available_api_keys):
+                    raise
+
+    async def _query_once(
+        self,
+        payloads: dict,
+        tools: ToolSet | None,
+        *,
+        request_max_retries: int | None = None,
+        conversation_id: str | None = None,
+    ) -> LLMResponse:
         if tools:
             if tool_list := tools.get_func_desc_anthropic_style():
                 payloads["tools"] = tool_list
@@ -741,6 +837,39 @@ class ProviderAnthropic(Provider):
         return llm_response
 
     async def _query_stream(
+        self,
+        payloads: dict,
+        tools: ToolSet | None,
+        *,
+        request_max_retries: int | None = None,
+        conversation_id: str | None = None,
+    ) -> AsyncGenerator[LLMResponse, None]:
+        """Streaming counterpart of _query with the same key rotation.
+
+        A key is only swapped before the first chunk: replaying an answer
+        that was already partially delivered would duplicate its content.
+        """
+        available_api_keys = self._remaining_api_keys()
+        while True:
+            emitted = False
+            try:
+                async with aclosing(
+                    self._query_stream_once(
+                        payloads,
+                        tools,
+                        request_max_retries=request_max_retries,
+                        conversation_id=conversation_id,
+                    )
+                ) as responses:
+                    async for response in responses:
+                        emitted = True
+                        yield response
+                return
+            except Exception as error:
+                if emitted or not self._rotate_api_key(error, available_api_keys):
+                    raise
+
+    async def _query_stream_once(
         self,
         payloads: dict,
         tools: ToolSet | None,
@@ -1217,7 +1346,8 @@ class ProviderAnthropic(Provider):
         return models_str
 
     def set_key(self, key: str) -> None:
-        self.chosen_api_key = key
+        # Rebuild the client so the new key is actually used for requests.
+        self._create_client(self.provider_config, key)
 
     async def terminate(self):
         if self.client:
