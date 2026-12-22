@@ -1213,6 +1213,9 @@
         "ignore_at_all": {
           "description": "@全員メンションイベントを無視"
         },
+        "send_group_error_replies": {
+          "description": "AI の応答エラーをグループチャットに送信"
+        },
         "no_permission_reply": {
           "description": "ユーザーの権限不足時に返信"
         }

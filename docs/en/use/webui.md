@@ -136,6 +136,8 @@ Select `Config` in the sidebar, then choose the profile to edit from the selecto
 - `Plugin` selects the plugins enabled for this profile. To edit an individual plugin's parameters, open `Extensions → Installed` and click `Configure` on the plugin card.
 - `Ext.` contains segmented reply, group chat context, and text-to-image settings (output toggle, word count threshold, rendering strategy, service endpoint, and custom templates).
 
+Under `Platforms & Messages → Other Settings`, turn off `Send AI Response Errors to Group Chats` to log built-in AI errors without sending an error message to the group. The switch is on by default. Save the profile to apply this change to its group chats.
+
 Under `Ext. → Segmented Reply`, turn on `Enable Segmented Reply` to configure segmentation, intervals, and content cleanup. Turning it off hides the detailed options. Random intervals, the log base, the segmentation regex, and split-word lists also depend on the selected mode.
 
 | Previous location | Current location |

@@ -138,6 +138,7 @@ DEFAULT_CONFIG = {
         "friend_message_needs_wake_prefix": False,
         "ignore_bot_self_message": False,
         "ignore_at_all": False,
+        "send_group_error_replies": True,
     },
     "provider_sources": [],  # provider sources
     "provider": [],  # models from provider_sources
@@ -1191,6 +1192,9 @@ CONFIG_METADATA_2 = {
                     "ignore_at_all": {
                         "type": "bool",
                         "hint": "启用后，机器人会忽略 @ 全体成员 的消息事件。",
+                    },
+                    "send_group_error_replies": {
+                        "type": "bool",
                     },
                     "segmented_reply": {
                         "type": "object",
@@ -4693,6 +4697,10 @@ CONFIG_METADATA_3 = {
                     },
                     "platform_settings.ignore_at_all": {
                         "description": "是否忽略 @ 全体成员事件",
+                        "type": "bool",
+                    },
+                    "platform_settings.send_group_error_replies": {
+                        "description": "在出现响应错误时是否将报错发送至群聊",
                         "type": "bool",
                     },
                     "platform_settings.no_permission_reply": {

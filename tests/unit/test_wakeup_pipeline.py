@@ -594,23 +594,37 @@ async def test_switching_conversations_does_not_steer_the_previous_active_turn(r
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True])
-async def test_wakeup_failure_is_traced_and_delivered(runtime, streaming):
-    """Deliver the provider error while retaining the failed trace and history."""
+@pytest.mark.parametrize(
+    ("umo", "send_group_error_replies", "delivered"),
+    [
+        ("target:GroupMessage:group", None, True),
+        ("target:GroupMessage:group", False, False),
+        ("target:FriendMessage:user", False, True),
+    ],
+)
+async def test_wakeup_failure_respects_group_error_reply_setting(
+    runtime, streaming, umo, send_group_error_replies, delivered
+):
+    """Keep the failed trace and respect the current profile's delivery policy."""
+    settings = runtime.context.get_config()["platform_settings"]
+    settings.pop("send_group_error_replies")
+    if send_group_error_replies is not None:
+        settings["send_group_error_replies"] = send_group_error_replies
     runtime.fail = True
     runtime.agent_stage.streaming_response = streaming
     await wake_main_agent(
         runtime.context,
-        umo="target:FriendMessage:user",
+        umo=umo,
         user_prompt="Run",
         source="plugin",
     )
     await asyncio.wait_for(runtime.drain(), 1)
     assert runtime.events[0].trace._summary["has_errors"]
-    runtime.context.send_message.assert_awaited_once()
-    assert (
-        runtime.context.send_message.await_args.args[1].get_plain_text()
-        == "LLM 响应错误: Reply 1"
-    )
+    delivered_texts = [
+        call.args[1].get_plain_text()
+        for call in runtime.context.send_message.await_args_list
+    ]
+    assert delivered_texts == (["LLM 响应错误: Reply 1"] if delivered else [])
     runtime.context.conversation_manager.update_conversation.assert_not_awaited()
 
 
