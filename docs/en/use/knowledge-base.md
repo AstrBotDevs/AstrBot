@@ -99,7 +99,7 @@ A successful upload does not enable the knowledge base in chat. First open the k
 2. Click `Search` and inspect the passages and their source documents.
 3. Confirm that the passages contain the answer before connecting the knowledge base to chat.
 
-This page tests retrieval, not a chat model's generated answer. If no relevant passage appears, check the documents and chunks first.
+This page tests retrieval, not a chat model's generated answer. If no relevant passage appears, check the documents and chunks first instead of only editing the persona prompt.
 
 ## Step 5: Use it in a conversation {#using-the-knowledge-base}
 

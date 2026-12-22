@@ -61,14 +61,14 @@ For users who want one-click 24-hour-online deployment and do not want to manage
 
 ### One-Click Deployment
 
-MacOS / Linux / Windows WSL:
+macOS / Linux / Windows WSL:
 
 ```bash
 curl -fsSL https://docs.astrbot.app/install.sh | bash
 # For future upgrades, please use `uv tool upgrade astrbot --python 3.12`
 ```
 
-Windows:
+Windows (PowerShell):
 
 ```powershell
 irm https://docs.astrbot.app/install.ps1 | iex
@@ -204,7 +204,7 @@ uv run ruff check .
 
 ### QQ Groups
 
-We have 15+ chat groups, please see: [Community](https://docs.astrbot.app/community.html) for details.
+We have 18+ chat groups, please see: [Community](https://docs.astrbot.app/community.html) for details.
 
 ### Discord Server
 

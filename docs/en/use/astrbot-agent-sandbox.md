@@ -49,6 +49,17 @@ Enabling **Allow network during execution** permits network access during Shell/
 
 AstrBot provides `astrbot_file_read_tool`, `astrbot_file_write_tool`, `astrbot_file_edit_tool`, and `astrbot_grep_tool` for file reading, writing, editing, and content searching, respectively. When restricted code execution is enabled, the isolation backend also exposes the system tools, libraries, and Python runtime needed to execute code.
 
+> [!IMPORTANT]
+> **File access scope** applies only to AstrBot's built-in local file and code-execution tools. Plugin and MCP tools can access files according to the permissions of the environment where they run:
+>
+> - **Plugins:** After the per-tool permission check, AstrBot calls the plugin's `@filter.llm_tool` handler in AstrBot's Python environment.
+> - **Local MCP (stdio):** AstrBot starts the server as a child process in its local environment.
+> - **Remote MCP (Streamable HTTP or SSE):** AstrBot connects to an existing server. The tools run in that server's environment, which may be on another machine.
+>
+> Switching to a **third-party sandbox** isolates only Agent Computer Use tools. It does **not** automatically isolate plugin handlers or MCP servers.
+>
+> Under **Extensions → Handlers → Function Tools**, disable plugin and MCP tools you do not need and restrict who can use each remaining tool. These permissions control who can call a tool, not which files it can access.
+
 New installations use the same default permissions on Windows, Linux, and macOS:
 
 | Role | Execute code | Network during execution | File access |
