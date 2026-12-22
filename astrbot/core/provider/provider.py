@@ -7,7 +7,7 @@ from collections.abc import AsyncGenerator, Mapping
 from typing import Any, Literal, TypeAlias, Union
 from urllib.parse import urlsplit, urlunsplit
 
-from astrbot.core.agent.message import ContentPart, Message
+from astrbot.core.agent.message import ContentPart, Message, dump_messages
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.provider.entities import (
     DecisionAnswer,
@@ -322,7 +322,11 @@ class Provider(AbstractProvider):
         dicts: list[dict] = []
         for message in messages:
             if isinstance(message, Message):
-                dicts.append(message.model_dump())
+                # Keep _no_save markers (providers strip them before sending
+                # upstream) but omit the internal turn-boundary marker.
+                dumped = dump_messages([message], include_temporary=True)[0]
+                dumped.pop("_turn_continuation", None)
+                dicts.append(dumped)
             elif "_turn_continuation" in message:
                 dicts.append(
                     {k: v for k, v in message.items() if k != "_turn_continuation"}

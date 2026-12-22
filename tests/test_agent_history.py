@@ -138,6 +138,43 @@ def test_provider_ensure_message_to_dicts_accepts_models_and_dicts():
     ]
 
 
+def test_provider_context_dicts_preserve_no_save_markers():
+    """Message-to-dict conversion must not drop temporary-content markers.
+
+    Providers that predict the persisted history (e.g. session-reuse
+    adapters) rely on ``_no_save`` in the dict contexts they receive;
+    dict contexts already carry it, so Message contexts must too.
+    """
+    from astrbot.core.provider.modalities import sanitize_contexts_by_modalities
+
+    transient = Message(role="user", content="transient")
+    transient._no_save = True
+    messages = [
+        transient,
+        Message(
+            role="user",
+            content=[
+                TextPart(text="persisted"),
+                TextPart(text="temporary").mark_as_temp(),
+            ],
+        ),
+    ]
+    expected = [
+        {"role": "user", "content": "transient", "_no_save": True},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "persisted"},
+                {"type": "text", "text": "temporary", "_no_save": True},
+            ],
+        },
+    ]
+
+    assert Provider._ensure_message_to_dicts(object(), messages) == expected
+    sanitized, _ = sanitize_contexts_by_modalities(messages, None)
+    assert sanitized == expected
+
+
 @pytest.mark.asyncio
 async def test_failed_llm_response_preserves_input_for_linked_turn_retry():
     writer = SimpleNamespace(turn_id="turn-1", save_history=AsyncMock())

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from astrbot import logger
-from astrbot.core.agent.message import Message
+from astrbot.core.agent.message import Message, dump_messages
 
 
 @dataclass(slots=True)
@@ -27,7 +27,9 @@ class ContextSanitizeStats:
 
 def _message_to_dict(message: dict[str, Any] | Message) -> dict[str, Any] | None:
     if isinstance(message, Message):
-        return dict(message.model_dump())
+        # Preserve _no_save markers so providers can tell temporary content
+        # apart from persisted history, matching the dict-context path.
+        return dump_messages([message], include_temporary=True)[0]
     if isinstance(message, dict):
         return dict(message)
     return None
