@@ -1,4 +1,5 @@
 import asyncio
+import itertools
 import traceback
 from asyncio import Queue
 from dataclasses import dataclass
@@ -28,7 +29,11 @@ class PlatformManager:
 
         self._inst_map: dict[str, dict] = {}
         self._platform_tasks: dict[str, PlatformTasks] = {}
-        self._terminating: set[asyncio.Task[None]] = set()
+        self._terminating: dict[str, asyncio.Task[None]] = {}
+        """In-flight adapter cleanups by platform ID."""
+        self._platform_ops: dict[str, int] = {}
+        """Latest reload or termination request by platform ID."""
+        self._op_ids = itertools.count()
         self._shutting_down = False
         self._shutdown_lock = asyncio.Lock()
 
@@ -301,8 +306,12 @@ class PlatformManager:
     async def reload(self, platform_config: dict) -> None:
         if self._shutting_down:
             return
-        await self.terminate_platform(platform_config["id"])
-        if platform_config["enable"]:
+        platform_id = platform_config["id"]
+        op = self._platform_ops[platform_id] = next(self._op_ids)
+        await self._terminate_platform(platform_id)
+        # A newer reload or a deletion claimed this bot while its adapter was
+        # stopping. Loading now would leave a second, untracked adapter running.
+        if platform_config["enable"] and self._platform_ops[platform_id] == op:
             await self.load_platform(platform_config)
 
         # 和配置文件保持同步
@@ -312,21 +321,38 @@ class PlatformManager:
                 await self.terminate_platform(key)
 
     async def terminate_platform(self, platform_id: str) -> None:
+        """Stop a bot's adapter and keep pending reloads from starting it again.
+
+        Args:
+            platform_id: ID of the bot to stop.
+        """
+        self._platform_ops[platform_id] = next(self._op_ids)
+        await self._terminate_platform(platform_id)
+
+    async def _terminate_platform(self, platform_id: str) -> None:
+        # Return only once the bot's adapter has fully stopped, even if another
+        # caller started stopping it.
+        if pending := self._terminating.get(platform_id):
+            await asyncio.wait({pending})
         info = self._inst_map.get(platform_id)
         if info is None:
             return
 
         async def cleanup() -> None:
-            # Shutdown or another reload may have claimed the adapter first.
+            # Shutdown may have claimed the adapter first.
             if self._inst_map.get(platform_id) is not info:
                 return
             del self._inst_map[platform_id]
             logger.info(f"Attempting to terminate platform adapter {platform_id} ...")
             await self._terminate_inst_and_tasks(info["inst"])
 
+        def forget(done: asyncio.Task[None]) -> None:
+            if self._terminating.get(platform_id) is done:
+                del self._terminating[platform_id]
+
         task = asyncio.create_task(cleanup())
-        self._terminating.add(task)
-        task.add_done_callback(self._terminating.discard)
+        self._terminating[platform_id] = task
+        task.add_done_callback(forget)
         await task
 
     async def terminate(self, *, concurrent: bool = False) -> None:
@@ -343,13 +369,15 @@ class PlatformManager:
             if concurrent:
                 # A cancelled reload must not interrupt the other adapters.
                 await asyncio.gather(
-                    asyncio.gather(*self._terminating, return_exceptions=True),
+                    asyncio.gather(*self._terminating.values(), return_exceptions=True),
                     *(self._terminate_inst_and_tasks(inst) for inst in adapters),
                 )
             else:
                 for inst in adapters:
                     await self._terminate_inst_and_tasks(inst)
-                await asyncio.gather(*self._terminating, return_exceptions=True)
+                await asyncio.gather(
+                    *self._terminating.values(), return_exceptions=True
+                )
 
     def get_insts(self):
         return self.platform_insts
