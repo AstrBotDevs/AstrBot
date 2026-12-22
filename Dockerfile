@@ -1,8 +1,6 @@
 ARG PYTHON_VERSION=3.12
 ARG PYTHON_IMAGE=python:${PYTHON_VERSION}-slim-bookworm
 ARG NODE_VERSION=24.13.0
-# Override for faster downloads in mainland China, e.g.:
-#   --build-arg NODEJS_DIST_MIRROR=https://mirrors.aliyun.com/nodejs-release
 ARG NODEJS_DIST_MIRROR=https://nodejs.org/dist
 ARG NODE_IMAGE=node:${NODE_VERSION}-bookworm-slim
 ARG NPM_REGISTRY=https://registry.npmjs.org
