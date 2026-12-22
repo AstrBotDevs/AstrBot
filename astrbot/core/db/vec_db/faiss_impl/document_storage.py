@@ -393,30 +393,6 @@ class DocumentStorage:
                 return self._document_to_dict(document)
             return None
 
-    async def update_document_by_doc_id(self, doc_id: str, new_text: str) -> None:
-        """Update a document by its doc_id.
-
-        Args:
-            doc_id (str): The doc_id.
-            new_text (str): The new text to update the document with.
-
-        """
-        assert self.engine is not None, "Database connection is not initialized."
-
-        async with self.get_session() as session, session.begin():
-            query = select(Document).where(col(Document.doc_id) == doc_id)
-            result = await session.execute(query)
-            document = result.scalar_one_or_none()
-
-            if document:
-                if document.id is not None:
-                    await self._delete_fts_row(session, int(document.id), document.text)
-                document.text = new_text
-                document.updated_at = datetime.now()
-                session.add(document)
-                if document.id is not None:
-                    await self._insert_fts_row(session, int(document.id), new_text)
-
     async def delete_documents(self, metadata_filters: dict) -> None:
         """Delete documents by their metadata filters.
 
@@ -790,27 +766,6 @@ class DocumentStorage:
             "updated_at": document.updated_at.isoformat()
             if isinstance(document.updated_at, datetime)
             else document.updated_at,
-        }
-
-    async def tuple_to_dict(self, row):
-        """Convert a tuple to a dictionary.
-
-        Args:
-            row (tuple): The row to convert.
-
-        Returns:
-            dict: The converted dictionary.
-
-        Note: This method is kept for backward compatibility but is no longer used internally.
-
-        """
-        return {
-            "id": row[0],
-            "doc_id": row[1],
-            "text": row[2],
-            "metadata": row[3],
-            "created_at": row[4],
-            "updated_at": row[5],
         }
 
     async def close(self) -> None:
