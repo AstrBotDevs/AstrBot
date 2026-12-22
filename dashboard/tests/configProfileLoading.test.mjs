@@ -10,10 +10,8 @@ const getProfile = async (id) => ({ data: { data: { config: { wake_prefix: [id] 
 
 function setup(configProfileApi) {
   const source = readFileSync(new URL("../src/views/ConfigPage.vue", import.meta.url), "utf8");
-  const { descriptor } = parse(source);
-  const ast = ts.createSourceFile("config.js", descriptor.script.content, ts.ScriptTarget.Latest, true);
-  const definition = ast.statements.find(ts.isExportAssignment);
-  const options = definition.expression.properties
+  const ast = ts.createSourceFile("config.js", parse(source).descriptor.script.content, ts.ScriptTarget.Latest, true);
+  const options = ast.statements.find(ts.isExportAssignment).expression.properties
     .filter((prop) => ["data", "methods"].includes(prop.name?.text))
     .map((prop) => prop.getText(ast));
   const component = vm.runInNewContext(`({${options.join(",")}})`, { configProfileApi });
@@ -25,7 +23,7 @@ function setup(configProfileApi) {
   });
 }
 
-test("saving a profile uses the latest selection even when earlier loads finish last", async () => {
+test("out-of-order loads and stale JSON editor cannot overwrite the active profile", async () => {
   const replies = [];
   const saves = [];
   const page = setup({
@@ -49,65 +47,75 @@ test("saving a profile uses the latest selection even when earlier loads finish 
   a("/a");
   await flush();
 
+  page.configToString();
+  page.codeEditorDialog = true;
   await page.updateConfig();
   assert.deepEqual(saves, [["B", "/edited"]]);
+
+  await page.onConfigSelect("A");
+  replies.at(-1)("/a-fresh");
+  await flush();
+  assert.equal(page.codeEditorDialog, false);
+  page.applyStrConfig();
+  assert.equal(page.config_data.wake_prefix[0], "/a-fresh");
 });
 
-test("validation for the previous profile cannot submit the current profile", async () => {
+test("pending validation and mid-save edits prevent stale submits and lost changes", async () => {
   const saves = [];
+  const validation = Promise.withResolvers();
+  const pendingSave = Promise.withResolvers();
   const page = setup({
     get: getProfile,
-    async update(id) {
-      saves.push(id);
-      return { data: { status: "ok" } };
+    update(id, config) {
+      saves.push([id, config.wake_prefix[0]]);
+      return pendingSave.promise;
     },
   });
-  const validation = Promise.withResolvers();
   page.$refs.configForm = { validate: () => validation.promise };
 
   await page.onConfigSelect("A");
   await flush();
-  const saving = page.updateConfig();
+  const staleSave = page.updateConfig();
   await page.onConfigSelect("B");
   await flush();
   validation.resolve({ valid: true });
-  await saving;
-
+  await staleSave;
   assert.deepEqual(saves, []);
+
+  page.$refs.configForm = { validate: async () => ({ valid: true }) };
+  page.config_data.wake_prefix[0] = "/b1";
+  const inFlight = page.updateConfig();
+  await flush();
+  page.config_data.wake_prefix[0] = "/b2";
+  pendingSave.resolve({ data: { status: "ok" } });
+  await inFlight;
+  assert.deepEqual(saves, [["B", "/b1"]]);
+  assert.equal(page.hasUnsavedChanges, true);
 });
 
-test("a pending or failed menu refresh keeps the draft and the switch prompt", async () => {
-  const list = Promise.withResolvers();
-  const page = setup({ get: getProfile, list: () => list.promise });
-  await page.onConfigSelect("A");
-  await flush();
-  page.config_data.wake_prefix[0] = "/edited";
-  page.hasUnsavedChanges = true;
-  page.$refs.unsavedChangesDialog = { open: async () => "close" };
-
-  page.getConfigInfoList("A");
-  await page.onConfigSelect("B");
-  list.reject(new Error("offline"));
-  await flush();
-
-  assert.equal(page.selectedConfigID, "A");
-  assert.equal(page.fetched, true);
-  assert.equal(page.config_data.wake_prefix[0], "/edited");
-});
-
-test("a menu refresh can rename a profile without reloading its edited form", async () => {
-  const renamed = { id: "A", name: "Renamed" };
+test("menu refresh keeps drafts and does not strand an in-flight load", async () => {
+  const loadA = Promise.withResolvers();
+  const listReq = Promise.withResolvers();
+  let listCalls = 0;
   const page = setup({
-    get: getProfile,
-    list: async () => ({ data: { data: { info_list: [renamed] } } }),
+    get: () => loadA.promise,
+    list: () => (++listCalls === 1
+      ? listReq.promise
+      : Promise.resolve({ data: { data: { info_list: [{ id: "A", name: "Renamed" }] } } })),
   });
+
   await page.onConfigSelect("A");
+  page.getConfigInfoList();
+  listReq.reject(new Error("offline"));
   await flush();
-  page.getConfigInfoList("A");
+  loadA.resolve(await getProfile("A"));
+  await flush();
+  assert.equal(page.fetched, true);
+
   page.config_data.wake_prefix[0] = "/edited";
   page.hasUnsavedChanges = true;
+  page.getConfigInfoList();
   await flush();
-
   assert.equal(page.configInfoList[0].name, "Renamed");
   assert.equal(page.config_data.wake_prefix[0], "/edited");
 });
@@ -116,7 +124,7 @@ test("only the current profile can retry a save after two-factor confirmation", 
   const saves = [];
   const page = setup({
     get: getProfile,
-    async update(id, config, { headers }) {
+    async update(id, _config, { headers }) {
       saves.push(id);
       return headers["X-2FA-Code"]
         ? { status: 200, data: { status: "ok" } }

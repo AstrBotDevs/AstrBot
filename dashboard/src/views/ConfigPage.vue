@@ -420,6 +420,7 @@ export default {
       save_message_success: "",
       configLoadId: 0,
       configListId: 0,
+      codeEditorLoadId: null,
       lastSavedConfigSnapshot: '',
       configSave2faDialogVisible: false,
       configSave2faError: '',
@@ -528,8 +529,6 @@ export default {
       return true;
     },
     getConfigInfoList(abconf_id) {
-      // Supersede a pending load without remounting an active form.
-      if (!this.fetched) this.configLoadId += 1;
       const loadId = this.configLoadId;
       const listId = ++this.configListId;
       configProfileApi.list().then((res) => {
@@ -538,19 +537,20 @@ export default {
         this.configInfoList = res.data.data.info_list;
         if (loadId !== this.configLoadId || !abconf_id) return;
 
-        // Keep the draft unless its profile was deleted.
+        const target = this.configInfoList.find((item) => item.id === abconf_id) ?? this.configInfoList[0];
+        if (!target) return;
+
         if (
-          this.fetched && this.hasUnsavedChanges &&
+          this.fetched &&
+          this.hasUnsavedChanges &&
           this.configInfoList.some((item) => item.id === this.selectedConfigID)
         ) {
+          if (target.id !== this.selectedConfigID) this.onConfigSelect(target.id);
           return;
         }
 
-        const target = this.configInfoList.find((item) => item.id === abconf_id) ?? this.configInfoList[0];
-        if (target) {
-          this.selectedConfigID = target.id;
-          this.getConfig(target.id);
-        }
+        this.selectedConfigID = target.id;
+        this.getConfig(target.id);
       }).catch((err) => {
         if (listId !== this.configListId || loadId !== this.configLoadId) return;
         this.save_message = this.messages.loadError;
@@ -562,6 +562,8 @@ export default {
       // Switching away and back can leave two requests for the same profile in flight.
       const loadId = ++this.configLoadId;
       this.resetConfigSave2fa();
+      this.codeEditorDialog = false;
+      this.codeEditorLoadId = null;
       this.fetched = false;
       const request = this.isSystemConfig
         ? systemConfigApi.get()
@@ -633,11 +635,12 @@ export default {
 
         if (res.data.status === "ok") {
           this.resetConfigSave2fa();
-          this.lastSavedConfigSnapshot = this.getConfigSnapshot(this.config_data);
+          const savedSnapshot = this.getConfigSnapshot(postData.config);
+          this.lastSavedConfigSnapshot = savedSnapshot;
           this.save_message = res.data.message || this.messages.saveSuccess;
           this.save_message_snack = true;
           this.save_message_success = "success";
-          this.onConfigSaved();
+          this.onConfigSaved(postData.config, savedSnapshot);
 
           return { success: true };
         }
@@ -705,16 +708,18 @@ export default {
       return '';
     },
     // 重置未保存状态
-    onConfigSaved() {
-      this.hasUnsavedChanges = false;
-      this.originalConfigData = JSON.parse(JSON.stringify(this.config_data));
+    onConfigSaved(savedConfig = this.config_data, savedSnapshot = this.getConfigSnapshot(savedConfig)) {
+      this.originalConfigData = JSON.parse(JSON.stringify(savedConfig));
+      this.hasUnsavedChanges = this.getConfigSnapshot(this.config_data) !== savedSnapshot;
     },
 
     configToString() {
+      this.codeEditorLoadId = this.configLoadId;
       this.config_data_str = JSON.stringify(this.config_data, null, 2);
       this.config_data_has_changed = false;
     },
     applyStrConfig() {
+      if (this.codeEditorLoadId !== this.configLoadId) return;
       try {
         this.config_data = JSON.parse(this.config_data_str);
         this.config_data_has_changed = false;
@@ -795,7 +800,7 @@ export default {
           }
           if (saveAndSwitch) {
             const result = await this.updateConfig();
-            if (loadId !== this.configLoadId || !result?.success) return;
+            if (loadId !== this.configLoadId || !result?.success || this.hasUnsavedChanges) return;
           }
         }
         this.selectedConfigID = value;
@@ -900,7 +905,7 @@ export default {
           this.save_message_success = "success";
           this.cancelConfigForm();
           // 删除成功后，更新配置列表
-          this.getConfigInfoList("default");
+          this.getConfigInfoList(configId === this.selectedConfigID ? "default" : null);
         } else {
           this.save_message = res.data.message;
           this.save_message_snack = true;
@@ -919,7 +924,7 @@ export default {
           this.save_message = res.data.message;
           this.save_message_snack = true;
           this.save_message_success = "success";
-          this.getConfigInfoList(this.editingConfigId);
+          this.getConfigInfoList();
           this.cancelConfigForm();
         } else {
           this.save_message = res.data.message;
