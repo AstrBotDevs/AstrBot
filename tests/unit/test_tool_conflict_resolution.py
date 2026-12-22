@@ -4,6 +4,9 @@ This module tests the fix for issue #5821: when an MCP external tool shares a na
 with a disabled built-in tool, the MCP tool should not be removed as collateral damage.
 """
 
+import jsonschema
+import pytest
+
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
 
@@ -16,6 +19,23 @@ def make_tool(name: str, active: bool = True) -> FunctionTool:
         parameters={"type": "object", "properties": {}},
         active=active,
     )
+
+
+def test_tool_validation_rechecks_mutations_and_preserves_python_types():
+    tool = make_tool("mutable")
+    tool.parameters["properties"]["n"] = {"type": "integer", "minimum": 0}
+    tool.parameters["required"] = ["n"]
+    ToolSet(tools=[tool])
+    # A cached schema cannot validate a tuple just because JSON encodes it as a list.
+    tool.parameters["required"] = ("n",)
+    with pytest.raises(jsonschema.ValidationError) as invalid:
+        ToolSet(tools=[tool])
+    assert invalid.value.instance == ("n",)
+    tool.parameters["required"] = ["n"]
+    tool.parameters["properties"]["n"]["minimum"] = False
+    with pytest.raises(jsonschema.ValidationError) as changed:
+        ToolSet(tools=[tool])
+    assert list(changed.value.path) == ["properties", "n", "minimum"]
 
 
 class TestToolSetAddTool:

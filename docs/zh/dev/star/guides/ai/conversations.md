@@ -31,7 +31,7 @@ message_id = await conversations.append_message(
 `content` 接受文本或 AstrBot 的 `ContentPart` 对象列表：
 
 ```py
-from astrbot.core.agent.message import ImageURLPart, TextPart
+from astrbot.api.agents import ImageURLPart, TextPart
 
 await conversations.append_message(
     [
@@ -63,6 +63,11 @@ event_id = await conversations.append_plugin_event(
 两个追加接口都必须传入已有对话的 `cid`，无效或不存在时抛出 `ValueError`。它们不会启动 Agent turn。
 
 修改当前执行的上下文，请编辑相应 hook 的 `ProviderRequest.contexts` 或运行时消息列表。直接调用对话写入接口（包括 `update_conversation()` 和 `add_message_pair()`）不会更新正在运行的 Agent 上下文；并发修改已保存的历史可能触发 `ConversationConflictError`。
+
+如需要更细粒度的分支或带修订校验的写入控制，`conversations` 还提供两个高级方法：
+
+- `fork_conversation(unified_msg_origin, source_event_id)`：从指定历史位置复制独立上下文快照并创建一个分支对话，返回新对话 ID（不会切换当前选中对话）。
+- `create_event_writer(conversation_id, ...)`：创建绑定特定对话修订版本（支持 `expected_revision` / `snapshot` 乐观并发校验）的独立事件写入器，用于原子化追加事件。
 
 ### 获取会话当前的 LLM 对话历史 `get_conversation`
 
@@ -133,4 +138,7 @@ await conv_mgr.add_message_pair(
     ),
 )
 ```
+
+> [!WARNING]
+> 上面用 `unified_msg_origin` 作为会话历史的存储键。开启**隔离对话**（`platform_settings.unique_session`）后，群消息的 `unified_msg_origin` 会变化（仅限支持隔离的渠道），同一个群在不同开关状态下会解析到不同的会话。需要按群定位时请使用 `event.get_group_id()`，详见[处理消息事件](../listen-message-event.md)。
 

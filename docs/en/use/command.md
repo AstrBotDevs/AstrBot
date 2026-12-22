@@ -4,8 +4,10 @@ AstrBot commands are registered through the plugin system. To keep the core ligh
 
 Use `/help` to view currently enabled commands.
 
+Built-in command replies and command descriptions in `/help` use the session's system language. Select **🇨🇳 简体中文** or **🇺🇸 English** under **Platforms & Messages → General → System language**. Profile routing and session overrides can select a language per session. Command names stay unchanged, and help continues to reflect renamed or disabled commands.
+
 > [!NOTE]
-> 1. `/help`, `/set`, and `/unset` are not shown in the `/help` command list by default, but they are still available.
+> 1. `/help`, `/set`, `/unset`, and `/dashboard_update` are not shown in the `/help` command list by default, but they are still available.
 > 2. If you change the wake prefix and remove the default `/`, commands must use the new wake prefix as well. For example, after changing the wake prefix to `!`, use `!help` and `!reset` instead of `/help` and `/reset`.
 
 ## Core Built-in Commands
@@ -23,6 +25,7 @@ The following commands are shipped with AstrBot and loaded by default:
 - `/dashboard_update`: Update AstrBot WebUI. This command requires admin permission.
 - `/set`: Set a session variable, commonly used for Agent Runner input variables such as Dify, Coze, or DashScope.
 - `/unset`: Remove a session variable.
+- `/sandbox`: Inspect or reset the current session's sandbox workspace. Available and shown in `/help` only when the third-party sandbox runtime is enabled for the current session.
 
 These commands are located in:
 
@@ -134,7 +137,7 @@ With no arguments, `/provider` lists all configured Providers grouped by LLM, TT
 - An index number for switching.
 - Provider ID and the model currently in use (LLM type).
 - Reachability status: `✅` means the connection is healthy, `❌` means a connection failure (with an error code).
-- The currently active Provider is marked with `(currently in use)` at the end.
+- The currently active Provider is marked with ` 👈` at the end.
 
 > [!NOTE]
 > Reachability checks must be enabled in WebUI by selecting the relevant profile in `Config`, using the search button at the top to search for `reachability_check`, enabling the setting, and saving the configuration. When disabled, reachability markers are not shown and the list loads faster.
@@ -146,8 +149,27 @@ Use `/provider <index>` to switch the current session's LLM Provider to the Prov
 - `/provider <index>`: Switch to the LLM Provider at the given index.
 - `/provider tts <index>`: Switch to the TTS Provider at the given index.
 - `/provider stt <index>`: Switch to the STT Provider at the given index.
+- `/provider --inherit`: Clear session-level LLM, TTS, and STT Provider overrides and inherit the configuration profile defaults again.
 
 This command requires admin permission.
+
+### `/sandbox`
+
+`/sandbox` inspects or resets the current session's third-party sandbox and persistent workspace.
+
+**Usage:**
+
+- `/sandbox` or `/sandbox status`: Show the current session's sandbox status, including driver (`booter`), profile, connection state (connected / not connected), sandbox ID, and persistent workspace ID.
+- `/sandbox reset`: Stop and reset the current session's sandbox and persistent workspace; a fresh workspace is created automatically on next use.
+
+**Runtime and driver support:**
+
+- Available only when the **Third-party sandbox** runtime is enabled for the current session. When disabled or using the local machine runtime, `/sandbox` is hidden from `/help` and replies that the sandbox runtime is not enabled.
+- `shipyard_neo`: Full support for status inspection (including profile, sandbox ID, and persistent workspace ID) and workspace reset (destroys the active sandbox and clears the persistent workspace).
+- `cua`, `boxlite`: Supports viewing driver type and connection state, and stopping the active session sandbox via `/sandbox reset` (no persistent workspace).
+- `shipyard` (legacy): Supports viewing driver type and connection state; `/sandbox reset` is not supported.
+
+By default, this command requires admin permission.
 
 ## Built-in Commands Extension
 
@@ -155,11 +177,12 @@ Other commands that were previously shipped with the core have been moved to a s
 
 - [builtin_commands_extension](https://github.com/AstrBotDevs/builtin_commands_extension)
 
+You can search for and install it directly from the Plugin Marketplace.
+
 This plugin provides extended commands for plugin management, Provider management, model switching, Persona management, and conversation management. Examples include:
 
-- `/plugin`: View, enable, disable, or install plugins.
+- `/plugin`: Manage plugins. By default, anyone can list installed plugins (`ls`) and view help (`help`). Enabling (`on`), disabling (`off`), and installing (`get`) plugins require admin permission.
 - `/op`, `/deop`: Add or remove admins.
-- `/provider`: View or switch LLM Providers.
 - `/model`: View or switch models.
 - `/history`: View current conversation history.
 - `/ls`: View the conversation list.

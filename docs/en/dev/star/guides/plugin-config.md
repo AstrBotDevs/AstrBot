@@ -1,10 +1,12 @@
 # Plugin Configuration
 
-Define `_conf_schema.json` in your plugin directory. AstrBot uses it to generate a WebUI form and passes the configuration to your plugin.
+Define `config.schema.json` in your plugin directory. AstrBot uses it to generate a WebUI form and passes the configuration to your plugin.
+
+AstrBot still supports `_conf_schema.json`. If both files exist, AstrBot reads only `config.schema.json`. Renaming the schema leaves the location of saved settings unchanged. Keep the old filename if your plugin needs to support older AstrBot versions.
 
 ## Minimal example
 
-Add `_conf_schema.json` to your [plugin template](./simple.md):
+Add `config.schema.json` to your [plugin template](./simple.md):
 
 ```json
 {
@@ -40,7 +42,7 @@ Reload the plugin and open its configuration from the WebUI **Plugins** page. Ch
 
 ## Control examples
 
-Each JSON example below is a complete `_conf_schema.json`. Use one on its own or combine the fields you need into a single file.
+Each JSON example below is a complete `config.schema.json`. Use one on its own or combine the fields you need into a single file.
 
 ### Single-line text {#string}
 
@@ -391,7 +393,11 @@ Example of the saved `rules` value:
 
 ### Model selectors {#provider}
 
-These selectors list configured chat, speech recognition, and speech synthesis models and save a provider ID. The screenshot shows the chat-model menu with demo entries.
+Each single-select field lists configured providers of one type and saves the selected provider instance ID. In addition to the chat and speech selectors shown below, `_special` accepts:
+
+- `select_provider_embedding`: embedding models
+- `select_provider_rerank`: reranking models
+- `select_provider_decision`: decision models
 
 ```json
 {
@@ -415,6 +421,8 @@ These selectors list configured chat, speech recognition, and speech synthesis m
   }
 }
 ```
+
+The screenshot shows the chat-model menu with demo entries.
 
 ![Model selectors](./images/plugin-config-provider.png)
 
@@ -486,6 +494,16 @@ Save a list of complete UMOs. For a single selection, use `type: "string"` and `
 
 ![Session selector](./images/plugin-config-umo.png)
 
+### Additional built-in selectors {#more-selectors}
+
+Beyond the selectors illustrated above, the WebUI config renderer also supports the following `_special` control values:
+
+| `_special` value | Recommended `type` | Purpose |
+| --- | --- | --- |
+| `select_providers` | `list` | Multi-select chat model providers |
+| `select_agent_configs` | `list` | Multi-select subagent configurations |
+| `select_plugin_set` | `list` | Select a plugin set (supports `"selection_only": true`) |
+
 ## Common fields
 
 Every field requires a `type`. Add these optional properties as needed:
@@ -497,6 +515,9 @@ Every field requires a `type`. Add these optional properties as needed:
 | `hint` | Additional guidance for the field |
 | `obvious_hint` | Set to `true` to display `hint` directly |
 | `invisible` | Set to `true` to hide the field in the WebUI |
+| `condition` | Conditional visibility map (e.g. `{"enable": true}`); shows the field or section only when matched |
+| `readonly` | Set to `true` to render as read-only/disabled (supported by `options` select/autocomplete controls and `umo` / `sender_id` selectors) |
+| `show_key` | Set to `true` to display the raw config key beside the field title |
 
 `description`, `hint`, and option `labels` and `subtitles` support [plugin localization](./plugin-i18n.md).
 
@@ -509,4 +530,4 @@ self.config["greeting"] = "Welcome back!"
 self.config.save_config()
 ```
 
-Configuration is stored in `data/config/<plugin_directory_name>_config.json`. After updating `_conf_schema.json`, reload the plugin. AstrBot fills in defaults for new fields and removes fields that are no longer in the schema.
+Configuration is stored in `data/config/<plugin_directory_name>_config.json`. After updating `config.schema.json`, reload the plugin. AstrBot fills in defaults for new fields and removes fields that are no longer in the schema.

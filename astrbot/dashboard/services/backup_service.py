@@ -14,7 +14,7 @@ from typing import Any
 
 import jwt
 
-from astrbot.core import logger
+from astrbot.core import logger, sp
 from astrbot.core.backup.exporter import AstrBotExporter
 from astrbot.core.backup.importer import AstrBotImporter
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
@@ -193,12 +193,39 @@ class BackupService:
             if not os.path.isfile(file_path):
                 continue
 
-            manifest = self.get_backup_manifest(file_path)
+            try:
+                with open(file_path, "rb") as archive_file:
+                    with zipfile.ZipFile(archive_file, "r") as archive:
+                        if "manifest.json" in archive.namelist():
+                            manifest = json.loads(
+                                archive.read("manifest.json").decode("utf-8")
+                            )
+                        else:
+                            manifest = None
+
+                    # Use metadata from the same open file as the manifest.
+                    # A path replacement during the scan must not mix metadata
+                    # from a different archive into this row.
+                    stat = os.fstat(archive_file.fileno())
+                    path_stat = os.stat(file_path)
+                    if (stat.st_dev, stat.st_ino) != (
+                        path_stat.st_dev,
+                        path_stat.st_ino,
+                    ):
+                        logger.debug(f"Backup file changed while listing: {filename}")
+                        continue
+            except FileNotFoundError:
+                # The archive disappeared during the scan; skip this row.
+                logger.debug(f"Backup file vanished while listing: {filename}")
+                continue
+            except Exception as exc:
+                logger.debug(f"Failed to read backup manifest: {exc}")
+                manifest = None
+
             if manifest is None:
                 logger.debug(f"跳过无效备份文件: {filename}")
                 continue
 
-            stat = os.stat(file_path)
             backup_files.append(
                 {
                     "filename": filename,
@@ -233,6 +260,8 @@ class BackupService:
     async def background_export_task(self, task_id: str) -> None:
         try:
             self._update_progress(task_id, status="processing", message="正在初始化...")
+            if sp.db_helper is self.db:
+                await sp.flush()
             kb_manager = getattr(self.core_lifecycle, "kb_manager", None)
             exporter = AstrBotExporter(
                 main_db=self.db,
@@ -469,6 +498,8 @@ class BackupService:
     async def background_import_task(self, task_id: str, zip_path: str) -> None:
         try:
             self._update_progress(task_id, status="processing", message="正在初始化...")
+            if sp.db_helper is self.db:
+                await sp.flush()
             kb_manager = getattr(self.core_lifecycle, "kb_manager", None)
             importer = AstrBotImporter(
                 main_db=self.db,
@@ -479,6 +510,9 @@ class BackupService:
                 zip_path=zip_path,
                 mode="replace",
                 progress_callback=self._make_progress_callback(task_id),
+                on_main_db_imported=(
+                    sp.invalidate_cache if sp.db_helper is self.db else None
+                ),
             )
 
             if result.success:
@@ -532,7 +566,7 @@ class BackupService:
             raise BackupServiceError("服务器配置错误")
 
         try:
-            jwt.decode(
+            payload = jwt.decode(
                 token,
                 jwt_secret,
                 algorithms=["HS256"],
@@ -546,6 +580,12 @@ class BackupService:
             raise BackupServiceError("Token 已过期，请刷新页面后重试") from exc
         except jwt.InvalidTokenError as exc:
             raise BackupServiceError("Token 无效") from exc
+
+        if "token_type" in payload:
+            raise BackupServiceError("Token 无效")
+        username = payload.get("username")
+        if not isinstance(username, str) or not username.strip():
+            raise BackupServiceError("Token 无效")
 
         filename = self._validate_backup_filename(filename, missing="缺少参数 filename")
         file_path = os.path.join(self.backup_dir, filename)
