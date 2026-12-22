@@ -9,7 +9,7 @@
 
 ### 首次登录的默认账号和随机密码
 
-首次启动时，WebUI 的默认账号为 `astrbot`，默认密码会随机生成，不会写死为固定值。请在启动日志中查找以下内容并使用日志中的随机初始密码登录：
+WebUI 的默认用户名是 `astrbot`。如果部署时没有预设密码，AstrBot 会在首次启动时生成随机初始密码。启动日志示例如下。
 
 ```text
 [00:27:40.590] [Core] [INFO] [dashboard.server:523]:
@@ -24,7 +24,7 @@
 Set dashboard.host in data/cmd_config.json to enable remote access.
 ```
 
-其中的 `UiYVpZxnW8k22IWqf0ru5pOy` 就是默认密码。在使用默认密码登录后，会自动进入设置账户环节。
+请使用自己实例的初始密码登录，然后按提示[设置管理员账号和新密码](./use/webui.md#登录与首次引导)。
 
 ### 管理面板的密码忘记了
 
@@ -123,23 +123,25 @@ astrbot password
 
 > [!TIP]
 > AstrBot 为了安全起见，运行环境选择 `local` 时，默认仅允许 AstrBot 管理员使用电脑能力。
-> 运行环境可以选择 `sandbox`，此时所有用户都可以使用电脑能力（在一个隔离的沙箱中）。详情请看 [AstrBot 沙箱环境](/use/astrbot-agent-sandbox.md)
+> 运行环境可以选择 `sandbox`，此时所有用户都可以使用电脑能力（在一个隔离的沙箱中）。详情请看 [AstrBot 沙箱环境](./use/astrbot-agent-sandbox.md)
 
 ### 通过 AstrBot 桌面客户端安装的 AstrBot，data 目录在哪？
 
-在家目录下的 `.astrbot` 目录下。
+默认路径为 `~/.astrbot/data`：
 
-- Windows: `C:\Users\你的用户名\.astrbot`
-- MacOS / Linux: `/Users/你的用户名/.astrbot` 或者 `/home/你的用户名/.astrbot`
+- Windows: `C:\Users\你的用户名\.astrbot\data`
+- MacOS / Linux: `/Users/你的用户名/.astrbot/data` 或者 `/home/你的用户名/.astrbot/data`
 
 ### 通过 AstrBot Launcher 安装的 AstrBot，data 目录在哪？
 
 如果是旧版本的 AstrBot Launcher（Powershell），data 目录就在 Launcher bat 脚本的同级目录下。
 
-如果是新版本的 AstrBot Launcher（可视化），data 目录在家目录下的 `.astrbot_launcher` 目录下。
+如果是新版本的 AstrBot Launcher（可视化），每个实例都有各自独立的 data 目录，默认路径为 Launcher 数据目录下的 `instances/<实例ID>/core/data`：
 
-- Windows: `C:\Users\你的用户名\.astrbot_launcher`
-- MacOS / Linux: `/Users/你的用户名/.astrbot_launcher` 或者 `/home/你的用户名/.astrbot_launcher`
+- Windows: `C:\Users\你的用户名\.astrbot_launcher\instances\<实例ID>\core\data`
+- MacOS / Linux: `/Users/你的用户名/.astrbot_launcher/instances/<实例ID>/core/data` 或者 `/home/你的用户名/.astrbot_launcher/instances/<实例ID>/core/data`
+
+其中 `<实例ID>` 是 Launcher 为每个实例生成的目录名，可在 `instances` 目录下查看。如果在 Launcher 的“数据目录”设置中修改过数据目录，请将上述路径中的 `.astrbot_launcher` 替换为自定义目录，并保留后面的 `instances/<实例ID>/core/data`。
 
 ### 机器人在群聊无法聊天
 
@@ -147,7 +149,9 @@ astrbot password
 
 ### 没有权限操作管理员指令
 
-1. `/name, /provider, /dashboard_update, /op, /deop, /persona, /llm, /plugin, /model, /groupnew` 等是默认的管理员指令。可以通过 `/sid` 指令得到用户的 ID，然后在 `配置文件` 中选择机器人使用的配置文件，在 `访问控制 → 管理员 → 管理员 ID` 中添加该 ID，并点击右下角的 `保存配置`。
+内置指令 `/name`、`/provider`、`/dashboard_update` 需要管理员权限。安装 `builtin_commands_extension` 后，`/op`、`/deop`、`/persona`、`/llm`、`/model`、`/groupnew` 和 `/plugin on`、`/plugin off`、`/plugin get` 等也需要管理员权限。`/plugin ls` 和 `/plugin help` 默认对普通用户开放。
+
+如需添加管理员，用 `/sid` 获取用户 ID，在 **配置文件** 中选择机器人使用的配置文件，进入 **访问控制 → 管理员 → 管理员 ID**，添加该 ID 并点击 **保存配置**。
 
 ### 本地渲染 Markdown 图片（t2i）时中文乱码
 
@@ -155,14 +159,14 @@ astrbot password
 
 推荐 [Maple Mono](https://github.com/subframe7536/maple-font) 字体。
 
-### API 返回的 completion 无法解析
+### API 返回的 completion 无法解析（LLM 返回 `<empty content>`）
 
 这是由于供应商的 API 返回了空文本，尝试以下步骤：
 
 1. 检查 API Key 是否仍然有效
 2. 检查是否达到 API 调用限制或配额
 3. 检查网络连接
-4. 尝试 `reset`
+4. 尝试 `/reset`
 5. 降低最大对话次数设置
 6. 切换使用同一供应商的其他模型，或不同供应商的模型
 
@@ -191,21 +195,21 @@ astrbot password
 如果发现插件作者没有填写 `requirements.txt` 文件，请在插件仓库提交 Issue，提醒作者补充。
 
 
-## OneBot v11 实现端 NapCat 连接相关
+## OneBot v11 实现端连接相关
 
-### 我明明按照文档的步骤做了，为什么 NapCat 连不上 Astrbot？
+### 我明明按照文档的步骤做了，为什么协议实现端连不上 AstrBot？
 
 1. 如果你两个**全都**是使用 Docker 部署，请尝试在终端运行：
 
 ```bash
-sudo docker network create newnet           # 创建新网络 
-sudo docker network connect newnet astrbot  
-sudo docker network connect newnet napcat   # 让两个容器连到一起
+sudo docker network create newnet           # 创建新网络
+sudo docker network connect newnet astrbot
+sudo docker network connect newnet onebot11inst   # 让两个容器连到一起
 sudo docker restart astrbot
-sudo docker restart napcat                  # 重启容器
+sudo docker restart onebot11inst                  # 重启容器
 ```
 
-运行无报错则回到 NapCat 的 WebUI，网络配置中，将你之前填写的 `ws://127.0.0.1:6199/ws` 修改为 `ws://astrbot:6199/ws`。
+运行无报错则回到协议实现端的 WebUI，网络配置中，将你之前填写的 `ws://127.0.0.1:6199/ws` 修改为 `ws://astrbot:6199/ws`。
 
-2. 如果只有 NapCat 是 Docker 部署，请将 NapCat 的 WebUI 网络配置中的 `ws://127.0.0.1:6199/ws` 修改为 `ws://宿主机IP:6199/ws`（宿主机 IP 请自行搜索如何查看）。
-3. 如果都不是 Docker 部署，则请将 NapCat 的 WebUI 网络配置中的 `ws://127.0.0.1:6199/ws` 修改为 `ws://localhost:6199/ws` 或 `ws://127.0.0.1:6199/ws`。
+2. 如果只有协议实现端是 Docker 部署，请将其 WebUI 网络配置中的 `ws://127.0.0.1:6199/ws` 修改为 `ws://宿主机IP:6199/ws`（宿主机 IP 请自行搜索如何查看）。
+3. 如果都不是 Docker 部署，则请将协议实现端 WebUI 网络配置中的 `ws://127.0.0.1:6199/ws` 修改为 `ws://localhost:6199/ws` 或 `ws://127.0.0.1:6199/ws`。

@@ -81,7 +81,7 @@ python main.py
 
 If everything goes well, you will see logs printed by AstrBot.
 
-If there are no errors, you will see a log message similar to `🌈 Dashboard started, accessible at` with several links. Open one of the links to access the AstrBot dashboard. The link is `http://localhost:6185`.
+If there are no errors, you will see a log message similar to `AstrBot v<version> WebUI is ready` with several links. Open one of the links to access the AstrBot dashboard. The link is `http://localhost:6185`.
 
 > [!TIP]
 > If you are deploying AstrBot on a server, you need to replace `localhost` with your server's IP address.
