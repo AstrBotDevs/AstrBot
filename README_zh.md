@@ -1,4 +1,4 @@
-![AstrBot，一个 AI 智能体，连接你的所有聊天平台。](docs/public/images/astrbot-banner.webp)
+![AstrBot – 在任意聊天工具中，打造你想要的 AI Agent。](docs/public/images/astrbot-banner-zh-CN.webp)
 
 <div align="center">
 
@@ -40,7 +40,7 @@
 
 AstrBot 是一个开源的一站式 Agent 聊天机器人平台，可接入主流即时通讯应用，为个人、开发者和团队提供可靠、可扩展的对话式 AI 基础设施。无论你要构建个人 AI 伙伴、智能客服、自动化助手还是企业知识库，AstrBot 都能帮助你在即时通讯平台的工作流中快速构建可用于生产环境的 AI 应用。
 
-![AstrBot 支持接入 18 个以上的聊天平台，图中展示消息趋势、平台排行和插件市场。](docs/public/images/astrbot-dashboard.webp)
+![AstrBot 支持接入 18 个以上的聊天平台，提供 3,000 多款可一键安装的插件。图中展示消息趋势、平台排行和插件市场。](docs/public/images/astrbot-dashboard-zh-CN.webp)
 
 ## 主要功能
 

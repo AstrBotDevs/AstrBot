@@ -1,6 +1,6 @@
 <picture>
   <source srcset="docs/public/images/astrbot-banner.webp">
-  <img src="https://raw.githubusercontent.com/AstrBotDevs/AstrBot/master/docs/public/images/astrbot-banner.webp" alt="AstrBot – One AI agent for all your chats.">
+  <img src="https://raw.githubusercontent.com/AstrBotDevs/AstrBot/master/docs/public/images/astrbot-banner.webp" alt="AstrBot – The building blocks for your AI agent in every chat.">
 </picture>
 
 <div align="center">
@@ -41,7 +41,7 @@ AstrBot is an open-source all-in-one Agent chatbot platform that integrates with
 
 <picture>
   <source srcset="docs/public/images/astrbot-dashboard.webp">
-  <img src="https://raw.githubusercontent.com/AstrBotDevs/AstrBot/master/docs/public/images/astrbot-dashboard.webp" alt="AstrBot connects to 18+ messaging apps. The dashboard shows message trends, platform rankings and the plugin market.">
+  <img src="https://raw.githubusercontent.com/AstrBotDevs/AstrBot/master/docs/public/images/astrbot-dashboard.webp" alt="AstrBot connects to 18+ messaging apps and offers 3,000+ plugins you can install with one click. The dashboard shows message trends, platform rankings and the plugin market.">
 </picture>
 
 ## Key Features

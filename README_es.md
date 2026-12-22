@@ -1,4 +1,4 @@
-![AstrBot – Un agente de IA para todos tus chats.](docs/public/images/astrbot-banner.webp)
+![AstrBot – Bloques para crear tu agente de IA y usarlo en todas tus aplicaciones de mensajería.](docs/public/images/astrbot-banner.webp)
 
 <div align="center">
 
@@ -36,7 +36,7 @@
 
 AstrBot es una plataforma de chatbot Agent todo en uno de código abierto que se integra con las principales aplicaciones de mensajería instantánea. Proporciona una infraestructura de IA conversacional confiable y escalable para individuos, desarrolladores y equipos. Ya sea que estés construyendo un compañero de IA personal, un servicio de atención al cliente inteligente, un asistente de automatización o una base de conocimiento empresarial, AstrBot te permite crear rápidamente aplicaciones de IA listas para producción dentro de los flujos de trabajo de tu plataforma de mensajería instantánea.
 
-![AstrBot se conecta a 18 o más aplicaciones de mensajería. El panel muestra las tendencias de mensajes, la clasificación de plataformas y el mercado de complementos.](docs/public/images/astrbot-dashboard.webp)
+![AstrBot se conecta a 18 o más aplicaciones de mensajería y ofrece más de 3000 complementos que puedes instalar con un clic. El panel muestra las tendencias de mensajes, la clasificación de plataformas y el mercado de complementos.](docs/public/images/astrbot-dashboard.webp)
 
 ## Características principales
 

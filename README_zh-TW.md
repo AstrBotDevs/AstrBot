@@ -1,4 +1,4 @@
-![AstrBot，一個 AI 智慧體，連結你的所有聊天平台。](docs/public/images/astrbot-banner.webp)
+![AstrBot – 在任意聊天工具中，打造你想要的 AI Agent。](docs/public/images/astrbot-banner-zh-TW.webp)
 
 <div align="center">
 
@@ -39,7 +39,7 @@
 
 AstrBot 是一個開源的一站式 Agent 聊天機器人平台，可接入主流即時通訊軟體，為個人、開發者和團隊打造可靠、可擴展的對話式智慧基礎設施。無論是個人 AI 夥伴、智慧客服、自動化助手，還是企業知識庫，AstrBot 都能在您的即時通訊軟體平台的工作流程中快速構建生產可用的 AI 應用程式。
 
-![AstrBot 支援串接 18 個以上的通訊平台，圖中顯示訊息趨勢、平台排名與外掛市集。](docs/public/images/astrbot-dashboard.webp)
+![AstrBot 支援串接 18 個以上的通訊平台，提供 3,000 多款可一鍵安裝的外掛。圖中顯示訊息趨勢、平台排名與外掛市集。](docs/public/images/astrbot-dashboard-zh-TW.webp)
 
 ## 主要功能
 
