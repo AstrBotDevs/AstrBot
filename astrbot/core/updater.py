@@ -1,6 +1,5 @@
 import asyncio
 import os
-import shutil
 import tempfile
 import zipfile
 from collections.abc import Awaitable, Callable
@@ -15,7 +14,7 @@ from astrbot.core.dashboard_assets import (
     _extract_package,
     _get_bundled_dist_path,
     _is_dist_compatible,
-    _replace_dist_with_staged,
+    _replace_dist_from_bundle,
     _should_use_bundled_dist,
 )
 from astrbot.core.dashboard_dist_validation import (
@@ -351,23 +350,8 @@ class AstrBotUpdater(_RepoZipUpdater):
             return bundled_dist
 
         if _should_use_bundled_dist(data_dist_path, VERSION, bundled_dist):
-            # Stage and validate a copy of the bundled dist next to the managed
-            # one, then swap through the shared tested replacement routine.
-            staging_root = Path(
-                tempfile.mkdtemp(prefix=".dashboard-stage-", dir=data_dist_path.parent)
-            )
-            staged_dist = staging_root / "dist"
             try:
-                shutil.copytree(bundled_dist, staged_dist)
-                if not _is_dist_compatible(staged_dist, VERSION):
-                    raise RuntimeError("Bundled Dashboard dist is incomplete")
-            except Exception as exc:
-                shutil.rmtree(staging_root, ignore_errors=True)
-                logger.warning("Failed to stage the bundled Dashboard: %s", exc)
-                return bundled_dist
-
-            try:
-                _replace_dist_with_staged(staged_dist, data_dist_path, staging_root)
+                _replace_dist_from_bundle(bundled_dist, data_dist_path)
                 return data_dist_path
             except Exception as exc:
                 logger.warning(

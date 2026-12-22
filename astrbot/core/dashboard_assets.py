@@ -299,6 +299,39 @@ async def _download_package(
         )
 
 
+def _replace_dist_from_bundle(
+    bundled_dist: str | Path,
+    target_dist: str | Path,
+) -> None:
+    """Replace a managed dist with a validated copy of the bundled dist.
+
+    Stages a copy of ``bundled_dist`` next to ``target_dist``, validates it,
+    and swaps it in through the shared tested replacement routine.
+
+    Args:
+        bundled_dist: Dashboard dist bundled with the package.
+        target_dist: Managed dist directory to replace.
+
+    Raises:
+        RuntimeError: If the staged copy is incomplete, or if replacement and
+            rollback both fail (the previous dist is kept for manual recovery).
+    """
+    target_path = Path(target_dist)
+    staging_root = Path(
+        tempfile.mkdtemp(prefix=".dashboard-stage-", dir=target_path.parent)
+    )
+    staged_dist = staging_root / "dist"
+    try:
+        shutil.copytree(bundled_dist, staged_dist)
+        if not _is_dist_compatible(staged_dist, VERSION):
+            raise RuntimeError("Bundled Dashboard dist is incomplete")
+    except BaseException:
+        shutil.rmtree(staging_root, ignore_errors=True)
+        raise
+
+    _replace_dist_with_staged(staged_dist, target_path, staging_root)
+
+
 def _replace_dist_with_staged(
     staged_dist: Path,
     target_dist: Path,
