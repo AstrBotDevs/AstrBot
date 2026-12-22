@@ -841,7 +841,9 @@ async def test_gemini_image_modal_stream_routes_to_text_chat(provider):
     expected = LLMResponse(role="assistant", completion_text="image answer")
     provider.text_chat = AsyncMock(return_value=expected)
 
-    responses = [response async for response in provider.text_chat_stream(prompt="draw")]
+    responses = [
+        response async for response in provider.text_chat_stream(prompt="draw")
+    ]
 
     assert responses == [expected]
     provider.text_chat.assert_awaited_once()
