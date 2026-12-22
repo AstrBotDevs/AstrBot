@@ -100,17 +100,6 @@ def _schedule_cua_idle_cleanup(session_id: str, timeout: float) -> None:
     cua_idle_state[session_id] = _CUAIdleState(expires_at=expires_at, task=task)
 
 
-def _list_local_skill_dirs(skills_root: Path) -> list[Path]:
-    skills: list[Path] = []
-    for entry in sorted(skills_root.iterdir()):
-        if not entry.is_dir():
-            continue
-        skill_md = entry / "SKILL.md"
-        if skill_md.exists():
-            skills.append(entry)
-    return skills
-
-
 def _collect_sync_skill_dirs() -> list[tuple[PurePosixPath, Path]]:
     """Collect local and plugin-provided skills that should be synced."""
     from astrbot.core.star.star import star_registry
@@ -417,14 +406,6 @@ print(
 )
 """.strip()
     return _build_python_exec_command(script)
-
-
-def _build_sync_and_scan_command() -> str:
-    """Legacy combined command kept for backward compatibility.
-
-    New code paths should prefer apply + scan split helpers.
-    """
-    return f"{_build_apply_sync_command()}\n{_build_scan_command()}"
 
 
 def _shell_exec_succeeded(result: dict) -> bool:

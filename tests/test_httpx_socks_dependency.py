@@ -1,7 +1,6 @@
 import re
+import tomllib
 from pathlib import Path
-
-from astrbot.core.utils.toml_parser import read_pyproject_project_dependencies
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 REQUIREMENTS_PATH = PROJECT_ROOT / "requirements.txt"
@@ -27,7 +26,10 @@ def _read_requirements() -> list[str]:
 
 
 def _read_pyproject_dependencies() -> list[str]:
-    return read_pyproject_project_dependencies(PYPROJECT_PATH)
+    with PYPROJECT_PATH.open("rb") as f:
+        data = tomllib.load(f)
+    dependencies = data.get("project", {}).get("dependencies", [])
+    return [dep for dep in dependencies if isinstance(dep, str)]
 
 
 def test_httpx_socks_dependency_spec_matches_between_dependency_files() -> None:

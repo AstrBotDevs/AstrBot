@@ -6,7 +6,6 @@ import base64
 import hashlib
 import secrets
 import string
-from typing import Any
 
 import aiohttp
 from Crypto.Cipher import AES
@@ -111,26 +110,6 @@ def parse_session_id(formatted_session_id: str) -> tuple[str, str]:
         if session_type and raw_id:
             return session_type, raw_id
     return "user", formatted_session_id
-
-
-def safe_json_loads(json_str: str, default: Any = None) -> Any:
-    """安全地解析 JSON 字符串
-
-    Args:
-        json_str: JSON 字符串
-        default: 解析失败时的默认值
-
-    Returns:
-        解析结果或默认值
-
-    """
-    import json
-
-    try:
-        return json.loads(json_str)
-    except (json.JSONDecodeError, TypeError) as e:
-        logger.warning(f"JSON 解析失败: {e}, 原始字符串: {json_str}")
-        return default
 
 
 def format_error_response(error_code: int, error_msg: str) -> str:
