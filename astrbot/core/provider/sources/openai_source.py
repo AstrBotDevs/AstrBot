@@ -629,6 +629,8 @@ class ProviderOpenAIOfficial(Provider):
     def _apply_provider_specific_request_overrides(
         self,
         extra_body: dict[str, Any],
+        *,
+        model: str | None = None,
     ) -> None:
         self._unwrap_nested_extra_body(extra_body)
 
@@ -887,7 +889,10 @@ class ProviderOpenAIOfficial(Provider):
         custom_extra_body = self.provider_config.get("custom_extra_body", {})
         if isinstance(custom_extra_body, dict):
             extra_body.update(custom_extra_body)
-        self._apply_provider_specific_request_overrides(extra_body)
+        self._apply_provider_specific_request_overrides(
+            extra_body,
+            model=payloads.get("model"),
+        )
 
         self._sanitize_assistant_messages(payloads)
 
@@ -958,7 +963,10 @@ class ProviderOpenAIOfficial(Provider):
                 to_del.append(key)
         for key in to_del:
             del payloads[key]
-        self._apply_provider_specific_request_overrides(extra_body)
+        self._apply_provider_specific_request_overrides(
+            extra_body,
+            model=payloads.get("model"),
+        )
 
         self._sanitize_assistant_messages(payloads)
 
