@@ -404,7 +404,7 @@ const openMarketPluginDetail = (plugin) => {
         </div>
       </div>
 
-      <v-row style="min-height: 26rem" dense>
+      <v-row class="market-plugin-grid" style="min-height: 26rem" dense>
         <v-col
           v-for="plugin in paginatedPlugins"
           :key="getMarketPluginKey(plugin)"
@@ -518,6 +518,11 @@ const openMarketPluginDetail = (plugin) => {
   flex: 0 1 340px;
   max-width: 340px;
   min-width: 220px;
+}
+
+.market-plugin-grid {
+  /* Reserve the same height for pagination without stretching a short card row. */
+  align-content: flex-start;
 }
 
 .market-category-row {
