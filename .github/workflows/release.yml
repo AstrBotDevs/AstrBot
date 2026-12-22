@@ -18,10 +18,45 @@ permissions:
   contents: write
 
 jobs:
+  verify-version:
+    name: Verify tag matches project version
+    if: github.repository == 'AstrBotDevs/AstrBot'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Verify tag matches project version
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            tag="${GITHUB_REF_NAME}"
+          elif [ -n "${{ inputs.tag }}" ]; then
+            tag="${{ inputs.tag }}"
+          else
+            echo "Tag resolved via git describe for a manual run; skipping tag-vs-version verification." >&2
+            exit 0
+          fi
+          project_version="$(python3 - <<'PY'
+          import tomllib
+          with open("pyproject.toml", "rb") as f:
+              print("v" + tomllib.load(f)["project"]["version"])
+          PY
+          )"
+          if [ "$tag" != "$project_version" ]; then
+            echo "Release tag $tag does not match pyproject.toml version $project_version" >&2
+            exit 1
+          fi
+
   build-dashboard:
     name: Build Dashboard
     if: github.repository == 'AstrBotDevs/AstrBot'
     runs-on: ubuntu-24.04
+    needs:
+      - verify-version
     env:
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -252,22 +287,6 @@ jobs:
             exit 1
           fi
           touch astrbot/dashboard/dist/assets/version
-
-      - name: Verify tag matches project version
-        shell: bash
-        env:
-          RELEASE_VERSION: ${{ steps.tag.outputs.tag }}
-        run: |
-          project_version="$(python3 - <<'PY'
-          import tomllib
-          with open("pyproject.toml", "rb") as f:
-              print("v" + tomllib.load(f)["project"]["version"])
-          PY
-          )"
-          if [ "$RELEASE_VERSION" != "$project_version" ]; then
-            echo "Release tag $RELEASE_VERSION does not match pyproject.toml version $project_version" >&2
-            exit 1
-          fi
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
