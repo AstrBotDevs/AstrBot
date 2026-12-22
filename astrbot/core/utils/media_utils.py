@@ -728,6 +728,8 @@ async def _materialize_media_ref(
                             except Exception:
                                 pass
                             raise
+                        # Only the renamed file remains owned on success.
+                        cleanup_paths.remove(target_path)
                         target_path = detected_path
         except (Exception, asyncio.CancelledError):
             _cleanup_paths(cleanup_paths)
