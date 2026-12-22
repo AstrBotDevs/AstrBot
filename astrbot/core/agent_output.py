@@ -394,12 +394,15 @@ async def present_turn(
             )
 
 
-async def deliver_agent_turn(context: Context, turn: AgentTurn) -> None:
+async def deliver_agent_turn(
+    context: Context, turn: AgentTurn, *, send_group_error_replies: bool
+) -> None:
     """Present SDK output through the existing decoration and response stages.
 
     Args:
         context: Host configuration and plugin services.
         turn: Independently executing turn whose output should be presented.
+        send_group_error_replies: Group error reply setting at submission.
     """
     from astrbot.core.message.message_event_result import (
         MessageEventResult,
@@ -432,9 +435,7 @@ async def deliver_agent_turn(context: Context, turn: AgentTurn) -> None:
         buffer_intermediate_messages=settings.get(
             "buffer_intermediate_messages", False
         ),
-        send_group_error_replies=config.get("platform_settings", {}).get(
-            "send_group_error_replies", True
-        ),
+        send_group_error_replies=send_group_error_replies,
         context=context,
     ):
         if not chain.chain or event.is_stopped():
