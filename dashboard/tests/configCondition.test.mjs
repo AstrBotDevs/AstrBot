@@ -58,6 +58,29 @@ test("notEmpty: false 等价于 empty: true", () => {
   assert.equal(conditionRuleMatches("x", { notEmpty: false }), false);
 });
 
+// ---- in / notIn 运算符：多值匹配 ----
+
+test("in: 等于任一候选值即成立", () => {
+  assert.equal(conditionRuleMatches("a", { in: ["a", "b"] }), true);
+  assert.equal(conditionRuleMatches("c", { in: ["a", "b"] }), false);
+  assert.equal(conditionRuleMatches(0, { in: [0, 1] }), true);
+  assert.equal(conditionRuleMatches(false, { in: [true] }), false);
+  assert.equal(conditionRuleMatches(undefined, { in: ["a", null, undefined] }), true);
+  // 候选值也支持对象 / 数组（深度相等，对象键序无关、数组顺序有意义）
+  assert.equal(conditionRuleMatches({ mode: "x" }, { in: [{ mode: "x" }, { mode: "y" }] }), true);
+  assert.equal(conditionRuleMatches(["a"], { in: [["a"], ["b"]] }), true);
+  assert.equal(conditionRuleMatches([1, 2], { in: [[2, 1]] }), false);
+  // 空候选数组永远不命中
+  assert.equal(conditionRuleMatches("a", { in: [] }), false);
+});
+
+test("notIn 为 in 的取反", () => {
+  assert.equal(conditionRuleMatches("a", { notIn: ["a", "b"] }), false);
+  assert.equal(conditionRuleMatches("c", { notIn: ["a", "b"] }), true);
+  assert.equal(conditionRuleMatches(undefined, { notIn: ["a", "b"] }), true);
+  assert.equal(conditionRuleMatches("a", { notIn: [] }), true);
+});
+
 // ---- 未知运算符对象退回深度相等（对象顺序无关、数组顺序有意义）----
 
 test("未知运算符对象退回深度相等，对象键顺序无关、数组顺序有意义", () => {
@@ -70,19 +93,27 @@ test("未知运算符对象退回深度相等，对象键顺序无关、数组�
   assert.equal(conditionRuleMatches([1, 2], [2, 1]), false);
   assert.equal(conditionRuleMatches([1, 2], [1, 2]), true);
   assert.equal(conditionRuleMatches("x", {}), false);
+  // 裸数组保持字面深度相等，不改为成员判断
+  assert.equal(conditionRuleMatches("x", ["x"]), false);
 });
 
-// ---- 运算符对象 vs 字面对象：含 empty/notEmpty 键但非纯运算符形状时按字面深度相等 ----
+// ---- 运算符对象 vs 字面对象：含 empty/notEmpty/in/notIn 键但非运算符形状时按字面深度相等 ----
 
-test("含 empty/notEmpty 键但非运算符形状的对象按字面深度相等", () => {
+test("含运算符键但非运算符形状的对象按字面深度相等", () => {
   // 多键对象：即便含 empty 键，也应作为字面对象比较，而非被当作运算符误判
   assert.equal(conditionRuleMatches({ empty: true, other: 1 }, { empty: true, other: 1 }), true);
   assert.equal(conditionRuleMatches({ empty: true, other: 1 }, { empty: true }), false);
-  // 运算符值非布尔：{ empty: "yes" } 视为字面对象（深度相等）
+  // 运算符值类型不符：视为字面对象（深度相等）
   assert.equal(conditionRuleMatches({ empty: "yes" }, { empty: "yes" }), true);
-  // 纯运算符形状（单一布尔键）仍按运算符求值 —— 回归保护
+  assert.equal(conditionRuleMatches({ in: "a" }, { in: "a" }), true);
+  assert.equal(conditionRuleMatches("a", { in: "a" }), false);
+  // 多键的 in 对象：字面对象而非 in 运算符
+  assert.equal(conditionRuleMatches({ in: ["a"], other: 1 }, { in: ["a"], other: 1 }), true);
+  assert.equal(conditionRuleMatches("a", { in: ["a"], other: 1 }), false);
+  // 纯运算符形状仍按运算符求值 —— 回归保护
   assert.equal(conditionRuleMatches("", { empty: true }), true);
   assert.equal(conditionRuleMatches("x", { notEmpty: true }), true);
+  assert.equal(conditionRuleMatches("a", { in: ["a", "b"] }), true);
 });
 
 // ---- isConfigValueEmpty ----
@@ -104,6 +135,7 @@ test("evaluateCondition 多键全满足才显示，并按键解析实际值", ()
   const iterable = {
     enabled: true,
     background: "",
+    mode: "fast",
     nested: { on: false },
   };
   const resolve = (key) => {
@@ -124,6 +156,15 @@ test("evaluateCondition 多键全满足才显示，并按键解析实际值", ()
   assert.equal(
     evaluateCondition({ enabled: true, background: { empty: true } }, resolve),
     true,
+  );
+  // 多值匹配与其它条件组合
+  assert.equal(
+    evaluateCondition({ enabled: true, mode: { in: ["fast", "balanced"] } }, resolve),
+    true,
+  );
+  assert.equal(
+    evaluateCondition({ enabled: true, mode: { notIn: ["fast", "balanced"] } }, resolve),
+    false,
   );
   // 嵌套键解析
   assert.equal(
@@ -149,5 +190,23 @@ test("真实场景：可选字段为空时 notEmpty 条件隐藏依赖项", () =
   assert.equal(
     evaluateCondition({ webhook_url: { notEmpty: true } }, resolveSet),
     true,
+  );
+});
+
+// ---- 真实场景：仅在多个模式之一时显示依赖项 ----
+
+test("真实场景：in 条件覆盖多个模式值", () => {
+  const resolveMode = (value) => (key) => (key === "mode" ? value : undefined);
+  assert.equal(
+    evaluateCondition({ mode: { in: ["fast", "balanced"] } }, resolveMode("fast")),
+    true,
+  );
+  assert.equal(
+    evaluateCondition({ mode: { in: ["fast", "balanced"] } }, resolveMode("balanced")),
+    true,
+  );
+  assert.equal(
+    evaluateCondition({ mode: { in: ["fast", "balanced"] } }, resolveMode("accurate")),
+    false,
   );
 });
