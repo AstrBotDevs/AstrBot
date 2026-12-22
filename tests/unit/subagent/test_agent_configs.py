@@ -10,12 +10,33 @@ import pytest
 
 from astrbot.core.agent.config_store import AgentConfigStore
 from astrbot.core.astr_agent_runtime.main_agent.subagent import apply_subagents
+from astrbot.core.astr_agent_runtime.tools.subagent import SpawnAgentTool
 from astrbot.core.config.agent import normalize_agent
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.db.migration.migra_agent_configs import migrate_agent_configs
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.dashboard.responses import ApiError
 from astrbot.dashboard.services.agent_config_service import AgentConfigService
+
+
+def test_generic_worker_policy_survives_profile_normalization():
+    profile = normalize_agent({"runtime": "astrbot"})
+    assert profile["config"]["subagents"]["allow_generic"] is True
+    profile["config"]["subagents"]["allow_generic"] = False
+    assert normalize_agent(profile)["config"]["subagents"]["allow_generic"] is False
+    profile["config"]["subagents"]["allow_generic"] = "false"
+    with pytest.raises(ValueError, match="allow_generic"):
+        normalize_agent(profile)
+
+
+def test_spawn_schema_tracks_the_current_profile():
+    restricted = SpawnAgentTool(allow_generic=False, require_config_id=True)
+    assert "config_id" in restricted.parameters["required"]
+    assert "generic" not in restricted.description
+    single = SpawnAgentTool(allow_generic=False)
+    assert "config_id" not in single.parameters["required"]
+    assert "generic" not in single.description
+    assert "generic" in SpawnAgentTool().description
 
 
 @pytest.mark.asyncio
@@ -171,6 +192,7 @@ async def test_config_migration_keeps_source_on_failure_and_is_idempotent(
     selection = profiles[0]["agent"]["config"]["subagents"]
     assert selection == {
         "enabled": True,
+        "allow_generic": True,
         "config_ids": selection["config_ids"],
         "max_concurrent_agents": 2,
         "task_timeout": 123,

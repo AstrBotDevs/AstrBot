@@ -14,6 +14,7 @@ from .delegated_session import DelegatedAgentInput, DelegatedAgentSession
 from .main_session import MainAgentSession
 
 if TYPE_CHECKING:
+    from astrbot.core.agent.config import StoredAgentConfig
     from astrbot.core.agent.config_store import AgentConfigStore
     from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
     from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
@@ -72,6 +73,34 @@ class AstrAgentRuntime(AgentRuntime):
         """
         return list(config.get("subagents", {}).get("config_ids", []))
 
+    async def available_subagents(
+        self, config_ids: list[str]
+    ) -> list[StoredAgentConfig]:
+        """Resolve a profile's catalog in selection order.
+
+        Args:
+            config_ids: Reusable configurations selected in this profile.
+
+        Returns:
+            Enabled configurations whose runtimes are registered.
+        """
+        if not config_ids:
+            return []
+        by_id = {item.config_id: item for item in await self.agent_configs.list()}
+        available = []
+        for config_id in config_ids:
+            item = by_id.get(config_id)
+            if item is None or not item.enabled:
+                continue
+            if item.runtime not in self.subagents.runtimes:
+                logger.warning(
+                    f"Skipping subagent configuration {config_id}: "
+                    f"runtime {item.runtime!r} is unavailable"
+                )
+                continue
+            available.append(item)
+        return available
+
     async def spawn_agent(
         self,
         context: SubAgentContext,
@@ -102,6 +131,17 @@ class AstrAgentRuntime(AgentRuntime):
         policy = config.get("subagents", {})
         if not policy.get("enabled", False):
             raise ValueError("Subagents are disabled for this configuration profile")
+        if config_id is None and not policy.get("allow_generic", True):
+            selection = policy.get("config_ids", [])
+            available = await self.available_subagents(selection)
+            if not available:
+                raise ValueError("No specialized agents are available for this profile")
+            if len(selection) != 1:
+                choices = ", ".join(
+                    f"{item.name} ({item.config_id})" for item in available
+                )
+                raise ValueError(f"Choose a config_id from: {choices}")
+            config_id = available[0].config_id
         selected_runtime = "astrbot"
         selected_config = self.normalize_config({}, delegated=True)
         if config_id is not None:
@@ -121,7 +161,7 @@ class AstrAgentRuntime(AgentRuntime):
         if runtime is None:
             raise ValueError(f"Agent runtime unavailable: {selected_runtime}")
         selected_config = runtime.normalize_config(selected_config, delegated=True)
-        return await self.subagents.spawn(
+        result = await self.subagents.spawn(
             context,
             messages,
             runtime=selected_runtime,
@@ -129,6 +169,9 @@ class AstrAgentRuntime(AgentRuntime):
             config_id=config_id,
             name=name,
         )
+        if config_id is not None:
+            result["config_id"] = config_id
+        return result
 
     async def initialize(self) -> None:
         """Initialize native execution environments before plugins can use them."""

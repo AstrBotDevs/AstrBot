@@ -10,8 +10,12 @@
               "description": "Enable Subagents",
               "hint": "Allow AstrBot to create generic or specialized subagents when appropriate to complete tasks."
             },
+            "allow_generic": {
+              "description": "汎用サブエージェントを許可",
+              "hint": "オフにすると、新規タスクと追加指示の送信先は選択済みで利用可能な専用エージェントに限られます。"
+            },
             "config_ids": {
-              "hint": "Configure specialized subagents with their own personas, toolsets, and other settings. Even without configuring any, AstrBot dynamically creates generic subagents when needed to complete tasks.",
+              "hint": "このプロファイルで使用する専用エージェントを選択します。",
               "description": "Specialized Agent Configurations"
             },
             "max_concurrent_agents": {

@@ -51,13 +51,21 @@ def get_subagent_service(context: ContextWrapper[SubAgentContext]) -> SubAgentSe
 class SpawnAgentTool(FunctionTool):
     name = "spawn_agent"
 
-    def __init__(self) -> None:
+    def __init__(
+        self, *, allow_generic: bool = True, require_config_id: bool = False
+    ) -> None:
+        if allow_generic:
+            selection = "Choose config_id from the system catalog or omit it for a generic native worker."
+        elif require_config_id:
+            selection = "Choose a config_id from the system catalog."
+        else:
+            selection = "Omitting config_id selects the only configured agent."
         super().__init__(
             name="spawn_agent",
             description=(
                 "Open an agent session and return agent_id while the task runs asynchronously. "
                 "Provide a self-contained task and explicit attachments in messages. "
-                "Choose config_id from the system catalog or omit it for a generic native worker. "
+                f"{selection} "
                 "Use wait_agent for results, send_message for follow-ups, and cancel_agent to stop work."
             ),
             parameters={
@@ -67,7 +75,7 @@ class SpawnAgentTool(FunctionTool):
                     "config_id": {
                         "type": "string",
                         "minLength": 1,
-                        "description": "Optional reusable agent spec ID from the system catalog.",
+                        "description": "Reusable agent spec ID from the system catalog.",
                     },
                     "name": {
                         "type": "string",
@@ -75,7 +83,9 @@ class SpawnAgentTool(FunctionTool):
                         "description": "Optional session display name.",
                     },
                 },
-                "required": ["messages"],
+                "required": ["messages", "config_id"]
+                if require_config_id
+                else ["messages"],
                 "additionalProperties": False,
             },
             handler_module_path=_HANDLER_MODULE,
