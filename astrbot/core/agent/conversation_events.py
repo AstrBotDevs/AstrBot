@@ -33,7 +33,12 @@ class ConversationEventWriter:
     """
 
     def __init__(
-        self, store, snapshot: ConversationSnapshot, *, link_display: bool = True
+        self,
+        store,
+        snapshot: ConversationSnapshot,
+        *,
+        link_display: bool = True,
+        include_history: bool = True,
     ):
         """Bind committed context and the host's display projection policy.
 
@@ -42,9 +47,12 @@ class ConversationEventWriter:
             snapshot: Detached committed context.
             link_display: Maintain display links; hosts without display rows can
                 disable this. Defaults to true for existing API callers.
+            include_history: Keep the working projection for a live turn. A standalone
+                append does not need to restore a historical context on retry.
         """
         self.store = store
         self._link_display = link_display
+        self._include_history = include_history
         self.cid = snapshot.conversation.conversation_id
         self.umo = snapshot.conversation.umo
         self.head_seq = snapshot.revision.head_seq
@@ -56,7 +64,7 @@ class ConversationEventWriter:
         self.turn_result: AgentResponse | None = None
         self._lock = asyncio.Lock()
         self._pending: list[dict] = []
-        self._entries = deepcopy(snapshot.entries)
+        self._entries = deepcopy(snapshot.entries) if include_history else []
         self._committed_entries = self._entries
         self._temporary_counts: Counter[str] = Counter()
 
@@ -177,6 +185,9 @@ class ConversationEventWriter:
                 for event in committed.events
                 if event.event_id == draft["event_id"]
             )
+            if committed.replayed and not self._include_history:
+                # The original context may have been pruned since this ID was saved.
+                return acknowledged
             previous_context_seq = self._context_seq
             await self._acknowledge(committed)
             if context_change and acknowledged.seq > previous_context_seq:
@@ -357,6 +368,10 @@ class ConversationEventWriter:
             status: completed, failed, or cancelled.
         """
         if self.turn_id and not self.closed:
+            if status != "completed" and self._pending:
+                # An interrupted write may have committed. Replay the original
+                # batch on its own before introducing the new settlement ID.
+                await self.flush()
             payload = dict(self.turn_result.data) if self.turn_result else {}
             payload.update(turn_id=self.turn_id, status=status)
             await self.append(
@@ -412,6 +427,21 @@ class ConversationEventWriter:
             reason: Reason for a replacement, such as compaction.
             origin: Trusted mutation source: user, plugin, system, or unknown.
         """
+        # Hooks can edit nested content in place, so compare by value. Previously
+        # staged temporary messages need full reconciliation to avoid duplicates.
+        count = len(self._entries)
+        if (
+            count
+            and len(history) >= count
+            and not self._temporary_counts
+            and all(
+                entry["message"] == message
+                for entry, message in zip(self._entries, history, strict=False)
+            )
+        ):
+            if len(history) > count:
+                self.stage_messages(history[count:])
+            return
         self._entries, drafts = reconcile_history(
             self._entries,
             history,

@@ -116,58 +116,58 @@ async def download_image_by_url(
     post_data: dict | None = None,
     path: str | None = None,
 ) -> str:
-    """下载图片, 返回 path"""
+    """Download an image and return its saved file path."""
+    timeout = aiohttp.ClientTimeout(total=30, connect=10)
+
+    async def _fetch(session: aiohttp.ClientSession, **kwargs) -> bytes:
+        req = (
+            session.post(url, json=post_data, **kwargs)
+            if post
+            else session.get(url, **kwargs)
+        )
+        async with req as resp:
+            _raise_for_download_status(resp, url)
+            data = await resp.read()
+            ctype = (getattr(resp, "content_type", "") or "").lower()
+            if (
+                not data
+                or ctype.startswith(("text/", "application/json", "application/xml"))
+                or (
+                    ctype.startswith("application/")
+                    and ctype.endswith(("+json", "+xml"))
+                )
+            ):
+                raise DownloadFileHTTPError(
+                    f"Invalid image response from {_safe_url_for_log(url)} "
+                    f"(content_type={ctype or 'unknown'}, bytes={len(data)})"
+                )
+            return data
+
     try:
-        ssl_context = ssl.create_default_context(
-            cafile=certifi.where(),
-        )  # 使用 certifi 提供的 CA 证书
-        connector = aiohttp.TCPConnector(ssl=ssl_context)  # 使用 certifi 的根证书
+        connector = aiohttp.TCPConnector(
+            ssl=ssl.create_default_context(cafile=certifi.where())
+        )
         async with aiohttp.ClientSession(
-            trust_env=True,
-            connector=connector,
+            trust_env=True, connector=connector, timeout=timeout
         ) as session:
-            if post:
-                async with session.post(url, json=post_data) as resp:
-                    if not path:
-                        return save_temp_img(await resp.read())
-                    with open(path, "wb") as f:
-                        f.write(await resp.read())
-                    return path
-            else:
-                async with session.get(url) as resp:
-                    if not path:
-                        return save_temp_img(await resp.read())
-                    with open(path, "wb") as f:
-                        f.write(await resp.read())
-                    return path
+            data = await _fetch(session)
     except (aiohttp.ClientConnectorSSLError, aiohttp.ClientConnectorCertificateError):
-        # 关闭SSL验证（仅在证书验证失败时作为fallback）
+        if post:
+            raise
         logger.warning(
             f"SSL certificate verification failed for {_safe_url_for_log(url)}. "
-            "Disabling SSL verification (CERT_NONE) as a fallback. "
-            "This is insecure and exposes the application to man-in-the-middle attacks. "
-            "Please investigate and resolve certificate issues."
+            "Disabling SSL verification (CERT_NONE) as a fallback."
         )
         ssl_context = ssl.create_default_context()
         ssl_context.check_hostname = False
         ssl_context.verify_mode = ssl.CERT_NONE
-        async with aiohttp.ClientSession() as session:
-            if post:
-                async with session.post(url, json=post_data, ssl=ssl_context) as resp:
-                    if not path:
-                        return save_temp_img(await resp.read())
-                    with open(path, "wb") as f:
-                        f.write(await resp.read())
-                    return path
-            else:
-                async with session.get(url, ssl=ssl_context) as resp:
-                    if not path:
-                        return save_temp_img(await resp.read())
-                    with open(path, "wb") as f:
-                        f.write(await resp.read())
-                    return path
-    except Exception as e:
-        raise e
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            data = await _fetch(session, ssl=ssl_context)
+
+    if not path:
+        return save_temp_img(data)
+    Path(path).write_bytes(data)
+    return path
 
 
 async def _emit_download_progress(progress_callback, payload: dict) -> None:

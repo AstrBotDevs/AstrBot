@@ -5,11 +5,17 @@ import shutil
 import sys
 import time
 import uuid
+import weakref
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from astrbot.api import logger
-from astrbot.core.skills.skill_manager import SANDBOX_SKILLS_ROOT, SkillManager
+from astrbot.core.skills.skill_manager import (
+    SANDBOX_PLUGIN_SKILLS_DIR,
+    SANDBOX_SKILLS_ROOT,
+    SkillManager,
+    sandbox_skill_directory,
+)
 from astrbot.core.star.context import Context
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_path,
@@ -22,6 +28,9 @@ from .booters.base import ComputerBooter
 from .booters.local import LocalBooter
 
 session_booter: dict[str, ComputerBooter] = {}
+_session_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
+    weakref.WeakValueDictionary()
+)
 local_booter: ComputerBooter | None = None
 _MANAGED_SKILLS_FILE = ".astrbot_managed_skills.json"
 
@@ -63,22 +72,23 @@ def _schedule_cua_idle_cleanup(session_id: str, timeout: float) -> None:
             if remaining > 0:
                 await asyncio.sleep(remaining)
 
-            state = cua_idle_state.get(session_id)
-            if state is None or state.expires_at != expires_at:
-                return
+            lock = _session_locks.setdefault(session_id, asyncio.Lock())
+            async with lock:
+                state = cua_idle_state.get(session_id)
+                if state is None or state.expires_at != expires_at:
+                    return
 
-            booter = session_booter.get(session_id)
-            if booter is not None:
-                try:
-                    await booter.shutdown()
-                except Exception as shutdown_err:
-                    logger.warning(
-                        "[Computer] Failed to shutdown idle CUA sandbox for session %s: %s",
-                        session_id,
-                        shutdown_err,
-                    )
-                finally:
-                    session_booter.pop(session_id, None)
+                booter = session_booter.get(session_id)
+                if booter is not None:
+                    try:
+                        await booter.shutdown()
+                        session_booter.pop(session_id, None)
+                    except Exception as shutdown_err:
+                        logger.warning(
+                            "[Computer] Failed to shutdown idle CUA sandbox for session %s: %s",
+                            session_id,
+                            shutdown_err,
+                        )
         except asyncio.CancelledError:
             raise
         finally:
@@ -101,7 +111,7 @@ def _list_local_skill_dirs(skills_root: Path) -> list[Path]:
     return skills
 
 
-def _collect_sync_skill_dirs() -> list[tuple[str, Path]]:
+def _collect_sync_skill_dirs() -> list[tuple[PurePosixPath, Path]]:
     """Collect local and plugin-provided skills that should be synced."""
     from astrbot.core.star.star import star_registry
 
@@ -117,11 +127,12 @@ def _collect_sync_skill_dirs() -> list[tuple[str, Path]]:
         for plugin in star_registry
         if plugin.activated and plugin.root_dir_name
     }
-    sync_dirs: list[tuple[str, Path]] = []
+    sync_dirs: list[tuple[PurePosixPath, Path]] = []
     for skill in skill_manager.list_skills(
         active_only=False,
         runtime="local",
         show_sandbox_path=False,
+        include_same_names=True,
     ):
         if skill.source_type == "sandbox_only":
             continue
@@ -133,7 +144,8 @@ def _collect_sync_skill_dirs() -> list[tuple[str, Path]]:
         skill_md = Path(skill.path)
         if not skill_md.is_file():
             continue
-        sync_dirs.append((skill.name, skill_md.parent))
+        destination = sandbox_skill_directory(skill.name, skill.resource_ref.source_id)
+        sync_dirs.append((destination, skill_md.parent))
     return sync_dirs
 
 
@@ -307,7 +319,7 @@ root = Path({SANDBOX_SKILLS_ROOT!r})
 managed_file = root / {_MANAGED_SKILLS_FILE!r}
 
 # Resolve absolute path at runtime so prompts always have a reliable path
-root_abs = str(root.resolve())
+root_abs = root.resolve()
 
 
 # NOTE: This parser mirrors skill_manager._parse_frontmatter_description.
@@ -368,10 +380,13 @@ def collect_skills() -> list[dict[str, str]]:
     skills: list[dict[str, str]] = []
     if not root.exists():
         return skills
-    for skill_dir in sorted(root.iterdir()):
-        if not skill_dir.is_dir():
-            continue
-        skill_md = skill_dir / "SKILL.md"
+    paths = [(path, None) for path in sorted(root.glob("*/SKILL.md"))]
+    plugin_root = root / {SANDBOX_PLUGIN_SKILLS_DIR!r}
+    paths.extend(
+        (path, path.parent.parent.name)
+        for path in sorted(plugin_root.glob("*/*/SKILL.md"))
+    )
+    for skill_md, plugin_dir in paths:
         if not skill_md.is_file():
             continue
         description = ""
@@ -380,13 +395,14 @@ def collect_skills() -> list[dict[str, str]]:
             description = parse_description(text)
         except Exception:
             description = ""
-        skills.append(
-            {{
-                "name": skill_dir.name,
-                "description": description,
-                "path": f"{{root_abs}}/{{skill_dir.name}}/SKILL.md",
-            }}
-        )
+        entry = {{
+            "name": skill_md.parent.name,
+            "description": description,
+            "path": (root_abs / skill_md.relative_to(root)).as_posix(),
+        }}
+        if plugin_dir is not None:
+            entry["plugin_dir"] = plugin_dir
+        skills.append(entry)
     return skills
 
 
@@ -513,8 +529,13 @@ async def _sync_skills_to_sandbox(booter: ComputerBooter) -> None:
             if bundle_root.exists():
                 shutil.rmtree(bundle_root)
             bundle_root.mkdir(parents=True)
-            for skill_name, skill_dir in sync_skill_dirs:
-                shutil.copytree(skill_dir, bundle_root / skill_name)
+            for destination, skill_dir in sync_skill_dirs:
+                target = bundle_root / destination
+                shutil.copytree(skill_dir, target)
+                # Legacy plugin directories can contain a lowercase skill.md.
+                filenames = {entry.name for entry in target.iterdir()}
+                if "SKILL.md" not in filenames and "skill.md" in filenames:
+                    (target / "skill.md").rename(target / "SKILL.md")
             shutil.make_archive(str(zip_base), "zip", str(bundle_root))
             # Force forward slashes for sandbox compatibility.
             remote_zip = (Path(SANDBOX_SKILLS_ROOT) / "skills.zip").as_posix()
@@ -552,6 +573,56 @@ async def _sync_skills_to_sandbox(booter: ComputerBooter) -> None:
                 logger.warning(f"Failed to remove temp skills zip: {zip_path}")
 
 
+def create_session_booter(
+    sandbox_cfg: dict,
+    session_id: str,
+) -> ComputerBooter:
+    """Instantiate the configured sandbox booter without starting it."""
+    booter_type = sandbox_cfg.get("booter", "shipyard_neo")
+    if booter_type == "shipyard":
+        from .booters.shipyard import ShipyardBooter
+
+        return ShipyardBooter(
+            endpoint_url=sandbox_cfg.get("shipyard_endpoint", ""),
+            access_token=sandbox_cfg.get("shipyard_access_token", ""),
+            ttl=sandbox_cfg.get("shipyard_ttl", 3600),
+            session_num=sandbox_cfg.get("shipyard_max_sessions", 10),
+        )
+    if booter_type == "shipyard_neo":
+        from .booters.shipyard_neo import ShipyardNeoBooter
+
+        ep = sandbox_cfg.get("shipyard_neo_endpoint", "")
+        token = sandbox_cfg.get(
+            "shipyard_neo_access_token", ""
+        ) or _discover_bay_credentials(ep)
+        ttl = sandbox_cfg.get("shipyard_neo_ttl", 3600)
+        profile = sandbox_cfg.get("shipyard_neo_profile", "python-default")
+        logger.info(
+            f"[Computer] Shipyard Neo config: endpoint={ep}, profile={profile}, ttl={ttl}"
+        )
+        return ShipyardNeoBooter(
+            endpoint_url=ep,
+            access_token=token,
+            profile=profile,
+            ttl=ttl,
+            workspace_key=session_id,
+        )
+    if booter_type == "cua":
+        from .booters.cua import CuaBooter, build_cua_booter_kwargs
+
+        cua_kwargs = build_cua_booter_kwargs(sandbox_cfg)
+        logger.info(
+            f"[Computer] CUA config: image={cua_kwargs['image']}, "
+            f"os_type={cua_kwargs['os_type']}, ttl={cua_kwargs['ttl']}"
+        )
+        return CuaBooter(**cua_kwargs)
+    if booter_type == "boxlite":
+        from .booters.boxlite import BoxliteBooter
+
+        return BoxliteBooter()
+    raise ValueError(f"Unknown booter type: {booter_type}")
+
+
 async def get_booter(
     context: Context,
     session_id: str,
@@ -568,106 +639,105 @@ async def get_booter(
     booter_type = sandbox_cfg.get("booter", "shipyard_neo")
     cua_idle_timeout = _get_cua_idle_timeout(config) if booter_type == "cua" else 0.0
 
-    if session_id in session_booter:
-        booter = session_booter[session_id]
-        if not await booter.available():
-            # Clean up old booter before rebuilding so sandbox resources
-            # on Bay (containers, volumes, networks) are not leaked.
-            # Only ShipyardNeoBooter supports delete_sandbox; other booters
-            # (local, boxlite, cua, etc.) are not backed by a remote sandbox
-            # manager and don't need it.
+    lock = _session_locks.setdefault(session_id, asyncio.Lock())
+    async with lock:
+        if session_id in session_booter:
+            booter = session_booter[session_id]
+            auth_expired = False
             try:
-                if booter_type == "shipyard_neo":
-                    await booter.shutdown(delete_sandbox=True)
-                else:
-                    await booter.shutdown()
-            except Exception as shutdown_err:
-                logger.warning(
-                    "[Computer] Error shutting down stale booter for session %s: %s",
-                    session_id,
-                    shutdown_err,
+                is_available = await booter.available()
+            except Exception as avail_err:
+                if getattr(avail_err, "status_code", None) not in {401, 403}:
+                    raise
+                auth_expired = True
+                is_available = False
+            if not is_available:
+                # Clean up old booter before rebuilding so sandbox resources
+                # on Bay (containers, volumes, networks) are not leaked.
+                # On auth errors (401/403), close the local client without
+                # deleting the remote sandbox so a rotated token can reconnect.
+                try:
+                    if booter_type == "shipyard_neo" and not auth_expired:
+                        await booter.shutdown(delete_sandbox=True)
+                    else:
+                        await booter.shutdown()
+                except Exception as shutdown_err:
+                    logger.warning(
+                        "[Computer] Error shutting down stale booter for session %s: %s",
+                        session_id,
+                        shutdown_err,
+                    )
+                _clear_cua_idle_state(session_id)
+                session_booter.pop(session_id, None)
+        if session_id not in session_booter:
+            uuid_str = uuid.uuid5(uuid.NAMESPACE_DNS, session_id).hex
+            logger.info(
+                f"[Computer] Initializing booter: type={booter_type}, session={session_id}"
+            )
+            client = create_session_booter(sandbox_cfg, session_id)
+
+            try:
+                await client.boot(uuid_str)
+                logger.info(
+                    f"[Computer] Sandbox booted successfully: type={booter_type}, session={session_id}"
                 )
+                await _sync_skills_to_sandbox(client)
+            except BaseException as e:
+                logger.error(f"Error booting sandbox for session {session_id}: {e}")
+                try:
+                    if booter_type == "shipyard_neo":
+                        await client.shutdown(delete_sandbox=True)
+                    else:
+                        await client.shutdown()
+                except Exception as shutdown_error:
+                    logger.warning(
+                        "Failed to shutdown sandbox after boot error for session %s: %s",
+                        session_id,
+                        shutdown_error,
+                    )
+                _clear_cua_idle_state(session_id)
+                raise e
+
+            session_booter[session_id] = client
+        if booter_type == "cua":
+            _schedule_cua_idle_cleanup(session_id, cua_idle_timeout)
+        return session_booter[session_id]
+
+
+async def reset_session_sandbox(
+    context: Context,
+    session_id: str,
+) -> tuple[bool, str | None]:
+    """Stop the active sandbox and clear persisted workspace data for *session_id*.
+
+    Returns ``(had_active_or_workspace, deleted_workspace_id)``.
+    """
+    sandbox_cfg = (
+        context.get_config(umo=session_id)
+        .get("provider_settings", {})
+        .get("sandbox", {})
+    )
+
+    lock = _session_locks.setdefault(session_id, asyncio.Lock())
+    async with lock:
+        configured = create_session_booter(sandbox_cfg, session_id)
+        workspace_id = await configured.reset_workspace(session_id)
+
+        booter = session_booter.get(session_id)
+        if booter is not None:
+            if type(booter) is not type(configured):
+                workspace_id = await booter.reset_workspace(session_id) or workspace_id
             _clear_cua_idle_state(session_id)
+            if (
+                booter.__class__.__name__ == "ShipyardNeoBooter"
+                and workspace_id is None
+            ):
+                await booter.shutdown(delete_sandbox=True)
+            else:
+                await booter.shutdown()
             session_booter.pop(session_id, None)
-    if session_id not in session_booter:
-        uuid_str = uuid.uuid5(uuid.NAMESPACE_DNS, session_id).hex
-        logger.info(
-            f"[Computer] Initializing booter: type={booter_type}, session={session_id}"
-        )
-        if booter_type == "shipyard":
-            from .booters.shipyard import ShipyardBooter
 
-            ep = sandbox_cfg.get("shipyard_endpoint", "")
-            token = sandbox_cfg.get("shipyard_access_token", "")
-            ttl = sandbox_cfg.get("shipyard_ttl", 3600)
-            max_sessions = sandbox_cfg.get("shipyard_max_sessions", 10)
-
-            client = ShipyardBooter(
-                endpoint_url=ep, access_token=token, ttl=ttl, session_num=max_sessions
-            )
-        elif booter_type == "shipyard_neo":
-            from .booters.shipyard_neo import ShipyardNeoBooter
-
-            ep = sandbox_cfg.get("shipyard_neo_endpoint", "")
-            token = sandbox_cfg.get("shipyard_neo_access_token", "")
-            ttl = sandbox_cfg.get("shipyard_neo_ttl", 3600)
-            profile = sandbox_cfg.get("shipyard_neo_profile", "python-default")
-
-            # Auto-discover token from Bay's credentials.json if not configured
-            if not token:
-                token = _discover_bay_credentials(ep)
-
-            logger.info(
-                f"[Computer] Shipyard Neo config: endpoint={ep}, profile={profile}, ttl={ttl}"
-            )
-            client = ShipyardNeoBooter(
-                endpoint_url=ep,
-                access_token=token,
-                profile=profile,
-                ttl=ttl,
-            )
-        elif booter_type == "cua":
-            from .booters.cua import CuaBooter, build_cua_booter_kwargs
-
-            cua_kwargs = build_cua_booter_kwargs(sandbox_cfg)
-            logger.info(
-                f"[Computer] CUA config: image={cua_kwargs['image']}, "
-                f"os_type={cua_kwargs['os_type']}, ttl={cua_kwargs['ttl']}"
-            )
-            client = CuaBooter(**cua_kwargs)
-        elif booter_type == "boxlite":
-            from .booters.boxlite import BoxliteBooter
-
-            client = BoxliteBooter()
-        else:
-            raise ValueError(f"Unknown booter type: {booter_type}")
-
-        try:
-            await client.boot(uuid_str)
-            logger.info(
-                f"[Computer] Sandbox booted successfully: type={booter_type}, session={session_id}"
-            )
-            await _sync_skills_to_sandbox(client)
-        except Exception as e:
-            logger.error(f"Error booting sandbox for session {session_id}: {e}")
-            try:
-                if booter_type == "shipyard_neo":
-                    await client.shutdown(delete_sandbox=True)
-                else:
-                    await client.shutdown()
-            except Exception as shutdown_error:
-                logger.warning(
-                    "Failed to shutdown sandbox after boot error for session %s: %s",
-                    session_id,
-                    shutdown_error,
-                )
-            _clear_cua_idle_state(session_id)
-            raise e
-
-        session_booter[session_id] = client
-    if booter_type == "cua":
-        _schedule_cua_idle_cleanup(session_id, cua_idle_timeout)
-    return session_booter[session_id]
+        return (booter is not None or workspace_id is not None), workspace_id
 
 
 async def sync_skills_to_active_sandboxes() -> None:
