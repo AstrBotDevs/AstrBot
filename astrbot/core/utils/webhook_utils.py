@@ -5,12 +5,20 @@ from astrbot.core import astrbot_config, logger
 from astrbot.core.config.default import WEBHOOK_SUPPORTED_PLATFORMS
 
 
-def _get_callback_api_base() -> str:
+def get_callback_api_base() -> str:
+    """Return the configured public callback base, normalized or empty."""
     try:
-        return astrbot_config.get("callback_api_base", "").rstrip("/")
+        configured = astrbot_config.get("callback_api_base")
+        if not isinstance(configured, str):
+            return ""
+        return configured.strip().rstrip("/")
     except Exception as e:
         logger.error(f"获取 callback_api_base 失败: {e!s}")
         return ""
+
+
+def _get_callback_api_base() -> str:
+    return get_callback_api_base()
 
 
 def _get_dashboard_port() -> int:
@@ -43,12 +51,12 @@ def log_webhook_info(platform_name: str, webhook_uuid: str) -> None:
         webhook_uuid: webhook 的 UUID
     """
 
-    callback_base = _get_callback_api_base()
+    callback_base = get_callback_api_base()
 
     if not callback_base:
         callback_base = "http(s)://<your-astrbot-domain>"
 
-    if not callback_base.startswith("http"):
+    if not callback_base.lower().startswith(("http://", "https://", "http(s)://")):
         callback_base = f"http(s)://{callback_base}"
 
     callback_base = callback_base.rstrip("/")

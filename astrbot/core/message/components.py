@@ -58,6 +58,7 @@ else:
 
 from astrbot.core import astrbot_config, file_token_service, logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
+from astrbot.core.utils.webhook_utils import get_callback_api_base
 from astrbot.core.utils.io import download_file
 from astrbot.core.utils.media_utils import MediaResolver, file_uri_to_path, is_file_uri
 
@@ -460,7 +461,7 @@ class Record(BaseMessageComponent):
             Exception: 如果未配置 callback_api_base
 
         """
-        callback_host = astrbot_config.get("callback_api_base")
+        callback_host = get_callback_api_base()
 
         if not callback_host:
             raise Exception("未配置 callback_api_base，文件服务不可用")
@@ -563,7 +564,7 @@ class Video(BaseMessageComponent):
             Exception: 如果未配置 callback_api_base
 
         """
-        callback_host = astrbot_config.get("callback_api_base")
+        callback_host = get_callback_api_base()
 
         if not callback_host:
             raise Exception("未配置 callback_api_base，文件服务不可用")
@@ -581,8 +582,7 @@ class Video(BaseMessageComponent):
         url_or_path = self.file
         if url_or_path.startswith("http"):
             payload_file = url_or_path
-        elif callback_host := astrbot_config.get("callback_api_base"):
-            callback_host = str(callback_host).removesuffix("/")
+        elif callback_host := get_callback_api_base():
             token = await file_token_service.register_file(url_or_path)
             payload_file = f"{callback_host}/api/file/{token}"
             logger.debug(f"Generated video file callback link: {payload_file}")
@@ -762,7 +762,7 @@ class Image(BaseMessageComponent):
             Exception: 如果未配置 callback_api_base
 
         """
-        callback_host = astrbot_config.get("callback_api_base")
+        callback_host = get_callback_api_base()
 
         if not callback_host:
             raise Exception("未配置 callback_api_base，文件服务不可用")
@@ -1077,7 +1077,7 @@ class File(BaseMessageComponent):
             Exception: 如果未配置 callback_api_base
 
         """
-        callback_host = astrbot_config.get("callback_api_base")
+        callback_host = get_callback_api_base()
 
         if not callback_host:
             raise Exception("未配置 callback_api_base，文件服务不可用")
@@ -1095,8 +1095,7 @@ class File(BaseMessageComponent):
         url_or_path = await self.get_file(allow_return_url=True)
         if url_or_path.startswith("http"):
             payload_file = url_or_path
-        elif callback_host := astrbot_config.get("callback_api_base"):
-            callback_host = str(callback_host).removesuffix("/")
+        elif callback_host := get_callback_api_base():
             token = await file_token_service.register_file(url_or_path)
             payload_file = f"{callback_host}/api/file/{token}"
             logger.debug(f"Generated file callback link: {payload_file}")
