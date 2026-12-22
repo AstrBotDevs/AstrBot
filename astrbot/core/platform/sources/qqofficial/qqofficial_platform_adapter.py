@@ -5,6 +5,7 @@ import logging
 import os
 import random
 import time
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -48,7 +49,16 @@ from astrbot.core.utils.media_utils import MediaResolver
 
 from ...register import register_platform_adapter
 from .qqofficial_group_info import get_qq_group
-from .qqofficial_message_event import QQOfficialMessageEvent
+from .qqofficial_message_event import (
+    QQOfficialGroupMemberEvent,
+    QQOfficialMessageEvent,
+)
+
+# QQ Official gateway intent for GROUP_MEMBER_ADD and GROUP_MEMBER_REMOVE.
+_GROUP_MEMBER_EVENT_INTENT = 1 << 24
+# Drop replayed gateway event IDs for this many seconds, capped to avoid unbounded growth.
+_GROUP_MEMBER_EVENT_DEDUP_TTL = 60.0
+_GROUP_MEMBER_EVENT_DEDUP_MAX = 1024
 
 LOGIN_RETRY_DELAY = 5
 
@@ -187,6 +197,58 @@ def _ensure_group_message_create_parser() -> None:
         )
 
 
+def _parse_group_member_event(
+    event_type: str, payload: dict[str, Any]
+) -> QQOfficialGroupMemberEvent:
+    """Parse a raw QQ gateway group member event payload.
+
+    Args:
+        event_type: Lowercase event name for the group member event.
+        payload: Raw gateway dispatch payload.
+
+    Returns:
+        Parsed QQ Official group member event.
+    """
+    data = payload.get("d")
+    if not isinstance(data, dict):
+        data = {}
+    try:
+        timestamp = int(data.get("timestamp") or 0)
+    except (TypeError, ValueError):
+        timestamp = 0
+    return QQOfficialGroupMemberEvent(
+        event_id=str(payload.get("id") or ""),
+        event_type=event_type,
+        group_openid=str(data.get("group_openid") or ""),
+        member_openid=str(data.get("member_openid") or ""),
+        timestamp=timestamp,
+        user_openid=str(data.get("user_openid") or ""),
+        union_group_openid=str(data.get("union_group_openid") or ""),
+        raw_data=data,
+    )
+
+
+def _install_group_member_parsers(connection: ConnectionSession) -> None:
+    """Install WebSocket-only parsers for QQ Official group member events.
+
+    Args:
+        connection: WebSocket connection session owned by the qq_official adapter.
+    """
+
+    def make_parser(event_type: str) -> Any:
+        """Build a parser dispatcher for one group member event type."""
+
+        def parse_group_member_event(payload: dict[str, Any]) -> None:
+            """Parse one raw gateway payload and dispatch the member event."""
+            event = _parse_group_member_event(event_type, payload)
+            connection.dispatch(event_type, event)
+
+        return parse_group_member_event
+
+    connection.parser["group_member_add"] = make_parser("group_member_add")
+    connection.parser["group_member_remove"] = make_parser("group_member_remove")
+
+
 async def _handle_interaction_create(client: Any, interaction: Interaction) -> None:
     """Acknowledge and dispatch a QQ inline-keyboard click.
 
@@ -233,6 +295,7 @@ class botClient(Client):
         super().__init__(*args, **kwargs)
         self.shutdown_event = asyncio.Event()
         self._active_websockets: set[ManagedBotWebSocket] = set()
+        self._seen_group_member_event_ids: dict[str, float] = {}
 
     def set_platform(self, platform: QQOfficialPlatformAdapter) -> None:
         self.platform = platform
@@ -328,11 +391,68 @@ class botClient(Client):
         """
         await _handle_interaction_create(self, interaction)
 
+    async def on_group_member_add(self, event: QQOfficialGroupMemberEvent) -> None:
+        """Handle a QQ group member join event.
+
+        Args:
+            event: Parsed QQ group member join event.
+        """
+        self._commit_group_member_event(event)
+
+    async def on_group_member_remove(self, event: QQOfficialGroupMemberEvent) -> None:
+        """Handle a QQ group member leave event.
+
+        Args:
+            event: Parsed QQ group member leave event.
+        """
+        self._commit_group_member_event(event)
+
+    def _commit_group_member_event(self, event: QQOfficialGroupMemberEvent) -> None:
+        """Commit a parsed group member event as an AstrBot message event.
+
+        Args:
+            event: Parsed QQ group member add or remove event.
+        """
+        abm = QQOfficialPlatformAdapter._parse_group_member_event_from_qqofficial(event)
+        if abm is None:
+            return
+        if event.event_id:
+            now = time.monotonic()
+            expired_ids = [
+                event_id
+                for event_id, seen_at in self._seen_group_member_event_ids.items()
+                if now - seen_at > _GROUP_MEMBER_EVENT_DEDUP_TTL
+            ]
+            for event_id in expired_ids:
+                self._seen_group_member_event_ids.pop(event_id, None)
+            if event.event_id in self._seen_group_member_event_ids:
+                logger.debug(
+                    "[QQOfficial] Ignore replayed group member event: %s",
+                    event.event_id,
+                )
+                return
+            self._seen_group_member_event_ids[event.event_id] = now
+            while (
+                len(self._seen_group_member_event_ids) > _GROUP_MEMBER_EVENT_DEDUP_MAX
+            ):
+                oldest_event_id = next(iter(self._seen_group_member_event_ids))
+                self._seen_group_member_event_ids.pop(oldest_event_id, None)
+        logger.info(
+            "[QQOfficial] Received group member event: type=%s group=%s member=%s",
+            event.event_type,
+            event.group_openid,
+            event.member_openid,
+        )
+        self.platform.remember_session_scene(abm.session_id, "group")
+        self.platform.commit_event(self.platform.create_event(abm))
+
     def _commit(self, abm: AstrBotMessage) -> None:
         self.platform.remember_session_message_id(abm.session_id, abm.message_id)
         self.platform.commit_event(self.platform.create_event(abm))
 
     async def bot_connect(self, session) -> None:
+        if getattr(self.platform, "group_member_event_enabled", False):
+            _install_group_member_parsers(self._connection)
         logger.info("[QQOfficial] Websocket session starting.")
 
         websocket = ManagedBotWebSocket(session, self._connection, self)
@@ -371,6 +491,9 @@ class QQOfficialPlatformAdapter(Platform):
         self.secret = platform_config["secret"]
         qq_group = platform_config["enable_group_c2c"]
         guild_dm = platform_config["enable_guild_direct_message"]
+        self.group_member_event_enabled = bool(
+            qq_group and platform_config.get("enable_group_member_event", False)
+        )
         if qq_group:
             self.intents = botpy.Intents(
                 public_messages=True,
@@ -384,6 +507,8 @@ class QQOfficialPlatformAdapter(Platform):
                 direct_message=guild_dm,
                 interaction=True,
             )
+        if self.group_member_event_enabled:
+            self.intents.value |= _GROUP_MEMBER_EVENT_INTENT
         self.client = botClient(
             intents=self.intents,
             bot_log=False,
@@ -711,6 +836,39 @@ class QQOfficialPlatformAdapter(Platform):
             message.session_id,
             self.client,
         )
+
+    @staticmethod
+    def _parse_group_member_event_from_qqofficial(
+        event: QQOfficialGroupMemberEvent,
+    ) -> AstrBotMessage | None:
+        """Convert a QQ group member event into an AstrBot message.
+
+        Args:
+            event: Parsed QQ group member event.
+
+        Returns:
+            AstrBot message carrying the raw group member notice, or None when
+            the group or member identifier is missing.
+        """
+        if not event.group_openid or not event.member_openid:
+            logger.warning(
+                "[QQOfficial] Ignore %s with empty group_openid or member_openid",
+                event.event_type,
+            )
+            return None
+
+        abm = AstrBotMessage()
+        abm.timestamp = event.timestamp or int(time.time())
+        abm.raw_message = event
+        abm.message_id = event.event_id or uuid.uuid4().hex
+        abm.self_id = "qq_official"
+        abm.type = MessageType.GROUP_MESSAGE
+        abm.session_id = event.group_openid
+        abm.group = Group(group_id=event.group_openid)
+        abm.sender = MessageMember(user_id=event.member_openid)
+        abm.message = []
+        abm.message_str = ""
+        return abm
 
     @staticmethod
     def _parse_interaction_from_qqofficial(
