@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -46,7 +45,7 @@ class OpenApiWebSocketChatBridge:
     create_attachment_from_file: Callable[[str, str], Awaitable[Any]]
     extract_web_search_refs: Callable[[str, list], dict]
     insert_user_message: Callable[[str, str, list], Awaitable[None]]
-    save_bot_message: Callable[[str, list, dict, dict], Awaitable[Any]]
+    save_bot_message: Callable[..., Awaitable[Any]]
 
 
 class OpenApiService:
@@ -413,12 +412,54 @@ class OpenApiService:
             )
             return
 
-        message_id = str(post_data.get("message_id") or uuid4())
+        client_message_id = str(post_data.get("message_id") or uuid4())
+        queue_request_id = str(uuid4())
         selected_provider = post_data.get("selected_provider")
         selected_model = post_data.get("selected_model")
         flags = resolve_webchat_request_flags(post_data)
 
-        back_queue = webchat_queue_mgr.get_or_create_back_queue(message_id, session_id)
+        message_accumulator = BotMessageAccumulator()
+        agent_stats = {}
+        refs = {}
+        finalized = False
+        stream_error: Exception | None = None
+
+        async def save_reply(*, final: bool):
+            """Save received output to the turn's existing history record.
+
+            Args:
+                final: Whether to mark unanswered tool calls as interrupted.
+
+            Returns:
+                The saved history record, or None if there was no output.
+            """
+            nonlocal refs
+            if webchat_queue_mgr.is_back_queue_deleted(back_queue):
+                return None
+            if not (message_accumulator.has_content() or refs or agent_stats):
+                return None
+            parts = message_accumulator.build_message_parts(final=final)
+            try:
+                refs = chat_bridge.extract_web_search_refs(
+                    collect_plain_text_from_message_parts(parts), parts
+                )
+            except Exception as exc:
+                logger.exception(
+                    f"Open API WS failed to extract web search refs: {exc}"
+                )
+            record = await chat_bridge.save_bot_message(
+                session_id,
+                parts,
+                agent_stats,
+                refs,
+                record=message_accumulator.record,
+            )
+            message_accumulator.record = record
+            return record
+
+        back_queue = webchat_queue_mgr.get_or_create_back_queue(
+            queue_request_id, session_id
+        )
         try:
             chat_queue = webchat_queue_mgr.get_or_create_queue(session_id)
             await chat_queue.put(
@@ -430,7 +471,7 @@ class OpenApiService:
                         "selected_provider": selected_provider,
                         "selected_model": selected_model,
                         "flags": flags,
-                        "message_id": message_id,
+                        "message_id": queue_request_id,
                         "_api_key_allow_admin_role": allow_admin_username,
                     },
                 )
@@ -448,25 +489,23 @@ class OpenApiService:
                     "type": "session_id",
                     "data": None,
                     "session_id": session_id,
-                    "message_id": message_id,
+                    "message_id": client_message_id,
                 }
             )
 
-            message_accumulator = BotMessageAccumulator()
-            agent_stats = {}
-            refs = {}
             while True:
-                try:
-                    result = await asyncio.wait_for(back_queue.get(), timeout=1)
-                except asyncio.TimeoutError:
+                ok, result = await webchat_queue_mgr.get_back_queue(back_queue)
+                if not ok:
+                    break
+
+                if not result or not isinstance(result, dict):
                     continue
 
-                if not result:
-                    continue
-
-                if "message_id" in result and result["message_id"] != message_id:
+                if "message_id" in result and result["message_id"] != queue_request_id:
                     logger.warning("openapi ws stream message_id mismatch")
                     continue
+                if "message_id" in result:
+                    result = {**result, "message_id": client_message_id}
 
                 result_text = result.get("data", "")
                 msg_type = result.get("type")
@@ -475,88 +514,86 @@ class OpenApiService:
 
                 if chain_type == "agent_stats":
                     try:
-                        stats_info = {
-                            "type": "agent_stats",
-                            "data": json.loads(result_text),
-                        }
-                        await send_json(stats_info)
-                        agent_stats = stats_info["data"]
-                    except Exception:
-                        pass
+                        agent_stats = json.loads(result_text)
+                    except (TypeError, ValueError):
+                        continue
+                    await send_json({"type": "agent_stats", "data": agent_stats})
                     continue
 
-                await send_json(result)
-
                 if msg_type == "plain":
-                    message_accumulator.add_plain(
+                    outgoing_text = message_accumulator.add_plain(
                         result_text,
                         chain_type=chain_type,
                         streaming=streaming,
                     )
+                    if outgoing_text != result_text:
+                        result = {**result, "data": outgoing_text}
+                elif msg_type == "error":
+                    error = (
+                        result_text
+                        if isinstance(result_text, dict)
+                        else {"code": "agent_error", "message": str(result_text)}
+                    )
+                    message_accumulator.add_part({**error, "type": "error"})
                 elif msg_type in {"image", "record", "file", "video"}:
                     filename = str(result_text).replace(f"[{msg_type.upper()}]", "")
                     part = await chat_bridge.create_attachment_from_file(
                         filename,
                         msg_type,
                     )
-                    message_accumulator.add_attachment(part)
+                    message_accumulator.add_part(part)
+                elif msg_type == "follow_up_captured" and isinstance(result_text, dict):
+                    result_text.pop("_target_turn_id", None)
 
-                should_save = False
-                if msg_type == "end":
-                    should_save = bool(
-                        message_accumulator.has_content() or refs or agent_stats
+                final = msg_type == "end"
+                if not final:
+                    await send_json(result)
+                saved_record = None
+                if final or (
+                    (msg_type == "complete" or not streaming)
+                    and chain_type not in ("tool_call", "tool_call_result")
+                ):
+                    saved_record = await save_reply(final=final)
+                if final:
+                    finalized = True
+                    await send_json(result)
+                if saved_record:
+                    await send_json(
+                        {
+                            "type": "message_saved",
+                            "data": {
+                                "id": saved_record.id,
+                                "created_at": to_utc_isoformat(saved_record.created_at),
+                            },
+                            "session_id": session_id,
+                        }
                     )
-                elif (streaming and msg_type == "complete") or not streaming:
-                    if chain_type not in ("tool_call", "tool_call_result"):
-                        should_save = True
-
-                if should_save:
-                    message_parts_to_save = message_accumulator.build_message_parts(
-                        include_pending_tool_calls=True
-                    )
-                    plain_text = collect_plain_text_from_message_parts(
-                        message_parts_to_save
-                    )
-                    try:
-                        refs = chat_bridge.extract_web_search_refs(
-                            plain_text,
-                            message_parts_to_save,
-                        )
-                    except Exception as exc:
-                        logger.exception(
-                            f"Open API WS failed to extract web search refs: {exc}",
-                            exc_info=True,
-                        )
-
-                    saved_record = await chat_bridge.save_bot_message(
-                        session_id,
-                        message_parts_to_save,
-                        agent_stats,
-                        refs,
-                    )
-                    if saved_record:
-                        await send_json(
-                            {
-                                "type": "message_saved",
-                                "data": {
-                                    "id": saved_record.id,
-                                    "created_at": to_utc_isoformat(
-                                        saved_record.created_at
-                                    ),
-                                },
-                                "session_id": session_id,
-                            }
-                        )
-                    message_accumulator = BotMessageAccumulator()
-                    agent_stats = {}
-                    refs = {}
-                if msg_type == "end":
+                if final:
                     break
         except Exception as exc:
             logger.exception(f"Open API WS chat failed: {exc}", exc_info=True)
-            await send_error(f"Failed to process message: {exc}", "PROCESSING_ERROR")
+            stream_error = exc
         finally:
-            webchat_queue_mgr.remove_back_queue(message_id)
+            try:
+                if not finalized:
+                    await save_reply(final=True)
+            except Exception as exc:
+                logger.exception(f"Failed to finalize Open API WS history: {exc}")
+            finally:
+                webchat_queue_mgr.remove_back_queue(queue_request_id)
+        if stream_error is not None:
+            await send_error(
+                f"Failed to process message: {stream_error}", "PROCESSING_ERROR"
+            )
+        if not finalized:
+            await send_json(
+                {
+                    "type": "end",
+                    "data": "",
+                    "streaming": False,
+                    "message_id": client_message_id,
+                }
+            )
 
     async def get_chat_sessions(
         self,

@@ -5,12 +5,15 @@ import copy
 import inspect
 import os
 import traceback
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from astrbot.core import file_token_service, logger
+from astrbot.core.astr_agent_runtime.computer import computer_client
+from astrbot.core.astr_agent_runtime.computer.booters.local import LocalShellComponent
+from astrbot.core.config.agent import normalize_agent
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.config.default import (
     CONFIG_METADATA_2,
@@ -18,6 +21,7 @@ from astrbot.core.config.default import (
     CONFIG_METADATA_3_SYSTEM,
     DEFAULT_CONFIG,
     DEFAULT_VALUE_MAP,
+    get_local_permission_defaults,
 )
 from astrbot.core.config.i18n_utils import ConfigMetadataI18n
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
@@ -32,9 +36,12 @@ from astrbot.core.utils.totp import (
     set_pending_totp_secret,
     verify_configured_2fa_code,
 )
+from astrbot.core.utils.upload import UploadTooLargeError
 from astrbot.core.utils.webhook_utils import ensure_platform_webhook_config
 from astrbot.dashboard.async_utils import run_maybe_async
 from astrbot.dashboard.responses import ApiError
+from astrbot.dashboard.schemas import BotCleanupTarget
+from astrbot.dashboard.services.bot_cleanup_service import delete_bot_data
 
 PROTECTED_2FA_CONFIG_PATHS = (
     ("dashboard", "totp", "enable"),
@@ -202,7 +209,24 @@ def sanitize_filename(name: str) -> str:
     return _sanitize_filename(name)
 
 
-def validate_config(data, schema: dict, is_core: bool) -> tuple[list[str], dict]:
+def validate_config(
+    data,
+    schema: dict,
+    is_core: bool,
+    *,
+    runtime: dict | None = None,
+) -> tuple[list[str], dict]:
+    """Validate configuration values and normalize linked Local permissions.
+
+    Args:
+        data: Submitted configuration, normalized in place.
+        schema: Configuration metadata used for validation.
+        is_core: Whether this is a core configuration rather than a plugin.
+        runtime: Startup runtime snapshot for platform-specific defaults.
+
+    Returns:
+        Validation errors and the normalized configuration.
+    """
     errors = []
 
     def validate(data: dict, metadata: dict = schema, path="") -> None:
@@ -210,6 +234,14 @@ def validate_config(data, schema: dict, is_core: bool) -> tuple[list[str], dict]
             if key not in metadata:
                 continue
             meta = metadata[key]
+            if (
+                is_core
+                and path == "provider."
+                and key == "key"
+                and data.get("type") in {"system_one_decision", "openai_decision"}
+            ):
+                # Decision providers use a single key within the shared provider schema.
+                meta = {**meta, "type": "string"}
             if "type" not in meta:
                 logger.debug(f"配置项 {path}{key} 没有类型定义, 跳过校验")
                 continue
@@ -301,6 +333,57 @@ def validate_config(data, schema: dict, is_core: bool) -> tuple[list[str], dict]
             **schema["misc_config_group"]["metadata"],
         }
         validate(data, meta_all)
+        provider_settings = data.get("provider_settings", {})
+        defaults = get_local_permission_defaults(runtime.get("os") if runtime else None)
+        permissions = (
+            provider_settings.get("computer_use_local_permissions", {})
+            if isinstance(provider_settings, dict)
+            else {}
+        )
+        if not isinstance(permissions, dict):
+            errors.append("Local computer permissions must be an object.")
+        else:
+            for role in ("member", "admin"):
+                if role not in permissions:
+                    continue
+                policy = permissions[role]
+                if not isinstance(policy, dict):
+                    errors.append(
+                        f"Local computer permissions for {role} must be an object."
+                    )
+                    continue
+                for key in ("allow_execution", "allow_network"):
+                    if key in policy and not isinstance(policy[key], bool):
+                        errors.append(
+                            f"Local permission {role}.{key} must be a boolean."
+                        )
+                scope = policy.get(
+                    "filesystem_scope", defaults[role]["filesystem_scope"]
+                )
+                if scope not in ("none", "workspace", "host"):
+                    errors.append(
+                        f"Invalid local filesystem scope for {role}: {scope}."
+                    )
+                if scope == "none":
+                    policy["allow_execution"] = False
+                    policy["allow_network"] = False
+                elif (
+                    policy.get("allow_execution", defaults[role]["allow_execution"])
+                    is False
+                ):
+                    policy["allow_network"] = False
+                if (
+                    runtime is not None
+                    and runtime["os"] == "windows"
+                    and scope == "host"
+                    and policy.get("allow_execution", defaults[role]["allow_execution"])
+                    and not policy.get("allow_network", defaults[role]["allow_network"])
+                ):
+                    errors.append(
+                        f"Local permission {role}: Windows Local isolation supports workspace scope only; "
+                        "host access with networking disabled is unavailable."
+                    )
+
     else:
         validate(data, schema)
 
@@ -325,6 +408,23 @@ def _log_computer_config_changes(
             old_runtime,
             new_runtime,
         )
+
+    old_permissions = old_ps.get("computer_use_local_permissions", {})
+    new_permissions = new_ps.get("computer_use_local_permissions", {})
+    for role in ("member", "admin"):
+        old_role = old_permissions.get(role, {})
+        new_role = new_permissions.get(role, {})
+        for key in ("allow_execution", "allow_network", "filesystem_scope"):
+            old_value = old_role.get(key)
+            new_value = new_role.get(key)
+            if old_value != new_value:
+                log_info(
+                    "[Computer] Config changed: local_permissions.%s.%s %s -> %s",
+                    role,
+                    key,
+                    old_value,
+                    new_value,
+                )
 
     old_sandbox = old_ps.get("sandbox", {})
     new_sandbox = new_ps.get("sandbox", {})
@@ -390,7 +490,9 @@ async def _validate_neo_connectivity(post_config: dict) -> str | None:
 
     access_token = sandbox.get("shipyard_neo_access_token", "")
     if not access_token:
-        from astrbot.core.computer.computer_client import _discover_bay_credentials
+        from astrbot.core.astr_agent_runtime.computer.computer_client import (
+            _discover_bay_credentials,
+        )
 
         access_token = _discover_bay_credentials(endpoint)
 
@@ -424,9 +526,22 @@ def save_config(
     post_config: dict,
     config: AstrBotConfig,
     is_core: bool = False,
+    *,
+    runtime: dict | None = None,
 ) -> None:
+    """Validate and persist a dashboard configuration update.
+
+    Args:
+        post_config: Submitted configuration to validate and save.
+        config: Existing configuration and persistence target.
+        is_core: Whether this is a core configuration rather than a plugin.
+        runtime: Startup runtime snapshot supplied by the profile service.
+
+    Raises:
+        ValueError: If configuration validation fails.
+    """
     if is_core:
-        _log_computer_config_changes(dict(config), post_config)
+        post_config["agent"] = normalize_agent(post_config.get("agent"))
 
     try:
         if is_core:
@@ -434,6 +549,7 @@ def save_config(
                 post_config,
                 CONFIG_METADATA_2,
                 is_core,
+                runtime=runtime,
             )
         else:
             errors, post_config = validate_config(
@@ -448,6 +564,8 @@ def save_config(
     if errors:
         raise ValueError(f"格式校验未通过: {errors}")
 
+    if is_core:
+        _log_computer_config_changes(dict(config), post_config)
     config.save_config(post_config)
 
 
@@ -456,10 +574,13 @@ class ConfigProfileService:
         self,
         core_lifecycle: AstrBotCoreLifecycle,
         db: BaseDatabase | None = None,
+        *,
+        runtime: dict,
     ) -> None:
         self.core_lifecycle = core_lifecycle
         self.acm = core_lifecycle.astrbot_config_mgr
         self.db = db
+        self.runtime = runtime
 
     def get_profile_schema(self) -> dict:
         return {
@@ -483,7 +604,7 @@ class ConfigProfileService:
             effective UTC offset in minutes.
         """
         data = self.get_system_schema()
-        server_utc_time = datetime.now(timezone.utc)
+        server_utc_time = datetime.now(UTC)
         timezone_name = str(data["config"].get("timezone") or "").strip()
         if timezone_name:
             try:
@@ -521,6 +642,7 @@ class ConfigProfileService:
 
         Raises:
             ApiError: If caller attempts to define administrator IDs without scope.
+            ValueError: If configuration validation fails.
         """
         if (
             not allow_admin_id_change
@@ -532,10 +654,23 @@ class ConfigProfileService:
                 "config:edit_admin scope is required to change admins_id",
                 status_code=403,
             )
-        conf_id = await self.acm.create_conf(
-            name=name,
-            config=config or DEFAULT_CONFIG,
+        profile_config = copy.deepcopy(config or DEFAULT_CONFIG)
+        if "agent" in profile_config:
+            profile_config["agent"] = normalize_agent(profile_config["agent"])
+        errors, profile_config = validate_config(
+            profile_config, CONFIG_METADATA_2, is_core=True, runtime=self.runtime
         )
+        if errors:
+            raise ValueError(f"Configuration validation failed: {errors}")
+        from astrbot.dashboard.services.agent_config_service import AgentConfigService
+
+        host = self.core_lifecycle
+        async with host.agent_configs.lock:
+            if profile_config.get("agent", {}).get("runtime") in host.agent_runtimes:
+                profile_config["agent"] = await AgentConfigService(
+                    host.agent_configs, host.agent_runtimes, self.acm
+                ).validate(profile_config["agent"])
+            conf_id = await self.acm.create_conf(name=name, config=profile_config)
         await self.core_lifecycle.reload_pipeline_scheduler(conf_id)
         return {"conf_id": conf_id}
 
@@ -598,7 +733,7 @@ class ConfigProfileService:
 
         Raises:
             ApiError: If admin IDs change without permission or TOTP is invalid.
-            ValueError: If the requested config profile does not exist.
+            ValueError: If the profile does not exist or validation fails.
         """
         if config_id not in self.acm.confs:
             raise ValueError(f"Config file {config_id} does not exist")
@@ -635,7 +770,20 @@ class ConfigProfileService:
             _set_nested_value(config, ("dashboard", "totp", "recovery_code_hash"), "")
 
         set_pending_totp_secret(None)
-        save_config(config, self.acm.confs[config_id], is_core=True)
+        from astrbot.dashboard.services.agent_config_service import AgentConfigService
+
+        host = self.core_lifecycle
+        async with host.agent_configs.lock:
+            if config.get("agent", {}).get("runtime") in host.agent_runtimes:
+                config["agent"] = await AgentConfigService(
+                    host.agent_configs, host.agent_runtimes, self.acm
+                ).validate(config["agent"])
+            save_config(
+                config, self.acm.confs[config_id], is_core=True, runtime=self.runtime
+            )
+        booter = computer_client.local_booter
+        if booter is not None and isinstance(booter.shell, LocalShellComponent):
+            await booter.shell.shutdown_sessions(invalid_only=True)
         if protected_2fa_changed and self.db is not None:
             await revoke_user_trusted_devices(self.db)
         await self.core_lifecycle.reload_pipeline_scheduler(config_id)
@@ -762,8 +910,7 @@ class ConfigRoutingService:
 
     async def delete_route_by_umo(self, umo: str) -> None:
         if umo in self.ucr.umop_to_conf_id:
-            del self.ucr.umop_to_conf_id[umo]
-            await self.ucr.update_routing_data(self.ucr.umop_to_conf_id)
+            await self.ucr.delete_route(umo)
 
     async def delete_route_from_dashboard_payload(self, payload: object) -> str:
         if not isinstance(payload, dict) or not payload:
@@ -805,7 +952,6 @@ class ConfigDisplayService:
             "config_template"
         ]
         platform_i18n_translations = {}
-        logo_registration_tasks = []
 
         for platform in platform_registry:
             if not platform.default_config_tmpl:
@@ -820,13 +966,10 @@ class ConfigDisplayService:
                     metadata,
                     platform_i18n_translations,
                 )
-            if platform.logo_path:
-                logo_registration_tasks.append(
-                    self.register_platform_logo(platform, platform_default_tmpl),
-                )
 
-        if logo_registration_tasks:
-            await asyncio.gather(*logo_registration_tasks, return_exceptions=True)
+        metadata["platform_group"]["metadata"]["platform"][
+            "logo_tokens"
+        ] = await self.get_platform_logo_tokens()
 
         provider_default_tmpl = metadata["provider_group"]["metadata"]["provider"][
             "config_template"
@@ -862,47 +1005,76 @@ class ConfigDisplayService:
 
         return result
 
-    async def register_platform_logo(self, platform, platform_default_tmpl) -> None:
+    async def get_platform_logo_tokens(self) -> dict[str, str]:
+        """Resolve reusable file tokens for all registered platform adapter logos.
+
+        Returns:
+            Mapping from platform adapter name to reusable file token.
+        """
+        platforms_with_logo = [
+            platform for platform in platform_registry if platform.logo_path
+        ]
+        if not platforms_with_logo:
+            return {}
+
+        results = await asyncio.gather(
+            *(
+                self.resolve_platform_logo_token(platform)
+                for platform in platforms_with_logo
+            ),
+            return_exceptions=True,
+        )
+        logo_tokens: dict[str, str] = {}
+        for platform, token in zip(platforms_with_logo, results, strict=False):
+            if isinstance(token, str) and token:
+                logo_tokens[platform.name] = token
+        return logo_tokens
+
+    async def resolve_platform_logo_token(self, platform) -> str | None:
+        """Resolve or register a reusable file token for a platform adapter logo.
+
+        Args:
+            platform: Registered adapter metadata including its logo path.
+
+        Returns:
+            Reusable file token string, or None when unavailable.
+        """
         if not platform.logo_path:
-            return
+            return None
 
         try:
             cache_key = f"{platform.name}:{platform.logo_path}"
-            if cache_key in self._logo_token_cache:
-                self._set_platform_logo_token(
-                    platform_default_tmpl,
-                    platform.name,
-                    self._logo_token_cache[cache_key],
-                )
-                logger.debug(f"Using cached logo token for platform {platform.name}")
-                return
+            if cached_token := self._logo_token_cache.get(cache_key):
+                if not await file_token_service.check_token_expired(cached_token):
+                    logger.debug(
+                        f"Using cached logo token for platform {platform.name}"
+                    )
+                    return cached_token
+                self._logo_token_cache.pop(cache_key, None)
 
             platform_cls = platform_cls_map.get(platform.name)
             if not platform_cls:
                 logger.warning(f"Platform class not found for {platform.name}")
-                return
+                return None
 
-            module_file = inspect.getfile(platform_cls)
-            plugin_dir = os.path.dirname(module_file)
-            logo_file_path = os.path.join(plugin_dir, platform.logo_path)
+            logo_file_path = (
+                Path(inspect.getfile(platform_cls)).parent / platform.logo_path
+            )
 
-            if not os.path.exists(logo_file_path):
+            if not logo_file_path.exists():
                 logger.warning(
                     f"Platform {platform.name} logo file not found: {logo_file_path}",
                 )
-                return
+                return None
 
             logo_token = await file_token_service.register_file(
-                logo_file_path,
+                str(logo_file_path),
                 timeout=3600,
-            )
-            self._set_platform_logo_token(
-                platform_default_tmpl,
-                platform.name,
-                logo_token,
+                single_use=False,
             )
             self._logo_token_cache[cache_key] = logo_token
             logger.debug(f"Logo token registered for platform {platform.name}")
+            return logo_token
 
         except (ImportError, AttributeError) as exc:
             logger.warning(
@@ -916,19 +1088,7 @@ class ConfigDisplayService:
             logger.warning(
                 f"Unexpected error registering logo for platform {platform.name}: {exc}",
             )
-
-    @staticmethod
-    def _set_platform_logo_token(
-        platform_default_tmpl: dict,
-        platform_name: str,
-        logo_token: str,
-    ) -> None:
-        if platform_name not in platform_default_tmpl or not isinstance(
-            platform_default_tmpl[platform_name],
-            dict,
-        ):
-            platform_default_tmpl[platform_name] = {}
-        platform_default_tmpl[platform_name]["logo_token"] = logo_token
+        return None
 
     @staticmethod
     def inject_platform_metadata_with_i18n(
@@ -1005,7 +1165,21 @@ class ConfigFileService:
         if errors:
             raise ValueError(f"格式校验未通过: {errors}")
         metadata.config.save_config(post_configs)
-        await self.core_lifecycle.plugin_manager.reload(plugin_name)
+        try:
+            success, error_message = await self.core_lifecycle.plugin_manager.reload(
+                plugin_name
+            )
+        except Exception as exc:
+            logger.exception(
+                f"Failed to reload plugin {plugin_name} after saving its configuration."
+            )
+            raise ValueError(
+                f"插件 {plugin_name} 配置已保存，但重载失败: {str(exc) or '未知错误，请查看日志'}"
+            ) from exc
+        if not success:
+            raise ValueError(
+                f"插件 {plugin_name} 配置已保存，但重载失败: {error_message or '未知错误，请查看日志'}"
+            )
 
     async def save_plugin_configs_from_dashboard_payload(
         self,
@@ -1067,9 +1241,9 @@ class ConfigFileService:
                 continue
 
             save_path.parent.mkdir(parents=True, exist_ok=True)
-            await file.save(str(save_path))
-            if save_path.is_file() and save_path.stat().st_size > MAX_FILE_BYTES:
-                save_path.unlink()
+            try:
+                await file.save(str(save_path), max_bytes=MAX_FILE_BYTES)
+            except UploadTooLargeError:
                 errors.append(f"File too large: {filename}")
                 continue
             uploaded.append(rel_path)
@@ -1219,21 +1393,31 @@ class BotConfigService:
         self.core_lifecycle = core_lifecycle
         self.config = core_lifecycle.astrbot_config
 
-    def list_bot_types(self) -> dict:
+    def list_bot_types(self, *, logo_tokens: dict[str, str] | None = None) -> dict:
+        """List registered platform adapter types and optional logo tokens.
+
+        Args:
+            logo_tokens: Optional mapping from adapter type name to reusable
+                logo file token.
+
+        Returns:
+            Dictionary containing the ``bot_types`` list.
+        """
         bot_types = []
         for platform in platform_registry:
-            bot_types.append(
-                {
-                    "type": platform.name,
-                    "id": platform.id,
-                    "description": platform.description,
-                    "display_name": platform.adapter_display_name or platform.name,
-                    "default_config": copy.deepcopy(platform.default_config_tmpl),
-                    "schema": copy.deepcopy(platform.config_metadata or {}),
-                    "support_streaming_message": platform.support_streaming_message,
-                    "support_proactive_message": platform.support_proactive_message,
-                }
-            )
+            item = {
+                "type": platform.name,
+                "id": platform.id,
+                "description": platform.description,
+                "display_name": platform.adapter_display_name or platform.name,
+                "default_config": copy.deepcopy(platform.default_config_tmpl),
+                "schema": copy.deepcopy(platform.config_metadata or {}),
+                "support_streaming_message": platform.support_streaming_message,
+                "support_proactive_message": platform.support_proactive_message,
+            }
+            if logo_tokens and (logo_token := logo_tokens.get(platform.name)):
+                item["logo_token"] = logo_token
+            bot_types.append(item)
         return {"bot_types": bot_types}
 
     def list_bots(
@@ -1258,6 +1442,7 @@ class BotConfigService:
         return self.core_lifecycle.platform_manager.get_all_stats()
 
     async def create_bot(self, config: dict) -> None:
+        config.pop("logo_token", None)
         bot_id = config.get("id")
         if not bot_id:
             raise ValueError("Bot config must have an 'id' field")
@@ -1266,9 +1451,12 @@ class BotConfigService:
         ensure_platform_webhook_config(config)
         self.config["platform"].append(config)
         save_config(self.config, self.config, is_core=True)
+        if event_bus := getattr(self.core_lifecycle, "event_bus", None):
+            event_bus.stopped_platforms.discard(bot_id)
         await self.core_lifecycle.platform_manager.load_platform(config)
 
     async def update_bot(self, bot_id: str, config: dict) -> None:
+        config.pop("logo_token", None)
         if config.get("id") != bot_id:
             raise ValueError("Bot id cannot be changed")
         ensure_platform_webhook_config(config)
@@ -1288,14 +1476,45 @@ class BotConfigService:
         new_config["enable"] = enabled
         await self.update_bot(bot_id, new_config)
 
-    async def delete_bot(self, bot_id: str) -> None:
-        for idx, bot in enumerate(self.config.get("platform", [])):
-            if bot.get("id") == bot_id:
-                del self.config["platform"][idx]
+    async def delete_bot(
+        self, bot_id: str, *, cleanup: list[BotCleanupTarget] | None = None
+    ) -> None:
+        """Stop an adapter and delete only explicitly selected associated data.
+
+        Args:
+            bot_id: Exact platform instance ID.
+            cleanup: Data categories to remove; omitted categories are retained.
+
+        Raises:
+            ValueError: The bot or a cleanup category is invalid.
+            Exception: Cleanup or configuration persistence fails.
+        """
+        bot = self._find_bot(bot_id)
+        if bot is None:
+            raise ValueError(f"Bot {bot_id} not found")
+        targets = set(cleanup or [])
+        if targets - set(get_args(BotCleanupTarget)):
+            raise ValueError("Invalid bot cleanup category")
+        event_bus = getattr(self.core_lifecycle, "event_bus", None)
+        await self.core_lifecycle.platform_manager.terminate_platform(bot_id)
+        try:
+            if event_bus:
+                await event_bus.stop_platform(bot_id)
+            if targets:
+                await delete_bot_data(self.core_lifecycle, bot_id, targets)
+            self.config["platform"].remove(bot)
+            try:
                 save_config(self.config, self.config, is_core=True)
-                await self.core_lifecycle.platform_manager.terminate_platform(bot_id)
-                return
-        raise ValueError(f"Bot {bot_id} not found")
+            except Exception:
+                self.config["platform"].append(bot)
+                raise
+        except Exception:
+            # Keep the adapter available for inspection or retry after a failure.
+            if event_bus:
+                event_bus.stopped_platforms.discard(bot_id)
+            if bot.get("enable"):
+                await self.core_lifecycle.platform_manager.load_platform(bot)
+            raise
 
     def list_platforms_for_dashboard(self) -> dict:
         return {"platforms": self.list_bots()["bots"]}
@@ -1346,17 +1565,31 @@ class BotConfigService:
 class ProviderConfigService:
     CAPABILITY_TO_PROVIDER_TYPE = {
         "chat": "chat_completion",
-        "agent": "agent_runner",
         "stt": "speech_to_text",
         "tts": "text_to_speech",
         "embedding": "embedding",
         "rerank": "rerank",
+        "decision": "decision",
     }
 
     def __init__(self, core_lifecycle: AstrBotCoreLifecycle) -> None:
         self.core_lifecycle = core_lifecycle
         self.config = core_lifecycle.astrbot_config
         self.provider_manager = core_lifecycle.provider_manager
+
+    @staticmethod
+    def _strip_legacy_reasoning_metadata(provider: dict) -> dict:
+        """Remove reasoning metadata accidentally stored as provider configuration.
+
+        Args:
+            provider: Provider configuration to sanitize in place.
+
+        Returns:
+            The sanitized provider configuration.
+        """
+        if provider.get("provider_source_id"):
+            provider.pop("reasoning", None)
+        return provider
 
     def get_provider_schema(self) -> dict:
         provider_metadata = ConfigMetadataI18n.convert_to_i18n_keys(
@@ -1377,11 +1610,16 @@ class ProviderConfigService:
         for provider in provider_registry:
             if provider.default_config_tmpl:
                 provider_default_tmpl[provider.type] = provider.default_config_tmpl
-        providers = copy.deepcopy(self.config.get("provider", []))
+        providers = [
+            copy.deepcopy(provider)
+            for provider in self.config.get("provider", [])
+            if provider.get("provider_type") != "agent_runner"
+        ]
         from astrbot.core.utils.llm_metadata import LLM_METADATAS
 
         model_metadata = {}
         for provider in providers:
+            self._strip_legacy_reasoning_metadata(provider)
             model_id = provider.get("model")
             if isinstance(model_id, str) and model_id in LLM_METADATAS:
                 model_metadata[model_id] = LLM_METADATAS[model_id]
@@ -1642,6 +1880,8 @@ class ProviderConfigService:
             for source in self.provider_manager.provider_sources_config
         }
         for provider in self.provider_manager.providers_config:
+            if provider.get("provider_type") == "agent_runner":
+                continue
             if source_id and provider.get("provider_source_id") != source_id:
                 continue
             if enabled is not None and bool(provider.get("enable", False)) != enabled:
@@ -1659,6 +1899,7 @@ class ProviderConfigService:
                 )
             else:
                 provider_response = copy.deepcopy(provider)
+            self._strip_legacy_reasoning_metadata(provider_response)
             model_id = provider_response.get("model")
             if isinstance(model_id, str) and model_id in LLM_METADATAS:
                 model_metadata[model_id] = LLM_METADATAS[model_id]
@@ -1694,6 +1935,7 @@ class ProviderConfigService:
         if provider is None:
             raise ValueError(f"Provider {provider_id} not found")
         provider_response = copy.deepcopy(provider)
+        self._strip_legacy_reasoning_metadata(provider_response)
         from astrbot.core.utils.llm_metadata import LLM_METADATAS
 
         model_id = provider_response.get("model")
@@ -1706,11 +1948,14 @@ class ProviderConfigService:
         config = copy.deepcopy(config)
         if source_id:
             config["provider_source_id"] = source_id
+        self._strip_legacy_reasoning_metadata(config)
         await self.provider_manager.create_provider(config)
 
     async def update_provider(self, provider_id: str, config: dict) -> None:
+        config = copy.deepcopy(config)
         if not config.get("id"):
             config["id"] = provider_id
+        self._strip_legacy_reasoning_metadata(config)
         await self.provider_manager.update_provider(provider_id, config)
 
     async def set_provider_enabled(self, provider_id: str, enabled: bool) -> None:
@@ -1766,7 +2011,7 @@ class ProviderConfigService:
             await target.test()
             result["status"] = "available"
         except Exception as exc:
-            result["error"] = str(exc)
+            result["error"] = str(exc) or type(exc).__name__
         return result
 
     async def test_provider_from_dashboard_args(self, args) -> dict:
@@ -1786,15 +2031,6 @@ class ProviderConfigService:
         if not capability:
             return None
         return self.CAPABILITY_TO_PROVIDER_TYPE.get(capability, capability)
-
-    async def _reload_providers_for_source(self, source_id: str) -> None:
-        await self._reload_providers(
-            [
-                provider
-                for provider in list(self.config.get("provider", []))
-                if provider.get("provider_source_id") == source_id
-            ]
-        )
 
     def _move_providers_to_source(
         self,

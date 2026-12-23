@@ -253,10 +253,11 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { knowledgeApi } from '@/api/v1'
-import { useModuleI18n } from '@/i18n/composables'
+import { useI18n, useModuleI18n } from '@/i18n/composables'
 import { askForConfirmation, useConfirmDialog } from '@/utils/confirmDialog'
 
 const { tm: t } = useModuleI18n('features/knowledge-base/document')
+const { locale } = useI18n()
 const route = useRoute()
 
 const confirmDialog = useConfirmDialog()
@@ -279,6 +280,7 @@ const selectedChunk = ref<any>(null)
 const page = ref(1)
 const pageSize = ref(10)
 const totalChunks = ref(0)
+let chunksRequestId = 0
 
 const snackbar = ref({
   show: false,
@@ -333,6 +335,7 @@ const loadDocument = async () => {
 
 // 加载分块列表
 const loadChunks = async () => {
+  const requestId = ++chunksRequestId
   loadingChunks.value = true
   chunksLoadError.value = false
   try {
@@ -341,6 +344,7 @@ const loadChunks = async () => {
         page: page.value,
         page_size: pageSize.value
     })
+    if (requestId !== chunksRequestId) return
     if (response.data.status === 'ok') {
       chunks.value = response.data.data.items || []
       totalChunks.value = response.data.data.total || 0
@@ -350,11 +354,14 @@ const loadChunks = async () => {
       showSnackbar(response.data.message || t('states.chunksLoadError'), 'error')
     }
   } catch (error) {
+    if (requestId !== chunksRequestId) return
     console.error('Failed to load chunks:', error)
     chunksLoadError.value = true
     showSnackbar(t('states.chunksLoadError'), 'error')
   } finally {
-    loadingChunks.value = false
+    if (requestId === chunksRequestId) {
+      loadingChunks.value = false
+    }
   }
 }
 
@@ -426,7 +433,7 @@ const formatFileSize = (bytes: number) => {
 
 const formatDate = (dateStr: string) => {
   if (!dateStr) return '-'
-  return new Date(dateStr).toLocaleString('zh-CN', {
+  return new Date(dateStr).toLocaleString(locale.value, {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',

@@ -1,12 +1,13 @@
 import asyncio
-import os
 import threading
 from collections import defaultdict
 from copy import deepcopy
+from functools import cached_property
+from pathlib import Path
 from typing import Any, TypeVar, overload
 
-from apscheduler.schedulers.background import BackgroundScheduler
 from deprecated import deprecated
+from sqlmodel import col, delete, func, select
 
 from astrbot import logger
 from astrbot.core.db import BaseDatabase
@@ -16,6 +17,7 @@ from .astrbot_path import get_astrbot_data_path
 
 _VT = TypeVar("_VT")
 _MISSING = object()
+_CACHE_CLEAR_INTERVAL = 24 * 60 * 60
 _WriteOperation = tuple[
     str,
     str,
@@ -28,23 +30,23 @@ _WriteOperation = tuple[
 
 class SharedPreferences:
     def __init__(self, db_helper: BaseDatabase, json_storage_path=None) -> None:
-        if json_storage_path is None:
-            json_storage_path = os.path.join(
-                get_astrbot_data_path(),
-                "shared_preferences.json",
-            )
-        self.path = json_storage_path
+        self._json_storage_path = json_storage_path
         self.db_helper = db_helper
         self.temporary_cache: dict[str, dict[str, Any]] = defaultdict(dict)
         """automatically clear per 24 hours. Might be helpful in some cases XD"""
 
-        # In-memory mirror of persistent preferences. It lets synchronous APIs
-        # read and update values without blocking on the async database, provides
-        # immediate read-after-write visibility, and also serves async point reads.
-        # Unlike temporary_cache, it is preloaded at startup, persisted to the
-        # database, and never periodically cleared by the scheduler.
-        # See https://github.com/AstrBotDevs/AstrBot/pull/9649 for the deadlock
-        # scenario and design rationale.
+        # In-memory overlay of preferences written through this process. It gives
+        # read-after-write visibility for both sync and async APIs while writes
+        # are asynchronously persisted through the FIFO write queue.
+        #
+        # This is intentionally NOT a full mirror of the preferences table: the
+        # table can hold gigabytes of plugin KV data, so preloading it at startup
+        # (as PR #9649 did) can OOM the process. Reads that miss the overlay fall
+        # back to point queries against the database: async reads await the async
+        # engine, while deprecated synchronous reads use a dedicated sync SQLite
+        # connection so they never block on (or deadlock against) the async pool.
+        # See https://github.com/AstrBotDevs/AstrBot/pull/9649 for the original
+        # deadlock scenario and design rationale.
         self._cache: dict[tuple[str, str, str], Any] = {}
         self._cache_lock = threading.RLock()
         self._cache_initialized = False
@@ -54,15 +56,23 @@ class SharedPreferences:
         self._write_queue: asyncio.Queue[_WriteOperation] | None = None
         self._writer_task: asyncio.Task[None] | None = None
         self._pending_writes: list[_WriteOperation] = []
+        self._warned_sync_read_unsupported = False
+        self._warned_sync_range_read_unsupported = False
 
-        self._scheduler = BackgroundScheduler()
-        self._scheduler.add_job(
-            self._clear_temporary_cache, "interval", hours=24, id="clear_sp_temp_cache"
-        )
-        self._scheduler.start()
+        self._cache_cleanup: asyncio.TimerHandle | None = None
+
+    @cached_property
+    def path(self) -> str | Path:
+        """Resolve the legacy JSON path only when requested."""
+        if self._json_storage_path is not None:
+            return self._json_storage_path
+        return str(Path(get_astrbot_data_path()) / "shared_preferences.json")
 
     def _clear_temporary_cache(self) -> None:
         self.temporary_cache.clear()
+        self._cache_cleanup = asyncio.get_running_loop().call_later(
+            _CACHE_CLEAR_INTERVAL, self._clear_temporary_cache
+        )
 
     def _apply_cache_operation(self, operation: _WriteOperation) -> None:
         """Apply one preference mutation to the in-memory cache.
@@ -84,6 +94,12 @@ class SharedPreferences:
                 ]
                 for cache_key in keys:
                     self._cache.pop(cache_key, None)
+            elif action == "replace_scope_key" and key is not None:
+                for cache_key in list(self._cache):
+                    if cache_key[0] == scope and cache_key[2] == key:
+                        self._cache.pop(cache_key)
+                for target_id, target_value in value.items():
+                    self._cache[(scope, target_id, key)] = deepcopy(target_value)
 
     def _schedule_write(self, operation: _WriteOperation) -> None:
         """Schedule a preference write on the owning event loop.
@@ -153,9 +169,34 @@ class SharedPreferences:
                     await self.db_helper.remove_preference(scope, scope_id, key)
                 elif action == "clear":
                     await self.db_helper.clear_preferences(scope, scope_id)
+                elif action == "replace_scope_key" and key is not None:
+                    async with self.db_helper.write_transaction() as session:
+                        await session.execute(
+                            delete(Preference).where(
+                                col(Preference.scope) == scope,
+                                col(Preference.key) == key,
+                            )
+                        )
+                        session.add_all(
+                            [
+                                Preference(
+                                    scope=scope,
+                                    scope_id=target_id,
+                                    key=key,
+                                    value={"val": target_value},
+                                )
+                                for target_id, target_value in value.items()
+                            ]
+                        )
                 else:
                     raise ValueError(f"Unknown preference write operation: {action}")
             except Exception as exc:
+                if action == "replace_scope_key":
+                    # Failed replacements must fall back to the committed rows.
+                    with self._cache_lock:
+                        for cache_key in list(self._cache):
+                            if cache_key[0] == scope and cache_key[2] == key:
+                                self._cache.pop(cache_key)
                 logger.error(
                     "Failed to persist shared preference operation %s for %s/%s: %s",
                     action,
@@ -173,7 +214,10 @@ class SharedPreferences:
                 queue.task_done()
 
     async def initialize(self) -> None:
-        """Load persisted preferences and bind writes to the current event loop.
+        """Bind writes to the current event loop and replay pending writes.
+
+        The preferences table is intentionally NOT preloaded here: it can be
+        arbitrarily large, and reads fall back to point queries instead.
 
         Raises:
             RuntimeError: If another running event loop already owns the store.
@@ -205,23 +249,18 @@ class SharedPreferences:
                 self._loop = loop
                 self._write_queue = asyncio.Queue()
                 self._writer_task = None
-                if not self._cache_initialized:
-                    preferences = await self.db_helper.get_preferences()
-                    loaded_cache = {
-                        (item.scope, item.scope_id, item.key): deepcopy(
-                            item.value["val"]
-                        )
-                        for item in preferences
-                    }
 
                 with self._cache_lock:
                     pending_writes = list(self._pending_writes)
                     self._pending_writes.clear()
-                    if not self._cache_initialized:
-                        self._cache = loaded_cache
-                        for operation in pending_writes:
-                            self._apply_cache_operation(operation)
-                        self._cache_initialized = True
+                    for operation in pending_writes:
+                        self._apply_cache_operation(operation)
+                    if self._cache_cleanup is not None:
+                        self._cache_cleanup.cancel()
+                    self._cache_cleanup = loop.call_later(
+                        _CACHE_CLEAR_INTERVAL, self._clear_temporary_cache
+                    )
+                    self._cache_initialized = True
                     self._initializing = False
             except BaseException:
                 with self._cache_lock:
@@ -258,11 +297,26 @@ class SharedPreferences:
         if self._writer_task is not None:
             await self._writer_task
 
+    def invalidate_cache(self) -> None:
+        """Clear the in-memory preference overlay and temporary cache.
+
+        Call after external replacement of the ``preferences`` table (such as
+        backup restore) so subsequent reads load the restored rows from the
+        database instead of returning stale process-local overlay values.
+        """
+        with self._cache_lock:
+            self._cache.clear()
+            self.temporary_cache.clear()
+
     async def close(self) -> None:
-        """Flush pending writes and stop the temporary-cache scheduler."""
-        await self.flush()
-        if self._scheduler.running:
-            self._scheduler.shutdown(wait=False)
+        """Flush pending writes and cancel the temporary-cache timer."""
+        try:
+            await self.flush()
+        finally:
+            if self._cache_cleanup is not None:
+                self._cache_cleanup.cancel()
+                self._cache_cleanup = None
+            self._cache_initialized = False
 
     async def get_async(
         self,
@@ -277,7 +331,12 @@ class SharedPreferences:
             return default
         with self._cache_lock:
             value = self._cache.get((scope, scope_id, key), _MISSING)
-            return default if value is _MISSING else deepcopy(value)
+            if value is not _MISSING:
+                return deepcopy(value)
+        preference = await self.db_helper.get_preference(scope, scope_id, key)
+        if preference is None:
+            return default
+        return deepcopy(preference.value["val"])
 
     async def range_get_async(
         self,
@@ -292,6 +351,51 @@ class SharedPreferences:
         await self.flush()
         ret = await self.db_helper.get_preferences(scope, scope_id, key)
         return ret
+
+    async def keys_async(self, scope: str, scope_id: str) -> list[str]:
+        """List keys without fetching potentially large JSON values.
+
+        Args:
+            scope: Preference category.
+            scope_id: Owner within the category.
+
+        Returns:
+            Keys in ascending order after pending writes have completed.
+        """
+        await self.initialize()
+        await self.flush()
+        query = (
+            select(Preference.key)
+            .where(Preference.scope == scope, Preference.scope_id == scope_id)
+            .order_by(col(Preference.key))
+        )
+        async with self.db_helper.get_db() as session:
+            return list(await session.scalars(query))
+
+    async def count_async(
+        self, scope: str, scope_id: str, *, key: str | None = None
+    ) -> int:
+        """Count matching entries without loading their values.
+
+        Args:
+            scope: Preference category.
+            scope_id: Owner within the category.
+            key: Optional exact key to count.
+
+        Returns:
+            The number of matching entries after pending writes have completed.
+        """
+        await self.initialize()
+        await self.flush()
+        query = (
+            select(func.count())
+            .select_from(Preference)
+            .where(Preference.scope == scope, Preference.scope_id == scope_id)
+        )
+        if key is not None:
+            query = query.where(Preference.key == key)
+        async with self.db_helper.get_db() as session:
+            return (await session.execute(query)).scalar_one()
 
     @overload
     async def session_get(
@@ -376,6 +480,29 @@ class SharedPreferences:
     async def session_put(self, umo: str, key: str, value: Any) -> None:
         await self.put_async("umo", umo, key, value)
 
+    async def replace_scope_key(
+        self, scope: str, key: str, values: dict[str, Any]
+    ) -> None:
+        """Atomically replace all records for a key within one scope.
+
+        Args:
+            scope: Target resource type.
+            key: Preference key shared by the records.
+            values: Complete mapping of scope IDs to their new values.
+        """
+        await self.initialize()
+        completion = asyncio.get_running_loop().create_future()
+        operation: _WriteOperation = (
+            "replace_scope_key",
+            scope,
+            "",
+            key,
+            deepcopy(values),
+            completion,
+        )
+        self._submit_write(operation)
+        await completion
+
     async def global_put(self, key: str, value: Any) -> None:
         await self.put_async("global", "global", key, value)
 
@@ -439,12 +566,41 @@ class SharedPreferences:
             raise ValueError(
                 "scope_id and key cannot be None when getting a specific preference.",
             )
+        resolved_scope = scope or "unknown"
+        resolved_scope_id = scope_id or "unknown"
         with self._cache_lock:
-            value = self._cache.get(
-                (scope or "unknown", scope_id or "unknown", key),
-                _MISSING,
+            value = self._cache.get((resolved_scope, resolved_scope_id, key), _MISSING)
+            if value is not _MISSING:
+                return default if value is None else deepcopy(value)
+        # Overlay miss: fall back to a point query through a dedicated
+        # synchronous database connection. This briefly blocks the calling
+        # thread (unavoidable for a synchronous API), but never touches the
+        # async connection pool, so it cannot deadlock the event loop.
+        get_sync = getattr(self.db_helper, "get_preference_sync", None)
+        if get_sync is None:
+            if not self._warned_sync_read_unsupported:
+                self._warned_sync_read_unsupported = True
+                logger.warning(
+                    "SharedPreferences sync get() is not supported by database "
+                    "backend %s; returning the default. Use get_async() instead.",
+                    type(self.db_helper).__name__,
+                )
+            return default
+        try:
+            stored = get_sync(resolved_scope, resolved_scope_id, key)
+        except Exception as exc:
+            logger.warning(
+                "SharedPreferences sync get() failed for %s/%s/%s: %s",
+                resolved_scope,
+                resolved_scope_id,
+                key,
+                exc,
             )
-            return default if value is _MISSING or value is None else deepcopy(value)
+            return default
+        if stored is None:
+            return default
+        value = stored.get("val")
+        return default if value is None else deepcopy(value)
 
     @deprecated(version="4.0.0", reason="Use range_get_async() instead.")
     def range_get(
@@ -453,28 +609,62 @@ class SharedPreferences:
         scope_id: str | None = None,
         key: str | None = None,
     ) -> list[Preference]:
-        """获取指定范围的偏好设置（已弃用）"""
+        """Synchronously get preferences matching the supplied range.
+
+        Historical values are loaded on demand through a dedicated synchronous
+        database connection, then values written by this process are overlaid to
+        preserve immediate read-after-write visibility without startup preload.
+
+        Args:
+            scope: Preference scope to query.
+            scope_id: Optional identifier within the scope.
+            key: Optional preference key.
+
+        Returns:
+            Preferences matching the supplied filters.
+        """
+        get_sync = getattr(self.db_helper, "get_preferences_sync", None)
+        if get_sync is None:
+            if not self._warned_sync_range_read_unsupported:
+                self._warned_sync_range_read_unsupported = True
+                logger.warning(
+                    "SharedPreferences sync range_get() is not supported by "
+                    "database backend %s; returning process-local values only. "
+                    "Use range_get_async() instead.",
+                    type(self.db_helper).__name__,
+                )
+            persisted: list[Preference] = []
+        else:
+            try:
+                persisted = get_sync(scope, scope_id, key)
+            except Exception as exc:
+                logger.warning(
+                    "SharedPreferences sync range_get() failed for %s/%s/%s: %s",
+                    scope,
+                    scope_id,
+                    key,
+                    exc,
+                )
+                persisted = []
+
+        values = {
+            (preference.scope, preference.scope_id, preference.key): preference
+            for preference in persisted
+        }
         with self._cache_lock:
-            values = [
-                (cache_scope, cache_scope_id, cache_key, deepcopy(value))
-                for (
-                    cache_scope,
-                    cache_scope_id,
-                    cache_key,
-                ), value in self._cache.items()
-                if cache_scope == scope
-                and (scope_id is None or cache_scope_id == scope_id)
-                and (key is None or cache_key == key)
-            ]
-        return [
-            Preference(
-                scope=cache_scope,
-                scope_id=cache_scope_id,
-                key=cache_key,
-                value={"val": value},
-            )
-            for cache_scope, cache_scope_id, cache_key, value in values
-        ]
+            for (cache_scope, cache_scope_id, cache_key), value in self._cache.items():
+                if (
+                    cache_scope == scope
+                    and (scope_id is None or cache_scope_id == scope_id)
+                    and (key is None or cache_key == key)
+                ):
+                    values[(cache_scope, cache_scope_id, cache_key)] = Preference(
+                        scope=cache_scope,
+                        scope_id=cache_scope_id,
+                        key=cache_key,
+                        value={"val": deepcopy(value)},
+                    )
+        return list(values.values())
 
     @deprecated(
         version="4.0.0",

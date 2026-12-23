@@ -13,6 +13,21 @@ from Crypto.Cipher import AES
 
 from astrbot import logger
 
+# Tencent's stable openclaw-weixin protocol version, encoded as 0x00MMNNPP.
+ILINK_VERSION = (2, 4, 10)
+ILINK_APP_HEADERS = {
+    "iLink-App-Id": "bot",
+    "iLink-App-ClientVersion": str(int.from_bytes(bytes(ILINK_VERSION), "big")),
+}
+ILINK_BASE_INFO = {
+    "channel_version": ".".join(map(str, ILINK_VERSION)),
+    "bot_agent": "AstrBot",
+}
+
+
+class WeixinOCUnavailable(RuntimeError):
+    """The iLink service temporarily cannot process a login request."""
+
 
 class WeixinOCClient:
     def __init__(
@@ -43,6 +58,7 @@ class WeixinOCClient:
 
     def _build_base_headers(self, token_required: bool = False) -> dict[str, str]:
         headers = {
+            **ILINK_APP_HEADERS,
             "Content-Type": "application/json",
             "AuthorizationType": "ilink_bot_token",
             "X-WECHAT-UIN": base64.b64encode(
@@ -217,19 +233,34 @@ class WeixinOCClient:
         assert self._http_session is not None
         req_timeout = timeout_ms if timeout_ms is not None else self.api_timeout_ms
         timeout = aiohttp.ClientTimeout(total=req_timeout / 1000)
-        merged_headers = self._build_base_headers(token_required=token_required)
+        merged_headers = (
+            ILINK_APP_HEADERS.copy()
+            if endpoint == "ilink/bot/get_qrcode_status" and not token_required
+            else self._build_base_headers(token_required=token_required)
+        )
         if headers:
             merged_headers.update(headers)
 
+        is_login = endpoint in {
+            "ilink/bot/get_qrcode_status",
+            "ilink/bot/get_bot_qrcode",
+        }
         async with self._http_session.request(
             method,
             self._resolve_url(endpoint),
             params=params,
             json=payload,
             headers=merged_headers,
+            allow_redirects=not is_login,
             timeout=timeout,
         ) as resp:
             text = await resp.text()
+            if is_login and resp.status >= 300:
+                # Only follow the protocol's validated redirect_host. Never echo login data.
+                message = f"{method} {endpoint} failed: HTTP {resp.status}"
+                if resp.status in {408, 429} or resp.status >= 500:
+                    raise WeixinOCUnavailable(message)
+                raise RuntimeError(message)
             if resp.status >= 400:
                 raise RuntimeError(f"{method} {endpoint} failed: {resp.status} {text}")
             if not text:
@@ -247,9 +278,7 @@ class WeixinOCClient:
             payload={
                 "ilink_user_id": user_id,
                 "context_token": context_token,
-                "base_info": {
-                    "channel_version": "astrbot",
-                },
+                "base_info": ILINK_BASE_INFO.copy(),
             },
             token_required=True,
             timeout_ms=self.api_timeout_ms,
@@ -269,9 +298,7 @@ class WeixinOCClient:
                 "ilink_user_id": user_id,
                 "typing_ticket": typing_ticket,
                 "status": 2 if cancel else 1,
-                "base_info": {
-                    "channel_version": "astrbot",
-                },
+                "base_info": ILINK_BASE_INFO.copy(),
             },
             token_required=True,
             timeout_ms=self.api_timeout_ms,

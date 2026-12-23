@@ -103,6 +103,7 @@ def test_convert_chat_history_preserves_response_items_and_function_calls():
                         "type": "think",
                         "think": "hidden",
                         "encrypted": reasoning_state,
+                        "replay_origin": provider.get_replay_origin(),
                     },
                     {"type": "text", "text": "calling"},
                 ],
@@ -213,7 +214,6 @@ async def test_query_flattens_tools_and_enforces_stateless_body(monkeypatch):
     provider = _make_provider(
         {
             "custom_extra_body": {
-                "max_tokens": 321,
                 "reasoning_effort": "low",
                 "previous_response_id": "resp_previous",
                 "conversation": "conv_1",
@@ -281,10 +281,7 @@ async def test_query_flattens_tools_and_enforces_stateless_body(monkeypatch):
             },
         }
     ]
-    assert captured["extra_body"] == {
-        "max_output_tokens": 321,
-        "reasoning": {"effort": "low"},
-    }
+    assert captured["extra_body"] == {"reasoning": {"effort": "low"}}
     assert result.role == "tool"
     assert result.tools_call_name == ["weather"]
     assert result.tools_call_args == [{"city": "SZ"}]
@@ -326,6 +323,7 @@ async def test_parse_response_extracts_text_reasoning_usage_and_replay_state():
     assert result.usage.output == 4
     assert result.raw_completion is response
     state = json.loads(result.reasoning_signature)
+    assert result.replay_origin == provider.get_replay_origin()
     assert state["type"] == provider._REASONING_STATE_TYPE
     assert state["items"][0]["id"] == "rs_1"
     assert state["items"][0]["content"] == [
@@ -397,3 +395,349 @@ async def test_parse_failed_response_raises_provider_error():
 
     with pytest.raises(RuntimeError, match="server_error: failed"):
         await provider._parse_response(response, tools=None)
+
+
+@pytest.mark.asyncio
+async def test_prepare_payload_sanitizes_legacy_tool_call_history():
+    provider = _make_provider()
+    contexts = [
+        {"role": "user", "content": "turn 1"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "search",
+                    "type": "function",
+                    "function": {"name": "search", "arguments": '{"q":"a"}'},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "search", "content": "first"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                "malformed",
+                {
+                    "id": "unanswered",
+                    "type": "function",
+                    "function": {"name": "skip", "arguments": "{}"},
+                },
+                {
+                    "id": "search",
+                    "type": "function",
+                    "function": {"name": "search", "arguments": '{"q":"b"}'},
+                },
+            ],
+        },
+        {"role": "tool", "tool_call_id": "search", "content": "second"},
+        {"role": "tool", "tool_call_id": "orphan_call", "content": "stale"},
+    ]
+
+    payloads, _ = await provider._prepare_chat_payload(
+        prompt="follow up",
+        contexts=contexts,
+    )
+
+    function_calls = [
+        item for item in payloads["input"] if item.get("type") == "function_call"
+    ]
+    function_outputs = [
+        item for item in payloads["input"] if item.get("type") == "function_call_output"
+    ]
+    assert len(function_calls) == 2
+    assert len(function_outputs) == 2
+    assert function_calls[0]["call_id"] == "search"
+    assert function_calls[1]["call_id"] != "search"
+    assert [item["call_id"] for item in function_outputs] == [
+        function_calls[0]["call_id"],
+        function_calls[1]["call_id"],
+    ]
+    assert [item["output"] for item in function_outputs] == ["first", "second"]
+    # Caller-owned context list must remain untouched.
+    assert contexts[3]["tool_calls"][2]["id"] == "search"
+
+
+@pytest.mark.asyncio
+async def test_responses_skips_untagged_cross_origin_non_reasoning_and_retry(
+    monkeypatch,
+):
+    provider = _make_provider()
+    origin = provider.get_replay_origin()
+    other_model_origin = provider.get_replay_origin(model="gpt-other")
+    other_endpoint = _make_provider({"api_base": "https://proxy.example.com/v1"})
+    other_endpoint_origin = other_endpoint.get_replay_origin()
+
+    def envelope(items: list[dict]) -> str:
+        return json.dumps({"type": provider._REASONING_STATE_TYPE, "items": items})
+
+    messages = [
+        {"role": "user", "content": "hi"},
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "think",
+                    "think": "legacy",
+                    "encrypted": envelope([{"type": "reasoning", "id": "rs_legacy"}]),
+                },
+                {
+                    "type": "think",
+                    "think": "other model",
+                    "encrypted": envelope([{"type": "reasoning", "id": "rs_model"}]),
+                    "replay_origin": other_model_origin,
+                },
+                {
+                    "type": "think",
+                    "think": "other endpoint",
+                    "encrypted": envelope([{"type": "reasoning", "id": "rs_endpoint"}]),
+                    "replay_origin": other_endpoint_origin,
+                },
+                {
+                    "type": "think",
+                    "think": "mixed",
+                    "encrypted": envelope(
+                        [
+                            {"type": "reasoning", "id": "rs_ok"},
+                            {"type": "message", "role": "assistant", "content": "bad"},
+                        ]
+                    ),
+                    "replay_origin": origin,
+                },
+                {"type": "text", "text": "done"},
+            ],
+        },
+    ]
+
+    response_input = provider._convert_chat_messages_to_response_input(
+        messages, replay_origin=origin
+    )
+    reasoning_ids = [
+        item["id"] for item in response_input if item.get("type") == "reasoning"
+    ]
+    assert reasoning_ids == ["rs_ok"]
+    assert all(item.get("id") != "rs_legacy" for item in response_input)
+    assert all(item.get("role") != "assistant" or item.get("content") == "done" for item in response_input)
+
+    async def fake_super_handle(self, error, payloads, context_query, func_tool, chosen_key, available_api_keys, retry_cnt, max_retries, image_fallback_used=False):
+        return (
+            True,
+            chosen_key,
+            available_api_keys,
+            {"model": "gpt-other", "messages": context_query},
+            context_query,
+            func_tool,
+            image_fallback_used,
+        )
+
+    monkeypatch.setattr(
+        "astrbot.core.provider.sources.openai_source.ProviderOpenAIOfficial._handle_api_error",
+        fake_super_handle,
+    )
+    _, _, _, retry_payloads, _, _, _ = await provider._handle_api_error(
+        Exception("retry"),
+        {"model": "gpt-test"},
+        messages,
+        None,
+        "test-key",
+        ["test-key"],
+        0,
+        1,
+    )
+    # Retry uses gpt-other model, so rs_model matches and rs_ok is excluded.
+    assert [
+        item["id"]
+        for item in retry_payloads["input"]
+        if item.get("type") == "reasoning"
+    ] == ["rs_model"]
+
+    # Non-assistant think parts must never become reasoning items, even for DeepSeek.
+    deepseek = _make_provider(
+        {"provider": "deepseek", "api_base": "https://api.deepseek.com"}
+    )
+    ds_input = deepseek._convert_chat_messages_to_response_input(
+        [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "think", "think": "user spoofed thought"},
+                    {"type": "text", "text": "hello"},
+                ],
+            }
+        ]
+    )
+    assert all(item.get("type") != "reasoning" for item in ds_input)
+    assert ds_input == [
+        {
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_text", "text": "hello"}],
+        }
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("arguments", "item_status", "incomplete_reason", "expected_finish", "error_match"),
+    [
+        (
+            '{"id":',
+            "completed",
+            "max_output_tokens",
+            "length",
+            "Invalid JSON arguments",
+        ),
+        ("{}", "completed", "max_output_tokens", "length", None),
+        ("{}", "incomplete", None, "completed", "unfinished"),
+        ("{}", "in_progress", None, "completed", "unfinished"),
+        ('{"id":', "completed", None, "completed", "Invalid JSON arguments"),
+        ("[1]", "completed", None, "completed", "JSON object"),
+        ("", "completed", None, "completed", None),
+    ],
+)
+async def test_responses_surfaces_incomplete_and_malformed_function_calls(
+    arguments, item_status, incomplete_reason, expected_finish, error_match
+):
+    from astrbot.core.agent.tool import FunctionTool, ToolSet
+
+    provider = _make_provider({"key": ["k1", "k2"]})
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="customer_support_lookup",
+                description="Lookup.",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+    )
+    output = [
+        {
+            "id": "fc_1",
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "customer_support_lookup",
+            "arguments": arguments,
+            "status": item_status,
+        }
+    ]
+    overrides = (
+        {"status": "incomplete", "incomplete_details": {"reason": incomplete_reason}}
+        if incomplete_reason
+        else {}
+    )
+    resp = await provider._parse_response(_make_response(output, **overrides), tools)
+    assert resp.finish_reason == expected_finish
+    assert resp.tools_call_args == [{}]
+    if error_match is None:
+        assert resp.tools_call_errors == {}
+    else:
+        assert error_match in resp.tools_call_errors["call_1"]
+        assert "raw=" not in resp.tools_call_errors["call_1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "calls",
+    [
+        [(None, '{"bad":')],
+        [("", '{"bad":')],
+        [("call_1", '{"ok": true}'), ("call_1", '{"bad":')],
+    ],
+)
+async def test_responses_rejects_ambiguous_ids_with_invalid_function_calls(calls):
+    from astrbot.core.agent.tool import FunctionTool, ToolSet
+    from astrbot.core.exceptions import ToolCallArgumentError
+
+    provider = _make_provider({"key": ["k1", "k2"]})
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="customer_support_lookup",
+                description="Lookup.",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+    )
+    output = [
+        {
+            "id": f"fc_{idx}",
+            "type": "function_call",
+            "call_id": call_id,
+            "name": "customer_support_lookup",
+            "arguments": args,
+            "status": "completed",
+        }
+        for idx, (call_id, args) in enumerate(calls, start=1)
+    ]
+    raw_response = (
+        SimpleNamespace(
+            id="resp_1",
+            status="completed",
+            incomplete_details=None,
+            output=output,
+            usage=None,
+        )
+        if any(call_id is None for call_id, _ in calls)
+        else _make_response(output)
+    )
+    with pytest.raises(ToolCallArgumentError, match="empty or duplicate"):
+        await provider._parse_response(raw_response, tools)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_responses_content_filter_and_stream_max_output_tokens(monkeypatch):
+    from astrbot.core.agent.tool import FunctionTool, ToolSet
+
+    provider = _make_provider({"key": ["k1", "k2"]})
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="customer_support_lookup",
+                description="Lookup.",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+    )
+    with pytest.raises(RuntimeError, match="content filter"):
+        await provider._parse_response(
+            _make_response(
+                [],
+                status="incomplete",
+                incomplete_details={"reason": "content_filter"},
+            ),
+            tools,
+        )
+
+    incomplete_response = _make_response(
+        [
+            {
+                "id": "fc_1",
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "customer_support_lookup",
+                "arguments": '{"id":',
+                "status": "incomplete",
+            }
+        ],
+        status="incomplete",
+        incomplete_details={"reason": "max_output_tokens"},
+    )
+
+    async def fake_stream():
+        yield SimpleNamespace(type="response.incomplete", response=incomplete_response)
+
+    async def fake_create(**kwargs):
+        return fake_stream()
+
+    monkeypatch.setattr(provider.client.responses, "create", fake_create)
+    responses = [
+        item
+        async for item in provider._query_stream(
+            {"input": [{"role": "user", "content": "hi"}], "model": "gpt-test"},
+            tools,
+        )
+    ]
+    assert responses[-1].finish_reason == "length"
+    assert responses[-1].tools_call_args == [{}]
+    assert "Invalid JSON arguments" in responses[-1].tools_call_errors["call_1"]
