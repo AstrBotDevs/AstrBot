@@ -285,12 +285,19 @@ class AgentResultDelivery:
                 caller.event.get_extra("_api_key_allow_admin_role"),
             )
             event.message_obj.sender = copy.copy(caller.event.message_obj.sender)
-            event.message_obj.self_id = caller.event.message_obj.self_id
             event.message_obj.group = copy.copy(caller.event.message_obj.group)
         elif agent.owner.get("group_id"):
             from astrbot.core.platform.astrbot_message import Group
 
             event.message_obj.group = Group(group_id=agent.owner["group_id"])
+        # Prefer the identity captured when the agent was spawned: the
+        # scope-wide caller may have been replaced by a later request, and
+        # get_self_id() tolerates message objects without a self_id.
+        self_id = agent.owner.get("self_id") or (
+            caller.event.get_self_id() if caller else ""
+        )
+        if self_id:
+            event.message_obj.self_id = self_id
         config = context.get_config(umo=scope.umo)
         if (
             caller.event.role == "admin"
