@@ -269,20 +269,34 @@ def _has_rollback_error(
     )
 
 
-def _handle_rmtree_error(func, path: str, exc: BaseException) -> None:
-    if not isinstance(exc, PermissionError):
-        raise exc
-    for candidate in (os.path.dirname(path), path):
-        if not candidate:
-            continue
+def _force_rmtree(root: Path) -> None:
+    """Remove a directory tree, unlocking read-only/unreadable entries on PermissionError."""
+    try:
+        shutil.rmtree(root)
+        return
+    except PermissionError:
+        pass
+    stack = [root]
+    while stack:
+        cur = stack.pop()
         try:
-            mode = os.lstat(candidate).st_mode
-            if not stat.S_ISLNK(mode):
-                add = stat.S_IRWXU if stat.S_ISDIR(mode) else stat.S_IWUSR
-                os.chmod(candidate, mode | add)
+            mode = os.lstat(cur).st_mode
+        except OSError:
+            continue
+        if stat.S_ISLNK(mode):
+            continue
+        is_dir = stat.S_ISDIR(mode)
+        try:
+            os.chmod(cur, mode | (stat.S_IRWXU if is_dir else stat.S_IWUSR))
         except OSError:
             pass
-    func(path)
+        if is_dir:
+            try:
+                with os.scandir(cur) as entries:
+                    stack.extend(Path(entry.path) for entry in entries)
+            except OSError:
+                pass
+    shutil.rmtree(root)
 
 
 @contextmanager
@@ -304,15 +318,22 @@ def staging_dir(
     finally:
         if not keep and root.exists():
             try:
-                shutil.rmtree(root, onexc=_handle_rmtree_error)
+                _force_rmtree(root)
             except OSError as exc:
                 logger.warning("Failed to clean up staging directory %s: %s", root, exc)
 
 
-def _move_path(src: Path, dst: Path) -> None:
+def _move_path(
+    src: Path,
+    dst: Path,
+    *,
+    on_published: Callable[[], None] | None = None,
+) -> None:
     """Move ``src`` to ``dst``, falling back to copy+remove on EXDEV (e.g. OverlayFS)."""
     try:
         src.replace(dst)
+        if on_published is not None:
+            on_published()
         return
     except OSError as exc:
         if exc.errno != errno.EXDEV:
@@ -329,7 +350,7 @@ def _move_path(src: Path, dst: Path) -> None:
     except BaseException:
         try:
             if tmp_dst.is_dir() and not tmp_dst.is_symlink():
-                shutil.rmtree(tmp_dst, onexc=_handle_rmtree_error)
+                _force_rmtree(tmp_dst)
             elif tmp_dst.exists() or tmp_dst.is_symlink():
                 tmp_dst.unlink(missing_ok=True)
         except OSError as cleanup_exc:
@@ -337,8 +358,10 @@ def _move_path(src: Path, dst: Path) -> None:
                 "Failed to clean up incomplete copy %s: %s", tmp_dst, cleanup_exc
             )
         raise
+    if on_published is not None:
+        on_published()
     if src.is_dir() and not src.is_symlink():
-        shutil.rmtree(src, onexc=_handle_rmtree_error)
+        _force_rmtree(src)
     else:
         src.unlink()
 
@@ -360,10 +383,16 @@ def replace_dir_with_rollback(
         if backup_dir.exists() or backup_dir.is_symlink():
             raise FileExistsError(f"Backup path already exists: {backup_dir}")
         backup_dir.parent.mkdir(parents=True, exist_ok=True)
+        backup_published = False
+
+        def _mark_backup() -> None:
+            nonlocal backup_published
+            backup_published = True
+
         try:
-            _move_path(target_dir, backup_dir)
+            _move_path(target_dir, backup_dir, on_published=_mark_backup)
         except BaseException as exc:
-            if backup_dir.exists() or backup_dir.is_symlink():
+            if backup_published:
                 logger.critical(
                     "%s backup completed at %s but removing original %s failed: %s",
                     label,
@@ -378,10 +407,13 @@ def replace_dir_with_rollback(
             raise
         moved_existing = True
 
+    def _mark_installed() -> None:
+        nonlocal installed
+        installed = True
+
     try:
         target_dir.parent.mkdir(parents=True, exist_ok=True)
-        _move_path(staged_dir, target_dir)
-        installed = True
+        _move_path(staged_dir, target_dir, on_published=_mark_installed)
         yield
     except BaseException as apply_error:
         undo_error: BaseException | None = None
@@ -391,7 +423,7 @@ def replace_dir_with_rollback(
                     if not staged_dir.exists() and not staged_dir.is_symlink():
                         _move_path(target_dir, staged_dir)
                     elif target_dir.is_dir() and not target_dir.is_symlink():
-                        shutil.rmtree(target_dir)
+                        _force_rmtree(target_dir)
                     else:
                         target_dir.unlink()
             except BaseException as exc:
@@ -400,14 +432,18 @@ def replace_dir_with_rollback(
 
         if moved_existing and backup_dir is not None:
             rollback_error: BaseException | str | None = None
+
+            def _mark_restored() -> None:
+                nonlocal moved_existing
+                moved_existing = False
+
             try:
                 if target_dir.exists() or target_dir.is_symlink():
                     rollback_error = (
                         undo_error or "the target path reappeared before rollback"
                     )
                 else:
-                    _move_path(backup_dir, target_dir)
-                    moved_existing = False
+                    _move_path(backup_dir, target_dir, on_published=_mark_restored)
             except BaseException as exc:
                 rollback_error = exc
             if moved_existing:
