@@ -9,8 +9,8 @@ AstrBot supports all client implementations that implement OneBot v11 reverse We
 
 Common OneBot v11 implementation projects are listed below:
 
-- [OneDisc](https://github.com/ITCraftDevelopmentTeam/OneDisc)
-- [Tele-KiraLink](https://github.com/Echomirix/Tele-KiraLink)
+- [OneDisc](https://github.com/ITCraftDevelopmentTeam/OneDisc) (connects to Discord)
+- [Tele-KiraLink](https://github.com/Echomirix/Tele-KiraLink) (connects to Telegram)
 
 Please refer to each implementation project's deployment documentation.
 

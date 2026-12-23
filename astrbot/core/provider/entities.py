@@ -453,6 +453,31 @@ class TokenUsage:
         )
 
 
+def parse_tool_call_arguments(raw_args: Any) -> tuple[dict[str, Any], str | None]:
+    """Parse tool-call arguments into a dict and an optional safe error message.
+
+    Omits raw argument text so sensitive payloads cannot leak into user-facing errors.
+    """
+    if isinstance(raw_args, str):
+        if not raw_args.strip():
+            return {}, None
+        try:
+            parsed = json.loads(raw_args)
+        except json.JSONDecodeError as exc:
+            return {}, f"Invalid JSON arguments ({exc.msg} at pos {exc.pos})."
+    else:
+        parsed = raw_args
+
+    if parsed is None:
+        return {}, None
+    if not isinstance(parsed, dict):
+        return (
+            {},
+            f"Arguments must be a JSON object (got {type(parsed).__name__}).",
+        )
+    return parsed, None
+
+
 @dataclass
 class LLMResponse:
     role: str
@@ -467,10 +492,16 @@ class LLMResponse:
     """Tool call IDs."""
     tools_call_extra_content: dict[str, dict[str, Any]] = field(default_factory=dict)
     """Tool call extra content. tool_call_id -> extra_content dict"""
+    tools_call_errors: dict[str, str] = field(default_factory=dict)
+    """Tool call argument errors. tool_call_id -> error description."""
+    finish_reason: str | None = None
+    """Provider finish/stop reason; token-limit reasons normalized to 'length'."""
     reasoning_content: str | None = None
     """The reasoning content extracted from the LLM, if any."""
     reasoning_signature: str | None = None
     """The signature of the reasoning content, if any."""
+    replay_origin: str | None = None
+    """Opaque origin fingerprint scoping provider replay state."""
     reasoning_parts: list[ThinkPart] = field(default_factory=list)
     """Ordered reasoning parts with their original signatures, if any."""
 
@@ -511,6 +542,9 @@ class LLMResponse:
         is_chunk: bool = False,
         id: str | None = None,
         usage: TokenUsage | None = None,
+        replay_origin: str | None = None,
+        tools_call_errors: dict[str, str] | None = None,
+        finish_reason: str | None = None,
         reasoning_parts: list[ThinkPart] | None = None,
     ) -> None:
         """初始化 LLMResponse
@@ -533,6 +567,8 @@ class LLMResponse:
             tools_call_ids = []
         if tools_call_extra_content is None:
             tools_call_extra_content = {}
+        if tools_call_errors is None:
+            tools_call_errors = {}
 
         self.role = role
         self.completion_text = completion_text
@@ -541,8 +577,11 @@ class LLMResponse:
         self.tools_call_name = tools_call_name
         self.tools_call_ids = tools_call_ids
         self.tools_call_extra_content = tools_call_extra_content
+        self.tools_call_errors = tools_call_errors
+        self.finish_reason = finish_reason
         self.reasoning_content = reasoning_content
         self.reasoning_signature = reasoning_signature
+        self.replay_origin = replay_origin
         self.reasoning_parts = reasoning_parts or []
         self.raw_completion = raw_completion
         self.is_chunk = is_chunk
@@ -551,6 +590,11 @@ class LLMResponse:
             self.id = id
         if usage is not None:
             self.usage = usage
+
+    @property
+    def is_truncated(self) -> bool:
+        """Whether the response stopped due to an output token limit."""
+        return self.finish_reason in {"length", "max_tokens"}
 
     @property
     def completion_text(self):
@@ -569,6 +613,21 @@ class LLMResponse:
             self.result_chain.chain.insert(0, Comp.Plain(value))
         else:
             self._completion_text = value
+
+    def to_think_part(self) -> ThinkPart | None:
+        """Convert reasoning text and signature into a history ``ThinkPart``.
+
+        Returns:
+            A ``ThinkPart`` carrying ``replay_origin`` only when an encrypted
+            signature is present, or ``None`` when neither text nor signature exists.
+        """
+        if not self.reasoning_content and not self.reasoning_signature:
+            return None
+        return ThinkPart(
+            think=self.reasoning_content or "",
+            encrypted=self.reasoning_signature,
+            replay_origin=self.replay_origin if self.reasoning_signature else None,
+        )
 
     @deprecated(reason="Use to_openai_tool_calls_model instead.")
     def to_openai_tool_calls(self) -> list[dict]:

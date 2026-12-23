@@ -486,11 +486,30 @@ class LogManager:
             logger.addHandler(handler)
 
     @classmethod
-    def GetLogger(cls, log_name: str = "default") -> logging.Logger:
+    def initialize(cls, config: dict) -> LogBroker:
+        """Configure application logging before startup checks emit records.
+
+        Args:
+            config: AstrBot configuration with the log level and file settings.
+
+        Returns:
+            The broker that receives startup and dashboard log records.
+        """
         cls._setup_loguru()
         cls._setup_root_bridge()
+        logger = cls.GetLogger("astrbot")
+        broker = LogBroker()
+        cls.set_queue_handler(logger, broker)
+        cls.configure_logger(
+            logger, config, override_level="DEBUG" if os.getenv("TESTING") else None
+        )
+        return broker
 
+    @classmethod
+    def GetLogger(cls, log_name: str = "default") -> logging.Logger:
         logger = logging.getLogger(log_name)
+        if not cls._configured:
+            return logger
         cls._ensure_logger_enricher_filter(logger)
         cls._ensure_logger_intercept_handler(logger)
         logger.setLevel(logging.DEBUG)
@@ -617,9 +636,9 @@ class LogManager:
 
         targets = [logger]
         if logger.name == "astrbot":
+            # Attach loggers acquired by plugins before application startup.
             targets.extend(
-                logging.getLogger(f"{PLUGIN_LOGGER_PREFIX}{name}")
-                for name in cls._plugin_logger_names
+                cls.get_plugin_logger(name) for name in cls._plugin_logger_names
             )
             # Both application entry points initialize the core logger here.
             # Include Hypercorn so its records reach the dashboard broker too.
@@ -719,7 +738,7 @@ class LogManager:
                             "[{extra[source_file]}:{extra[source_line]}]: <level>{message}</level>"
                         ),
                     )
-                    _loguru.remove(cls._console_sink_id)
+                    cls._remove_sink(cls._console_sink_id)
                     cls._console_sink_id = new_sink_id
             except Exception:
                 pass

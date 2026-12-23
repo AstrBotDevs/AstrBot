@@ -87,7 +87,7 @@ async def test_online_plugins_valid_cache_reads_once(tmp_path, monkeypatch):
     _write_cache(tmp_path / "plugins.json", expected, md5="same-md5")
 
     load_calls = _spy_json_load(monkeypatch)
-    service = PluginService(SimpleNamespace(), SimpleNamespace())
+    service = PluginService(SimpleNamespace(), SimpleNamespace(), demo_mode=False)
     fetch_md5 = AsyncMock(return_value="same-md5")
     monkeypatch.setattr(service, "fetch_remote_md5", fetch_md5)
 
@@ -110,7 +110,7 @@ async def test_online_plugins_md5_mismatch_fetches_remote_data(tmp_path, monkeyp
 
     load_calls = _spy_json_load(monkeypatch)
     _mock_http_session(monkeypatch, response_data=fresh)
-    service = PluginService(SimpleNamespace(), SimpleNamespace())
+    service = PluginService(SimpleNamespace(), SimpleNamespace(), demo_mode=False)
     fetch_md5 = AsyncMock(return_value="new-md5")
     monkeypatch.setattr(service, "fetch_remote_md5", fetch_md5)
 
@@ -140,7 +140,7 @@ async def test_online_plugins_stale_cache_fallback_reloads_latest_cache(
         error=aiohttp.ClientError("offline"),
         before_error=lambda: _write_cache(cache_path, newer, md5="new-md5"),
     )
-    service = PluginService(SimpleNamespace(), SimpleNamespace())
+    service = PluginService(SimpleNamespace(), SimpleNamespace(), demo_mode=False)
     fetch_md5 = AsyncMock(return_value="new-md5")
     monkeypatch.setattr(service, "fetch_remote_md5", fetch_md5)
 

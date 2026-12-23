@@ -116,6 +116,8 @@ If save succeeds, AstrBot can receive messages from WeCom.
 
 In WeCom Workbench, open the app you just created and send `/help`.
 
+![image](https://files.astrbot.app/docs/source/images/wecom/3dc9fa61145ab0dd8f56a10295affec8_720.png)
+
 If AstrBot replies, integration is successful.
 
 ## Reverse Proxy (Custom API Base)
