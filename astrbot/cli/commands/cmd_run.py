@@ -71,7 +71,13 @@ def run(reload: bool, port: str | None, reset_password: bool) -> None:
             from astrbot.core.config import AstrBotConfig
 
             config = AstrBotConfig()
-            if reset_password:
+            reset_env = os.environ.pop("ASTRBOT_RESET_DASHBOARD_PASSWORD", "")
+            if reset_password or reset_env.strip().lower() in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }:
                 config.reset_dashboard_password()
             asyncio.run(run_astrbot(astrbot_root, config))
     except KeyboardInterrupt:

@@ -3,6 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from astrbot.cli.commands import cmd_run
@@ -30,13 +31,19 @@ def test_run_help_defers_core_import_until_instance_root_is_selected(tmp_path):
     assert not (tmp_path / "data" / "cmd_config.json").exists()
 
 
-def test_run_resets_password_in_selected_root_before_startup(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("flags", "env_reset"),
+    [(["--reset-password"], "0"), ([], " On "), (["--reset-password"], "true")],
+)
+def test_run_resets_password_in_selected_root_before_startup(
+    monkeypatch, tmp_path, flags, env_reset
+):
     (tmp_path / ".astrbot").touch()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setenv("ASTRBOT_CLI", "0")
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path / "previous"))
-    monkeypatch.setenv("ASTRBOT_RESET_DASHBOARD_PASSWORD", "0")
+    monkeypatch.setenv("ASTRBOT_RESET_DASHBOARD_PASSWORD", env_reset)
     config_path = tmp_path / "data" / "cmd_config.json"
     monkeypatch.setenv(DASHBOARD_INITIAL_PASSWORD_ENV, "OriginalPassword123")
     AstrBotConfig(config_path=str(config_path))
@@ -50,12 +57,12 @@ def test_run_resets_password_in_selected_root_before_startup(monkeypatch, tmp_pa
         assert astrbot_root == tmp_path
         assert Path(config.config_path) == config_path
         assert config._generated_dashboard_password == "ReplacementPassword123"
-        assert os.environ["ASTRBOT_RESET_DASHBOARD_PASSWORD"] == "0"
+        assert "ASTRBOT_RESET_DASHBOARD_PASSWORD" not in os.environ
         assert AstrBotConfig()["dashboard"] == config["dashboard"]
 
     monkeypatch.setattr(cmd_run, "run_astrbot", fake_run_astrbot)
 
-    result = CliRunner().invoke(cmd_run.run, ["--reset-password"])
+    result = CliRunner().invoke(cmd_run.run, flags)
 
     assert result.exit_code == 0, result.output
     assert called is True

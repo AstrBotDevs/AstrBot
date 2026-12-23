@@ -157,7 +157,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     check_env()
     config = AstrBotConfig()
-    if args.reset_password:
+    reset_env = os.environ.pop("ASTRBOT_RESET_DASHBOARD_PASSWORD", "")
+    if args.reset_password or reset_env.strip().lower() in {"1", "true", "yes", "on"}:
         config.reset_dashboard_password()
     asyncio.run(main_async(args.webui_dir, config))
 
