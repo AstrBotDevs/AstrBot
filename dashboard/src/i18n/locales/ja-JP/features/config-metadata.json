@@ -271,6 +271,10 @@
         "description": "統合検索結果数",
         "hint": "複数のナレッジベースからの検索結果を統合した後に返す件数です。"
       },
+      "kb_dense_weight": {
+        "description": "密検索の重み",
+        "hint": "密検索と疎検索（BM25）の結果を統合する際の重み（0〜1、デフォルト 0.9）。固有名詞が多いナレッジベースでは 0.4〜0.5 に下げるとキーワード一致率が向上します。"
+      },
       "kb_final_top_k": {
         "description": "最終結果数",
         "hint": "ナレッジベースから取得する結果数です。値を大きくすると関連情報が増える可能性がありますが、ノイズも増える場合があります。用途に応じて調整してください。"
@@ -478,9 +482,13 @@
           "none": "無効"
         },
         "networkAlwaysOn": "常に有効",
+        "requiresIsolation": "隔離が必要",
         "windowsHostNetworkHint": "Windows では「環境全体」でコードを実行する場合、通信だけを無効にはできません。「ワークスペース」に切り替えると無効にできます。",
+        "isolationUnavailableNetworkHint": "ローカル隔離が利用できない場合、コード実行時の通信だけを無効にはできません。ローカル隔離を有効にすると「ワークスペース」で制御できます。",
         "runtimeUnknown": "実行環境の情報を取得できません。",
         "memberWarning": "一般メンバーにネットワーク接続または環境全体へのアクセスが許可されています。",
+        "mcpPluginScopeNotice": "「ファイルアクセス範囲」は AstrBot 内蔵のローカルファイルツールとコード実行ツールにのみ適用されます。プラグインは AstrBot 内で、ローカル MCP サーバー（stdio）は子プロセスとして、リモート MCP ツール（Streamable HTTP または SSE）は接続先のサーバー上で動作します。コンピューター操作機能のサードパーティ製サンドボックスは、プラグインや MCP サーバーを自動的には隔離しません。",
+        "mcpPluginScopeNoticeAction": "「プラグイン → ハンドラー管理 → 関数ツール」で不要なプラグインツールと MCP ツールを無効にし、残りのツールごとに利用できるユーザーを制限してください。",
         "executionInactive": "未適用",
         "executionInactiveHelp": "コード実行が適用されない理由",
         "executionBlocked": "{role}のコード実行は有効ですが、設定された隔離要件を現在満たせません。理由：{reason}",
@@ -490,6 +498,7 @@
           "sandbox": "ローカル隔離",
           "windowsUnavailable": "{backend} · 準備未完了",
           "windowsSetupHint": "設定を保存して AstrBot を再起動してください。管理者の承認を求められた場合は、サンドボックスの初期化を許可してください。",
+          "isolationUnavailableNotice": "{reason}「ワークスペース」のファイル読み書き制限は有効なままですが、ワークスペースでのコード実行とネットワーク制限は利用できません。隔離実行が必要な場合は、ローカル隔離を設定して AstrBot を再起動するか、サードパーティのサンドボックス環境を使用してください。",
           "errorDetails": "診断の詳細を表示",
           "unavailableHint": "サンドボックスの起動に失敗したため、制限付きの Shell/Python 実行とワークスペース内のファイル検索に影響があります。以下のエラーを参考に、システムのセキュリティポリシー（Linux の AppArmor やユーザー名前空間の制限など）またはコンテナの制限を確認し、修正後に AstrBot を再起動して再検査してください。",
           "dialog": {
@@ -540,22 +549,6 @@
       "agent": {
         "config": {
           "compression": {
-            "max_turns": {
-              "description": "圧縮前に保持する最大会話ターン数",
-              "hint": "通常の会話履歴がこのターン数を超えた場合にのみ、以下の方式で永続的な切り捨てまたは LLM 圧縮を行います。リクエスト送信前にも、この値に基づいてコンテキストを制限します。-1 はターン数を制限しないことを示します。"
-            },
-            "trim_turns": {
-              "description": "上限超過時に一度に破棄するターン数",
-              "hint": "「圧縮前に保持する最大会話ターン数」を超え、LLM 圧縮を使用できない場合に、一度に破棄する古い会話のターン数です。リクエスト時の切り捨てにもこの値を使用します。"
-            },
-            "overflow_strategy": {
-              "description": "圧縮方式",
-              "labels": [
-                "会話ターン数で切り捨て",
-                "LLM でコンテキストを圧縮"
-              ],
-              "hint": "モデルのコンテキスト上限を超えた場合の処理方式。"
-            },
             "instruction": {
               "description": "コンテキスト圧縮用プロンプト",
               "hint": "空欄の場合はデフォルトのプロンプトを使用します。"
@@ -591,6 +584,11 @@
                 "Skills-like（2 段階）",
                 "Full（完全なパラメーター）"
               ]
+            },
+            "follow_up_mode": {
+              "description": "生成中に届いたメッセージの処理方法",
+              "hint": "steer は現在のリクエストをキャンセルして新しいメッセージを現在のターンに統合します。queue は現在のターンの完了を待ち、新しいターンとして処理します。",
+              "labels": ["ステア（Steer）", "キュー（Queue）"]
             },
             "tool_call_timeout": {
               "description": "ツール呼び出しタイムアウト（秒）"
@@ -973,10 +971,6 @@
         "description": "統合 Webhook モード",
         "hint": "Webhook モードで AstrBot の統合 Webhook エントリーポイントを使用し、個別のポートを開く必要をなくします。コールバックアドレスは /api/v1/webhooks/platforms/{webhook_uuid} です。"
       },
-      "use_markdown": {
-        "description": "プロアクティブメッセージで Markdown を使用",
-        "hint": "有効にすると、Bot が自発的に送信するメッセージは既定で Markdown モードで送信されます。プラグインが use_markdown() を明示的に呼び出して指定した場合は、この設定の影響を受けません。"
-      },
       "webhook_uuid": {
         "description": "Webhook UUID",
         "hint": "統合 Webhook モードの一意識別子です。プラットフォームの作成時に自動生成されます。"
@@ -1343,7 +1337,6 @@
           },
           "split_mode": {
             "description": "分割モード",
-            "hint": "メッセージの分割に使用します。デフォルトでは句点や疑問符などの句読点に基づいて分割します。`[。？！]` を入力すると、すべての句点、疑問符、感嘆符が削除されます。re.findall(r'<regex>', text)",
             "labels": [
               "正規表現",
               "分割語句一覧"
@@ -1351,7 +1344,7 @@
           },
           "regex": {
             "description": "分割用正規表現",
-            "hint": "正規表現の規則に基づいて分割位置を検出します。区切り文字に一致するパターンを推奨します。"
+            "hint": "メッセージの各部分にマッチします。例えば、`[^。]+。?`で句点ごとに分割します。"
           },
           "split_words": {
             "description": "分割語句一覧",
@@ -1359,7 +1352,7 @@
           },
           "content_cleanup_rule": {
             "description": "コンテンツフィルター用正規表現",
-            "hint": "分割後のコンテンツから指定した内容を削除します。`[。?!]` を入力すると、すべての句点、疑問符、感嘆符が削除されます。"
+            "hint": "分割後の各部分からマッチしたテキストを削除します。例えば、`。$`で末尾の句点を削除します。"
           }
         }
       }
@@ -1382,6 +1375,10 @@
         "image_caption_provider_id": {
           "description": "グループチャット用画像説明モデル",
           "hint": "グループチャット履歴をコンテキストへ注入する際の画像認識に使用します。デフォルトの画像説明モデルとは別に設定します。"
+        },
+        "image_caption_prompt": {
+          "description": "グループチャット用画像説明プロンプト",
+          "hint": "グループチャット履歴の画像説明にのみ使用します。初期状態ではデフォルトの画像説明用プロンプトが反映されます。入力内容を消すとデフォルトに戻ります。"
         },
         "group_message_history_enable": {
           "description": "グループチャット履歴を永続化",
@@ -1490,8 +1487,8 @@
         "hint": "外部サービスは、AstrBot が生成したコールバックリンク（ファイルダウンロードリンクなど）を通じて AstrBot バックエンドへアクセスする場合があります。AstrBot はデプロイ環境で外部から到達可能なホストアドレス（ホスト）を自動判定できないため、この設定で外部サービスから AstrBot へアクセスするアドレスを明示的に指定します。例: [http://localhost:6185](http://localhost:6185)、[https://example.com](https://example.com)。"
       },
       "disable_metrics": {
-        "description": "匿名利用統計を無効化",
-        "hint": "この設定を有効にすると、AstrBot は匿名の利用統計データをアップロードしません。"
+        "description": "ユーザーエクスペリエンス改善プログラムを無効化",
+        "hint": "オンにすると、AstrBot はユーザーエクスペリエンス改善プログラムに必要な匿名の使用データをアップロードしなくなります。"
       },
       "dashboard": {
         "trust_proxy_headers": {
@@ -1693,32 +1690,12 @@
       },
       "custom_extra_body": {
         "description": "カスタムリクエストボディパラメーター",
-        "hint": "リクエストに temperature、top_p、max_tokens、reasoning_effort などの追加パラメーターを含めるために使用します。",
+        "hint": "プロバイダーがサポートする追加パラメーターをリクエストに含めます。指定したキーはトップレベル（SDK の extra_body 内容）としてそのまま送信されるため、extra_body で二重に囲まないでください。なお、Gemini_OpenAI_API などの OpenAI 互換 API は Gemini ネイティブのセーフティ設定に非対応です。",
         "template_schema": {
-          "temperature": {
-            "description": "Temperature パラメーター",
-            "hint": "出力のランダム性を制御します。通常の範囲は 0～2 で、値が高いほどランダムになります。",
-            "name": "Temperature"
-          },
-          "top_p": {
-            "description": "Top-p サンプリング",
-            "hint": "Nucleus サンプリングのパラメーターです。通常の範囲は 0～1 で、モデルが考慮する確率質量を制御します。",
-            "name": "Top-p"
-          },
-          "max_tokens": {
-            "description": "最大トークン数",
-            "hint": "生成する最大トークン数です。",
-            "name": "Max Tokens"
-          },
-          "max_output_tokens": {
-            "description": "最大出力トークン数",
-            "hint": "生成する最大トークン数です。",
-            "name": "Max Output Tokens"
-          },
           "reasoning_effort": {
             "description": "推論強度",
-            "hint": "推論モデルの推論強度を制御します。対応する値はモデルによって異なります。",
-            "name": "Reasoning Effort"
+            "hint": "対応する推論強度はモデルによって異なり、一部のオプションは効果がない場合があります。",
+            "name": "推論強度"
           }
         }
       },
@@ -1837,6 +1814,9 @@
       "dashscope_embedding": {
         "hint": "Alibaba Cloud BailianEmbedding のデフォルトアドレスは https://dashscope.aliyuncs.com/api/v1 です。"
       },
+      "volcengine_embedding": {
+        "hint": "Volcengine Embedding、デフォルトのアドレスは https://ark.cn-beijing.volces.com/api/v3 です。Agent Plan は https://ark.cn-beijing.volces.com/api/plan/v3 です。"
+      },
       "volcengine_cluster": {
         "description": "Volcengine クラスター",
         "hint": "音声クローンモデルを使用する場合は volcano_icl または volcano_icl_concurr を選択できます。デフォルトは volcano_tts です。"
@@ -1890,7 +1870,7 @@
       },
       "gm_resp_image_modal": {
         "description": "画像モダリティを有効化",
-        "hint": "有効にすると、画像コンテンツを返せるようになります。モデルが対応していない場合はエラーになります。対応モデルは Google Gemini の公式ウェブサイトを確認してください。画像を生成する場合は、より良い結果を得るために `メンバー認識を有効化` 設定を無効にしてください。"
+        "hint": "有効にすると、画像コンテンツを返せるようになります。モデルが対応していない場合はエラーになります。対応モデルは Google Gemini の公式ウェブサイトを確認してください。有効時はこのプロバイダーへのリクエストに非ストリーミングモードが使用されます。画像を生成する場合は、より良い結果を得るために `メンバー認識を有効化` 設定を無効にしてください。"
       },
       "gm_native_search": {
         "description": "ネイティブ検索を有効化",
@@ -1922,17 +1902,6 @@
         "dangerous_content": {
           "description": "危険なコンテンツ",
           "hint": "有害な行為を推奨、助長、または促進する情報"
-        }
-      },
-      "gm_thinking_config": {
-        "description": "思考設定",
-        "budget": {
-          "description": "思考予算",
-          "hint": "Gemini 2.5の思考トークン予算を設定します。空欄の場合はモデルの既定値を使用します。参照 https://ai.google.dev/gemini-api/docs/thinking#set-budget"
-        },
-        "level": {
-          "description": "思考レベル",
-          "hint": "参照 https://ai.google.dev/gemini-api/docs/thinking#thinking-levels"
         }
       },
       "anth_thinking_config": {
@@ -2038,6 +2007,9 @@
         "description": "voice",
         "hint": "OpenAI TTS のボイスです。OpenAI のデフォルト対応値: 'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'"
       },
+      "stepfun-tts-voice": {
+        "description": "ボイス ID"
+      },
       "deepseek-tts-voice": {
         "description": "ボイス",
         "hint": "DeepSeek TTS のボイスです。対応する voice_id が API に送信されます。",
@@ -2099,6 +2071,14 @@
         "description": "reference_id",
         "hint": "fishaudio TTS の参照モデル ID（任意）です。指定すると、キャラクター名で検索せずにモデル ID を直接使用します。例: 626bb6d3f3364c9cbc3aa6a67300a664。その他のモデル: https://fish.audio/zh-CN/discovery。モデル詳細画面でモデル ID をコピーできます。"
       },
+      "fishaudio-tts-format": {
+        "description": "音声フォーマット",
+        "hint": "FishAudio TTS が返す音声フォーマットです。互換性維持のためデフォルトは wav です。長文音声ではファイルサイズを大幅に削減できる mp3 を推奨します。"
+      },
+      "fishaudio-tts-mp3-bitrate": {
+        "description": "MP3 ビットレート (kbps)",
+        "hint": "音声フォーマットに mp3 を選択した場合のみ有効です。64 / 128 / 192 kbps から選択でき、デフォルトは 128 です。"
+      },
       "whisper_hint": {
         "description": "Whisper モデルをローカルデプロイする際の注意事項",
         "hint": "有効にする前に、pip で openai-whisper ライブラリをインストールし（NVIDIA GPU ユーザーは主に torch と cuda のため約 2 GB、CPU ユーザーは約 1 GB をダウンロードします）、ffmpeg もインストールしてください。未導入の場合、正常に文字起こしできません。"
@@ -2137,13 +2117,17 @@
         "description": "プロキシアドレス",
         "hint": "HTTP/HTTPS プロキシアドレスです。形式例: http://127.0.0.1:7890。このプロバイダーの API リクエストにのみ適用され、Docker 内部ネットワークの通信には影響しません。"
       },
+      "streaming_request": {
+        "description": "ストリーミングリクエスト",
+        "hint": "有効にすると常にストリーミング API でプロバイダーにリクエストし、AstrBot が出力設定に応じて配信または集約します。ストリーミングを拒否する中継や SSE のツール呼び出しが壊れる中継ではオフにして非ストリーミングリクエストを使用できます。"
+      },
       "model": {
         "description": "モデル ID",
         "hint": "モデル名です。例: gpt-4o-mini, deepseek-chat。"
       },
       "max_context_tokens": {
         "description": "モデルのコンテキストウィンドウサイズ",
-        "hint": "モデルの最大コンテキストトークン数です。0 の場合、利用可能であればモデルメタデータから自動入力します。"
+        "hint": "コンテキストに含められるトークン数の上限です。モデルの最大コンテキスト長以下に設定してください。"
       },
       "dify_api_key": {
         "description": "API Key",

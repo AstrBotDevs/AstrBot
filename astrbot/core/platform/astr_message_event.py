@@ -31,12 +31,14 @@ from astrbot.core.message.message_event_result import MessageChain, MessageEvent
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.utils.active_event_registry import active_event_registry
+from astrbot.core.utils.media_utils import EventMediaStore
 from astrbot.core.utils.metrics import Metric
 from astrbot.core.utils.trace import TraceSpan
 
 from .astrbot_message import AstrBotMessage, Group
 from .message_session import MessageSesion, MessageSession  # noqa
 from .platform_metadata import PlatformMetadata
+from .streaming import iter_stream_messages
 
 streaming_response_event: ContextVar["AstrMessageEvent | None"] = ContextVar(
     "streaming_response_event", default=None
@@ -69,7 +71,7 @@ def event_context(event: "AstrMessageEvent") -> Iterator[None]:
         yield
     finally:
         try:
-            event.cleanup_temporary_local_files()
+            active_event_registry.cleanup_or_defer_temp_files(event)
         finally:
             try:
                 active_event_registry.unregister(event)
@@ -164,6 +166,7 @@ class AstrMessageEvent(abc.ABC):
         """是否在此消息事件中禁止默认的 LLM 请求"""
         self._temporary_local_files: list[str] = []
         """Temporary local files created during this event and safe to delete when it finishes."""
+        self._media = EventMediaStore()
 
         self.plugins_name: list[str] | None = None
         """该事件启用的插件名称列表。None 表示所有插件都启用。空列表表示没有启用任何插件。"""
@@ -270,7 +273,7 @@ class AstrMessageEvent(abc.ABC):
         )
 
     def get_ui_interaction(self) -> UIInteraction | None:
-        """Get the view action attached by the authenticated ChatUI transport.
+        """Get the view action attached by the authenticated platform adapter.
 
         Returns:
             The current UI interaction, or None for other message types.
@@ -297,7 +300,7 @@ class AstrMessageEvent(abc.ABC):
         Raises:
             ValueError: If an update lacks an interaction or data is invalid.
         """
-        from astrbot.core.chatui import ViewResult
+        from astrbot.core.message.interactive_ui import ViewResult
 
         if name is None and (self.get_ui_interaction() is None or text):
             raise ValueError("A view update requires a UI interaction and no text.")
@@ -368,6 +371,8 @@ class AstrMessageEvent(abc.ABC):
             self._temporary_local_files.remove(path)
 
     def cleanup_temporary_local_files(self) -> None:
+        if media := getattr(self, "_media", None):
+            media.clear()
         paths = list(self._temporary_local_files)
         self._temporary_local_files.clear()
         for path in paths:
@@ -393,11 +398,13 @@ class AstrMessageEvent(abc.ABC):
         """是否是管理员。"""
         return self.role == "admin"
 
+    _fallback_interval: float = 1.5
+
     async def process_buffer(self, buffer: str, pattern: re.Pattern) -> str:
         """将消息缓冲区中的文本按指定正则表达式分割后发送至消息平台，作为不支持流式输出平台的Fallback。"""
         while True:
             match = re.search(pattern, buffer)
-            if not match:
+            if not match or match.start() == match.end():
                 break
             matched_text = match.group().strip()
             if matched_text:
@@ -406,19 +413,59 @@ class AstrMessageEvent(abc.ABC):
             buffer = buffer[match.end() :]
         return buffer
 
+    def _record_streaming_send(self) -> None:
+        """Record metrics and mark the event as sent for native streaming paths."""
+        asyncio.create_task(
+            Metric.upload(
+                msg_event_tick=1,
+                adapter_name=self.platform_meta.name,
+                adapter_id=self.platform_meta.id,
+            ),
+        )
+        self._has_send_oper = True
+
     async def send_streaming(
         self,
         generator: AsyncGenerator[MessageChain, None],
         use_fallback: bool = False,
     ) -> None:
-        """发送流式消息到消息平台，使用异步生成器。
-        目前仅支持: telegram，qq official 私聊。
-        Fallback仅支持 aiocqhttp。
+        """Deliver streaming output via buffered or sentence-segmented fallback.
+
+        Subclasses implementing native streaming protocols should override this
+        method and call ``_record_streaming_send()`` instead of
+        ``super().send_streaming()`` when they bypass ``self.send()``.
+
+        Args:
+            generator: Async generator yielding incremental MessageChain deltas.
+            use_fallback: When True, emit completed sentences incrementally with
+                inter-message pacing; when False, buffer each segment.
         """
-        asyncio.create_task(
-            Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name),
+        interval = self._fallback_interval if use_fallback else 0.0
+        loop = asyncio.get_running_loop()
+        next_send = 0.0
+
+        stream = iter_stream_messages(
+            generator,
+            split_sentences=use_fallback,
         )
-        self._has_send_oper = True
+        try:
+            async for message in stream:
+                if interval:
+                    remaining = next_send - loop.time()
+                    if remaining > 0:
+                        await asyncio.sleep(remaining)
+                await self.send(message)
+                if interval:
+                    next_send = loop.time() + interval
+        finally:
+            try:
+                aclose_stream = getattr(stream, "aclose", None)
+                if aclose_stream is not None:
+                    await aclose_stream()
+            finally:
+                aclose = getattr(generator, "aclose", None)
+                if aclose is not None:
+                    await aclose()
 
     async def send_typing(self) -> None:
         """发送输入中状态。
@@ -631,6 +678,7 @@ class AstrMessageEvent(abc.ABC):
             Metric.upload(
                 msg_event_tick=1,
                 adapter_name=self.platform_meta.name,
+                adapter_id=self.platform_meta.id,
                 sid=sid,
             ),
         )

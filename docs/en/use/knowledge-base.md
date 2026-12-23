@@ -25,7 +25,7 @@ This page covers AstrBot's current built-in knowledge base, available since 4.5.
 3. Enter the service's API endpoint, API key, model name, vector dimensions, and other required settings.
 4. Save and make sure the provider is available.
 
-Current integrations include OpenAI-compatible services, Google Gemini, Ollama, Alibaba Cloud Model Studio, and NVIDIA embedding services. For `OpenAI Embedding`, use the service's API base URL and an embedding model name, not a chat model name.
+Current integrations include OpenAI-compatible services, Google Gemini, Ollama, Alibaba Cloud Model Studio, Volcengine, and NVIDIA embedding services. For `OpenAI Embedding`, use the service's API base URL and an embedding model name, not a chat model name.
 
 For local services such as Ollama, the endpoint must be reachable from the environment running AstrBot. In Docker, `localhost` points to the AstrBot container, not automatically to your host machine.
 
@@ -99,7 +99,7 @@ A successful upload does not enable the knowledge base in chat. First open the k
 2. Click `Search` and inspect the passages and their source documents.
 3. Confirm that the passages contain the answer before connecting the knowledge base to chat.
 
-This page tests retrieval, not a chat model's generated answer. If no relevant passage appears, check the documents and chunks first.
+This page tests retrieval, not a chat model's generated answer. If no relevant passage appears, check the documents and chunks first instead of only editing the persona prompt.
 
 ## Step 5: Use it in a conversation {#using-the-knowledge-base}
 

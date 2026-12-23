@@ -36,23 +36,15 @@ class botClient(Client):
     async def on_group_at_message_create(
         self, message: botpy.message.GroupMessage
     ) -> None:
-        abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
-            message,
-            MessageType.GROUP_MESSAGE,
-            force_group_mention=True,
-            bot=self,
-        )
-        abm.group_id = cast(str, message.group_openid)
-        abm.session_id = abm.group_id
-        self.platform.remember_session_scene(abm.session_id, "group")
-        self._commit(abm)
+        await self.on_group_message_create(message, force_group_mention=True)
 
     async def on_group_message_create(
-        self, message: botpy.message.GroupMessage
+        self, message: botpy.message.GroupMessage, *, force_group_mention: bool = False
     ) -> None:
         abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
             message,
             MessageType.GROUP_MESSAGE,
+            force_group_mention=force_group_mention,
             bot=self,
         )
         abm.group_id = cast(str, message.group_openid)
@@ -119,9 +111,6 @@ class QQOfficialWebhookPlatformAdapter(Platform):
         self.appid = platform_config["appid"]
         self.secret = platform_config["secret"]
         self.unified_webhook_mode = platform_config.get("unified_webhook_mode", False)
-        # 与 QQOfficialPlatformAdapter 相同：旧存档配置缺键时视为启用 Markdown
-        self.use_markdown_default = platform_config.get("use_markdown", True)
-
         intents = botpy.Intents(
             public_messages=True,
             public_guild_messages=True,
@@ -212,7 +201,11 @@ class QQOfficialWebhookPlatformAdapter(Platform):
         # 如果启用统一 webhook 模式，则不启动独立服务器
         webhook_uuid = self.config.get("webhook_uuid")
         if self.unified_webhook_mode and webhook_uuid:
-            log_webhook_info(f"{self.meta().id}(QQ 官方机器人 Webhook)", webhook_uuid)
+            log_webhook_info(
+                f"{self.meta().id}(QQ 官方机器人 Webhook)",
+                webhook_uuid,
+                self.webhook_config,
+            )
             # 保持运行状态，等待 shutdown
             await self.webhook_helper.shutdown_event.wait()
         else:

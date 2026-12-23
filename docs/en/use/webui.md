@@ -9,14 +9,21 @@ These paths use the current default sidebar with a fixed menu order. Extension i
 | Previous entry point or name | Current entry point |
 | --- | --- |
 | Welcome / Welcome page | Overview (the `/welcome` URL remains available) |
+| Embedded ChatBox (`/#/chatbox`) | Open ChatUI in the WebUI (`/#/chat`) |
 | Providers → Add Provider → Agent Runner | Config → Select a profile → AI → `…` beside the AI heading → Change execution mode |
 | Providers → Decision (after Chat Completion) | Providers → Decision (balance-scale icon, between Text to Speech and Embedding) |
+| Providers → Model configuration → Custom request body parameters → Modify | Providers → Model configuration → Advanced Configuration... → Custom request body parameters → Modify (Reasoning Effort appears in the main model dialog) |
 | Data / Dashboard | Data & Logs → Statistics |
 | Conversation Management / Conversations | Data & Logs → Conversations |
 | Logs / Console | Data & Logs → Logs |
 | Trace | Data & Logs → Trace |
 | Config → Normal Config | Config → Select a profile |
 | Config → System Config | System Settings → General, Appearance, Network, or Security, depending on the setting |
+| Gear and update icons on plugin cards | Installed → **Configure** or **Update to** at the bottom of the card |
+| Book icon on installed plugin cards or the Documentation section | Click the card → **Overview** (when documentation is available) |
+| Installed or AstrBot Plugin Market breadcrumb on plugin details | **Back to Installed** or **Back to Plugin Market** |
+| Repository and documentation URLs in the plugin info table | On **Info**, a single link appears with the plugin details. Multiple links appear under **Related links**. Select a contributor’s name for their homepage or the envelope icon for email |
+| Repository button in the plugin market | GitHub icon at the bottom right of the market card |
 | Commands / Command Management | Extensions → Handlers → Command |
 | Standalone MCP / Skills entries | Extensions → MCP Servers / Skills |
 | System Settings → General → Cache → Export diagnostics | System Settings → Maintenance → Diagnostics → Export diagnostics |
@@ -28,9 +35,9 @@ Old log, trace, conversation, and statistics URLs still redirect to the correspo
 
 ## Documentation Navigation
 
-The **Usage → Plugins** documentation group contains Plugins, MCP, and Skills. **Usage → AstrBot Built-in AI** contains Agent Sandbox, SubAgent Orchestration, Proactive Capabilities, Web Search, Knowledge Base, and Context Compression. Their URLs remain unchanged.
+The **Usage → Plugins** documentation group contains Plugins, MCP, and Skills. **Usage → AstrBot Built-in AI** contains Agent Sandbox, Subagents, Proactive Capabilities, Web Search, Knowledge Base, and Context Compression. Their URLs remain unchanged.
 
-The Usage sidebar order is WebUI, AstrBot CLI, Built-in Commands, Plugins, AstrBot Built-in AI, Custom Rules, Agent Execution Mode, and Unified Webhook Mode.
+The Usage sidebar order is WebUI, AstrBot CLI, Built-in Commands, Plugins, AstrBot Built-in AI, Session Configuration Mappings, Agent Execution Mode, and Unified Webhook Mode.
 
 | Previous documentation entry | Current documentation entry |
 | --- | --- |
@@ -47,9 +54,22 @@ After starting AstrBot, you can access the admin panel by visiting `http://local
 > [!TIP]
 > - If you're deploying AstrBot on a cloud server, replace `localhost` with your server's IP address.
 
-## Login
+## Login and First-Run Setup
 
-For first-time login, AstrBot generates a random initial password and prints it in startup logs. Please read the startup log line containing the WebUI credential and use that password to log in (username is usually `astrbot`).
+For your first sign-in, use the default username `astrbot` and the `Initial password` from the first startup log. If you set `ASTRBOT_DASHBOARD_INITIAL_PASSWORD` during deployment, use that password. After signing in, follow the prompts to set your administrator username and a new password.
+
+The WebUI opens account setup without asking for the initial password only when it listens on a loopback address (`127.0.0.1`, `localhost`, or `::1`) and you explicitly enable `ASTRBOT_DASHBOARD_SKIP_DEFAULT_PASSWORD_AUTH`.
+
+After account setup, the wizard guides you through configuring models, messaging platforms, and common features. You can reopen it under **System Settings → Maintenance**.
+
+## Overview
+
+Select `Overview` in the sidebar to check the current status:
+
+- Check whether connected bots are online and inspect detailed errors when a bot has issues.
+- View daily token usage, message counts, and active sessions compared with the previous day.
+- Monitor uptime as well as CPU, memory, and disk usage.
+- Open the quick setup wizard and view announcements and helpful links.
 
 ## Two-Factor Authentication
 
@@ -75,6 +95,7 @@ To replace the TOTP secret, you can do so in the TOTP management window, where y
 
 - Once two-factor authentication is enabled, modifying TOTP-related configurations requires verifying the current TOTP code to prevent unauthorized changes.
 - Changing the admin panel password will revoke all trusted devices.
+- After selecting "Trust this device for 30 days" at login, the browser stores the trusted-device token in a cookie, while the database only keeps its hash and expiry time. Closing a private window, clearing cookies, or switching browsers requires verifying again; clearing cookies does not revoke the trusted records already stored on the server. The cookie carries the `Secure` flag, so access the WebUI over HTTPS (or `localhost`); otherwise the browser drops it and device trust does not take effect.
 
 ## ChatUI
 
@@ -90,10 +111,11 @@ ChatUI supports these common workflows:
 
 - The sidebar initially loads the 30 most recent conversations. Scroll near the bottom to automatically load older conversations, with a progress bar while loading. Automatic requests pause after a failure; select **Retry** to continue.
   If the list does not fill the sidebar, more pages load automatically. Opening an older conversation by URL keeps its title and selected sidebar entry visible before its page loads.
-- Create, rename, and delete conversations, and switch previous conversations from the sidebar.
-- Select the config profile, model provider, and model on the chat page; if Provider session separation is enabled, you can also choose a model for the current session only.
-- Send text, images, files, and voice input; uploaded attachments show previews and use file signature checks to help identify file types.
-- View model thinking, tool-call status, knowledge-base or web-search references, and per-message token and latency statistics.
+- On desktop, drag the sidebar's right edge to resize it (200–480 px); double-click the edge to restore the default width. The width is saved in the current browser and cannot be changed while the sidebar is collapsed to the rail.
+- Create, rename, and delete conversations, and switch previous conversations from the sidebar; you can also rename the current conversation in place by double-clicking its title in the middle of the header (or focusing the title and pressing Enter or F2).
+- Select the config profile, model provider, and model on the chat page; if per-session model separation is enabled, you can also pick a model just for the current conversation. The model settings page groups models by Conversation, Speech to Text, and Text to Speech.
+- Send text, images, files, and voice input (either transcribe voice into an editable draft or send a voice message directly); uploaded attachments show previews and detect common file types automatically.
+- Expand the inline run bar on a message to view model thinking, tool calls, and intermediate replies, along with knowledge-base or web-search sources, per-message token and latency stats, and helpful error cards.
 - Copy or regenerate existing replies, including regenerating with another model.
 - Edit a user message and continue generation from that point, or start a thread from a specific excerpt.
 - Switch between streaming/normal response modes and SSE/WebSocket transport modes.
@@ -111,14 +133,14 @@ Select `Config` in the sidebar, then choose the profile to edit from the selecto
 - In `AI → Capabilities`, settings appear in this order: Web Search, Agent Computer Use, Subagents, Knowledge Base, and Proactive Agent.
 - `Access Control` contains administrator IDs and the session whitelist, including whitelist logs and administrator exemptions.
 - `Platforms & Messages` contains message-trigger, session-isolation, and delivery settings.
-- `Plugin` selects the plugins enabled for this profile. To edit an individual plugin's parameters, open `Extensions` and click that plugin's gear icon (`Extension Config`).
+- `Plugin` selects the plugins enabled for this profile. To edit an individual plugin's parameters, open `Extensions → Installed` and click `Configure` on the plugin card.
 - `Ext.` contains segmented reply, group chat context, and text-to-image settings (output toggle, word count threshold, rendering strategy, service endpoint, and custom templates).
 
 Under `Ext. → Segmented Reply`, turn on `Enable Segmented Reply` to configure segmentation, intervals, and content cleanup. Turning it off hides the detailed options. Random intervals, the log base, the segmentation regex, and split-word lists also depend on the selected mode.
 
 | Previous location | Current location |
 | --- | --- |
-| Platform | Platforms & Messages |
+| AI / Platform / Plugin | AI / Platforms & Messages / Plugin |
 | Platform → General → Administrator IDs | Access Control → Administrators → Administrator IDs |
 | Platform → Whitelist | Access Control → Whitelist |
 
@@ -146,11 +168,11 @@ Global settings are under `System Settings` at the bottom of the sidebar:
 
 The page title and section navigation stay fixed while only the settings pane on the right scrolls.
 
-- `General`: timezone, external callback address, logs, and cache.
-- `Appearance`: theme colors.
-- `Network`: HTTP proxy, Python package sources, and GitHub proxy. For the address to use when AstrBot runs in Docker, see [Deploy with Docker](/en/deploy/astrbot/docker.md).
+- `General`: timezone, external callback address, logs, cache, and the user experience improvement program. Below `Cache`, find `User Experience Improvement Program` and turn on `Disable User Experience Improvement Program` to stop uploading usage statistics.
+- `Appearance`: showing the Chat entry in the sidebar, and theme colors.
+- `Network`: HTTP proxy, Python package sources, and GitHub proxy. For the address to use when AstrBot runs in Docker, see [Deploy with Docker](../deploy/astrbot/docker.md).
 - `Security`: WebUI HTTPS, login rate limits, and TOTP.
-- `Maintenance`: backup, restore, diagnostic export, and restart.
+- `Maintenance`: backup, restore, diagnostic export, restart, and Reopen setup.
 - `OpenAPI`: developer access keys.
 
 System configuration changes save automatically. Check for a successful save message and restart AstrBot if the page indicates that a restart is required.
@@ -161,13 +183,15 @@ Backups under `Maintenance` include session aliases, model usage statistics, Ope
 
 Select `Extensions` in the sidebar. The top tabs are `Plugins`, `Skills`, `MCP Servers`, and `Handlers`. Within `Plugins`, switch between `Installed` and `AstrBot Plugin Market` to view local and market plugins.
 
+In **Installed**, use the pin and switch at the top right of each card to pin or toggle the plugin. The installed version appears at the bottom. Click the card and select **Info** to see the category, tags, supported platforms, and AstrBot version requirements supplied by the plugin.
+
 On either plugin list, you can also click `Install Plugin` (+) in the bottom right corner to manually install plugins via URL or file upload.
 
 > Due to the plugin update mechanism, the AstrBot Team cannot fully guarantee the security of plugins in the plugin market. Please carefully verify them. The AstrBot Team is not responsible for any losses caused by plugins.
 
 ### Handling Plugin Load Failures
 
-If a plugin fails to load, the admin panel will display the error message and provide a **"Reload"** button in the failed plugins list. This allows you to quickly reload the plugin after fixing the environment (e.g., installing missing dependencies) or modifying the code, without having to restart the entire application.
+The **Failed to Load Plugins** panel at the top of `Installed` lists errors and offers **Reload** and **Delete**. When a new version is available, its row also offers **Update**. The plugin card’s **…** menu also lets you update or reinstall it.
 
 ## Data & Logs {#data}
 
@@ -175,14 +199,16 @@ Select `Data & Logs` in the left sidebar to switch between `Statistics`, `Conver
 
 ### Statistics
 
-The `Statistics` tab summarizes platform instances, messages, model calls, tokens, and uptime. It also shows message trends, platform message rankings, model-call trends, model usage rankings, and conversation model usage rankings. Use the range selector at the top to view 1 day, 3 days, or 1 week.
+The `Statistics` tab summarizes platform instances, messages, model calls, tokens, and uptime. It also shows message trends, platform message rankings, model-call trends, and token usage by provider and conversation. The call count includes historical Agent turns and individual Chat Provider request attempts, including retries and fallbacks. Use the range selector at the top to view 1 day, 3 days, or 1 week.
+
+Average cache hit rate is the share of input tokens served from cache in the selected range.
 
 ### Conversations
 
 Use the `Conversations` tab to find and manage saved conversation records:
 
 - Filter by keyword, bot ID, private/group conversation type, or UMO, and sort by creation or update time.
-- By default, the list loads 30 records per page from the server. When **Group by session** is enabled, pagination switches to UMO sessions and expanding a session reveals all of its conversations. Full message history is loaded only after you select a conversation and is then shown in the preview on the right.
+- The list shows 30 records per page by default. With **Group by session** enabled, each group counts as one entry. Matching WebChat conversations share a single group, and other platforms group by UMO. Expand a group to see its conversations, then select one to load its message history in the preview on the right. The preview shows the latest 30 messages by default; select **Show N earlier messages** at the top to load earlier pages.
 - Edit titles, export multiple selected conversations, or delete multiple selected conversations.
 - Use the `{}` button in the preview header to inspect the raw `history` JSON in a read-only, word-wrapped Monaco editor.
 - Select `Back to legacy` in the upper-right corner if you still need the original table-based view.
@@ -206,6 +232,8 @@ The toolbar contains search, fullscreen, font-size controls, and `Install Pip pa
 The Agent execution heading shows chips for recorded model and persona IDs, plus the number of actual tool calls when nonzero. Hover over a model chip to see its provider ID. These remain visible when the execution chain is collapsed; nested and parallel Agents are counted separately, and unavailable metadata is omitted.
 
 Below the detail title, UMO and sender appear on separate icon-and-value rows. UMO aliases retain their hover tooltip showing the full identifier.
+
+When routing information is available, the configuration profile actually matched for the message is shown below the sender.
 
 Trace text and tooltips use the system UI font rather than Outfit. Running status is blue; completed and error statuses remain green and red.
 
@@ -260,13 +288,15 @@ You can enable/disable and rename each command.
 
 ## Updating the Admin Panel
 
+To upgrade the AstrBot backend, follow the steps for your installation method in [Update AstrBot](../deploy/update.md).
+
 When AstrBot starts, it automatically checks if the admin panel needs updating. If it does, the first log entry (in yellow) will prompt you.
 
 In the browser WebUI, open `⋮ → Update AstrBot` in the upper-right corner, expand `Advanced settings`, and click `Download and Update` under `Update Dashboard to Latest Version Only`. The page refreshes automatically after a successful update. In the desktop app, the update entry opens the desktop application updater.
 
 You can also use the `/dashboard_update` command to manually update the admin panel (admin command).
 
-Admin panel files are located in the data/dist directory. If you need to manually replace them, download `dist.zip` from https://github.com/AstrBotDevs/AstrBot/releases/ and extract it to the data directory.
+Admin panel files are located in the `data/dist` directory. If you need to manually replace them, download `AstrBot-vx.x.x-dashboard.zip` from https://github.com/AstrBotDevs/AstrBot/releases/ and extract it into the `data` directory (the archive already contains a top-level `dist` directory, so make sure `data/dist/index.html` exists).
 
 ## Customizing WebUI Port
 
@@ -274,10 +304,7 @@ Modify the `port` in the `dashboard` configuration in the data/cmd_config.json f
 
 ## Forgot Password
 
-Modify the `password` in the `dashboard` configuration in the data/cmd_config.json file and delete the entire password key-value pair.
-
-> [!TIP]
-> For more details, see [FAQ - Forgot Dashboard Password](/en/faq.md#forgot-dashboard-password).
+Follow the [password reset instructions for your deployment](../faq.md#forgot-dashboard-password). If you use the AstrBot CLI, run `astrbot password` in the AstrBot working directory and restart AstrBot.
 
 ## ChatUI workbench
 

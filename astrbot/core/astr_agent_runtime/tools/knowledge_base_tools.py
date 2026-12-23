@@ -5,13 +5,8 @@ from astrbot.api import logger
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-from astrbot.core.astr_agent_runtime.tools.registry import builtin_tool
 from astrbot.core.knowledge_base.kb_helper import KBHelper
 from astrbot.core.star.context import Context
-
-_KNOWLEDGE_BASE_TOOL_CONFIG = {
-    "kb_agentic_mode": True,
-}
 
 
 def check_all_kb(kb_list: list[KBHelper | None]) -> bool:
@@ -50,6 +45,7 @@ async def retrieve_knowledge_base(
     top_k = config.get("kb_final_top_k", 5)
 
     top_k_fusion = config.get("kb_fusion_top_k", 20)
+    dense_weight = config.get("kb_dense_weight", 0.9)
     if not kb_names:
         return None
 
@@ -64,6 +60,7 @@ async def retrieve_knowledge_base(
         kb_names=kb_names,
         top_k_fusion=top_k_fusion,
         top_m_final=top_k,
+        dense_weight=dense_weight,
     )
     if not kb_context:
         return None
@@ -76,7 +73,6 @@ async def retrieve_knowledge_base(
     return None
 
 
-@builtin_tool(config=_KNOWLEDGE_BASE_TOOL_CONFIG)
 @dataclass
 class KnowledgeBaseQueryTool(FunctionTool[AstrAgentContext]):
     name: str = "astr_kb_search"

@@ -29,6 +29,7 @@ from astrbot.core.platform.astr_message_event import (
     event_context,
 )
 from astrbot.core.provider.entities import LLMResponse
+from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import EventType
 
 
@@ -71,7 +72,6 @@ async def sdk(environment, monkeypatch):
     env.context.conversation_manager.update_conversation.side_effect = save
     env.platform_send = AsyncMock()
     env.context.platform_manager.platform_insts[0].send_by_session = env.platform_send
-    monkeypatch.setattr(native_session, "record_agent_stats", AsyncMock())
     monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
     try:
         yield env
@@ -126,17 +126,19 @@ async def test_follow_up_queues_and_retains_conversation_and_output_policy(sdk):
     )
     sdk.context.conversation_manager.get_curr_conversation_id.return_value = "other"
     second = await first.follow_up(input_message=[PlainInput(text="Second input")])
-    assert second.session.ref == first.session.ref
-    assert first.session.state == SessionState.RUNNING
-    assert first.session.pending_turn_count == 1
+    session = await first.get_session()
+    assert (await second.get_session()).ref == session.ref
+    assert session.state == SessionState.RUNNING
+    assert session.pending_turn_count == 1
     assert not second.send_to_user
     release.set()
     await asyncio.wait_for(first.result(), 3)
     next_history = await asyncio.wait_for(entered.get(), 3)
     assert "First reply" in json.dumps(next_history)
     await asyncio.wait_for(second.result(), 3)
-    assert first.session.state == SessionState.IDLE
-    assert first.session.pending_turn_count == 0
+    session = await first.get_session()
+    assert session.state == SessionState.IDLE
+    assert session.pending_turn_count == 0
     assert sdk.conversations["other"].history == "[]"
     sdk.platform_send.assert_not_awaited()
 
@@ -289,7 +291,7 @@ async def test_metadata_reaches_hooks_without_becoming_model_input(
         SimpleNamespace(get_handlers_by_event_type=lambda *args, **kwargs: [handler]),
     )
     monkeypatch.setattr(
-        decorate, "star_map", {"metadata_test": SimpleNamespace(name="metadata_test")}
+        decorate, "star_map", {"metadata_test": StarMetadata(name="metadata_test")}
     )
     run = await sdk.context.agent.run_turn(
         umo=sdk.event.unified_msg_origin,
@@ -484,8 +486,17 @@ async def test_stop_targets_registered_turns_across_runtimes(sdk):
 
 
 @pytest.mark.asyncio
-async def test_steering_reuses_native_safe_boundary(sdk):
+@pytest.mark.parametrize("compression_fails", [False, True])
+async def test_steering_reuses_native_safe_boundary(sdk, compression_fails):
     """Submit SDK text to the actual runner and settle its persistence receipt."""
+    from astrbot.core.conversation_mgr import ConversationManager
+    from astrbot.core.provider.entities import TokenUsage
+
+    if compression_fails:
+        conversation = await sdk.db.create_conversation(sdk.scope.umo, "test")
+        manager = sdk.context.conversation_manager = ConversationManager(sdk.db)
+        manager.session_conversations[sdk.scope.umo] = conversation.conversation_id
+        sdk.provider.provider_config["max_context_tokens"] = 10_000
     entered, release = asyncio.Event(), asyncio.Event()
 
     class WaitTool(FunctionTool):
@@ -503,8 +514,11 @@ async def test_steering_reuses_native_safe_boundary(sdk):
             tools_call_name=["wait_for_result"],
             tools_call_ids=["call-1"],
             tools_call_args=[{}],
+            usage=TokenUsage(input_other=8_200),
         ),
-        LLMResponse(role="assistant", completion_text="Done"),
+        RuntimeError("summary failed")
+        if compression_fails
+        else LLMResponse(role="assistant", completion_text="Done"),
     ]
     run = await sdk.context.agent.run_turn(
         umo=sdk.event.unified_msg_origin,
@@ -515,9 +529,14 @@ async def test_steering_reuses_native_safe_boundary(sdk):
     receipt = await run.steer(input_message=[PlainInput(text="Focus on safety")])
     assert receipt is not None
     release.set()
-    await asyncio.wait_for(run.result(), 3)
+    result = await asyncio.wait_for(run.result(), 3)
+    if compression_fails:
+        assert "Context compression failed" in result.error.message
+        saved = await sdk.db.get_conversation_by_id(conversation.conversation_id)
+        assert str(saved.content).count("Focus on safety") == 1
+    else:
+        assert "Focus on safety" in sdk.conversation.history
     assert await receipt
-    assert "Focus on safety" in sdk.conversation.history
     assert await run.steer(input_message=[PlainInput(text="Too late")]) is None
 
 
@@ -585,11 +604,14 @@ async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, de
             sdk.root, [{"type": "plain", "text": "Initial"}]
         )
         session = await sdk.native.open_session(
-            sdk.scope.umo, session_id=agent["conversation_id"]
+            sdk.scope.umo,
+            session_id=agent["conversation_id"],
+            options={"profile": "subagent"},
         )
         turn = None
     else:
         conversation = await sdk.db.create_conversation(sdk.scope.umo, "test")
+        await sdk.db.update_conversation(conversation.conversation_id, token_usage=123)
         sdk.context.conversation_manager = ConversationManager(sdk.db)
         session = await sdk.native.open_session(
             sdk.scope.umo, session_id=conversation.conversation_id
@@ -612,12 +634,15 @@ async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, de
         release.set()
         if turn is not None:
             assert (await turn.result()).text == "Done"
+            assert (await sdk.db.get_conversation_by_id(session.id)).token_usage == 0
             events = await sdk.db.conversation_store.events(session.id)
             assert [
                 event.type for event in events if event.type not in {"message.appended", "context.rebased"}
             ] == [
                 "conversation.created",
+                "conversation.updated",
                 "turn.started",
+                "conversation.updated",
                 "turn.finished",
             ]
             assert next(event for event in events if event.type == "turn.started").event_id == "webchat-turn"
@@ -727,7 +752,7 @@ async def test_registered_runtime_runs_without_native_request_construction(
     follow_up = await run.follow_up(
         input_message=[PlainInput(text="Continue")], send_to_user=False
     )
-    assert follow_up.session.ref == run.session.ref
+    assert (await follow_up.get_session()).ref == (await run.get_session()).ref
     assert (await follow_up.result()).text == "Continue"
     sdk.provider.text_chat.assert_not_awaited()
 
@@ -811,7 +836,7 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
 
     sdk.config["agent"] = {"runtime": "memory", "config": {}}
     sdk.config["plugin_set"] = ["Allowed"]
-    plugin = SimpleNamespace(
+    plugin = StarMetadata(
         name="Allowed", root_dir_name="allowed", activated=True, reserved=False
     )
     monkeypatch.setattr(agent_capabilities, "star_registry", [plugin])
@@ -830,6 +855,7 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
         active=True,
         source_type="plugin",
         plugin_name="allowed",
+        plugin_id=plugin.plugin_id,
     )
     monkeypatch.setattr(SkillManager, "list_skills", lambda *args, **kwargs: [skill])
     sdk.memory.release = asyncio.Event()
@@ -840,6 +866,10 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
     )
     await asyncio.wait_for(sdk.memory.started.get(), 2)
     assert sdk.memory.inputs[0].plugin_tools.get_tool("scoped_tool") is not None
+    assert (
+        sdk.memory.inputs[0].plugin_tools.get_tool("scoped_tool").resource_ref.source_id
+        == plugin.plugin_id
+    )
     assert [entry.name for entry in sdk.memory.inputs[0].plugin_skills] == [
         "scoped_skill"
     ]

@@ -10,6 +10,7 @@ import VPSidebar from 'vitepress/dist/client/theme-default/components/VPSidebar.
 import VPSkipLink from 'vitepress/dist/client/theme-default/components/VPSkipLink.vue'
 import { useData } from 'vitepress/dist/client/theme-default/composables/data'
 import { useCloseSidebarOnEscape, useSidebar } from 'vitepress/dist/client/theme-default/composables/sidebar'
+import NavigationProgress from './NavigationProgress.vue'
 import SectionTabs from './SectionTabs.vue'
 
 const {
@@ -61,6 +62,7 @@ provide('hero-image-slot-exists', heroImageSlotExists)
 </script>
 
 <template>
+  <NavigationProgress />
   <div
     v-if="frontmatter.layout !== false"
     class="Layout"

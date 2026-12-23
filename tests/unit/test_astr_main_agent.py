@@ -31,6 +31,9 @@ from astrbot.core.astr_agent_runtime.main_agent import providers as providers_bu
 from astrbot.core.astr_agent_runtime.main_agent import request as request_build
 from astrbot.core.astr_agent_runtime.main_agent import web_search as web_search_build
 from astrbot.core.astr_agent_runtime.main_agent import workspace as workspace_build
+from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
+    LOCAL_NETWORK_POLICY_NOTICE,
+)
 from astrbot.core.config.agent_runner import resolve_context_compression_config
 from astrbot.core.conversation_mgr import Conversation
 from astrbot.core.message.components import File, Image, Plain, Record, Reply, Video
@@ -98,7 +101,6 @@ def mock_context():
     )
     ctx.persona_manager.get_persona_v3_by_id = MagicMock(return_value=None)
     tool_mgr = MagicMock()
-    tool_mgr.get_builtin_tool.side_effect = lambda cls, **kwargs: cls(**kwargs)
     ctx.get_llm_tool_manager.return_value = tool_mgr
     return ctx
 
@@ -632,8 +634,8 @@ class TestApplyKb:
         assert req.func_tool is not None
 
 
-class TestBuiltinToolInjection:
-    """Tests for builtin tool injection paths."""
+class TestRuntimeToolInjection:
+    """Tests for runtime tool injection paths."""
 
     @pytest.mark.asyncio
     async def test_serpapi_injects_all_search_tools(self, mock_event, mock_context):
@@ -645,7 +647,6 @@ class TestBuiltinToolInjection:
 
         web_search_build.apply_web_search(
             req,
-            mock_context,
             mock_context.get_config()["provider_settings"],
             mock_event,
         )
@@ -667,10 +668,10 @@ class TestBuiltinToolInjection:
         )
 
     @pytest.mark.asyncio
-    async def test_apply_web_search_tools_uses_builtin_tool_manager(
+    async def test_apply_web_search_tools_adds_baidu_tool(
         self, mock_event, mock_context
     ):
-        """Test web search tool injection through the builtin tool manager."""
+        """Verify the selected Baidu search tool reaches the model request."""
         req = ProviderRequest()
         mock_context.get_config.return_value = {
             "provider_settings": {
@@ -678,24 +679,16 @@ class TestBuiltinToolInjection:
                 "websearch_provider": "baidu_ai_search",
             }
         }
-        builtin_tool = MagicMock(spec=FunctionTool)
-        builtin_tool.name = "web_search_baidu"
-        tool_mgr = MagicMock()
-        tool_mgr.get_builtin_tool.return_value = builtin_tool
-        mock_context.get_llm_tool_manager.return_value = tool_mgr
-
         web_search_build.apply_web_search(
             req,
-            mock_context,
             mock_context.get_config()["provider_settings"],
             mock_event,
         )
 
-        tool_mgr.get_builtin_tool.assert_called_once_with(
-            web_search_build.BaiduWebSearchTool
-        )
         assert req.func_tool is not None
-        assert req.func_tool.get_tool("web_search_baidu") is builtin_tool
+        assert isinstance(
+            req.func_tool.get_tool("web_search_baidu"), web_search_build.BaiduWebSearchTool
+        )
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -735,28 +728,15 @@ class TestBuiltinToolInjection:
                 "websearch_provider": provider,
             }
         }
-        search_tool = MagicMock(spec=FunctionTool)
-        search_tool.name = search_name
-        extract_tool = MagicMock(spec=FunctionTool)
-        extract_tool.name = extract_name
-        tool_mgr = MagicMock()
-        tool_mgr.get_builtin_tool.side_effect = [search_tool, extract_tool]
-        mock_context.get_llm_tool_manager.return_value = tool_mgr
-
         web_search_build.apply_web_search(
             req,
-            mock_context,
             mock_context.get_config()["provider_settings"],
             mock_event,
         )
 
-        assert tool_mgr.get_builtin_tool.call_args_list == [
-            ((search_class,),),
-            ((extract_class,),),
-        ]
         assert req.func_tool is not None
-        assert req.func_tool.get_tool(search_name) is search_tool
-        assert req.func_tool.get_tool(extract_name) is extract_tool
+        assert isinstance(req.func_tool.get_tool(search_name), search_class)
+        assert isinstance(req.func_tool.get_tool(extract_name), extract_class)
 
     @pytest.mark.parametrize(
         "tool_name",
@@ -816,19 +796,12 @@ class TestBuiltinToolInjection:
         assert web_search_build.WEB_SEARCH_CITATION_PROMPT not in req.system_prompt
 
     @pytest.mark.asyncio
-    async def test_proactive_cron_job_tools_uses_builtin_tool_manager(
+    async def test_runtime_adds_proactive_cron_job_tool(
         self, mock_context, mock_event, mock_provider
     ):
-        """Test cron tool injection through the builtin tool manager."""
+        """Verify the runtime adds the scheduled task tool."""
         mock_event.platform_meta.support_proactive_message = False
         req = ProviderRequest()
-        tool_mgr = MagicMock()
-
-        future_task_tool = MagicMock(spec=FunctionTool)
-        future_task_tool.name = "future_task"
-        tool_mgr.get_builtin_tool.return_value = future_task_tool
-        mock_context.get_llm_tool_manager.return_value = tool_mgr
-
         req.prompt = "Run task"
         with (
             patch.object(native_execution, "AgentRunner") as runner,
@@ -847,9 +820,8 @@ class TestBuiltinToolInjection:
                 req=req,
             )
 
-        tool_mgr.get_builtin_tool.assert_called_once_with(builder_build.FutureTaskTool)
         assert req.func_tool is not None
-        assert req.func_tool.get_tool("future_task") is future_task_tool
+        assert isinstance(req.func_tool.get_tool("future_task"), builder_build.FutureTaskTool)
 
 
 class TestApplyFileExtract:
@@ -870,6 +842,7 @@ class TestApplyFileExtract:
 
             await core_input._apply_file_extract(mock_event, req, sample_config)
 
+        assert req.prompt == "Summarize"
         assert len(req.contexts) == 1
         assert "File Extract Results" in req.contexts[0]["content"]
 
@@ -917,7 +890,7 @@ class TestApplyFileExtract:
 
             await core_input._apply_file_extract(mock_event, req, sample_config)
 
-        assert req.prompt == "总结一下文件里面讲了什么？"
+        assert req.prompt == "Please summarize what this file is about."
 
     @pytest.mark.asyncio
     async def test_file_extract_no_api_key(self, mock_event):
@@ -1524,7 +1497,7 @@ class TestEnsurePersonaAndSkills:
             ),
         ],
     )
-    async def test_persona_empty_tools_keeps_late_builtin_tools(
+    async def test_persona_empty_tools_keeps_runtime_search_tools(
         self, mock_event, mock_context, mock_provider, provider, tool_names
     ):
         persona = {"name": "locked", "prompt": "No tools.", "tools": []}
@@ -1583,7 +1556,7 @@ class TestEnsurePersonaAndSkills:
         ("allow_execution", "allow_network"),
         [(True, False), (True, True), (False, False)],
     )
-    async def test_persona_empty_tools_keeps_local_runtime_builtin_tools(
+    async def test_persona_empty_tools_keeps_local_runtime_tools(
         self,
         monkeypatch,
         mock_event,
@@ -1653,11 +1626,7 @@ class TestEnsurePersonaAndSkills:
         assert shell_tool is not None
         assert "background" not in shell_tool.parameters["properties"]
         assert "yield_time_ms" in shell_tool.parameters["properties"]
-        assert result.provider_request.system_prompt.count(
-            computer_use_build.LOCAL_NETWORK_POLICY_NOTICE
-        ) == int(
-            allow_execution and not allow_network and isolation_status == "detected"
-        )
+        assert LOCAL_NETWORK_POLICY_NOTICE not in result.provider_request.system_prompt
         assert (
             "The Agent Computer Use runtime is the local environment"
             not in result.provider_request.system_prompt
@@ -1691,7 +1660,7 @@ class TestEnsurePersonaAndSkills:
         )
         tmgr = mock_context.get_llm_tool_manager.return_value
         tmgr.func_list = [tool_a, tool_b]
-        tmgr.get_full_tool_set.return_value = ToolSet([tool_a, tool_b])
+        tmgr.get_registered_tools.return_value = [tool_a, tool_b]
         tmgr.get_func.side_effect = lambda name: {
             "tool_a": tool_a,
             "tool_b": tool_b,
@@ -1906,7 +1875,7 @@ class TestBuildMainAgent:
         assert isinstance(result, ama.MainAgentBuildResult)
 
     @pytest.mark.asyncio
-    async def test_build_main_agent_passes_max_context_length_to_runner(
+    async def test_build_main_agent_defaults_to_chat_model_for_compression(
         self, mock_event, mock_context, mock_provider
     ):
         mock_context.get_provider_by_id.return_value = None
@@ -1931,25 +1900,44 @@ class TestBuildMainAgent:
             result = await ama.build_main_agent(
                 event=mock_event,
                 plugin_context=mock_context,
-                config=ama.MainAgentBuildConfig(
-                    tool_call_timeout=60,
-                    max_context_length=7,
-                ),
+                config=ama.MainAgentBuildConfig(tool_call_timeout=60),
             )
 
         assert result is not None
         mock_runner.reset.assert_awaited_once()
-        assert mock_runner.reset.await_args.kwargs["enforce_max_turns"] == 7
+        kwargs = mock_runner.reset.await_args.kwargs
+        assert kwargs["llm_compress_provider"] is mock_provider
+
+    @pytest.mark.asyncio
+    async def test_missing_compression_provider_does_not_use_chat_model(
+        self, mock_context, mock_provider
+    ):
+        mock_context.get_provider_by_id.return_value = None
+        with pytest.raises(ValueError, match="missing-summary"):
+            await native_execution.create_native_runner(
+                context=mock_context,
+                provider=mock_provider,
+                request=ProviderRequest(prompt="Hello"),
+                config=ama.MainAgentBuildConfig(
+                    tool_call_timeout=60,
+                    llm_compress_provider_id="missing-summary",
+                ),
+                agent_context=MagicMock(),
+            )
 
     @pytest.mark.asyncio
     async def test_build_main_agent_passes_session_compression_to_runner(
         self, mock_event, mock_context, mock_provider
     ):
-        """Pass the summary provider, token budget and turn limits to the runner."""
+        """Pass the summary provider and token budget to the runner."""
         compressor = MagicMock(spec=Provider)
-        mock_context.get_provider_by_id.side_effect = lambda provider_id: (
-            compressor if provider_id == "summary-model" else None
-        )
+        fb_meta = MagicMock(spec=Provider)
+        fb_meta.provider_config = {"id": "fb-meta", "max_context_tokens": 0}
+        fb_meta.get_model.return_value = "meta-model"
+        mock_context.get_provider_by_id.side_effect = {
+            "summary-model": compressor,
+            "fb-meta": fb_meta,
+        }.get
         mock_context.get_using_provider.return_value = mock_provider
         mock_provider.get_model.return_value = "unknown-model-for-compression-test"
         _setup_conversation_for_build(mock_context.conversation_manager)
@@ -1961,6 +1949,11 @@ class TestBuildMainAgent:
                 "AstrAgentContext",
                 side_effect=lambda **kwargs: SimpleNamespace(**kwargs),
             ),
+            patch.dict(
+                "astrbot.core.utils.llm_metadata.LLM_METADATAS",
+                {"meta-model": {"limit": {"context": 163840}}},
+                clear=False,
+            ),
         ):
             runner = runner_cls.return_value
             runner.reset = AsyncMock()
@@ -1969,14 +1962,12 @@ class TestBuildMainAgent:
                 plugin_context=mock_context,
                 config=ama.MainAgentBuildConfig(
                     tool_call_timeout=60,
+                    fallback_provider_ids=["fb-meta"],
                     **resolve_context_compression_config(
                         {
-                            "overflow_strategy": "llm_compress",
                             "provider_id": "summary-model",
                             "instruction": "Keep unfinished tasks.",
                             "keep_recent_ratio": 0.3,
-                            "max_turns": 12,
-                            "trim_turns": 3,
                             "fallback_max_tokens": 16384,
                         }
                     ),
@@ -1989,9 +1980,8 @@ class TestBuildMainAgent:
         assert kwargs["llm_compress_provider"] is compressor
         assert kwargs["llm_compress_instruction"] == "Keep unfinished tasks."
         assert kwargs["llm_compress_keep_recent_ratio"] == 0.3
-        assert kwargs["enforce_max_turns"] == 12
-        assert kwargs["truncate_turns"] == 3
         assert kwargs["max_context_tokens"] == 16384
+        assert kwargs["fallback_context_limits"] == {"fb-meta": 163840}
         assert "max_context_tokens" not in kwargs["provider"].provider_config
 
     @pytest.mark.asyncio
@@ -2928,7 +2918,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
@@ -2955,7 +2945,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             await webchat_build.generate_conversation_title(
                 mock_event, req.prompt, prov
@@ -2974,7 +2964,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             await webchat_build.generate_conversation_title(
                 mock_event, req.prompt, prov
@@ -2993,7 +2983,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = "Existing Title"
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
 
             await webchat_build.generate_conversation_title(
@@ -3010,7 +3000,7 @@ class TestHandleWebchat:
         req = ProviderRequest(prompt="What is AI?")
         prov = MagicMock(spec=Provider)
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=None)
 
             await webchat_build.generate_conversation_title(
@@ -3033,7 +3023,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
@@ -3057,7 +3047,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
@@ -3079,7 +3069,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
@@ -3103,7 +3093,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
@@ -3127,7 +3117,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
@@ -3153,7 +3143,7 @@ class TestHandleWebchat:
         mock_session.display_name = None
 
         with (
-            patch("astrbot.core.db_helper") as mock_db,
+            patch("astrbot.core.storage.db_helper") as mock_db,
             patch(
                 "astrbot.core.pipeline.process_stage.method.agent_sub_stages.webchat.logger"
             ) as mock_logger,
@@ -3540,6 +3530,7 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
     ]
     registered[-1].handler_module_path = "plugins.disabled"
     tool_mgr = mock_context.get_llm_tool_manager.return_value
+    tool_mgr.get_registered_tools.return_value = registered
     tool_mgr.get_func.side_effect = lambda name: next(
         (tool for tool in registered if tool.name == name), None
     )
@@ -3621,11 +3612,6 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
             {"plugins.disabled": SimpleNamespace(name="disabled", reserved=False)},
         ),
         patch.object(
-            computer_use_build,
-            "get_local_permission_policy",
-            return_value=SimpleNamespace(allow_execution=True, allow_network=False),
-        ),
-        patch.object(
             knowledge_base_build,
             "retrieve_knowledge_base",
             AsyncMock(return_value="Knowledge marker"),
@@ -3686,9 +3672,7 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
     ]
     if runtime == "local":
         markers.append(f"Current workspace: `{workspace_root}`")
-        assert (
-            req.system_prompt.count(computer_use_build.LOCAL_NETWORK_POLICY_NOTICE) == 1
-        )
+        assert LOCAL_NETWORK_POLICY_NOTICE not in req.system_prompt
     markers.append(web_search_build.WEB_SEARCH_CITATION_PROMPT)
     positions = [req.system_prompt.index(marker) for marker in markers]
     assert positions == sorted(positions)
@@ -3714,8 +3698,8 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
     assert "Workspace marker" not in environment
     if runtime == "local":
         assert "## Shell and sessions" in environment
-        assert "## Execution policy" in environment
-        assert "Local execution policy:" in environment
+        assert "## Execution policy" not in environment
+        assert "Local execution policy:" not in environment
         assert f"Current workspace: `{workspace_root}`" in environment
     else:
         assert "sandboxed environment" in environment

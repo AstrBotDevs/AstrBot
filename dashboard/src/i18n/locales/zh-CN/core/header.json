@@ -66,7 +66,9 @@
       "successReady": "更新成功",
       "autoReloadIn": "{seconds} 秒后自动刷新",
       "reloadNow": "立即刷新",
-      "failed": "更新失败"
+      "failed": "更新失败",
+      "cliUpdateRequired": "通过 CLI 启动的 AstrBot 不能在 WebUI 中升级。请在终端使用原来的安装方式升级：uv tool 安装请运行 uv tool upgrade astrbot；pip 安装请在原 Python 环境中运行 python -m pip install --upgrade astrbot。升级后请重启 AstrBot。",
+      "cliUpdateGuide": "查看 AstrBot 更新指南"
     },
     "redirectConfirm": {
       "title": "即将跳转",

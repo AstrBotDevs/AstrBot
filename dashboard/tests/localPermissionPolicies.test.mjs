@@ -59,6 +59,7 @@ test('unavailable isolation disables execution without widening any saved policy
         assert.deepEqual(policy(role), { filesystem_scope: scope, allow_execution: false, allow_network: false });
         assert.equal(component.policy(role, false).allow_execution, true);
         assert.equal(component.permissionLocks.value[role].execution, false);
+        assert.equal(component.permissionLocks.value[role].network, true);
       }
       assert.deepEqual(Array.from(component.executionBlockedRoles.value), ['member', 'admin']);
       component.runtime.value.sandbox.error = 'Probe timed out after 5 seconds';

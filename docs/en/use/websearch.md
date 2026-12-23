@@ -18,7 +18,7 @@ Search uses built-in tools. You do not need a search plugin or Computer Use. The
 1. Open `Config` in the sidebar and choose the profile your conversation actually uses.
 2. Open `AI → Capabilities` and locate `Web Search`.
 3. Turn on `Enable Web Search` and choose a `Web Search Provider`.
-4. Enter the provider's API key. Baidu AI Search uses a single key; other providers accept a list. One key is enough to start, and multiple keys can be rotated.
+4. Enter the provider's API key. Baidu AI Search uses a single key; other providers accept a list. One key is enough to start, and multiple keys rotate between requests and automatically try the next key if one is invalid, out of quota, or rate-limited.
 5. Click `Save Configuration` at the bottom right.
 
 ![Web Search settings in the current WebUI](./images/websearch-settings-en.png)
@@ -73,7 +73,7 @@ Read this page and summarize its installation steps: https://docs.astrbot.app/en
 
 The model decides whether to search, which keywords to use, and whether to read a page afterward. Enabling search does not make every message access the internet. Ask it to “search first, then answer” when you need current information.
 
-ChatUI can display source references returned by some search tools. The result depends on the provider, whether the model cites results correctly, and the messaging platform. On platforms such as Telegram or QQ, ask the model to include source links directly.
+ChatUI can display source references returned by search tools (not currently supported by Firecrawl). The result depends on the provider, whether the model cites results correctly, and the messaging platform. On platforms such as Telegram or QQ, ask the model to include source links directly.
 
 ## Troubleshooting
 
@@ -100,5 +100,5 @@ The legacy `default` search provider is no longer supported. Select a current pr
 ## Related capabilities
 
 - [Knowledge Base](./knowledge-base.md): Use your uploaded manuals, FAQs, and internal material. Search is useful for public information that changes frequently.
-- [SubAgent Orchestration](./subagent.md): Give search capabilities to an Agent responsible for gathering information.
+- [Subagents](./subagent.md): Give search capabilities to an Agent responsible for gathering information.
 - [MCP](./mcp.md): Add tools for other retrieval services through their MCP servers.

@@ -32,6 +32,7 @@ from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.speech_output import stream_speech
 from astrbot.core.utils.active_event_registry import active_event_registry
+from astrbot.core.utils.plugin_scope import plugin_scope
 
 from ....context import PipelineContext
 from ...follow_up import (
@@ -39,6 +40,8 @@ from ...follow_up import (
     prepare_follow_up_capture,
     try_capture_follow_up,
 )
+
+_MAX_PENDING_QUEUE_TURNS = 32
 
 
 class InternalAgentSubStage(Stage):
@@ -78,7 +81,13 @@ class InternalAgentSubStage(Stage):
         emit_output = not (is_wakeup and event.source in ("cron", "background_task"))
         target = event.agent_session if isinstance(event, AgentWakeupEvent) else None
         try:
+            # The scheduler binds this event's effective UMO configuration.
             agent_config = self.ctx.astrbot_config.get("agent", {})
+            follow_up_mode = (
+                agent_config.get("config", {})
+                .get("misc", {})
+                .get("follow_up_mode", "steer")
+            )
             runtime_name = (
                 target.runtime
                 if target is not None
@@ -98,10 +107,10 @@ class InternalAgentSubStage(Stage):
             )
             if not has_input and event.get_extra("provider_request") is None:
                 return
-            # Explicit session wakeups are queued turns; their sender already tried steering.
+            # Wakeups queue their own turns, including when they use the selected session.
             active = (
                 runtime.active_turn(event.unified_msg_origin)
-                if target is None
+                if not is_wakeup and follow_up_mode != "queue"
                 else None
             )
             if active is not None:
@@ -114,9 +123,13 @@ class InternalAgentSubStage(Stage):
             if capture is not None:
                 consumed, activated = await prepare_follow_up_capture(capture)
                 if consumed:
-                    event.set_extra(
-                        "_follow_up_captured", {"target_run_id": capture.target_run_id}
-                    )
+                    follow_up = {"target_run_id": capture.target_run_id}
+                    if active is not None and event.get_platform_name() == "webchat":
+                        target = active.input.event
+                        # The WebChat request and agent runtime use different IDs.
+                        follow_up["target_run_id"] = str(target.message_obj.message_id)
+                        follow_up["_target_turn_id"] = target.get_extra("turn_id")
+                    event.set_extra("_follow_up_captured", follow_up)
                     return
             if not is_wakeup:
                 try:
@@ -154,12 +167,21 @@ class InternalAgentSubStage(Stage):
                 else None,
             )
             session.runtime_name = runtime_name
-            turn = await session.run_turn(
-                input,
-                admit=partial(
-                    admit_agent_input, self.ctx.plugin_manager.context, input
-                ),
-            )
+            request = event.get_extra("provider_request")
+            with plugin_scope(getattr(request, "_plugin_id", None)):
+                try:
+                    turn = await session.run_turn(
+                        input,
+                        admit=partial(
+                            admit_agent_input, self.ctx.plugin_manager.context, input
+                        ),
+                        max_pending_turns=_MAX_PENDING_QUEUE_TURNS
+                        if follow_up_mode == "queue" and not is_wakeup
+                        else None,
+                    )
+                except asyncio.QueueFull:
+                    logger.debug("Skipped new Agent turn: session queue is full")
+                    return
             active_event_registry.register_agent_stop_callback(event, turn.request_stop)
             stream_to_general = (
                 self.unsupported_streaming_strategy == "turn_off"
@@ -262,18 +284,20 @@ class InternalAgentSubStage(Stage):
             else:
                 await event.send(MessageChain().message(str(error)))
         finally:
-            if turn is not None:
-                active_event_registry.unregister_agent_stop_callback(
-                    event, turn.request_stop
-                )
-                if not turn.done:
-                    await turn.cancel()
-            if typing:
-                try:
-                    await event.stop_typing()
-                except Exception:
-                    logger.warning("stop_typing failed", exc_info=True)
-            if capture is not None:
-                await finalize_follow_up_capture(
-                    capture, activated=activated, consumed_marked=consumed
-                )
+            try:
+                if turn is not None:
+                    active_event_registry.unregister_agent_stop_callback(
+                        event, turn.request_stop
+                    )
+                    if not turn.done:
+                        await turn.cancel()
+                if typing:
+                    try:
+                        await event.stop_typing()
+                    except Exception:
+                        logger.warning("stop_typing failed", exc_info=True)
+            finally:
+                if capture is not None:
+                    await finalize_follow_up_capture(
+                        capture, activated=activated, consumed_marked=consumed
+                    )

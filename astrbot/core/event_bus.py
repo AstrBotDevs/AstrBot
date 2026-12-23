@@ -17,11 +17,15 @@ from collections.abc import Callable
 from astrbot.core import logger
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 from astrbot.core.config import AstrBotConfig
-from astrbot.core.pipeline.scheduler import PipelineScheduler
+from astrbot.core.pipeline.scheduler import PipelineScheduler, send_closing_frame
 from astrbot.core.platform.message_type import MessageType
 
 from .platform import AstrMessageEvent
 from .utils.active_event_registry import active_event_registry
+
+_MISSING_SCHEDULER_TRACE_ERROR = (
+    "Message discarded: no pipeline scheduler for the selected profile."
+)
 
 UNIQUE_SESSION_ID_BUILDERS: dict[str, Callable[[AstrMessageEvent], str | None]] = {
     "aiocqhttp": lambda e: f"{e.get_sender_id()}_{e.get_group_id()}",
@@ -51,23 +55,24 @@ class EventBus:
         # 持有正在执行的 pipeline 任务的强引用, 防止 task 在 pending 状态被 GC 回收
         self._pending_tasks: dict[asyncio.Task, AstrMessageEvent] = {}
         self.stopped_platforms: set[str] = set()
+        self._closed = False
 
     async def dispatch(self) -> None:
-        while True:
+        while not self._closed:
             event: AstrMessageEvent = await self.event_queue.get()
-            if event.get_platform_id() in self.stopped_platforms:
+            if self._closed or (
+                getattr(event, "targetless", False) is not True
+                and event.get_platform_id() in self.stopped_platforms
+            ):
                 event.trace.record("pipeline_end", status="cancelled")
+                await send_closing_frame(event, unwinding=True)
                 continue
             original_umo = event.unified_msg_origin
             conf_info = self.astrbot_config_mgr.get_conf_info(original_umo)
             conf_id = conf_info["id"]
             scheduler = self.pipeline_scheduler_mapping.get(conf_id)
-            if not scheduler:
-                logger.error(
-                    f"PipelineScheduler not found for id: {conf_id}, event ignored."
-                )
-                continue
-            self._apply_session_isolation(event, scheduler.ctx.astrbot_config)
+            if scheduler:
+                self._apply_session_isolation(event, scheduler.ctx.astrbot_config)
             if event.unified_msg_origin != original_umo:
                 # Isolation changes the routing key. Match the scheduler to the
                 # same final UMO used by providers and other configuration readers.
@@ -76,17 +81,43 @@ class EventBus:
                 )
                 conf_id = conf_info["id"]
                 scheduler = self.pipeline_scheduler_mapping.get(conf_id)
-                if not scheduler:
-                    logger.error(
-                        f"PipelineScheduler not found for id: {conf_id}, event ignored."
-                    )
-                    continue
             conf_name = conf_info.get("name") or conf_id
+            event.trace.record("config_routed", config_name=conf_name)
+            if not scheduler:
+                logger.error(
+                    f"PipelineScheduler not found for id: {conf_id}, event ignored."
+                )
+                event.trace.record(
+                    "pipeline_end", status="error", error=_MISSING_SCHEDULER_TRACE_ERROR
+                )
+                await send_closing_frame(event, unwinding=True)
+                continue
             with event.trace.context():
                 self._print_event(event, conf_name)
             task = asyncio.create_task(scheduler.execute(event))
             self._pending_tasks[task] = event
             task.add_done_callback(self._on_task_done)
+
+    async def close(self) -> None:
+        """Stop dispatching and let active message pipelines finish cancellation."""
+        self._closed = True
+        dropped: list[AstrMessageEvent] = []
+        while not self.event_queue.empty():
+            event = self.event_queue.get_nowait()
+            event.trace.record("pipeline_end", status="cancelled")
+            dropped.append(event)
+        pending = list(self._pending_tasks.items())
+        for task, _ in pending:
+            task.cancel()
+        try:
+            await asyncio.gather(*(task for task, _ in pending), return_exceptions=True)
+        finally:
+            to_close = [*(event for _, event in pending), *dropped]
+            if to_close:
+                await asyncio.gather(
+                    *(send_closing_frame(event, unwinding=True) for event in to_close),
+                    return_exceptions=True,
+                )
 
     async def stop_platform(self, platform_id: str) -> None:
         """Block queued messages and drain an adapter's active executions.
@@ -96,23 +127,37 @@ class EventBus:
         """
         self.stopped_platforms.add(platform_id)
         retained = []
+        dropped: list[AstrMessageEvent] = []
         while not self.event_queue.empty():
             event = self.event_queue.get_nowait()
-            if event.get_platform_id() == platform_id:
+            if (
+                getattr(event, "targetless", False) is not True
+                and event.get_platform_id() == platform_id
+            ):
                 event.trace.record("pipeline_end", status="cancelled")
+                dropped.append(event)
             else:
                 retained.append(event)
         for event in retained:
             self.event_queue.put_nowait(event)
-        tasks = [
-            task
+        pending = [
+            (task, event)
             for task, event in self._pending_tasks.items()
-            if event.get_platform_id() == platform_id
+            if getattr(event, "targetless", False) is not True
+            and event.get_platform_id() == platform_id
         ]
-        for task in tasks:
+        for task, _ in pending:
             if not task.done():
                 task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            await asyncio.gather(*(task for task, _ in pending), return_exceptions=True)
+        finally:
+            to_close = [*(event for _, event in pending), *dropped]
+            if to_close:
+                await asyncio.gather(
+                    *(send_closing_frame(event, unwinding=True) for event in to_close),
+                    return_exceptions=True,
+                )
         await active_event_registry.stop_platform(platform_id)
 
     def _apply_session_isolation(

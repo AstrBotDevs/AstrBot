@@ -1,4 +1,4 @@
-.chat-markdown.markstream-vue {
+.chat-markdown > .markstream-vue {
   --ms-text-body: 1rem;
   --ms-leading-body: 1.7;
 }
@@ -10,7 +10,7 @@
  * Firefox jump while scrolling back through history. The message list owns
  * its scroll position, so the virtualization saving is not worth the jump.
  */
-.chat-markdown.markstream-vue.markdown-renderer:not(.virtualized):not(
+.chat-markdown > .markstream-vue.markdown-renderer:not(.virtualized):not(
     .virtual-scroll-coordinated
   ) {
   content-visibility: visible;
@@ -18,13 +18,14 @@
 }
 
 @media (min-width: 761px) {
-  .chat-markdown.markstream-vue {
+  .chat-markdown > .markstream-vue {
     --ms-text-body: 0.9375rem;
     --ms-leading-body: 1.75;
   }
 }
 
-.chat-markdown .markstream-vue {
+/* Nested renderers (blockquote, admonition, ...) follow the chat metrics. */
+.chat-markdown > .markstream-vue .markstream-vue {
   --ms-text-body: inherit;
   --ms-leading-body: inherit;
 }
@@ -67,4 +68,19 @@
   border: 0;
   border-top: 1px solid rgba(var(--v-theme-on-surface), 0.1);
   opacity: 1;
+}
+
+/*
+ * These three rules used to live as unscoped `.markdown-content ...` styles in
+ * the layout header, so they hit chat messages too. They are scoped here to
+ * keep chat typography exactly as it was before the Markdown unification.
+ */
+.chat-markdown .heading-node.heading-1 {
+  font-size: 1.3em;
+}
+
+.chat-markdown .list-node {
+  padding-left: 24px;
+  margin-top: 8px;
+  margin-bottom: 8px;
 }

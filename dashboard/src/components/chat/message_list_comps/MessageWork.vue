@@ -70,9 +70,9 @@ const workBlocks = computed(() => {
       response.parts.push(...block.parts);
       continue;
     }
-    // Interactive views remain visible even when more tool output follows them.
+    // Keep interactive views and images visible across tool calls.
     const parts = block.parts.filter((part) => {
-      if (part.type !== "view") return true;
+      if (part.type !== "view" && part.type !== "image") return true;
       response.parts.push(part);
       return false;
     });
