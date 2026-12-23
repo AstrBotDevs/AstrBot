@@ -4,7 +4,7 @@ import time
 import traceback
 from collections.abc import AsyncGenerator
 
-from astrbot.core import file_token_service, html_renderer, logger
+from astrbot.core import file_token_service, logger
 from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.message.components import At, Image, Json, Node, Plain, Record, Reply
 from astrbot.core.message.message_event_result import ResultContentType
@@ -269,17 +269,16 @@ class ResultDecorateStage(Stage):
                     result.chain = new_chain
 
             # TTS
-            tts_provider = (
-                await self.ctx.plugin_manager.context.get_using_tts_provider_async(
-                    event.unified_msg_origin,
-                )
+            context = self.ctx.plugin_manager.context
+            tts_provider = await context.get_using_tts_provider_async(
+                event.unified_msg_origin,
             )
 
             should_tts = (
                 bool(
-                    self.ctx.plugin_manager.context.get_config(
-                        umo=event.unified_msg_origin
-                    )["provider_tts_settings"]["enable"]
+                    context.get_config(umo=event.unified_msg_origin)[
+                        "provider_tts_settings"
+                    ]["enable"]
                 )
                 and result.is_llm_result()
                 and random.random() <= self.tts_trigger_probability
@@ -394,7 +393,7 @@ class ResultDecorateStage(Stage):
                 if plain_str and len(plain_str) > self.t2i_word_threshold:
                     render_start = time.time()
                     try:
-                        url = await html_renderer.render_t2i(
+                        url = await context.html_renderer.render_t2i(
                             plain_str,
                             return_url=True,
                             use_network=self.t2i_use_network,

@@ -19,7 +19,7 @@ import psutil
 from packaging.version import InvalidVersion, Version
 from sqlmodel import col, func, select
 
-from astrbot.core import DEMO_MODE, logger
+from astrbot.core import logger
 from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
     get_process_sandbox_status,
 )
@@ -79,11 +79,13 @@ class StatService:
         core_lifecycle: AstrBotCoreLifecycle,
         config: AstrBotConfig,
         *,
+        demo_mode: bool,
         dashboard_static_folder: str | None = None,
     ) -> None:
         self.db_helper = db_helper
         self.core_lifecycle = core_lifecycle
         self.config = config
+        self.demo_mode = demo_mode
         self.dashboard_static_folder = dashboard_static_folder
         self.storage_cleaner = StorageCleaner(config)
 
@@ -94,7 +96,7 @@ class StatService:
         }
 
     async def restart_core(self) -> None:
-        if DEMO_MODE:
+        if self.demo_mode:
             raise StatServiceError(
                 "You are not permitted to do this operation in demo mode"
             )
@@ -117,7 +119,7 @@ class StatService:
             self.config,
         )
         if password_change_required:
-            return not DEMO_MODE
+            return not self.demo_mode
 
         storage_upgraded = await is_password_storage_upgraded(
             self.db_helper,
@@ -130,7 +132,7 @@ class StatService:
         password = get_dashboard_password_hash(self.config, upgraded=True)
         return (
             username == "astrbot" and is_default_dashboard_password(password)
-        ) and not DEMO_MODE
+        ) and not self.demo_mode
 
     async def get_version(self) -> dict:
         if is_desktop_session_auth_enabled():

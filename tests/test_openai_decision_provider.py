@@ -906,12 +906,11 @@ async def test_provider_manager_loads_and_selects_openai_decision(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_provider_manager_create_update_reload_and_connection_test(monkeypatch):
+async def test_provider_manager_create_update_reload_and_connection_test():
     class SavedConfig(dict):
         save_config = MagicMock()
 
     saved = SavedConfig(provider=[], provider_sources=[], provider_settings={})
-    monkeypatch.setattr("astrbot.core.provider.manager.astrbot_config", saved)
     manager = _manager()
     manager.acm.default_conf = saved
     template = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"][
@@ -932,6 +931,7 @@ async def test_provider_manager_create_update_reload_and_connection_test(monkeyp
         assert created.client.is_closed
         assert reloaded is not created
         assert reloaded.model == "gpt-6-luna-next"
+        assert manager.providers_config == saved["provider"]
         assert reloaded.total_timeout == 3
         assert reloaded.client.headers["Authorization"] == "Bearer sk-b"
         assert manager.curr_decision_provider_inst is reloaded

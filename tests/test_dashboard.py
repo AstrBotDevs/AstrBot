@@ -19,10 +19,10 @@ import pytest
 import pytest_asyncio
 from werkzeug.datastructures import FileStorage
 
-from astrbot.core import LogBroker
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.desktop_runtime import DESKTOP_MANAGED_RESTART_MESSAGE
+from astrbot.core.log import LogBroker
 from astrbot.core.message.interactive_ui import ViewSpec
 from astrbot.core.resource_settings import ResourceRef
 from astrbot.core.skills.skill_manager import SkillInfo
@@ -119,7 +119,7 @@ def test_skills_service_marks_inactive_plugin_skills(monkeypatch):
         lambda: skill_manager,
     )
 
-    result = SkillsService(core_lifecycle).get_skills()
+    result = SkillsService(core_lifecycle, demo_mode=False).get_skills()
 
     assert result["runtime"] == "none"
     skill_manager.list_skills.assert_called_once_with(
@@ -284,8 +284,7 @@ async def core_lifecycle_td(tmp_path_factory, dashboard_test_config):
     tmp_db_path = tmp_path_factory.mktemp("data") / "test_data_v3.db"
     db = SQLiteDatabase(str(tmp_db_path))
     log_broker = LogBroker()
-    core_lifecycle = AstrBotCoreLifecycle(log_broker, db)
-    core_lifecycle.astrbot_config = dashboard_test_config
+    core_lifecycle = AstrBotCoreLifecycle(log_broker, db, dashboard_test_config)
     await core_lifecycle.initialize()
     generated_password = getattr(
         core_lifecycle.astrbot_config,
@@ -3272,7 +3271,8 @@ async def test_do_update(
         mock_update,
     )
     monkeypatch.setattr(
-        "astrbot.dashboard.services.update_service.pip_installer.install",
+        core_lifecycle_td.pip_installer,
+        "install",
         mock_pip_install,
     )
 
@@ -3646,6 +3646,7 @@ async def test_do_update_hides_internal_error_message_in_response_and_progress(
 @pytest.mark.asyncio
 async def test_install_pip_package_returns_generic_error_message(
     app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
     authenticated_header: dict,
     monkeypatch,
 ):
@@ -3656,7 +3657,8 @@ async def test_install_pip_package_returns_generic_error_message(
         raise PipInstallError("install failed", code=2)
 
     monkeypatch.setattr(
-        "astrbot.dashboard.services.update_service.pip_installer.install",
+        core_lifecycle_td.pip_installer,
+        "install",
         mock_pip_install,
     )
 

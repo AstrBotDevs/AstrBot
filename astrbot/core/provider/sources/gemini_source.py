@@ -16,10 +16,8 @@ from google.genai.errors import APIError
 import astrbot.core.message.components as Comp
 from astrbot import logger
 from astrbot.api.provider import Provider
-from astrbot.core import astrbot_config
 from astrbot.core.agent.message import AudioURLPart, ContentPart, ImageURLPart, TextPart
 from astrbot.core.exceptions import EmptyModelOutputError
-from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
 from astrbot.core.provider.func_tool_manager import ToolSet
@@ -61,6 +59,8 @@ _SERVER_SIDE_PART_ATTRS = (
     "executable_code",
     "code_execution_result",
 )
+
+_THOUGHT_SIGNATURE_BYPASS = b"skip_thought_signature_validator"
 
 _GEMINI_MODEL_ID_RE = re.compile(r"(?<![a-z0-9])gemini-\d.*")
 
@@ -131,6 +131,29 @@ class ProviderGoogleGenAI(Provider):
         self._init_client()
         self.set_model(provider_config.get("model", "unknown"))
         self._init_safety_settings()
+
+    def _get_replay_endpoint(self) -> str:
+        """Return the effective Gemini endpoint URL for replay origin scoping."""
+        client = getattr(self, "client", None)
+        api_client = (
+            getattr(client, "_api_client", None) if client is not None else None
+        )
+        http_options = (
+            getattr(api_client, "_http_options", None)
+            if api_client is not None
+            else None
+        )
+        sdk_base_url = (
+            getattr(http_options, "base_url", None)
+            if http_options is not None
+            else None
+        )
+        return str(
+            sdk_base_url
+            or getattr(self, "api_base", None)
+            or (getattr(self, "provider_config", None) or {}).get("api_base")
+            or "https://generativelanguage.googleapis.com"
+        )
 
     def _init_client(self) -> None:
         """初始化Gemini客户端"""
@@ -226,6 +249,8 @@ class ProviderGoogleGenAI(Provider):
         system_instruction: str | None = None,
         modalities: list[str] | None = None,
         conversation_id: str | None = None,
+        *,
+        streaming: bool = False,
     ) -> types.GenerateContentConfig:
         """Build the shared generation config for regular and streaming requests.
 
@@ -236,6 +261,7 @@ class ProviderGoogleGenAI(Provider):
             system_instruction: System prompt for the request.
             modalities: Requested response modalities.
             conversation_id: Conversation ID sent through request-scoped headers.
+            streaming: Whether the caller is issuing a streaming API request.
 
         Returns:
             SDK config with explicit generation parameters and adapter settings.
@@ -251,15 +277,9 @@ class ProviderGoogleGenAI(Provider):
         if not modalities or is_gemini_4:
             modalities = ["TEXT"]
 
-        # 流式输出不支持图片模态
-        if (
-            self.provider_settings.get("streaming_response", False)
-            and "IMAGE" in modalities
-        ):
-            logger.warning(
-                "Streaming responses do not support IMAGE modality, falling back to TEXT modality."
-            )
-            modalities = ["TEXT"]
+        # Streaming requests do not support IMAGE modality.
+        if streaming and "IMAGE" in modalities:
+            raise ValueError("Streaming requests do not support IMAGE modality.")
 
         tool_list: list[types.Tool] | None = []
         if self.provider_config.get("gm_native_coderunner", False):
@@ -453,17 +473,47 @@ class ProviderGoogleGenAI(Provider):
             else:
                 contents.append(content_cls(parts=part))
 
-        model = _normalize_gemini_model_name(payloads.get("model", ""))
+        effective_model = self._resolve_replay_model(payloads.get("model"))
+        replay_origin = self.get_replay_origin(model=effective_model)
+        model = _normalize_gemini_model_name(effective_model)
         version = re.match(r"gemini-(\d+)(?:[.-]|$)", model)
-        native_tool_images = model == "gemini-helium" or (
+        is_gemini_3_plus = model == "gemini-helium" or (
             version is not None and int(version[1]) >= 3
         )
+        native_tool_images = is_gemini_3_plus
         # Parallel calls to the same tool may lack distinct call IDs. The runner
         # records the producing response's position when it reads each image.
         tool_responses: dict[int, types.FunctionResponse] = {}
         gemini_contents: list[types.Content] = []
         tool_call_names: dict[str, str] = {}
         messages = payloads["messages"]
+
+        def _is_tool_image_continuation(msg: dict) -> bool:
+            if msg.get("role") != "user":
+                return False
+            if msg.get("_turn_continuation"):
+                return True
+            msg_content = msg.get("content")
+            return (
+                isinstance(msg_content, list)
+                and bool(msg_content)
+                and all(
+                    isinstance(item, dict)
+                    and item.get("type") == "image_url"
+                    and isinstance(item.get("image_url"), dict)
+                    and item["image_url"].get("tool_result_index") is not None
+                    for item in msg_content
+                )
+            )
+
+        last_user_index = max(
+            (
+                i
+                for i, m in enumerate(messages)
+                if m.get("role") == "user" and not _is_tool_image_continuation(m)
+            ),
+            default=-1,
+        )
         for message_index, message in enumerate(messages):
             role, content = message["role"], message.get("content")
 
@@ -520,7 +570,17 @@ class ProviderGoogleGenAI(Provider):
                 if "tool_calls" in message:
                     for tool in message["tool_calls"]:
                         extra_content = tool.get("extra_content") or {}
-                        google_extra = extra_content.get("google") or {}
+                        raw_google_extra = (
+                            extra_content.get("google")
+                            if isinstance(extra_content, dict)
+                            else None
+                        )
+                        google_extra = (
+                            raw_google_extra
+                            if isinstance(raw_google_extra, dict)
+                            and raw_google_extra.get("replay_origin") == replay_origin
+                            else {}
+                        )
                         function_name = tool["function"]["name"]
                         tool_id = tool.get("id")
                         if tool_id:
@@ -553,9 +613,26 @@ class ProviderGoogleGenAI(Provider):
                         # for more info about thought_signature, see:
                         # https://ai.google.dev/gemini-api/docs/thought-signatures
                         ts_bs64 = google_extra.get("thought_signature")
-                        if ts_bs64:
-                            part.thought_signature = base64.b64decode(ts_bs64)
+                        if ts_bs64 and isinstance(ts_bs64, str):
+                            try:
+                                part.thought_signature = base64.b64decode(
+                                    ts_bs64, validate=True
+                                )
+                            except Exception as e:
+                                logger.warning(
+                                    "Failed to decode google gemini tool thought signature: %s",
+                                    e,
+                                    exc_info=True,
+                                )
                         tool_parts.append(part)
+
+                    if is_gemini_3_plus and message_index > last_user_index:
+                        first_fc = next(
+                            (p for p in tool_parts if p.function_call is not None),
+                            None,
+                        )
+                        if first_fc is not None and first_fc.thought_signature is None:
+                            first_fc.thought_signature = _THOUGHT_SIGNATURE_BYPASS
 
                 if isinstance(content, str):
                     if content:
@@ -566,13 +643,18 @@ class ProviderGoogleGenAI(Provider):
                     for part in content:
                         # for most cases, assistant content only contains two parts: think and text
                         if part.get("type") == "think":
-                            thinking_signature = part.get("encrypted") or None
+                            if part.get("replay_origin") == replay_origin:
+                                raw_sig = part.get("encrypted")
+                                if isinstance(raw_sig, str) and raw_sig:
+                                    thinking_signature = raw_sig
                         else:
                             text += str(part.get("text"))
 
-                    if thinking_signature and isinstance(thinking_signature, str):
+                    if thinking_signature:
                         try:
-                            thinking_signature = base64.b64decode(thinking_signature)
+                            thinking_signature = base64.b64decode(
+                                thinking_signature, validate=True
+                            )
                         except Exception as e:
                             logger.warning(
                                 f"Failed to decode google gemini thinking signature: {e}",
@@ -750,6 +832,7 @@ class ProviderGoogleGenAI(Provider):
         llm_response: LLMResponse,
         *,
         validate_output: bool = True,
+        replay_origin: str | None = None,
     ) -> MessageChain:
         """处理内容部分并构建消息链"""
         if not candidate.content:
@@ -798,21 +881,15 @@ class ProviderGoogleGenAI(Provider):
         chain = []
         part: types.Part
 
-        # 暂时这样Fallback
+        # Include a text fallback for image-only responses.
         if all(
             part.inline_data
             and part.inline_data.mime_type
             and part.inline_data.mime_type.startswith("image/")
             for part in result_parts
         ):
-            chain.append(
-                Comp.Plain(
-                    translate(
-                        "gemini_image_fallback",
-                        locale=get_config_locale(astrbot_config),
-                    )
-                )
-            )
+            chain.append(Comp.Plain("Here is the image."))
+        origin = replay_origin or self.get_replay_origin()
         server_side_parts: list[dict] = []
         for part in result_parts:
             # Skip thinking parts — their text is already captured via
@@ -837,7 +914,10 @@ class ProviderGoogleGenAI(Provider):
                 if part.thought_signature:
                     ts_bs64 = base64.b64encode(part.thought_signature).decode("utf-8")
                     llm_response.tools_call_extra_content[tool_call_id] = {
-                        "google": {"thought_signature": ts_bs64}
+                        "google": {
+                            "thought_signature": ts_bs64,
+                            "replay_origin": origin,
+                        }
                     }
 
             if (
@@ -855,12 +935,14 @@ class ProviderGoogleGenAI(Provider):
             elif ts := part.thought_signature:
                 # Only keep the last thinking signature from non-server-side parts.
                 llm_response.reasoning_signature = base64.b64encode(ts).decode("utf-8")
+                llm_response.replay_origin = origin
 
         # Store server-side parts on the first custom tool call for replay.
         if server_side_parts and llm_response.tools_call_ids:
             google_extra = llm_response.tools_call_extra_content.setdefault(
                 llm_response.tools_call_ids[0], {}
             ).setdefault("google", {})
+            google_extra["replay_origin"] = origin
             google_extra["server_parts"] = [
                 *server_side_parts,
                 *(google_extra.get("server_parts") or []),
@@ -894,6 +976,7 @@ class ProviderGoogleGenAI(Provider):
         )
 
         model = payloads.get("model", self.get_model())
+        replay_origin = self.get_replay_origin(model=model)
 
         modalities = ["TEXT"]
         if self.provider_config.get("gm_resp_image_modal", False):
@@ -912,6 +995,7 @@ class ProviderGoogleGenAI(Provider):
                     system_instruction,
                     modalities,
                     conversation_id,
+                    streaming=False,
                 )
                 async with chat_request(
                     self,
@@ -981,6 +1065,7 @@ class ProviderGoogleGenAI(Provider):
         llm_response.result_chain = self._process_content_parts(
             result.candidates[0],
             llm_response,
+            replay_origin=replay_origin,
         )
         self._collect_web_search_sources(
             result.candidates[0],
@@ -1014,6 +1099,7 @@ class ProviderGoogleGenAI(Provider):
             None,
         )
         model = payloads.get("model", self.get_model())
+        replay_origin = self.get_replay_origin(model=model)
         conversation = await self._prepare_conversation(payloads)
 
         # Accumulate the complete response text for the final response
@@ -1037,6 +1123,7 @@ class ProviderGoogleGenAI(Provider):
                         payloads.get("tool_choice", "auto"),
                         system_instruction,
                         conversation_id=conversation_id,
+                        streaming=True,
                     )
                     result, request = await request_stack.enter_async_context(
                         chat_request(
@@ -1101,12 +1188,14 @@ class ProviderGoogleGenAI(Provider):
                         chunk.candidates[0],
                         llm_response,
                         validate_output=False,
+                        replay_origin=replay_origin,
                     )
                     # Prepend earlier server-side parts so replay keeps response order.
                     if pending_server_side_parts and llm_response.tools_call_ids:
                         google_extra = llm_response.tools_call_extra_content.setdefault(
                             llm_response.tools_call_ids[0], {}
                         ).setdefault("google", {})
+                        google_extra["replay_origin"] = replay_origin
                         google_extra["server_parts"] = [
                             *pending_server_side_parts,
                             *(google_extra.get("server_parts") or []),
@@ -1168,6 +1257,7 @@ class ProviderGoogleGenAI(Provider):
                             chunk.candidates[0],
                             final_response,
                             validate_output=False,
+                            replay_origin=replay_origin,
                         )
                         final_response.id = chunk.response_id
                     finished = True
@@ -1282,6 +1372,12 @@ class ProviderGoogleGenAI(Provider):
 
         raise Exception("Gemini request failed.")
 
+    def supports_streaming_request(self) -> bool:
+        """Return False when image response modality is enabled."""
+        if self.provider_config.get("gm_resp_image_modal", False):
+            return False
+        return super().supports_streaming_request()
+
     async def text_chat_stream(
         self,
         prompt=None,
@@ -1299,6 +1395,11 @@ class ProviderGoogleGenAI(Provider):
         extra_user_content_parts=None,
         **kwargs,
     ) -> AsyncGenerator[LLMResponse, None]:
+        if self.provider_config.get("gm_resp_image_modal", False):
+            raise NotImplementedError(
+                "Gemini image response modality (gm_resp_image_modal) does not "
+                "support streaming requests; use text_chat() instead."
+            )
         conversation_id = kwargs.pop("conversation_id", None)
         if contexts is None:
             contexts = []

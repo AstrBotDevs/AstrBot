@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from astrbot.core import logger, pip_installer
+from astrbot.core import logger
 from astrbot.core.config.default import VERSION
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.dashboard_assets import get_dashboard_version
@@ -17,14 +17,11 @@ from astrbot.core.desktop_runtime import (
     is_desktop_managed_backend,
 )
 from astrbot.core.updater import AstrBotUpdater, UpdateProgress
+from astrbot.core.utils.pip_installer import PipInstaller
 
 
 async def call_get_dashboard_version(*args, **kwargs):
     return await get_dashboard_version(*args, **kwargs)
-
-
-async def call_pip_install(*args, **kwargs):
-    return await pip_installer.install(*args, **kwargs)
 
 
 @dataclass
@@ -48,7 +45,7 @@ class UpdateService:
         core_lifecycle: AstrBotCoreLifecycle,
         *,
         get_dashboard_version_func: Callable[..., Awaitable[str | None]],
-        pip_install_func: Callable[..., Awaitable[Any]],
+        pip_installer: PipInstaller,
         demo_mode: bool,
         clear_site_data_headers: dict,
         dashboard_static_folder: str | None = None,
@@ -56,7 +53,7 @@ class UpdateService:
         self._updater = astrbot_updater
         self.core_lifecycle = core_lifecycle
         self.get_dashboard_version = get_dashboard_version_func
-        self.pip_install = pip_install_func
+        self.pip_installer = pip_installer
         self.demo_mode = demo_mode
         self.clear_site_data_headers = clear_site_data_headers
         self.dashboard_static_folder = dashboard_static_folder
@@ -232,7 +229,7 @@ class UpdateService:
             )
             logger.info("Updating dependencies...")
             try:
-                await self.pip_install(
+                await self.pip_installer.install(
                     requirements_path="requirements.txt",
                     bypass_core_constraints=True,
                 )
@@ -316,7 +313,7 @@ class UpdateService:
         if not package:
             raise UpdateServiceError("缺少参数 package 或不合法。")
         try:
-            await self.pip_install(package, mirror=mirror)
+            await self.pip_installer.install(package, mirror=mirror)
             return UpdateServiceResult(message="安装成功。")
         except Exception as exc:
             logger.error(f"/api/update_pip: {traceback.format_exc()}")

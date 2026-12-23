@@ -2,7 +2,7 @@ from typing import Any, TypeVar
 
 from pydantic import JsonValue, TypeAdapter
 
-from astrbot.core import sp
+from astrbot.core.storage import sp
 
 SUPPORTED_VALUE_TYPES = int | float | str | bytes | bool | dict | list | None
 _VT = TypeVar("_VT")

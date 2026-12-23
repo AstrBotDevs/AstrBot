@@ -608,6 +608,7 @@ async def test_gemini_stream_collects_grounding_sources_across_chunks(
 
 @pytest.mark.asyncio
 async def test_prepare_conversation_pairs_reused_ids_and_replays_tool_parts(provider):
+    origin = provider.get_replay_origin()
     messages: list[dict[str, object]] = [{"role": "user", "content": "start"}]
     for name in ("first", "second"):
         messages.extend(
@@ -621,6 +622,7 @@ async def test_prepare_conversation_pairs_reused_ids_and_replays_tool_parts(prov
                             "function": {"name": name, "arguments": "{}"},
                             "extra_content": {
                                 "google": {
+                                    "replay_origin": origin,
                                     "server_parts": [{"text": "server output"}],
                                     "thought_signature": "c2ln",
                                 }
@@ -722,7 +724,8 @@ async def test_gemini_thinking_usage_preserves_context_estimate(
     )
     async for _ in runner.step_until_done(3):
         pass
-    last_call = (stream_query if streaming else query).call_args
+    # Requests are always streamed upstream, even for non-streaming output.
+    last_call = stream_query.call_args
     sent_contents = last_call.kwargs["contents"]
     assert any(
         part.text == "Previous question"
@@ -753,4 +756,280 @@ async def test_gemini_prepare_conversation_skips_undownloadable_images(
     with pytest.raises(RuntimeError, match="boom"):
         await provider._prepare_conversation(
             {"messages": [{"role": "user", "content": [img]}]}
+        )
+
+
+@pytest.mark.asyncio
+async def test_gemini_isolates_foreign_legacy_and_malformed_signatures(provider):
+    origin = provider.get_replay_origin()
+    other_origin = provider.get_replay_origin(model="gemini-3.5-pro")
+    contents = await provider._prepare_conversation(
+        {
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "think",
+                            "think": "foreign",
+                            "encrypted": "c2ln",
+                            "replay_origin": other_origin,
+                        },
+                        {"type": "text", "text": "one"},
+                    ],
+                    "tool_calls": [
+                        {
+                            "id": "call_bad_b64",
+                            "function": {"name": "lookup", "arguments": "{}"},
+                            "extra_content": {
+                                "google": {
+                                    "replay_origin": origin,
+                                    "thought_signature": "not-valid-base64!!!",
+                                }
+                            },
+                        }
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "call_bad_b64", "content": "ok"},
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "think",
+                            "think": "legacy",
+                            "encrypted": "c2ln",
+                        },
+                        {"type": "text", "text": "two"},
+                    ],
+                    "tool_calls": [
+                        {
+                            "id": "call_foreign_server",
+                            "function": {"name": "lookup", "arguments": "{}"},
+                            "extra_content": {
+                                "google": {
+                                    "replay_origin": other_origin,
+                                    "server_parts": [{"text": "foreign server"}],
+                                    "thought_signature": "c2ln",
+                                }
+                            },
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_foreign_server",
+                    "content": "ok",
+                },
+                {"role": "user", "content": "follow-up"},
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "think",
+                            "think": "own",
+                            "encrypted": "c2ln",
+                            "replay_origin": origin,
+                        },
+                        {"type": "text", "text": "three"},
+                    ],
+                },
+            ]
+        }
+    )
+
+    # First assistant turn (completed before follow-up user turn): foreign think sig
+    # dropped, malformed b64 tool sig ignored without raising.
+    first_parts = contents[1].parts
+    assert first_parts is not None
+    assert first_parts[0].text == "one"
+    assert first_parts[0].thought_signature is None
+    assert first_parts[1].function_call is not None
+    assert first_parts[1].thought_signature is None
+
+    # Second assistant turn (completed): legacy think sig and foreign server_parts/tool sig dropped.
+    second_parts = contents[3].parts
+    assert second_parts is not None
+    assert [p.text for p in second_parts if p.text] == ["two"]
+    assert all(p.thought_signature is None for p in second_parts)
+
+    # Third assistant turn: matching origin signature preserved.
+    third_parts = contents[5].parts
+    assert third_parts is not None
+    assert third_parts[0].thought_signature == b"sig"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "expect_bypass"),
+    [
+        ("gemini-3.8-flash", True),
+        ("gemini-2.5-pro", False),
+    ],
+)
+async def test_gemini_bypass_sentinel_applies_only_to_active_gemini_3_first_call(
+    provider, model, expect_bypass
+):
+    provider.model_name = model
+    contents = await provider._prepare_conversation(
+        {
+            "model": model,
+            "messages": [
+                {"role": "user", "content": "turn 1"},
+                {
+                    "role": "assistant",
+                    "content": [],
+                    "tool_calls": [
+                        {"id": "old_call", "function": {"name": "a", "arguments": "{}"}}
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "old_call", "content": "r0"},
+                {"role": "user", "content": "turn 2"},
+                {
+                    "role": "assistant",
+                    "content": [],
+                    "tool_calls": [
+                        {"id": "c1", "function": {"name": "a", "arguments": "{}"}},
+                        {"id": "c2", "function": {"name": "b", "arguments": "{}"}},
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "c1", "content": "r1"},
+                {"role": "tool", "tool_call_id": "c2", "content": "r2"},
+            ],
+        }
+    )
+
+    # Earlier completed turn never gets bypass sentinel.
+    assert contents[1].parts[0].thought_signature is None
+    # Active turn (merged after user turn 2 inside contents[2]): only the first function call gets bypass on Gemini 3+.
+    active_parts = contents[3].parts
+    assert active_parts is not None
+    expected_first = b"skip_thought_signature_validator" if expect_bypass else None
+    assert active_parts[0].function_call is not None
+    assert active_parts[0].thought_signature == expected_first
+    assert active_parts[1].function_call is not None
+    assert active_parts[1].thought_signature is None
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_server_parts_only_stamps_replay_origin(
+    streaming_provider, monkeypatch
+):
+    streaming_provider.api_keys = ["unused"]
+    server_part = types.Part(
+        executable_code=types.ExecutableCode(
+            language=types.Language.PYTHON, code="print(1)"
+        )
+    )
+    fc_part = types.Part(
+        function_call=types.FunctionCall(id="fc_1", name="run", args={})
+    )
+    responses = await _drain_gemini_stream(
+        streaming_provider,
+        monkeypatch,
+        [
+            _gemini_stream_chunk(server_part),
+            _gemini_stream_chunk(fc_part),
+        ],
+    )
+
+    final = responses[-1]
+    google_extra = final.tools_call_extra_content["fc_1"]["google"]
+    assert google_extra["replay_origin"] == streaming_provider.get_replay_origin(
+        model="gemini-3.8-flash"
+    )
+    assert google_extra["server_parts"]
+
+
+@pytest.mark.asyncio
+async def test_gemini_tool_image_continuation_keeps_bypass_sentinel_on_active_call(
+    provider,
+):
+    provider.model_name = "gemini-3.5-flash"
+    contents = await provider._prepare_conversation(
+        {
+            "model": "gemini-3.5-flash",
+            "messages": [
+                {"role": "user", "content": "capture screen"},
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_img",
+                            "function": {"name": "capture_screen", "arguments": "{}"},
+                        }
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "call_img", "content": "captured"},
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": "data:image/png;base64,AAAA",
+                                "tool_result_index": 0,
+                            },
+                        }
+                    ],
+                },
+            ],
+        }
+    )
+
+    active_parts = contents[1].parts
+    assert active_parts is not None
+    assert active_parts[0].function_call is not None
+    assert active_parts[0].thought_signature == b"skip_thought_signature_validator"
+
+
+@pytest.mark.asyncio
+async def test_gemini_image_modal_disables_streaming_request_and_routes_via_runner(
+    provider,
+):
+    assert provider.supports_streaming_request() is True
+    provider.provider_config = {"gm_resp_image_modal": True}
+    assert provider.supports_streaming_request() is False
+
+    with pytest.raises(NotImplementedError):
+        async for _ in provider.text_chat_stream(prompt="draw"):
+            pass
+
+    expected = LLMResponse(role="assistant", completion_text="image answer")
+    provider.text_chat = AsyncMock(return_value=expected)
+    runner = ToolLoopAgentRunner()
+    await runner.reset(
+        provider=provider,
+        request=ProviderRequest(prompt="draw"),
+        run_context=ContextWrapper(context=None),
+        tool_executor=SimpleNamespace(),  # type: ignore[arg-type]
+        agent_hooks=BaseAgentRunHooks(),
+        streaming=True,
+    )
+    events = [event async for event in runner.step_until_done(2)]
+
+    provider.text_chat.assert_awaited_once()
+    assert runner.final_llm_resp == expected
+    started = [event for event in events if event.type == "request.started"]
+    assert started and started[0].streaming is False
+
+
+@pytest.mark.asyncio
+async def test_gemini_image_modal_ignores_downstream_streaming_response(provider):
+    provider.provider_settings = {"streaming_response": True}
+    provider.provider_config = {"gm_resp_image_modal": True}
+
+    non_stream_config = await provider._prepare_query_config(
+        {"model": "gemini-2.5-flash"},
+        modalities=["TEXT", "IMAGE"],
+        streaming=False,
+    )
+
+    assert non_stream_config.response_modalities == ["TEXT", "IMAGE"]
+    with pytest.raises(ValueError, match="IMAGE"):
+        await provider._prepare_query_config(
+            {"model": "gemini-2.5-flash"},
+            modalities=["TEXT", "IMAGE"],
+            streaming=True,
         )

@@ -9,6 +9,8 @@
 - Bot Token：在 Discord 创建 App 后获取的 Token（见下文）
 - Discord 代理地址：如果你需要使用代理访问 Discord，可以在这里填写代理地址（可选）
 - 是否自动将插件指令注册为 Discord 斜杠指令：勾选后，AstrBot 会自动将已安装插件中的指令注册为 Discord 斜杠指令，方便用户使用。
+- Discord 活动名称：可选，设置机器人在 Discord 中展示的状态名称，留空则不显示。
+- 允许接收机器人消息：可选，打开后会接收其他 Discord 机器人发来的消息（默认关闭）。
 
 ## 在 Discord 创建 App
 
