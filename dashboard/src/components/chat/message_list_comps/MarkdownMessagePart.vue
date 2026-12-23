@@ -13,13 +13,16 @@
 import { computed, provide } from "vue";
 import MarkdownContent from "@/components/shared/MarkdownContent.vue";
 
-const props = defineProps<{
-  content: string;
-  refs: { used?: Array<Record<string, unknown>> } | null;
-  isDark: boolean;
-  customHtmlTags: string[];
-  isStreaming?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    content: string;
+    refs?: { used?: Array<Record<string, unknown>> } | null;
+    isDark?: boolean;
+    customHtmlTags?: string[];
+    isStreaming?: boolean;
+  }>(),
+  { isDark: undefined },
+);
 
 const refsByIndex = computed(() => {
   const messageRefs = props.refs;
@@ -35,3 +38,5 @@ const refsByIndex = computed(() => {
 
 provide("webSearchResults", () => refsByIndex.value);
 </script>
+
+<style lang="scss" scoped src="./chatMarkdown.scss"></style>

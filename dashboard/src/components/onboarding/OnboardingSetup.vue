@@ -375,6 +375,7 @@
 
         <ChatInput
           v-if="modelReady"
+          class="input-area--floating"
           ref="inputRef"
           v-model:prompt="draft"
           :staged-images-url="[]"
@@ -1080,15 +1081,8 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 }
 
 .stream-chat-segment {
+  --chat-message-gap: var(--astrbot-space-5);
   animation: message-spring-up 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.stream-chat-segment :deep(.chat-message-list) {
-  padding: 0;
-}
-
-.stream-chat-segment :deep(.messages-list) {
-  gap: var(--astrbot-space-5);
 }
 
 .trial-reply-actions {
@@ -1293,20 +1287,6 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
   text-transform: none;
   letter-spacing: 0;
   border-radius: var(--astrbot-radius-pill);
-}
-
-.composer-shell :deep(.input-area) {
-  position: relative;
-  z-index: 1;
-  padding-top: 0;
-  padding-inline: 0;
-  border-top: 0;
-  pointer-events: none;
-  background: transparent;
-}
-
-.composer-shell :deep(.input-container) {
-  pointer-events: auto;
 }
 
 .float-pop-enter-active {

@@ -72,6 +72,14 @@ const toggleExpanded = () => {
   border-left-color: rgba(255, 255, 255, 0.15);
 }
 
+.tool-call-item--compact .tool-call-inline-details {
+  padding-left: var(--astrbot-space-6);
+  padding-right: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
 .tool-call-fade-enter-active,
 .tool-call-fade-leave-active {
   transition: opacity 0.1s ease;

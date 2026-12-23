@@ -135,5 +135,4 @@ function handleAnchorClick(event: MouseEvent) {
 
 <style lang="scss" scoped>
 @use "./markdownContent";
-@use "../chat/chatMarkdown";
 </style>

@@ -313,11 +313,10 @@ async function navigateTabs(event: KeyboardEvent, id: string) {
 </script>
 
 <style lang="scss" scoped>
+@use "./workbench";
+
 .chat-workbench {
-  --chat-side-panel-width: var(
-    --astrbot-workbench-width,
-    clamp(360px, 44vw, 780px)
-  );
+  --chat-side-panel-width: #{workbench.$width};
   width: var(--chat-side-panel-width);
   height: 100%;
   position: relative;

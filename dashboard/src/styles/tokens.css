@@ -51,6 +51,7 @@
   --astrbot-popover-shadow: 0 8px 24px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.08);
 
   --astrbot-toolbar-height: 42px;
+  --astrbot-workbench-default-width: clamp(360px, 44vw, 780px);
   --astrbot-chrome-bg: #f2f2f7;
   --astrbot-scrollbar-track: transparent;
 }
@@ -94,13 +95,4 @@ html[data-astrbot-desktop-platform="macos"] {
 
 html[data-astrbot-desktop-platform="macos"] .v-application.v-theme--PurpleThemeDark {
   --astrbot-vibrancy-tint: rgba(26, 26, 26, 0.92);
-}
-
-/* Resolve the width where each side of the workbench receives its sidebar offset. */
-.chat-ui,
-.top-header {
-  --astrbot-workbench-width: min(
-    var(--astrbot-workbench-preferred-width, clamp(360px, 44vw, 780px)),
-    max(320px, calc(100vw - var(--astrbot-chat-sidebar-width, 0px) - 326px))
-  );
 }

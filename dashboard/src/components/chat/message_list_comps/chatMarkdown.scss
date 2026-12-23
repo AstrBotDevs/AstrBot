@@ -29,6 +29,10 @@
     --ms-leading-body: inherit;
   }
 
+  :deep(.paragraph-node) {
+    margin-block: var(--chat-paragraph-gap, var(--ms-flow-paragraph-y));
+  }
+
   :deep(table.table-node) {
     --ms-text-body: 0.875rem;
     --ms-leading-body: 1.5;

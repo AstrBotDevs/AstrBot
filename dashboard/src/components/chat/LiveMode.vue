@@ -592,22 +592,6 @@ onBeforeUnmount(() => {
     position: relative;
 }
 
-.orb-overlay {
-    position: absolute;
-    /* 绝对定位，覆盖在 Orb 上 */
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    z-index: 20;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    pointer-events: none;
-    width: 100%;
-    height: 100%;
-}
-
 .explosion-wave {
     position: absolute;
     top: 50%;

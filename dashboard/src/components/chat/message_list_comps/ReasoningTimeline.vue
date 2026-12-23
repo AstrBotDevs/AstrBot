@@ -26,14 +26,13 @@
               "
             ></button>
             <div class="thought-clip overflow-hidden">
-              <MarkdownContent
+              <MarkdownMessagePart
                 :content="entry.think"
-                custom-id="chat-message"
-                class="chat-markdown reasoning-text markdown-content"
+                class="reasoning-text"
                 :aria-hidden="!expandedThoughts[entry.key]"
                 :inert="expandedThoughts[entry.key] ? undefined : ''"
                 :is-dark="isDark"
-                :streaming="isStreaming"
+                :is-streaming="isStreaming"
                 :style="{
                   '--ms-text-body': '13.5px',
                   '--ms-leading-body': '22px',
@@ -53,7 +52,11 @@
         </div>
 
         <div v-else-if="entry.tool" class="reasoning-tool-call-block">
-          <ToolCallItem v-if="isIPythonToolCall(entry.tool)" :is-dark="isDark">
+          <ToolCallItem
+            v-if="isIPythonToolCall(entry.tool)"
+            class="tool-call-item--compact"
+            :is-dark="isDark"
+          >
             <template #label>
               <CodeXml :size="16" aria-hidden="true" />
               <span>{{ entry.tool.name || "python" }}</span>
@@ -70,7 +73,12 @@
               />
             </template>
           </ToolCallItem>
-          <ToolCallCard v-else :tool-call="entry.tool" :is-dark="isDark" />
+          <ToolCallCard
+            v-else
+            class="tool-call-card--compact"
+            :tool-call="entry.tool"
+            :is-dark="isDark"
+          />
         </div>
       </div>
     </div>
@@ -81,7 +89,7 @@
 import { computed, reactive } from "vue";
 import { MessageCircleMore, CodeXml } from "@lucide/vue";
 import ProcessChevron from "./ProcessChevron.vue";
-import MarkdownContent from "@/components/shared/MarkdownContent.vue";
+import MarkdownMessagePart from "./MarkdownMessagePart.vue";
 import IPythonToolBlock from "@/components/chat/message_list_comps/IPythonToolBlock.vue";
 import ToolCallCard from "@/components/chat/message_list_comps/ToolCallCard.vue";
 import ToolCallItem from "@/components/chat/message_list_comps/ToolCallItem.vue";
@@ -204,6 +212,13 @@ function parseJsonSafe(value: unknown) {
   line-height: 1.62;
 }
 
+.thought-item,
+.reasoning-tool-call-block > .tool-call-card--compact,
+.reasoning-tool-call-block > .tool-call-item--compact {
+  font-size: 13.5px;
+  line-height: 1.56;
+}
+
 .thought-item {
   display: grid;
   width: fit-content;
@@ -212,8 +227,6 @@ function parseJsonSafe(value: unknown) {
   align-items: start;
   column-gap: var(--astrbot-space-2);
   margin: var(--astrbot-space-0-5) 0;
-  font-size: 13.5px;
-  line-height: 1.56;
   color: rgba(var(--v-theme-on-surface), 0.7);
 }
 
@@ -260,6 +273,7 @@ function parseJsonSafe(value: unknown) {
 }
 
 .reasoning-tool-call-block {
+  --tool-detail-font-size: 12.5px;
   font-style: normal;
 }
 
@@ -275,45 +289,12 @@ function parseJsonSafe(value: unknown) {
   margin-top: 0;
 }
 
-.reasoning-step :deep(.tool-call-card) {
-  margin: var(--astrbot-space-0-5) 0;
-}
-
-.reasoning-step :deep(.tool-call-card),
-.reasoning-step :deep(.tool-call-item),
-.reasoning-step :deep(.ipython-tool-block) {
-  font-size: 13.5px;
-  line-height: 1.56;
-}
-
-.reasoning-step :deep(.tool-call-card .detail-label) {
-  font-size: 11.5px;
-}
-
-.reasoning-step :deep(.tool-call-card .detail-value),
-.reasoning-step :deep(.ipython-tool-block .code-highlighted),
-.reasoning-step :deep(.ipython-tool-block .code-fallback),
-.reasoning-step :deep(.ipython-tool-block .result-label),
-.reasoning-step :deep(.ipython-tool-block .result-content) {
-  font-size: 12.5px;
-}
-
 .tool-call-inline-status {
+  display: var(--tool-status-display, inline);
   margin-left: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.48);
 }
-/* Align details with the label text to the right of each leading icon. */
-.reasoning-step :deep(.tool-call-details),
-.reasoning-step :deep(.tool-call-inline-details) {
-  padding-left: var(--astrbot-space-6);
-  padding-right: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-.reasoning-step :deep(.tool-call-inline-details) {
-  padding-left: var(--astrbot-space-6);
-}
+
 @media (prefers-reduced-motion: reduce) {
   .thought-copy {
     position: relative;

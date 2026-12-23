@@ -328,8 +328,7 @@ html:not([data-astrbot-desktop-platform='macos']) .v-application.v-theme--Purple
 }
 
 /* Navigation lists inherit the shared shell background. */
-.dashboard-layout :deep(.leftSidebar .v-list),
-.dashboard-layout :deep(.chat-sidebar .v-list) {
+.dashboard-layout :deep(.leftSidebar .v-list) {
   background: transparent !important;
 }
 </style>

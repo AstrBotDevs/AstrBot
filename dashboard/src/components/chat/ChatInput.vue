@@ -1067,10 +1067,17 @@ defineExpose({
 
 <style lang="scss" scoped>
 .input-area {
-  padding: 0 var(--astrbot-space-4);
-  background-color: transparent;
   position: relative;
-  border-top: 1px solid var(--astrbot-color-border);
+}
+
+/* The empty space beside a floating composer must let the message list scroll. */
+.input-area--floating {
+  z-index: 1;
+  pointer-events: none;
+
+  .input-container {
+    pointer-events: auto;
+  }
 }
 
 .input-action-btn,
@@ -1129,6 +1136,7 @@ defineExpose({
 }
 
 .input-container {
+  transition: var(--chat-content-transition, initial);
   width: var(--chat-content-width, 76%);
   max-width: var(--chat-content-max-width, 760px);
   margin: 0 auto;
@@ -1215,12 +1223,6 @@ defineExpose({
   align-items: center;
   gap: var(--astrbot-space-2);
   margin-top: 0 !important;
-}
-
-.input-right-actions :deep(.provider-chip) {
-  height: 28px !important;
-  min-height: 28px !important;
-  border-radius: var(--astrbot-radius-pill) !important;
 }
 
 .reply-preview {
@@ -1491,7 +1493,6 @@ defineExpose({
 @media (max-width: 768px) {
   .input-area {
     padding: var(--astrbot-space-2) 0 0 !important;
-    border-top: 0;
   }
 
   .input-container {
@@ -1519,16 +1520,6 @@ defineExpose({
   .chat-textarea {
     font-size: var(--astrbot-font-size-lg);
     max-height: min(42vh, 220px);
-  }
-
-  :deep(.provider-chip) {
-    height: 28px !important;
-    min-height: 28px !important;
-    border-radius: var(--astrbot-radius-pill) !important;
-    padding: 0 var(--astrbot-space-3) !important;
-    font-size: var(--astrbot-font-size-body) !important;
-    border-color: rgba(var(--v-theme-on-surface), 0.18) !important;
-    background: transparent !important;
   }
 
   .attachments-preview {

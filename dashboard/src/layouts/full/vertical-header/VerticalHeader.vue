@@ -1979,6 +1979,8 @@ onMounted(async () => {
 </template>
 
 <style lang="scss" scoped>
+@use "@/components/chat/workbench";
+
 .account-dialog .v-btn {
   text-transform: none;
   font-weight: var(--astrbot-weight-medium);
@@ -2382,11 +2384,11 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset :
   height: var(--astrbot-toolbar-height);
 }
 #chat-workbench-header:has(.workbench-header) {
-  width: calc(var(--astrbot-workbench-width) - var(--workbench-caption-width, 0px));
+  width: calc(var(--astrbot-active-workbench-width) - var(--workbench-caption-width, 0px));
   border-left: 1px solid rgba(var(--v-theme-on-surface), 0.1);
 }
 .top-header:has(#chat-workbench-header .workbench-header) {
-  --astrbot-active-workbench-width: var(--astrbot-workbench-width);
+  --astrbot-active-workbench-width: #{workbench.$width};
 }
 .top-header:has(#chat-workbench-header:not(:empty)) .header-actions {
   margin-right: -18px;
@@ -2395,8 +2397,8 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset :
   --workbench-caption-width: 132px;
 }
 @media (min-width: 960px) and (max-width: 1400px) {
-  .top-header:has(#chat-workbench-header .workbench-header) :deep(.chat-toolbar-context-title) {
-    display: none;
+  .top-header:has(#chat-workbench-header .workbench-header) {
+    --chat-toolbar-title-display: none;
   }
 }
 </style>

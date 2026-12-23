@@ -1,17 +1,16 @@
 <template>
-  <MarkdownContent
-    class="chat-markdown"
-    custom-id="chat-message"
+  <MarkdownMessagePart
+    :refs="refs"
     :content="threadedContent"
     :custom-html-tags="threadedCustomHtmlTags"
     :is-dark="isDark"
-    :streaming="isStreaming"
+    :is-streaming="isStreaming"
   />
 </template>
 
 <script setup lang="ts">
 import { computed, provide } from "vue";
-import MarkdownContent from "@/components/shared/MarkdownContent.vue";
+import MarkdownMessagePart from "./message_list_comps/MarkdownMessagePart.vue";
 import type { ChatThread } from "@/composables/useMessages";
 
 const props = defineProps<{
@@ -27,16 +26,6 @@ const emit = defineEmits<{
   openThread: [thread: ChatThread];
 }>();
 
-const refsByIndex = computed(() => {
-  const refs =
-    props.refs && Array.isArray(props.refs.used) ? props.refs.used : [];
-  return refs.reduce<Record<string, Record<string, unknown>>>((acc, item) => {
-    if (item.index != null) {
-      acc[String(item.index)] = item;
-    }
-    return acc;
-  }, {});
-});
 const threadMap = computed(() =>
   props.threads.reduce<Record<string, ChatThread>>((acc, thread) => {
     acc[thread.thread_id] = thread;
@@ -76,7 +65,6 @@ const threadedContent = computed(() => {
   return result;
 });
 
-provide("webSearchResults", () => refsByIndex.value);
 provide("chatThreadMap", () => threadMap.value);
 provide("openChatThread", (thread: ChatThread) => emit("openThread", thread));
 

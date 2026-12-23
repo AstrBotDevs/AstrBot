@@ -40,27 +40,6 @@
   }
 }
 
-/* 聊天区域滚动条 */
-.chat-scrollbar {
-  ::-webkit-scrollbar {
-    width: 6px;
-  }
-
-  ::-webkit-scrollbar-track {
-    background: var(--astrbot-scrollbar-track);
-    border-radius: var(--astrbot-radius-xs);
-  }
-
-  ::-webkit-scrollbar-thumb {
-    border-radius: var(--astrbot-radius-xs);
-    border: none;
-  }
-
-  ::-webkit-scrollbar-thumb:hover {
-    background: var(--astrbot-scrollbar-thumb-hover);
-  }
-}
-
 /* 隐藏滚动条变体 */
 .hidden-scrollbar {
   ::-webkit-scrollbar {

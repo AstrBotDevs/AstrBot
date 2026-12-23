@@ -1294,18 +1294,6 @@ export default {
     padding: var(--astrbot-space-2);
     border-radius: var(--astrbot-radius-md);
     background-color: var(--astrbot-color-surface);
-
-    /* The history pane owns scrolling for expanded tool calls. */
-    :deep(.detail-json),
-    :deep(.detail-result) {
-        max-height: none;
-        overflow: visible;
-    }
-
-    /* Historical messages have no live execution status. */
-    :deep(.tool-call-inline-status) {
-        display: none;
-    }
 }
 
 /* 对话详情卡片 */

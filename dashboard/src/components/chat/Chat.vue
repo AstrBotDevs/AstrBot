@@ -493,6 +493,7 @@
           </button>
           <ChatInput
             ref="inputRef"
+            :class="{ 'input-area--floating': !isEmptyChat }"
             v-model:prompt="draft"
             :staged-images-url="stagedImagesUrl"
             :staged-audio-url="stagedAudioUrl"
@@ -2337,6 +2338,7 @@ async function stopCurrentSession() {
 </script>
 
 <style lang="scss" scoped>
+@use "./chatDropOverlay";
 @use "./chatPanelTransition";
 
 .chat-ui {
@@ -2877,41 +2879,6 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
   position: relative;
 }
 
-/* 全区域拖拽上传遮罩 */
-.chat-drop-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 100;
-  pointer-events: none;
-  display: flex;
-  background-color: rgba(var(--v-theme-primary), 0.12);
-  border: 2px dashed rgba(var(--v-theme-primary), 0.45);
-}
-
-.chat-drop-overlay-content {
-  display: flex;
-  gap: var(--astrbot-space-2);
-}
-
-.chat-drop-text {
-  font-size: var(--astrbot-font-size-lg);
-  font-weight: var(--astrbot-weight-medium);
-  color: var(--astrbot-color-primary);
-}
-
-.drop-fade-enter-active,
-.drop-fade-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.drop-fade-enter-from,
-.drop-fade-leave-to {
-  opacity: 0;
-}
-
 .conversation-stack.is-empty {
   display: flex;
   flex-direction: column;
@@ -2956,6 +2923,7 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
 }
 
 .messages-list-shell {
+  transition: var(--chat-content-transition, initial);
   width: var(--chat-content-width);
   max-width: var(--chat-content-max-width);
   margin: 0 auto;
@@ -2983,12 +2951,6 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
   font-family: "Outfit", "Noto Sans", sans-serif;
   font-size: 28px;
   font-weight: 800;
-}
-
-.welcome-subtitle {
-  margin-top: var(--astrbot-space-2);
-  color: var(--astrbot-color-muted);
-  font-size: var(--astrbot-font-size-lg);
 }
 
 .thread-selection-action {
@@ -3092,42 +3054,8 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
   background: var(--chat-page-bg);
 }
 
-.composer-shell :deep(.input-area),
-.project-composer-shell :deep(.input-area) {
-  padding-top: 0;
-  padding-inline: 0;
-  border-top: 0;
-}
-
-.conversation-stack:not(.is-empty) .composer-shell :deep(.input-area) {
-  position: relative;
-  z-index: 1;
-  pointer-events: none;
-  background: transparent;
-}
-
-.conversation-stack:not(.is-empty) .composer-shell :deep(.input-container) {
-  pointer-events: auto;
-}
-
 .conversation-stack.is-empty .composer-shell {
   padding-bottom: 0;
-}
-
-kbd {
-  padding: 1px 5px;
-  border-radius: var(--astrbot-radius-xs);
-  background: var(--astrbot-color-active);
-  font: inherit;
-}
-
-:deep(.paragraph-node) {
-  margin: 0.5rem 0;
-}
-
-:deep(.list-node) {
-  margin-top: 0.5rem;
-  margin-bottom: 0.5rem;
 }
 
 @media (min-width: 761px) {
@@ -3136,8 +3064,8 @@ kbd {
   }
 
   .messages-list-shell,
-  .composer-shell :deep(.input-container) {
-    transition:
+  .composer-shell {
+    --chat-content-transition:
       width 320ms cubic-bezier(0.22, 1, 0.36, 1),
       max-width 320ms cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -3145,8 +3073,8 @@ kbd {
 
 @media (prefers-reduced-motion: reduce) {
   .messages-list-shell,
-  .composer-shell :deep(.input-container) {
-    transition: none;
+  .composer-shell {
+    --chat-content-transition: none;
   }
 }
 

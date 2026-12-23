@@ -256,7 +256,7 @@ onUnmounted(() => {
 }
 
 .detail-value {
-  font-size: var(--astrbot-font-size-sm);
+  font-size: var(--tool-detail-font-size, var(--astrbot-font-size-sm));
   color: rgba(var(--v-theme-on-surface), 0.8);
   background-color: transparent;
   word-break: break-all;
@@ -264,17 +264,25 @@ onUnmounted(() => {
 
 .detail-json {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  max-height: 200px;
-  overflow-y: auto;
+  max-height: var(--tool-detail-max-height, 200px);
+  overflow-y: var(--tool-detail-overflow, auto);
 }
 
 .detail-result {
-  max-height: 300px;
+  max-height: var(--tool-detail-max-height, 300px);
   background-color: transparent;
 }
 
-.animate-fade-in {
-  animation: fadeIn 0.2s ease-in-out;
+.tool-call-card--compact {
+  margin: var(--astrbot-space-0-5) 0;
+
+  .tool-call-details {
+    padding-left: var(--astrbot-space-6);
+  }
+
+  .detail-label {
+    font-size: 11.5px;
+  }
 }
 
 @keyframes fadeIn {
@@ -284,16 +292,6 @@ onUnmounted(() => {
 
   to {
     opacity: 1;
-  }
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-
-  to {
-    transform: rotate(360deg);
   }
 }
 </style>

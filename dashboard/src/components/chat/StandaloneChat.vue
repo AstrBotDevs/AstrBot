@@ -180,6 +180,7 @@
     <section class="standalone-composer position-relative">
       <ChatInput
         ref="inputRef"
+        class="standalone-input"
         v-model:prompt="draft"
         :staged-images-url="stagedImagesUrl"
         :staged-audio-url="stagedAudioUrl"
@@ -587,44 +588,12 @@ function closeImage() {
 </script>
 
 <style lang="scss" scoped>
+@use "./chatDropOverlay";
+@use "./chatMessageParts";
+
 .standalone-chat {
   min-height: 0;
   background: var(--astrbot-color-background);
-}
-
-/* 全区域拖拽上传遮罩 */
-.chat-drop-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 100;
-  pointer-events: none;
-  display: flex;
-  background-color: rgba(var(--v-theme-primary), 0.12);
-  border: 2px dashed rgba(var(--v-theme-primary), 0.45);
-}
-
-.chat-drop-overlay-content {
-  display: flex;
-  gap: var(--astrbot-space-2);
-}
-
-.chat-drop-text {
-  font-size: var(--astrbot-font-size-lg);
-  font-weight: var(--astrbot-weight-medium);
-  color: var(--astrbot-color-primary);
-}
-
-.drop-fade-enter-active,
-.drop-fade-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.drop-fade-enter-from,
-.drop-fade-leave-to {
-  opacity: 0;
 }
 
 .standalone-messages {
@@ -688,30 +657,9 @@ function closeImage() {
   background: transparent;
 }
 
-.tool-call-inline-status {
-  color: var(--astrbot-color-muted);
-}
-
-.image-part {
-  width: fit-content;
-  max-width: 100%;
-  border: 0;
-  margin-top: var(--astrbot-space-2);
-  background: transparent;
-  cursor: zoom-in;
-}
-
 .image-part img {
   max-width: min(360px, 100%);
   max-height: 320px;
-  border-radius: var(--astrbot-radius-md);
-  object-fit: contain;
-}
-
-.audio-part,
-.video-part {
-  max-width: 100%;
-  margin-top: var(--astrbot-space-2);
 }
 
 .video-part {
@@ -719,60 +667,8 @@ function closeImage() {
 }
 
 .file-part {
-  --attachment-color: #607d8b;
-  display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--astrbot-space-2-5);
-  width: min(420px, 100%);
-  margin-top: var(--astrbot-space-2);
   padding: 9px 10px;
-  background: rgba(var(--v-theme-on-surface), 0.055);
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--attachment-color) 13%, transparent),
-    rgba(var(--v-theme-on-surface), 0.055) 58%
-  );
-}
-
-.file-part-icon {
-  color: var(--attachment-color);
-}
-
-.file-part-meta {
-  min-width: 0;
-  gap: 1px;
-}
-
-.file-part-name {
-  font-size: var(--astrbot-font-size-body);
-  font-weight: var(--astrbot-weight-medium);
-  line-height: 20px;
-}
-
-.file-part-kind {
-  color: var(--attachment-color);
-  font-size: var(--astrbot-font-size-xs);
-  font-weight: var(--astrbot-weight-bold);
-  line-height: 14px;
-}
-
-.tool-call-block {
-  margin: var(--astrbot-space-2) 0;
-  gap: var(--astrbot-space-1-5);
-}
-
-.message-bubble.bot
-  > .tool-call-block:first-child
-  :deep(.tool-call-card:first-child) {
-  margin-top: 0;
-}
-
-.unknown-part {
-  max-width: 100%;
-  padding: var(--astrbot-space-2-5);
-  background: var(--astrbot-color-hover);
-  font-size: var(--astrbot-font-size-md);
-  line-height: 1.5;
 }
 
 .standalone-composer {
@@ -781,8 +677,8 @@ function closeImage() {
   background: var(--astrbot-color-background);
 }
 
-.standalone-composer :deep(.input-area) {
-  border-top: 0;
+.standalone-input {
+  padding-inline: var(--astrbot-space-4);
 }
 
 .image-preview-overlay {

@@ -196,26 +196,6 @@ function onTitleMousemove(event: MouseEvent) {
   gap: var(--astrbot-space-0-5);
 }
 
-/* Keep the selector compact enough to stack with the title on narrow screens. */
-.chat-toolbar-context :deep(.provider-select-menu) {
-  height: 20px;
-  display: flex;
-}
-
-.chat-toolbar-context :deep(.provider-trigger--header) {
-  height: 20px;
-}
-
-.chat-toolbar-context :deep(.provider-trigger--header .provider-trigger-title) {
-  font-size: 0.8125rem;
-  line-height: 20px;
-}
-
-.chat-toolbar-context
-  :deep(.provider-trigger--header .provider-trigger-chevron) {
-  font-size: var(--astrbot-font-size-lg);
-}
-
 .chat-toolbar-context-title {
   max-width: 32vw;
   color: var(--astrbot-color-muted);
@@ -293,6 +273,7 @@ function onTitleMousemove(event: MouseEvent) {
 
   /* Center over the chat pane, independently of the model and action widths. */
   .chat-toolbar-context-title {
+    display: var(--chat-toolbar-title-display, block);
     position: absolute;
     top: 50%;
     left: calc(50% + (var(--astrbot-chat-sidebar-width, 0px) - var(--astrbot-active-workbench-width, 0px)) / 2);

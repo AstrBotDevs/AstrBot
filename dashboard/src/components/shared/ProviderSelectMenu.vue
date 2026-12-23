@@ -980,15 +980,21 @@ defineExpose({ getCurrentSelection });
   font-weight: var(--astrbot-weight-medium);
 }
 
+/* The header selector shares a narrow toolbar with the conversation title. */
+.provider-select-menu--header {
+  display: flex;
+  height: 20px;
+}
+
 .provider-trigger--header {
-  height: 24px;
+  height: 100%;
   padding: 0;
 }
 
 .provider-trigger--header .provider-trigger-title {
-  font-size: 0.88rem;
+  font-size: 0.8125rem;
   font-weight: 620;
-  line-height: 24px;
+  line-height: 20px;
 }
 
 .provider-trigger--input {

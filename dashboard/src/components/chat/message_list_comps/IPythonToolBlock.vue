@@ -127,19 +127,19 @@ onMounted(async () => {
 .code-highlighted {
     border-radius: var(--astrbot-radius-sm);
     overflow: hidden;
-    font-size: var(--astrbot-font-size-sm);
+    font-size: var(--tool-detail-font-size, var(--astrbot-font-size-sm));
     line-height: 1.5;
     overflow-x: auto;
 }
 
-:deep(.code-highlighted pre.shiki) {
+.code-highlighted :deep(pre.shiki) {
     margin: 0;
     padding: var(--astrbot-space-4);
     border-radius: var(--astrbot-radius-sm);
     overflow: auto;
 }
 
-:deep(.code-highlighted pre.shiki code) {
+.code-highlighted :deep(pre.shiki code) {
     display: block;
     padding: 0;
     background: transparent;
@@ -149,7 +149,7 @@ onMounted(async () => {
 .code-fallback {
     padding: var(--astrbot-space-3);
     border-radius: var(--astrbot-radius-sm);
-    font-size: var(--astrbot-font-size-sm);
+    font-size: var(--tool-detail-font-size, var(--astrbot-font-size-sm));
     line-height: 1.5;
     background-color: #f5f5f5;
 }
@@ -159,7 +159,7 @@ onMounted(async () => {
 }
 
 .result-label {
-    font-size: var(--astrbot-font-size-sm);
+    font-size: var(--tool-detail-font-size, var(--astrbot-font-size-sm));
     font-weight: var(--astrbot-weight-semibold);
     color: var(--astrbot-color-text-secondary);
     margin-bottom: var(--astrbot-space-1-5);
@@ -169,7 +169,7 @@ onMounted(async () => {
 .result-content {
     padding: var(--astrbot-space-3);
     border-radius: var(--astrbot-radius-sm);
-    font-size: var(--astrbot-font-size-sm);
+    font-size: var(--tool-detail-font-size, var(--astrbot-font-size-sm));
     line-height: 1.5;
     background-color: #f5f5f5;
     max-height: 300px;
@@ -183,7 +183,7 @@ onMounted(async () => {
     animation: fadeIn 0.2s ease-in-out;
 }
 
-:deep(.code-highlighted pre) {
+.code-highlighted :deep(pre) {
     background-color: transparent !important;
 }
 
