@@ -71,7 +71,7 @@ async def test_runtime_failure_shuts_down_sibling_and_disposes_database(
     )
     db = MagicMock()
     db.engine.dispose = AsyncMock(side_effect=dispose)
-    loader = initial_loader.InitialLoader(db, MagicMock())
+    loader = initial_loader.InitialLoader(db, MagicMock(), MagicMock())
 
     try:
         with pytest.raises(RuntimeError, match=f"{failed_task} failed") as caught:
