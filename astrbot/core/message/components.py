@@ -56,7 +56,7 @@ else:
         StrictStr,
     )
 
-from astrbot.core import astrbot_config, file_token_service, logger
+from astrbot.core import file_token_service, logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.io import download_file
 from astrbot.core.utils.media_utils import MediaResolver, file_uri_to_path, is_file_uri
@@ -427,6 +427,10 @@ class Record(BaseMessageComponent):
     async def convert_to_base64(self) -> str:
         """将语音统一转换为 base64 编码。这个方法避免了手动判断语音数据类型，直接返回语音数据的 base64 编码。
 
+        MP3 payloads keep their original container so the base64 body stays
+        small; every other format is still converted to WAV, so the returned
+        payload is not guaranteed to be WAV.
+
         Returns:
             str: 语音的 base64 编码，不以 base64:// 或者 data:image/jpeg;base64, 开头。
 
@@ -434,11 +438,17 @@ class Record(BaseMessageComponent):
         file_source = await self._resolve_file_source()
         if not file_source:
             raise Exception(f"not a valid file: {self.file}")
+        # v4.26.0 (#8764) started transcoding every record to WAV before base64
+        # encoding, which inflates MP3 payloads by roughly 4.4x and can exceed
+        # platform frame limits. Keep MP3 in its original container; the format is
+        # sniffed from the payload bytes by the resolver, so references without a
+        # usable suffix behave the same. Non-MP3 formats still take the v4.26.0
+        # WAV path; their inflation is tracked separately.
         return await MediaResolver(
             file_source,
             media_type="audio",
             default_suffix=".wav",
-        ).to_base64(target_format="wav")
+        ).to_base64(preserve_mp3=True)
 
     async def register_to_file_service(self) -> str:
         """将语音注册到文件服务。
@@ -450,7 +460,7 @@ class Record(BaseMessageComponent):
             Exception: 如果未配置 callback_api_base
 
         """
-        callback_host = astrbot_config.get("callback_api_base")
+        callback_host = file_token_service.get_callback_api_base()
 
         if not callback_host:
             raise Exception("未配置 callback_api_base，文件服务不可用")
@@ -553,7 +563,7 @@ class Video(BaseMessageComponent):
             Exception: 如果未配置 callback_api_base
 
         """
-        callback_host = astrbot_config.get("callback_api_base")
+        callback_host = file_token_service.get_callback_api_base()
 
         if not callback_host:
             raise Exception("未配置 callback_api_base，文件服务不可用")
@@ -571,7 +581,7 @@ class Video(BaseMessageComponent):
         url_or_path = self.file
         if url_or_path.startswith("http"):
             payload_file = url_or_path
-        elif callback_host := astrbot_config.get("callback_api_base"):
+        elif callback_host := file_token_service.get_callback_api_base():
             callback_host = str(callback_host).removesuffix("/")
             token = await file_token_service.register_file(url_or_path)
             payload_file = f"{callback_host}/api/file/{token}"
@@ -752,7 +762,7 @@ class Image(BaseMessageComponent):
             Exception: 如果未配置 callback_api_base
 
         """
-        callback_host = astrbot_config.get("callback_api_base")
+        callback_host = file_token_service.get_callback_api_base()
 
         if not callback_host:
             raise Exception("未配置 callback_api_base，文件服务不可用")
@@ -1067,7 +1077,7 @@ class File(BaseMessageComponent):
             Exception: 如果未配置 callback_api_base
 
         """
-        callback_host = astrbot_config.get("callback_api_base")
+        callback_host = file_token_service.get_callback_api_base()
 
         if not callback_host:
             raise Exception("未配置 callback_api_base，文件服务不可用")
@@ -1085,7 +1095,7 @@ class File(BaseMessageComponent):
         url_or_path = await self.get_file(allow_return_url=True)
         if url_or_path.startswith("http"):
             payload_file = url_or_path
-        elif callback_host := astrbot_config.get("callback_api_base"):
+        elif callback_host := file_token_service.get_callback_api_base():
             callback_host = str(callback_host).removesuffix("/")
             token = await file_token_service.register_file(url_or_path)
             payload_file = f"{callback_host}/api/file/{token}"

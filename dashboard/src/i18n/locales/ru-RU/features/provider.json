@@ -24,6 +24,7 @@
         "description": {
             "openai": "Поддерживаются все провайдеры, совместимые с OpenAI API.",
             "kimi_code": "Специальная интеграция Kimi CodingPlan / Kimi Code с отдельной совместимой адаптацией Anthropic API.",
+            "opencode_go": "Интеграция подписки OpenCode Go. Список моделей загружается из Go API динамически, текстовые запросы отправляются через OpenAI Chat Completions API.",
             "vllm_rerank": "Также поддерживает Jina AI, Cohere, PPIO и другие.",
             "default": "Преобразование речи в текст"
         },
@@ -116,7 +117,6 @@
     "website": "Сайт",
     "setupGuide": "Руководство по подключению",
         "selector": {
-          "ssycloud": "SSYCloud",
           "title": "Новый провайдер моделей",
           "sponsors": "Спонсоры",
           "sponsorInfoTitle": "Спонсоры AstrBot",
@@ -146,7 +146,7 @@
         "advancedConfig": "Расширенные настройки...",
         "fields": {
             "name": "Имя",
-            "apiKey": "Base URL",
+            "apiKey": "API Key",
             "baseUrl": "Base URL"
         },
         "hints": {
@@ -160,6 +160,17 @@
         }
     },
     "models": {
+        "reasoningEffort": {
+            "none": "Выкл.",
+            "auto": "Авто",
+            "minimal": "Минимальный",
+            "low": "Низкий",
+            "medium": "Средний",
+            "high": "Высокий",
+            "xhigh": "Очень высокий",
+            "max": "Max",
+            "ultra": "Ultra"
+        },
         "title": "Модели",
         "available": "Доступные модели",
         "configured": "Настроенные модели",

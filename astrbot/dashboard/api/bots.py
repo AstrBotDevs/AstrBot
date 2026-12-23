@@ -19,7 +19,7 @@ legacy_router = APIRouter(
 require_bot_scope = ScopeDependency("bot")
 
 
-def get_service(request: Request) -> BotConfigService:
+async def get_service(request: Request) -> BotConfigService:
     return request.app.state.services.bots
 
 
@@ -55,10 +55,14 @@ def _alias_error(message: str):
 
 @router.get("/bot-types")
 async def list_bot_types(
+    request: Request,
     _auth: AuthContext = Depends(require_bot_scope),
     service: BotConfigService = Depends(get_service),
 ):
-    return ok(service.list_bot_types())
+    logo_tokens = (
+        await request.app.state.services.config_display.get_platform_logo_tokens()
+    )
+    return ok(service.list_bot_types(logo_tokens=logo_tokens))
 
 
 @router.get("/bots")

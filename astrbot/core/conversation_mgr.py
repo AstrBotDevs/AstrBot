@@ -4,18 +4,21 @@
 在一个会话中可以建立多个对话, 并且支持对话的切换和删除
 """
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
+from deprecated import deprecated
+
 if TYPE_CHECKING:
     from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 
-from astrbot.core import sp
 from astrbot.core.agent.conversation_events import ConversationEventWriter
 from astrbot.core.agent.message import (
     AssistantMessageSegment,
     ContentPart,
+    Message,
     UserMessageSegment,
     dump_messages,
 )
@@ -28,7 +31,12 @@ from astrbot.core.db.po import (
     ConversationRevision,
 )
 from astrbot.core.session_overrides import update_overrides
+from astrbot.core.storage import sp
 from astrbot.core.utils.datetime_utils import to_utc_timestamp
+from astrbot.core.utils.session_lock import SessionLockManager
+
+# Allow SQLite's 30-second busy timeout to settle before cancelling a delete.
+DELETION_TIMEOUT_SECONDS = 35
 
 
 class ConversationManager:
@@ -38,6 +46,11 @@ class ConversationManager:
         self, db_helper: BaseDatabase, acm: "AstrBotConfigManager | None" = None
     ) -> None:
         self.session_conversations: dict[str, str] = {}
+        self._selection_locks = SessionLockManager(
+            acquisition_timeout=DELETION_TIMEOUT_SECONDS
+        )
+        self.on_current_conversation_deleted: Callable[[str], object] | None = None
+        self.on_platform_conversations_deleted: Callable[[str], None] | None = None
         self.db = db_helper
         self.acm = acm
         self.save_interval = 60  # 每 60 秒保存一次
@@ -53,6 +66,7 @@ class ConversationManager:
         expected_revision: ConversationRevision | None = None,
         snapshot: ConversationSnapshot | None = None,
         link_display: bool = True,
+        include_history: bool = True,
     ) -> ConversationEventWriter:
         """Create a writer for an explicitly selected conversation revision.
 
@@ -63,6 +77,8 @@ class ConversationManager:
             snapshot: Optional projection already loaded for this execution.
                 Its current position is checked without replaying message bodies.
             link_display: Whether the host maintains display rows for this run.
+            include_history: Load the existing messages for a live turn. Standalone
+                appends only need the current revision and the committed event ID.
 
         Returns:
             A new writer owned by the caller, independent of other executions.
@@ -74,7 +90,9 @@ class ConversationManager:
         if not isinstance(conversation_id, str) or not conversation_id:
             raise ValueError("Provide a nonempty cid explicitly")
         if snapshot is None:
-            snapshot = await self.db.conversation_store.read(conversation_id)
+            snapshot = await self.db.conversation_store.read(
+                conversation_id, include_history=include_history
+            )
         else:
             current = await self.db.conversation_store.read(
                 conversation_id, include_history=False
@@ -95,7 +113,10 @@ class ConversationManager:
         ):
             raise ValueError("Conversation is not accessible")
         writer = ConversationEventWriter(
-            self.db.conversation_store, snapshot, link_display=link_display
+            self.db.conversation_store,
+            snapshot,
+            link_display=link_display,
+            include_history=include_history,
         )
         if (
             expected_revision is not None
@@ -137,7 +158,7 @@ class ConversationManager:
             raise ValueError("content must be text or a list of content parts")
         message = UserMessageSegment(content=content)
         serialized = dump_messages([message], include_temporary=True)[0]
-        writer = await self.create_event_writer(conversation_id=cid)
+        writer = await self.create_event_writer(cid, include_history=False)
         saved = await writer.append_message(serialized, event_id=message_id)
         return saved.event_id
 
@@ -178,7 +199,7 @@ class ConversationManager:
             raise ValueError("data must be a JSON object")
         if event_id is not None and (not isinstance(event_id, str) or not event_id):
             raise ValueError("event_id must be a nonempty string")
-        writer = await self.create_event_writer(conversation_id=cid)
+        writer = await self.create_event_writer(cid, include_history=False)
         saved = await writer.append(f"plugin.{event_type}", data, event_id=event_id)
         return saved.event_id
 
@@ -255,7 +276,9 @@ class ConversationManager:
             platform_id=record.platform_id,
             user_id=record.user_id,
             cid=record.conversation_id,
-            history=json.dumps(record.content or []) if include_history else "[]",
+            history=json.dumps(record.content or [], ensure_ascii=False)
+            if include_history
+            else "[]",
             title=record.title,
             persona_id=record.persona_id,
             created_at=created_at,
@@ -287,16 +310,19 @@ class ConversationManager:
                 platform_id = parts[0]
         if not platform_id:
             platform_id = "unknown"
-        conv = await self.db.create_conversation(
-            user_id=unified_msg_origin,
-            platform_id=platform_id,
-            content=content,
-            title=title,
-            persona_id=persona_id,
-        )
-        self.session_conversations[unified_msg_origin] = conv.conversation_id
-        await sp.session_put(unified_msg_origin, "sel_conv_id", conv.conversation_id)
-        return conv.conversation_id
+        async with self._selection_locks.acquire_lock(unified_msg_origin):
+            conv = await self.db.create_conversation(
+                user_id=unified_msg_origin,
+                platform_id=platform_id,
+                content=content,
+                title=title,
+                persona_id=persona_id,
+            )
+            self.session_conversations[unified_msg_origin] = conv.conversation_id
+            await sp.session_put(
+                unified_msg_origin, "sel_conv_id", conv.conversation_id
+            )
+            return conv.conversation_id
 
     async def switch_conversation(
         self, unified_msg_origin: str, conversation_id: str
@@ -308,11 +334,12 @@ class ConversationManager:
             conversation_id (str): 对话 ID, 是 uuid 格式的字符串
 
         """
-        target = await self.db.get_conversation_by_id(conversation_id)
-        if target is None or target.user_id != unified_msg_origin:
-            raise ValueError("Conversation not found or inaccessible")
-        self.session_conversations[unified_msg_origin] = conversation_id
-        await sp.session_put(unified_msg_origin, "sel_conv_id", conversation_id)
+        async with self._selection_locks.acquire_lock(unified_msg_origin):
+            target = await self.db.get_conversation_by_id(conversation_id)
+            if target is None or target.user_id != unified_msg_origin:
+                raise ValueError("Conversation not found or inaccessible")
+            self.session_conversations[unified_msg_origin] = conversation_id
+            await sp.session_put(unified_msg_origin, "sel_conv_id", conversation_id)
 
     async def delete_conversation(
         self,
@@ -326,14 +353,35 @@ class ConversationManager:
             conversation_id (str): 对话 ID, 是 uuid 格式的字符串
 
         """
-        if not conversation_id:
-            conversation_id = await self.get_curr_conversation_id(unified_msg_origin)
-        if conversation_id:
-            await self.db.delete_conversation(cid=conversation_id)
-            curr_cid = await self.get_curr_conversation_id(unified_msg_origin)
+        async with self._selection_locks.acquire_lock(unified_msg_origin):
+            curr_cid = await asyncio.wait_for(
+                self._load_selection(unified_msg_origin), DELETION_TIMEOUT_SECONDS
+            )
+            conversation_id = conversation_id or curr_cid
+            if not conversation_id:
+                return
+            if conversation_id != curr_cid:
+                target = await asyncio.wait_for(
+                    self.db.conversation_store.read(
+                        conversation_id, include_history=False
+                    ),
+                    DELETION_TIMEOUT_SECONDS,
+                )
+                if target is None:
+                    return
+                if target.conversation.umo != unified_msg_origin:
+                    raise ValueError("Conversation not found or inaccessible")
+            await self._delete_records(
+                unified_msg_origin, conversation_id, curr_cid == conversation_id
+            )
             if curr_cid == conversation_id:
+                if self.on_current_conversation_deleted:
+                    self.on_current_conversation_deleted(unified_msg_origin)
                 self.session_conversations.pop(unified_msg_origin, None)
-                await sp.session_remove(unified_msg_origin, "sel_conv_id")
+                await asyncio.wait_for(
+                    sp.session_remove(unified_msg_origin, "sel_conv_id"),
+                    DELETION_TIMEOUT_SECONDS,
+                )
 
     async def delete_conversations_by_user_id(self, unified_msg_origin: str) -> None:
         """删除会话的所有对话
@@ -342,12 +390,58 @@ class ConversationManager:
             unified_msg_origin (str): 统一的消息来源字符串。格式为 platform_name:message_type:session_id
 
         """
-        await self.db.delete_conversations_by_user_id(user_id=unified_msg_origin)
-        self.session_conversations.pop(unified_msg_origin, None)
-        await sp.session_remove(unified_msg_origin, "sel_conv_id")
+        async with self._selection_locks.acquire_lock(unified_msg_origin):
+            await self._delete_records(unified_msg_origin, None, True)
+            if self.on_current_conversation_deleted:
+                self.on_current_conversation_deleted(unified_msg_origin)
+            self.session_conversations.pop(unified_msg_origin, None)
+            await asyncio.wait_for(
+                sp.session_remove(unified_msg_origin, "sel_conv_id"),
+                DELETION_TIMEOUT_SECONDS,
+            )
 
         # 触发会话删除回调（级联清理）
         await self._trigger_session_deleted(unified_msg_origin)
+
+    async def _delete_records(
+        self, umo: str, cid: str | None, clears_current: bool
+    ) -> None:
+        """Delete records and reconcile a timeout at the commit boundary.
+
+        Args:
+            umo: Owner of the deleted conversations.
+            cid: Single conversation ID, or None for the entire origin.
+            clears_current: Whether pending observations belong to the deletion.
+
+        Raises:
+            TimeoutError: Deletion timed out and its outcome requires a retry.
+        """
+        deletion = (
+            self.db.delete_conversation(cid=cid)
+            if cid is not None
+            else self.db.delete_conversations_by_user_id(user_id=umo)
+        )
+        try:
+            await asyncio.wait_for(deletion, DELETION_TIMEOUT_SECONDS)
+        except TimeoutError as exc:
+            # Cancellation can race a commit. Check the rows before changing the selection.
+            try:
+                remaining = await asyncio.wait_for(
+                    self.db.conversation_store.has_records(umo=umo, cid=cid),
+                    DELETION_TIMEOUT_SECONDS,
+                )
+            except Exception as recovery_error:
+                # Discard potentially deleted context if storage is unavailable.
+                if clears_current and self.on_current_conversation_deleted:
+                    self.on_current_conversation_deleted(umo)
+                raise TimeoutError(
+                    "Deletion outcome unknown. Refresh and retry."
+                ) from recovery_error
+            if remaining:
+                raise TimeoutError(
+                    "Conversation deletion timed out. Please retry."
+                ) from exc
+            # Rows are gone. The caller can now finish selection and buffer cleanup.
 
     async def get_curr_conversation_id(self, unified_msg_origin: str) -> str | None:
         """获取会话当前的对话 ID
@@ -357,6 +451,18 @@ class ConversationManager:
         Returns:
             conversation_id (str): 对话 ID, 是 uuid 格式的字符串
 
+        """
+        async with self._selection_locks.acquire_lock(unified_msg_origin):
+            return await self._load_selection(unified_msg_origin)
+
+    async def _load_selection(self, unified_msg_origin: str) -> str | None:
+        """Read through the selection cache while holding the origin's lock.
+
+        Args:
+            unified_msg_origin: Origin whose selected conversation is requested.
+
+        Returns:
+            The selected conversation ID, if present.
         """
         ret = self.session_conversations.get(unified_msg_origin, None)
         if not ret:
@@ -496,6 +602,48 @@ class ConversationManager:
                 token_usage=token_usage,
             )
 
+    @deprecated(reason="Use update_conversation() with the title parameter instead.")
+    async def update_conversation_title(
+        self,
+        unified_msg_origin: str,
+        title: str,
+        conversation_id: str | None = None,
+    ) -> None:
+        """Update the title of a conversation.
+
+        Args:
+            unified_msg_origin: Message origin that identifies the session.
+            title: New conversation title.
+            conversation_id: Target conversation ID or None for the current one.
+        """
+        await self.update_conversation(
+            unified_msg_origin=unified_msg_origin,
+            conversation_id=conversation_id,
+            title=title,
+        )
+
+    @deprecated(
+        reason="Use update_conversation() with the persona_id parameter instead."
+    )
+    async def update_conversation_persona_id(
+        self,
+        unified_msg_origin: str,
+        persona_id: str,
+        conversation_id: str | None = None,
+    ) -> None:
+        """Update the persona through the current session override API.
+
+        Args:
+            unified_msg_origin: Message origin that identifies the session.
+            persona_id: Persona to use for the session.
+            conversation_id: Target conversation ID or None for the current one.
+        """
+        await self.update_conversation(
+            unified_msg_origin=unified_msg_origin,
+            conversation_id=conversation_id,
+            persona_id=persona_id,
+        )
+
     async def add_message_pair(
         self,
         cid: str,
@@ -512,11 +660,13 @@ class ConversationManager:
         Raises:
             Exception: If the conversation with the given ID is not found
         """
-        snapshot = await self.db.conversation_store.read(cid)
+        snapshot = await self.db.conversation_store.read(cid, include_history=False)
         if snapshot is None:
             raise ValueError(f"Conversation with id {cid} not found")
         messages = [
-            m.model_dump() if hasattr(m, "model_dump") else m
+            dump_messages([m], include_temporary=True)[0]
+            if isinstance(m, Message)
+            else m
             for m in (user_message, assistant_message)
         ]
         await self.db.conversation_store.append(

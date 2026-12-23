@@ -20,4 +20,4 @@ onMounted(() => {
 })
 </script>
 
-[View the Agent Sandbox Environment guide](/en/use/astrbot-agent-sandbox.html)
+[View the Agent Sandbox Environment guide](./astrbot-agent-sandbox.md)

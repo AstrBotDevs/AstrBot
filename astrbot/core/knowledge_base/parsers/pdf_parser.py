@@ -5,8 +5,6 @@
 
 import io
 
-from pypdf import PdfReader
-
 from astrbot.core.knowledge_base.parsers.base import (
     BaseParser,
     MediaItem,
@@ -31,6 +29,8 @@ class PDFParser(BaseParser):
             ParseResult: 包含文本和图片的解析结果
 
         """
+        from pypdf import PdfReader
+
         pdf_file = io.BytesIO(file_content)
         reader = PdfReader(pdf_file)
 

@@ -2,19 +2,29 @@ import asyncio
 import os
 import re
 import shutil
+import signal
+import subprocess
+import sys
 import tempfile
 import zipfile
-from copy import copy
 from pathlib import Path
 
 import yaml
 
 from astrbot.core import logger
 from astrbot.core.repository import (
+    GitCloneTimeoutError,
     GitHubRepository,
     GitUnavailableError,
     normalize_repository_url,
     parse_repository_url,
+)
+from astrbot.core.utils.archive import (
+    normalize_zip_entry,
+    read_zip_member_bytes,
+    replace_dir_with_rollback,
+    safe_extract_zip,
+    staging_dir,
 )
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_plugin_path,
@@ -22,16 +32,72 @@ from astrbot.core.utils.astrbot_path import (
 )
 from astrbot.core.utils.io import ensure_dir, remove_dir
 
-from ..star.star import StarMetadata
 from ..zip_updater import _RepoZipUpdater
+from .star import PLUGIN_METADATA_FILENAMES, StarMetadata
 
-PLUGIN_METADATA_FILENAMES = ("metadata.yaml", "metadata.yml")
 PLUGIN_METADATA_REQUIRED_FIELDS = ("name", "desc", "version", "author")
 PLUGIN_METADATA_MAX_BYTES = 1024 * 1024
 PLUGIN_REPOSITORY_TIMEOUT_SECONDS = 15
 PLUGIN_GIT_CLONE_TIMEOUT_SECONDS = 180
+PLUGIN_GIT_CLONE_KILL_TIMEOUT_SECONDS = 5
 
 __all__ = ["PLUGIN_METADATA_FILENAMES"]
+
+
+def _has_configured_git_ssh_command(
+    git_executable: str,
+    env: dict[str, str],
+) -> bool:
+    """Return whether Git defines a non-local ``core.sshCommand``.
+
+    Args:
+        git_executable: Resolved path to the ``git`` binary.
+        env: Environment dictionary used for the Git invocation.
+
+    Returns:
+        True when system, global, or command/environment Git config defines a
+        non-empty ``core.sshCommand``.
+    """
+    try:
+        proc = subprocess.run(
+            [
+                git_executable,
+                "config",
+                "--show-scope",
+                "--get-all",
+                "core.sshCommand",
+            ],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+        if proc.returncode == 129:
+            proc = subprocess.run(
+                [git_executable, "config", "--global", "--get", "core.sshCommand"],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            return proc.returncode == 0 and bool(proc.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if proc.returncode != 0:
+        return False
+    effective_value = ""
+    for line in proc.stdout.splitlines():
+        scope, sep, value = line.partition("\t")
+        if sep and scope in ("local", "worktree"):
+            continue
+        effective_value = value if sep else line
+    return bool(effective_value.strip())
 
 
 class _PluginUpdater(_RepoZipUpdater):
@@ -60,7 +126,9 @@ class _PluginUpdater(_RepoZipUpdater):
             target_path: New directory that will receive the working tree.
 
         Raises:
-            RuntimeError: If Git is unavailable, times out, or clone fails.
+            GitUnavailableError: If the Git executable is unavailable.
+            GitCloneTimeoutError: If the clone exceeds its deadline.
+            RuntimeError: If the clone fails.
         """
         git_executable = shutil.which("git")
         if not git_executable:
@@ -73,7 +141,26 @@ class _PluginUpdater(_RepoZipUpdater):
             raise RuntimeError(f"Git clone target already exists: {target}")
         target.parent.mkdir(parents=True, exist_ok=True)
         process_env = os.environ.copy()
+        # Keep the clone non-interactive without breaking cached credentials or
+        # explicit GIT_ASKPASS tokens for private repositories.
+        # GIT_TERMINAL_PROMPT=0 silences git's terminal prompt, GCM_INTERACTIVE=never
+        # prevents Git Credential Manager from popping a GUI login window while still
+        # allowing cached credentials, and defaulting GIT_ASKPASS to the null device
+        # only when unset blocks fallback to core.askPass / desktop SSH_ASKPASS dialogs.
         process_env["GIT_TERMINAL_PROMPT"] = "0"
+        process_env["GCM_INTERACTIVE"] = "never"
+        if not process_env.get("GIT_ASKPASS"):
+            process_env["GIT_ASKPASS"] = os.devnull
+        process_env["SSH_ASKPASS"] = os.devnull
+        process_env["SSH_ASKPASS_REQUIRE"] = "never"
+        if (
+            not process_env.get("GIT_SSH_COMMAND")
+            and not process_env.get("GIT_SSH")
+            and not await asyncio.to_thread(
+                _has_configured_git_ssh_command, git_executable, process_env
+            )
+        ):
+            process_env["GIT_SSH_COMMAND"] = "ssh -oBatchMode=yes"
         process = await asyncio.create_subprocess_exec(
             git_executable,
             "clone",
@@ -84,21 +171,89 @@ class _PluginUpdater(_RepoZipUpdater):
             "--",
             repo_url,
             str(target),
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=process_env,
+            # Give the clone its own session/process group so the timeout path can take
+            # down every helper it spawned in one signal. Windows ignores this and uses
+            # `taskkill /T` instead.
+            start_new_session=True,
         )
         try:
             _, stderr = await asyncio.wait_for(
                 process.communicate(),
                 timeout=PLUGIN_GIT_CLONE_TIMEOUT_SECONDS,
             )
-        except asyncio.TimeoutError as exc:
-            process.kill()
-            await process.communicate()
-            if target.exists():
-                remove_dir(str(target))
-            raise RuntimeError("Git clone timed out.") from exc
+        except TimeoutError as exc:
+            # Take down the clone together with every helper it spawned. The clone leads
+            # its own session on POSIX, so its pid is also its process group id. Windows
+            # has no process group to signal, so `taskkill /T` has to walk the live tree
+            # while the clone is still alive: once the parent exits, its helpers are
+            # reparented and the tree can no longer be found. A nonzero exit code means
+            # `taskkill` gave up on part of the tree, so the tree is not proven dead yet
+            # and the single-process kill below is the only remaining guarantee.
+            try:
+                if sys.platform == "win32":
+                    killer = await asyncio.create_subprocess_exec(
+                        "taskkill",
+                        "/T",
+                        "/F",
+                        "/PID",
+                        str(process.pid),
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.DEVNULL,
+                    )
+                    await asyncio.wait_for(
+                        killer.wait(),
+                        timeout=PLUGIN_GIT_CLONE_KILL_TIMEOUT_SECONDS,
+                    )
+                    if killer.returncode != 0:
+                        raise RuntimeError(f"taskkill exited with {killer.returncode}")
+                else:
+                    # The group kill also takes down git-remote-https and whatever
+                    # credential helper it started.
+                    os.killpg(process.pid, signal.SIGKILL)
+            except Exception:
+                logger.warning(
+                    "Failed to kill the git clone process tree; killing the clone "
+                    "process only.",
+                    exc_info=True,
+                )
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+            # `wait()` completes only once the process exited and every inherited pipe
+            # reached EOF, so a helper that survived the kill would keep it pending
+            # forever. Bound it instead: the deadline is the reason this path exists.
+            try:
+                await asyncio.wait_for(
+                    process.wait(),
+                    timeout=PLUGIN_GIT_CLONE_KILL_TIMEOUT_SECONDS,
+                )
+            except TimeoutError:
+                logger.warning(
+                    "The timed-out git clone process %s did not exit within %ss.",
+                    process.pid,
+                    PLUGIN_GIT_CLONE_KILL_TIMEOUT_SECONDS,
+                )
+            # Removing the partial checkout is best effort: a helper that is still alive
+            # can hold files in it, and a cleanup error must not replace the timeout the
+            # caller has to see.
+            try:
+                if target.exists():
+                    remove_dir(str(target))
+            except OSError:
+                logger.warning(
+                    "Failed to remove the partial checkout at %s after the git clone "
+                    "timed out.",
+                    target,
+                    exc_info=True,
+                )
+            raise GitCloneTimeoutError(
+                f"Git clone timed out after {PLUGIN_GIT_CLONE_TIMEOUT_SECONDS}s."
+            ) from exc
 
         if process.returncode != 0:
             if target.exists():
@@ -138,7 +293,11 @@ class _PluginUpdater(_RepoZipUpdater):
         if repository.transport == "git":
             temp_parent = Path(get_astrbot_temp_path()) / "repository-inspection"
             temp_parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=temp_parent) as temp_dir:
+            # A killed clone can still have files held by a surviving helper, and a
+            # teardown error here would replace the reason the inspection failed.
+            with tempfile.TemporaryDirectory(
+                dir=temp_parent, ignore_cleanup_errors=True
+            ) as temp_dir:
                 checkout_path = Path(temp_dir) / repository.name
                 await self._clone_repository(normalized_url, checkout_path)
                 metadata = self.inspect_plugin_directory(checkout_path)["metadata"]
@@ -198,6 +357,7 @@ class _PluginUpdater(_RepoZipUpdater):
             "version": str(normalized_metadata.get("version") or ""),
             "author": normalized_metadata.get("author"),
             "repo": str(normalized_metadata.get("repo") or normalized_url),
+            "astrbot_version": normalized_metadata.get("astrbot_version"),
         }
 
     async def install(
@@ -223,6 +383,12 @@ class _PluginUpdater(_RepoZipUpdater):
         Raises:
             Exception: If the destination exists or downloading or validation fails.
         """
+        # A marketplace archive can be the only available source for a repair.
+        if download_url and target_dir is not None:
+            await self._download_file(download_url, f"{target_dir}.zip")
+            self._extract_plugin_archive(f"{target_dir}.zip", str(target_dir))
+            return str(target_dir)
+
         normalized_url = normalize_repository_url(repo_url)
         repository = parse_repository_url(normalized_url)
         repo_name = self._format_name(repository.name)
@@ -237,8 +403,18 @@ class _PluginUpdater(_RepoZipUpdater):
                 await self._clone_repository(normalized_url, plugin_path)
                 self.inspect_plugin_directory(plugin_path)
             except Exception:
-                if os.path.exists(plugin_path):
-                    remove_dir(plugin_path)
+                # A failed clean-up must not replace the error that describes why the
+                # installation failed; a killed clone can still hold files here.
+                try:
+                    if os.path.exists(plugin_path):
+                        remove_dir(plugin_path)
+                except OSError:
+                    logger.warning(
+                        "Failed to remove the staging directory %s after a failed "
+                        "clone.",
+                        plugin_path,
+                        exc_info=True,
+                    )
                 raise
             return plugin_path
         else:
@@ -289,35 +465,36 @@ class _PluginUpdater(_RepoZipUpdater):
         )
         normalized_url = normalize_repository_url(repo_url) if repo_url else ""
         repository = parse_repository_url(normalized_url) if normalized_url else None
+        use_git = not download_url and bool(
+            repository and repository.transport == "git"
+        )
         if download_url:
             logger.info(
                 f"Downloading plugin update archive for {plugin.name}: {download_url}"
             )
             await self._download_file(download_url, plugin_path + ".zip")
-        elif repository and repository.transport == "git":
-            ensure_dir(self.plugin_store_path)
-            with tempfile.TemporaryDirectory(
-                prefix=".plugin-update-",
-                dir=self.plugin_store_path,
-            ) as temp_dir:
-                checkout_path = Path(temp_dir) / repository.name
-                await self._clone_repository(normalized_url, checkout_path)
-                self.inspect_plugin_directory(checkout_path)
-                remove_dir(plugin_path)
-                shutil.move(str(checkout_path), plugin_path)
-            return plugin_path
-        elif normalized_url:
+        elif not use_git and normalized_url:
             await self._download_repository(plugin_path, normalized_url, proxy=proxy)
 
-        self.validate_plugin_archive(plugin_path + ".zip")
-        try:
-            remove_dir(plugin_path)
-        except BaseException as e:
-            logger.error(
-                f"Failed to remove old plugin directory {plugin_path}: {e!s}; using overwrite installation.",
-            )
-
-        self._extract_plugin_archive(plugin_path + ".zip", plugin_path)
+        ensure_dir(self.plugin_store_path)
+        with staging_dir(
+            Path(self.plugin_store_path),
+            ".plugin-update-",
+            backup_name="previous-plugin",
+        ) as (staging_root, backup_plugin):
+            staged_plugin = staging_root / ("checkout" if use_git else "plugin")
+            if use_git:
+                await self._clone_repository(normalized_url, staged_plugin)
+                self.inspect_plugin_directory(staged_plugin)
+            else:
+                self._extract_plugin_archive(plugin_path + ".zip", str(staged_plugin))
+            with replace_dir_with_rollback(
+                staged_plugin,
+                Path(plugin_path),
+                backup_dir=backup_plugin,
+                label=f"Plugin '{plugin.name}'",
+            ):
+                pass
 
         return plugin_path
 
@@ -447,8 +624,22 @@ class _PluginUpdater(_RepoZipUpdater):
                     )
 
                 try:
-                    metadata_text = z.read(metadata_entry).decode("utf-8")
-                    metadata = yaml.safe_load(metadata_text)
+                    members = [m for m in z.infolist() if m.filename == metadata_entry]
+                    if len(members) != 1:
+                        raise ValueError(f"{metadata_entry} 存在重复条目。")
+                    normalize_zip_entry(members[0])
+                    try:
+                        raw_bytes = read_zip_member_bytes(
+                            z,
+                            members[0],
+                            max_bytes=PLUGIN_METADATA_MAX_BYTES,
+                            label=metadata_entry,
+                        )
+                    except ValueError as exc:
+                        if "exceeds size limit" in str(exc):
+                            raise ValueError(f"{metadata_entry} 超过 1MB。") from exc
+                        raise
+                    metadata = yaml.safe_load(raw_bytes.decode("utf-8"))
                 except UnicodeDecodeError as exc:
                     raise ValueError(f"{metadata_entry} 必须使用 UTF-8 编码。") from exc
                 except yaml.YAMLError as exc:
@@ -494,23 +685,20 @@ class _PluginUpdater(_RepoZipUpdater):
         ensure_dir(target_dir)
         logger.info(f"Extracting archive: {zip_path}")
         with zipfile.ZipFile(zip_path, "r") as z:
-            update_dir = self._resolve_archive_root_dir(z.namelist())
+            entries = z.namelist()
+            update_dir = self._resolve_archive_root_dir(entries)
             root_parts = update_dir.replace("\\", "/").split("/")
             archive_root = root_parts[0]
+            rename_root: tuple[str, str] | None = None
             match = re.fullmatch(r"(.+)-([0-9a-fA-F]{40})", archive_root)
             if match and all(
                 name == archive_root or name.startswith(archive_root + "/")
-                for name in z.namelist()
+                for name in entries
             ):
                 short_root = f"{match[1]}-{match[2][:8]}"
-                # Shorten the temporary repository directory before extraction.
-                # Keep orig_filename intact for ZIP local-header validation.
-                for member in z.infolist():
-                    member = copy(member)
-                    member.filename = short_root + member.filename[len(archive_root) :]
-                    z.extract(member, target_dir)
+                rename_root = (archive_root, short_root)
                 update_dir = str(Path(short_root).joinpath(*root_parts[1:]))
-            else:
-                z.extractall(target_dir)
+
+            safe_extract_zip(z, Path(target_dir), rename_root=rename_root)
 
         self._finalize_extracted_archive(zip_path, target_dir, update_dir)

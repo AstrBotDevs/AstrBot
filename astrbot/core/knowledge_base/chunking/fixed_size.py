@@ -48,6 +48,8 @@ class FixedSizeChunker(BaseChunker):
 
             if chunk:
                 chunks.append(chunk)
+            if end >= text_len:
+                break
 
             # 移动窗口,保留重叠部分
             start = end - chunk_overlap

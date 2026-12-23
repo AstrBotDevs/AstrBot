@@ -2,21 +2,37 @@
 
 ## 简单 KV 存储
 
-> [!TIP]
-> 该功能需要 AstrBot 版本 >= 4.9.2。
-
-插件可以使用 AstrBot 提供的简单 KV 存储功能来存储一些配置信息或临时数据。该存储是基于插件维度的，每个插件有独立的存储空间，互不干扰。
+进程内插件通过 `self.context.storage` 持久化键值对。每个插件有独立的存储空间，同一插件的所有会话共享这份数据。如果要按会话保存状态，可以把 `event.unified_msg_origin` 放进键名。
 
 ```py
-class Main(star.Star):
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
+
+
+class Main(Star):
     @filter.command("hello")
     async def hello(self, event: AstrMessageEvent):
-        """Aloha!"""
-        await self.put_kv_data("greeted", True)
-        greeted = await self.get_kv_data("greeted", False)
-        await self.delete_kv_data("greeted")
+        storage = self.context.storage
+        key = f"greeted:{event.unified_msg_origin}"
+        greeted = await storage.get(key, False)
+        await storage.set(key, True)
+        yield event.plain_result("欢迎回来！" if greeted else "你好！")
 ```
 
+| 方法 | 行为 |
+| --- | --- |
+| `await storage.get(key, default=None)` | 读取值。只有键不存在时才返回 `default`。 |
+| `await storage.set(key, value)` | 用字符串作为键，写入或覆盖一个 JSON 值。 |
+| `await storage.delete(key)` | 删除指定的键值对。 |
+| `await storage.has(key)` | 判断键是否存在。已存入 `None` 的键仍返回 `True`。 |
+| `await storage.clear()` | 清空当前插件的全部 KV 数据，涵盖所有会话。 |
+| `await storage.keys()` | 返回按键名升序排列的字符串列表。 |
+| `await storage.items()` | 返回按键名升序排列的 `(key, value)` 元组列表。 |
+| `await storage.count()` | 返回键值对总数。 |
+
+多个插件共享 `Context`。请在插件作用域内获取 `self.context.storage`，例如在 `initialize()` 或消息处理器中。需要在其他回调中访问时，可以在 `initialize()` 中保存 `self.storage = self.context.storage`，回调中直接使用这个已绑定到当前插件的对象。
+
+从 AstrBot v4.9.2 开始提供的 `self.get_kv_data(key, default)`、`self.put_kv_data(key, value)` 和 `self.delete_kv_data(key)` 与 `self.context.storage` 共用同一份数据，无需迁移。
 
 ## 存储大文件规范
 

@@ -36,6 +36,7 @@ from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
 from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
 from astrbot.core.db.po import Conversation
 from astrbot.core.provider.entities import ProviderRequest
+from astrbot.core.resource_settings import PersonaSelection, resolve_tools, tool_ref
 from astrbot.core.star.star import star_map
 
 if TYPE_CHECKING:
@@ -80,8 +81,8 @@ class NativeConversation:
     conversation_id: str
     provider_id: str
     instructions: str
-    tools: list[str] | None
-    skills: list[str] | None = None
+    tools: PersonaSelection
+    skills: PersonaSelection = None
     initial_dialogs: list[Message] = field(default_factory=list)
     messages: list[Message] = field(default_factory=list)
     runtime_config: dict = field(default_factory=dict)
@@ -183,12 +184,8 @@ class DelegatedAgentSession(NativeAgentSession):
                 dialogs = persona.get("_begin_dialogs_processed") or []
                 skills = persona.get("skills")
         provider_id = overrides["model"]["provider_id"]
-        if tools is not None:
-            tools = (
-                [str(name).strip() for name in tools if str(name).strip()]
-                if isinstance(tools, list)
-                else []
-            )
+        if tools is not None and not isinstance(tools, list):
+            tools = []
         provider_id = provider_id or await caller.context.get_current_chat_provider_id(
             caller.scope.umo
         )
@@ -296,21 +293,44 @@ class DelegatedAgentSession(NativeAgentSession):
             if request.sequence == 1
             else Message(role="user", content=format_input_content(request.content))
         )
-        history = [
-            *(conversation.messages or conversation.initial_dialogs),
-            user_message,
-        ]
+        prior_history = conversation.messages or conversation.initial_dialogs
 
         manager = caller.context.get_llm_tool_manager()
         plugin_tools = request.plugin_tools
         if plugin_tools is None:
             plugin_tools = manager.get_full_tool_set()
         parent_plugin_tools = caller.agent_context.plugin_tools
-        selected = (
-            caller.tools.tools
-            if conversation.tools is None
-            else [caller.tools.get_tool(name) for name in conversation.tools]
-        )
+        resolve_candidates = caller.tools.tools
+        if conversation.tools is not None:
+            # Dedicated subagent tools often live only on their own persona and
+            # have no counterpart in the parent persona. They are still served by
+            # the plugin registry, so extend the candidate pool by declaration,
+            # but only when the subagent explicitly declares tools. None (inherit
+            # from the parent) keeps the original behavior and does not widen
+            # permissions.
+            resolve_candidates = list(resolve_candidates)
+            # Only add tools that have no usable version in the parent pool: when
+            # the same name maps to a different source, let the parent-resolved
+            # instance keep its legacy name so a later variant cannot displace it.
+            known_refs = set()
+            known_names = set()
+            for candidate in resolve_candidates:
+                if getattr(candidate, "active", True):
+                    known_refs.add(tool_ref(candidate))
+                    known_names.add(candidate.name)
+            for registered in plugin_tools:
+                ref = tool_ref(registered)
+                if (
+                    ref in known_refs
+                    or registered.name in known_names
+                    or not getattr(registered, "active", True)
+                ):
+                    continue
+                known_refs.add(ref)
+                known_names.add(registered.name)
+                resolve_candidates.append(registered)
+        selected = resolve_tools(conversation.tools, resolve_candidates)
+        registered_by_ref = {tool_ref(tool): tool for tool in plugin_tools}
         tools = ToolSet()
         for tool in selected:
             if (
@@ -322,7 +342,7 @@ class DelegatedAgentSession(NativeAgentSession):
             # Refresh plugin and MCP instances while keeping the runtime
             # instance the parent selected, including same-named variants.
             if parent_plugin_tools is None:
-                tool = plugin_tools.get_tool(tool.name) or tool
+                tool = registered_by_ref.get(tool_ref(tool)) or tool
             elif (
                 parent_plugin_tools.get_tool(tool.name) is tool
                 or tool.handler is not None
@@ -330,8 +350,13 @@ class DelegatedAgentSession(NativeAgentSession):
                 or isinstance(tool, MCPTool)
                 or manager.get_func(tool.name) is tool
             ):
-                tool = plugin_tools.get_tool(tool.name)
+                tool = registered_by_ref.get(tool_ref(tool))
             if tool is None or not tool.active:
+                continue
+            # A plugin may be reloaded or disabled after the parent captured its
+            # candidates, so re-check against the current registry.
+            live_tool = manager.get_func(tool.name)
+            if live_tool is not None and not getattr(live_tool, "active", True):
                 continue
             metadata = (
                 star_map.get(tool.handler_module_path)
@@ -373,10 +398,12 @@ class DelegatedAgentSession(NativeAgentSession):
         )
         if build_config.llm_safety_mode:
             apply_safety_instructions(build_config, instructions)
+        worker_event = copy.copy(caller.event)
+        worker_event.clear_result()
         context = SubAgentContext(
             _runtime=self.runtime,
             context=caller.context,
-            event=caller.event,
+            event=worker_event,
             subagent_scope=caller.scope,
             is_subagent=True,
             permissions=request.permissions,
@@ -390,7 +417,7 @@ class DelegatedAgentSession(NativeAgentSession):
         )
         req = ProviderRequest(
             system_prompt=instructions.system_prompt,
-            contexts=dump_messages(history, include_temporary=True),
+            contexts=dump_messages(prior_history, include_temporary=True),
             func_tool=tools if tools.tools else None,
             conversation=Conversation(
                 platform_id=caller.event.get_platform_id(),
@@ -403,6 +430,8 @@ class DelegatedAgentSession(NativeAgentSession):
         runner = await create_native_runner(
             caller.context, provider, req, build_config, context
         )
+        # The previous usage report covers only the system prompt and prior history.
+        runner.run_context.messages.append(user_message)
         return MainAgentBuildResult(
             agent_runner=runner, provider_request=req, provider=provider
         )

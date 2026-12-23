@@ -37,7 +37,7 @@ class ProcessStage(Stage):
     async def process(
         self,
         event: AstrMessageEvent,
-    ) -> None | AsyncGenerator[None, None]:
+    ) -> AsyncGenerator[None, None]:
         """处理事件"""
         # Dispatch after access/safety checks and preprocessing, before plugins.
         for session_filter in (

@@ -591,37 +591,3 @@ def create_mock_updater_install(
         return str(plugin_dir)
 
     return mock_install
-
-
-def create_mock_updater_update(
-    plugin_builder: MockPluginBuilder,
-    update_callback: Callable | None = None,
-) -> Callable:
-    """创建模拟的 updater.update 方法。
-
-    Args:
-        plugin_builder: MockPluginBuilder 实例
-        update_callback: 更新回调函数，接收 plugin 参数
-
-    Returns:
-        Callable: 异步函数，可用于 monkeypatch.setattr
-    """
-
-    async def mock_update(
-        plugin,
-        proxy: str = "",
-        download_url: str = "",
-        repo_url: str = "",
-    ) -> None:
-        """Mock updater.update 方法。"""
-        del proxy, download_url, repo_url
-        plugin_dir = plugin_builder.get_plugin_path(plugin.name)
-
-        # 创建更新标记文件
-        (plugin_dir / ".updated").write_text("ok", encoding="utf-8")
-
-        # 调用回调
-        if update_callback:
-            update_callback(plugin)
-
-    return mock_update
