@@ -143,7 +143,12 @@ class MockMixedContentToolExecutor:
     @classmethod
     def execute(cls, tool, run_context, **tool_args):
         async def generator():
-            from mcp.types import CallToolResult, ImageContent, TextContent
+            from mcp.types import (
+                CallToolResult,
+                ImageContent,
+                ResourceLink,
+                TextContent,
+            )
 
             result = CallToolResult(
                 content=[
@@ -153,6 +158,13 @@ class MockMixedContentToolExecutor:
                         mimeType="image/png",
                     ),
                     TextContent(type="text", text="直播间标题：新游首发：零~红蝶~"),
+                    ResourceLink(
+                        type="resource_link",
+                        name="transcript.txt",
+                        uri="file:///reports/42",
+                        mimeType="text/plain",
+                        _meta={"client": "not-for-the-model"},
+                    ),
                 ]
             )
             yield result
@@ -1140,6 +1152,9 @@ async def test_tool_result_includes_all_calltoolresult_content(
     content = str(tool_messages[0].content)
     assert "Image returned and cached at path='/tmp/call_123_0.png'." in content
     assert "直播间标题：新游首发：零~红蝶~" in content
+    assert "file:///reports/42" in content
+    assert "transcript.txt" in content
+    assert "not-for-the-model" not in content
     assert saved_images == [
         {
             "base64_data": "dGVzdA==",

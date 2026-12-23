@@ -1791,6 +1791,22 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 )
                 # Retain cached images for model review.
                 cached_images.append(cached_img)
+            elif content_item.type == "resource_link":
+                # Pass the reference without fetching the resource or forwarding client metadata.
+                result_parts.append(
+                    content_item.model_dump_json(
+                        include={
+                            "type",
+                            "uri",
+                            "name",
+                            "title",
+                            "description",
+                            "mimeType",
+                            "size",
+                        },
+                        exclude_none=True,
+                    )
+                )
             elif isinstance(content_item, EmbeddedResource):
                 resource = content_item.resource
                 if isinstance(resource, TextResourceContents):
