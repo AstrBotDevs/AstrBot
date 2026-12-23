@@ -124,9 +124,21 @@ class LinePlatformAdapter(Platform):
         message_chain: MessageChain,
     ) -> None:
         messages = await LineMessageEvent.build_line_messages(message_chain)
-        if messages:
-            await self.line_api.push_message(session.session_id, messages)
-        await super().send_by_session(session, message_chain)
+        any_sent = False
+        for idx in range(0, len(messages), 5):
+            batch = messages[idx : idx + 5]
+            if await self.line_api.push_message(session.session_id, batch):
+                any_sent = True
+            else:
+                logger.warning(
+                    "[LINE] Failed to push batch at index %d (%d/%d messages).",
+                    idx,
+                    len(batch),
+                    len(messages),
+                )
+                break
+        if any_sent:
+            await super().send_by_session(session, message_chain)
 
     def meta(self) -> PlatformMetadata:
         return PlatformMetadata(
