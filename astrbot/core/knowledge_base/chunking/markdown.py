@@ -133,8 +133,14 @@ class MarkdownChunker(BaseChunker):
                 continue
 
             # Split oversized sections after reserving room for the heading prefix.
+            # When the prefix leaves less than a quarter of the budget for the body,
+            # drop the extra heading copy instead of emitting oversized chunks.
             prefix_len = self._estimate_prefix_length(heading_path)
-            effective_chunk_size = max(1, chunk_size // 4, chunk_size - prefix_len)
+            available = chunk_size - prefix_len
+            if available < max(1, chunk_size // 4):
+                heading_path = []
+                available = chunk_size
+            effective_chunk_size = max(1, available)
             effective_overlap = (
                 min(
                     (chunk_overlap * effective_chunk_size) // chunk_size,

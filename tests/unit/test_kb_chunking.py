@@ -48,6 +48,24 @@ async def test_markdown_chunker_keeps_fence_with_info_string_inside_code() -> No
 
 
 @pytest.mark.asyncio
+async def test_markdown_chunker_drops_heading_context_when_it_cannot_fit() -> None:
+    # A heading path larger than the remaining budget must not push chunks past
+    # chunk_size; the section text is kept as-is instead (#11923)
+    title = "R" * 119
+    text = f"# {title}\n\n## Checklist\n\nshort paragraph one\n\nshort paragraph two"
+
+    chunks = await MarkdownChunker(chunk_size=128).chunk(text)
+
+    assert chunks
+    assert all(len(c) <= 128 for c in chunks)
+    joined = "\n".join(chunks)
+    assert f"# {title}" in joined
+    assert "## Checklist" in joined
+    assert "short paragraph one" in joined
+    assert "short paragraph two" in joined
+
+
+@pytest.mark.asyncio
 async def test_recursive_chunker_overlap_stays_within_chunk_size():
     text = "\n\n".join(f"p{i}-" + "a" * 35 for i in range(6))
     chunks = await RecursiveCharacterChunker(chunk_size=50, chunk_overlap=20).chunk(
