@@ -1762,6 +1762,62 @@ async def test_managed_shell_keeps_completed_session_until_output_is_drained():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("encoding", ["utf-8", "gbk"])
+async def test_managed_shell_does_not_split_characters_between_reads(
+    monkeypatch, encoding
+):
+    """Return whole characters when the read limit or a partial write cuts one."""
+    monkeypatch.setattr(
+        local_booter.locale,
+        "getpreferredencoding",
+        lambda _do_setlocale=False: "cp936",
+    )
+    expected = "中文" * 500
+    limit = 1_001  # Ends inside a character in both encodings.
+    shell = LocalShellComponent()
+    result = await shell.exec_managed(
+        # The last byte is only written once a line arrives on stdin.
+        _python_command(
+            "import sys; out = sys.stdout.buffer; "
+            f"data = ('\\u4e2d\\u6587' * 500).encode('{encoding}'); "
+            "out.write(data[:-1]); out.flush(); input(); out.write(data[-1:])"
+        ),
+        owner_id="owner-a",
+        creator_id="user-a",
+        creator_is_admin=False,
+        sandboxed=False,
+        permission_check=lambda: True,
+        yield_time_ms=0,
+        max_output_chars=limit,
+    )
+    access = {
+        "owner_id": "owner-a",
+        "requester_id": "user-a",
+        "requester_is_admin": False,
+        "session_id": result["session_id"],
+    }
+
+    try:
+        output = result["stdout"]
+        async with asyncio.timeout(30):
+            while len(output) < len(expected) - 1:
+                result = await shell.poll_session(
+                    **access, yield_time_ms=5_000, max_output_chars=limit
+                )
+                output += result["stdout"]
+            assert output == expected[:-1]
+            assert result["has_more"] is False
+
+            await shell.write_session(**access, chars="\n")
+            while not result["session_closed"]:
+                result = await shell.poll_session(**access, yield_time_ms=5_000)
+                output += result["stdout"]
+        assert output == expected
+    finally:
+        await shell.shutdown_sessions()
+
+
+@pytest.mark.asyncio
 @pytest.mark.skipif(os.name != "nt", reason="Native Windows job ownership.")
 async def test_windows_managed_shell_attach_failure_releases_resources(
     monkeypatch, tmp_path

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import locale
 import os
 import shutil
@@ -601,7 +602,8 @@ class LocalShellComponent(ShellComponent):
             max_output_chars: Maximum output bytes returned in this call.
 
         Returns:
-            Incremental output, next cursor, process status, and exit code.
+            Incremental output, next cursor, process status, and exit code. A character
+            that is still incomplete at the end is left for the next call.
 
         Raises:
             ValueError: If the session is unavailable or an argument is invalid.
@@ -628,7 +630,28 @@ class LocalShellComponent(ShellComponent):
                 output_size = os.fstat(session.output_file.fileno()).st_size
                 normalized_cursor = min(read_cursor, output_size)
                 session.output_file.seek(normalized_cursor)
-                raw_output = session.output_file.read(max_output_chars)
+                # A character has up to 4 bytes. With a smaller limit, a poll could
+                # never get past a character that is held back below.
+                raw_output = session.output_file.read(max(max_output_chars, 4))
+            if (
+                normalized_cursor + len(raw_output) < output_size
+                or session.process.returncode is None
+            ):
+                # The limit or a partial write can split the last character, and the
+                # decoding fallback would then garble the whole output. Leave the
+                # split character for the read that gets all of its bytes. The
+                # encodings are tried in the order of _decode_bytes_with_fallback.
+                for encoding in ("utf-8", locale.getpreferredencoding(False), "mbcs"):
+                    try:
+                        decoder = codecs.getincrementaldecoder(encoding)()
+                        decoder.decode(raw_output)
+                    except (LookupError, UnicodeDecodeError):
+                        continue
+                    split_bytes = len(decoder.getstate()[0])
+                    raw_output = raw_output[: len(raw_output) - split_bytes]
+                    # On its own, a split character does not count as more output.
+                    output_size -= split_bytes
+                    break
             return (
                 raw_output,
                 normalized_cursor + len(raw_output),
