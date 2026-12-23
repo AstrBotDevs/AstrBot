@@ -25,6 +25,7 @@
             "openai": "Поддерживаются все провайдеры, совместимые с OpenAI API.",
             "kimi_code": "Специальная интеграция Kimi CodingPlan / Kimi Code с отдельной совместимой адаптацией Anthropic API.",
             "opencode_go": "Интеграция подписки OpenCode Go. Список моделей загружается из Go API динамически, текстовые запросы отправляются через OpenAI Chat Completions API.",
+            "commandcode": "Модели Command Code с поддержкой Chat Completions. AstrBot отправляет отдельный идентификатор сессии для каждого диалога.",
             "vllm_rerank": "Также поддерживает Jina AI, Cohere, PPIO и другие.",
             "default": "Преобразование речи в текст"
         },

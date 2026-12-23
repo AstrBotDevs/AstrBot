@@ -51,6 +51,7 @@ from astrbot.core.utils.network_utils import (
 )
 from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 
+from .. import command_code
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
 from .chat_request import chat_request
@@ -226,7 +227,9 @@ class ProviderOpenAIOfficial(Provider):
         )
         # Pin the selected API key into per-request headers so a concurrent
         # request mutating self.client.api_key cannot redirect the retry.
-        request_headers = dict(build_conversation_headers(conversation_id) or {})
+        request_headers = build_conversation_headers(
+            conversation_id, self.provider_config
+        )
         pinned_api_key = getattr(self.client, "api_key", None)
         if isinstance(pinned_api_key, str) and pinned_api_key:
             configured_headers = getattr(self, "custom_headers", None) or {}
@@ -652,6 +655,14 @@ class ProviderOpenAIOfficial(Provider):
                 "OpenAI",
                 lambda: self.client.models.list(),
             )
+            config = getattr(self, "provider_config", {})
+            if command_code.is_command_code(config):
+                endpoint = (
+                    "/responses"
+                    if config.get("type") == "openai_responses"
+                    else "/chat/completions"
+                )
+                return command_code.model_ids(models.data, endpoint)
             models = sorted(models.data, key=lambda x: x.id)
             for model in models:
                 models_str.append(model.id)

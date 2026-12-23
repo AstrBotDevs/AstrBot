@@ -9,3 +9,9 @@ Open **Config**, select the profile to use, and go to **AI → Model**. Set **Ch
 See [Connecting Model Services](./start.md) for detailed steps.
 
 > Provider connection settings are stored in `provider_sources` in `data/cmd_config.json`; individual model configurations are stored in `provider`.
+
+## Command Code
+
+In **Providers → Chat Completion → Add**, select **Command Code**, enter your API key, keep the default `https://api.commandcode.ai/provider/v1`, and click **Save and Fetch Models**. The preset lists Chat Completions models. For other endpoints, select **OpenAI Responses** or **Anthropic Compatible** (for example, for Messages-only Claude models) and use the same URL and key.
+
+Existing compatible sources, including **OpenAI Compatible**, work with the official URL without being recreated. AstrBot sends a stable [CommandCode-Session-Id](https://commandcode.ai/docs/provider#session-id) for each conversation. A custom header with the same name takes precedence. To enable automatic IDs after using a temporary fixed value, remove that entry under **Advanced Configuration → Custom Headers** and save.

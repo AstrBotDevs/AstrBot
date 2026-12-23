@@ -9,3 +9,9 @@
 详细步骤见 [接入模型服务](./start.md)。
 
 > 提供商连接配置保存在 `data/cmd_config.json` 的 `provider_sources` 字段，具体模型配置保存在 `provider` 字段。
+
+## Command Code
+
+在「模型提供商」→「对话」→「新增」中选择 **Command Code**，填写 API Key，保留预填的 `https://api.commandcode.ai/provider/v1`，点击「保存并获取模型」。此预设列出支持 Chat Completions 的模型。需要其他接口时，选择 **OpenAI Responses** 或 **Anthropic Compatible**（例如仅支持 Messages 的 Claude 模型），填写同一地址和密钥。
+
+已有的上述兼容配置（包括 **OpenAI Compatible**）直连官方地址时无需重建。AstrBot 自动发送 [CommandCode-Session-Id](https://commandcode.ai/docs/provider#session-id)，同一对话复用，新对话使用新值。手动设置的同名请求头优先；如果之前填了临时固定值，请在「高级配置」→「自定义请求头」中删除该项并保存，启用自动分配。

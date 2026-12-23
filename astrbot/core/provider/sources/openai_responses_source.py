@@ -374,6 +374,9 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             model=payloads.get("model"),
             extra_body=extra_body,
         )
+        request_headers = build_conversation_headers(
+            conversation_id, self.provider_config
+        )
         async with chat_request(
             self,
             "OpenAI Responses",
@@ -382,7 +385,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 **payloads,
                 stream=False,
                 extra_body=extra_body,
-                extra_headers=build_conversation_headers(conversation_id),
+                extra_headers=request_headers,
             ),
             conversation_id=conversation_id,
             max_attempts=request_max_retries,
@@ -457,6 +460,9 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             model=payloads.get("model"),
             extra_body=extra_body,
         )
+        request_headers = build_conversation_headers(
+            conversation_id, self.provider_config
+        )
         async with chat_request(
             self,
             "OpenAI Responses",
@@ -465,7 +471,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 **payloads,
                 stream=True,
                 extra_body=extra_body,
-                extra_headers=build_conversation_headers(conversation_id),
+                extra_headers=request_headers,
             ),
             streaming=True,
             conversation_id=conversation_id,
