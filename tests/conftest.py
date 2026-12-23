@@ -28,8 +28,7 @@ if str(PROJECT_ROOT) not in sys.path:
 os.environ.setdefault("TESTING", "true")
 os.environ.setdefault("ASTRBOT_TEST_MODE", "true")
 
-# Nested conftests can import astrbot.core before pytest_configure runs.
-# Its global config reads and may write cmd_config.json during import.
+# Select the test root before nested conftests can use the default database.
 _test_root = TemporaryDirectory(prefix="astrbot-pytest-")
 _test_env = pytest.MonkeyPatch()
 _test_env.setenv("ASTRBOT_ROOT", _test_root.name)
@@ -43,8 +42,9 @@ def pytest_configure(config):
 
 def pytest_sessionfinish():
     """Release pooled connections before Windows removes the isolated data root."""
-    if core := sys.modules.get("astrbot.core"):
-        asyncio.run(core.db_helper.engine.dispose())
+    storage = sys.modules.get("astrbot.core.storage")
+    if storage is not None and storage.db_helper.inited:
+        asyncio.run(storage.db_helper.engine.dispose())
 
 
 # ============================================================

@@ -370,8 +370,7 @@ class ConversationStore:
         Returns:
             Newly committed metadata.
         """
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        async with self.db.write_transaction() as session:
             inherited = None
             if source_event_id:
                 source = (
@@ -455,7 +454,6 @@ class ConversationStore:
                 session.add(baseline)
             conv.updated_at = updated_at or created_at or conv.updated_at
             flag_modified(conv, "updated_at")
-            await session.commit()
             return conv
 
     async def project(
@@ -1084,8 +1082,7 @@ class ConversationStore:
         draft_sizes = [len(serialized) for serialized in serialized_drafts]
         drafts = [json.loads(serialized) for serialized in serialized_drafts]
         del serialized_drafts
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        async with self.db.write_transaction() as session:
             event_ids = {draft["event_id"] for draft in drafts if draft.get("event_id")}
             # Bind one JSON array so large batches stay within SQLite's parameter limit.
             ids = func.json_each(json.dumps(list(event_ids))).table_valued("value")
@@ -1265,7 +1262,6 @@ class ConversationStore:
                 for event in committed
             ):
                 await self._prune_plugin_context(session, conv)
-            await session.commit()
             return ConversationAppendResult(committed)
 
     async def events(
@@ -1397,8 +1393,7 @@ class ConversationStore:
             expected_head: Revision read by the caller.
             expected_leaf: Previously selected tip.
         """
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        async with self.db.write_transaction() as session:
             conv, head_seq, leaf_event_id = (
                 await session.execute(
                     select(ConversationV3, *conversation_revision_columns()).where(
@@ -1441,7 +1436,6 @@ class ConversationStore:
                     )
             conv.updated_at = datetime.now(UTC)
             session.add(conv)
-            await session.commit()
 
     async def rewind_webchat(
         self, cid: str, message_id: int, *, expected_head, expected_leaf, content=None
@@ -1458,8 +1452,7 @@ class ConversationStore:
         Returns:
             New user display record for the replacement turn.
         """
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        async with self.db.write_transaction() as session:
             conv, head_seq, leaf_event_id = (
                 await session.execute(
                     select(ConversationV3, *conversation_revision_columns()).where(
@@ -1550,7 +1543,6 @@ class ConversationStore:
                 turn_id=new_event_id(),
             )
             session.add_all([conv, replacement])
-            await session.commit()
             return replacement
 
     async def has_records(self, *, umo: str, cid: str | None = None) -> bool:
@@ -1579,8 +1571,7 @@ class ConversationStore:
         Raises:
             ValueError: The conversation selection is invalid.
         """
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        async with self.db.write_transaction() as session:
             query = (
                 select(ConversationV3.id).where(ConversationV3.conversation_id == cid)
                 if cid
@@ -1598,4 +1589,3 @@ class ConversationStore:
                 await session.execute(
                     delete(ConversationV3).where(col(ConversationV3.id).in_(ids))
                 )
-            await session.commit()

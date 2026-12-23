@@ -84,7 +84,7 @@ Open `Development -> Development Settings`, find IP whitelist, and add your serv
 1. Open AstrBot Dashboard.
 2. Click `Platforms` in the left sidebar.
 3. Click `Add Adapter`.
-4. Select `qq_official`.
+4. Select `QQ Official Bot (WebSocket)`.
 
 Recommended: use `One-click QR setup`.
 
