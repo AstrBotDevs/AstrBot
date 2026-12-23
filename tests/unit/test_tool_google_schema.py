@@ -246,3 +246,58 @@ def test_google_schema_handles_anyof_union_and_nullable_or_untyped_objects():
     assert parameters["properties"]["nullable_obj"]["type"] == "object"
     assert parameters["properties"]["nullable_obj"]["nullable"] is True
     genai_types.Tool(function_declarations=schema["function_declarations"])
+
+
+def test_google_schema_inlines_local_refs_from_pydantic_mcp_tools():
+    tool_module = load_tool_module()
+    FunctionTool = tool_module.FunctionTool
+    ToolSet = tool_module.ToolSet
+
+    # Shape the MCP Python SDK / FastMCP emit for a Pydantic-model argument.
+    tool = FunctionTool(
+        name="search_orders",
+        description="Search a customer's orders.",
+        parameters={
+            "type": "object",
+            "properties": {"request": {"$ref": "#/$defs/SearchRequest"}},
+            "required": ["request"],
+            "$defs": {
+                "DateRange": {
+                    "type": "object",
+                    "properties": {"start": {"type": "string"}},
+                    "required": ["start"],
+                },
+                "SearchRequest": {
+                    "type": "object",
+                    "properties": {
+                        "customer_id": {"type": "string"},
+                        "period": {
+                            "$ref": "#/$defs/DateRange",
+                            "description": "Order dates",
+                        },
+                        "children": {
+                            "type": "array",
+                            "items": {"$ref": "#/$defs/SearchRequest"},
+                        },
+                    },
+                    "required": ["customer_id", "period"],
+                },
+            },
+        },
+    )
+
+    declaration = ToolSet([tool]).google_schema()["function_declarations"][0]
+    request = declaration["parameters"]["properties"]["request"]
+
+    assert request["type"] == "object"
+    assert request["required"] == ["customer_id", "period"]
+    assert request["properties"]["customer_id"] == {"type": "string"}
+    assert request["properties"]["period"] == {
+        "type": "object",
+        "description": "Order dates",
+        "required": ["start"],
+        "properties": {"start": {"type": "string"}},
+    }
+    # The self-reference stops instead of recursing forever.
+    assert request["properties"]["children"]["type"] == "array"
+    genai_types.Tool(function_declarations=[declaration])

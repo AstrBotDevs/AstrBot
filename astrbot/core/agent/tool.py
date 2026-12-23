@@ -136,6 +136,57 @@ class FunctionTool(ToolSchema, Generic[TContext]):
         )
 
 
+def _inline_local_refs(schema: dict) -> dict:
+    """Replace local `$defs`/`definitions` references with their targets.
+
+    MCP servers built on Pydantic (the official Python SDK, FastMCP) declare
+    every model-typed argument as `{"$ref": "#/$defs/Model"}`. The Gemini
+    conversion reads node types and properties only, so an unresolved
+    reference would become a `null` parameter. Keywords next to `$ref` are
+    kept; a reference back into a definition that is already being expanded,
+    or to a missing definition, is dropped.
+
+    Args:
+        schema: Tool parameter schema; it is not modified.
+
+    Returns:
+        The schema with local references expanded, or `schema` itself when it
+        has no `$defs` or `definitions`.
+    """
+    if "$defs" not in schema and "definitions" not in schema:
+        return schema
+
+    def inline(node: Any, seen: frozenset[str]) -> Any:
+        if isinstance(node, list):
+            return [inline(item, seen) for item in node]
+        if not isinstance(node, dict):
+            return node
+        resolved: dict[str, Any] = {}
+        ref = node.get("$ref")
+        if isinstance(ref, str):
+            parts = ref.split("/")
+            if (
+                len(parts) == 3
+                and parts[0] == "#"
+                and parts[1] in ("$defs", "definitions")
+            ):
+                name = parts[2].replace("~1", "/").replace("~0", "~")
+                definitions = schema.get(parts[1])
+                target = (
+                    definitions.get(name) if isinstance(definitions, dict) else None
+                )
+                key = f"{parts[1]}/{name}"
+                if isinstance(target, dict) and key not in seen:
+                    resolved.update(inline(target, seen | {key}))
+                node = {k: v for k, v in node.items() if k != "$ref"}
+        for key, value in node.items():
+            if key not in ("$defs", "definitions"):
+                resolved[key] = inline(value, seen)
+        return resolved
+
+    return inline(schema, frozenset())
+
+
 @dataclass
 class ToolSet:
     """A set of function tools that can be used in function calling.
@@ -460,7 +511,7 @@ class ToolSet:
             if tool.description:
                 d["description"] = tool.description
             if tool.parameters:
-                d["parameters"] = convert_schema(tool.parameters)
+                d["parameters"] = convert_schema(_inline_local_refs(tool.parameters))
             tools.append(d)
 
         declarations = {}
