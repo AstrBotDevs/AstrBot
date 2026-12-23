@@ -285,6 +285,7 @@ class AgentResultDelivery:
                 caller.event.get_extra("_api_key_allow_admin_role"),
             )
             event.message_obj.sender = copy.copy(caller.event.message_obj.sender)
+            event.message_obj.self_id = caller.event.message_obj.self_id
             event.message_obj.group = copy.copy(caller.event.message_obj.group)
         elif agent.owner.get("group_id"):
             from astrbot.core.platform.astrbot_message import Group

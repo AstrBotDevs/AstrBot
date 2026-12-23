@@ -72,6 +72,7 @@ async def test_unconsumed_steering_queues_results_for_the_same_parent(
     environment, accepted
 ):
     env = environment
+    env.event.message_obj.self_id = "bot-A"
     parent = await env.native.open_session(
         env.scope.umo, session_id=env.scope.conversation_id
     )
@@ -106,6 +107,7 @@ async def test_unconsumed_steering_queues_results_for_the_same_parent(
     assert event.agent_session == AgentSessionRef("astrbot", env.scope.conversation_id)
     assert "Result body" in event.message_str
     assert event.get_sender_id() == env.event.get_sender_id()
+    assert event.get_self_id() == "bot-A"
     assert event.unified_msg_origin == env.scope.umo
     assert env.store.get(agent["agent_id"], env.scope).current.delivery == "pending"
 
