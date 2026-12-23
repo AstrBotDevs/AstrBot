@@ -4,6 +4,9 @@ from collections.abc import Iterable
 from io import StringIO
 
 MAX_SEARCH_LINE_COLUMNS = 1000
+MAX_SEARCH_MATCHES_PER_FILE = 10_000
+MAX_SEARCH_GROUP_BYTES = 64 * 1024
+MAX_SEARCH_OUTPUT_BYTES = 1024 * 1024
 
 
 class SearchOutput:
@@ -12,6 +15,8 @@ class SearchOutput:
         self.has_context = has_context
         self.groups = 0
         self._new_group = True
+        self._group_bytes = 0
+        self._total_bytes = 0
         self._output = StringIO()
 
     def append(self, chunk: str, *, new_file: bool = False) -> bool:
@@ -37,10 +42,20 @@ class SearchOutput:
                     return False
                 if self.has_context and self.groups:
                     self._output.write("--\n")
+                    self._total_bytes += 3
                 self.groups += 1
                 self._new_group = False
+                self._group_bytes = 0
+            entry = (line + ending).encode("utf-8", errors="replace")
+            if (
+                self._group_bytes + len(entry) > MAX_SEARCH_GROUP_BYTES
+                or self._total_bytes + len(entry) > MAX_SEARCH_OUTPUT_BYTES
+            ):
+                return False
             self._output.write(line)
             self._output.write(ending)
+            self._group_bytes += len(entry)
+            self._total_bytes += len(entry)
         return True
 
     def text(self) -> str:

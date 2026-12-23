@@ -41,7 +41,11 @@ from astrbot.core.utils.astrbot_path import (
 from astrbot.core.utils.runtime_env import resolve_windows_shell
 
 from ..olayer import FileSystemComponent, PythonComponent, ShellComponent
-from ..search_output import MAX_SEARCH_LINE_COLUMNS, bounded_join
+from ..search_output import (
+    MAX_SEARCH_LINE_COLUMNS,
+    MAX_SEARCH_MATCHES_PER_FILE,
+    bounded_join,
+)
 from .base import ComputerBooter
 
 _BLOCKED_COMMAND_PATTERNS = [
@@ -1237,10 +1241,14 @@ class LocalFileSystemComponent(FileSystemComponent):
             )
             rg_path = shutil.which("rg") if use_cli else None
             use_binding = sys.version_info < (3, 14) and not rg_path
-            # A per-file match cap may split a single contiguous context group.
+            # A per-file match cap may split a single contiguous context group,
+            # so keep it high for context searches while still bounding work in
+            # the Python binding fallback.
             max_count = (
                 result_limit + 1
                 if result_limit is not None and not has_context
+                else max(result_limit + 1, MAX_SEARCH_MATCHES_PER_FILE)
+                if result_limit is not None
                 else None
             )
             if not sandboxed and use_binding:

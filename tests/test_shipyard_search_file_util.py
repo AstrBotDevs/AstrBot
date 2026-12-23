@@ -32,7 +32,7 @@ async def test_shell_search_probes_for_more_matches_without_cutting_context(
         result = await asyncio.to_thread(
             subprocess.run,
             [sh, "-c", command],
-            env={"PATH": str(tmp_path)},
+            env={"PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}"},
             capture_output=True,
             text=True,
             timeout=timeout,

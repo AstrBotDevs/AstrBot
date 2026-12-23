@@ -4,7 +4,11 @@ import shlex
 from typing import Any
 
 from ..olayer import ShellComponent
-from ..search_output import MAX_SEARCH_LINE_COLUMNS, bounded_join
+from ..search_output import (
+    MAX_SEARCH_LINE_COLUMNS,
+    MAX_SEARCH_OUTPUT_BYTES,
+    bounded_join,
+)
 
 
 def _build_rg_command(
@@ -99,6 +103,12 @@ def build_search_command(
             result_limit=max_count,
         )
     )
+    if result_limit is not None:
+        # ShellComponent captures the entire stdout before returning it.
+        # Bound the captured bytes at the source; bounded_join applies the
+        # exact group limit afterwards.
+        rg_command = f"{rg_command} | head -c {MAX_SEARCH_OUTPUT_BYTES}"
+        grep_command = f"{grep_command} | head -c {MAX_SEARCH_OUTPUT_BYTES}"
     return (
         "if command -v rg >/dev/null 2>&1; then "
         f"{rg_command}; "
@@ -132,13 +142,27 @@ async def search_files_via_shell(
     )
     result = await shell.exec(command, timeout=timeout)
     stderr = str(result.get("stderr", "") or "")
+    stdout = str(result.get("stdout") or "")
     exit_code = result.get("exit_code")
     if exit_code in (0, None):
+        if not stdout and stderr.strip():
+            return {
+                "success": False,
+                "content": "",
+                "error": stderr.strip(),
+                "exit_code": exit_code,
+            }
         content, truncated = bounded_join(
-            (str(result.get("stdout") or ""),),
+            (stdout,),
             max_groups=result_limit or 0,
             has_context=bool(after_context or before_context),
         )
+        if (
+            result_limit is not None
+            and len(stdout.encode("utf-8", errors="replace"))
+            >= MAX_SEARCH_OUTPUT_BYTES
+        ):
+            truncated = True
         payload = {"success": True, "content": content}
         if truncated:
             payload["truncated"] = True
