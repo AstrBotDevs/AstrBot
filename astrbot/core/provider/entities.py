@@ -453,6 +453,31 @@ class TokenUsage:
         )
 
 
+def parse_tool_call_arguments(raw_args: Any) -> tuple[dict[str, Any], str | None]:
+    """Parse tool-call arguments into a dict and an optional safe error message.
+
+    Omits raw argument text so sensitive payloads cannot leak into user-facing errors.
+    """
+    if isinstance(raw_args, str):
+        if not raw_args.strip():
+            return {}, None
+        try:
+            parsed = json.loads(raw_args)
+        except json.JSONDecodeError as exc:
+            return {}, f"Invalid JSON arguments ({exc.msg} at pos {exc.pos})."
+    else:
+        parsed = raw_args
+
+    if parsed is None:
+        return {}, None
+    if not isinstance(parsed, dict):
+        return (
+            {},
+            f"Arguments must be a JSON object (got {type(parsed).__name__}).",
+        )
+    return parsed, None
+
+
 @dataclass
 class LLMResponse:
     role: str
@@ -467,6 +492,10 @@ class LLMResponse:
     """Tool call IDs."""
     tools_call_extra_content: dict[str, dict[str, Any]] = field(default_factory=dict)
     """Tool call extra content. tool_call_id -> extra_content dict"""
+    tools_call_errors: dict[str, str] = field(default_factory=dict)
+    """Tool call argument errors. tool_call_id -> error description."""
+    finish_reason: str | None = None
+    """Provider finish/stop reason; token-limit reasons normalized to 'length'."""
     reasoning_content: str | None = None
     """The reasoning content extracted from the LLM, if any."""
     reasoning_signature: str | None = None
@@ -512,6 +541,8 @@ class LLMResponse:
         id: str | None = None,
         usage: TokenUsage | None = None,
         replay_origin: str | None = None,
+        tools_call_errors: dict[str, str] | None = None,
+        finish_reason: str | None = None,
     ) -> None:
         """初始化 LLMResponse
 
@@ -532,6 +563,8 @@ class LLMResponse:
             tools_call_ids = []
         if tools_call_extra_content is None:
             tools_call_extra_content = {}
+        if tools_call_errors is None:
+            tools_call_errors = {}
 
         self.role = role
         self.completion_text = completion_text
@@ -540,6 +573,8 @@ class LLMResponse:
         self.tools_call_name = tools_call_name
         self.tools_call_ids = tools_call_ids
         self.tools_call_extra_content = tools_call_extra_content
+        self.tools_call_errors = tools_call_errors
+        self.finish_reason = finish_reason
         self.reasoning_content = reasoning_content
         self.reasoning_signature = reasoning_signature
         self.replay_origin = replay_origin
@@ -550,6 +585,11 @@ class LLMResponse:
             self.id = id
         if usage is not None:
             self.usage = usage
+
+    @property
+    def is_truncated(self) -> bool:
+        """Whether the response stopped due to an output token limit."""
+        return self.finish_reason in {"length", "max_tokens"}
 
     @property
     def completion_text(self):

@@ -1,13 +1,8 @@
 """Tencent Silk audio conversion helpers."""
 
-import asyncio
 import audioop
-import os
-import subprocess
 import wave
 from io import BytesIO
-
-from astrbot.core import logger
 
 # The SILK SDK only supports these rates
 _PYSILK_SUPPORTED_RATES = frozenset({8000, 12000, 16000, 24000, 32000, 48000})
@@ -103,59 +98,3 @@ async def wav_to_tencent_silk(wav_path: str, output_path: str) -> float:
     with open(output_path, "wb") as f:
         f.write(output_io.getvalue())
     return len(pcm_data) / (2 * rate) if rate else 0
-
-
-async def convert_to_pcm_wav(input_path: str, output_path: str) -> str:
-    """Convert an audio file to 24 kHz mono 16-bit PCM WAV.
-
-    Args:
-        input_path: Source audio file path.
-        output_path: Destination WAV file path.
-
-    Returns:
-        The output WAV file path.
-
-    Raises:
-        RuntimeError: Raised when conversion does not produce a non-empty WAV file.
-    """
-    try:
-        from pyffmpeg import FFmpeg
-
-        ff = FFmpeg()
-        ff.convert(input_file=input_path, output_file=output_path)
-    except Exception as e:
-        logger.debug(
-            "pyffmpeg conversion failed: %s. Falling back to ffmpeg CLI.",
-            e,
-        )
-
-        # FFmpeg normalizes arbitrary audio input to the PCM WAV format required
-        # by Tencent Silk encoding.
-        p = await asyncio.create_subprocess_exec(
-            "ffmpeg",
-            "-y",
-            "-i",
-            input_path,
-            "-acodec",
-            "pcm_s16le",
-            "-ar",
-            "24000",
-            "-ac",
-            "1",
-            "-af",
-            "apad=pad_dur=2",
-            "-fflags",
-            "+genpts",
-            "-hide_banner",
-            output_path,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        stdout, stderr = await p.communicate()
-        logger.info(f"[FFmpeg] stdout: {stdout.decode().strip()}")
-        logger.debug(f"[FFmpeg] stderr: {stderr.decode().strip()}")
-        logger.info(f"[FFmpeg] return code: {p.returncode}")
-
-    if os.path.exists(output_path) and os.path.getsize(output_path) > 0:
-        return output_path
-    raise RuntimeError("Converted WAV file is missing or empty")
