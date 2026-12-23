@@ -8,7 +8,7 @@ Download `AstrBot-vxxxxx-dashboard.zip` from the [release](https://github.com/As
 
 ### First Login Account and Random Password
 
-On first startup, the WebUI account is `astrbot` by default, and the default password is randomly generated (it is not a fixed hardcoded value). Check the startup logs and log in with the random initial password shown there:
+The default WebUI username is `astrbot`. Unless you preset a password during deployment, AstrBot generates a random initial password on first startup. The following log shows an example.
 
 ```text
 [00:27:40.590] [Core] [INFO] [dashboard.server:523]:
@@ -23,7 +23,7 @@ On first startup, the WebUI account is `astrbot` by default, and the default pas
 Set dashboard.host in data/cmd_config.json to enable remote access.
 ```
 
-`UiYVpZxnW8k22IWqf0ru5pOy` is the default password.
+Sign in with your instance's initial password, then follow the prompts to [set your administrator username and a new password](./use/webui.md#login-and-first-run-setup).
 
 ### Forgot Dashboard Password
 
@@ -112,7 +112,7 @@ Solution:
 
 After restart, AstrBot will reload or download WebUI files that match the current version.
 
-## Bot Core Related
+## AstrBot Usage Related
 
 ### How to Let AstrBot Control My Mac / Windows / Linux Computer?
 
@@ -122,7 +122,25 @@ After restart, AstrBot will reload or download WebUI files that match the curren
 
 > [!TIP]
 > For security reasons, when runtime environment is set to `local`, AstrBot only allows AstrBot administrators to use computer capabilities by default.
-> You can select `sandbox` for the runtime environment, which allows all users to use computer capabilities (in an isolated sandbox). For more details, see [AstrBot Sandbox Environment](/en/use/astrbot-agent-sandbox.md)
+> You can select `sandbox` for the runtime environment, which allows all users to use computer capabilities (in an isolated sandbox). For more details, see [AstrBot Sandbox Environment](./use/astrbot-agent-sandbox.md)
+
+### Where Is the `data` Directory for AstrBot Installed via the Desktop Client?
+
+By default, the `data` directory is at `.astrbot/data` under your home directory:
+
+- Windows: `C:\Users\<your-username>\.astrbot\data`
+- macOS / Linux: `/Users/<your-username>/.astrbot/data` or `/home/<your-username>/.astrbot/data`
+
+### Where Is the `data` Directory for AstrBot Installed via AstrBot Launcher?
+
+If you are using an older version of AstrBot Launcher (PowerShell), the `data` directory is located in the same directory as the Launcher `.bat` script.
+
+If you are using a newer version of AstrBot Launcher (GUI), each instance has its own independent `data` directory; the default path is `instances/<instance-id>/core/data` under the Launcher data directory:
+
+- Windows: `C:\Users\<your-username>\.astrbot_launcher\instances\<instance-id>\core\data`
+- macOS / Linux: `/Users/<your-username>/.astrbot_launcher/instances/<instance-id>/core/data` or `/home/<your-username>/.astrbot_launcher/instances/<instance-id>/core/data`
+
+`<instance-id>` is the directory name that the Launcher generates for each instance; you can find it under the `instances` directory. If you changed the data directory in the Launcher settings, replace `.astrbot_launcher` in the paths above with your custom directory while keeping the trailing `instances/<instance-id>/core/data`.
 
 ### Bot Cannot Chat in Group Conversations
 
@@ -130,7 +148,9 @@ After restart, AstrBot will reload or download WebUI files that match the curren
 
 ### No Permission to Execute Admin Commands
 
-1. `/name, /provider, /dashboard_update, /op, /deop, /persona, /llm, /plugin, /model, /groupnew` are the default admin commands. You can use the `/sid` command to get a user's ID, then open `Config`, select the profile used by your bot, add the ID under `Access Control → Administrators → Administrator IDs`, and click `Save Configuration` in the bottom-right corner.
+The built-in commands `/name`, `/provider`, and `/dashboard_update` require admin permission. With `builtin_commands_extension` installed, admin commands also include `/op`, `/deop`, `/persona`, `/llm`, `/model`, `/groupnew`, `/plugin on`, `/plugin off`, and `/plugin get`. By default, anyone can use `/plugin ls` and `/plugin help`.
+
+To add an administrator, get the user's ID with `/sid`. Open **Config**, select your bot's profile, add the ID under **Access Control → Administrators → Administrator IDs**, and click **Save Configuration**.
 
 ### Chinese Characters Garbled When Locally Rendering Markdown Images (t2i)
 
@@ -145,7 +165,7 @@ This is because the provider's API returned empty text. Try the following steps:
 1. Check if the API key is still valid
 2. Check if the API call limit or quota has been reached
 3. Check network connection
-4. Try reset
+4. Try `/reset`
 5. Lower the maximum conversation count setting
 6. Switch to another model from the same provider / a different provider
 
@@ -172,3 +192,22 @@ Based on the error message, refer to the plugin's README to manually install dep
 Enter the package name in the dialog, optionally specify a PyPI repository URL, and click `Install`.
 
 If you find that the plugin author did not include a `requirements.txt` file, please submit an issue in the plugin repository to remind the author to add it.
+
+## OneBot v11 Connection Issues
+
+### I followed the guide, why can't the protocol implementation connect to AstrBot?
+
+1. If **both** AstrBot and the OneBot v11 implementation are deployed with Docker, try running:
+
+```bash
+sudo docker network create newnet           # create a shared network
+sudo docker network connect newnet astrbot
+sudo docker network connect newnet onebot11inst   # connect both containers
+sudo docker restart astrbot
+sudo docker restart onebot11inst                  # restart both containers
+```
+
+If that succeeds without errors, open your protocol implementation's WebUI network settings and change `ws://127.0.0.1:6199/ws` to `ws://astrbot:6199/ws`.
+
+2. If only the protocol implementation is deployed in Docker, change `ws://127.0.0.1:6199/ws` in its WebUI network settings to `ws://<host-IP>:6199/ws`.
+3. If neither is deployed in Docker, change `ws://127.0.0.1:6199/ws` in its WebUI network settings to `ws://localhost:6199/ws` or `ws://127.0.0.1:6199/ws`.

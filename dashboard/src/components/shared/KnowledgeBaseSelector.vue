@@ -46,7 +46,7 @@
             rounded="md"
             class="ma-1">
             <template v-slot:prepend>
-              <span class="emoji-icon">{{ kb.emoji || '📚' }}</span>
+              <span class="emoji-icon" aria-hidden="true">{{ kb.emoji || '📚' }}</span>
             </template>
             <v-list-item-title>{{ kb.kb_name }}</v-list-item-title>
             <v-list-item-subtitle>

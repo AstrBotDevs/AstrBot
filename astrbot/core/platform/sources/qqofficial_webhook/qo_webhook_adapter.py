@@ -36,14 +36,15 @@ class botClient(Client):
     async def on_group_at_message_create(
         self, message: botpy.message.GroupMessage
     ) -> None:
-        await self.on_group_message_create(message)
+        await self.on_group_message_create(message, force_group_mention=True)
 
     async def on_group_message_create(
-        self, message: botpy.message.GroupMessage
+        self, message: botpy.message.GroupMessage, *, force_group_mention: bool = False
     ) -> None:
         abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
             message,
             MessageType.GROUP_MESSAGE,
+            force_group_mention=force_group_mention,
             bot=self,
         )
         abm.group_id = cast(str, message.group_openid)
@@ -200,7 +201,11 @@ class QQOfficialWebhookPlatformAdapter(Platform):
         # 如果启用统一 webhook 模式，则不启动独立服务器
         webhook_uuid = self.config.get("webhook_uuid")
         if self.unified_webhook_mode and webhook_uuid:
-            log_webhook_info(f"{self.meta().id}(QQ 官方机器人 Webhook)", webhook_uuid)
+            log_webhook_info(
+                f"{self.meta().id}(QQ 官方机器人 Webhook)",
+                webhook_uuid,
+                self.webhook_config,
+            )
             # 保持运行状态，等待 shutdown
             await self.webhook_helper.shutdown_event.wait()
         else:

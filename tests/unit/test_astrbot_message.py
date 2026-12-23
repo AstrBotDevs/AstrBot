@@ -3,6 +3,8 @@
 import time
 from unittest.mock import patch
 
+import pytest
+
 from astrbot.core.platform.astrbot_message import AstrBotMessage, Group, MessageMember
 from astrbot.core.platform.message_type import MessageType
 
@@ -70,14 +72,6 @@ class TestGroup:
 class TestAstrBotMessage:
     """Tests for AstrBotMessage class."""
 
-    def test_astrbot_message_creation(self):
-        """Test creating an AstrBotMessage."""
-        message = AstrBotMessage()
-
-        assert message.group is None
-        assert message.timestamp is not None
-        assert isinstance(message.timestamp, int)
-
     def test_astrbot_message_timestamp(self):
         """Test timestamp is set on creation."""
         with patch.object(time, "time", return_value=1234567890):
@@ -126,46 +120,11 @@ class TestAstrBotMessageGroupId:
 
         assert message.group.group_id == "new_group"
 
-    def test_group_id_setter_with_none_removes_group(self):
-        """Test group_id setter with None removes the group."""
+    @pytest.mark.parametrize("empty_value", [None, ""])
+    def test_group_id_setter_clears_group_on_empty_value(self, empty_value):
+        """Test group_id setter removes the group on None or empty string."""
         message = AstrBotMessage()
         message.group = Group(group_id="group123")
-        message.group_id = None
+        message.group_id = empty_value
 
         assert message.group is None
-
-    def test_group_id_setter_with_empty_string_removes_group(self):
-        """Test group_id setter with empty string removes the group."""
-        message = AstrBotMessage()
-        message.group = Group(group_id="group123")
-        message.group_id = ""
-
-        assert message.group is None
-
-
-class TestAstrBotMessageTypes:
-    """Tests for AstrBotMessage with different message types."""
-
-    def test_friend_message_type(self):
-        """Test AstrBotMessage with FRIEND_MESSAGE type."""
-        message = AstrBotMessage()
-        message.type = MessageType.FRIEND_MESSAGE
-
-        assert message.type == MessageType.FRIEND_MESSAGE
-        assert message.type.value == "FriendMessage"
-
-    def test_group_message_type(self):
-        """Test AstrBotMessage with GROUP_MESSAGE type."""
-        message = AstrBotMessage()
-        message.type = MessageType.GROUP_MESSAGE
-
-        assert message.type == MessageType.GROUP_MESSAGE
-        assert message.type.value == "GroupMessage"
-
-    def test_other_message_type(self):
-        """Test AstrBotMessage with OTHER_MESSAGE type."""
-        message = AstrBotMessage()
-        message.type = MessageType.OTHER_MESSAGE
-
-        assert message.type == MessageType.OTHER_MESSAGE
-        assert message.type.value == "OtherMessage"

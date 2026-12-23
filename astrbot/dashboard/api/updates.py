@@ -23,7 +23,7 @@ legacy_router = APIRouter(
 )
 
 
-def get_service(request: Request) -> UpdateService:
+async def get_service(request: Request) -> UpdateService:
     return request.app.state.services.updates
 
 

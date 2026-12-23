@@ -1,5 +1,6 @@
 {
   "title": "Trace",
+  "configProfile": "Configuration profile",
   "autoScroll": {
     "enabled": "Auto-scroll: On",
     "disabled": "Auto-scroll: Off"
@@ -18,6 +19,10 @@
   "collapse": "Collapse",
   "showMore": "Show more",
   "empty": "No trace data yet",
+  "emptyHint": "Send a message that triggers the bot to see which plugins, models, and tools it uses.",
+  "pausedHint": "Recording is paused. Select {start}, then send a message to the bot.",
+  "noMatches": "No matching traces",
+  "noMatchesHint": "Try a different search or adjust the filters.",
   "search": "Search messages, sessions, or plugins in {count} records",
   "clearSearch": "Clear search",
   "live": "Live",

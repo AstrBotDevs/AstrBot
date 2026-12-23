@@ -1,20 +1,24 @@
 import asyncio
-import copy
 import inspect
 import json
 import random
 import re
 from collections import Counter
-from collections.abc import AsyncGenerator
-from contextlib import aclosing
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing, asynccontextmanager
 from typing import Any, Literal
 
 import httpx
-from openai import AsyncAzureOpenAI, AsyncOpenAI
+from openai import (
+    AsyncAzureOpenAI,
+    AsyncOpenAI,
+    ContentFilterFinishReasonError,
+    LengthFinishReasonError,
+)
 from openai._exceptions import NotFoundError
 from openai.lib.streaming.chat._completions import ChatCompletionStreamState
 from openai.types.chat.chat_completion import ChatCompletion
-from openai.types.chat.chat_completion_chunk import ChatCompletionChunk
+from openai.types.chat.chat_completion_chunk import ChatCompletionChunk, ChoiceDelta
 from openai.types.completion_usage import CompletionUsage
 
 import astrbot.core.message.components as Comp
@@ -28,9 +32,14 @@ from astrbot.core.agent.message import (
     TextPart,
 )
 from astrbot.core.agent.tool import ToolSet
-from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.message.message_event_result import MessageChain
-from astrbot.core.provider.entities import LLMResponse, TokenUsage, ToolCallsResult
+from astrbot.core.provider.entities import (
+    LLMResponse,
+    TokenUsage,
+    ToolCallsResult,
+    parse_tool_call_arguments,
+)
 from astrbot.core.utils.media_utils import (
     describe_media_ref,
     resolve_media_ref_to_base64_data,
@@ -54,6 +63,10 @@ from .request_retry import retry_provider_request
 )
 class ProviderOpenAIOfficial(Provider):
     _ERROR_TEXT_CANDIDATE_MAX_CHARS = 4096
+    _EMPTY_OBJECT_PROPERTIES_ERROR_PATTERNS = (
+        "should be non-empty for object type",
+        "must be non-empty for object type",
+    )
 
     @classmethod
     def _truncate_error_text_candidate(cls, text: str) -> str:
@@ -179,6 +192,164 @@ class ProviderOpenAIOfficial(Provider):
         if "download attachment" in error_text and "404" in error_text:
             return True
         return False
+
+    @asynccontextmanager
+    async def _open_chat_request(
+        self,
+        payloads: dict[str, Any],
+        extra_body: dict[str, Any],
+        *,
+        stream: bool,
+        conversation_id: str | None,
+        request_max_retries: int | None,
+    ) -> AsyncIterator[tuple[Any, Any]]:
+        """Open a chat completion request with legacy empty-schema 400 fallback.
+
+        Defaults to sending standard JSON Schema ``parameters`` (including
+        ``properties: {}``) for zero-argument tools. If an upstream legacy
+        Gemini OpenAI-compatible endpoint rejects empty object properties with
+        HTTP 400 before a response/stream is opened, retries once on a shallow
+        copy with empty ``parameters`` omitted and the same pinned API key.
+
+        Args:
+            payloads: Top-level SDK request keyword arguments (not mutated on fallback).
+            extra_body: Extra JSON body fields merged into the request (not mutated).
+            stream: Whether to request a streaming response.
+            conversation_id: Optional conversation ID for correlation headers.
+            request_max_retries: Transport retry budget forwarded to ``chat_request``.
+
+        Yields:
+            Tuple of ``(response_or_stream, chat_attempt)`` from ``chat_request``.
+        """
+        model_name = (
+            extra_body.get("model") or payloads.get("model") or self.get_model()
+        )
+        # Pin the selected API key into per-request headers so a concurrent
+        # request mutating self.client.api_key cannot redirect the retry.
+        request_headers = dict(build_conversation_headers(conversation_id) or {})
+        pinned_api_key = getattr(self.client, "api_key", None)
+        if isinstance(pinned_api_key, str) and pinned_api_key:
+            configured_headers = getattr(self, "custom_headers", None) or {}
+            existing_keys = {k.lower() for k in (*configured_headers, *request_headers)}
+            if isinstance(self.client, AsyncAzureOpenAI):
+                if "api-key" not in existing_keys:
+                    request_headers["api-key"] = pinned_api_key
+            elif "authorization" not in existing_keys:
+                request_headers["Authorization"] = f"Bearer {pinned_api_key}"
+
+        active_payloads = payloads
+        active_extra_body = extra_body
+
+        def _create_request():
+            request_kwargs: dict[str, Any] = {
+                **active_payloads,
+                "stream": stream,
+                "extra_body": active_extra_body,
+                "extra_headers": request_headers,
+            }
+            if stream:
+                request_kwargs["stream_options"] = {"include_usage": True}
+            return self.client.chat.completions.create(**request_kwargs)
+
+        retried_omit_empty_params = False
+        while True:
+            # Track whether chat_request entered and yielded: retries are only
+            # safe before yield (opening the request), never after stream chunks
+            # may have been emitted or after an @asynccontextmanager has yielded.
+            entered = False
+            try:
+                async with chat_request(
+                    self,
+                    "OpenAI",
+                    model_name,
+                    _create_request,
+                    streaming=stream,
+                    conversation_id=conversation_id,
+                    max_attempts=request_max_retries,
+                ) as result:
+                    entered = True
+                    yield result
+                return
+            except Exception as exc:
+                if entered or retried_omit_empty_params:
+                    raise
+                # Only match HTTP 400 responses whose body indicates legacy
+                # Gemini OpenAPI 3.0 rejection of empty OBJECT properties.
+                status_code: int | None = None
+                for attr in ("status_code", "status", "code"):
+                    value = getattr(exc, attr, None)
+                    if isinstance(value, int) and not isinstance(value, bool):
+                        status_code = value
+                        break
+                if status_code is None:
+                    response = getattr(exc, "response", None)
+                    resp_status = getattr(response, "status_code", None)
+                    if isinstance(resp_status, int) and not isinstance(
+                        resp_status, bool
+                    ):
+                        status_code = resp_status
+                if status_code is None:
+                    body = getattr(exc, "body", None)
+                    err_obj = body.get("error") if isinstance(body, dict) else None
+                    err_code = (
+                        err_obj.get("code") if isinstance(err_obj, dict) else None
+                    )
+                    if isinstance(err_code, int) and not isinstance(err_code, bool):
+                        status_code = err_code
+                if status_code != 400 or not any(
+                    pattern in candidate.lower()
+                    for candidate in self._extract_error_text_candidates(exc)
+                    for pattern in self._EMPTY_OBJECT_PROPERTIES_ERROR_PATTERNS
+                ):
+                    raise
+
+                # OpenAI SDK merges extra_body over top-level payloads, so prefer
+                # extra_body["tools"] when custom_extra_body supplies tools.
+                target_in_extra = isinstance(active_extra_body.get("tools"), list)
+                source_tools = (
+                    active_extra_body["tools"]
+                    if target_in_extra
+                    else active_payloads.get("tools")
+                )
+                if not isinstance(source_tools, list) or not source_tools:
+                    raise
+                fallback_tools: list[Any] = []
+                changed = False
+                for item in source_tools:
+                    if isinstance(item, dict) and isinstance(
+                        item.get("function"), dict
+                    ):
+                        fn = item["function"]
+                        params = fn.get("parameters")
+                        if "parameters" in fn and not (
+                            isinstance(params, dict) and params.get("properties")
+                        ):
+                            fallback_tools.append(
+                                {
+                                    **item,
+                                    "function": {
+                                        k: v for k, v in fn.items() if k != "parameters"
+                                    },
+                                }
+                            )
+                            changed = True
+                            continue
+                    fallback_tools.append(item)
+                if not changed:
+                    raise
+
+                logger.warning(
+                    "Model %s rejected empty tool parameter schema (HTTP 400); "
+                    "retrying once with empty parameters omitted.",
+                    model_name,
+                )
+                # Copy instead of mutating caller dicts so API-key retries keep
+                # the original standard schema intact.
+                if target_in_extra:
+                    active_extra_body = {**active_extra_body, "tools": fallback_tools}
+                else:
+                    active_payloads = {**active_payloads, "tools": fallback_tools}
+                retried_omit_empty_params = True
 
     async def _image_ref_to_data_url(
         self,
@@ -402,32 +573,68 @@ class ProviderOpenAIOfficial(Provider):
 
         self.reasoning_key = "reasoning_content"
 
+    def _get_replay_endpoint(self) -> str:
+        """Return the effective OpenAI-compatible endpoint URL for replay origin scoping."""
+        client = getattr(self, "client", None)
+        base_url = getattr(client, "base_url", None) if client is not None else None
+        if base_url:
+            return str(base_url)
+        return str(
+            (getattr(self, "provider_config", None) or {}).get("api_base")
+            or "https://api.openai.com/v1"
+        )
+
     def _ollama_disable_thinking_enabled(self) -> bool:
         value = self.provider_config.get("ollama_disable_thinking", False)
         if isinstance(value, str):
             return value.strip().lower() in {"1", "true", "yes", "on"}
         return bool(value)
 
+    def _unwrap_nested_extra_body(self, extra_body: dict[str, Any]) -> None:
+        """Unwrap accidental ``extra_body`` double-wrapping from ``custom_extra_body``.
+
+        OpenAI SDK examples (such as Google's Gemini OpenAI-compatible docs) pass
+        ``extra_body={"google": ...}`` as a keyword argument. When users copy that
+        outer key verbatim into AstrBot's ``custom_extra_body`` (which is already
+        forwarded as ``extra_body``), the wire JSON becomes
+        ``{"extra_body": {"google": ...}}`` and upstream endpoints ignore or reject
+        it. Promote nested keys to top-level ``extra_body`` without overwriting
+        explicit sibling keys.
+        """
+        unwrapped = False
+        for _ in range(4):
+            nested = extra_body.get("extra_body")
+            if not isinstance(nested, dict):
+                break
+            extra_body.pop("extra_body", None)
+            for key, value in nested.items():
+                if key == "extra_body" and isinstance(value, dict):
+                    extra_body["extra_body"] = value
+                else:
+                    extra_body.setdefault(key, value)
+            unwrapped = True
+
+        if unwrapped and not getattr(self, "_warned_nested_extra_body", False):
+            self._warned_nested_extra_body = True
+            provider_id = getattr(self, "provider_config", {}).get("id") or getattr(
+                self, "model_name", "unknown"
+            )
+            logger.warning(
+                "Detected nested 'extra_body' in custom_extra_body for provider %s; "
+                "unwrapping it into top-level request parameters. Place those keys "
+                "directly in custom_extra_body instead.",
+                provider_id,
+            )
+
     def _apply_provider_specific_request_overrides(
         self,
-        payloads: dict[str, Any],
         extra_body: dict[str, Any],
+        *,
+        model: str | None = None,
     ) -> None:
-        provider = self.provider_config.get("provider")
-        model = str(payloads.get("model", "")).lower()
+        self._unwrap_nested_extra_body(extra_body)
 
-        # NVIDIA's hosted MiniMax M3 endpoint can return empty choices when
-        # max_tokens is omitted (#9206). Scope the compatibility default to
-        # that model; other NVIDIA models have different token limits.
-        if (
-            provider == "nvidia"
-            and model == "minimaxai/minimax-m3"
-            and "max_tokens" not in payloads
-            and "max_tokens" not in extra_body
-        ):
-            payloads["max_tokens"] = 8192
-
-        if provider != "ollama":
+        if self.provider_config.get("provider") != "ollama":
             return
         if not self._ollama_disable_thinking_enabled():
             return
@@ -567,7 +774,11 @@ class ProviderOpenAIOfficial(Provider):
         removed_tool_messages = 0
         for msg_index, msg in enumerate([*cleaned, removed_assistant]):
             role = msg.get("role") if isinstance(msg, dict) else None
-            if role != "tool" and pending_tool_call_ids:
+            if (
+                role != "tool"
+                and pending_tool_call_ids
+                and pending_assistant is not None
+            ):
                 # An assistant tool call requires a corresponding tool result.
                 # Remove unanswered calls before the next message or end of input,
                 # and mark their original IDs unresolved so a delayed result cannot
@@ -600,7 +811,8 @@ class ProviderOpenAIOfficial(Provider):
             if role == "assistant" and msg.get("tool_calls"):
                 pending_assistant = msg
                 pending_tool_call_ids = {}
-                for tc in msg["tool_calls"]:
+                tool_calls_copied = False
+                for tc_idx, tc in enumerate(msg["tool_calls"]):
                     original_id = tc["id"]
                     call_id = original_id
                     if (
@@ -615,7 +827,10 @@ class ProviderOpenAIOfficial(Provider):
                         ):
                             suffix += 1
                             call_id = f"call_astrbot_{msg_index}_{suffix}"
-                        tc["id"] = call_id
+                        if not tool_calls_copied:
+                            msg["tool_calls"] = list(msg["tool_calls"])
+                            tool_calls_copied = True
+                        msg["tool_calls"][tc_idx] = {**tc, "id": call_id}
                     used_tool_call_ids.add(call_id)
                     if original_id in unresolved_original_ids:
                         # An earlier call with this original ID went unanswered or
@@ -651,10 +866,10 @@ class ProviderOpenAIOfficial(Provider):
         conversation_id: str | None = None,
     ) -> LLMResponse:
         if tools:
-            model = payloads.get("model", "").lower()
-            omit_empty_param_field = "gemini" in model
-            tool_list = tools.get_func_desc_openai_style(
-                omit_empty_parameter_field=omit_empty_param_field,
+            tool_list = (
+                tools.openai_schema(omit_empty_parameter_field=False)
+                if hasattr(tools, "openai_schema")
+                else tools.get_func_desc_openai_style(omit_empty_parameter_field=False)
             )
             if tool_list:
                 payloads["tools"] = tool_list
@@ -674,22 +889,19 @@ class ProviderOpenAIOfficial(Provider):
         custom_extra_body = self.provider_config.get("custom_extra_body", {})
         if isinstance(custom_extra_body, dict):
             extra_body.update(custom_extra_body)
-        self._apply_provider_specific_request_overrides(payloads, extra_body)
+        self._apply_provider_specific_request_overrides(
+            extra_body,
+            model=payloads.get("model"),
+        )
 
         self._sanitize_assistant_messages(payloads)
 
-        async with chat_request(
-            self,
-            "OpenAI",
-            extra_body.get("model") or payloads.get("model") or self.get_model(),
-            lambda: self.client.chat.completions.create(
-                **payloads,
-                stream=False,
-                extra_body=extra_body,
-                extra_headers=build_conversation_headers(conversation_id),
-            ),
+        async with self._open_chat_request(
+            payloads,
+            extra_body,
+            stream=False,
             conversation_id=conversation_id,
-            max_attempts=request_max_retries,
+            request_max_retries=request_max_retries,
         ) as (completion, request):
             if isinstance(completion, ChatCompletion):
                 usage = completion.usage
@@ -705,7 +917,15 @@ class ProviderOpenAIOfficial(Provider):
 
         logger.debug(f"completion: {completion}")
 
-        llm_response = await self._parse_openai_completion(completion, tools)
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
+        llm_response = await self._parse_openai_completion(
+            completion,
+            tools,
+            replay_origin=replay_origin,
+        )
 
         return llm_response
 
@@ -719,10 +939,10 @@ class ProviderOpenAIOfficial(Provider):
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式查询API，逐步返回结果"""
         if tools:
-            model = payloads.get("model", "").lower()
-            omit_empty_param_field = "gemini" in model
-            tool_list = tools.get_func_desc_openai_style(
-                omit_empty_parameter_field=omit_empty_param_field,
+            tool_list = (
+                tools.openai_schema(omit_empty_parameter_field=False)
+                if hasattr(tools, "openai_schema")
+                else tools.get_func_desc_openai_style(omit_empty_parameter_field=False)
             )
             if tool_list:
                 payloads["tools"] = tool_list
@@ -730,12 +950,6 @@ class ProviderOpenAIOfficial(Provider):
 
         # 不在默认参数中的参数放在 extra_body 中
         extra_body = {}
-
-        # 读取并合并 custom_extra_body 配置
-        custom_extra_body = self.provider_config.get("custom_extra_body", {})
-        if isinstance(custom_extra_body, dict):
-            extra_body.update(custom_extra_body)
-
         to_del = []
         for key in payloads:
             if key not in self.default_params:
@@ -743,7 +957,15 @@ class ProviderOpenAIOfficial(Provider):
                 to_del.append(key)
         for key in to_del:
             del payloads[key]
-        self._apply_provider_specific_request_overrides(payloads, extra_body)
+
+        # 读取并合并 custom_extra_body 配置
+        custom_extra_body = self.provider_config.get("custom_extra_body", {})
+        if isinstance(custom_extra_body, dict):
+            extra_body.update(custom_extra_body)
+        self._apply_provider_specific_request_overrides(
+            extra_body,
+            model=payloads.get("model"),
+        )
 
         self._sanitize_assistant_messages(payloads)
 
@@ -764,20 +986,12 @@ class ProviderOpenAIOfficial(Provider):
         slot_of_index: dict[int, dict] = {}
         slot_of_id: dict[str, dict] = {}
 
-        async with chat_request(
-            self,
-            "OpenAI",
-            extra_body.get("model") or payloads.get("model") or self.get_model(),
-            lambda: self.client.chat.completions.create(
-                **payloads,
-                stream=True,
-                extra_body=extra_body,
-                extra_headers=build_conversation_headers(conversation_id),
-                stream_options={"include_usage": True},
-            ),
-            streaming=True,
+        async with self._open_chat_request(
+            payloads,
+            extra_body,
+            stream=True,
             conversation_id=conversation_id,
-            max_attempts=request_max_retries,
+            request_max_retries=request_max_retries,
         ) as (stream, request):
             async for chunk in stream:
                 choice = chunk.choices[0] if chunk.choices else None
@@ -847,12 +1061,14 @@ class ProviderOpenAIOfficial(Provider):
                         tc.id = id_delta
                         if tc.function:
                             tc.function.name = name_delta
-                # 跳过 delta=None 的 chunk，避免 SDK 内部 _convert_initial_chunk_into_snapshot
-                # 第 747 行 choice.delta.to_dict() 抛出 NoneType 错误。
-                # refs: AstrBot#6689 / openai-python#5069 / #5047
-                # 例外：流末尾的 usage chunk（choices=[]，delta=None 但有 usage 数据）
-                # 需要传给 state，否则最终 completion 会丢失 usage 信息
-                if delta is not None or chunk.usage:
+                # Normalize terminal/usage null-delta frames so SDK state keeps finish_reason and usage
+                # without hitting NoneType in choice.delta.to_dict() (AstrBot#6689).
+                for choice in chunk.choices:
+                    if choice.delta is None and (
+                        choice.finish_reason is not None or chunk.usage
+                    ):
+                        choice.delta = ChoiceDelta()
+                if any(c.delta is not None for c in chunk.choices) or chunk.usage:
                     try:
                         state.handle_chunk(chunk)
                     except Exception as e:
@@ -888,12 +1104,30 @@ class ProviderOpenAIOfficial(Provider):
 
         try:
             final_completion = state.get_final_completion()
-            llm_response = await self._parse_openai_completion(final_completion, tools)
-            yield llm_response
+        except (LengthFinishReasonError, ContentFilterFinishReasonError):
+            final_completion = state.current_completion_snapshot
         except Exception as e:
             logger.error("get_final_completion error: " + str(e))
-            # 流式内容已通过 yield 发出，记录错误后正常结束即可
             return
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
+        if (
+            tools is not None
+            and final_completion.choices
+            and final_completion.choices[0].message.tool_calls
+            and final_completion.choices[0].finish_reason is None
+        ):
+            raise ToolCallArgumentError(
+                "OpenAI stream ended without finish_reason while emitting tool "
+                "calls; tool execution was skipped."
+            )
+        yield await self._parse_openai_completion(
+            final_completion,
+            tools,
+            replay_origin=replay_origin,
+        )
 
     def _extract_reasoning_content(
         self,
@@ -1002,7 +1236,9 @@ class ProviderOpenAIOfficial(Provider):
                         import ast
 
                         parsed = ast.literal_eval(check_content)
-                    except (ValueError, SyntaxError):
+                    except (ValueError, SyntaxError, TypeError):
+                        # TypeError: unhashable set elements / dict keys,
+                        # e.g. "[ {{...}} ]" is parsed as a set containing a dict
                         parsed = None
 
                 if isinstance(parsed, list):
@@ -1029,7 +1265,11 @@ class ProviderOpenAIOfficial(Provider):
         return str(raw_content) if raw_content is not None else ""
 
     async def _parse_openai_completion(
-        self, completion: ChatCompletion, tools: ToolSet | None
+        self,
+        completion: ChatCompletion,
+        tools: ToolSet | None,
+        *,
+        replay_origin: str | None = None,
     ) -> LLMResponse:
         """Parse OpenAI ChatCompletion into LLMResponse"""
         llm_response = LLMResponse("assistant")
@@ -1077,53 +1317,74 @@ class ProviderOpenAIOfficial(Provider):
         if reasoning_content is not None:
             llm_response.reasoning_content = reasoning_content
 
+        llm_response.finish_reason = choice.finish_reason
+
+        # Content filter takes precedence over tool-call argument validation.
+        if choice.finish_reason == "content_filter":
+            raise Exception(
+                "API 返回的 completion 由于内容安全过滤被拒绝(非 AstrBot)。",
+            )
+
         # parse tool calls if any
         if choice.message.tool_calls and tools is not None:
             args_ls = []
             func_name_ls = []
             tool_call_ids = []
             tool_call_extra_content_dict = {}
+            tool_call_errors: dict[str, str] = {}
+            seen_call_ids: set[str] = set()
+            has_ambiguous_ids = False
             for tool_call in choice.message.tool_calls:
                 if isinstance(tool_call, str):
                     # workaround for #1359
                     tool_call = json.loads(tool_call)
-                if tools is None:
-                    # 工具集未提供
-                    # Should be unreachable
-                    raise Exception("工具集未提供")
 
                 if tool_call.type == "function":
                     # workaround for #1454
-                    if isinstance(tool_call.function.arguments, str):
-                        try:
-                            args = json.loads(tool_call.function.arguments)
-                        except json.JSONDecodeError as e:
-                            logger.error(f"解析参数失败: {e}")
-                            args = {}
+                    args, arg_err = parse_tool_call_arguments(
+                        tool_call.function.arguments
+                    )
+                    raw_id = tool_call.id
+                    stripped_id = raw_id.strip() if isinstance(raw_id, str) else ""
+                    if not stripped_id or stripped_id in seen_call_ids:
+                        has_ambiguous_ids = True
                     else:
-                        args = tool_call.function.arguments
-                    # Some API may return None for tools with no parameters
-                    if args is None:
-                        args = {}
+                        seen_call_ids.add(stripped_id)
+                    if arg_err is not None:
+                        error_key = raw_id if isinstance(raw_id, str) else ""
+                        tool_call_errors[error_key] = arg_err
                     args_ls.append(args)
                     func_name_ls.append(tool_call.function.name)
                     tool_call_ids.append(tool_call.id)
 
-                    # gemini-2.5 / gemini-3 series extra_content handling
+                    # Preserve extra tool-call metadata such as thought signatures.
                     extra_content = getattr(tool_call, "extra_content", None)
                     if extra_content is not None:
+                        if isinstance(extra_content, dict) and isinstance(
+                            extra_content.get("google"), dict
+                        ):
+                            origin = replay_origin or self.get_replay_origin()
+                            extra_content = {
+                                **extra_content,
+                                "google": {
+                                    **extra_content["google"],
+                                    "replay_origin": origin,
+                                },
+                            }
                         tool_call_extra_content_dict[tool_call.id] = extra_content
+
+            if (tool_call_errors or llm_response.is_truncated) and has_ambiguous_ids:
+                raise ToolCallArgumentError(
+                    "OpenAI returned truncated or invalid tool calls with empty or "
+                    "duplicate tool call IDs; tool execution was skipped."
+                )
 
             llm_response.role = "tool"
             llm_response.tools_call_args = args_ls
             llm_response.tools_call_name = func_name_ls
             llm_response.tools_call_ids = tool_call_ids
             llm_response.tools_call_extra_content = tool_call_extra_content_dict
-        # specially handle finish reason
-        if choice.finish_reason == "content_filter":
-            raise Exception(
-                "API 返回的 completion 由于内容安全过滤被拒绝(非 AstrBot)。",
-            )
+            llm_response.tools_call_errors = tool_call_errors
         has_text_output = bool((llm_response.completion_text or "").strip())
         has_reasoning_output = bool((llm_response.reasoning_content or "").strip())
         if (
@@ -1169,7 +1430,7 @@ class ProviderOpenAIOfficial(Provider):
                 audio_urls,
                 extra_user_content_parts,
             )
-        context_query = copy.deepcopy(self._ensure_message_to_dicts(contexts))
+        context_query = [dict(m) for m in self._ensure_message_to_dicts(contexts)]
         if new_record:
             context_query.append(new_record)
         if system_prompt:
@@ -1200,8 +1461,26 @@ class ProviderOpenAIOfficial(Provider):
 
     def _finally_convert_payload(self, payloads: dict) -> None:
         """Finally convert the payload. Such as think part conversion, tool inject."""
-        model = payloads.get("model", "").lower()
+        raw_custom_extra_body = (getattr(self, "provider_config", None) or {}).get(
+            "custom_extra_body"
+        )
+        extra_body = (
+            dict(raw_custom_extra_body)
+            if isinstance(raw_custom_extra_body, dict)
+            else None
+        )
+        if extra_body is not None:
+            self._unwrap_nested_extra_body(extra_body)
+        effective_model = self._resolve_replay_model(
+            payloads.get("model"),
+            extra_body=extra_body,
+        )
+        model = effective_model.lower()
         is_gemini = "gemini" in model
+        replay_origin = self.get_replay_origin(
+            model=effective_model,
+            extra_body=extra_body,
+        )
         _deepseek_v4_markers = ("deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v4")
         is_deepseek_v4_reasoning = (
             any(marker in model for marker in _deepseek_v4_markers)
@@ -1220,6 +1499,46 @@ class ProviderOpenAIOfficial(Provider):
         }
         is_mimo_reasoning = model in mimo_reasoning_models
         for message in payloads.get("messages", []):
+            if message.get("role") == "assistant" and isinstance(
+                message.get("tool_calls"), list
+            ):
+                new_tool_calls: list | None = None
+                for tc_idx, tc in enumerate(message["tool_calls"]):
+                    if not isinstance(tc, dict):
+                        continue
+                    extra_content = tc.get("extra_content")
+                    if (
+                        not isinstance(extra_content, dict)
+                        or "google" not in extra_content
+                    ):
+                        continue
+                    if new_tool_calls is None:
+                        new_tool_calls = list(message["tool_calls"])
+                    google_extra = extra_content.get("google")
+                    new_extra = {
+                        k: v for k, v in extra_content.items() if k != "google"
+                    }
+                    if (
+                        is_gemini
+                        and isinstance(google_extra, dict)
+                        and google_extra.get("replay_origin") == replay_origin
+                    ):
+                        clean_google = {
+                            k: v
+                            for k, v in google_extra.items()
+                            if k not in {"replay_origin", "server_parts"}
+                        }
+                        if clean_google:
+                            new_extra["google"] = clean_google
+                    new_tc = dict(tc)
+                    if new_extra:
+                        new_tc["extra_content"] = new_extra
+                    else:
+                        new_tc.pop("extra_content", None)
+                    new_tool_calls[tc_idx] = new_tc
+                if new_tool_calls is not None:
+                    message["tool_calls"] = new_tool_calls
+
             if message.get("role") == "assistant" and isinstance(
                 message.get("content"), list
             ):
@@ -1281,6 +1600,11 @@ class ProviderOpenAIOfficial(Provider):
         image_fallback_used: bool = False,
     ) -> tuple:
         """处理API错误并尝试恢复"""
+        if isinstance(e, (ToolCallArgumentError, EmptyModelOutputError)):
+            raise e
+        # An overflow message can mention tool support or token counts containing "429".
+        if "context length" in str(e).lower():
+            raise e
         if "429" in str(e):
             logger.warning(
                 f"API 调用过于频繁，尝试使用其他 Key 重试。当前 Key: {chosen_key[:12]}",
@@ -1302,21 +1626,6 @@ class ProviderOpenAIOfficial(Provider):
                     image_fallback_used,
                 )
             raise e
-        if "maximum context length" in str(e) or "context length" in str(e).lower():
-            logger.warning(
-                f"上下文长度超过限制。尝试弹出最早的记录然后重试。当前记录条数: {len(context_query)}",
-            )
-            await self.pop_record(context_query)
-            payloads["messages"] = context_query
-            return (
-                False,
-                chosen_key,
-                available_api_keys,
-                payloads,
-                context_query,
-                func_tool,
-                image_fallback_used,
-            )
         if "The model is not a VLM" in str(e):  # siliconcloud
             if image_fallback_used or not self._context_contains_image(context_query):
                 raise e

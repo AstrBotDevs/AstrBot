@@ -18,7 +18,7 @@ result = await run.result()
 
 `run_turn()` 提交后即返回，不等待执行完成。同一 session 的 turn 串行执行。`await run.result()` 等待执行、历史保存和输出处理完成。AstrBot 默认发送回复，插件无需再次发送 `result.text`。
 
-用 `conversation_id=cid` 指定一段属于该 `umo` 的已有对话。省略时使用当前对话。
+用 `conversation_id=cid` 指定一段属于该 `umo` 的已有对话。省略时使用当前对话。（为兼容旧代码，仍保留 `session_id` 作为 `conversation_id` 的已弃用别名；传入时会触发 `DeprecationWarning`，若与 `conversation_id` 同时传入且取值不同会抛出 `ValueError`。）
 
 停止执行请使用 `await run.cancel()`。取消结果等待者不会停止 turn。
 
@@ -166,7 +166,7 @@ llm_resp = await self.context.tool_loop_agent(
     prompt="搜索一下 bilibili 上关于 AstrBot 的相关视频。",
     tools=ToolSet([BilibiliTool()]),
     max_steps=30,  # Agent 最大执行步骤
-    tool_call_timeout=60,  # 工具调用超时时间
+    tool_call_timeout=120,  # 工具调用超时时间
 )
 # print(llm_resp.completion_text) # 获取返回的文本
 ```

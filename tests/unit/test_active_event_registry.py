@@ -53,6 +53,28 @@ def test_request_agent_stop_invokes_registered_callback() -> None:
     assert other.call_count == 2
 
 
+@pytest.mark.asyncio
+async def test_failed_stop_callback_does_not_block_background_cancellation() -> None:
+    registry = ActiveEventRegistry()
+    event = StubEvent("session")
+    stopped = asyncio.Event()
+
+    def fail_stop() -> None:
+        raise RuntimeError("stop failed")
+
+    registry.register_agent_stop_callback(event, fail_stop)
+    registry.register_agent_stop_callback(event, stopped.set)
+    task = asyncio.create_task(asyncio.sleep(0))
+    registry.register_background_task(event, task)
+    try:
+        assert registry.request_agent_stop_all("session") == 1
+    finally:
+        await asyncio.gather(task, return_exceptions=True)
+
+    assert stopped.is_set()
+    assert task.cancelled()
+
+
 def test_unregister_removes_agent_stop_callback() -> None:
     """Unregistered events cannot retain stale Agent cancellation callbacks."""
     registry = ActiveEventRegistry()

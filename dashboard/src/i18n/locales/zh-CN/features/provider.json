@@ -24,6 +24,7 @@
     "description": {
       "openai": "也支持所有兼容 OpenAI API 的模型提供商。",
       "kimi_code": "Kimi 的 CodingPlan / Kimi Code 专用接入，使用特殊的 Anthropic API 兼容适配。",
+      "opencode_go": "OpenCode Go 订阅接入，模型列表从 Go API 动态获取，文本请求通过 OpenAI Chat Completions 接口发送。",
       "vllm_rerank": "也支持 Jina AI, Cohere, PPIO 等提供商。",
       "default": ""
     },
@@ -116,7 +117,6 @@
     "website": "官网",
     "setupGuide": "接入帮助",
     "selector": {
-      "ssycloud": "SSYCloud 胜算云",
       "title": "新建模型提供商",
       "sponsors": "赞助商",
       "sponsorInfoTitle": "AstrBot 赞助商",
@@ -160,6 +160,17 @@
     }
   },
   "models": {
+    "reasoningEffort": {
+      "none": "关闭",
+      "auto": "自动",
+      "minimal": "最低",
+      "low": "轻度",
+      "medium": "中",
+      "high": "高",
+      "xhigh": "极高",
+      "max": "Max",
+      "ultra": "Ultra"
+    },
     "title": "模型",
     "available": "可用模型",
     "configured": "已配置的模型",

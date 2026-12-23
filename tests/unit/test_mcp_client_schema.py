@@ -1,3 +1,4 @@
+import copy
 import importlib.metadata
 import re
 from types import SimpleNamespace
@@ -81,6 +82,31 @@ class TestNormalizeMcpInputSchema:
             not in normalized["properties"]["server"]["properties"]["transport"]
         )
 
+    def test_preserves_literal_values_inside_a_property_named_default(self):
+        literal = {"properties": {"mode": {"required": True}}}
+        values = {
+            "const": literal,
+            "enum": [literal],
+            "default": literal,
+            "examples": [literal],
+        }
+        expected = copy.deepcopy(values)
+        schema = {
+            "type": "object",
+            "properties": {
+                "default": {
+                    "type": "object",
+                    "properties": {"payload": {"required": True, **values}},
+                },
+            },
+        }
+
+        normalized = _normalize_mcp_input_schema(schema)
+
+        nested = normalized["properties"]["default"]
+        assert nested["required"] == ["payload"]
+        assert nested["properties"]["payload"] == expected
+
     def test_ignores_non_boolean_required_values_and_non_dict_properties(self):
         schema = {
             "type": "object",
@@ -132,9 +158,14 @@ class TestMCPToolSchemaNormalization:
         client = SimpleNamespace(call_tool_with_reconnect=AsyncMock())
         tool = MCPTool(mcp_tool, client, "tencent-docs")
 
-        assert re.fullmatch(r"mcp__tencent-docs__t_drive_create_doc_[0-9a-f]{12}", tool.name)
+        assert re.fullmatch(
+            r"mcp__tencent-docs__t_drive_create_doc_[0-9a-f]{12}", tool.name
+        )
         await tool.call(SimpleNamespace(tool_call_timeout=30), title="Example")
-        assert client.call_tool_with_reconnect.call_args.kwargs["tool_name"] == "t_drive.create_doc"
+        assert (
+            client.call_tool_with_reconnect.call_args.kwargs["tool_name"]
+            == "t_drive.create_doc"
+        )
 
     def test_mcp_tool_names_distinguish_servers_and_unicode_tools(self):
         def name(server, tool):
@@ -169,3 +200,25 @@ async def test_connect_to_server_rejects_unsupported_mcp_major(monkeypatch):
         await client.connect_to_server({"command": "bash"}, "demo_server")
 
     assert client._connection_task is None
+
+
+@pytest.mark.asyncio
+async def test_stdio_connect_closes_log_pipe_on_teardown(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    pipes = []
+
+    @asynccontextmanager
+    async def fake_stdio(_params, errlog=None):
+        pipes.append(errlog)
+        raise RuntimeError("boom")
+        yield
+
+    monkeypatch.setattr(mcp_client.mcp, "stdio_client", fake_stdio)
+    client = mcp_client.MCPClient()
+    with pytest.raises(RuntimeError, match="boom"):
+        await client.connect_to_server({"command": "python"}, "demo")
+    await client.cleanup()
+    assert pipes and all(
+        (p.join(timeout=2) or not p.is_alive()) and p.fd_write is None for p in pipes
+    )

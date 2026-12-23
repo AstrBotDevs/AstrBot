@@ -1,7 +1,7 @@
 # 基于 Docker 的代码执行器
 
 > [!WARNING]
-> 已过时，请参考最新的 [Agent 沙盒环境](/use/astrbot-agent-sandbox.md) 文档。在 v4.12.0 之后，该功能不可用。
+> 已过时，请参考最新的 [Agent 沙盒环境](./astrbot-agent-sandbox.md) 文档。在 v4.12.0 之后，该功能不可用。
 
 在 `v3.4.2` 版本及之后，AstrBot 支持代码执行器以强化 LLM 的能力，并实现一些自动化的操作。
 
@@ -32,7 +32,7 @@ sudo docker run -itd -p 6180-6200:6180-6200 -p 11451:11451 -v $PWD/data:/AstrBot
 **如果你的 Docker 指令需要 sudo 权限来执行**，那么你需要在启动 AstrBot 时，使用 `sudo` 来启动，否则代码执行器会因为权限不足而无法调用 Docker。
 
 ```bash
-sudo —E python3 main.py
+sudo -E python3 main.py
 ```
 
 ## 使用

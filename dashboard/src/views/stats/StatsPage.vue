@@ -256,7 +256,7 @@ import { useTheme } from 'vuetify'
 import { statsApi } from '@/api/v1'
 import { useI18n, useModuleI18n } from '@/i18n/composables'
 import { copyToClipboard } from '@/utils/clipboard'
-import { getPlatformIcon } from '@/utils/platformUtils'
+import { ensurePlatformLogosLoaded, getPlatformIcon } from '@/utils/platformUtils'
 
 type TokenRange = 1 | 3 | 7
 type ChartSeries = Array<{
@@ -275,6 +275,7 @@ interface BaseStatsResponse {
   platform_count: number
   platform: Array<{
     name: string
+    platform_type?: string
     count: number
     timestamp: number
   }>
@@ -580,15 +581,21 @@ const rangeCacheHitRateLabel = computed(() => {
   return rate == null ? '—' : `${(rate * 100).toFixed(1)}%`
 })
 
-const platformRanking = computed(() =>
-  [...(baseStats.value?.platform ?? [])]
-    .sort((left, right) => right.count - left.count)
+const platformRanking = computed(() => {
+  const countsByType = new Map<string, number>()
+  for (const platform of baseStats.value?.platform ?? []) {
+    // Legacy rows store the adapter type in name.
+    const type = platform.platform_type && platform.platform_type !== 'unknown'
+      ? platform.platform_type
+      : platform.name
+    countsByType.set(type, (countsByType.get(type) ?? 0) + platform.count)
+  }
+
+  return [...countsByType]
+    .sort(([, leftCount], [, rightCount]) => rightCount - leftCount)
     .slice(0, 6)
-    .map((platform) => ({
-      ...platform,
-      icon: getPlatformIcon(platform.name)
-    }))
-)
+    .map(([name, count]) => ({ name, count, icon: getPlatformIcon(name) }))
+})
 
 const providerChartColors = [
   '#008FFB',
@@ -714,6 +721,7 @@ watch(selectedRange, async () => {
 })
 
 onMounted(async () => {
+  void ensurePlatformLogosLoaded()
   await refreshStats()
   // The initial request may settle after this component has unmounted.
   if (isUnmounted) return

@@ -33,7 +33,7 @@ jobs:
         with:
           host: ${{ secrets.HOST_NEKO }}
           username: ${{ secrets.USERNAME }}
-          password: ${{ secrets.PASSWORDNEKO }}
+          key: ${{ secrets.DOCS_SSH_KEY }}
           source: 'docs/.vitepress/dist/*'
           target: '/tmp/'
       - name: script
@@ -41,7 +41,7 @@ jobs:
         with:
           host: ${{ secrets.HOST_NEKO }}
           username: ${{ secrets.USERNAME }}
-          password: ${{ secrets.PASSWORDNEKO }}
+          key: ${{ secrets.DOCS_SSH_KEY }}
           script: |
             mkdir -p /root/docker_data/caddy/caddy_data/static_site/abv4/
             rm -rf /root/docker_data/caddy/caddy_data/static_site/abv4/*

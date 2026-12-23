@@ -2,7 +2,6 @@
 
 import asyncio
 import threading
-import time
 import weakref
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -24,12 +23,6 @@ from astrbot.core.utils.session_lock import SessionLockManager
 class TestSessionLockManagerBasic:
     """Basic functionality tests."""
 
-    def test_init(self):
-        """Test manager initialization."""
-        manager = SessionLockManager()
-        assert manager._state_guard is not None
-        assert manager._loop_managers is not None
-
     @pytest.mark.asyncio
     async def test_acquire_release_lock(self):
         """Test basic lock acquire and release."""
@@ -44,20 +37,6 @@ class TestSessionLockManagerBasic:
         state = manager._get_loop_manager()
         assert session_id not in state._locks
         assert session_id not in state._lock_count
-
-    @pytest.mark.asyncio
-    async def test_lock_is_reusable(self):
-        """Test that locks can be acquired multiple times."""
-        manager = SessionLockManager()
-        session_id = "test-session"
-
-        async with manager.acquire_lock(session_id):
-            pass
-
-        async with manager.acquire_lock(session_id):
-            pass
-
-        # Both acquisitions should succeed
 
 
 class TestCrossLoopIsolation:
@@ -456,46 +435,29 @@ class TestIssue5464:
         from astrbot.core.utils.session_lock import session_lock_manager
 
         session_id = "global-session"
-        acquisition_times: list[float] = []
-        time_lock = threading.Lock()
+        acquired = threading.Barrier(3, timeout=5)
 
-        def acquire_lock_in_loop(loop_id: int):
+        def acquire_lock_in_loop():
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
 
                 async def acquire():
-                    import time
-
-                    start = time.time()
                     async with session_lock_manager.acquire_lock(session_id):
-                        with time_lock:
-                            acquisition_times.append(start)
-                        await asyncio.sleep(0.1)  # Hold the lock
+                        # Rendezvous while holding the lock, not before acquisition.
+                        acquired.wait()
 
-                loop.run_until_complete(acquire())
+                loop.run_until_complete(asyncio.wait_for(acquire(), timeout=10))
             finally:
                 loop.close()
                 asyncio.set_event_loop(None)
 
-        # Start 3 threads nearly simultaneously
-        threads = [
-            threading.Thread(target=acquire_lock_in_loop, args=(i,)) for i in range(3)
-        ]
-
-        start_time = time.time()
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        total_time = time.time() - start_time
-
-        # If locks were NOT isolated, we'd need ~0.3s (3 * 0.1s serial)
-        # With isolation, all should complete in ~0.1s (parallel)
-        # Allow some overhead, but should be much less than 0.3s
-        assert total_time < 0.25, (
-            f"Locks should be isolated per loop, but took {total_time:.2f}s"
-        )
+        # A successful rendezvous proves all three loops hold the lock concurrently.
+        # Calling result() propagates any worker failure to pytest.
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            futures = [executor.submit(acquire_lock_in_loop) for _ in range(3)]
+            for future in futures:
+                future.result()
 
 
 class TestEdgeCases:

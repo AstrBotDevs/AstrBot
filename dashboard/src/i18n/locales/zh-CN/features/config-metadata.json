@@ -199,6 +199,10 @@
         "description": "融合检索结果数",
         "hint": "多个知识库检索结果融合后的返回结果数量"
       },
+      "kb_dense_weight": {
+        "description": "稠密检索权重",
+        "hint": "稠密与稀疏检索结果的融合权重，取值 0~1，默认 0.9。知识库以精确专名（人名、技能名、型号）为主时，可调低至 0.4~0.5 以提升关键词精确命中率。"
+      },
       "kb_final_top_k": {
         "description": "最终返回结果数",
         "hint": "从知识库中检索到的结果数量,越大可能获得越多相关信息,但也可能引入噪音。建议根据实际需求调整"
@@ -402,9 +406,13 @@
           "none": "关闭"
         },
         "networkAlwaysOn": "始终开启",
+        "requiresIsolation": "需本地隔离",
         "windowsHostNetworkHint": "Windows 暂不支持在“整个环境”执行代码时单独禁网。切换到“工作区”后可关闭联网。",
+        "isolationUnavailableNetworkHint": "本地隔离不可用时，执行代码无法单独禁网。启用本地隔离后可在“工作区”中控制联网。",
         "runtimeUnknown": "运行环境信息不可用。",
         "memberWarning": "普通成员已获得联网或整个环境访问权限。",
+        "mcpPluginScopeNotice": "“文件访问范围”只限制 AstrBot 内置的本地文件工具和代码执行工具。插件在 AstrBot 中运行，本地 MCP 服务器（stdio）以子进程运行，远端 MCP 工具（Streamable HTTP 或 SSE）在服务器上执行。“使用电脑能力”的第三方沙箱不会自动隔离插件或 MCP 服务器。",
+        "mcpPluginScopeNoticeAction": "请在“插件 → 管理行为 → 函数工具”中禁用不需要的插件和 MCP 工具，并逐一限制其余工具的调用权限。",
         "executionInactive": "未生效",
         "executionInactiveHelp": "查看未生效原因",
         "executionBlocked": "{role}已开启代码执行，但当前无法满足所配置的隔离限制。原因：{reason}",
@@ -414,6 +422,7 @@
           "sandbox": "本地隔离",
           "windowsUnavailable": "{backend} · 尚未就绪",
           "windowsSetupHint": "请保存配置并重启 AstrBot；如出现管理员授权提示，请允许以完成沙盒初始化。",
+          "isolationUnavailableNotice": "{reason}「工作区」的文件读写限制仍生效，但工作区代码执行与联网限制暂不可用。如需隔离执行，请配置本地隔离环境后重启 AstrBot，或改用第三方沙箱环境。",
           "errorDetails": "查看诊断详情",
           "unavailableHint": "沙箱启动失败，受限 Shell/Python 执行及工作区文件搜索会受到影响。请根据下方错误检查系统安全策略（如 Linux 的 AppArmor、用户命名空间限制）或容器限制，修复后重启 AstrBot 重新检测。",
           "dialog": {
@@ -464,19 +473,6 @@
       "agent": {
         "config": {
           "compression": {
-            "max_turns": {
-              "description": "压缩前最多保留对话轮数",
-              "hint": "普通会话历史超过该轮数后，才会按下方策略进行持久化截断或 LLM 压缩；请求发送前也会先按该值约束上下文。-1 表示不按轮数限制。"
-            },
-            "trim_turns": {
-              "description": "轮次超限时一次丢弃轮数",
-              "hint": "当超过\"压缩前最多保留对话轮数\"且无法使用 LLM 压缩时，一次丢弃多少轮旧对话；请求期截断也会复用该值。"
-            },
-            "overflow_strategy": {
-              "description": "压缩策略",
-              "labels": ["按对话轮数截断", "由 LLM 压缩上下文"],
-              "hint": "模型上下文超限时的处理策略。"
-            },
             "instruction": {
               "description": "上下文压缩提示词",
               "hint": "如果为空则使用默认提示词。"
@@ -507,6 +503,11 @@
               "description": "工具调用模式",
               "hint": "skills-like 先下发工具名称与描述，再下发参数；full 一次性下发完整参数。",
               "labels": ["Skills-like（两阶段）", "Full（完整参数）"]
+            },
+            "follow_up_mode": {
+              "description": "生成中收到消息的处理方式",
+              "hint": "steer 会取消当前请求并将新消息并入当前轮；queue 会等待当前轮结束后再作为新的一轮处理。",
+              "labels": ["插话（Steer）", "排队（Queue）"]
             },
             "tool_call_timeout": {
               "description": "工具调用超时时间(秒)"
@@ -1255,7 +1256,6 @@
           },
           "split_mode": {
             "description": "分段模式",
-            "hint": "用于分隔一段消息。默认情况下会根据句号、问号等标点符号分隔。如填写 `[。？！]` 将移除所有的句号、问号、感叹号。re.findall(r'<regex>', text)",
             "labels": [
               "正则表达式",
               "分段词列表"
@@ -1263,7 +1263,7 @@
           },
           "regex": {
             "description": "分段正则表达式",
-            "hint": "用于按正则规则识别分段点。建议使用能匹配分隔符的表达式。"
+            "hint": "用于匹配消息中的各个分段。例如，`[^。]+。?`按中文句号分段。"
           },
           "split_words": {
             "description": "分段词列表",
@@ -1271,7 +1271,7 @@
           },
           "content_cleanup_rule": {
             "description": "内容过滤正则表达式",
-            "hint": "移除分段后内容中的指定内容。如填写 `[。?!]` 将移除所有的句号、问号、感叹号。"
+            "hint": "用于移除每段中匹配的内容。例如，`。$`移除段末的中文句号。"
           }
         }
       }
@@ -1294,6 +1294,10 @@
         "image_caption_provider_id": {
           "description": "群聊图片转述模型",
           "hint": "用于群聊记录注入上下文的图片理解，与图片转述模型分开配置。"
+        },
+        "image_caption_prompt": {
+          "description": "群聊图片转述提示词",
+          "hint": "仅用于自动描述群聊记录中的图片。默认跟随通用图片转述提示词，清空后恢复跟随。"
         },
         "group_message_history_enable": {
           "description": "持久化群聊消息记录",
@@ -1606,32 +1610,12 @@
       },
       "custom_extra_body": {
         "description": "自定义请求体参数",
-        "hint": "用于在请求时添加额外的参数，如 temperature, top_p, max_tokens, reasoning_effort 等。",
+        "hint": "用于在请求时添加提供商支持的额外参数。填写的键会直接作为顶层请求体参数（即 SDK 的 extra_body 内容）发送，请勿再套一层 extra_body。注意：OpenAI 兼容接口（含 Gemini_OpenAI_API）不支持 Gemini 原生安全过滤配置，如需完整的思考与安全过滤控制请使用 Google Gemini 原生提供商。",
         "template_schema": {
-          "temperature": {
-            "description": "温度参数",
-            "hint": "控制输出的随机性，范围通常为 0-2。值越高越随机。",
-            "name": "Temperature"
-          },
-          "top_p": {
-            "description": "Top-p 采样",
-            "hint": "核采样参数，范围通常为 0-1。控制模型考虑的概率质量。",
-            "name": "Top-p"
-          },
-          "max_tokens": {
-            "description": "最大词元（Tokens）数",
-            "hint": "生成的最大词元（Tokens）数。",
-            "name": "Max Tokens"
-          },
-          "max_output_tokens": {
-            "description": "最大输出词元（Tokens）数",
-            "hint": "生成的最大词元（Tokens）数。",
-            "name": "Max Output Tokens"
-          },
           "reasoning_effort": {
-            "description": "推理强度",
-            "hint": "控制推理模型的推理强度，支持的值取决于具体模型。",
-            "name": "Reasoning Effort"
+            "description": "思考强度",
+            "hint": "不同模型支持的思考强度不同，部分选项可能无效。",
+            "name": "思考强度"
           }
         }
       },
@@ -1806,7 +1790,7 @@
       },
       "gm_resp_image_modal": {
         "description": "启用图片模态",
-        "hint": "启用后，将支持返回图片内容。需要模型支持，否则会报错。具体支持模型请查看 Google Gemini 官方网站。温馨提示，如果您需要生成图片，请关闭 `启用群员识别` 配置获得更好的效果。"
+        "hint": "启用后，将支持返回图片内容。需要模型支持，否则会报错。具体支持模型请查看 Google Gemini 官方网站。开启后该供应商将自动使用非流式请求。温馨提示，如果您需要生成图片，请关闭 `启用群员识别` 配置获得更好的效果。"
       },
       "gm_native_search": {
         "description": "启用原生搜索功能",
@@ -1838,17 +1822,6 @@
         "dangerous_content": {
           "description": "危险内容",
           "hint": "宣扬、助长或鼓励有害行为的信息"
-        }
-      },
-      "gm_thinking_config": {
-        "description": "思考配置",
-        "budget": {
-          "description": "思考预算",
-          "hint": "设置Gemini 2.5的推理词元预算。留空时使用模型默认值。参见 https://ai.google.dev/gemini-api/docs/thinking#set-budget"
-        },
-        "level": {
-          "description": "思考级别",
-          "hint": "参见 https://ai.google.dev/gemini-api/docs/thinking#thinking-levels"
         }
       },
       "anth_thinking_config": {
@@ -2064,13 +2037,17 @@
         "description": "代理地址",
         "hint": "HTTP/HTTPS 代理地址，格式如 http://127.0.0.1:7890。仅对该提供商的 API 请求生效，不影响 Docker 内网通信。"
       },
+      "streaming_request": {
+        "description": "流式请求",
+        "hint": "启用后始终以流式接口请求供应商，再由 AstrBot 按输出设置推送或聚合；关闭后改用非流式请求，适用于不支持流式或 SSE 工具调用异常的中转。"
+      },
       "model": {
         "description": "模型 ID",
         "hint": "模型名称，如 gpt-4o-mini, deepseek-chat。"
       },
       "max_context_tokens": {
         "description": "模型上下文窗口大小",
-        "hint": "模型最大上下文 Token 大小。如果为 0，则会自动从模型元数据填充（如有）。"
+        "hint": "最大允许的上下文 Token 数。需要小于或等于模型最长上下文。"
       },
       "dify_api_key": {
         "description": "API Key",
