@@ -1736,6 +1736,7 @@ CONFIG_METADATA_2 = {
                         "api_key": "",
                         "api_base": "",
                         "model": "gpt-transcribe",
+                        "timeout": 60,
                         "proxy": "",
                     },
                     "MiMo STT(API)": {
