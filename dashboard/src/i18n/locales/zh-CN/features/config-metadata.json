@@ -411,6 +411,8 @@
         "isolationUnavailableNetworkHint": "本地隔离不可用时，执行代码无法单独禁网。启用本地隔离后可在“工作区”中控制联网。",
         "runtimeUnknown": "运行环境信息不可用。",
         "memberWarning": "普通成员已获得联网或整个环境访问权限。",
+        "mcpPluginScopeNotice": "“文件访问范围”只限制 AstrBot 内置的本地文件工具和代码执行工具。插件在 AstrBot 中运行，本地 MCP 服务器（stdio）以子进程运行，远端 MCP 工具（Streamable HTTP 或 SSE）在服务器上执行。“使用电脑能力”的第三方沙箱不会自动隔离插件或 MCP 服务器。",
+        "mcpPluginScopeNoticeAction": "请在“插件 → 管理行为 → 函数工具”中禁用不需要的插件和 MCP 工具，并逐一限制其余工具的调用权限。",
         "executionInactive": "未生效",
         "executionInactiveHelp": "查看未生效原因",
         "executionBlocked": "{role}已开启代码执行，但当前无法满足所配置的隔离限制。原因：{reason}",

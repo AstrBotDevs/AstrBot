@@ -5,7 +5,6 @@ import json
 import logging
 import os
 import random
-import re
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote
@@ -336,52 +335,18 @@ class QQOfficialMessageEvent(AstrMessageEvent):
             Exception: Propagates delivery or generator errors after clearing
                 the accumulated buffer.
         """
-        # 先标记事件层“已执行发送操作”，避免异常路径遗漏
-        await super().send_streaming(generator, use_fallback)
+        source = self.message_obj.raw_message
+        if not isinstance(source, botpy.message.C2CMessage):
+            await super().send_streaming(generator, use_fallback)
+            return None
+
         # QQ C2C 流式协议：开始/中间分片使用 state=1，结束分片使用 state=10
         stream_payload = {"state": 1, "id": None, "index": 0, "reset": False}
         last_edit_time = 0  # 上次发送分片的时间
         throttle_interval = 1  # 分片间最短间隔 (秒)
         ret = None
-        source = (
-            self.message_obj.raw_message
-        )  # 提前获取，避免 generator 为空时 NameError
         try:
-            if use_fallback and not isinstance(source, botpy.message.C2CMessage):
-                buffer = ""
-                pattern = re.compile(r"[^。？！~…]+[。？！~…]+")
-                async for chain in generator:
-                    if chain.type == "break":
-                        if buffer.strip():
-                            await self.send(MessageChain([Plain(buffer)]))
-                        buffer = ""
-                        continue
-                    for comp in chain.chain:
-                        if isinstance(comp, Plain):
-                            buffer += comp.text
-                            if any(mark in comp.text for mark in "。？！~…"):
-                                buffer = await self.process_buffer(buffer, pattern)
-                        else:
-                            # Flush preceding text before media to preserve output order.
-                            if buffer.strip():
-                                await self.send(MessageChain([Plain(buffer)]))
-                                buffer = ""
-                            await self.send(chain.derive([comp]))
-                            await asyncio.sleep(1.5)
-                if buffer.strip():
-                    await self.send(MessageChain([Plain(buffer)]))
-                return None
-
             async for chain in generator:
-                source = self.message_obj.raw_message
-
-                if not isinstance(source, botpy.message.C2CMessage):
-                    # 非 C2C 场景：直接累积，最后统一发（拷贝 delta，避免引用丢首字）
-                    self._append_stream_delta(chain)
-                    continue
-
-                # ---- C2C 流式场景 ----
-
                 # tool_call break 信号：工具开始执行，先把已有 buffer 以 state=10 结束当前流式段
                 if chain.type == "break":
                     if (self.send_buffer and self.send_buffer.chain) or (
@@ -418,11 +383,8 @@ class QQOfficialMessageEvent(AstrMessageEvent):
                     last_edit_time = asyncio.get_running_loop().time()
                     self.send_buffer = None  # 清空已发送的分片，避免下次重复发送旧内容
 
-            if isinstance(source, botpy.message.C2CMessage):
-                # 结束流式对话，发送 buffer 中剩余内容（空尾也要补收尾帧）
-                ret = await self._close_stream_segment(stream_payload)
-            else:
-                ret = await self._post_send()
+            # 结束流式对话，发送 buffer 中剩余内容（空尾也要补收尾帧）
+            ret = await self._close_stream_segment(stream_payload)
 
         except Exception as e:
             logger.error(f"Error sending streaming message: {e}", exc_info=True)

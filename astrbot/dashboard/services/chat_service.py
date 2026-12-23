@@ -1147,6 +1147,8 @@ class ChatService:
             parts = reply.build_message_parts(final=final)
             if final:
                 run.message_parts = deepcopy(parts)
+            if webchat_queue_mgr.is_back_queue_deleted(run.back_queue):
+                return
             if not (parts or run.refs or run.agent_stats):
                 return
 
@@ -1215,8 +1217,10 @@ class ChatService:
         self.running_convs[run.session_id] = True
         try:
             while True:
-                result = await run.back_queue.get()
-                if not result:
+                ok, result = await webchat_queue_mgr.get_back_queue(run.back_queue)
+                if not ok:
+                    break
+                if not result or not isinstance(result, dict):
                     continue
                 if result.get("message_id") and str(result["message_id"]) != run.run_id:
                     logger.warning("webchat stream message_id mismatch")
@@ -1302,7 +1306,7 @@ class ChatService:
                         display_at = run.user_message_created_at + timedelta(
                             microseconds=1
                         )
-                        async with self.db.get_db() as session, session.begin():
+                        async with self.db.write_transaction() as session:
                             await session.execute(
                                 update(PlatformMessageHistory)
                                 .where(
@@ -1349,21 +1353,36 @@ class ChatService:
                 )
 
             finally:
-                self._publish_chat_run(run, end_frame)
-                webchat_queue_mgr.remove_back_queue(run.run_id)
-                if self.chat_runs.get(run.run_id) is run:
-                    self.chat_runs.pop(run.run_id, None)
-                run_ids = self.chat_runs_by_session.get(run.session_id)
-                if run_ids is not None:
-                    run_ids.discard(run.run_id)
-                    if not run_ids:
-                        self.chat_runs_by_session.pop(run.session_id, None)
-                        self.running_convs.pop(run.session_id, None)
-                for subscriber in run.subscribers:
-                    # Preserve final output; a full queue closes after it has drained.
-                    if not subscriber.full():
-                        subscriber.put_nowait(None)
-                run.subscribers.clear()
+                self._release_chat_run(run, end_frame)
+
+    def _release_chat_run(
+        self, run: ChatRunState, end_frame: dict[str, Any] | None = None
+    ) -> None:
+        if end_frame is None:
+            if self.chat_runs.get(run.run_id) is not run:
+                return
+            run.status = "stopped"
+            end_frame = {
+                "type": "end",
+                "data": "",
+                "streaming": False,
+                "message_id": run.run_id,
+            }
+        self._publish_chat_run(run, end_frame)
+        webchat_queue_mgr.remove_back_queue(run.run_id)
+        if self.chat_runs.get(run.run_id) is run:
+            self.chat_runs.pop(run.run_id, None)
+        run_ids = self.chat_runs_by_session.get(run.session_id)
+        if run_ids is not None:
+            run_ids.discard(run.run_id)
+            if not run_ids:
+                self.chat_runs_by_session.pop(run.session_id, None)
+                self.running_convs.pop(run.session_id, None)
+        for subscriber in run.subscribers:
+            # Preserve final output; a full queue closes after it has drained.
+            if not subscriber.full():
+                subscriber.put_nowait(None)
+        run.subscribers.clear()
 
     async def build_chat_stream(
         self,
@@ -1480,6 +1499,9 @@ class ChatService:
             self._consume_chat_run(run),
             name=f"webchat_run_{message_id}",
         )
+        run.task.add_done_callback(
+            lambda _t, current_run=run: self._release_chat_run(current_run)
+        )
 
         try:
             chat_queue = webchat_queue_mgr.get_or_create_queue(webchat_conv_id)
@@ -1512,6 +1534,7 @@ class ChatService:
         except BaseException:
             run.task.cancel()
             await asyncio.gather(run.task, return_exceptions=True)
+            self._release_chat_run(run)
             raise
 
         return stream

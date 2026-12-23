@@ -38,6 +38,7 @@ from astrbot.core.utils.trace import TraceSpan
 from .astrbot_message import AstrBotMessage, Group
 from .message_session import MessageSesion, MessageSession  # noqa
 from .platform_metadata import PlatformMetadata
+from .streaming import iter_stream_messages
 
 streaming_response_event: ContextVar["AstrMessageEvent | None"] = ContextVar(
     "streaming_response_event", default=None
@@ -397,11 +398,13 @@ class AstrMessageEvent(abc.ABC):
         """是否是管理员。"""
         return self.role == "admin"
 
+    _fallback_interval: float = 1.5
+
     async def process_buffer(self, buffer: str, pattern: re.Pattern) -> str:
         """将消息缓冲区中的文本按指定正则表达式分割后发送至消息平台，作为不支持流式输出平台的Fallback。"""
         while True:
             match = re.search(pattern, buffer)
-            if not match:
+            if not match or match.start() == match.end():
                 break
             matched_text = match.group().strip()
             if matched_text:
@@ -410,15 +413,8 @@ class AstrMessageEvent(abc.ABC):
             buffer = buffer[match.end() :]
         return buffer
 
-    async def send_streaming(
-        self,
-        generator: AsyncGenerator[MessageChain, None],
-        use_fallback: bool = False,
-    ) -> None:
-        """发送流式消息到消息平台，使用异步生成器。
-        目前仅支持: telegram，qq official 私聊。
-        Fallback仅支持 aiocqhttp。
-        """
+    def _record_streaming_send(self) -> None:
+        """Record metrics and mark the event as sent for native streaming paths."""
         asyncio.create_task(
             Metric.upload(
                 msg_event_tick=1,
@@ -427,6 +423,49 @@ class AstrMessageEvent(abc.ABC):
             ),
         )
         self._has_send_oper = True
+
+    async def send_streaming(
+        self,
+        generator: AsyncGenerator[MessageChain, None],
+        use_fallback: bool = False,
+    ) -> None:
+        """Deliver streaming output via buffered or sentence-segmented fallback.
+
+        Subclasses implementing native streaming protocols should override this
+        method and call ``_record_streaming_send()`` instead of
+        ``super().send_streaming()`` when they bypass ``self.send()``.
+
+        Args:
+            generator: Async generator yielding incremental MessageChain deltas.
+            use_fallback: When True, emit completed sentences incrementally with
+                inter-message pacing; when False, buffer each segment.
+        """
+        interval = self._fallback_interval if use_fallback else 0.0
+        loop = asyncio.get_running_loop()
+        next_send = 0.0
+
+        stream = iter_stream_messages(
+            generator,
+            split_sentences=use_fallback,
+        )
+        try:
+            async for message in stream:
+                if interval:
+                    remaining = next_send - loop.time()
+                    if remaining > 0:
+                        await asyncio.sleep(remaining)
+                await self.send(message)
+                if interval:
+                    next_send = loop.time() + interval
+        finally:
+            try:
+                aclose_stream = getattr(stream, "aclose", None)
+                if aclose_stream is not None:
+                    await aclose_stream()
+            finally:
+                aclose = getattr(generator, "aclose", None)
+                if aclose is not None:
+                    await aclose()
 
     async def send_typing(self) -> None:
         """发送输入中状态。

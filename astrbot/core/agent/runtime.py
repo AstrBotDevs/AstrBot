@@ -464,9 +464,12 @@ class AgentSession(ABC):
 
     @property
     def pending_turn_count(self) -> int:
-        """Count accepted turns waiting to become active, excluding settled turns."""
+        """Count accepted turns waiting to become active, excluding settled or cancelled turns."""
         return sum(
-            turn is not self.active_turn and not turn.done for turn in self._turns
+            turn is not self.active_turn
+            and not turn.done
+            and not turn.cancellation_requested
+            for turn in self._turns
         )
 
     @property
@@ -506,11 +509,13 @@ class AgentSession(ABC):
         if input.event.unified_msg_origin != self.umo:
             raise ValueError("Agent input belongs to another UMO")
         # Check and retain the turn without yielding to another admission.
-        if (
-            max_pending_turns is not None
-            and self.pending_turn_count >= max_pending_turns
-        ):
-            raise asyncio.QueueFull
+        if max_pending_turns is not None:
+            # Reserve one slot for the upcoming execution when idle, so a burst
+            # admitted before the first task starts (or max_pending_turns=0)
+            # does not charge the active slot against the waiting limit.
+            capacity = max_pending_turns + int(self.active_turn is None)
+            if self.pending_turn_count >= capacity:
+                raise asyncio.QueueFull
         turn = AgentTurn(self, input)
         self._turns.add(turn)
 
@@ -518,6 +523,8 @@ class AgentSession(ABC):
             result = TurnResult(status=TurnStatus.CANCELLED, reason="cancelled")
             try:
                 async with self._execution_lock:
+                    if self._closed or turn.cancellation_requested:
+                        return result
                     self.active_turn = turn
                     turn.emit(TurnStarted())
                     async with self._execution_scope():

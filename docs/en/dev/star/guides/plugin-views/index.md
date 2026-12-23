@@ -23,7 +23,7 @@ views:
 
 The default target is `plugin_page`, preserving existing page declarations. Set `chat_message` for message components, `chat_workbench` for plugin-opened workbench views, or `chat_workbench_with_launcher` to also offer the view in the **+** launcher. ChatUI targets stay out of the standalone page list. Undeclared directories remain discoverable as standalone pages.
 
-`title` and `description` provide default labels; i18n overrides each field as described in [View labels](./bridge.md#view-labels). `version` defaults to `1`. `actions` lists permitted callbacks for message-created instances and defaults to an empty list. Standalone pages cannot declare actions.
+`title` and `description` provide default labels; i18n overrides each field as described in [View labels](./bridge.md#view-labels). `version` defaults to `1`. `actions` lists permitted callbacks for message-created instances and defaults to an empty list. Standalone pages cannot declare actions, and support an optional `icon` field (a PNG, WebP, or SVG path relative to the plugin root) for a custom WebUI sidebar icon; see [Standalone plugin page](./plugin-page.md).
 
 For a few configuration fields, use [plugin configuration](../plugin-config.md).
 
