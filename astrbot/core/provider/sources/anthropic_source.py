@@ -1,13 +1,10 @@
-import asyncio
 import base64
 import builtins
 import json
-import random
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from typing import Any, Literal
 
-import anthropic
 import httpx
 from anthropic import AsyncAnthropic
 from anthropic.types import Message
@@ -17,8 +14,12 @@ from anthropic.types.usage import Usage
 from astrbot import logger
 from astrbot.api.provider import Provider
 from astrbot.core.agent.message import AudioURLPart, ContentPart, ImageURLPart, TextPart
-from astrbot.core.exceptions import EmptyModelOutputError
-from astrbot.core.provider.entities import LLMResponse, TokenUsage
+from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
+from astrbot.core.provider.entities import (
+    LLMResponse,
+    TokenUsage,
+    parse_tool_call_arguments,
+)
 from astrbot.core.provider.func_tool_manager import ToolSet
 from astrbot.core.utils.media_utils import (
     describe_media_ref,
@@ -131,146 +132,24 @@ class ProviderAnthropic(Provider):
         self.chosen_api_key: str = ""
         self.api_keys: list = super().get_keys()
         self.chosen_api_key = self.api_keys[0] if len(self.api_keys) > 0 else ""
-        self._client_request_counts: dict[int, int] = {}
-        self._retired_clients: dict[int, Any] = {}
-        self._create_client(provider_config, self.chosen_api_key)
-
-    def _create_client(self, provider_config: dict, api_key: str) -> None:
-        """Build an SDK client whose credentials match ``chosen_api_key``.
-
-        Key rotation goes through here as well: only changing the stored key
-        would leave the SDK client (and its X-Api-Key header) on the old key.
-        """
-        if not api_key.strip():
+        if not self.chosen_api_key.strip():
             raise ValueError(
                 "Anthropic API Key is required. Configure and save it first."
             )
         # SDK 2.x uses Bearer auth; compatible endpoints may require X-Api-Key.
-        default_headers = {"X-Api-Key": api_key}
+        default_headers = {"X-Api-Key": self.chosen_api_key}
         for name, value in (self.custom_headers or {}).items():
             # Match older SDK casing to avoid duplicate API key headers.
             name = "X-Api-Key" if name.lower() == "x-api-key" else name
             default_headers[name] = value
-        # Construct first: if this raises, the previous client and its key
-        # must stay installed so later rotation decisions stay consistent.
-        new_client = AsyncAnthropic(
-            api_key=api_key,
+        self.client = AsyncAnthropic(
+            api_key=self.chosen_api_key,
             timeout=self.timeout,
             max_retries=0,  # Retry each attempt through the AstrBot request wrapper.
             base_url=self.base_url,
             default_headers=default_headers,
             http_client=self._create_http_client(provider_config),
         )
-        previous_client = getattr(self, "client", None)
-        self.chosen_api_key = api_key
-        self.client = new_client
-        if previous_client is not None and previous_client is not new_client:
-            self._retire_client(previous_client)
-
-    def _retire_client(self, client) -> None:
-        """Retire a replaced client without interrupting its in-flight work."""
-        retired = self.__dict__.setdefault("_retired_clients", {})
-        counts = self.__dict__.setdefault("_client_request_counts", {})
-        if counts.get(id(client)):
-            # Another request/stream is still using it; the last release closes it.
-            retired[id(client)] = client
-            return
-        self._close_client_soon(client)
-
-    def _acquire_client(self):
-        """Pin the current client for one attempt and track its key pairing."""
-        client = self.client
-        counts = self.__dict__.setdefault("_client_request_counts", {})
-        counts[id(client)] = counts.get(id(client), 0) + 1
-        return client
-
-    def _release_client(self, client) -> None:
-        """Release one attempt; close the client once retired and unused."""
-        counts = self.__dict__.setdefault("_client_request_counts", {})
-        remaining = counts.get(id(client), 1) - 1
-        if remaining > 0:
-            counts[id(client)] = remaining
-            return
-        counts.pop(id(client), None)
-        retired = self.__dict__.setdefault("_retired_clients", {})
-        if retired.pop(id(client), None) is not None:
-            self._close_client_soon(client)
-
-    @staticmethod
-    def _close_client_soon(client) -> None:
-        """Close a replaced SDK client without making set_key asynchronous."""
-
-        async def _close() -> None:
-            try:
-                await client.close()
-            except Exception as e:  # noqa: BLE001
-                logger.debug(f"Failed to close replaced Anthropic client: {e}")
-
-        close = getattr(client, "close", None)
-        if close is None:
-            return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            # No running loop (e.g. synchronous setup code): drop the reference.
-            return
-        loop.create_task(_close())
-
-    @staticmethod
-    def _get_error_status_code(error: Exception) -> int | None:
-        for attr in ("status_code", "status", "code"):
-            value = getattr(error, attr, None)
-            if isinstance(value, int):
-                return value
-        response = getattr(error, "response", None)
-        status_code = getattr(response, "status_code", None)
-        return status_code if isinstance(status_code, int) else None
-
-    def _rotate_api_key(
-        self,
-        error: Exception,
-        request_key: str,
-        available_api_keys: list[str],
-    ) -> bool:
-        """Drop the key that actually failed and select a remaining one.
-
-        ``request_key`` is the key paired with the failed attempt, not whatever
-        the shared provider state points to now: a concurrent request may have
-        already rotated away. Returns True when a retry with another key is
-        ready; non-credential errors and an exhausted pool re-raise instead.
-        """
-        status_code = self._get_error_status_code(error)
-        if status_code not in (401, 403, 429):
-            return False
-        if request_key in available_api_keys:
-            available_api_keys.remove(request_key)
-        if not available_api_keys:
-            return False
-        current_key = getattr(self, "chosen_api_key", "")
-        if (
-            current_key
-            and current_key != request_key
-            and current_key in available_api_keys
-        ):
-            # A concurrent request already moved the shared client off the
-            # rejected key; adopt it instead of reviving the rejected key.
-            next_key = current_key
-        else:
-            next_key = random.choice(available_api_keys)
-            self.set_key(next_key)
-        logger.warning(
-            "Anthropic request was rejected (status=%s); retrying with a different "
-            "API key. Current key: %s...",
-            status_code,
-            next_key[:12],
-        )
-        return True
-
-    def _remaining_api_keys(self) -> list[str]:
-        keys = list(getattr(self, "api_keys", None) or [])
-        if not keys and getattr(self, "chosen_api_key", ""):
-            keys = [self.chosen_api_key]
-        return keys
 
     def _create_http_client(self, provider_config: dict) -> httpx.AsyncClient | None:
         """Create an HTTP client with optional proxy and system SSL trust store.
@@ -739,37 +618,6 @@ class ProviderAnthropic(Provider):
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
     ) -> LLMResponse:
-        """Run one logical request, trying the remaining keys on auth failures."""
-        available_api_keys = self._remaining_api_keys()
-        while True:
-            # Pin key and client together: a concurrent rotation must not
-            # change which credential this attempt is judged by.
-            request_key = getattr(self, "chosen_api_key", "")
-            request_client = self._acquire_client()
-            try:
-                return await self._query_once(
-                    payloads,
-                    tools,
-                    client=request_client,
-                    request_max_retries=request_max_retries,
-                    conversation_id=conversation_id,
-                )
-            except Exception as error:
-                if not self._rotate_api_key(error, request_key, available_api_keys):
-                    raise
-            finally:
-                self._release_client(request_client)
-
-    async def _query_once(
-        self,
-        payloads: dict,
-        tools: ToolSet | None,
-        *,
-        client=None,
-        request_max_retries: int | None = None,
-        conversation_id: str | None = None,
-    ) -> LLMResponse:
-        request_client = client or self.client
         if tools:
             if tool_list := tools.get_func_desc_anthropic_style():
                 payloads["tools"] = tool_list
@@ -807,7 +655,7 @@ class ProviderAnthropic(Provider):
                 self,
                 "Anthropic",
                 extra_body.get("model") or payloads.get("model") or self.get_model(),
-                lambda: request_client.messages.create(
+                lambda: self.client.messages.create(
                     **payloads,
                     stream=False,
                     extra_body=extra_body,
@@ -843,8 +691,15 @@ class ProviderAnthropic(Provider):
             extra_body=extra_body,
         )
         llm_response = LLMResponse(role="assistant")
+        llm_response.finish_reason = (
+            "length"
+            if completion.stop_reason == "max_tokens"
+            else completion.stop_reason
+        )
 
         text_parts: list[str] = []
+        seen_call_ids: set[str] = set()
+        has_ambiguous_ids = False
         for content_block in completion.content:
             if content_block.type == "text":
                 # Responses with web search/citations carry several text blocks;
@@ -860,9 +715,27 @@ class ProviderAnthropic(Provider):
                 )
 
             if content_block.type == "tool_use":
-                llm_response.tools_call_args.append(content_block.input)
+                raw_id = content_block.id
+                stripped_id = raw_id.strip() if isinstance(raw_id, str) else ""
+                if not stripped_id or stripped_id in seen_call_ids:
+                    has_ambiguous_ids = True
+                else:
+                    seen_call_ids.add(stripped_id)
+                tool_input, arg_err = parse_tool_call_arguments(content_block.input)
+                if arg_err is not None:
+                    error_key = raw_id if isinstance(raw_id, str) else ""
+                    llm_response.tools_call_errors[error_key] = arg_err
+                llm_response.tools_call_args.append(tool_input)
                 llm_response.tools_call_name.append(content_block.name)
                 llm_response.tools_call_ids.append(content_block.id)
+
+        if (
+            llm_response.tools_call_errors or llm_response.is_truncated
+        ) and has_ambiguous_ids:
+            raise ToolCallArgumentError(
+                "Anthropic returned truncated or invalid tool calls with empty or "
+                "duplicate tool call IDs; tool execution was skipped."
+            )
 
         if text_parts:
             llm_response.completion_text = "".join(text_parts).strip()
@@ -903,48 +776,6 @@ class ProviderAnthropic(Provider):
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
     ) -> AsyncGenerator[LLMResponse, None]:
-        """Streaming counterpart of _query with the same key rotation.
-
-        A key is only swapped before the first chunk: replaying an answer
-        that was already partially delivered would duplicate its content.
-        """
-        available_api_keys = self._remaining_api_keys()
-        while True:
-            request_key = getattr(self, "chosen_api_key", "")
-            request_client = self._acquire_client()
-            emitted = False
-            try:
-                async with aclosing(
-                    self._query_stream_once(
-                        payloads,
-                        tools,
-                        client=request_client,
-                        request_max_retries=request_max_retries,
-                        conversation_id=conversation_id,
-                    )
-                ) as responses:
-                    async for response in responses:
-                        emitted = True
-                        yield response
-                return
-            except Exception as error:
-                if emitted or not self._rotate_api_key(
-                    error, request_key, available_api_keys
-                ):
-                    raise
-            finally:
-                self._release_client(request_client)
-
-    async def _query_stream_once(
-        self,
-        payloads: dict,
-        tools: ToolSet | None,
-        *,
-        client=None,
-        request_max_retries: int | None = None,
-        conversation_id: str | None = None,
-    ) -> AsyncGenerator[LLMResponse, None]:
-        request_client = client or self.client
         if tools:
             if tool_list := tools.get_func_desc_anthropic_style():
                 payloads["tools"] = tool_list
@@ -953,10 +784,11 @@ class ProviderAnthropic(Provider):
                 )
 
         # 用于累积工具调用信息
-        tool_use_buffer = {}
+        tool_use_buffer: dict[int, dict[str, Any]] = {}
+        completed_tool_blocks: list[dict[str, Any]] = []
         # 用于累积最终结果
         final_text = ""
-        final_tool_calls = []
+        final_tool_calls: list[dict[str, Any]] = []
         id = None
         usage = TokenUsage()
         extra_body = self.provider_config.get("custom_extra_body") or {}
@@ -975,6 +807,8 @@ class ProviderAnthropic(Provider):
             extra_body = {k: v for k, v in extra_body.items() if k != "tools"}
         reasoning_content = ""
         reasoning_signature = ""
+        stop_reason: str | None = None
+        saw_message_stop = False
 
         payloads.setdefault("max_tokens", self._DEFAULT_MAX_TOKENS)
         self._apply_explicit_prompt_cache_breakpoints(payloads)
@@ -985,12 +819,15 @@ class ProviderAnthropic(Provider):
             extra_body=extra_body,
         )
 
+        # Use the raw SSE stream so Anthropic SDK's incremental jiter parser
+        # cannot raise ahead of AstrBot's tool-call argument validation.
         async with chat_request(
             self,
             "Anthropic",
             extra_body.get("model") or payloads.get("model") or self.get_model(),
-            lambda: request_client.messages.stream(
+            lambda: self.client.messages.create(
                 **payloads,
+                stream=True,
                 extra_body=extra_body,
                 extra_headers=build_conversation_headers(conversation_id),
             ),
@@ -998,7 +835,6 @@ class ProviderAnthropic(Provider):
             max_attempts=request_max_retries,
             streaming=True,
         ) as (stream, request):
-            assert isinstance(stream, anthropic.AsyncMessageStream)
             async for event in stream:
                 if event.type == "message_start":
                     # the usage contains input token usage
@@ -1006,7 +842,7 @@ class ProviderAnthropic(Provider):
                     usage = self._extract_usage(event.message.usage)
                     if event.message.usage is not None:
                         request.usage = usage
-                if event.type == "content_block_start":
+                elif event.type == "content_block_start":
                     if event.content_block.type == "text":
                         # 文本块开始
                         yield LLMResponse(
@@ -1017,16 +853,11 @@ class ProviderAnthropic(Provider):
                             id=id,
                         )
                     elif event.content_block.type == "tool_use":
-                        # 工具使用块开始，初始化缓冲区
-                        # Keep the input from the start event; streamed deltas
-                        # replace it only when they carry JSON.
-                        start_input = event.content_block.input
                         tool_use_buffer[event.index] = {
                             "id": event.content_block.id,
                             "name": event.content_block.name,
-                            "input": start_input
-                            if isinstance(start_input, dict)
-                            else {},
+                            "start_input": event.content_block.input,
+                            "input_json": "",
                         }
 
                 elif event.type == "content_block_delta":
@@ -1060,55 +891,87 @@ class ProviderAnthropic(Provider):
                     elif event.delta.type == "signature_delta":
                         reasoning_signature = event.delta.signature
                     elif event.delta.type == "input_json_delta":
-                        # 工具调用参数增量
                         if event.index in tool_use_buffer:
-                            # 累积 JSON 输入
-                            if "input_json" not in tool_use_buffer[event.index]:
-                                tool_use_buffer[event.index]["input_json"] = ""
                             tool_use_buffer[event.index]["input_json"] += (
                                 event.delta.partial_json
                             )
 
                 elif event.type == "content_block_stop":
-                    # 内容块结束
                     if event.index in tool_use_buffer:
-                        # 解析完整的工具调用
-                        tool_info = tool_use_buffer[event.index]
-                        try:
-                            # 无参数的工具只会收到一个空的 partial_json
-                            if tool_info.get("input_json"):
-                                tool_info["input"] = json.loads(tool_info["input_json"])
-
-                            # 添加到最终结果
-                            final_tool_calls.append(
-                                {
-                                    "id": tool_info["id"],
-                                    "name": tool_info["name"],
-                                    "input": tool_info["input"],
-                                },
-                            )
-
-                            yield LLMResponse(
-                                role="tool",
-                                completion_text="",
-                                tools_call_args=[tool_info["input"]],
-                                tools_call_name=[tool_info["name"]],
-                                tools_call_ids=[tool_info["id"]],
-                                is_chunk=True,
-                                usage=usage,
-                                id=id,
-                            )
-                        except json.JSONDecodeError:
-                            # JSON 解析失败，跳过这个工具调用
-                            logger.warning(f"工具调用参数 JSON 解析失败: {tool_info}")
-
-                        # 清理缓冲区
-                        del tool_use_buffer[event.index]
+                        completed_tool_blocks.append(tool_use_buffer.pop(event.index))
 
                 elif event.type == "message_delta":
+                    if event.delta.stop_reason is not None:
+                        stop_reason = event.delta.stop_reason
                     if event.usage:
                         self._update_usage(usage, event.usage)
                         request.usage = usage
+
+                elif event.type == "message_stop":
+                    saw_message_stop = True
+
+        if stop_reason == "max_tokens" and tool_use_buffer:
+            for idx in sorted(tool_use_buffer):
+                completed_tool_blocks.append(tool_use_buffer[idx])
+            tool_use_buffer.clear()
+        elif tool_use_buffer:
+            raise ToolCallArgumentError(
+                "Anthropic stream ended with an incomplete tool call; tool "
+                "execution was skipped."
+            )
+        if completed_tool_blocks and not saw_message_stop and stop_reason is None:
+            raise ToolCallArgumentError(
+                "Anthropic stream ended without message_stop or stop_reason; tool "
+                "execution was skipped."
+            )
+
+        tool_call_errors: dict[str, str] = {}
+        seen_call_ids: set[str] = set()
+        has_ambiguous_ids = False
+        for tool_info in completed_tool_blocks:
+            raw_id = tool_info["id"]
+            stripped_id = raw_id.strip() if isinstance(raw_id, str) else ""
+            if not stripped_id or stripped_id in seen_call_ids:
+                has_ambiguous_ids = True
+            else:
+                seen_call_ids.add(stripped_id)
+            raw_input = (
+                tool_info["input_json"]
+                if tool_info["input_json"].strip()
+                else tool_info["start_input"]
+            )
+            parsed_input, arg_err = parse_tool_call_arguments(raw_input)
+            if arg_err is not None:
+                error_key = raw_id if isinstance(raw_id, str) else ""
+                tool_call_errors[error_key] = arg_err
+            final_tool_calls.append(
+                {
+                    "id": tool_info["id"],
+                    "name": tool_info["name"],
+                    "input": parsed_input,
+                }
+            )
+
+        if (tool_call_errors or stop_reason == "max_tokens") and has_ambiguous_ids:
+            raise ToolCallArgumentError(
+                "Anthropic stream returned truncated or invalid tool calls with "
+                "empty or duplicate tool call IDs; tool execution was skipped."
+            )
+
+        if stop_reason != "max_tokens":
+            for tool_info in final_tool_calls:
+                if tool_info["id"] in tool_call_errors:
+                    continue
+                yield LLMResponse(
+                    role="tool",
+                    completion_text="",
+                    tools_call_args=[tool_info["input"]],
+                    tools_call_name=[tool_info["name"]],
+                    tools_call_ids=[tool_info["id"]],
+                    is_chunk=True,
+                    usage=usage,
+                    id=id,
+                )
 
         # 返回最终的完整结果
         final_response = LLMResponse(
@@ -1120,6 +983,8 @@ class ProviderAnthropic(Provider):
             reasoning_content=reasoning_content,
             reasoning_signature=reasoning_signature or None,
             replay_origin=replay_origin if reasoning_signature else None,
+            tools_call_errors=tool_call_errors,
+            finish_reason="length" if stop_reason == "max_tokens" else stop_reason,
         )
 
         if final_tool_calls:
@@ -1132,7 +997,7 @@ class ProviderAnthropic(Provider):
         self._ensure_usable_response(
             final_response,
             completion_id=id,
-            stop_reason=None,
+            stop_reason=stop_reason,
         )
         yield final_response
 
@@ -1403,38 +1268,19 @@ class ProviderAnthropic(Provider):
         return self.chosen_api_key
 
     async def get_models(self) -> list[str]:
-        # Model listing shares the chat rotation: a rejected key must not
-        # break the dashboard when another configured key still works.
-        available_api_keys = self._remaining_api_keys()
-        while True:
-            request_key = getattr(self, "chosen_api_key", "")
-            request_client = self._acquire_client()
-            try:
-                models = await retry_provider_request(
-                    "Anthropic",
-                    lambda: request_client.models.list(),
-                )
-                break
-            except Exception as error:
-                if not self._rotate_api_key(error, request_key, available_api_keys):
-                    raise
-            finally:
-                self._release_client(request_client)
+        models_str = []
+        models = await retry_provider_request(
+            "Anthropic",
+            lambda: self.client.models.list(),
+        )
         models = sorted(models.data, key=lambda x: x.id)
-        return [model.id for model in models]
+        for model in models:
+            models_str.append(model.id)
+        return models_str
 
     def set_key(self, key: str) -> None:
-        # Rebuild the client so the new key is actually used for requests.
-        self._create_client(self.provider_config, key)
+        self.chosen_api_key = key
 
     async def terminate(self):
-        clients = []
-        if getattr(self, "client", None) is not None:
-            clients.append(self.client)
-        clients.extend(getattr(self, "_retired_clients", {}).values())
-        closed: set[int] = set()
-        for client in clients:
-            if id(client) in closed:
-                continue
-            closed.add(id(client))
-            await client.close()
+        if self.client:
+            await self.client.close()
