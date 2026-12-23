@@ -196,7 +196,10 @@ async def test_local_python_uses_sandbox_backend(
 
     result = await LocalPythonTool().call(context, code="print('ok')", timeout=30)
     output = [part.text for part in result.content]
-    assert output == ["error: execution failed", "ok"]
+    expected_output = ["error: execution failed", "ok"]
+    if role == "member":
+        expected_output.insert(0, computer_util.LOCAL_NETWORK_POLICY_NOTICE)
+    assert output == expected_output
 
     python_exec.assert_awaited_once_with(
         "print('ok')",
@@ -210,9 +213,18 @@ async def test_local_python_uses_sandbox_backend(
         writable_roots=ANY,
     )
 
+    python_exec.return_value = {"data": {"output": {"text": "ok", "images": []}, "error": ""}}
+    ok_result = await LocalPythonTool().call(context, code="print('ok')", timeout=30)
+    assert [part.text for part in ok_result.content] == ["ok"]
+
     python_exec.side_effect = RuntimeError("execution failed")
     result = await LocalPythonTool().call(context, code="print('ok')")
-    assert result == "Error executing code: execution failed"
+    expected_err = (
+        f"Error executing code: execution failed\n{computer_util.LOCAL_NETWORK_POLICY_NOTICE}"
+        if role == "member"
+        else "Error executing code: execution failed"
+    )
+    assert result == expected_err
 
 
 @pytest.mark.asyncio

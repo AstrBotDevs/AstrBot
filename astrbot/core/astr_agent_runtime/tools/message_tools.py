@@ -238,6 +238,15 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
             else:
                 return f"error: invalid session: {session}"
 
+        if (
+            getattr(context.context.event, "targetless", False) is True
+            and str(target_session) == current_session
+        ):
+            return (
+                "error: this scheduled task has no default delivery target; "
+                "specify an explicit target session UMO to send a message."
+            )
+
         # Security: only AstrBot admins can send messages to other sessions.
         # Non-admin users are always restricted to their own session.
         # See https://github.com/AstrBotDevs/AstrBot/issues/7822

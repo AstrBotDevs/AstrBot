@@ -7,10 +7,7 @@ import platform
 
 from astrbot.core import logger
 from astrbot.core.agent.tool import ToolSet
-from astrbot.core.astr_agent_runtime.context import (
-    AgentContextWrapper,
-    AstrAgentContext,
-)
+from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.computer_tools import (
     AnnotateExecutionTool,
     BrowserBatchExecTool,
@@ -40,10 +37,6 @@ from astrbot.core.astr_agent_runtime.tools.computer_tools import (
     RunBrowserSkillTool,
     ShellSessionTool,
     SyncSkillReleaseTool,
-)
-from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
-    LOCAL_NETWORK_POLICY_NOTICE,
-    get_local_permission_policy,
 )
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
@@ -114,8 +107,9 @@ def _build_local_mode_prompt() -> str:
         f"Current operating system: {system_name}. "
         f"{shell_hint} "
         "Local shell commands automatically return a managed session when they "
-        "outlive the initial wait. Use `astrbot_shell_session` to list, poll, "
-        "write raw text or complete lines to, interrupt, or terminate those sessions. "
+        "outlive the initial wait. Manage those sessions with `astrbot_shell_session`; "
+        "its actions are `list`, `poll`, `write`, `write_line`, `interrupt`, and "
+        "`terminate`. "
         "Use its `write_line` action for line-oriented programs so the session receives "
         "a real line feed. Do not add `&`, `nohup`, or another detachment wrapper for "
         "ordinary long-running commands."
@@ -263,22 +257,13 @@ async def apply_computer_use(
         req: Request receiving computer tools and runtime instructions.
         plugin_context: Workspace services.
         config: Local or sandbox runtime settings.
-        agent_context: Event and services used to resolve execution permissions.
+        agent_context: Event and services used to resolve workspace paths.
     """
     runtime_prompt = ""
     if config.computer_use_runtime == "sandbox":
         runtime_prompt = _apply_sandbox_tools(config, req, req.session_id)
     elif config.computer_use_runtime == "local":
         runtime_prompt = _apply_local_env_tools(req)
-        local_policy = get_local_permission_policy(
-            AgentContextWrapper(context=agent_context)
-        )
-        if (
-            local_policy.allow_execution
-            and not local_policy.allow_network
-            and LOCAL_NETWORK_POLICY_NOTICE not in (req.system_prompt or "")
-        ):
-            runtime_prompt += f"\n## Execution policy\n{LOCAL_NETWORK_POLICY_NOTICE}\n"
         runtime_prompt += "\n## Workspace\n" + await get_workspace_instructions(
             agent_context.event, plugin_context, config.computer_use_runtime
         )

@@ -4,14 +4,18 @@ import sqlite3
 import threading
 import typing as T
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from functools import cached_property
 from pathlib import Path
 
 from deprecated import deprecated
 from sqlalchemy import CursorResult, Row, bindparam, case, event, literal, not_
 from sqlalchemy.dialects.sqlite import dialect as sqlite_dialect
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlmodel import col, delete, desc, func, or_, select, text, update
 
 from astrbot.core.db import BaseDatabase
@@ -49,9 +53,23 @@ from astrbot.core.db.po import (
     Stats as DeprecatedStats,
 )
 from astrbot.core.sentinels import NOT_GIVEN
+from astrbot.core.utils.astrbot_path import get_astrbot_db_path
 
 TxResult = T.TypeVar("TxResult")
 CRON_FIELD_NOT_SET = object()
+SQLITE_WRITE_TIMEOUT = 30.0
+SQLITE_BUSY_TIMEOUT_MS = 30_000
+WRITE_TIMEOUT_MESSAGE = "Timed out acquiring the SQLite write transaction"
+
+
+class _ConversationUpdatePayload(T.TypedDict):
+    changes: dict[str, str]
+    token_usage: T.NotRequired[int]
+
+
+def _escape_like(value: str) -> str:
+    """Escape a literal inside a LIKE pattern with a backslash escape character."""
+    return value.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
 
 
 def _webchat_session_title_match(keyword: str):
@@ -67,14 +85,11 @@ def _webchat_session_title_match(keyword: str):
     Returns:
         A SQLAlchemy EXISTS expression usable inside a conversation query.
     """
+    suffix = literal("!").concat(col(PlatformSession.session_id))
     return (
         select(1)
-        .where(col(PlatformSession.display_name).ilike(f"%{keyword}%"))
-        .where(
-            col(ConversationV3.umo).like(
-                literal("%!").concat(col(PlatformSession.session_id)),
-            )
-        )
+        .where(col(PlatformSession.display_name).icontains(keyword, autoescape=True))
+        .where(func.substr(col(ConversationV3.umo), -func.length(suffix)) == suffix)
         .exists()
     )
 
@@ -88,7 +103,8 @@ def _conversation_content_match(keyword: str):
     Returns:
         A correlated, parameterized SQLite expression.
     """
-    return text("""EXISTS (
+    json_keyword = json.dumps(keyword, ensure_ascii=True)[1:-1]
+    return text(r"""EXISTS (
         WITH branch AS (
             SELECT e.type, e.payload FROM conversation_events e
             JOIN conversation_events tip ON tip.conversation_ref = conversations_v3.id
@@ -123,31 +139,43 @@ def _conversation_content_match(keyword: str):
                 ) ELSE json_extract(body, '$.content') END AS content
             FROM raw_messages WHERE NOT coalesce(json_extract(body, '$._no_save'), 0)
         )
-        SELECT 1 FROM searchable WHERE metadata LIKE :pattern OR content LIKE :pattern
-            OR metadata LIKE :escaped OR content LIKE :escaped
+        SELECT 1 FROM searchable
+        WHERE metadata LIKE :pattern ESCAPE '\' OR content LIKE :pattern ESCAPE '\'
+            OR metadata LIKE :escaped ESCAPE '\' OR content LIKE :escaped ESCAPE '\'
     )""").bindparams(
-        bindparam("pattern", f"%{keyword}%", unique=True),
-        bindparam(
-            "escaped", f"%{json.dumps(keyword, ensure_ascii=True)[1:-1]}%", unique=True
-        ),
+        bindparam("pattern", f"%{_escape_like(keyword)}%", unique=True),
+        bindparam("escaped", f"%{_escape_like(json_keyword)}%", unique=True),
     )
 
 
 class SQLiteDatabase(BaseDatabase):
-    def __init__(self, db_path: str) -> None:
-        self.db_path = db_path
-        self.DATABASE_URL = f"sqlite+aiosqlite:///{db_path}"
+    def __init__(self, db_path: str | None = None) -> None:
+        self._db_path = db_path
         self.inited = False
-        self._initialize_lock = asyncio.Lock()
+        self._write_lock = asyncio.Lock()
         super().__init__()
 
-        @event.listens_for(self.engine.sync_engine, "connect")
+    @cached_property
+    def db_path(self) -> str:
+        """Resolve the default path once for both synchronous and async access."""
+        return self._db_path if self._db_path is not None else get_astrbot_db_path()
+
+    @property
+    def DATABASE_URL(self) -> str:
+        return f"sqlite+aiosqlite:///{self.db_path}"
+
+    def _create_engine(self) -> AsyncEngine:
+        if self._db_path is None:
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        engine = super()._create_engine()
+
+        @event.listens_for(engine.sync_engine, "connect")
         def configure_sqlite_connection(connection, _record):
             """Apply per-connection SQLite integrity, durability, and memory PRAGMAs."""
             cursor = connection.cursor()
             try:
                 cursor.execute("PRAGMA foreign_keys=ON")
-                cursor.execute("PRAGMA busy_timeout=30000")
+                cursor.execute(f"PRAGMA busy_timeout={SQLITE_BUSY_TIMEOUT_MS}")
                 cursor.execute("PRAGMA synchronous=NORMAL")
                 cursor.execute("PRAGMA temp_store=MEMORY")
                 # Negative cache_size sets KiB (~8 MiB); positive values count 4 KiB pages.
@@ -157,10 +185,86 @@ class SQLiteDatabase(BaseDatabase):
             finally:
                 cursor.close()
 
+        return engine
+
     async def initialize(self) -> None:
         """Serialize schema migration before allowing application traffic."""
-        async with self._initialize_lock:
+        async with self._write_lock:
             await self._initialize_schema()
+
+    @asynccontextmanager
+    async def write_transaction(self) -> T.AsyncGenerator[AsyncSession, None]:
+        """Serialize writers before checking out a pooled connection.
+
+        Yields:
+            A session with the SQLite writer reservation held until commit or rollback.
+
+        Raises:
+            SQLAlchemyTimeoutError: The shared acquisition deadline expired.
+        """
+        if not self.inited:
+            async with self._write_lock:
+                if not self.inited:
+                    await self._initialize_schema()
+
+        last_error: list[OperationalError] = []
+        async with AsyncExitStack() as stack:
+            try:
+                async with asyncio.timeout(SQLITE_WRITE_TIMEOUT):
+                    await stack.enter_async_context(self._write_lock)
+                    session = await stack.enter_async_context(
+                        super().write_transaction()
+                    )
+                    await self._begin_immediate(session, last_error)
+            except TimeoutError as exc:
+                cause = last_error[0] if last_error else exc
+                raise SQLAlchemyTimeoutError(WRITE_TIMEOUT_MESSAGE) from cause
+
+            yield session
+
+    async def _begin_immediate(
+        self, session: AsyncSession, last_error: list[OperationalError]
+    ) -> None:
+        """Retry only the SQLite writer reservation, never application work."""
+        connection = await session.connection()
+        delay = 0.01
+        busy_timeout_modified = False
+        unwinding = False
+        try:
+            # The acquisition deadline includes time already spent in the local queue.
+            await connection.exec_driver_sql("PRAGMA busy_timeout=0")
+            busy_timeout_modified = True
+            while True:
+                try:
+                    await connection.exec_driver_sql("BEGIN IMMEDIATE")
+                    break
+                except OperationalError as exc:
+                    code = getattr(exc.orig, "sqlite_errorcode", None)
+                    if (
+                        exc.connection_invalidated
+                        or not isinstance(code, int)
+                        or not (
+                            (code & 0xFF) == sqlite3.SQLITE_BUSY
+                            or code == sqlite3.SQLITE_LOCKED_SHAREDCACHE
+                        )
+                    ):
+                        raise
+                    last_error[:] = [exc]
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 0.25)
+        except BaseException:
+            unwinding = True
+            raise
+        finally:
+            if busy_timeout_modified and not connection.invalidated:
+                try:
+                    await connection.exec_driver_sql(
+                        f"PRAGMA busy_timeout={SQLITE_BUSY_TIMEOUT_MS}"
+                    )
+                except BaseException:
+                    await connection.invalidate()
+                    if not unwinding:
+                        raise
 
     async def _initialize_schema(self) -> None:
         """Initialize the database by creating tables if they do not exist."""
@@ -180,6 +284,16 @@ class SQLiteDatabase(BaseDatabase):
             await self._ensure_persona_columns(conn)
             await self._ensure_platform_message_history_event_columns(conn)
             await self._ensure_chatui_project_workspace_columns(conn)
+            result = await conn.execute(text("PRAGMA table_info(cron_jobs)"))
+            cron_columns = {row[1] for row in result.fetchall()}
+            for column, sql_type in (
+                ("interval_seconds", "INTEGER"),
+                ("interval_anchor_at", "DATETIME"),
+            ):
+                if column not in cron_columns:
+                    await conn.execute(
+                        text(f"ALTER TABLE cron_jobs ADD COLUMN {column} {sql_type}")
+                    )
             # The table-level unique constraint already provides an index for UMO
             # lookups. Older schemas also created this redundant explicit index.
             await conn.execute(text("DROP INDEX IF EXISTS ix_umo_aliases_umo"))
@@ -302,30 +416,28 @@ class SQLiteDatabase(BaseDatabase):
         timestamp=None,
     ) -> None:
         """Insert a new platform statistic record."""
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                if timestamp is None:
-                    timestamp = datetime.now().replace(
-                        minute=0,
-                        second=0,
-                        microsecond=0,
-                    )
-                current_hour = timestamp
-                await session.execute(
-                    text("""
-                    INSERT INTO platform_stats (timestamp, platform_id, platform_type, count)
-                    VALUES (:timestamp, :platform_id, :platform_type, :count)
-                    ON CONFLICT(timestamp, platform_id, platform_type) DO UPDATE SET
-                        count = platform_stats.count + EXCLUDED.count
-                    """),
-                    {
-                        "timestamp": current_hour,
-                        "platform_id": platform_id,
-                        "platform_type": platform_type,
-                        "count": count,
-                    },
-                )
+        if timestamp is None:
+            timestamp = datetime.now().replace(
+                minute=0,
+                second=0,
+                microsecond=0,
+            )
+        current_hour = timestamp
+        async with self.write_transaction() as session:
+            await session.execute(
+                text("""
+                INSERT INTO platform_stats (timestamp, platform_id, platform_type, count)
+                VALUES (:timestamp, :platform_id, :platform_type, :count)
+                ON CONFLICT(timestamp, platform_id, platform_type) DO UPDATE SET
+                    count = platform_stats.count + EXCLUDED.count
+                """),
+                {
+                    "timestamp": current_hour,
+                    "platform_id": platform_id,
+                    "platform_type": platform_type,
+                    "count": count,
+                },
+            )
 
     async def count_platform_stats(self) -> int:
         """Count the number of platform statistics records."""
@@ -522,9 +634,15 @@ class SQLiteDatabase(BaseDatabase):
             if search_query:
                 conditions.append(
                     or_(
-                        col(ConversationV3.title).ilike(f"%{search_query}%"),
-                        col(ConversationV3.umo).ilike(f"%{search_query}%"),
-                        col(ConversationV3.conversation_id).ilike(f"%{search_query}%"),
+                        col(ConversationV3.title).icontains(
+                            search_query, autoescape=True
+                        ),
+                        col(ConversationV3.umo).icontains(
+                            search_query, autoescape=True
+                        ),
+                        col(ConversationV3.conversation_id).icontains(
+                            search_query, autoescape=True
+                        ),
                         _conversation_content_match(search_query),
                         _webchat_session_title_match(search_query),
                     )
@@ -533,7 +651,9 @@ class SQLiteDatabase(BaseDatabase):
             if keyword_query:
                 conditions.append(
                     or_(
-                        col(ConversationV3.title).ilike(f"%{keyword_query}%"),
+                        col(ConversationV3.title).icontains(
+                            keyword_query, autoescape=True
+                        ),
                         _conversation_content_match(keyword_query),
                         _webchat_session_title_match(keyword_query),
                     )
@@ -556,11 +676,7 @@ class SQLiteDatabase(BaseDatabase):
                 # Match the whole UMO or its platform segment only, so an id
                 # like "astrbot" does not swallow platforms such as
                 # "astrbotweb". Escape LIKE wildcards inside the id itself.
-                escaped = (
-                    exclude_id.replace("\\", "\\\\")
-                    .replace("%", r"\%")
-                    .replace("_", r"\_")
-                )
+                escaped = _escape_like(exclude_id)
                 conditions.append(
                     not_(
                         or_(
@@ -576,7 +692,9 @@ class SQLiteDatabase(BaseDatabase):
                 )
             umo_query = str(kwargs.get("umo_query") or "").strip()
             if umo_query:
-                conditions.append(col(ConversationV3.umo).ilike(f"%{umo_query}%"))
+                conditions.append(
+                    col(ConversationV3.umo).icontains(umo_query, autoescape=True)
+                )
 
             if conditions:
                 base_query = base_query.where(*conditions)
@@ -585,13 +703,14 @@ class SQLiteDatabase(BaseDatabase):
             session_key = col(ConversationV3.umo)
             if group_by_session and kwargs.get("group_webchat"):
                 session_key = case(
-                    (ConversationV3.platform_id == "webchat", "webchat"),
+                    (col(ConversationV3.platform_id) == "webchat", "webchat"),
                     else_=literal("umo:").concat(session_key),
                 )
 
             # Get total count matching the filters
+            conversation_pk = col(ConversationV3.id)
             count_target = (
-                func.distinct(session_key) if group_by_session else ConversationV3.id
+                func.distinct(session_key) if group_by_session else conversation_pk
             )
             count_query = select(func.count(count_target))
             if conditions:
@@ -603,18 +722,18 @@ class SQLiteDatabase(BaseDatabase):
             offset = (page - 1) * page_size
             sort_by = kwargs.get("sort_by", "created_at")
             sort_order = kwargs.get("sort_order", "desc")
-            sort_column = (
+            sort_column = col(
                 ConversationV3.updated_at
                 if sort_by == "updated_at"
                 else ConversationV3.created_at
             )
             order = sort_column.asc if sort_order == "asc" else sort_column.desc
             tie_breaker = (
-                ConversationV3.id.asc if sort_order == "asc" else ConversationV3.id.desc
+                conversation_pk.asc if sort_order == "asc" else conversation_pk.desc
             )
             if group_by_session:
                 session_sort = func.max(sort_column).label("session_sort")
-                session_tie_breaker = func.max(ConversationV3.id).label(
+                session_tie_breaker = func.max(conversation_pk).label(
                     "session_tie_breaker"
                 )
                 session_query = select(
@@ -740,14 +859,14 @@ class SQLiteDatabase(BaseDatabase):
         if row is None:
             return None
         _, leaf_event_id = row
-        changes = {}
+        changes: dict[str, str] = {}
         if title is not None:
             changes["title"] = title
         if persona_id is not None:
             changes["persona_id"] = persona_id
         drafts = []
         if changes or token_usage is not None:
-            payload = {"changes": changes}
+            payload: _ConversationUpdatePayload = {"changes": changes}
             if token_usage is not None:
                 payload["token_usage"] = token_usage
             drafts.append({"type": "conversation.updated", "payload": payload})
@@ -890,140 +1009,121 @@ class SQLiteDatabase(BaseDatabase):
         max_messages=None,
     ):
         """Insert a new platform message history record."""
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                if turn_id:
-                    # Serialize link lookup and insertion with context-event writes.
-                    # Otherwise both writers can miss the other one's pending row.
-                    await session.execute(text("BEGIN IMMEDIATE"))
-                new_history = PlatformMessageHistory(
-                    platform_id=platform_id,
-                    user_id=user_id,
-                    content=content,
-                    sender_id=sender_id,
-                    sender_name=sender_name,
-                    turn_id=turn_id,
+        async with self.write_transaction() as session:
+            new_history = PlatformMessageHistory(
+                platform_id=platform_id,
+                user_id=user_id,
+                content=content,
+                sender_id=sender_id,
+                sender_name=sender_name,
+                turn_id=turn_id,
+            )
+            if turn_id:
+                role = "user" if content.get("type") == "user" else "assistant"
+                turn_conversation = (
+                    select(ConversationEvent.conversation_ref)
+                    .where(
+                        ConversationEvent.event_id == turn_id,
+                        ConversationEvent.type == "turn.started",
+                    )
+                    .scalar_subquery()
                 )
-                if turn_id:
-                    role = "user" if content.get("type") == "user" else "assistant"
-                    turn_conversation = (
-                        select(ConversationEvent.conversation_ref)
-                        .where(
-                            ConversationEvent.event_id == turn_id,
-                            ConversationEvent.type == "turn.started",
-                        )
-                        .scalar_subquery()
+                event_payload = col(ConversationEvent.payload)
+                event_type = col(ConversationEvent.type)
+                event_seq = col(ConversationEvent.seq)
+                baseline_messages = func.json_each(
+                    event_payload, "$.messages"
+                ).table_valued("key", "value")
+                baseline_role = (
+                    select(
+                        func.json_extract(baseline_messages.c.value, "$.message.role")
                     )
-                    baseline_messages = func.json_each(
-                        ConversationEvent.payload, "$.messages"
-                    ).table_valued("key", "value")
-                    baseline_role = (
-                        select(
+                    .where(
+                        ~func.coalesce(
                             func.json_extract(
-                                baseline_messages.c.value, "$.message.role"
-                            )
-                        )
-                        .where(
-                            ~func.coalesce(
-                                func.json_extract(
-                                    baseline_messages.c.value, "$.message._no_save"
-                                ),
-                                False,
-                            )
-                        )
-                        .order_by(baseline_messages.c.key.desc())
-                        .limit(1)
-                        .correlate(ConversationEvent)
-                        .scalar_subquery()
-                    )
-                    query = (
-                        select(ConversationEvent.event_id)
-                        .where(
-                            ConversationEvent.conversation_ref == turn_conversation,
-                            ConversationEvent.seq
-                            > select(ConversationEvent.seq)
-                            .where(ConversationEvent.event_id == turn_id)
-                            .scalar_subquery(),
-                            ConversationEvent.payload["turn_id"].as_string() == turn_id,
-                            or_(
-                                (ConversationEvent.type == "message.appended")
-                                & (
-                                    func.coalesce(
-                                        ConversationEvent.payload[
-                                            "include_in_context"
-                                        ].as_boolean(),
-                                        True,
-                                    )
-                                )
-                                & (
-                                    ~func.coalesce(
-                                        ConversationEvent.payload["message"][
-                                            "_no_save"
-                                        ].as_boolean(),
-                                        False,
-                                    )
-                                )
-                                & (
-                                    ConversationEvent.payload["message"][
-                                        "role"
-                                    ].as_string()
-                                    == role
-                                ),
-                                (ConversationEvent.type == "context.rebased")
-                                & (baseline_role == role),
+                                baseline_messages.c.value, "$.message._no_save"
                             ),
+                            False,
                         )
-                        .order_by(
-                            ConversationEvent.seq.asc()
-                            if role == "user"
-                            else ConversationEvent.seq.desc()
-                        )
-                        .limit(1)
                     )
-                    new_history.context_event_id = (
-                        await session.execute(query)
-                    ).scalar_one_or_none()
-                    if new_history.context_event_id:
-                        # Older databases may have an automatic snapshot for this position.
-                        snapshot_id = (
-                            await session.execute(
-                                text("""SELECT event_id FROM conversation_events
-                                    WHERE conversation_ref=(SELECT conversation_ref
-                                        FROM conversation_events WHERE event_id=:turn_id)
-                                      AND type='context.rebased'
-                                      AND json_extract(payload,'$.reason')='snapshot'
-                                      AND json_extract(payload,'$.origin')='system'
-                                      AND json_extract(payload,'$.source_event_id')=:source
-                                    ORDER BY seq DESC LIMIT 1"""),
-                                {
-                                    "turn_id": turn_id,
-                                    "source": new_history.context_event_id,
-                                },
+                    .order_by(baseline_messages.c.key.desc())
+                    .limit(1)
+                    .correlate(ConversationEvent)
+                    .scalar_subquery()
+                )
+                query = (
+                    select(ConversationEvent.event_id)
+                    .where(
+                        ConversationEvent.conversation_ref == turn_conversation,
+                        event_seq
+                        > select(event_seq)
+                        .where(ConversationEvent.event_id == turn_id)
+                        .scalar_subquery(),
+                        event_payload["turn_id"].as_string() == turn_id,
+                        or_(
+                            (event_type == "message.appended")
+                            & (
+                                func.coalesce(
+                                    event_payload["include_in_context"].as_boolean(),
+                                    True,
+                                )
                             )
-                        ).scalar_one_or_none()
-                        if snapshot_id:
-                            new_history.context_event_id = snapshot_id
-                session.add(new_history)
-                await session.flush()
-                if max_messages is not None:
-                    keep_ids = (
-                        select(PlatformMessageHistory.id)
-                        .where(
-                            col(PlatformMessageHistory.platform_id) == platform_id,
-                            col(PlatformMessageHistory.user_id) == user_id,
-                        )
-                        .order_by(desc(PlatformMessageHistory.id))
-                        .limit(max(1, int(max_messages)))
+                            & (
+                                ~func.coalesce(
+                                    event_payload["message"]["_no_save"].as_boolean(),
+                                    False,
+                                )
+                            )
+                            & (event_payload["message"]["role"].as_string() == role),
+                            (event_type == "context.rebased") & (baseline_role == role),
+                        ),
                     )
-                    await session.execute(
-                        delete(PlatformMessageHistory).where(
-                            col(PlatformMessageHistory.platform_id) == platform_id,
-                            col(PlatformMessageHistory.user_id) == user_id,
-                            col(PlatformMessageHistory.id).not_in(keep_ids),
+                    .order_by(event_seq.asc() if role == "user" else event_seq.desc())
+                    .limit(1)
+                )
+                new_history.context_event_id = (
+                    await session.execute(query)
+                ).scalar_one_or_none()
+                if new_history.context_event_id:
+                    # Older databases may have an automatic snapshot for this position.
+                    snapshot_id = (
+                        await session.execute(
+                            text("""SELECT event_id FROM conversation_events
+                                WHERE conversation_ref=(SELECT conversation_ref
+                                    FROM conversation_events WHERE event_id=:turn_id)
+                                  AND type='context.rebased'
+                                  AND json_extract(payload,'$.reason')='snapshot'
+                                  AND json_extract(payload,'$.origin')='system'
+                                  AND json_extract(payload,'$.source_event_id')=:source
+                                ORDER BY seq DESC LIMIT 1"""),
+                            {
+                                "turn_id": turn_id,
+                                "source": new_history.context_event_id,
+                            },
                         )
+                    ).scalar_one_or_none()
+                    if snapshot_id:
+                        new_history.context_event_id = snapshot_id
+            session.add(new_history)
+            await session.flush()
+            if max_messages is not None:
+                keep_ids = (
+                    select(PlatformMessageHistory.id)
+                    .where(
+                        col(PlatformMessageHistory.platform_id) == platform_id,
+                        col(PlatformMessageHistory.user_id) == user_id,
                     )
-                return new_history
+                    .order_by(desc(PlatformMessageHistory.id))
+                    .limit(max(1, int(max_messages)))
+                )
+                await session.execute(
+                    delete(PlatformMessageHistory).where(
+                        col(PlatformMessageHistory.platform_id) == platform_id,
+                        col(PlatformMessageHistory.user_id) == user_id,
+                        col(PlatformMessageHistory.id).not_in(keep_ids),
+                    )
+                )
+            return new_history
 
     async def update_platform_message_history(
         self,
@@ -1041,14 +1141,12 @@ class SQLiteDatabase(BaseDatabase):
         if not values:
             return
 
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    update(PlatformMessageHistory)
-                    .where(col(PlatformMessageHistory.id) == message_id)
-                    .values(**values)
-                )
+        async with self.write_transaction() as session:
+            await session.execute(
+                update(PlatformMessageHistory)
+                .where(col(PlatformMessageHistory.id) == message_id)
+                .values(**values)
+            )
 
     async def delete_platform_message_history_by_id(self, message_id: int) -> None:
         """Delete a platform message history record by ID."""
@@ -1125,7 +1223,7 @@ class SQLiteDatabase(BaseDatabase):
         async with self.get_db() as session:
             session: AsyncSession
             result = await session.execute(
-                select(func.count(PlatformMessageHistory.id)).where(
+                select(func.count(col(PlatformMessageHistory.id))).where(
                     PlatformMessageHistory.platform_id == platform_id,
                     PlatformMessageHistory.user_id == user_id,
                 )
@@ -1278,16 +1376,14 @@ class SQLiteDatabase(BaseDatabase):
 
     async def insert_attachment(self, path, type, mime_type):
         """Insert a new attachment record."""
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                new_attachment = Attachment(
-                    path=path,
-                    type=type,
-                    mime_type=mime_type,
-                )
-                session.add(new_attachment)
-                return new_attachment
+        async with self.write_transaction() as session:
+            new_attachment = Attachment(
+                path=path,
+                type=type,
+                mime_type=mime_type,
+            )
+            session.add(new_attachment)
+            return new_attachment
 
     async def get_attachment_by_id(self, attachment_id):
         """Get an attachment by its ID."""
@@ -1398,14 +1494,12 @@ class SQLiteDatabase(BaseDatabase):
 
     async def touch_api_key(self, key_id: str) -> None:
         """Update last_used_at of an API key."""
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    update(ApiKey)
-                    .where(col(ApiKey.key_id) == key_id)
-                    .values(last_used_at=datetime.now(UTC)),
-                )
+        async with self.write_transaction() as session:
+            await session.execute(
+                update(ApiKey)
+                .where(col(ApiKey.key_id) == key_id)
+                .values(last_used_at=datetime.now(UTC)),
+            )
 
     async def revoke_api_key(self, key_id: str) -> bool:
         """Revoke an API key."""
@@ -1730,27 +1824,25 @@ class SQLiteDatabase(BaseDatabase):
 
     async def insert_preference_or_update(self, scope, scope_id, key, value):
         """Insert a new preference record or update if it exists."""
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                query = select(Preference).where(
-                    Preference.scope == scope,
-                    Preference.scope_id == scope_id,
-                    Preference.key == key,
-                )
-                result = await session.execute(query)
-                existing_preference = result.scalar_one_or_none()
-                if existing_preference:
-                    existing_preference.value = value
-                else:
-                    new_preference = Preference(
-                        scope=scope,
-                        scope_id=scope_id,
-                        key=key,
-                        value=value,
-                    )
-                    session.add(new_preference)
-                return existing_preference or new_preference
+        async with self.write_transaction() as session:
+            query = select(Preference).where(
+                Preference.scope == scope,
+                Preference.scope_id == scope_id,
+                Preference.key == key,
+            )
+            result = await session.execute(query)
+            existing_preference = result.scalar_one_or_none()
+            if existing_preference:
+                existing_preference.value = value
+                return existing_preference
+            new_preference = Preference(
+                scope=scope,
+                scope_id=scope_id,
+                key=key,
+                value=value,
+            )
+            session.add(new_preference)
+            return new_preference
 
     async def get_preference(self, scope, scope_id, key):
         """Get a preference by key."""
@@ -1871,30 +1963,24 @@ class SQLiteDatabase(BaseDatabase):
 
     async def remove_preference(self, scope, scope_id, key) -> None:
         """Remove a preference by scope ID and key."""
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    delete(Preference).where(
-                        col(Preference.scope) == scope,
-                        col(Preference.scope_id) == scope_id,
-                        col(Preference.key) == key,
-                    ),
-                )
-            await session.commit()
+        async with self.write_transaction() as session:
+            await session.execute(
+                delete(Preference).where(
+                    col(Preference.scope) == scope,
+                    col(Preference.scope_id) == scope_id,
+                    col(Preference.key) == key,
+                ),
+            )
 
     async def clear_preferences(self, scope, scope_id) -> None:
         """Clear all preferences for a specific scope ID."""
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    delete(Preference).where(
-                        col(Preference.scope) == scope,
-                        col(Preference.scope_id) == scope_id,
-                    ),
-                )
-            await session.commit()
+        async with self.write_transaction() as session:
+            await session.execute(
+                delete(Preference).where(
+                    col(Preference.scope) == scope,
+                    col(Preference.scope_id) == scope_id,
+                ),
+            )
 
     # ====
     # Command Configuration & Conflict Tracking
@@ -2248,20 +2334,18 @@ class SQLiteDatabase(BaseDatabase):
         if session_id:
             kwargs["session_id"] = session_id
 
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                new_session = PlatformSession(
-                    creator=creator,
-                    platform_id=platform_id,
-                    display_name=display_name,
-                    is_group=is_group,
-                    **kwargs,
-                )
-                session.add(new_session)
-                await session.flush()
-                await session.refresh(new_session)
-                return new_session
+        async with self.write_transaction() as session:
+            new_session = PlatformSession(
+                creator=creator,
+                platform_id=platform_id,
+                display_name=display_name,
+                is_group=is_group,
+                **kwargs,
+            )
+            session.add(new_session)
+            await session.flush()
+            await session.refresh(new_session)
+            return new_session
 
     async def get_platform_session_by_id(
         self, session_id: str
@@ -2406,18 +2490,16 @@ class SQLiteDatabase(BaseDatabase):
         display_name: str | None = None,
     ) -> None:
         """Update a Platform session's updated_at timestamp and optionally display_name."""
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                values: dict[str, T.Any] = {"updated_at": datetime.now(UTC)}
-                if display_name is not None:
-                    values["display_name"] = display_name
+        async with self.write_transaction() as session:
+            values: dict[str, T.Any] = {"updated_at": datetime.now(UTC)}
+            if display_name is not None:
+                values["display_name"] = display_name
 
-                await session.execute(
-                    update(PlatformSession)
-                    .where(col(PlatformSession.session_id) == session_id)
-                    .values(**values),
-                )
+            await session.execute(
+                update(PlatformSession)
+                .where(col(PlatformSession.session_id) == session_id)
+                .values(**values),
+            )
 
     async def delete_platform_session(self, session_id: str) -> None:
         """Delete a Platform session by its ID."""
@@ -2470,14 +2552,12 @@ class SQLiteDatabase(BaseDatabase):
                 "updated_at": now,
             },
         )
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                await session.execute(statement)
-                result = await session.execute(
-                    select(UmoAlias).where(col(UmoAlias.umo) == umo)
-                )
-                return result.scalar_one()
+        async with self.write_transaction() as session:
+            await session.execute(statement)
+            result = await session.execute(
+                select(UmoAlias).where(col(UmoAlias.umo) == umo)
+            )
+            return result.scalar_one()
 
     async def upsert_umo_auto_name(
         self,
@@ -2511,10 +2591,8 @@ class SQLiteDatabase(BaseDatabase):
                 statement.excluded.auto_name
             ),
         )
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                await session.execute(statement)
+        async with self.write_transaction() as session:
+            await session.execute(statement)
 
     async def get_umo_alias(self, umo: str) -> UmoAlias | None:
         """Get alias metadata for one UMO."""
@@ -2570,9 +2648,8 @@ class SQLiteDatabase(BaseDatabase):
                 statement.excluded.sender_name
             ),
         )
-        async with self.get_db() as session:
-            async with session.begin():
-                await session.execute(statement)
+        async with self.write_transaction() as session:
+            await session.execute(statement)
 
     async def get_umo_senders(
         self,
@@ -2843,6 +2920,8 @@ class SQLiteDatabase(BaseDatabase):
         job_type: str,
         cron_expression: str | None,
         *,
+        interval_seconds: int | None = None,
+        interval_anchor_at: datetime | None = None,
         timezone: str | None = None,
         payload: dict | None = None,
         description: str | None = None,
@@ -2852,27 +2931,27 @@ class SQLiteDatabase(BaseDatabase):
         status: str | None = None,
         job_id: str | None = None,
     ) -> CronJob:
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                job = CronJob(
-                    name=name,
-                    job_type=job_type,
-                    cron_expression=cron_expression,
-                    timezone=timezone,
-                    payload=payload or {},
-                    description=description,
-                    enabled=enabled,
-                    persistent=persistent,
-                    run_once=run_once,
-                    status=status or "scheduled",
-                )
-                if job_id:
-                    job.job_id = job_id
-                session.add(job)
-                await session.flush()
-                await session.refresh(job)
-                return job
+        async with self.write_transaction() as session:
+            job = CronJob(
+                name=name,
+                job_type=job_type,
+                cron_expression=cron_expression,
+                interval_seconds=interval_seconds,
+                interval_anchor_at=interval_anchor_at,
+                timezone=timezone,
+                payload=payload or {},
+                description=description,
+                enabled=enabled,
+                persistent=persistent,
+                run_once=run_once,
+                status=status or "scheduled",
+            )
+            if job_id:
+                job.job_id = job_id
+            session.add(job)
+            await session.flush()
+            await session.refresh(job)
+            return job
 
     async def update_cron_job(
         self,
@@ -2880,6 +2959,8 @@ class SQLiteDatabase(BaseDatabase):
         *,
         name: str | None | object = CRON_FIELD_NOT_SET,
         cron_expression: str | None | object = CRON_FIELD_NOT_SET,
+        interval_seconds: int | None | object = CRON_FIELD_NOT_SET,
+        interval_anchor_at: datetime | None | object = CRON_FIELD_NOT_SET,
         timezone: str | None | object = CRON_FIELD_NOT_SET,
         payload: dict | None | object = CRON_FIELD_NOT_SET,
         description: str | None | object = CRON_FIELD_NOT_SET,
@@ -2891,47 +2972,43 @@ class SQLiteDatabase(BaseDatabase):
         last_run_at: datetime | None | object = CRON_FIELD_NOT_SET,
         last_error: str | None | object = CRON_FIELD_NOT_SET,
     ) -> CronJob | None:
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                updates: dict = {}
-                for key, val in {
-                    "name": name,
-                    "cron_expression": cron_expression,
-                    "timezone": timezone,
-                    "payload": payload,
-                    "description": description,
-                    "enabled": enabled,
-                    "persistent": persistent,
-                    "run_once": run_once,
-                    "status": status,
-                    "next_run_time": next_run_time,
-                    "last_run_at": last_run_at,
-                    "last_error": last_error,
-                }.items():
-                    if val is CRON_FIELD_NOT_SET:
-                        continue
-                    updates[key] = val
+        async with self.write_transaction() as session:
+            updates: dict = {}
+            for key, val in {
+                "name": name,
+                "cron_expression": cron_expression,
+                "interval_seconds": interval_seconds,
+                "interval_anchor_at": interval_anchor_at,
+                "timezone": timezone,
+                "payload": payload,
+                "description": description,
+                "enabled": enabled,
+                "persistent": persistent,
+                "run_once": run_once,
+                "status": status,
+                "next_run_time": next_run_time,
+                "last_run_at": last_run_at,
+                "last_error": last_error,
+            }.items():
+                if val is CRON_FIELD_NOT_SET:
+                    continue
+                updates[key] = val
 
-                stmt = (
-                    update(CronJob)
-                    .where(col(CronJob.job_id) == job_id)
-                    .values(**updates)
-                    .execution_options(synchronize_session="fetch")
-                )
-                await session.execute(stmt)
-                result = await session.execute(
-                    select(CronJob).where(col(CronJob.job_id) == job_id)
-                )
-                return result.scalar_one_or_none()
+            stmt = (
+                update(CronJob)
+                .where(col(CronJob.job_id) == job_id)
+                .values(**updates)
+                .execution_options(synchronize_session="fetch")
+            )
+            await session.execute(stmt)
+            result = await session.execute(
+                select(CronJob).where(col(CronJob.job_id) == job_id)
+            )
+            return result.scalar_one_or_none()
 
     async def delete_cron_job(self, job_id: str) -> None:
-        async with self.get_db() as session:
-            session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    delete(CronJob).where(col(CronJob.job_id) == job_id)
-                )
+        async with self.write_transaction() as session:
+            await session.execute(delete(CronJob).where(col(CronJob.job_id) == job_id))
 
     async def get_cron_job(self, job_id: str) -> CronJob | None:
         async with self.get_db() as session:

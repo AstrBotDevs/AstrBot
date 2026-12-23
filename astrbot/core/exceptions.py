@@ -13,6 +13,10 @@ class EmptyModelOutputError(AstrBotError):
     """Raised when the model response contains no usable assistant output."""
 
 
+class ToolCallArgumentError(AstrBotError):
+    """Raised when tool call arguments are malformed or truncated."""
+
+
 class ConversationPersistenceError(RuntimeError):
     """A journal write failed; provider or tool retries cannot repair it."""
 

@@ -47,6 +47,8 @@ views:
 
 `name` matches the directory under `views/`. The WebUI sidebar uses the [translated view title](./bridge.md#view-metadata-and-internationalization) first, then `views[].title`. Without either title, the sidebar shows the directory name, such as `bridge-demo`, including for an auto-discovered page. `display_name` sets the display name of the plugin itself.
 
+The sidebar either groups views by plugin or lists them flat. Grouped mode shows one group per plugin containing all of its views in `pages` order; flat mode lists every view of every plugin in plugin order, and appends the plugin display name to a view title that repeats across plugins, such as `Settings (Meme Manager)`. When the display names repeat as well, the view directory and the plugin id are appended so every entry stays distinguishable.
+
 The optional `icon` is a PNG, WebP, or SVG path relative to the plugin root. Bundle the file with your plugin, for example alongside the view's `index.html`. Multiple views can share an icon. The sidebar uses the view icon first and falls back to the plugin's root `logo.png` and then to the default puzzle icon if an image is missing or fails to load. When grouped by plugin, the group header uses the plugin logo with the puzzle as a fallback. Use self-contained SVG images.
 
 `main.py`:

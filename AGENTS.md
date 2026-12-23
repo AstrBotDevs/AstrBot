@@ -61,3 +61,5 @@ Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu / 
 ## Release
 
 Releases use short-lived `release/*` branches that contain only the version bump, changelog, and release-blocking fixes. The full procedure — including `scripts/prepare_release.py`, tagging, and branch cleanup — is documented in CONTRIBUTING.md → Release.
+
+When preparing `changelogs/vX.Y.Z.md`, check the issues linked to each PR merged since the previous release. Credit the authors of issues resolved by those PRs as contributors using their GitHub `@username`. List each contributor only once.
