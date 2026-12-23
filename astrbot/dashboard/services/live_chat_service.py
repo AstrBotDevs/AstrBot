@@ -15,7 +15,6 @@ import jwt
 from starlette.websockets import WebSocketDisconnect
 
 from astrbot import logger
-from astrbot.core import sp
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.platform.sources.webchat.message_parts_helper import (
     build_webchat_message_parts,
@@ -25,6 +24,7 @@ from astrbot.core.platform.sources.webchat.request_flags import (
     resolve_webchat_request_flags,
 )
 from astrbot.core.platform.sources.webchat.webchat_queue_mgr import webchat_queue_mgr
+from astrbot.core.storage import sp
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_temp_path
 from astrbot.core.utils.datetime_utils import generate_timestamp_id
 from astrbot.dashboard.services.chat_service import (
@@ -493,7 +493,8 @@ class LiveChatService:
 
         if msg_type == "interrupt":
             if message.get("message_id"):
-                session.interrupted_chat_requests.add(message_id)
+                if message_id in session.chat_request_tasks:
+                    session.interrupted_chat_requests.add(message_id)
             else:
                 session.interrupted_chat_requests.update(
                     session.chat_request_tasks.keys()
@@ -541,6 +542,8 @@ class LiveChatService:
             return
 
         stream = None
+        sent_end = False
+        disconnected = False
         try:
             await self.ensure_chat_subscription(session, session_id, send_json)
             stream = await self.chat_service.build_chat_stream(
@@ -572,13 +575,18 @@ class LiveChatService:
                 outgoing = json.loads(event.removeprefix("data: "))
                 if outgoing.get("type") == "session_id":
                     continue
+                if outgoing.get("type") == "end":
+                    sent_end = True
                 await self.send_chat_payload(
                     session,
                     {**outgoing, "ct": "chat", "message_id": message_id},
                     send_json,
                 )
         except WebSocketDisconnect:
-            pass
+            disconnected = True
+        except asyncio.CancelledError:
+            disconnected = True
+            raise
         except Exception as exc:
             logger.error(f"[Live Chat] Chat subscription failed: {exc}", exc_info=True)
             await self.send_chat_payload(
@@ -595,6 +603,21 @@ class LiveChatService:
         finally:
             if stream is not None:
                 await stream.aclose()
+            if not sent_end and not disconnected:
+                try:
+                    await self.send_chat_payload(
+                        session,
+                        {
+                            "ct": "chat",
+                            "type": "end",
+                            "data": "",
+                            "streaming": False,
+                            "message_id": message_id,
+                        },
+                        send_json,
+                    )
+                except WebSocketDisconnect:
+                    pass
             session.interrupted_chat_requests.discard(message_id)
 
     async def build_chat_message_parts(self, message: list[dict]) -> list[dict]:

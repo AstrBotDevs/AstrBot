@@ -822,54 +822,6 @@ class MisskeyAPI:
         logger.warning(f"[Misskey API] 提及通知响应格式异常: {type(result)}")
         return []
 
-    async def send_message_with_media(
-        self,
-        message_type: str,
-        target_id: str,
-        text: str | None = None,
-        media_urls: list[str] | None = None,
-        local_files: list[str] | None = None,
-        **kwargs,
-    ) -> dict[str, Any]:
-        """通用消息发送函数：统一处理文本+媒体发送
-
-        Args:
-            message_type: 消息类型 ('chat', 'room', 'note')
-            target_id: 目标ID (用户ID/房间ID/频道ID等)
-            text: 文本内容
-            media_urls: 媒体文件URL列表
-            local_files: 本地文件路径列表
-            **kwargs: 其他参数（如visibility等）
-
-        Returns:
-            发送结果字典
-
-        Raises:
-            APIError: 参数错误或发送失败
-
-        """
-        if not text and not media_urls and not local_files:
-            raise APIError("消息内容不能为空：需要文本或媒体文件")
-
-        file_ids = []
-
-        # 处理远程媒体文件
-        if media_urls:
-            file_ids.extend(await self._process_media_urls(media_urls))
-
-        # 处理本地文件
-        if local_files:
-            file_ids.extend(await self._process_local_files(local_files))
-
-        # 根据消息类型发送
-        return await self._dispatch_message(
-            message_type,
-            target_id,
-            text,
-            file_ids,
-            **kwargs,
-        )
-
     async def _process_media_urls(self, urls: list[str]) -> list[str]:
         """处理远程媒体文件URL列表，返回文件ID列表"""
         file_ids = []

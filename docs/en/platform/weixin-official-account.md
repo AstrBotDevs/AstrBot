@@ -44,7 +44,7 @@ For `URL`:
 - If unified mode is disabled, use `http://<your-domain>/callback/command`.
 
 > [!NOTE]
-> WeChat Official Account callback supports only ports 80 or 443. You usually need a domain and reverse proxy:
+> WeChat Official Account callback supports only ports 80 or 443. You usually need a domain and reverse proxy (or run directly on port `80` if nothing else is using port `80` on the server):
 > - Unified mode enabled: forward to AstrBot port `6185`
 > - Unified mode disabled: forward to adapter port `6194`
 

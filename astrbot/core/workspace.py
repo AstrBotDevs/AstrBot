@@ -207,7 +207,7 @@ async def resolve_workspace_root_for_umo(
 
     creator, session_id = parsed
     if db is None:
-        from astrbot.core import db_helper
+        from astrbot.core.storage import db_helper
 
         db = db_helper
 

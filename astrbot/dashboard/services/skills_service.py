@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from astrbot.core import DEMO_MODE, logger
+from astrbot.core import logger
 from astrbot.core.astr_agent_runtime.computer.computer_client import (
     _discover_bay_credentials,
     sync_skills_to_active_sandboxes,
@@ -91,16 +91,16 @@ def _next_available_temp_path(temp_dir: str, filename: str) -> str:
 
 
 class SkillsService:
-    def __init__(self, core_lifecycle) -> None:
+    def __init__(self, core_lifecycle, *, demo_mode: bool) -> None:
         self.core_lifecycle = core_lifecycle
+        self.demo_mode = demo_mode
 
     @staticmethod
     def _payload(data: object) -> dict[str, Any]:
         return data if isinstance(data, dict) else {}
 
-    @staticmethod
-    def _ensure_mutation_allowed() -> None:
-        if DEMO_MODE:
+    def _ensure_mutation_allowed(self) -> None:
+        if self.demo_mode:
             raise SkillsServiceError(
                 "You are not permitted to do this operation in demo mode"
             )

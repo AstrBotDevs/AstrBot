@@ -1,6 +1,6 @@
 # Session Configuration Mappings (formerly Custom Rules)
 
-Use **Config → Manage session mappings** to assign configuration profiles and customize settings for individual sessions. Whole-bot mappings are managed on the **Bots** page.
+Use **Config → Manage session mappings** to assign configuration profiles and customize settings for individual sessions. Whole-bot mappings are managed on the **Platforms** page.
 
 | Previous entry | Current entry |
 | --- | --- |
@@ -47,9 +47,9 @@ When editing multiple sessions, **Keep each session’s current setting** leaves
 
 Removing a session mapping clears its profile assignment and overrides and restores routing. History, variables, aliases, and groups are preserved.
 
-On the **Bots** page, selecting **Follow config routing** keeps overrides. The trash button removes the entire mapping, including its exact-session route, after **Save Changes**. Use **Need custom settings for a session?** to open the override editor.
+On the **Platforms** page, selecting **Follow config routing** keeps overrides. The trash button removes the entire mapping, including its exact-session route, after **Save Changes**. Use **Need custom settings for a session?** to open the override editor.
 
-![Existing overrides on the Bots page](./images/custom-rules-bot-overrides-en.png)
+![Existing overrides on the Platforms page](./images/custom-rules-bot-overrides-en.png)
 
 When deleting a bot, select **Session mappings** to remove its profile assignments, overrides, and routing rules. Clear this option to preserve them. Shared configuration profiles are not deleted.
 

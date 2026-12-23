@@ -19,10 +19,10 @@ import pytest
 import pytest_asyncio
 from werkzeug.datastructures import FileStorage
 
-from astrbot.core import LogBroker
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.desktop_runtime import DESKTOP_MANAGED_RESTART_MESSAGE
+from astrbot.core.log import LogBroker
 from astrbot.core.message.interactive_ui import ViewSpec
 from astrbot.core.resource_settings import ResourceRef
 from astrbot.core.skills.skill_manager import SkillInfo
@@ -119,7 +119,7 @@ def test_skills_service_marks_inactive_plugin_skills(monkeypatch):
         lambda: skill_manager,
     )
 
-    result = SkillsService(core_lifecycle).get_skills()
+    result = SkillsService(core_lifecycle, demo_mode=False).get_skills()
 
     assert result["runtime"] == "none"
     skill_manager.list_skills.assert_called_once_with(
@@ -284,8 +284,7 @@ async def core_lifecycle_td(tmp_path_factory, dashboard_test_config):
     tmp_db_path = tmp_path_factory.mktemp("data") / "test_data_v3.db"
     db = SQLiteDatabase(str(tmp_db_path))
     log_broker = LogBroker()
-    core_lifecycle = AstrBotCoreLifecycle(log_broker, db)
-    core_lifecycle.astrbot_config = dashboard_test_config
+    core_lifecycle = AstrBotCoreLifecycle(log_broker, db, dashboard_test_config)
     await core_lifecycle.initialize()
     generated_password = getattr(
         core_lifecycle.astrbot_config,
@@ -2232,6 +2231,7 @@ async def test_plugin_page_view_supports_cookie_auth(
 @pytest.mark.asyncio
 async def test_plugin_page_view_issues_scoped_asset_token(
     app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
     authenticated_header: dict,
     registered_plugin_page: StarMetadata,
 ):
@@ -2247,6 +2247,12 @@ async def test_plugin_page_view_issues_scoped_asset_token(
     content_path = (await entry_response.get_json())["data"]["content_path"]
     asset_token = parse_qs(urlsplit(content_path).query).get("asset_token", [""])[0]
     assert asset_token
+    payload = jwt.decode(
+        asset_token,
+        core_lifecycle_td.astrbot_config["dashboard"]["jwt_secret"],
+        algorithms=["HS256"],
+    )
+    assert payload["exp"] - payload["iat"] == 8 * 60 * 60
 
     html_response = await test_client.get(content_path)
     assert html_response.status_code == 200
@@ -3265,7 +3271,8 @@ async def test_do_update(
         mock_update,
     )
     monkeypatch.setattr(
-        "astrbot.dashboard.services.update_service.pip_installer.install",
+        core_lifecycle_td.pip_installer,
+        "install",
         mock_pip_install,
     )
 
@@ -3639,6 +3646,7 @@ async def test_do_update_hides_internal_error_message_in_response_and_progress(
 @pytest.mark.asyncio
 async def test_install_pip_package_returns_generic_error_message(
     app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
     authenticated_header: dict,
     monkeypatch,
 ):
@@ -3649,7 +3657,8 @@ async def test_install_pip_package_returns_generic_error_message(
         raise PipInstallError("install failed", code=2)
 
     monkeypatch.setattr(
-        "astrbot.dashboard.services.update_service.pip_installer.install",
+        core_lifecycle_td.pip_installer,
+        "install",
         mock_pip_install,
     )
 

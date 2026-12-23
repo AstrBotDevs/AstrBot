@@ -110,12 +110,12 @@ class StorageCleaner:
 
     def _cleanup_target(self, target: str) -> dict:
         if target == self.TARGET_TRACES:
-            from astrbot.core.utils.trace_store import get_trace_store
+            from astrbot.core.utils.trace_store import TraceConfig, get_trace_store
 
             before = self._build_status(target)
             removed_traces = 0
             if before["size_bytes"]:
-                store = get_trace_store(self._config)
+                store = get_trace_store(TraceConfig.from_config(self._config))
                 if store.path.resolve() != Path(before["path"]).resolve():
                     raise ValueError(
                         "Restart AstrBot after changing the trace database path before cleaning history."

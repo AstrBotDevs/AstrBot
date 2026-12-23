@@ -5,7 +5,6 @@ import time
 import uuid
 from collections import deque
 from typing import Any, cast
-from urllib.parse import urlparse
 
 import aiohttp
 
@@ -20,7 +19,6 @@ from astrbot.api.platform import (
     Platform,
     PlatformMetadata,
 )
-from astrbot.core import astrbot_config
 from astrbot.core.platform.astr_message_event import MessageSesion
 from astrbot.core.platform.button_interaction import decode_button_callback_async
 from astrbot.core.utils.webhook_utils import log_webhook_info
@@ -55,26 +53,7 @@ class MattermostPlatformAdapter(Platform):
         if not self.bot_token:
             raise ValueError("Mattermost bot token 是必需的")
 
-        callback_base = str(astrbot_config.get("callback_api_base", "")).strip()
-        webhook_uuid = str(self.config.get("webhook_uuid", "")).strip()
-        parsed_callback_base = urlparse(callback_base)
-        if (
-            self.config.get("unified_webhook_mode", False)
-            and parsed_callback_base.scheme in {"http", "https"}
-            and parsed_callback_base.netloc
-            and webhook_uuid
-        ):
-            action_callback_url = (
-                f"{callback_base.rstrip('/')}/api/platform/webhook/{webhook_uuid}"
-            )
-        else:
-            action_callback_url = ""
-
-        self.client = MattermostClient(
-            self.base_url,
-            self.bot_token,
-            action_callback_url=action_callback_url,
-        )
+        self.client = MattermostClient(self.base_url, self.bot_token)
         self.metadata = PlatformMetadata(
             name="mattermost",
             description="Mattermost 平台适配器",
@@ -114,8 +93,16 @@ class MattermostPlatformAdapter(Platform):
             self.bot_self_id,
         )
         webhook_uuid = str(self.config.get("webhook_uuid", "")).strip()
+        self.client.action_callback_url = (
+            self.webhook_config.get_callback_url(webhook_uuid)
+            if self.config.get("unified_webhook_mode", False)
+            else ""
+        )
+
         if self.client.action_callback_url:
-            log_webhook_info(f"{self.meta().id}(Mattermost)", webhook_uuid)
+            log_webhook_info(
+                f"{self.meta().id}(Mattermost)", webhook_uuid, self.webhook_config
+            )
         else:
             logger.warning(
                 "Mattermost callback buttons are disabled because callback_api_base "
