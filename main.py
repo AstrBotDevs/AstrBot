@@ -14,10 +14,7 @@ import runtime_bootstrap  # noqa: E402
 runtime_bootstrap.initialize_runtime_bootstrap()
 
 from astrbot.core import logger  # noqa: E402
-from astrbot.core.config.astrbot_config import (  # noqa: E402
-    DASHBOARD_RESET_PASSWORD_ENV,
-    AstrBotConfig,
-)
+from astrbot.core.config import AstrBotConfig  # noqa: E402
 from astrbot.core.dashboard_assets import resolve_dashboard_dist  # noqa: E402
 from astrbot.core.initial_loader import InitialLoader  # noqa: E402
 from astrbot.core.log import LogManager  # noqa: E402
@@ -137,12 +134,12 @@ async def main_async(webui_dir_arg: str | None, config: AstrBotConfig) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Apply startup options before loading the configuration.
+    """Load the host configuration and apply startup options.
 
     Args:
         argv: Command-line arguments, defaulting to the process arguments.
     """
-    parser = argparse.ArgumentParser(description="AstrBot")
+    parser = argparse.ArgumentParser(description="AstrBot", allow_abbrev=False)
     parser.add_argument(
         "--webui-dir",
         type=str,
@@ -158,11 +155,10 @@ def main(argv: list[str] | None = None) -> None:
         ),
     )
     args = parser.parse_args(argv)
-    if args.reset_password:
-        os.environ[DASHBOARD_RESET_PASSWORD_ENV] = "1"
-
     check_env()
     config = AstrBotConfig()
+    if args.reset_password:
+        config.reset_dashboard_password()
     asyncio.run(main_async(args.webui_dir, config))
 
 

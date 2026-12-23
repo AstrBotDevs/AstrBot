@@ -68,14 +68,11 @@ def run(reload: bool, port: str | None, reset_password: bool) -> None:
         lock = FileLock(lock_file, timeout=5)
         with lock.acquire():
             # Import the core only after selecting the instance root.
-            from astrbot.core.config.astrbot_config import (
-                DASHBOARD_RESET_PASSWORD_ENV,
-                AstrBotConfig,
-            )
+            from astrbot.core.config import AstrBotConfig
 
-            if reset_password:
-                os.environ[DASHBOARD_RESET_PASSWORD_ENV] = "1"
             config = AstrBotConfig()
+            if reset_password:
+                config.reset_dashboard_password()
             asyncio.run(run_astrbot(astrbot_root, config))
     except KeyboardInterrupt:
         click.echo("AstrBot has been shut down.")

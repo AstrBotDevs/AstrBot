@@ -12,7 +12,6 @@ import pytest
 
 from astrbot.core.config.astrbot_config import (
     DASHBOARD_INITIAL_PASSWORD_ENV,
-    DASHBOARD_RESET_PASSWORD_ENV,
     AstrBotConfig,
 )
 from astrbot.core.dashboard_assets import (
@@ -70,7 +69,7 @@ def test_startup_rejects_unsupported_python_before_importing_dependencies(versio
 
 def test_main_resets_existing_password_before_startup(monkeypatch, tmp_path):
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
-    monkeypatch.delenv(DASHBOARD_RESET_PASSWORD_ENV, raising=False)
+    monkeypatch.setenv("ASTRBOT_RESET_DASHBOARD_PASSWORD", "0")
     monkeypatch.setenv(DASHBOARD_INITIAL_PASSWORD_ENV, "OriginalPassword123")
     AstrBotConfig()
     monkeypatch.setenv(DASHBOARD_INITIAL_PASSWORD_ENV, "ReplacementPassword123")
@@ -82,12 +81,13 @@ def test_main_resets_existing_password_before_startup(monkeypatch, tmp_path):
     webui_dir, config = start.await_args.args
     assert webui_dir == "/tmp/webui"
     assert config._generated_dashboard_password == "ReplacementPassword123"
-    assert DASHBOARD_RESET_PASSWORD_ENV not in os.environ
+    assert os.environ["ASTRBOT_RESET_DASHBOARD_PASSWORD"] == "0"
+    assert AstrBotConfig()["dashboard"] == config["dashboard"]
 
 
 def test_main_preserves_first_deploy_password_without_reset(monkeypatch, tmp_path):
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
-    monkeypatch.delenv(DASHBOARD_RESET_PASSWORD_ENV, raising=False)
+    monkeypatch.setenv("ASTRBOT_RESET_DASHBOARD_PASSWORD", "1")
     monkeypatch.setenv(DASHBOARD_INITIAL_PASSWORD_ENV, "InitialPassword123")
 
     with mock.patch("main.check_env"), mock.patch("main.main_async") as start:
@@ -101,19 +101,19 @@ def test_main_preserves_first_deploy_password_without_reset(monkeypatch, tmp_pat
     assert (
         first["dashboard"]["pbkdf2_password"] == second["dashboard"]["pbkdf2_password"]
     )
-    assert DASHBOARD_RESET_PASSWORD_ENV not in os.environ
+    assert os.environ["ASTRBOT_RESET_DASHBOARD_PASSWORD"] == "1"
 
 
 def test_main_help_does_not_load_config_or_reset_password(monkeypatch, tmp_path):
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
-    monkeypatch.delenv(DASHBOARD_RESET_PASSWORD_ENV, raising=False)
+    monkeypatch.delenv("ASTRBOT_RESET_DASHBOARD_PASSWORD", raising=False)
 
     with pytest.raises(SystemExit) as exit_info:
         main(["--reset-password", "--help"])
 
     assert exit_info.value.code == 0
     assert not (tmp_path / "data" / "cmd_config.json").exists()
-    assert DASHBOARD_RESET_PASSWORD_ENV not in os.environ
+    assert "ASTRBOT_RESET_DASHBOARD_PASSWORD" not in os.environ
 
 
 def test_check_env_appends_user_site_packages_after_runtime_paths(monkeypatch):
