@@ -1157,12 +1157,20 @@ async def test_managed_shell_prefers_pwsh_when_available(monkeypatch, tmp_path):
     assert "creationflags" in calls[0][1]
 
 
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        ("技能内容".encode(), "技能内容"),
+        ("技能内容".encode()[:-1], "技能内\ufffd"),
+    ],
+    ids=["complete", "cut_in_character"],
+)
 def test_local_shell_component_prefers_utf8_before_windows_locale(
-    monkeypatch,
+    monkeypatch, stdout, expected
 ):
     def fake_run(*args, **kwargs):
         _ = args, kwargs
-        return _FakePopen(stdout="技能内容".encode())
+        return _FakePopen(stdout=stdout)
 
     monkeypatch.setattr(subprocess, "Popen", fake_run)
     monkeypatch.setattr(local_booter.os, "name", "nt", raising=False)
@@ -1174,15 +1182,25 @@ def test_local_shell_component_prefers_utf8_before_windows_locale(
 
     result = asyncio.run(LocalShellComponent().exec("dummy"))
 
-    assert result["stdout"] == "技能内容"
+    assert result["stdout"] == expected
     assert result["stderr"] == ""
     assert result["exit_code"] == 0
 
 
-def test_local_shell_component_uses_windows_locale_for_gbk(monkeypatch):
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        ("微博热搜".encode("gbk"), "微博热搜"),
+        ("微博热搜".encode("gbk")[:-1], "微博热\ufffd"),
+    ],
+    ids=["complete", "cut_in_character"],
+)
+def test_local_shell_component_uses_windows_locale_for_gbk(
+    monkeypatch, stdout, expected
+):
     def fake_run(*args, **kwargs):
         _ = args, kwargs
-        return _FakePopen(stdout="微博热搜".encode("gbk"))
+        return _FakePopen(stdout=stdout)
 
     monkeypatch.setattr(subprocess, "Popen", fake_run)
     monkeypatch.setattr(local_booter.os, "name", "nt", raising=False)
@@ -1194,7 +1212,7 @@ def test_local_shell_component_uses_windows_locale_for_gbk(monkeypatch):
 
     result = asyncio.run(LocalShellComponent().exec("dummy"))
 
-    assert result["stdout"] == "微博热搜"
+    assert result["stdout"] == expected
     assert result["stderr"] == ""
     assert result["exit_code"] == 0
 
