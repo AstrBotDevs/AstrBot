@@ -660,11 +660,11 @@ export type PluginRuntimeStatus = {
         transport: 'stdio' | 'websocket';
         protocol_version: (number) | null;
         /**
-         * Version of the astrbot-sdk package reported by the Runner.
+         * Version of the astrbot-plugin-sdk package reported by the Runner.
          */
         sdk_version: (string) | null;
         /**
-         * PEP 440 range of astrbot-sdk package versions supported by Core.
+         * PEP 440 range of astrbot-plugin-sdk package versions supported by Core.
          */
         supported_sdk_versions: string;
         last_heartbeat_at: (number) | null;

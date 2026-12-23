@@ -5,8 +5,8 @@ import inspect
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import InvalidRequest, NotFound
-from astrbot_sdk.llm import (
+from astrbot_plugin.errors import InvalidRequest, NotFound
+from astrbot_plugin.llm import (
     ChatChunk,
     ChatResponse,
     ChatToolCall,

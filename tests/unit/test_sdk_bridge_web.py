@@ -17,8 +17,8 @@ async def test_web_route_forwards_identity_without_dashboard_credentials(tmp_pat
         root,
         """
 from pathlib import Path
-from astrbot_sdk import Star
-from astrbot_sdk.web import file_response
+from astrbot_plugin import Star
+from astrbot_plugin.web import file_response
 
 class TestPlugin(Star):
     def __init__(self, ctx):

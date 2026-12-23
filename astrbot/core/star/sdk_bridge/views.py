@@ -9,8 +9,12 @@ from contextlib import aclosing
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from astrbot_sdk.errors import AstrBotSDKError, InvalidRequest
-from astrbot_sdk.resources import MAX_ICON_BYTES, ResourceFile, validate_resource_paths
+from astrbot_plugin.errors import AstrBotSDKError, InvalidRequest
+from astrbot_plugin.resources import (
+    MAX_ICON_BYTES,
+    ResourceFile,
+    validate_resource_paths,
+)
 
 from astrbot.core import logger
 
@@ -20,7 +24,7 @@ from ..runtime.in_process import discover_local_views
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from astrbot_sdk.runtime.client import PluginClient, PluginHandshake
+    from astrbot_plugin.runtime.client import PluginClient, PluginHandshake
 
     from astrbot.core.star.star import StarMetadata
 

@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import InvalidRequest, NotFound
-from astrbot_sdk.render import RenderOptions, TextRenderOptions
+from astrbot_plugin.errors import InvalidRequest, NotFound
+from astrbot_plugin.render import RenderOptions, TextRenderOptions
 
 from .assets import AssetStore
 

@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import yaml
-from astrbot_sdk.assets import AssetRef
-from astrbot_sdk.errors import RemotePluginError
-from astrbot_sdk.message_components import File, Image, Record, Reply, UnknownSegment
-from astrbot_sdk.messages import MessageChain
+from astrbot_plugin.assets import AssetRef
+from astrbot_plugin.errors import RemotePluginError
+from astrbot_plugin.message_components import File, Image, Record, Reply, UnknownSegment
+from astrbot_plugin.messages import MessageChain
 
 from astrbot.core.message import components as core_comp
 from astrbot.core.message.message_event_result import (
@@ -57,7 +57,7 @@ async def test_local_sdk_config_loads_and_applies_dashboard_changes(
     write_sdk_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, lifecycle, on
+from astrbot_plugin import Star, lifecycle, on
 
 class TestPlugin(Star):
     previous = ""
@@ -183,8 +183,8 @@ async def test_reply_preserves_quoted_media_without_resending_it(tmp_path):
 
 @pytest.mark.asyncio
 async def test_tool_and_hook_reply_only_to_the_active_event(tmp_path):
-    from astrbot_sdk.errors import InvalidRequest
-    from astrbot_sdk.message_components import Plain
+    from astrbot_plugin.errors import InvalidRequest
+    from astrbot_plugin.message_components import Plain
 
     from astrbot.core.pipeline.context_utils import call_event_hook
     from astrbot.core.provider.register import llm_tools
@@ -194,9 +194,9 @@ async def test_tool_and_hook_reply_only_to_the_active_event(tmp_path):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Star, hooks, on
-from astrbot_sdk.message_components import Image
-from astrbot_sdk.tools import ToolCallContext
+from astrbot_plugin import MessageEvent, Star, hooks, on
+from astrbot_plugin.message_components import Image
+from astrbot_plugin.tools import ToolCallContext
 
 class TestPlugin(Star):
     @on.tool(name="sdk_reply_check", description="Send a preview")
@@ -241,8 +241,8 @@ class TestPlugin(Star):
 
 @pytest.mark.asyncio
 async def test_tool_ownership_across_runner_restart(tmp_path):
-    from astrbot_sdk.errors import HostUnavailable, NotFound
-    from astrbot_sdk.tools import ToolDefinition
+    from astrbot_plugin.errors import HostUnavailable, NotFound
+    from astrbot_plugin.tools import ToolDefinition
 
     from astrbot.core.provider.register import llm_tools
     from tests.unit.test_sdk_bridge_supervisor import wait_for_client
@@ -251,8 +251,8 @@ async def test_tool_ownership_across_runner_restart(tmp_path):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import Star, lifecycle, on
-from astrbot_sdk.tools import ToolCallContext, ToolDefinition
+from astrbot_plugin import Star, lifecycle, on
+from astrbot_plugin.tools import ToolCallContext, ToolDefinition
 
 class TestPlugin(Star):
     @on.tool(name="get_weather", description="Get weather")
@@ -308,7 +308,7 @@ class TestPlugin(Star):
 
 
 def test_sdk_upgrade_preview_matches_effective_grants(tmp_path):
-    from astrbot_sdk.runtime.metadata import parse_metadata, read_metadata
+    from astrbot_plugin.runtime.metadata import parse_metadata, read_metadata
 
     from astrbot.core.star.sdk_bridge.policy import preview_capabilities, resolve_grants
     from astrbot.core.star.star import StarMetadata
@@ -376,14 +376,14 @@ def test_sdk_upgrade_preview_matches_effective_grants(tmp_path):
 
 @pytest.mark.asyncio
 async def test_reload_requires_host_grant_for_caller_and_target(tmp_path):
-    from astrbot_sdk.capabilities import CapabilityGrant
-    from astrbot_sdk.errors import CapabilityDenied
+    from astrbot_plugin.capabilities import CapabilityGrant
+    from astrbot_plugin.errors import CapabilityDenied
 
     root = tmp_path / "caller"
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 class TestPlugin(Star):
     @on.command("restart")
@@ -469,7 +469,7 @@ async def test_service_codec_and_provider_lifetime(tmp_path):
         tmp_path / "provider",
         """
 from typing import Protocol
-from astrbot_sdk import Star, lifecycle, service_contract, UMO
+from astrbot_plugin import Star, lifecycle, service_contract, UMO
 
 @service_contract("echo")
 class Echo(Protocol):
@@ -489,7 +489,7 @@ class TestPlugin(Star):
     write_sdk_plugin(
         tmp_path / "consumer",
         """
-from astrbot_sdk import Star, on, lifecycle, MessageEvent, ServiceRequirement, requires_services, ServiceUnavailableError
+from astrbot_plugin import Star, on, lifecycle, MessageEvent, ServiceRequirement, requires_services, ServiceUnavailableError
 
 @requires_services([ServiceRequirement("remote", "astrbot/plugin_provider", "echo")])
 class TestPlugin(Star):
@@ -557,7 +557,7 @@ async def test_event_extras_reach_later_handlers_after_success(tmp_path: Path) -
     write_sdk_plugin(
         writer_root,
         """
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 class TestPlugin(Star):
     @on.command("write")
@@ -584,7 +584,7 @@ class TestPlugin(Star):
     write_sdk_plugin(
         reader_root,
         """
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 class TestPlugin(Star):
     @on.command("read")
@@ -630,7 +630,7 @@ async def test_storage_shared_with_native_plugin_and_scoped_by_owner(
     write_sdk_plugin(
         plugin_root,
         """
-from astrbot_sdk import Star, lifecycle
+from astrbot_plugin import Star, lifecycle
 
 class TestPlugin(Star):
     @lifecycle.startup
@@ -682,7 +682,7 @@ async def test_bridge_end_to_end(tmp_path, resource_preferences):
     write_sdk_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 class TestPlugin(Star):
     @on.command("greet")

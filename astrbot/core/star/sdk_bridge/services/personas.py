@@ -3,9 +3,9 @@ from __future__ import annotations
 from dataclasses import fields
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import InvalidRequest, NotFound
-from astrbot_sdk.events import UMO
-from astrbot_sdk.personas import Persona, Personality
+from astrbot_plugin.errors import InvalidRequest, NotFound
+from astrbot_plugin.events import UMO
+from astrbot_plugin.personas import Persona, Personality
 
 from astrbot.core.platform.message_session import MessageSession
 

@@ -23,15 +23,15 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 import aiohttp
-from astrbot_sdk.assets import AssetRef
-from astrbot_sdk.errors import (
+from astrbot_plugin.assets import AssetRef
+from astrbot_plugin.errors import (
     CapabilityDenied,
     InvalidRequest,
     NotFound,
     RateLimited,
 )
-from astrbot_sdk.events import MessageEvent
-from astrbot_sdk.file_transfer import FileTicket, TransferDirectory
+from astrbot_plugin.events import MessageEvent
+from astrbot_plugin.file_transfer import FileTicket, TransferDirectory
 
 from astrbot.core import logger
 from astrbot.core.platform.astr_message_event import (

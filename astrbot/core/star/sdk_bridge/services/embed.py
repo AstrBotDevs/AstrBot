@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import InvalidRequest, NotFound
-from astrbot_sdk.llm import EmbeddingResponse, ProviderKind
+from astrbot_plugin.errors import InvalidRequest, NotFound
+from astrbot_plugin.llm import EmbeddingResponse, ProviderKind
 
 from .llm import _resolve_provider
 

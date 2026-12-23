@@ -19,9 +19,9 @@ async def test_bridge_plugins_render_end_to_end(tmp_path, monkeypatch):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Star, on
-from astrbot_sdk.context import PluginRuntimeKind
-from astrbot_sdk.message_components import Image
+from astrbot_plugin import MessageEvent, Star, on
+from astrbot_plugin.context import PluginRuntimeKind
+from astrbot_plugin.message_components import Image
 
 class TestPlugin(Star):
     @on.command("draw")

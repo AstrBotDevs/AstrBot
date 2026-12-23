@@ -6312,10 +6312,10 @@ components:
               type: [integer, "null"]
             sdk_version:
               type: [string, "null"]
-              description: Version of the astrbot-sdk package reported by the Runner.
+              description: Version of the astrbot-plugin-sdk package reported by the Runner.
             supported_sdk_versions:
               type: string
-              description: PEP 440 range of astrbot-sdk package versions supported by Core.
+              description: PEP 440 range of astrbot-plugin-sdk package versions supported by Core.
             last_heartbeat_at:
               type: [number, "null"]
             missed_heartbeats:

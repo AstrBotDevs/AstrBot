@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, Mock
 
 import pytest
-from astrbot_sdk.runtime.client import PluginClient
+from astrbot_plugin.runtime.client import PluginClient
 
 from astrbot.core.message.interactive_ui import ViewError, ViewSpec, resolve_view_spec
 from astrbot.core.platform.sources.webchat.message_parts_helper import resolve_view
@@ -46,7 +46,7 @@ async def test_local_sdk_views_and_skills_use_installed_files(
     plugin_root = temp_data_dir / "plugins" / "views_bridge_test"
     write_sdk_plugin(
         plugin_root,
-        "from astrbot_sdk import Star\nclass TestPlugin(Star): pass\n",
+        "from astrbot_plugin import Star\nclass TestPlugin(Star): pass\n",
         capabilities=[{"id": "skill.provide"}],
     )
     skill = plugin_root / "skills" / "report" / "SKILL.md"

@@ -2,8 +2,8 @@ import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
-from astrbot_sdk.errors import CapabilityDenied, Conflict
-from astrbot_sdk.events import UMO, MessageType
+from astrbot_plugin.errors import CapabilityDenied, Conflict
+from astrbot_plugin.events import UMO, MessageType
 
 from astrbot.core.message.components import Image
 from astrbot.core.platform.astr_message_event import event_context

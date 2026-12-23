@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from astrbot_sdk.errors import CapabilityDenied, NotFound
+from astrbot_plugin.errors import CapabilityDenied, NotFound
 
 from astrbot.core.config.runtime import MessageConfig, current_message_config
 
@@ -31,10 +31,10 @@ from .services.storage import StorageService
 if TYPE_CHECKING:
     import logging
 
-    from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
-    from astrbot_sdk.events import MessageEvent
-    from astrbot_sdk.file_transfer import TransferDirectory
-    from astrbot_sdk.runtime.client import PluginClient
+    from astrbot_plugin.capabilities import CapabilityGrant, CapabilitySet
+    from astrbot_plugin.events import MessageEvent
+    from astrbot_plugin.file_transfer import TransferDirectory
+    from astrbot_plugin.runtime.client import PluginClient
 
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.star.context import Context

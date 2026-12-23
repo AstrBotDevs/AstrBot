@@ -388,8 +388,8 @@ def discover_local_skills(
             if not directory.is_dir() or not _SKILL_NAME_RE.fullmatch(name):
                 continue
             if sdk:
-                from astrbot_sdk.errors import InvalidRequest
-                from astrbot_sdk.resources import validate_skill_name
+                from astrbot_plugin.errors import InvalidRequest
+                from astrbot_plugin.resources import validate_skill_name
 
                 try:
                     validate_skill_name(name)
@@ -837,7 +837,7 @@ class SkillManager:
             description = ""
             try:
                 if plugin and plugin.runtime_kind == PluginRuntimeKind.SDK:
-                    from astrbot_sdk.resources import read_skill_description
+                    from astrbot_plugin.resources import read_skill_description
 
                     description = read_skill_description(skill_md)
                 else:

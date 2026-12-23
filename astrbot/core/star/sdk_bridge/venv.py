@@ -62,15 +62,17 @@ def default_sdk_source() -> tuple[str, str]:
         Installed version and reproducible requirement, including the Git pin
         when the SDK was installed from a repository.
     """
-    sdk = distribution("astrbot-sdk")
+    sdk = distribution("astrbot-plugin-sdk")
     version = sdk.version
     origin = json.loads(sdk.read_text("direct_url.json") or "{}")
     if vcs := origin.get("vcs_info"):
-        requirement = f"astrbot-sdk @ {vcs['vcs']}+{origin['url']}@{vcs['commit_id']}"
+        requirement = (
+            f"astrbot-plugin-sdk @ {vcs['vcs']}+{origin['url']}@{vcs['commit_id']}"
+        )
     elif origin:
-        requirement = f"astrbot-sdk @ {origin['url']}"
+        requirement = f"astrbot-plugin-sdk @ {origin['url']}"
     else:
-        requirement = f"astrbot-sdk=={version}"
+        requirement = f"astrbot-plugin-sdk=={version}"
     return version, requirement
 
 
@@ -130,11 +132,16 @@ def read_dependency_plan(
         except InvalidRequirement:
             # Bare wheel paths and URLs are also accepted by the installer.
             parsed = None
-        if parsed is not None and canonicalize_name(parsed.name) == "astrbot-sdk":
+        if (
+            parsed is not None
+            and canonicalize_name(parsed.name) == "astrbot-plugin-sdk"
+        ):
             if parsed.marker is None or parsed.marker.evaluate():
                 has_sdk = True
         elif re.fullmatch(
-            r"astrbot_sdk-[^/]+\.whl", Path(urlsplit(requirement).path).name, re.I
+            r"astrbot_plugin_sdk-[^/]+\.whl",
+            Path(urlsplit(requirement).path).name,
+            re.I,
         ):
             has_sdk = True
         candidate = plugin_root / requirement
@@ -164,7 +171,7 @@ def read_dependency_plan(
 
 def _install_env() -> dict[str, str]:
     """Build the scrubbed environment for installer subprocesses."""
-    from astrbot_sdk.runtime.env import runner_env
+    from astrbot_plugin.runtime.env import runner_env
 
     env = runner_env()
     for key in (

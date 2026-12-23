@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from astrbot_sdk.errors import CapabilityDenied, Conflict, InvalidRequest, NotFound
+from astrbot_plugin.errors import CapabilityDenied, Conflict, InvalidRequest, NotFound
 
 from astrbot.core.conversation_mgr import ConversationManager
 from astrbot.core.star.sdk_bridge.services.conversation import (
@@ -24,7 +24,7 @@ async def test_bridge_conversation_end_to_end(
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 class TestPlugin(Star):
     @on.command("remember")

@@ -7,9 +7,9 @@ from importlib.machinery import all_suffixes
 from importlib.metadata import distributions
 from pathlib import Path
 
-from astrbot_sdk.errors import InvalidPluginMetadata, InvalidRequest
-from astrbot_sdk.runtime.compatibility import check_sdk_version
-from astrbot_sdk.runtime.metadata import load_metadata
+from astrbot_plugin.errors import InvalidPluginMetadata, InvalidRequest
+from astrbot_plugin.runtime.compatibility import check_sdk_version
+from astrbot_plugin.runtime.metadata import load_metadata
 
 from astrbot.core import logger
 
@@ -47,9 +47,11 @@ async def prepare_sdk_installation(plugin_root: Path, *, installation: str) -> N
         library = sysconfig.get_path(
             "purelib", scheme="venv", vars={"base": base, "platbase": base}
         )
-        sdk = next(distributions(name="astrbot-sdk", path=[library]), None)
+        sdk = next(distributions(name="astrbot-plugin-sdk", path=[library]), None)
         if sdk is None:
-            raise InvalidRequest("The plugin environment is missing astrbot-sdk.")
+            raise InvalidRequest(
+                "The plugin environment is missing astrbot-plugin-sdk."
+            )
         check_sdk_version(sdk.version, SUPPORTED_SDK_VERSIONS, logger=logger)
     except InvalidRequest as exc:
         raise ValueError(str(exc)) from exc

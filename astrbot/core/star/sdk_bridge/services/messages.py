@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import InvalidRequest, NotFound
-from astrbot_sdk.messages import MessageChain as SDKMessageChain
+from astrbot_plugin.errors import InvalidRequest, NotFound
+from astrbot_plugin.messages import MessageChain as SDKMessageChain
 
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_session import MessageSesion as MessageSession

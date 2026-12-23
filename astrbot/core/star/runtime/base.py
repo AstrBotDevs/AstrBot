@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
 
-    from astrbot_sdk.runtime.metadata import PluginMetadata
+    from astrbot_plugin.runtime.metadata import PluginMetadata
 
     from astrbot.core.config.astrbot_config import AstrBotConfig
 

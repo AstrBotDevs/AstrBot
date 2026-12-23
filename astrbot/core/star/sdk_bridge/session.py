@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import HostUnavailable
+from astrbot_plugin.errors import HostUnavailable
 
 from astrbot.api.util import get_astrbot_version
 from astrbot.core.utils.plugin_scope import current_invocation_id
@@ -17,8 +17,8 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from pathlib import Path
 
-    from astrbot_sdk.capabilities import CapabilitySet
-    from astrbot_sdk.runtime.client import (
+    from astrbot_plugin.capabilities import CapabilitySet
+    from astrbot_plugin.runtime.client import (
         HostCapabilityHandler,
         PluginClient,
         PluginHandshake,

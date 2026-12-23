@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import InvalidRequest, NotFound
-from astrbot_sdk.tools import ToolDefinition
+from astrbot_plugin.errors import InvalidRequest, NotFound
+from astrbot_plugin.tools import ToolDefinition
 
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.provider.register import llm_tools

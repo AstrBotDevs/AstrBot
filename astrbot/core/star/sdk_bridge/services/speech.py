@@ -3,9 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.assets import AssetRef
-from astrbot_sdk.errors import InvalidRequest, NotFound
-from astrbot_sdk.llm import ProviderKind, Transcript
+from astrbot_plugin.assets import AssetRef
+from astrbot_plugin.errors import InvalidRequest, NotFound
+from astrbot_plugin.llm import ProviderKind, Transcript
 
 from .assets import AssetStore
 from .llm import _resolve_provider

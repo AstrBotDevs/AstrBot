@@ -6,9 +6,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
-from astrbot_sdk.errors import HostUnavailable
-from astrbot_sdk.events import MessageEvent
+from astrbot_plugin.capabilities import CapabilityGrant, CapabilitySet
+from astrbot_plugin.errors import HostUnavailable
+from astrbot_plugin.events import MessageEvent
 
 from astrbot.core.star.sdk_bridge.convert import to_sdk_event
 from astrbot.core.star.sdk_bridge.runners import LocalRunner
@@ -55,7 +55,7 @@ async def test_wedged_runner_restarts_then_repeated_crashes_open_circuit(tmp_pat
         plugin_root,
         """
 import time
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 class TestPlugin(Star):
     @on.command("wedge")

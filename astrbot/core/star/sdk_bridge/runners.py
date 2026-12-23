@@ -10,8 +10,8 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from astrbot_sdk.errors import InvalidRequest
-from astrbot_sdk.runtime import PluginClient, StdioRunner, WebSocketTransport
+from astrbot_plugin.errors import InvalidRequest
+from astrbot_plugin.runtime import PluginClient, StdioRunner, WebSocketTransport
 
 from astrbot.core import logger
 from astrbot.core.star.plugin_data import plugin_data_dir
@@ -21,7 +21,7 @@ from .venv import ensure_plugin_venv
 from .ws_listener import ExternalRunnerListener
 
 if TYPE_CHECKING:
-    from astrbot_sdk.runtime.client import HostCapabilityHandler
+    from astrbot_plugin.runtime.client import HostCapabilityHandler
 
 
 def local_runner_env(python: Path) -> dict[str, str]:

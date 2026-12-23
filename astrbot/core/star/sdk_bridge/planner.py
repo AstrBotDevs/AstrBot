@@ -175,12 +175,12 @@ class EnvironmentPlanner:
                     elif not re.fullmatch(r"==[\w.+!-]+", str(req.specifier)):
                         return None
                     pins[name] = line
-                if "astrbot-sdk" not in pins:
+                if "astrbot-plugin-sdk" not in pins:
                     return None
                 if (
                     default_sdk in requirements
                     and " @ " in default_sdk
-                    and pins["astrbot-sdk"] != default_sdk
+                    and pins["astrbot-plugin-sdk"] != default_sdk
                 ):
                     return None
                 return root, key, pins

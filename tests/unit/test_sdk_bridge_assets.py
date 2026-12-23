@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from astrbot_sdk.errors import CapabilityDenied, InvalidRequest, RateLimited
+from astrbot_plugin.errors import CapabilityDenied, InvalidRequest, RateLimited
 
 from astrbot.core.message import components
 from astrbot.core.platform.astr_message_event import event_context
@@ -332,8 +332,8 @@ async def test_bridge_assets_end_to_end(tmp_path, monkeypatch):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Star, on
-from astrbot_sdk.message_components import File
+from astrbot_plugin import MessageEvent, Star, on
+from astrbot_plugin.message_components import File
 
 class TestPlugin(Star):
     @on.command("roundtrip")
@@ -376,8 +376,8 @@ async def test_stdio_download_and_forward_an_event_image(tmp_path, monkeypatch):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Star, on
-from astrbot_sdk.errors import CapabilityDenied
+from astrbot_plugin import MessageEvent, Star, on
+from astrbot_plugin.errors import CapabilityDenied
 
 class TestPlugin(Star):
     @on.command("echo")

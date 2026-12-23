@@ -2,7 +2,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from astrbot_sdk.errors import InvalidRequest
+from astrbot_plugin.errors import InvalidRequest
 
 from astrbot.core.provider.entities import ProviderType
 from astrbot.core.star.sdk_bridge.services.assets import AssetStore
@@ -40,8 +40,8 @@ async def test_bridge_speech_embed_end_to_end(tmp_path, monkeypatch):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Star, on
-from astrbot_sdk.message_components import Record
+from astrbot_plugin import MessageEvent, Star, on
+from astrbot_plugin.message_components import Record
 
 class TestPlugin(Star):
     @on.command("speech")

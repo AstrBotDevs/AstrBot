@@ -552,7 +552,7 @@ class PluginManager:
             by_id.setdefault(manifest.plugin_id, []).append(path)
             if candidate.runtime_kind is PluginRuntimeKind.SDK and raw is not None:
                 try:
-                    from astrbot_sdk.runtime.metadata import parse_metadata
+                    from astrbot_plugin.runtime.metadata import parse_metadata
 
                     candidate.declaration = parse_metadata(raw)
                 except Exception as exc:

@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import pytest_asyncio
 import yaml
-from astrbot_sdk import __version__ as sdk_version
+from astrbot_plugin import __version__ as sdk_version
 from packaging.specifiers import SpecifierSet
 
 from astrbot.core.pipeline.context import PipelineContext
@@ -104,7 +104,7 @@ class Main(Star):
     )
     write_sdk_plugin(
         root / "sdk_provider",
-        """from astrbot_sdk import Star, on
+        """from astrbot_plugin import Star, on
 
 class TestPlugin(Star):
     @on.command("ping")
@@ -185,7 +185,7 @@ async def test_background_start_limits_local_runners_and_cancels_pending_work(
     for i in range(5):
         write_sdk_plugin(
             root / f"local_{i}",
-            "from astrbot_sdk import Star\nclass TestPlugin(Star): pass\n",
+            "from astrbot_plugin import Star\nclass TestPlugin(Star): pass\n",
             # Keep all five on the dedicated environment preparation path.
             capabilities=[{"id": "plugin.reload"}],
         )
@@ -262,7 +262,7 @@ async def test_background_start_defers_native_consumer_until_sdk_is_ready(
     root = Path(manager.plugin_store_path)
     write_sdk_plugin(
         root / "slow",
-        """from astrbot_sdk import Star, on
+        """from astrbot_plugin import Star, on
 class TestPlugin(Star):
     @on.command("ping")
     async def ping(self, event):
@@ -369,8 +369,8 @@ class Main(Star):
     )
     write_sdk_plugin(
         root / "sdk_filters",
-        """from astrbot_sdk import Star, on
-from astrbot_sdk.events import MessageType, SenderRole
+        """from astrbot_plugin import Star, on
+from astrbot_plugin.events import MessageType, SenderRole
 
 scope = dict(message_types=(MessageType.PRIVATE,), platforms=("webchat", "telegram"),
              roles=(SenderRole.ADMIN,))
@@ -462,7 +462,7 @@ async def test_shared_runner_uninstall_owns_only_its_files(
         root = Path(manager.plugin_store_path) / name
         write_sdk_plugin(
             root,
-            """from astrbot_sdk import Star, lifecycle
+            """from astrbot_plugin import Star, lifecycle
 
 class TestPlugin(Star):
     @lifecycle.startup
@@ -538,7 +538,7 @@ async def test_external_runtimes_share_listener_until_last_stop(
     for name in ("first", "second"):
         write_sdk_plugin(
             tmp_path / name,
-            """from astrbot_sdk import Star, lifecycle
+            """from astrbot_plugin import Star, lifecycle
 
 class TestPlugin(Star):
     @lifecycle.startup
@@ -657,7 +657,7 @@ class Main(Star):
     write_sdk_plugin(
         source,
         f"""from pathlib import Path
-from astrbot_sdk import Star, lifecycle
+from astrbot_plugin import Star, lifecycle
 
 class TestPlugin(Star):
     @lifecycle.startup
@@ -803,7 +803,7 @@ async def test_sdk_upload_approval_and_upgrade(manager: PluginManager, tmp_path)
     write_sdk_plugin(
         source,
         f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
-        "from astrbot_sdk import Star\nclass TestPlugin(Star): pass\n",
+        "from astrbot_plugin import Star\nclass TestPlugin(Star): pass\n",
         capabilities=[{"id": "message.receive"}, {"id": "plugin.reload"}],
     )
     archive = shutil.make_archive(
@@ -848,7 +848,7 @@ async def test_sdk_new_permission_and_failed_start_restore_old_runner(
     """Keep the old Runner live until approval, then recover after a startup failure."""
     installed = Path(manager.plugin_store_path) / "recover"
     write_sdk_plugin(
-        installed, "from astrbot_sdk import Star\nclass TestPlugin(Star): pass\n"
+        installed, "from astrbot_plugin import Star\nclass TestPlugin(Star): pass\n"
     )
     assert await manager.load() == (True, None)
     (original,) = star_registry
@@ -905,7 +905,7 @@ async def test_automatic_sdk_runner_grouping(
             f"""import asyncio
 import os
 from pathlib import Path
-from astrbot_sdk import Star, lifecycle, on
+from astrbot_plugin import Star, lifecycle, on
 
 fail_once = Path(__file__).with_name("fail_once")
 if fail_once.exists():
