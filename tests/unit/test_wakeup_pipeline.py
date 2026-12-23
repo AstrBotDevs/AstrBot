@@ -17,6 +17,9 @@ from mcp.types import (
 )
 from opentelemetry.trace import format_trace_id, get_current_span
 
+from astrbot.builtin_stars.builtin_commands.commands.conversation import (
+    ConversationCommands,
+)
 from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import AgentSessionRef
@@ -845,94 +848,119 @@ def _message_event(name: str, session_id: str = "user") -> AstrMessageEvent:
     )
 
 
-async def _wait_for_requests(runtime, count: int) -> None:
-    """Wait for model requests, then let their settled turns reach delivery."""
-    async with asyncio.timeout(1):
-        while len(runtime.requests) < count:
-            await asyncio.sleep(0)
-    for _ in range(100):
-        await asyncio.sleep(0)
+async def _submit_reply(runtime, name, deliver, session_id="user"):
+    """Run one model turn to completion without waiting for platform delivery."""
+    event = _message_event(name, session_id)
+
+    async def send(_chain):
+        await deliver(name)
+
+    async def send_streaming(chains, _use_fallback=False):
+        async for _ in chains:
+            pass
+        await deliver(name)
+
+    event.send = send
+    event.send_streaming = send_streaming
+    # Capture the active turn while the offline provider is paused. Its result
+    # tells us exactly when generation has finished, even for a queued reply.
+    runtime.started.clear()
+    runtime.gate.clear()
+    await runtime.context.get_event_queue().put(event)
+    await runtime.started.wait()
+    turn = runtime.native.active_turn(event.unified_msg_origin)
+    assert turn is not None
+    runtime.gate.set()
+    await turn.result()
+    return event
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True])
 async def test_reply_waits_until_the_previous_reply_is_delivered(runtime, streaming):
-    """Segment intervals and TTS outlast the turn; later replies must not overtake."""
+    """The same chat can generate the next reply while other chats deliver."""
     runtime.agent_stage.streaming_response = streaming
     runtime.context.conversation_manager.get_curr_conversation_id = AsyncMock(
         side_effect=lambda umo: f"conversation of {umo}"
     )
-    sending, release, delivered = asyncio.Event(), asyncio.Event(), []
+    sending, release, other_sent = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    delivered = []
 
-    def incoming(name, session_id="user"):
-        event = _message_event(name, session_id)
+    async def deliver(name):
+        if name == "first":
+            sending.set()
+            await release.wait()
+        delivered.append(name)
+        if name == "other":
+            other_sent.set()
 
-        async def send(_chain):
-            if name == "first":
-                sending.set()
-                await release.wait()
-            delivered.append(name)
-
-        async def send_streaming(chains, _use_fallback=False):
-            async for _ in chains:
-                pass
-            await send(None)
-
-        event.send, event.send_streaming = send, send_streaming
-        return event
-
-    queue = runtime.context.get_event_queue()
-    await queue.put(incoming("first"))
-    await asyncio.wait_for(sending.wait(), 1)
-    await queue.put(incoming("second"))
-    await queue.put(incoming("other session", "another-user"))
-    # The next turn already runs, and unrelated sessions are not held back.
-    await _wait_for_requests(runtime, 3)
-    assert delivered == ["other session"]
-
-    release.set()
-    await asyncio.wait_for(runtime.drain(), 1)
-    assert delivered == ["other session", "first", "second"]
+    async with asyncio.timeout(5):
+        await _submit_reply(runtime, "first", deliver)
+        await sending.wait()
+        await _submit_reply(runtime, "second", deliver)
+        await _submit_reply(runtime, "other", deliver, "another-user")
+        await other_sent.wait()
+        assert delivered == ["other"]
+        release.set()
+        await runtime.drain()
+    assert delivered == ["other", "first", "second"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ending", ["delivery_error", "cancelled"])
 async def test_unfinished_delivery_does_not_block_later_replies(runtime, ending):
-    """Failed, cancelled and still-waiting deliveries all give up their position."""
+    """Release the current sender and remove a cancelled waiter from the queue."""
     runtime.agent_stage.streaming_response = True
     sending, release, delivered = asyncio.Event(), asyncio.Event(), []
 
-    def incoming(name):
-        event = _message_event(name)
+    async def deliver(name):
+        if name == "first":
+            sending.set()
+            await release.wait()
+            raise ConnectionError("platform disconnected")
+        delivered.append(name)
 
-        async def send_streaming(chains, _use_fallback=False):
-            async for _ in chains:
-                pass
-            if name == "first":
-                sending.set()
-                await release.wait()
-                raise ConnectionError("platform disconnected")
-            delivered.append(name)
-
-        event.send_streaming = send_streaming
-        return event
-
-    queue = runtime.context.get_event_queue()
-    await queue.put(incoming("first"))
-    await asyncio.wait_for(sending.wait(), 1)
-    (first_task,) = runtime.bus._pending_tasks
-    await queue.put(incoming("second"))
-    await _wait_for_requests(runtime, 2)
-    assert delivered == []
-    (second_task,) = set(runtime.bus._pending_tasks) - {first_task}
-    await queue.put(incoming("third"))
-    await _wait_for_requests(runtime, 3)
-    assert delivered == []
-
-    if ending == "cancelled":
-        second_task.cancel()
-        first_task.cancel()
-    else:
-        release.set()
-    await asyncio.wait_for(runtime.drain(), 1)
+    async with asyncio.timeout(5):
+        first = await _submit_reply(runtime, "first", deliver)
+        await sending.wait()
+        second = await _submit_reply(runtime, "second", deliver)
+        await _submit_reply(runtime, "third", deliver)
+        assert delivered == []
+        if ending == "cancelled":
+            tasks = {event: task for task, event in runtime.bus._pending_tasks.items()}
+            tasks[second].cancel()
+            tasks[first].cancel()
+        else:
+            release.set()
+        await runtime.drain()
     assert delivered == (["third"] if ending == "cancelled" else ["second", "third"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command, streaming", [("stop", False), ("reset", True)])
+async def test_stop_discards_a_completed_reply_waiting_for_delivery(
+    runtime, command, streaming
+):
+    """Discard an unsent reply on stop or reset and let the next one through."""
+    runtime.agent_stage.streaming_response = streaming
+    sending, release, delivered = asyncio.Event(), asyncio.Event(), []
+
+    async def deliver(name):
+        if name == "first":
+            sending.set()
+            await release.wait()
+            return
+        delivered.append(name)
+
+    async with asyncio.timeout(5):
+        await _submit_reply(runtime, "first", deliver)
+        await sending.wait()
+        await _submit_reply(runtime, "waiting", deliver)
+        assert delivered == []
+        commands = ConversationCommands(runtime.context)
+        await getattr(commands, command)(_message_event(command))
+        release.set()
+        await runtime.drain()
+        await _submit_reply(runtime, "new", deliver)
+        await runtime.drain()
+    assert delivered == ["new"]

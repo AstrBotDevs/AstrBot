@@ -190,14 +190,20 @@ class InternalAgentSubStage(Stage):
                 self.unsupported_streaming_strategy == "turn_off"
                 and not event.platform_meta.support_streaming_message
             )
-            # A turn settles before its reply is delivered: segment intervals, TTS and
-            # image rendering all run downstream. Hold later replies of this UMO until
-            # then. run_turn() returns without yielding, so waiters keep turn order.
+            # Queue delivery in submission order, before consuming any turn events.
+            # The next turn can execute while this one is still being sent.
             async with (
                 _delivery_locks.acquire_lock(event.unified_msg_origin)
                 if emit_output
                 else nullcontext()
             ):
+                # A turn may have finished while waiting. Stopping execution alone
+                # cannot retract its buffered output after /stop or /reset.
+                if (
+                    emit_output
+                    and active_event_registry.get_background_stop_signal(event).is_set()
+                ):
+                    return
                 chains = present_turn(
                     turn,
                     streaming=streaming,
