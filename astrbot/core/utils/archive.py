@@ -1,0 +1,340 @@
+"""Shared ZIP validation, safe extraction, and rollback directory replacement."""
+
+from __future__ import annotations
+
+import re
+import shutil
+import stat
+import tempfile
+import zipfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from astrbot import logger
+
+_CHUNK_SIZE = 64 * 1024
+_MAX_PATH_LEN = 1024
+_MAX_PATH_DEPTH = 64
+DEFAULT_MAX_ENTRIES = 50_000
+DEFAULT_MAX_FILE_BYTES = 256 * 1024 * 1024
+DEFAULT_MAX_TOTAL_BYTES = 1024 * 1024 * 1024
+
+_ALLOWED_COMPRESS_TYPES = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+_WIN_INVALID_CHARS = frozenset('<>:"|?*')
+_WIN_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"{p}{s}" for p in ("COM", "LPT") for s in "123456789\u00b9\u00b2\u00b3"}
+)
+
+
+class RollbackError(RuntimeError):
+    """Raised when both replacement and backup restoration fail."""
+
+
+def is_safe_path_component(part: str) -> bool:
+    """Return whether a single path component is safe across POSIX and Windows."""
+    return bool(
+        part
+        and part not in {".", ".."}
+        and not any(ord(ch) < 32 or ch in _WIN_INVALID_CHARS for ch in part)
+        and not part.endswith((" ", "."))
+        and part.split(".", 1)[0].rstrip(" ").upper() not in _WIN_RESERVED_NAMES
+    )
+
+
+def normalize_zip_entry(member: zipfile.ZipInfo | str) -> str:
+    """Validate and normalize a ZIP member into a portable relative POSIX path."""
+    if isinstance(member, zipfile.ZipInfo):
+        raw_name = member.filename
+        if "\x00" in getattr(member, "orig_filename", raw_name):
+            raise ValueError(f"Unsafe archive path: {raw_name!r}")
+        ftype = stat.S_IFMT(member.external_attr >> 16)
+        if ftype and ftype not in (stat.S_IFREG, stat.S_IFDIR):
+            raise ValueError(f"Unsupported archive entry type: {raw_name}")
+    else:
+        raw_name = member
+
+    if "\x00" in raw_name or len(raw_name) > _MAX_PATH_LEN:
+        raise ValueError(f"Unsafe archive path: {raw_name!r}")
+    portable = raw_name.replace("\\", "/")
+    if portable.startswith("/") or _WIN_DRIVE_RE.match(portable):
+        raise ValueError(f"Archive path escapes root directory: {raw_name}")
+
+    parts: list[str] = []
+    for part in portable.split("/"):
+        if not part or part == ".":
+            continue
+        if part == "..":
+            raise ValueError(f"Archive path escapes root directory: {raw_name}")
+        if not is_safe_path_component(part):
+            raise ValueError(f"Unsafe or reserved archive path component: {raw_name}")
+        parts.append(part)
+        if len(parts) > _MAX_PATH_DEPTH:
+            raise ValueError(f"Archive path exceeds maximum depth: {raw_name}")
+    return "/".join(parts)
+
+
+def _check_compress_type(member: zipfile.ZipInfo) -> None:
+    if member.compress_type not in _ALLOWED_COMPRESS_TYPES:
+        raise ValueError(
+            f"Unsupported archive compression method ({member.compress_type}): "
+            f"{member.filename}"
+        )
+
+
+def read_zip_member_bytes(
+    zf: zipfile.ZipFile,
+    member: zipfile.ZipInfo,
+    *,
+    max_bytes: int,
+    label: str | None = None,
+) -> bytes:
+    """Read a ZIP file member with a streaming uncompressed byte cap."""
+    display = label or member.filename
+    if member.is_dir():
+        raise ValueError(f"{display} is a directory.")
+    _check_compress_type(member)
+    if member.file_size > max_bytes:
+        raise ValueError(f"{display} exceeds size limit ({max_bytes} bytes).")
+
+    chunks: list[bytes] = []
+    total = 0
+    with zf.open(member, "r") as src:
+        while chunk := src.read(min(_CHUNK_SIZE, max_bytes - total + 1)):
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(f"{display} exceeds size limit ({max_bytes} bytes).")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def safe_extract_zip(
+    zf: zipfile.ZipFile,
+    dest_dir: Path | None,
+    *,
+    entry_filter: Callable[[str], bool] | None = None,
+    rename_root: tuple[str, str] | None = None,
+    max_entries: int = DEFAULT_MAX_ENTRIES,
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    max_total_bytes: int = DEFAULT_MAX_TOTAL_BYTES,
+) -> None:
+    """Preflight-validate all ZIP entries and extract (or verify if dest_dir is None)."""
+    members = zf.infolist()
+    if len(members) > max_entries:
+        raise ValueError(f"Archive contains too many entries ({len(members)}).")
+
+    plan: list[tuple[zipfile.ZipInfo, tuple[str, ...], bool]] = []
+    seen_files: set[str] = set()
+    seen_dirs: set[str] = set()
+    declared_total = 0
+
+    for member in members:
+        norm = normalize_zip_entry(member)
+        if not norm or (entry_filter is not None and not entry_filter(norm)):
+            continue
+
+        mapped = norm
+        if rename_root is not None:
+            old_root, new_root = rename_root
+            if mapped == old_root or mapped.startswith(f"{old_root}/"):
+                mapped = f"{new_root}{mapped[len(old_root) :]}"
+
+        is_dir = member.is_dir() or member.filename.endswith(("/", "\\"))
+        parts = tuple(mapped.split("/"))
+        for idx in range(len(parts) - 1):
+            parent_key = "/".join(parts[: idx + 1]).casefold()
+            if parent_key in seen_files:
+                raise ValueError(f"Archive file/directory conflict: {mapped}")
+            seen_dirs.add(parent_key)
+
+        key = mapped.casefold()
+        if is_dir:
+            if key in seen_files:
+                raise ValueError(f"Archive file/directory conflict: {mapped}")
+            seen_dirs.add(key)
+        else:
+            if key in seen_files or key in seen_dirs:
+                raise ValueError(f"Duplicate or conflicting archive entry: {mapped}")
+            _check_compress_type(member)
+            if member.file_size > max_file_bytes:
+                raise ValueError(f"Archive entry exceeds size limit: {member.filename}")
+            declared_total += member.file_size
+            if declared_total > max_total_bytes:
+                raise ValueError("Archive total uncompressed size exceeds limit.")
+            seen_files.add(key)
+
+        plan.append((member, parts, is_dir))
+
+    if dest_dir is not None and (dest_dir.is_symlink() or dest_dir.is_junction()):
+        raise ValueError(f"Refusing to extract into symlink/junction: {dest_dir}")
+    dest_root = dest_dir.resolve() if dest_dir is not None else None
+    if dest_root is not None:
+        dest_root.mkdir(parents=True, exist_ok=True)
+
+    total_read = 0
+    for member, rel_parts, is_dir in plan:
+        target: Path | None = None
+        if dest_root is not None:
+            cur = dest_root
+            for part in rel_parts:
+                cur = cur / part
+                if cur.is_symlink() or cur.is_junction():
+                    raise ValueError(
+                        f"Refusing to write through symlink/junction: {cur}"
+                    )
+            if not cur.resolve().is_relative_to(dest_root):
+                raise ValueError(
+                    f"Archive path escapes root directory: {member.filename}"
+                )
+            if is_dir:
+                cur.mkdir(parents=True, exist_ok=True)
+                continue
+            cur.parent.mkdir(parents=True, exist_ok=True)
+            target = cur
+        elif is_dir:
+            continue
+
+        file_read = 0
+        with zf.open(member, "r") as src:
+            dst = open(target, "wb") if target is not None else None
+            try:
+                while chunk := src.read(_CHUNK_SIZE):
+                    file_read += len(chunk)
+                    total_read += len(chunk)
+                    if file_read > max_file_bytes or total_read > max_total_bytes:
+                        raise ValueError(
+                            f"Archive exceeded size limit at: {member.filename}"
+                        )
+                    if dst is not None:
+                        dst.write(chunk)
+            finally:
+                if dst is not None:
+                    dst.close()
+
+
+def verify_zip_archive(
+    zf: zipfile.ZipFile,
+    *,
+    max_entries: int = DEFAULT_MAX_ENTRIES,
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    max_total_bytes: int = DEFAULT_MAX_TOTAL_BYTES,
+) -> None:
+    """Validate archive structure, size bounds, and CRC32 without writing to disk."""
+    safe_extract_zip(
+        zf,
+        None,
+        max_entries=max_entries,
+        max_file_bytes=max_file_bytes,
+        max_total_bytes=max_total_bytes,
+    )
+
+
+def _has_rollback_error(
+    exc: BaseException | None, seen: set[int] | None = None
+) -> bool:
+    if exc is None:
+        return False
+    seen = set() if seen is None else seen
+    if id(exc) in seen:
+        return False
+    seen.add(id(exc))
+    return (
+        isinstance(exc, RollbackError)
+        or _has_rollback_error(exc.__cause__, seen)
+        or _has_rollback_error(exc.__context__, seen)
+    )
+
+
+@contextmanager
+def staging_dir(
+    parent: Path,
+    prefix: str,
+    *,
+    backup_name: str = "backup",
+) -> Iterator[tuple[Path, Path]]:
+    """Create a same-filesystem staging dir kept only when backup rollback fails."""
+    parent.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix=prefix, dir=parent)).resolve()
+    keep = False
+    try:
+        yield root, root / backup_name
+    except BaseException as exc:
+        keep = _has_rollback_error(exc)
+        raise
+    finally:
+        if not keep:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+@contextmanager
+def replace_dir_with_rollback(
+    staged_dir: Path,
+    target_dir: Path,
+    *,
+    backup_dir: Path | None,
+    label: str = "Directory",
+) -> Iterator[None]:
+    """Replace ``target_dir`` with ``staged_dir`` and roll back on any failure."""
+    moved_existing = False
+    installed = False
+    if target_dir.exists() or target_dir.is_symlink():
+        if backup_dir is None:
+            raise FileExistsError(f"{target_dir} already exists.")
+        if backup_dir.exists() or backup_dir.is_symlink():
+            raise FileExistsError(f"Backup path already exists: {backup_dir}")
+        backup_dir.parent.mkdir(parents=True, exist_ok=True)
+        target_dir.replace(backup_dir)
+        moved_existing = True
+
+    try:
+        target_dir.parent.mkdir(parents=True, exist_ok=True)
+        staged_dir.replace(target_dir)
+        installed = True
+        yield
+    except BaseException as apply_error:
+        undo_error: BaseException | None = None
+        if installed:
+            try:
+                if target_dir.exists() or target_dir.is_symlink():
+                    if not staged_dir.exists() and not staged_dir.is_symlink():
+                        target_dir.replace(staged_dir)
+                    elif target_dir.is_dir() and not target_dir.is_symlink():
+                        shutil.rmtree(target_dir)
+                    else:
+                        target_dir.unlink()
+            except BaseException as exc:
+                undo_error = exc
+                logger.warning("Failed to undo %s at %s: %s", label, target_dir, exc)
+
+        if moved_existing and backup_dir is not None:
+            rollback_error: BaseException | str | None = None
+            try:
+                if target_dir.exists() or target_dir.is_symlink():
+                    rollback_error = (
+                        undo_error or "the target path reappeared before rollback"
+                    )
+                else:
+                    backup_dir.replace(target_dir)
+                    moved_existing = False
+            except BaseException as exc:
+                rollback_error = exc
+            if moved_existing:
+                logger.critical(
+                    "%s replacement and rollback both failed. Previous %s at %s: %s",
+                    label,
+                    label,
+                    backup_dir,
+                    rollback_error,
+                )
+                raise RollbackError(
+                    f"{label} replacement failed and the previous {label} "
+                    f"must be restored from {backup_dir}"
+                ) from apply_error
+        elif undo_error is not None:
+            raise RuntimeError(
+                f"{label} rollback failed while removing newly installed path "
+                f"{target_dir}: {undo_error}"
+            ) from apply_error
+        raise
