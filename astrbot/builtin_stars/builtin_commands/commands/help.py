@@ -34,7 +34,7 @@ class HelpCommand:
         Returns:
             Help lines preserving command renames and enabled states.
         """
-        commands = await command_management.list_commands()
+        commands = await command_management.list_commands(self.context.get_db())
 
         cfg = self.context.get_config(umo=umo)
         sandbox_enabled = (

@@ -1,5 +1,3 @@
-from sqlalchemy import func, select
-
 from astrbot.api import sp, star
 from astrbot.api.event import AstrMessageEvent, MessageEventResult
 from astrbot.core import logger
@@ -8,7 +6,6 @@ from astrbot.core.agent.runners.deerflow.constants import (
     DEERFLOW_THREAD_ID_KEY,
 )
 from astrbot.core.agent.runners.deerflow.deerflow_api_client import DeerFlowAPIClient
-from astrbot.core.db.chat_usage import chat_usage
 from astrbot.core.utils.active_event_registry import active_event_registry
 
 from ..i18n import translate
@@ -209,23 +206,8 @@ class ConversationCommands:
             )
             return
 
-        db = self.context.get_db()
-        async with db.get_db() as session:
-            result = await session.execute(
-                select(
-                    func.count().label("record_count"),
-                    func.coalesce(func.sum(chat_usage.c.token_input_other), 0).label(
-                        "total_input_other",
-                    ),
-                    func.coalesce(func.sum(chat_usage.c.token_input_cached), 0).label(
-                        "total_input_cached",
-                    ),
-                    func.coalesce(func.sum(chat_usage.c.token_output), 0).label(
-                        "total_output",
-                    ),
-                ).where(chat_usage.c.conversation_id == cid)
-            )
-            stats = result.one()
+        async with self.context.get_db().read() as uow:
+            stats = await uow.statistics.conversation_usage(cid)
 
         if stats.record_count == 0:
             message.set_result(

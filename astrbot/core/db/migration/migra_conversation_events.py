@@ -1,12 +1,12 @@
 """One-time conversion of legacy conversation histories and their display links."""
 
 import json
-from contextlib import nullcontext
 from copy import deepcopy
 from datetime import UTC, datetime
 
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
-from sqlmodel import select, text, update
+from sqlmodel import col, select, text, update
 
 from astrbot.core.db.conversation import (
     CONTEXT_TYPES,
@@ -15,7 +15,7 @@ from astrbot.core.db.conversation import (
     persistent_messages,
     same_conversation_owner,
 )
-from astrbot.core.db.po import (
+from astrbot.core.db.models import (
     ConversationEvent,
     ConversationV2,
     ConversationV3,
@@ -152,319 +152,305 @@ def linearize_legacy_events(
     return conversations, result
 
 
-async def migrate_conversations(store: ConversationStore, *, session=None) -> None:
-    """Atomically migrate legacy rows and WebChat links, then drop the old table.
+async def migrate_conversations(
+    store: ConversationStore, *, session: AsyncSession
+) -> None:
+    """Convert legacy conversations inside the schema or backup transaction.
 
     Args:
         store: Runtime store used to verify migrated context before committing.
-        session: Optional import transaction; the caller owns its commit.
+        session: The caller's transaction, including any staged backup rows.
     """
-    owns_transaction = session is None
-    async with (
-        store.db.AsyncSessionLocal() if owns_transaction else nullcontext(session)
-    ) as session:
-        if owns_transaction:
-            await session.execute(text("BEGIN IMMEDIATE"))
-        columns = {
+    columns = {
+        row[1]
+        for row in (
+            await session.execute(text("PRAGMA table_info(conversation_events)"))
+        ).all()
+    }
+    if "parent_event_id" in columns:
+        old_conversations = [
+            dict(row)
+            for row in (
+                await session.execute(text("SELECT * FROM conversations_v3"))
+            ).mappings()
+        ]
+        old_events = [
+            dict(row)
+            for row in (
+                await session.execute(text("SELECT * FROM conversation_events"))
+            ).mappings()
+        ]
+        for event in old_events:
+            event["payload"] = (
+                json.loads(event["payload"])
+                if isinstance(event["payload"], str)
+                else event["payload"]
+            )
+        _, migrated_events = linearize_legacy_events(old_conversations, old_events)
+        await session.execute(
+            text("""CREATE TABLE conversation_events_linear (
+            conversation_ref INTEGER NOT NULL REFERENCES conversations_v3(id),
+            seq BIGINT NOT NULL CHECK(seq > 0), event_id VARCHAR NOT NULL UNIQUE,
+            type VARCHAR NOT NULL,
+            version INTEGER NOT NULL CHECK(version > 0), payload JSON,
+            created_at DATETIME NOT NULL, PRIMARY KEY(conversation_ref, seq))""")
+        )
+        if migrated_events:
+            await session.execute(
+                text("""INSERT INTO conversation_events_linear
+                (conversation_ref,seq,event_id,type,version,payload,created_at)
+                VALUES (:conversation_ref,:seq,:event_id,:type,:version,:payload,:created_at)"""),
+                [
+                    {
+                        **event,
+                        "payload": json.dumps(event["payload"], ensure_ascii=False)
+                        if event["payload"] is not None
+                        else None,
+                    }
+                    for event in migrated_events
+                ],
+            )
+        await session.execute(text("DROP TABLE conversation_events"))
+        await session.execute(
+            text("ALTER TABLE conversation_events_linear RENAME TO conversation_events")
+        )
+        await session.execute(
+            text(
+                "CREATE INDEX ix_conversation_events_type_seq ON conversation_events(conversation_ref,type,seq)"
+            )
+        )
+    await session.execute(text("DROP INDEX IF EXISTS ix_conversation_events_baseline"))
+    for table, obsolete in (
+        ("conversation_events", ("replay_from_event_id",)),
+        ("conversations_v3", ("replay_from_event_id", "head_seq", "leaf_event_id")),
+    ):
+        existing_columns = {
             row[1]
             for row in (
-                await session.execute(text("PRAGMA table_info(conversation_events)"))
+                await session.execute(text(f"PRAGMA table_info({table})"))
             ).all()
         }
-        if "parent_event_id" in columns:
-            old_conversations = [
-                dict(row)
-                for row in (
-                    await session.execute(text("SELECT * FROM conversations_v3"))
-                ).mappings()
-            ]
-            old_events = [
-                dict(row)
-                for row in (
-                    await session.execute(text("SELECT * FROM conversation_events"))
-                ).mappings()
-            ]
-            for event in old_events:
-                event["payload"] = (
-                    json.loads(event["payload"])
-                    if isinstance(event["payload"], str)
-                    else event["payload"]
-                )
-            _, migrated_events = linearize_legacy_events(old_conversations, old_events)
-            await session.execute(
-                text("""CREATE TABLE conversation_events_linear (
-                conversation_ref INTEGER NOT NULL REFERENCES conversations_v3(id),
-                seq BIGINT NOT NULL CHECK(seq > 0), event_id VARCHAR NOT NULL UNIQUE,
-                type VARCHAR NOT NULL,
-                version INTEGER NOT NULL CHECK(version > 0), payload JSON,
-                created_at DATETIME NOT NULL, PRIMARY KEY(conversation_ref, seq))""")
-            )
-            if migrated_events:
-                await session.execute(
-                    text("""INSERT INTO conversation_events_linear
-                    (conversation_ref,seq,event_id,type,version,payload,created_at)
-                    VALUES (:conversation_ref,:seq,:event_id,:type,:version,:payload,:created_at)"""),
-                    [
-                        {
-                            **event,
-                            "payload": json.dumps(event["payload"], ensure_ascii=False)
-                            if event["payload"] is not None
-                            else None,
-                        }
-                        for event in migrated_events
-                    ],
-                )
-            await session.execute(text("DROP TABLE conversation_events"))
-            await session.execute(
-                text(
-                    "ALTER TABLE conversation_events_linear RENAME TO conversation_events"
-                )
-            )
-            await session.execute(
-                text(
-                    "CREATE INDEX ix_conversation_events_type_seq ON conversation_events(conversation_ref,type,seq)"
-                )
-            )
+        for name in obsolete:
+            if name in existing_columns:
+                await session.execute(text(f"ALTER TABLE {table} DROP COLUMN {name}"))
+    await session.execute(
+        text("""CREATE INDEX IF NOT EXISTS ix_conversation_events_context_seq
+        ON conversation_events(conversation_ref,seq)
+        WHERE type IN ('message.appended', 'context.rebased')""")
+    )
+    # Partial indexes contain only live plugin baselines and lifecycle
+    # references, so cleanup need not inspect historical event payloads.
+    await session.execute(
+        text("""CREATE INDEX IF NOT EXISTS ix_context_plugin_live
+        ON conversation_events(conversation_ref,seq)
+        WHERE type='context.rebased' AND json_extract(payload,'$.origin')='plugin'
+            AND payload IS NOT NULL""")
+    )
+    await session.execute(
+        text("""CREATE INDEX IF NOT EXISTS ix_context_snapshot_source
+        ON conversation_events(conversation_ref,json_extract(payload,'$.source_event_id'))
+        WHERE type='context.rebased' AND json_extract(payload,'$.reason')='snapshot'
+            AND json_extract(payload,'$.origin')='system'""")
+    )
+    for kind, field_name in [
+        ("turn.started", "base_leaf_event_id"),
+        ("request.started", "context_leaf_event_id"),
+        ("turn.finished", "turn_id"),
+        ("request.finished", "request_id"),
+    ]:
+        index_name = "ix_context_" + kind.replace(".", "_")
         await session.execute(
-            text("DROP INDEX IF EXISTS ix_conversation_events_baseline")
+            text(f"""CREATE INDEX IF NOT EXISTS {index_name}
+            ON conversation_events(conversation_ref,json_extract(payload,'$.{field_name}'))
+            WHERE type='{kind}'""")
         )
-        for table, obsolete in (
-            ("conversation_events", ("replay_from_event_id",)),
-            ("conversations_v3", ("replay_from_event_id", "head_seq", "leaf_event_id")),
-        ):
-            existing_columns = {
-                row[1]
-                for row in (
-                    await session.execute(text(f"PRAGMA table_info({table})"))
-                ).all()
-            }
-            for name in obsolete:
-                if name in existing_columns:
-                    await session.execute(
-                        text(f"ALTER TABLE {table} DROP COLUMN {name}")
-                    )
+    exists = (
         await session.execute(
-            text("""CREATE INDEX IF NOT EXISTS ix_conversation_events_context_seq
-            ON conversation_events(conversation_ref,seq)
-            WHERE type IN ('message.appended', 'context.rebased')""")
-        )
-        # Partial indexes contain only live plugin baselines and lifecycle
-        # references, so cleanup need not inspect historical event payloads.
-        await session.execute(
-            text("""CREATE INDEX IF NOT EXISTS ix_context_plugin_live
-            ON conversation_events(conversation_ref,seq)
-            WHERE type='context.rebased' AND json_extract(payload,'$.origin')='plugin'
-                AND payload IS NOT NULL""")
-        )
-        await session.execute(
-            text("""CREATE INDEX IF NOT EXISTS ix_context_snapshot_source
-            ON conversation_events(conversation_ref,json_extract(payload,'$.source_event_id'))
-            WHERE type='context.rebased' AND json_extract(payload,'$.reason')='snapshot'
-                AND json_extract(payload,'$.origin')='system'""")
-        )
-        for kind, field_name in [
-            ("turn.started", "base_leaf_event_id"),
-            ("request.started", "context_leaf_event_id"),
-            ("turn.finished", "turn_id"),
-            ("request.finished", "request_id"),
-        ]:
-            index_name = "ix_context_" + kind.replace(".", "_")
-            await session.execute(
-                text(f"""CREATE INDEX IF NOT EXISTS {index_name}
-                ON conversation_events(conversation_ref,json_extract(payload,'$.{field_name}'))
-                WHERE type='{kind}'""")
+            text(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversations'"
             )
-        exists = (
+        )
+    ).first()
+    if not exists:
+        return
+    columns = {
+        r[1]
+        for r in (await session.execute(text("PRAGMA table_info(conversations)"))).all()
+    }
+    if "token_usage" not in columns:
+        await session.execute(
+            text(
+                "ALTER TABLE conversations ADD COLUMN token_usage INTEGER NOT NULL DEFAULT 0"
+            )
+        )
+    rows = await session.stream_scalars(
+        select(ConversationV2)
+        .order_by(col(ConversationV2.inner_conversation_id))
+        .execution_options(yield_per=32)
+    )
+    async for old in rows:
+        if (
             await session.execute(
-                text(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversations'"
+                select(ConversationV3.id).where(
+                    ConversationV3.conversation_id == old.conversation_id
                 )
             )
-        ).first()
-        if not exists:
-            if owns_transaction:
-                await session.commit()
-            return
-        columns = {
-            r[1]
-            for r in (
-                await session.execute(text("PRAGMA table_info(conversations)"))
-            ).all()
-        }
-        if "token_usage" not in columns:
-            await session.execute(
-                text(
-                    "ALTER TABLE conversations ADD COLUMN token_usage INTEGER NOT NULL DEFAULT 0"
-                )
+        ).first():
+            raise ValueError(
+                "Both V2 and V3 contain this conversation; refusing an ambiguous migration"
             )
-        rows = await session.stream_scalars(
-            select(ConversationV2)
-            .order_by(ConversationV2.inner_conversation_id)
-            .execution_options(yield_per=32)
+        conv = ConversationV3(
+            conversation_id=old.conversation_id,
+            platform_id=old.platform_id,
+            umo=old.user_id,
+            title=old.title,
+            persona_id=old.persona_id,
+            created_at=old.created_at,
+            updated_at=old.updated_at,
         )
-        async for old in rows:
-            if (
-                await session.execute(
-                    select(ConversationV3.id).where(
-                        ConversationV3.conversation_id == old.conversation_id
-                    )
-                )
-            ).first():
-                raise ValueError(
-                    "Both V2 and V3 contain this conversation; refusing an ambiguous migration"
-                )
-            conv = ConversationV3(
-                conversation_id=old.conversation_id,
-                platform_id=old.platform_id,
-                umo=old.user_id,
-                title=old.title,
-                persona_id=old.persona_id,
+        session.add(conv)
+        await session.flush()
+        if conv.id is None:
+            raise RuntimeError("Missing conversation ID during migration")
+        session.add(
+            ConversationEvent(
+                conversation_ref=conv.id,
+                seq=1,
+                type="conversation.created",
                 created_at=old.created_at,
-                updated_at=old.updated_at,
+                payload={
+                    "platform_id": old.platform_id,
+                    "umo": old.user_id,
+                    "title": old.title,
+                    "persona_id": old.persona_id,
+                    "token_usage": old.token_usage,
+                },
             )
-            session.add(conv)
-            await session.flush()
+        )
+        head_seq, leaf_event_id = 1, None
+        pending = []
+        groups = []
+        for message in old.content or []:
+            if message.get("role") == "_checkpoint":
+                marker = message.get("content", {})
+                groups.append(
+                    (
+                        pending,
+                        marker.get("id") if isinstance(marker, dict) else None,
+                    )
+                )
+                pending = []
+            else:
+                pending.append(message)
+        if pending:
+            groups.append((pending, None))
+        entries = []
+        for messages, checkpoint in groups:
+            turn_id = new_event_id()
+            head_seq += 1
             session.add(
                 ConversationEvent(
                     conversation_ref=conv.id,
-                    seq=1,
-                    type="conversation.created",
+                    seq=head_seq,
+                    event_id=turn_id,
+                    type="turn.started",
                     created_at=old.created_at,
                     payload={
-                        "platform_id": old.platform_id,
-                        "umo": old.user_id,
-                        "title": old.title,
-                        "persona_id": old.persona_id,
-                        "token_usage": old.token_usage,
+                        "trigger": {"kind": "migration"},
+                        "base_leaf_event_id": leaf_event_id,
                     },
                 )
             )
-            head_seq, leaf_event_id = 1, None
-            pending = []
-            groups = []
-            for message in old.content or []:
-                if message.get("role") == "_checkpoint":
-                    marker = message.get("content", {})
-                    groups.append(
-                        (
-                            pending,
-                            marker.get("id") if isinstance(marker, dict) else None,
-                        )
-                    )
-                    pending = []
-                else:
-                    pending.append(message)
-            if pending:
-                groups.append((pending, None))
-            entries = []
-            for messages, checkpoint in groups:
-                turn_id = new_event_id()
+            first_user = None
+            for message in messages:
+                effective = persistent_messages([message])
                 head_seq += 1
-                session.add(
-                    ConversationEvent(
-                        conversation_ref=conv.id,
-                        seq=head_seq,
-                        event_id=turn_id,
-                        type="turn.started",
-                        created_at=old.created_at,
-                        payload={
-                            "trigger": {"kind": "migration"},
-                            "base_leaf_event_id": leaf_event_id,
-                        },
-                    )
+                event = ConversationEvent(
+                    conversation_ref=conv.id,
+                    seq=head_seq,
+                    type="message.appended",
+                    created_at=old.created_at,
+                    payload={
+                        "turn_id": turn_id,
+                        "message": message,
+                    },
                 )
-                first_user = None
-                for message in messages:
-                    effective = persistent_messages([message])
-                    head_seq += 1
-                    event = ConversationEvent(
-                        conversation_ref=conv.id,
-                        seq=head_seq,
-                        type="message.appended",
-                        created_at=old.created_at,
-                        payload={
-                            "turn_id": turn_id,
-                            "message": message,
-                        },
-                    )
-                    session.add(event)
-                    leaf_event_id = event.event_id
-                    if effective:
-                        entries.append({"id": event.event_id, "message": effective[0]})
-                    if (
-                        first_user is None
-                        and effective
-                        and message.get("role") == "user"
-                    ):
-                        first_user = event.event_id
-                if checkpoint:
-                    # Copied side histories may reuse checkpoint IDs. Scope by display session.
-                    display_id = old.user_id.rsplit("!", 1)[-1]
-                    records = (
-                        (
-                            await session.execute(
-                                select(PlatformMessageHistory).where(
-                                    PlatformMessageHistory.turn_id == checkpoint,
-                                    PlatformMessageHistory.user_id == display_id,
-                                )
+                session.add(event)
+                leaf_event_id = event.event_id
+                if effective:
+                    entries.append({"id": event.event_id, "message": effective[0]})
+                if first_user is None and effective and message.get("role") == "user":
+                    first_user = event.event_id
+            if checkpoint:
+                # Copied side histories may reuse checkpoint IDs. Scope by display session.
+                display_id = old.user_id.rsplit("!", 1)[-1]
+                records = (
+                    (
+                        await session.execute(
+                            select(PlatformMessageHistory).where(
+                                PlatformMessageHistory.turn_id == checkpoint,
+                                PlatformMessageHistory.user_id == display_id,
                             )
                         )
-                        .scalars()
-                        .all()
                     )
-                    for record in records:
-                        record.turn_id = turn_id
-                        record.context_event_id = (
-                            first_user
-                            if record.content.get("type") == "user"
-                            else leaf_event_id
-                        )
-                        session.add(record)
-                        if record.content.get("type") == "bot":
-                            await session.execute(
-                                update(WebChatThread)
-                                .where(WebChatThread.parent_message_id == record.id)
-                                .values(base_event_id=leaf_event_id)
-                            )
-                head_seq += 1
-                session.add(
-                    ConversationEvent(
-                        conversation_ref=conv.id,
-                        seq=head_seq,
-                        type="turn.finished",
-                        created_at=old.updated_at,
-                        payload={
-                            "turn_id": turn_id,
-                            "status": "completed",
-                            "migrated": True,
-                        },
-                    )
+                    .scalars()
+                    .all()
                 )
+                for record in records:
+                    # Legacy message chains are lists without a display role.
+                    role = (
+                        record.content.get("type")
+                        if isinstance(record.content, dict)
+                        else None
+                    )
+                    record.turn_id = turn_id
+                    record.context_event_id = (
+                        first_user if role == "user" else leaf_event_id
+                    )
+                    session.add(record)
+                    if role == "bot" and record.id is not None:
+                        await session.execute(
+                            update(WebChatThread)
+                            .where(col(WebChatThread.parent_message_id) == record.id)
+                            .values(base_event_id=leaf_event_id)
+                        )
             head_seq += 1
-            baseline = ConversationEvent(
-                conversation_ref=conv.id,
-                seq=head_seq,
-                type="context.rebased",
-                created_at=old.updated_at,
-                payload={
-                    "reason": "migration",
-                    "origin": "system",
-                    "messages": entries,
-                },
+            session.add(
+                ConversationEvent(
+                    conversation_ref=conv.id,
+                    seq=head_seq,
+                    type="turn.finished",
+                    created_at=old.updated_at,
+                    payload={
+                        "turn_id": turn_id,
+                        "status": "completed",
+                        "migrated": True,
+                    },
+                )
             )
-            session.add(baseline)
-            conv.updated_at = old.updated_at
-            flag_modified(conv, "updated_at")
-            session.add(conv)
-            await session.flush()
-            restored = await store.project(session, conv)
-            expected = persistent_messages(
-                [m for m in old.content or [] if m.get("role") != "_checkpoint"]
-            )
-            if restored.messages != expected:
-                raise ValueError("Conversation migration verification failed")
-        await rows.close()
+        head_seq += 1
+        baseline = ConversationEvent(
+            conversation_ref=conv.id,
+            seq=head_seq,
+            type="context.rebased",
+            created_at=old.updated_at,
+            payload={
+                "reason": "migration",
+                "origin": "system",
+                "messages": entries,
+            },
+        )
+        session.add(baseline)
+        conv.updated_at = old.updated_at
+        flag_modified(conv, "updated_at")
+        session.add(conv)
         await session.flush()
-        await session.execute(text("DROP TABLE conversations"))
-        if owns_transaction:
-            await session.commit()
+        restored = await store.project(session, conv)
+        expected = persistent_messages(
+            [m for m in old.content or [] if m.get("role") != "_checkpoint"]
+        )
+        if restored.messages != expected:
+            raise ValueError("Conversation migration verification failed")
+    await rows.close()
+    await session.flush()
+    await session.execute(text("DROP TABLE conversations"))

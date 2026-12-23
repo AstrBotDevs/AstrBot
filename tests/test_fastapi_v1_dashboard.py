@@ -6,6 +6,7 @@ import os
 import stat
 import time
 import zipfile
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -58,44 +59,6 @@ class FakeApiKey:
     scopes: list[str] | None
 
 
-class _FakeScalarResult:
-    def __init__(self, items: list[object]) -> None:
-        self.items = items
-
-    def all(self) -> list[object]:
-        return self.items
-
-
-class _FakeDbResult:
-    def __init__(self, db: "FakeDb") -> None:
-        self.db = db
-
-    def fetchall(self) -> list[tuple[str]]:
-        return [(umo,) for umo in self.db.umo_ids]
-
-    def scalars(self) -> _FakeScalarResult:
-        return _FakeScalarResult(self.db.preferences)
-
-
-class _FakeDbSession:
-    def __init__(self, db: "FakeDb") -> None:
-        self.db = db
-
-    async def execute(self, _statement) -> _FakeDbResult:
-        return _FakeDbResult(self.db)
-
-
-class _FakeDbContext:
-    def __init__(self, db: "FakeDb") -> None:
-        self.db = db
-
-    async def __aenter__(self) -> _FakeDbSession:
-        return _FakeDbSession(self.db)
-
-    async def __aexit__(self, exc_type, exc, traceback) -> None:
-        return None
-
-
 class FakeDb:
     def __init__(self) -> None:
         self.api_keys: dict[str, FakeApiKey] = {}
@@ -113,8 +76,33 @@ class FakeDb:
     async def get_attachment_by_id(self, _attachment_id: str):
         return None
 
-    def get_db(self) -> _FakeDbContext:
-        return _FakeDbContext(self)
+    def read(self, *, consistent_read: bool = False):
+        return nullcontext(
+            SimpleNamespace(
+                api_keys=SimpleNamespace(
+                    get_active_by_hash=self.get_active_api_key_by_hash,
+                    touch=self.touch_api_key,
+                ),
+                attachments=SimpleNamespace(get=self.get_attachment_by_id),
+                umo=SimpleNamespace(
+                    get_aliases=self.get_umo_aliases,
+                    list_senders=self.get_umo_senders,
+                    list_known=AsyncMock(return_value=self.umo_ids),
+                ),
+                preferences=SimpleNamespace(
+                    list_entries=AsyncMock(return_value=self.preferences)
+                ),
+                conversations=SimpleNamespace(
+                    platform_ids=self.get_conversation_platform_ids
+                ),
+                platform_sessions=SimpleNamespace(
+                    get_many=self.get_platform_sessions_by_ids
+                ),
+            )
+        )
+
+    def write(self):
+        return self.read()
 
     async def get_umo_aliases(self, _umos: list[str] | None = None) -> list[object]:
         return []

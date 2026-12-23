@@ -15,6 +15,7 @@ from astrbot.core.db.po import (
     ConversationV3,
     PlatformMessageHistory,
 )
+from astrbot.core.db.repositories.conversation_events import ConversationEventRepository
 from astrbot.core.db.sqlite import SQLiteDatabase
 
 
@@ -57,7 +58,7 @@ async def test_standalone_appends_do_not_replay_history(database, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(
-            store,
+            ConversationEventRepository,
             "project",
             lambda *args, **kwargs: pytest.fail("unexpected history replay"),
         )
@@ -149,6 +150,7 @@ async def test_migration_drops_old_table_and_preserves_checkpoint_links(tmp_path
     await db.initialize()
     await db.initialize()
     restored = await db.get_conversation_by_id("old")
+    assert restored is not None
     assert restored.content == history[:2]
     assert restored.token_usage == 123
     async with db.get_db() as session:
@@ -158,6 +160,7 @@ async def test_migration_drops_old_table_and_preserves_checkpoint_links(tmp_path
             )
         ).first()
         record = await session.get(PlatformMessageHistory, 1)
+        assert record is not None
         event = (
             await session.execute(
                 select(ConversationEvent).where(
@@ -165,6 +168,7 @@ async def test_migration_drops_old_table_and_preserves_checkpoint_links(tmp_path
                 )
             )
         ).scalar_one()
+        assert event.payload is not None
         assert event.payload["message"]["content"] == "world"
         assert record.turn_id == event.payload["turn_id"]
     await db.engine.dispose()
@@ -241,7 +245,9 @@ async def test_failed_migration_keeps_legacy_data_and_can_retry(tmp_path, monkey
         assert not (await session.execute(select(ConversationEvent))).first()
     monkeypatch.setattr(db.conversation_store, "project", project)
     await db.initialize()
-    assert (await db.get_conversation_by_id("old")).content == original
+    restored = await db.get_conversation_by_id("old")
+    assert restored is not None
+    assert restored.content == original
     await db.engine.dispose()
 
 
@@ -252,7 +258,7 @@ async def test_assistant_usage_survives_rebase_without_entering_context(database
     store = database.conversation_store
     writer = ConversationEventWriter(store, await store.read(conv.conversation_id))
     await writer.start_turn({"kind": "agent"})
-    message = {"role": "assistant", "content": "partial"}
+    message: dict[str, str | bool] = {"role": "assistant", "content": "partial"}
     if status != "completed":
         message["_no_save"] = True
     writer.stage_messages([message], assistant={

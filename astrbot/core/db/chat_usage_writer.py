@@ -7,13 +7,11 @@ from contextvars import Context
 from time import monotonic
 from typing import TYPE_CHECKING
 
-from sqlalchemy import insert
-
 from astrbot import logger
-from astrbot.core.db.po import ChatRequestStat
+from astrbot.core.db.models import ChatRequestStat
 
 if TYPE_CHECKING:
-    from astrbot.core.db import BaseDatabase
+    from astrbot.core.db.database import Database
 
 QUEUE_CAPACITY = 1024
 BATCH_SIZE = 64
@@ -22,7 +20,7 @@ BATCH_SIZE = 64
 class ChatUsageWriter:
     """Persist request statistics in bounded batches on the database's event loop."""
 
-    def __init__(self, db: BaseDatabase) -> None:
+    def __init__(self, db: Database) -> None:
         self._db = db
         self._queue: asyncio.Queue[ChatRequestStat] = asyncio.Queue(QUEUE_CAPACITY)
         self._task: asyncio.Task[None] | None = None
@@ -58,11 +56,8 @@ class ChatUsageWriter:
                 for _ in range(min(BATCH_SIZE, self._queue.qsize()))
             ]
             try:
-                async with self._db.write_transaction() as session:
-                    await session.execute(
-                        insert(ChatRequestStat.__table__),
-                        [record.model_dump(exclude={"id"}) for record in batch],
-                    )
+                async with self._db.write() as uow:
+                    await uow.statistics.record_requests(batch)
             except Exception:
                 logger.warning(
                     "Could not persist %d chat usage records.",

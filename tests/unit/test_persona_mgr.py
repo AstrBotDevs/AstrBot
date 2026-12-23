@@ -46,8 +46,9 @@ def make_manager(
 
 def make_seeding_db(personas: list[Persona]) -> MagicMock:
     db = MagicMock()
-    db.get_personas = AsyncMock(return_value=personas)
-    db.insert_persona = AsyncMock(
+    db.write.return_value.__aenter__.return_value = db
+    db.personas.list_all = AsyncMock(return_value=personas)
+    db.personas.create = AsyncMock(
         side_effect=lambda **kwargs: make_persona(
             kwargs["persona_id"], kwargs["system_prompt"]
         )
@@ -62,7 +63,7 @@ async def test_initialize_seeds_default_when_absent():
 
     await manager.initialize()
 
-    db.insert_persona.assert_awaited_once()
+    db.personas.create.assert_awaited_once()
     assert {persona.persona_id for persona in manager.personas} == {
         "alice",
         "default",
@@ -79,7 +80,7 @@ async def test_initialize_adopts_existing_default():
 
     await manager.initialize()
 
-    db.insert_persona.assert_not_awaited()
+    db.personas.create.assert_not_awaited()
     adopted = manager.get_persona_v3_by_id("default")
     assert adopted is not None
     assert adopted["prompt"] == "USER DEFAULT"

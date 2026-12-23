@@ -56,6 +56,7 @@ from astrbot.core.utils.metrics import Metric
 from astrbot.core.utils.migra_helper import migra
 from astrbot.core.utils.pip_installer import PipInstaller
 from astrbot.core.utils.plugin_scope import plugin_scope
+from astrbot.core.utils.shared_preferences import SharedPreferences
 from astrbot.core.utils.t2i.renderer import HtmlRenderer
 from astrbot.core.utils.temp_dir_cleaner import TempDirCleaner
 from astrbot.core.utils.trace_store import (
@@ -83,6 +84,7 @@ class AstrBotCoreLifecycle:
         self.log_broker = log_broker
         self.astrbot_config = config
         self.db = db
+        self.preferences = sp if sp.db_helper is db else SharedPreferences(db)
 
         self.subagents: SubAgentService | None = None
         self.agent_configs = AgentConfigStore(db)
@@ -174,18 +176,17 @@ class AstrBotCoreLifecycle:
             await asyncio.to_thread(
                 configure_button_callback_registry, button_callback_db_path
             )
-        if sp.db_helper is self.db:
-            await sp.initialize()
+        await self.preferences.initialize()
 
         # 初始化 UMOP 配置路由器
-        self.umop_config_router = UmopConfigRouter(sp=sp)
+        self.umop_config_router = UmopConfigRouter(sp=self.preferences)
         await self.umop_config_router.initialize()
 
         # 初始化 AstrBot 配置管理器
         self.astrbot_config_mgr = AstrBotConfigManager(
             default_config=self.astrbot_config,
             ucr=self.umop_config_router,
-            sp=sp,
+            sp=self.preferences,
         )
         await self.astrbot_config_mgr.initialize()
         self.temp_dir_cleaner = TempDirCleaner(
@@ -222,11 +223,13 @@ class AstrBotCoreLifecycle:
         )
 
         # 初始化平台管理器
-        self.platform_manager = PlatformManager(self.astrbot_config, self.event_queue)
+        self.platform_manager = PlatformManager(
+            self.astrbot_config, self.event_queue, db=self.db
+        )
 
         # 初始化对话管理器
         self.conversation_manager = ConversationManager(
-            self.db, self.astrbot_config_mgr
+            self.db, self.astrbot_config_mgr, preferences=self.preferences
         )
 
         # 初始化平台消息历史管理器
@@ -260,8 +263,14 @@ class AstrBotCoreLifecycle:
             set_callback_base_provider(
                 partial(self.astrbot_config.get, "callback_api_base", "")
             )
+
+            async def record_platform(platform_id: str, platform_type: str) -> None:
+                async with self.db.write() as uow:
+                    await uow.statistics.record_platform(platform_id, platform_type)
+
             Metric.configure(
-                disabled=bool(self.astrbot_config.get("disable_metrics", False))
+                disabled=bool(self.astrbot_config.get("disable_metrics", False)),
+                record_platform=record_platform,
             )
             configure_tracing(TraceConfig.from_config(self.astrbot_config))
             await self._initialize_plugins_and_platforms()
@@ -473,8 +482,7 @@ class AstrBotCoreLifecycle:
         await self.provider_manager.terminate()
         await self.platform_manager.terminate()
         await self.kb_manager.terminate()
-        if sp.db_helper is self.db:
-            await sp.close()
+        await self.preferences.close()
         self.dashboard_shutdown_event.set()
 
         # 再次遍历curr_tasks等待每个任务真正结束
@@ -526,8 +534,7 @@ class AstrBotCoreLifecycle:
                 )
         await self.kb_manager.terminate()
         await self._close_shared_services()
-        if sp.db_helper is self.db:
-            await sp.close()
+        await self.preferences.close()
         self.dashboard_shutdown_event.set()
         await self.db.chat_usage_writer.close()
         threading.Thread(

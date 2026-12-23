@@ -66,6 +66,7 @@ def _predicate(name: str, probability: float) -> dict:
 def _manager() -> ProviderManager:
     config = {"provider": [], "provider_sources": [], "provider_settings": {}}
     acm = MagicMock()
+    acm.sp.put_async = AsyncMock()
     acm.confs = {"default": config}
     acm.get_conf.return_value = config
     persona_manager = MagicMock()

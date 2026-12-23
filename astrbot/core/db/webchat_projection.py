@@ -5,7 +5,7 @@ import json
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, func, select, update
 
-from astrbot.core.db.po import ConversationEvent, PlatformMessageHistory
+from astrbot.core.db.models import ConversationEvent, PlatformMessageHistory
 
 
 async def project_webchat_event_links(
@@ -26,7 +26,8 @@ async def project_webchat_event_links(
     for event in events:
         kind, payload = event.type, event.payload
         if (
-            kind in {"message.appended", "context.rebased"}
+            payload is not None
+            and kind in {"message.appended", "context.rebased"}
             and payload.get("turn_id")
             and (
                 kind != "message.appended"

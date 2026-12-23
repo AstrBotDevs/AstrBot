@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -17,7 +18,7 @@ def _service() -> OpenApiService:
             confs={"default": {"admins_id": ["admin-user"]}}
         ),
     )
-    return OpenApiService(SimpleNamespace(), core_lifecycle)
+    return OpenApiService(MagicMock(), core_lifecycle)
 
 
 def _bridge() -> OpenApiWebSocketChatBridge:

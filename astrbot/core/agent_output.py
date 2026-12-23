@@ -217,7 +217,7 @@ async def present_turn(
                 if isinstance(provider, Provider):
                     asyncio.create_task(
                         generate_conversation_title(
-                            event, payload.user_prompt, provider
+                            event, payload.user_prompt, provider, context.get_db()
                         )
                     )
         elif isinstance(payload, (TextDelta, ReasoningDelta)):

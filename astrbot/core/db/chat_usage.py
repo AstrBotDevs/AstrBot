@@ -1,41 +1,43 @@
 """Read historical turn totals alongside the request-level chat ledger."""
 
-from sqlalchemy import literal, union_all
-from sqlmodel import func, select
+from sqlalchemy import func, literal, select, union_all
+from sqlmodel import col
 
-from .po import ChatRequestStat, ProviderStat
+from .models import ChatRequestStat, ProviderStat
 
 # Native turns stopped writing ProviderStat when the request ledger was added.
 # Historical rows retain their original per-turn measurements.
 chat_usage = union_all(
     select(
-        ChatRequestStat.created_at,
-        ChatRequestStat.umo,
-        ChatRequestStat.conversation_id,
-        ChatRequestStat.plugin_id,
-        ChatRequestStat.provider_id,
-        ChatRequestStat.provider_model,
-        ChatRequestStat.token_input_other,
-        ChatRequestStat.token_input_cached,
-        ChatRequestStat.token_output,
-        ChatRequestStat.status,
-        ChatRequestStat.duration,
-        ChatRequestStat.time_to_first_token,
+        col(ChatRequestStat.created_at),
+        col(ChatRequestStat.umo),
+        col(ChatRequestStat.conversation_id),
+        col(ChatRequestStat.plugin_id),
+        col(ChatRequestStat.provider_id),
+        col(ChatRequestStat.provider_model),
+        col(ChatRequestStat.token_input_other),
+        col(ChatRequestStat.token_input_cached),
+        col(ChatRequestStat.token_output),
+        col(ChatRequestStat.status),
+        col(ChatRequestStat.duration),
+        col(ChatRequestStat.time_to_first_token),
         literal(True).label("is_request"),
     ),
     select(
-        ProviderStat.created_at,
-        ProviderStat.umo,
-        ProviderStat.conversation_id,
+        col(ProviderStat.created_at),
+        col(ProviderStat.umo),
+        col(ProviderStat.conversation_id),
         literal(None).label("plugin_id"),
-        ProviderStat.provider_id,
-        ProviderStat.provider_model,
-        ProviderStat.token_input_other,
-        ProviderStat.token_input_cached,
-        ProviderStat.token_output,
-        ProviderStat.status,
-        (ProviderStat.end_time - ProviderStat.start_time).label("duration"),
-        func.nullif(ProviderStat.time_to_first_token, 0).label("time_to_first_token"),
+        col(ProviderStat.provider_id),
+        col(ProviderStat.provider_model),
+        col(ProviderStat.token_input_other),
+        col(ProviderStat.token_input_cached),
+        col(ProviderStat.token_output),
+        col(ProviderStat.status),
+        (col(ProviderStat.end_time) - col(ProviderStat.start_time)).label("duration"),
+        func.nullif(col(ProviderStat.time_to_first_token), 0).label(
+            "time_to_first_token"
+        ),
         literal(False).label("is_request"),
-    ).where(ProviderStat.agent_type == "internal"),
+    ).where(col(ProviderStat.agent_type) == "internal"),
 ).subquery("chat_usage")

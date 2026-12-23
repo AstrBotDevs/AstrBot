@@ -1,11 +1,14 @@
 """Tests for automatic UMO names recorded by the waking stage."""
 
 import asyncio
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from astrbot.core.db import Database, UnitOfWork
+from astrbot.core.db.repositories.umo import UmoRepository
 from astrbot.core.pipeline.waking_check.stage import WakingCheckStage
 from astrbot.core.pipeline.waking_check.umo_auto_name import UmoAutoNameRecorder
 from astrbot.core.platform.message_type import MessageType
@@ -73,13 +76,23 @@ async def make_stage(db_helper: MagicMock) -> WakingCheckStage:
     return stage
 
 
+@pytest.fixture
+def umo():
+    """Observe queued writes and simulate transient storage failures."""
+    return AsyncMock(spec=UmoRepository)
+
+
+@pytest.fixture
+def recorder_db(umo):
+    db = MagicMock(spec=Database)
+    db.write.return_value = nullcontext(MagicMock(spec=UnitOfWork, umo=umo))
+    return db
+
+
 @pytest.mark.asyncio
-async def test_waking_stage_records_only_awakened_events(monkeypatch):
+async def test_waking_stage_records_only_awakened_events(recorder_db, umo, monkeypatch):
     """Record a name immediately after waking and ignore ambient messages."""
-    db_helper = MagicMock()
-    db_helper.upsert_umo_sender = AsyncMock()
-    db_helper.upsert_umo_auto_name = AsyncMock()
-    stage = await make_stage(db_helper)
+    stage = await make_stage(recorder_db)
     monkeypatch.setattr(
         "astrbot.core.pipeline.waking_check.stage.star_handlers_registry.get_handlers_by_event_type",
         lambda *_args, **_kwargs: [],
@@ -87,7 +100,6 @@ async def test_waking_stage_records_only_awakened_events(monkeypatch):
 
     async def return_handlers(_event, handlers):
         return handlers
-
 
     ignored_event = make_group_event("group-1", "Engineering", "hello")
     await stage.process(ignored_event)
@@ -99,7 +111,7 @@ async def test_waking_stage_records_only_awakened_events(monkeypatch):
     assert writer_task is not None
     await writer_task
 
-    db_helper.upsert_umo_auto_name.assert_awaited_once_with(
+    umo.upsert_auto_name.assert_awaited_once_with(
         umo="test-platform:GroupMessage:group-1",
         creator_sender_id="sender-1",
         auto_name="Engineering",
@@ -107,12 +119,9 @@ async def test_waking_stage_records_only_awakened_events(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_waking_stage_coalesces_auto_name_changes():
+async def test_waking_stage_coalesces_auto_name_changes(recorder_db, umo):
     """Persist only the latest name from an event burst for one UMO."""
-    db_helper = MagicMock()
-    db_helper.upsert_umo_sender = AsyncMock()
-    db_helper.upsert_umo_auto_name = AsyncMock()
-    recorder = UmoAutoNameRecorder(db_helper, "test-conf-id")
+    recorder = UmoAutoNameRecorder(recorder_db, "test-conf-id")
 
     for group_name in ("Engineering", "Engineering", "Renamed"):
         recorder.schedule(make_group_event("group-1", group_name))
@@ -121,7 +130,7 @@ async def test_waking_stage_coalesces_auto_name_changes():
     assert writer_task is not None
     await writer_task
 
-    db_helper.upsert_umo_auto_name.assert_awaited_once_with(
+    umo.upsert_auto_name.assert_awaited_once_with(
         umo="test-platform:GroupMessage:group-1",
         creator_sender_id="sender-1",
         auto_name="Renamed",
@@ -129,12 +138,9 @@ async def test_waking_stage_coalesces_auto_name_changes():
 
 
 @pytest.mark.asyncio
-async def test_waking_stage_skips_missing_group_and_sender_names():
+async def test_waking_stage_skips_missing_group_and_sender_names(recorder_db, umo):
     """Do not persist ID fallbacks when platform names are unavailable."""
-    db_helper = MagicMock()
-    db_helper.upsert_umo_sender = AsyncMock()
-    db_helper.upsert_umo_auto_name = AsyncMock()
-    recorder = UmoAutoNameRecorder(db_helper, "test-conf-id")
+    recorder = UmoAutoNameRecorder(recorder_db, "test-conf-id")
 
     recorder.schedule(make_group_event("group-1", None))
 
@@ -149,16 +155,13 @@ async def test_waking_stage_skips_missing_group_and_sender_names():
     assert recorder._writer_task is not None
     await recorder._writer_task
     assert not recorder._cache
-    db_helper.upsert_umo_auto_name.assert_not_awaited()
+    umo.upsert_auto_name.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_waking_stage_bounds_auto_name_cache():
+async def test_waking_stage_bounds_auto_name_cache(recorder_db, umo):
     """Evict old UMO names when the per-stage cache reaches its bound."""
-    db_helper = MagicMock()
-    db_helper.upsert_umo_sender = AsyncMock()
-    db_helper.upsert_umo_auto_name = AsyncMock()
-    recorder = UmoAutoNameRecorder(db_helper, "test-conf-id")
+    recorder = UmoAutoNameRecorder(recorder_db, "test-conf-id")
 
     with patch(
         "astrbot.core.pipeline.waking_check.umo_auto_name.MAX_UMO_AUTO_NAME_CACHE_SIZE",
@@ -175,18 +178,14 @@ async def test_waking_stage_bounds_auto_name_cache():
         "test-platform:GroupMessage:group-1",
         "test-platform:GroupMessage:group-2",
     ]
-    assert db_helper.upsert_umo_auto_name.await_count == 2
+    assert umo.upsert_auto_name.await_count == 2
 
 
 @pytest.mark.asyncio
-async def test_waking_stage_retries_after_database_failure():
+async def test_waking_stage_retries_after_database_failure(recorder_db, umo):
     """Evict a failed cache entry so a later wake retries the write."""
-    db_helper = MagicMock()
-    db_helper.upsert_umo_sender = AsyncMock()
-    db_helper.upsert_umo_auto_name = AsyncMock(
-        side_effect=[RuntimeError("database unavailable"), None]
-    )
-    recorder = UmoAutoNameRecorder(db_helper, "test-conf-id")
+    umo.upsert_auto_name.side_effect = [RuntimeError("database unavailable"), None]
+    recorder = UmoAutoNameRecorder(recorder_db, "test-conf-id")
     event = make_group_event("group-1", "Engineering")
 
     with patch("astrbot.core.pipeline.waking_check.umo_auto_name.logger"):
@@ -202,11 +201,11 @@ async def test_waking_stage_retries_after_database_failure():
     assert second_writer is not None
     await second_writer
 
-    assert db_helper.upsert_umo_auto_name.await_count == 2
+    assert umo.upsert_auto_name.await_count == 2
 
 
 @pytest.mark.asyncio
-async def test_waking_stage_writer_does_not_block_processing():
+async def test_waking_stage_writer_does_not_block_processing(recorder_db, umo):
     """Return from the waking stage while its database writer is blocked."""
     database_started = asyncio.Event()
     release_database = asyncio.Event()
@@ -215,10 +214,8 @@ async def test_waking_stage_writer_does_not_block_processing():
         database_started.set()
         await release_database.wait()
 
-    db_helper = MagicMock()
-    db_helper.upsert_umo_sender = AsyncMock()
-    db_helper.upsert_umo_auto_name = AsyncMock(side_effect=block_database_write)
-    recorder = UmoAutoNameRecorder(db_helper, "test-conf-id")
+    umo.upsert_auto_name.side_effect = block_database_write
+    recorder = UmoAutoNameRecorder(recorder_db, "test-conf-id")
     recorder.schedule(make_group_event("group-1", "Engineering"))
 
     await asyncio.wait_for(database_started.wait(), timeout=1.0)
@@ -229,12 +226,9 @@ async def test_waking_stage_writer_does_not_block_processing():
 
 
 @pytest.mark.asyncio
-async def test_sender_recording_is_independent_of_group_names():
+async def test_sender_recording_is_independent_of_group_names(recorder_db, umo):
     """Record every sender and changed card even if the group name is unchanged."""
-    db_helper = MagicMock()
-    db_helper.upsert_umo_auto_name = AsyncMock()
-    db_helper.upsert_umo_sender = AsyncMock()
-    recorder = UmoAutoNameRecorder(db_helper, "test-conf-id")
+    recorder = UmoAutoNameRecorder(recorder_db, "test-conf-id")
     first = make_group_event("group-1", "Engineering")
     recorder.schedule(first)
     await recorder._writer_task
@@ -246,9 +240,9 @@ async def test_sender_recording_is_independent_of_group_names():
     second.get_sender_name.return_value = "Robert"
     recorder.schedule(second)
     await recorder._writer_task
-    db_helper.upsert_umo_auto_name.assert_awaited_once()
-    assert db_helper.upsert_umo_sender.await_count == 2
-    db_helper.upsert_umo_sender.assert_awaited_with(
+    umo.upsert_auto_name.assert_awaited_once()
+    assert umo.upsert_sender.await_count == 2
+    umo.upsert_sender.assert_awaited_with(
         umo=second.unified_msg_origin, sender_id="sender-2", sender_name="Robert"
     )
 
@@ -259,29 +253,26 @@ async def test_sender_recording_is_independent_of_group_names():
 
 
 @pytest.mark.asyncio
-async def test_sender_recording_retries_failure_without_rewriting_group():
+async def test_sender_recording_retries_failure_without_rewriting_group(
+    recorder_db, umo
+):
     """A sender write failure is retried on the next wake independently."""
-    db_helper = MagicMock()
-    db_helper.upsert_umo_auto_name = AsyncMock()
-    db_helper.upsert_umo_sender = AsyncMock(side_effect=[RuntimeError("busy"), None])
-    recorder = UmoAutoNameRecorder(db_helper, "test-conf-id")
+    umo.upsert_sender.side_effect = [RuntimeError("busy"), None]
+    recorder = UmoAutoNameRecorder(recorder_db, "test-conf-id")
     event = make_group_event("group-1", "Engineering")
     recorder.schedule(event)
     await recorder._writer_task
     assert not recorder._sender_cache
     recorder.schedule(event)
     await recorder._writer_task
-    assert db_helper.upsert_umo_sender.await_count == 2
-    db_helper.upsert_umo_auto_name.assert_awaited_once()
+    assert umo.upsert_sender.await_count == 2
+    umo.upsert_auto_name.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_sender_cache_is_bounded_and_skips_missing_ids():
+async def test_sender_cache_is_bounded_and_skips_missing_ids(recorder_db, umo):
     """Bound pending sender writes independently and reject missing sender IDs."""
-    db_helper = MagicMock()
-    db_helper.upsert_umo_auto_name = AsyncMock()
-    db_helper.upsert_umo_sender = AsyncMock()
-    recorder = UmoAutoNameRecorder(db_helper, "test-conf-id")
+    recorder = UmoAutoNameRecorder(recorder_db, "test-conf-id")
     with patch(
         "astrbot.core.pipeline.waking_check.umo_auto_name.MAX_UMO_AUTO_NAME_CACHE_SIZE",
         2,
@@ -292,21 +283,18 @@ async def test_sender_cache_is_bounded_and_skips_missing_ids():
             recorder.schedule(event)
         await recorder._writer_task
     assert len(recorder._sender_cache) == 2
-    assert db_helper.upsert_umo_sender.await_count == 2
+    assert umo.upsert_sender.await_count == 2
     assert not recorder._sender_pending
-    db_helper.upsert_umo_auto_name.assert_not_awaited()
+    umo.upsert_auto_name.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_wakeup_does_not_overwrite_session_or_sender_names():
+async def test_wakeup_does_not_overwrite_session_or_sender_names(recorder_db, umo):
     """Synthetic input carries no new platform display metadata."""
-    db_helper = MagicMock()
-    db_helper.upsert_umo_sender = AsyncMock()
-    db_helper.upsert_umo_auto_name = AsyncMock()
-    recorder = UmoAutoNameRecorder(db_helper, "test-conf-id")
+    recorder = UmoAutoNameRecorder(recorder_db, "test-conf-id")
     event = make_group_event("group-1", "System")
     event.event_kind = "agent_wakeup"
     recorder.schedule(event)
     assert recorder._writer_task is None
-    db_helper.upsert_umo_sender.assert_not_awaited()
-    db_helper.upsert_umo_auto_name.assert_not_awaited()
+    umo.upsert_sender.assert_not_awaited()
+    umo.upsert_auto_name.assert_not_awaited()

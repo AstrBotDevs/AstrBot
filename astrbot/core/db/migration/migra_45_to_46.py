@@ -1,6 +1,5 @@
 from astrbot.api import logger
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
-from astrbot.core.storage import sp
 from astrbot.core.umop_config_router import UmopConfigRouter
 
 
@@ -14,7 +13,7 @@ async def migrate_45_to_46(acm: AstrBotConfigManager, ucr: UmopConfigRouter) -> 
         )
         return
 
-    # 如果任何一项带有 umop，则说明需要迁移
+    # Older entries store routing settings in the umop field.
     need_migration = False
     for conf_id, conf_info in abconf_data.items():
         if isinstance(conf_info, dict) and "umop" in conf_info:
@@ -38,7 +37,7 @@ async def migrate_45_to_46(acm: AstrBotConfigManager, ucr: UmopConfigRouter) -> 
                     umo_to_conf_id[umo] = conf_id
 
     # update the abconf data
-    await sp.global_put("abconf_mapping", abconf_data)
+    await acm.sp.global_put("abconf_mapping", abconf_data)
     # update the umop config router
     await ucr.update_routing_data(umo_to_conf_id)
 

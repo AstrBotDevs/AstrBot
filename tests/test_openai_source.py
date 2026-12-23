@@ -24,7 +24,6 @@ from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.db.po import ChatRequestStat
 from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest
-from astrbot.core.provider.sources import chat_request
 from astrbot.core.provider.sources.groq_source import ProviderGroq
 from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
 from astrbot.core.utils.media_utils import ResolvedMediaData, file_uri_to_path
@@ -1573,8 +1572,8 @@ def test_normalize_content_keeps_text_when_literal_eval_raises_type_error():
 async def test_query_stream_extracts_usage_from_empty_choices_chunk(
     monkeypatch, temp_db
 ):
-    monkeypatch.setattr(chat_request, "db_helper", temp_db)
     provider = _make_provider()
+    provider.record_usage = temp_db.chat_usage_writer.enqueue
     try:
         chunks = [
             ChatCompletionChunk.model_validate(

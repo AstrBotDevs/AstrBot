@@ -205,7 +205,7 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
             ):
                 return "error: no editable fields were provided."
 
-            job = await cron_mgr.db.get_cron_job(str(job_id))
+            job = await cron_mgr.get_job(str(job_id))
             if not job:
                 return f"error: cron job {job_id} not found."
             same_session = _extract_job_session(job) == current_umo

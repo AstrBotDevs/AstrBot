@@ -8,9 +8,10 @@ from uuid import uuid4
 
 from astrbot.core import logger
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
-from astrbot.core.db import BaseDatabase
+from astrbot.core.db import Database
 from astrbot.core.platform.message_session import MessageSesion
 from astrbot.core.platform.sources.webchat.message_parts_helper import (
+    WebChatAttachments,
     build_message_chain_from_payload,
     strip_message_parts_path_fields,
     webchat_message_parts_have_content,
@@ -51,17 +52,13 @@ class OpenApiWebSocketChatBridge:
 class OpenApiService:
     def __init__(
         self,
-        db: BaseDatabase,
+        db: Database,
         core_lifecycle: AstrBotCoreLifecycle,
     ) -> None:
         self.db = db
+        self.attachments = WebChatAttachments(db)
         self.core_lifecycle = core_lifecycle
         self.platform_manager = core_lifecycle.platform_manager
-        self.platform_history_mgr = getattr(
-            core_lifecycle,
-            "platform_message_history_manager",
-            None,
-        )
 
     @staticmethod
     def resolve_open_username(
@@ -190,26 +187,19 @@ class OpenApiService:
         username: str,
         session_id: str,
     ) -> str | None:
-        session = await self.db.get_platform_session_by_id(session_id)
-        if session:
-            if session.creator != username:
-                return "session_id belongs to another username"
-            return None
-
-        try:
-            await self.db.create_platform_session(
-                creator=username,
-                platform_id="webchat",
-                session_id=session_id,
-                is_group=0,
-            )
-        except Exception as exc:
-            existing = await self.db.get_platform_session_by_id(session_id)
-            if existing and existing.creator == username:
-                return None
-            logger.error("Failed to create chat session %s: %s", session_id, exc)
-            return f"Failed to create session: {exc}"
-
+        async with self.db.read() as uow:
+            session = await uow.platform_sessions.get(session_id)
+        if session is None:
+            try:
+                async with self.db.write() as uow:
+                    session = await uow.platform_sessions.get_or_create(
+                        session_id, username
+                    )
+            except Exception as exc:
+                logger.error("Failed to create chat session %s: %s", session_id, exc)
+                return f"Failed to create session: {exc}"
+        if session.creator != username:
+            return "session_id belongs to another username"
         return None
 
     async def authenticate_api_key(
@@ -228,7 +218,8 @@ class OpenApiService:
             return None, "Missing API key"
 
         key_hash = ApiKeyService.hash_key(raw_key)
-        api_key = await self.db.get_active_api_key_by_hash(key_hash)
+        async with self.db.read() as uow:
+            api_key = await uow.api_keys.get_active_by_hash(key_hash)
         if not api_key:
             return None, "Invalid API key"
 
@@ -240,7 +231,8 @@ class OpenApiService:
         if "*" not in scopes and "chat" not in scopes:
             return None, "Insufficient API key scope"
 
-        await self.db.touch_api_key(api_key.key_id)
+        async with self.db.write() as uow:
+            await uow.api_keys.touch(api_key.key_id)
         return [str(scope) for scope in scopes], None
 
     @staticmethod
@@ -345,15 +337,20 @@ class OpenApiService:
         effective_username: str,
         message_parts: list,
     ) -> None:
-        if self.platform_history_mgr is None:
-            raise OpenApiServiceError("Platform message history manager is unavailable")
-        await self.platform_history_mgr.insert(
-            platform_id="webchat",
-            user_id=session_id,
-            content={"type": "user", "message": message_parts},
-            sender_id=effective_username,
-            sender_name=effective_username,
-        )
+        """Recheck session ownership before persisting a WebSocket message."""
+        async with self.db.write() as uow:
+            session = await uow.platform_sessions.get_or_create(
+                session_id, effective_username
+            )
+            if session.creator != effective_username:
+                raise OpenApiServiceError("session_id belongs to another username")
+            await uow.message_history.add(
+                platform_id="webchat",
+                user_id=session_id,
+                content={"type": "user", "message": message_parts},
+                sender_id=effective_username,
+                sender_name=effective_username,
+            )
 
     @staticmethod
     def get_chat_send_error_code(message: str) -> str:
@@ -616,16 +613,14 @@ class OpenApiService:
         if page_size > 100:
             page_size = 100
 
-        (
-            paginated_sessions,
-            total,
-        ) = await self.db.get_platform_sessions_by_creator_paginated(
-            creator=username,
-            platform_id=platform_id,
-            page=page,
-            page_size=page_size,
-            exclude_project_sessions=True,
-        )
+        async with self.db.read(consistent_read=True) as uow:
+            paginated_sessions, total = await uow.platform_sessions.list_page(
+                creator=username,
+                platform_id=platform_id,
+                page=page,
+                page_size=page_size,
+                exclude_project_sessions=True,
+            )
 
         sessions_data = []
         for item in paginated_sessions:
@@ -676,7 +671,7 @@ class OpenApiService:
     async def build_message_chain_from_payload(self, message_payload: str | list):
         return await build_message_chain_from_payload(
             message_payload,
-            get_attachment_by_id=self.db.get_attachment_by_id,
+            get_attachment_by_id=self.attachments.get,
             strict=True,
         )
 

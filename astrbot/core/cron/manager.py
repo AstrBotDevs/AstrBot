@@ -12,8 +12,8 @@ from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from astrbot import logger
-from astrbot.core.db import BaseDatabase
-from astrbot.core.db.po import CronJob
+from astrbot.core.db import Database
+from astrbot.core.db.models import CronJob
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.message_type import MessageType
 
@@ -113,7 +113,7 @@ class CronJobSchedulingError(Exception):
 class CronJobManager:
     """Central scheduler for BasicCronJob and ActiveAgentCronJob."""
 
-    def __init__(self, db: BaseDatabase) -> None:
+    def __init__(self, db: Database) -> None:
         self.db = db
         self.scheduler = AsyncIOScheduler()
         self._basic_handlers: dict[str, Callable[..., Any]] = {}
@@ -148,7 +148,8 @@ class CronJobManager:
             self._db_synced = False
 
     async def sync_from_db(self) -> None:
-        jobs = await self.db.list_cron_jobs()
+        async with self.db.read() as uow:
+            jobs = await uow.cron_jobs.list_jobs()
         for job in jobs:
             if not job.enabled or not job.persistent:
                 continue
@@ -159,7 +160,7 @@ class CronJobManager:
                 )
                 continue
             try:
-                self._schedule_job(job)
+                await self._schedule_job(job)
             except CronJobSchedulingError:
                 continue  # Error already logged in _schedule_job
 
@@ -175,19 +176,20 @@ class CronJobManager:
         enabled: bool = True,
         persistent: bool = False,
     ) -> CronJob:
-        job = await self.db.create_cron_job(
-            name=name,
-            job_type="basic",
-            cron_expression=cron_expression,
-            timezone=timezone,
-            payload=payload or {},
-            description=description,
-            enabled=enabled,
-            persistent=persistent,
-        )
+        async with self.db.write() as uow:
+            job = await uow.cron_jobs.create(
+                name=name,
+                job_type="basic",
+                cron_expression=cron_expression,
+                timezone=timezone,
+                payload=payload or {},
+                description=description,
+                enabled=enabled,
+                persistent=persistent,
+            )
         self._basic_handlers[job.job_id] = handler
         if enabled:
-            self._schedule_job(job)
+            await self._schedule_job(job)
         return job
 
     async def add_active_job(
@@ -221,21 +223,22 @@ class CronJobManager:
                     interval_anchor_at=interval_anchor_at,
                 )
             )
-        job = await self.db.create_cron_job(
-            name=name,
-            job_type="active_agent",
-            cron_expression=cron_expression,
-            timezone=timezone,
-            payload=payload,
-            description=description,
-            enabled=enabled,
-            persistent=persistent,
-            run_once=run_once,
-            interval_seconds=interval_seconds,
-            interval_anchor_at=interval_anchor_at,
-        )
+        async with self.db.write() as uow:
+            job = await uow.cron_jobs.create(
+                name=name,
+                job_type="active_agent",
+                cron_expression=cron_expression,
+                timezone=timezone,
+                payload=payload,
+                description=description,
+                enabled=enabled,
+                persistent=persistent,
+                run_once=run_once,
+                interval_seconds=interval_seconds,
+                interval_anchor_at=interval_anchor_at,
+            )
         if enabled:
-            self._schedule_job(job)
+            await self._schedule_job(job)
         return job
 
     async def update_job(
@@ -256,65 +259,66 @@ class CronJobManager:
             CronJobSchedulingError: If the resulting schedule is invalid.
         """
         async with self._lock:
-            current_job = await self.db.get_cron_job(job_id)
-            if not current_job:
-                return None
+            async with self.db.write() as uow:
+                current_job = await uow.cron_jobs.get(job_id)
+                if not current_job:
+                    return None
 
-            patch = dict(payload_patch or {})
-            interval = kwargs.get("interval_seconds", current_job.interval_seconds)
-            schedule_changed = "run_at" in patch or not {
-                "run_once",
-                "cron_expression",
-                "interval_seconds",
-            }.isdisjoint(kwargs)
-            reschedule = schedule_changed or not {
-                "payload",
-                "enabled",
-                "timezone",
-            }.isdisjoint(kwargs)
+                patch = dict(payload_patch or {})
+                interval = kwargs.get("interval_seconds", current_job.interval_seconds)
+                schedule_changed = "run_at" in patch or not {
+                    "run_once",
+                    "cron_expression",
+                    "interval_seconds",
+                }.isdisjoint(kwargs)
+                reschedule = schedule_changed or not {
+                    "payload",
+                    "enabled",
+                    "timezone",
+                }.isdisjoint(kwargs)
 
-            # Clear the other mode's fields only on a schedule edit. An
-            # interval must be explicitly cleared before switching modes.
-            if (
-                schedule_changed
-                and current_job.job_type == "active_agent"
-                and interval is None
-            ):
-                if kwargs.get("run_once", current_job.run_once):
-                    kwargs["cron_expression"] = None
-                elif current_job.run_once or "run_at" in patch:
-                    patch["run_at"] = None
+                # Clear the other mode's fields only on a schedule edit. An
+                # interval must be explicitly cleared before switching modes.
+                if (
+                    schedule_changed
+                    and current_job.job_type == "active_agent"
+                    and interval is None
+                ):
+                    if kwargs.get("run_once", current_job.run_once):
+                        kwargs["cron_expression"] = None
+                    elif current_job.run_once or "run_at" in patch:
+                        patch["run_at"] = None
 
-            if patch:
-                payload = dict(kwargs.get("payload", current_job.payload) or {})
-                for key, value in patch.items():
-                    if key in ("session", "run_at") and value is None:
-                        payload.pop(key, None)
-                    else:
-                        payload[key] = value
-                kwargs["payload"] = payload
-            if not kwargs:
-                return current_job
+                if patch:
+                    payload = dict(kwargs.get("payload", current_job.payload) or {})
+                    for key, value in patch.items():
+                        if key in ("session", "run_at") and value is None:
+                            payload.pop(key, None)
+                        else:
+                            payload[key] = value
+                    kwargs["payload"] = payload
+                if not kwargs:
+                    return current_job
 
-            if interval != current_job.interval_seconds:
-                kwargs["interval_anchor_at"] = (
-                    datetime.now(UTC) if interval is not None else None
-                )
-            candidate = current_job.model_copy(update=kwargs)
-            if (
-                candidate.enabled
-                or candidate.interval_seconds is not None
-                or schedule_changed
-            ):
-                # Validate before touching the durable job or its working schedule.
-                self._build_trigger(candidate)
-            job = await self.db.update_cron_job(job_id, **kwargs)
+                if interval != current_job.interval_seconds:
+                    kwargs["interval_anchor_at"] = (
+                        datetime.now(UTC) if interval is not None else None
+                    )
+                candidate = current_job.model_copy(update=kwargs)
+                if (
+                    candidate.enabled
+                    or candidate.interval_seconds is not None
+                    or schedule_changed
+                ):
+                    # Validate before touching the durable job or its working schedule.
+                    self._build_trigger(candidate)
+                job = await uow.cron_jobs.update(job_id, **kwargs)
             if not job:
                 return None
             if reschedule:
                 self._remove_scheduled(job_id)
                 if job.enabled:
-                    self._schedule_job(job)
+                    await self._schedule_job(job)
             return job
 
     async def delete_job(self, job_id: str) -> None:
@@ -338,7 +342,8 @@ class CronJobManager:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            await self.db.delete_cron_job(job_id)
+            async with self.db.write() as uow:
+                await uow.cron_jobs.delete(job_id)
         finally:
             remaining = self._deleting_jobs.get(job_id, 0) - 1
             if remaining > 0:
@@ -346,8 +351,14 @@ class CronJobManager:
             else:
                 self._deleting_jobs.pop(job_id, None)
 
+    async def get_job(self, job_id: str) -> CronJob | None:
+        """Return the persisted schedule, including disabled jobs."""
+        async with self.db.read() as uow:
+            return await uow.cron_jobs.get(job_id)
+
     async def list_jobs(self, job_type: str | None = None) -> list[CronJob]:
-        return await self.db.list_cron_jobs(job_type)
+        async with self.db.read() as uow:
+            return await uow.cron_jobs.list_jobs(job_type)
 
     def _remove_scheduled(self, job_id: str) -> None:
         if self.scheduler.get_job(job_id):
@@ -436,7 +447,7 @@ class CronJobManager:
             logger.exception("Failed to build trigger for cron job %s", job.job_id)
             raise CronJobSchedulingError(str(e)) from e
 
-    def _schedule_job(self, job: CronJob) -> None:
+    async def _schedule_job(self, job: CronJob) -> None:
         if not self._started:
             self.scheduler.start()
             self._started = True
@@ -450,11 +461,10 @@ class CronJobManager:
                 replace_existing=True,
                 misfire_grace_time=300,
             )
-            asyncio.create_task(
-                self.db.update_cron_job(
+            async with self.db.write() as uow:
+                await uow.cron_jobs.update(
                     job.job_id, next_run_time=self._get_next_run_time(job.job_id)
                 )
-            )
         except (ValueError, TypeError) as e:
             logger.exception("Failed to schedule cron job %s", job.job_id)
             raise CronJobSchedulingError(str(e)) from e
@@ -468,11 +478,8 @@ class CronJobManager:
     def get_next_run_time(self, job_id: str) -> datetime | None:
         """Read the live next-run time straight from the scheduler.
 
-        The DB copy of ``next_run_time`` is written via a fire-and-forget
-        task in ``_schedule_job``, so it can still be stale/None right after
-        ``add_active_job``/``update_job`` return. The scheduler itself is
-        updated synchronously, so callers that need an immediate answer
-        should use this instead of the job row's ``next_run_time`` field.
+        A job record fetched before scheduling may still carry the previous
+        timestamp. The scheduler tracks its current trigger independently.
 
         Args:
             job_id: The scheduled job's ID.
@@ -500,13 +507,14 @@ class CronJobManager:
         # that has passed the deletion-marker check.
         self._running_tasks.setdefault(job_id, set()).add(task)
         try:
-            job = await self.db.get_cron_job(job_id)
-            if not job or (not job.enabled and not ignore_enabled):
-                return
-            start_time = datetime.now(UTC)
-            await self.db.update_cron_job(
-                job_id, status="running", last_run_at=start_time, last_error=None
-            )
+            async with self.db.write() as uow:
+                job = await uow.cron_jobs.get(job_id)
+                if not job or (not job.enabled and not ignore_enabled):
+                    return
+                start_time = datetime.now(UTC)
+                await uow.cron_jobs.update(
+                    job_id, status="running", last_run_at=start_time, last_error=None
+                )
             status = "completed"
             last_error = None
             try:
@@ -526,18 +534,19 @@ class CronJobManager:
                 logger.error(f"Cron job {job_id} failed: {e!s}", exc_info=True)
             finally:
                 next_run = self._get_next_run_time(job_id)
-                await self.db.update_cron_job(
-                    job_id,
-                    status=status,
-                    last_run_at=start_time,
-                    last_error=last_error,
-                    next_run_time=next_run,
-                )
+                async with self.db.write() as uow:
+                    await uow.cron_jobs.update(
+                        job_id,
+                        status=status,
+                        last_run_at=start_time,
+                        last_error=last_error,
+                        next_run_time=next_run,
+                    )
                 if job.run_once and delete_run_once and status != "cancelled":
                     # Only auto-delete if the job was not converted to another
                     # schedule while this run was in flight.
                     async with self._lock:
-                        latest = await self.db.get_cron_job(job_id)
+                        latest = await self.get_job(job_id)
                         if (
                             latest
                             and latest.run_once

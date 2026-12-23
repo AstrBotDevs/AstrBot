@@ -137,12 +137,12 @@ async def runtime(monkeypatch):
         record = await read_history(cid)
         return (record, None) if record is not None else None
 
-    context.conversation_manager.db = SimpleNamespace(
-        get_conversation_by_id=AsyncMock(side_effect=read_history),
-        conversation_store=SimpleNamespace(
-            get_metadata=AsyncMock(side_effect=read_history),
-            read_for_execution=AsyncMock(side_effect=read_execution),
-        ),
+    context.conversation_manager.get_conversation_record = AsyncMock(
+        side_effect=read_history
+    )
+    context.conversation_manager.event_store = SimpleNamespace(
+        get_metadata=AsyncMock(side_effect=read_history),
+        read_for_execution=AsyncMock(side_effect=read_execution),
     )
     context.conversation_manager.to_legacy_conversation = lambda record: record
 

@@ -98,7 +98,7 @@ class DelegatedAgentSession(NativeAgentSession):
         self, runtime: AstrAgentRuntime, conversation: NativeConversation, umo: str
     ) -> None:
         super().__init__(runtime, conversation.conversation_id, umo)
-        self.store = runtime.context._db.conversation_store
+        self.store = runtime.subagents.store.conversations
         self.conversation = conversation
 
     @classmethod
@@ -129,7 +129,7 @@ class DelegatedAgentSession(NativeAgentSession):
         caller = input.caller
         if caller is None or caller.scope.umo != umo:
             raise ValueError("A delegated session requires an owning caller")
-        store = runtime.context._db.conversation_store
+        store = runtime.subagents.store.conversations
         overrides = options.get("config", {})
         history = []
         token_usage = 0

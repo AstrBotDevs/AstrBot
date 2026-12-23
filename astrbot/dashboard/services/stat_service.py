@@ -17,7 +17,6 @@ from urllib.parse import urljoin, urlparse
 import aiohttp
 import psutil
 from packaging.version import InvalidVersion, Version
-from sqlmodel import col, func, select
 
 from astrbot.core import logger
 from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
@@ -29,9 +28,7 @@ from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.dashboard_assets import (
     get_dashboard_version,
 )
-from astrbot.core.db import BaseDatabase
-from astrbot.core.db.chat_usage import chat_usage
-from astrbot.core.db.po import PlatformStat
+from astrbot.core.db import Database
 from astrbot.core.desktop_runtime import (
     DESKTOP_MANAGED_RESTART_MESSAGE,
     is_desktop_managed_backend,
@@ -75,7 +72,7 @@ _GITHUB_SPEED_TARGET_URL = (
 class StatService:
     def __init__(
         self,
-        db_helper: BaseDatabase,
+        db_helper: Database,
         core_lifecycle: AstrBotCoreLifecycle,
         config: AstrBotConfig,
         *,
@@ -258,43 +255,17 @@ class StatService:
         """
         today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
         result = {}
-        async with self.db_helper.get_db() as session:
+        async with self.db_helper.read(consistent_read=True) as uow:
             for label, start in (
                 ("today", today),
                 ("yesterday", today - timedelta(days=1)),
             ):
                 end = start + timedelta(days=1)
-                # Platform counters use local timestamps; provider records use UTC.
-                start_utc = start.astimezone(UTC).replace(tzinfo=None)
-                end_utc = end.astimezone(UTC).replace(tzinfo=None)
-                messages = (
-                    await session.execute(
-                        select(func.coalesce(func.sum(PlatformStat.count), 0)).where(
-                            # Legacy counters omit fractional seconds at midnight.
-                            func.date(PlatformStat.timestamp) == start.date(),
-                        )
-                    )
-                ).scalar_one()
-                tokens, active_sessions = (
-                    await session.execute(
-                        select(
-                            func.coalesce(
-                                func.sum(
-                                    func.coalesce(chat_usage.c.token_input_other, 0)
-                                    + func.coalesce(chat_usage.c.token_input_cached, 0)
-                                    + func.coalesce(chat_usage.c.token_output, 0)
-                                ),
-                                0,
-                            ),
-                            func.count(
-                                func.distinct(func.nullif(chat_usage.c.umo, ""))
-                            ),
-                        ).where(
-                            chat_usage.c.created_at >= start_utc,
-                            chat_usage.c.created_at < end_utc,
-                        )
-                    )
-                ).one()
+                messages, tokens, active_sessions = await uow.statistics.daily_usage(
+                    start.date(),
+                    start.astimezone(UTC).replace(tzinfo=None),
+                    end.astimezone(UTC).replace(tzinfo=None),
+                )
                 result[label] = {
                     "tokens": tokens,
                     "messages": messages,
@@ -340,27 +311,19 @@ class StatService:
             if "messages" in requested:
                 now = int(time.time())
                 start_time = now - offset_sec
-                async with self.db_helper.get_db() as session:
-                    window_start = datetime.now() - timedelta(seconds=offset_sec)
-                    platform_result = await session.execute(
-                        select(PlatformStat)
-                        .where(PlatformStat.timestamp >= window_start)
-                        .order_by(col(PlatformStat.timestamp), col(PlatformStat.id)),
+                window_start = datetime.now() - timedelta(seconds=offset_sec)
+                async with self.db_helper.read(consistent_read=True) as uow:
+                    counters = await uow.statistics.platform_since(window_start)
+                    total_messages = await uow.statistics.total_message_count()
+                rows = [
+                    (
+                        int(row.timestamp.timestamp()),
+                        row.count,
+                        row.platform_id,
+                        row.platform_type,
                     )
-                    rows = [
-                        (
-                            int(row.timestamp.timestamp()),
-                            row.count,
-                            row.platform_id,
-                            row.platform_type,
-                        )
-                        for row in platform_result.scalars().all()
-                    ]
-                    total_messages = (
-                        await session.execute(
-                            select(func.coalesce(func.sum(PlatformStat.count), 0)),
-                        )
-                    ).scalar_one()
+                    for row in counters
+                ]
 
                 # Bucket message counts into hourly slots for the time series chart.
                 message_time_based_stats = []
@@ -491,11 +454,8 @@ class StatService:
             query_start_local = min(range_start_local, today_start_local)
             query_start_utc = query_start_local.astimezone(UTC)
 
-            async with self.db_helper.get_db() as session:
-                result = await session.execute(
-                    select(chat_usage).where(chat_usage.c.created_at >= query_start_utc)
-                )
-                records = result.all()
+            async with self.db_helper.read() as uow:
+                records = await uow.statistics.usage_since(query_start_utc)
 
             bucket_timestamps: list[int] = []
             bucket_cursor = range_start_local
@@ -561,8 +521,9 @@ class StatService:
                         not record.is_request and record.status != "error"
                     ):
                         range_success_calls += 1
-                    if (record.time_to_first_token or 0) > 0:
-                        range_ttft_total_ms += record.time_to_first_token * 1000
+                    first_token = record.time_to_first_token or 0
+                    if first_token > 0:
+                        range_ttft_total_ms += first_token * 1000
                         range_ttft_samples += 1
                     if record.duration > 0:
                         range_duration_total_ms += record.duration * 1000
@@ -628,9 +589,10 @@ class StatService:
                 platform_type = platform_config.get("type")
                 if platform_id and platform_type:
                     platform_type_by_id[str(platform_id)] = str(platform_type)
-            alias_map = build_umo_alias_map(
-                await self.db_helper.get_umo_aliases(list(total_by_umo))
-            )
+            async with self.db_helper.read() as uow:
+                alias_map = build_umo_alias_map(
+                    await uow.umo.get_aliases(list(total_by_umo))
+                )
             range_by_umo_data = []
             for umo, tokens in sorted(
                 total_by_umo.items(),

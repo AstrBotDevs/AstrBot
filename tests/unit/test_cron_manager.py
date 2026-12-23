@@ -21,11 +21,13 @@ from astrbot.core.platform.platform_metadata import PlatformMetadata
 def mock_db():
     """Create a mock database."""
     db = MagicMock()
-    db.create_cron_job = AsyncMock()
-    db.get_cron_job = AsyncMock()
-    db.update_cron_job = AsyncMock()
-    db.delete_cron_job = AsyncMock()
-    db.list_cron_jobs = AsyncMock(return_value=[])
+    db.read.return_value.__aenter__.return_value = db
+    db.write.return_value.__aenter__.return_value = db
+    db.cron_jobs.create = AsyncMock()
+    db.cron_jobs.get = AsyncMock()
+    db.cron_jobs.update = AsyncMock()
+    db.cron_jobs.delete = AsyncMock()
+    db.cron_jobs.list_jobs = AsyncMock(return_value=[])
     return db
 
 
@@ -87,7 +89,7 @@ class TestCronJobManagerStart:
     @pytest.mark.asyncio
     async def test_start(self, cron_manager, mock_db, mock_context):
         """Test starting the cron manager."""
-        mock_db.list_cron_jobs.return_value = []
+        mock_db.cron_jobs.list_jobs.return_value = []
 
         await cron_manager.start(mock_context)
 
@@ -97,20 +99,20 @@ class TestCronJobManagerStart:
     @pytest.mark.asyncio
     async def test_start_idempotent(self, cron_manager, mock_db, mock_context):
         """Test that start is idempotent."""
-        mock_db.list_cron_jobs.return_value = []
+        mock_db.cron_jobs.list_jobs.return_value = []
 
         await cron_manager.start(mock_context)
         await cron_manager.start(mock_context)
 
         # Should only sync once
-        assert mock_db.list_cron_jobs.call_count == 1
+        assert mock_db.cron_jobs.list_jobs.call_count == 1
 
     @pytest.mark.asyncio
     async def test_start_resyncs_after_shutdown(
         self, cron_manager, mock_db, mock_context
     ):
         """Test that restarting the manager resyncs the database."""
-        mock_db.list_cron_jobs.return_value = []
+        mock_db.cron_jobs.list_jobs.return_value = []
 
         await cron_manager.start(mock_context)
         await cron_manager.shutdown()
@@ -120,7 +122,7 @@ class TestCronJobManagerStart:
 
         await cron_manager.start(mock_context)
 
-        assert mock_db.list_cron_jobs.call_count == 2
+        assert mock_db.cron_jobs.list_jobs.call_count == 2
         assert cron_manager._started is True
         assert cron_manager._db_synced is True
 
@@ -131,8 +133,8 @@ class TestCronJobManagerStart:
         self, cron_manager, mock_db, mock_context, sample_cron_job
     ):
         """Test that early scheduler startup does not skip database sync."""
-        mock_db.create_cron_job.return_value = sample_cron_job
-        mock_db.list_cron_jobs.return_value = [sample_cron_job]
+        mock_db.cron_jobs.create.return_value = sample_cron_job
+        mock_db.cron_jobs.list_jobs.return_value = [sample_cron_job]
 
         await cron_manager.add_basic_job(
             name="Early Job",
@@ -147,7 +149,7 @@ class TestCronJobManagerStart:
         assert cron_manager._started is True
         assert cron_manager._db_synced is True
         assert cron_manager.scheduler.get_job(sample_cron_job.job_id) is not None
-        assert mock_db.list_cron_jobs.call_count == 1
+        assert mock_db.cron_jobs.list_jobs.call_count == 1
 
         await cron_manager.shutdown()
 
@@ -158,7 +160,7 @@ class TestCronJobManagerShutdown:
     @pytest.mark.asyncio
     async def test_shutdown(self, cron_manager, mock_db, mock_context):
         """Test shutting down the cron manager."""
-        mock_db.list_cron_jobs.return_value = []
+        mock_db.cron_jobs.list_jobs.return_value = []
         await cron_manager.start(mock_context)
 
         await cron_manager.shutdown()
@@ -178,7 +180,7 @@ class TestAddBasicJob:
     @pytest.mark.asyncio
     async def test_add_basic_job(self, cron_manager, mock_db, sample_cron_job):
         """Test adding a basic cron job."""
-        mock_db.create_cron_job.return_value = sample_cron_job
+        mock_db.cron_jobs.create.return_value = sample_cron_job
 
         handler = MagicMock()
 
@@ -192,13 +194,13 @@ class TestAddBasicJob:
 
         assert result == sample_cron_job
         assert sample_cron_job.job_id in cron_manager._basic_handlers
-        mock_db.create_cron_job.assert_called_once()
+        mock_db.cron_jobs.create.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_add_basic_job_disabled(self, cron_manager, mock_db, sample_cron_job):
         """Test adding a disabled basic cron job."""
         sample_cron_job.enabled = False
-        mock_db.create_cron_job.return_value = sample_cron_job
+        mock_db.cron_jobs.create.return_value = sample_cron_job
 
         handler = MagicMock()
 
@@ -217,7 +219,7 @@ class TestAddBasicJob:
         self, cron_manager, mock_db, sample_cron_job
     ):
         """Test adding a basic job with timezone."""
-        mock_db.create_cron_job.return_value = sample_cron_job
+        mock_db.cron_jobs.create.return_value = sample_cron_job
 
         handler = MagicMock()
 
@@ -228,8 +230,8 @@ class TestAddBasicJob:
             timezone="Asia/Shanghai",
         )
 
-        mock_db.create_cron_job.assert_called_once()
-        call_kwargs = mock_db.create_cron_job.call_args.kwargs
+        mock_db.cron_jobs.create.assert_called_once()
+        call_kwargs = mock_db.cron_jobs.create.call_args.kwargs
         assert call_kwargs["timezone"] == "Asia/Shanghai"
 
 
@@ -240,7 +242,7 @@ class TestAddActiveJob:
     async def test_add_active_job(self, cron_manager, mock_db, sample_cron_job):
         """Test adding an active agent cron job."""
         sample_cron_job.job_type = "active_agent"
-        mock_db.create_cron_job.return_value = sample_cron_job
+        mock_db.cron_jobs.create.return_value = sample_cron_job
 
         result = await cron_manager.add_active_job(
             name="Test Active Job",
@@ -249,7 +251,7 @@ class TestAddActiveJob:
         )
 
         assert result == sample_cron_job
-        mock_db.create_cron_job.assert_called_once()
+        mock_db.cron_jobs.create.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_add_active_job_run_once(
@@ -258,7 +260,7 @@ class TestAddActiveJob:
         """Test adding a run-once active job with an invalid returned job."""
         sample_cron_job.job_type = "active_agent"
         sample_cron_job.run_once = True
-        mock_db.create_cron_job.return_value = sample_cron_job
+        mock_db.cron_jobs.create.return_value = sample_cron_job
 
         run_at = datetime.now(timezone.utc) + timedelta(days=30)
 
@@ -271,7 +273,7 @@ class TestAddActiveJob:
                 run_at=run_at,
             )
 
-        call_kwargs = mock_db.create_cron_job.call_args.kwargs
+        call_kwargs = mock_db.cron_jobs.create.call_args.kwargs
         assert call_kwargs["run_once"] is True
         assert call_kwargs["payload"]["run_at"] == run_at.isoformat()
 
@@ -289,19 +291,19 @@ class TestUpdateJob:
             cron_expression="0 10 * * *",
             enabled=False,  # Disabled to avoid scheduling
         )
-        mock_db.update_cron_job.return_value = updated_job
-        mock_db.get_cron_job.return_value = sample_cron_job
+        mock_db.cron_jobs.update.return_value = updated_job
+        mock_db.cron_jobs.get.return_value = sample_cron_job
 
         result = await cron_manager.update_job("test-job-id", name="Updated Job")
 
         assert result == updated_job
-        mock_db.update_cron_job.assert_called()
+        mock_db.cron_jobs.update.assert_called()
 
     @pytest.mark.asyncio
     async def test_update_job_not_found(self, cron_manager, mock_db):
         """Test updating a non-existent job."""
-        mock_db.get_cron_job.return_value = None
-        mock_db.update_cron_job.return_value = None
+        mock_db.cron_jobs.get.return_value = None
+        mock_db.cron_jobs.update.return_value = None
 
         result = await cron_manager.update_job("non-existent", name="Updated")
 
@@ -318,7 +320,7 @@ class TestDeleteJob:
 
         await cron_manager.delete_job("test-job-id")
 
-        mock_db.delete_cron_job.assert_called_once_with("test-job-id")
+        mock_db.cron_jobs.delete.assert_called_once_with("test-job-id")
         assert "test-job-id" not in cron_manager._basic_handlers
 
     @pytest.mark.asyncio
@@ -334,7 +336,7 @@ class TestDeleteJob:
             await allow_lookup.wait()
             return sample_cron_job
 
-        mock_db.get_cron_job.side_effect = delayed_get
+        mock_db.cron_jobs.get.side_effect = delayed_get
         handler = MagicMock()
         cron_manager._basic_handlers[sample_cron_job.job_id] = handler
 
@@ -345,7 +347,7 @@ class TestDeleteJob:
         assert run_task.cancelled()
         allow_lookup.set()
         handler.assert_not_called()
-        mock_db.delete_cron_job.assert_awaited_once_with(sample_cron_job.job_id)
+        mock_db.cron_jobs.delete.assert_awaited_once_with(sample_cron_job.job_id)
         assert cron_manager._running_tasks == {}
         assert cron_manager._deleting_jobs == {}
 
@@ -361,8 +363,8 @@ class TestDeleteJob:
             delete_started.set()
             await allow_delete.wait()
 
-        mock_db.delete_cron_job.side_effect = delayed_delete
-        mock_db.get_cron_job.return_value = sample_cron_job
+        mock_db.cron_jobs.delete.side_effect = delayed_delete
+        mock_db.cron_jobs.get.return_value = sample_cron_job
         handler = MagicMock()
         cron_manager._basic_handlers[sample_cron_job.job_id] = handler
 
@@ -377,7 +379,7 @@ class TestDeleteJob:
         await asyncio.wait_for(delete_task, 2)
 
         handler.assert_not_called()
-        mock_db.get_cron_job.assert_not_awaited()
+        mock_db.cron_jobs.get.assert_not_awaited()
         assert cron_manager._deleting_jobs == {}
 
     @pytest.mark.asyncio
@@ -401,8 +403,8 @@ class TestDeleteJob:
                 second_delete_started.set()
                 await allow_second_delete.wait()
 
-        mock_db.delete_cron_job.side_effect = delayed_delete
-        mock_db.get_cron_job.return_value = sample_cron_job
+        mock_db.cron_jobs.delete.side_effect = delayed_delete
+        mock_db.cron_jobs.get.return_value = sample_cron_job
         handler = MagicMock()
         cron_manager._basic_handlers[sample_cron_job.job_id] = handler
 
@@ -425,7 +427,7 @@ class TestDeleteJob:
         await asyncio.wait_for(second_delete, 2)
 
         handler.assert_not_called()
-        mock_db.get_cron_job.assert_not_awaited()
+        mock_db.cron_jobs.get.assert_not_awaited()
         assert cron_manager._deleting_jobs == {}
 
 
@@ -435,22 +437,22 @@ class TestListJobs:
     @pytest.mark.asyncio
     async def test_list_all_jobs(self, cron_manager, mock_db, sample_cron_job):
         """Test listing all jobs."""
-        mock_db.list_cron_jobs.return_value = [sample_cron_job]
+        mock_db.cron_jobs.list_jobs.return_value = [sample_cron_job]
 
         result = await cron_manager.list_jobs()
 
         assert len(result) == 1
-        mock_db.list_cron_jobs.assert_called_once_with(None)
+        mock_db.cron_jobs.list_jobs.assert_called_once_with(None)
 
     @pytest.mark.asyncio
     async def test_list_jobs_by_type(self, cron_manager, mock_db, sample_cron_job):
         """Test listing jobs by type."""
-        mock_db.list_cron_jobs.return_value = [sample_cron_job]
+        mock_db.cron_jobs.list_jobs.return_value = [sample_cron_job]
 
         result = await cron_manager.list_jobs(job_type="basic")
 
         assert len(result) == 1
-        mock_db.list_cron_jobs.assert_called_once_with("basic")
+        mock_db.cron_jobs.list_jobs.assert_called_once_with("basic")
 
 
 class TestSyncFromDb:
@@ -459,11 +461,11 @@ class TestSyncFromDb:
     @pytest.mark.asyncio
     async def test_sync_from_db_empty(self, cron_manager, mock_db):
         """Test syncing from empty database."""
-        mock_db.list_cron_jobs.return_value = []
+        mock_db.cron_jobs.list_jobs.return_value = []
 
         await cron_manager.sync_from_db()
 
-        mock_db.list_cron_jobs.assert_called_once()
+        mock_db.cron_jobs.list_jobs.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_sync_from_db_skips_disabled(
@@ -471,12 +473,12 @@ class TestSyncFromDb:
     ):
         """Test that sync skips disabled jobs."""
         sample_cron_job.enabled = False
-        mock_db.list_cron_jobs.return_value = [sample_cron_job]
+        mock_db.cron_jobs.list_jobs.return_value = [sample_cron_job]
 
         with patch.object(cron_manager, "_schedule_job") as mock_schedule:
             await cron_manager.sync_from_db()
 
-        mock_db.list_cron_jobs.assert_called_once()
+        mock_db.cron_jobs.list_jobs.assert_called_once()
         mock_schedule.assert_not_called()
 
     @pytest.mark.asyncio
@@ -485,12 +487,12 @@ class TestSyncFromDb:
     ):
         """Test that sync skips non-persistent jobs."""
         sample_cron_job.persistent = False
-        mock_db.list_cron_jobs.return_value = [sample_cron_job]
+        mock_db.cron_jobs.list_jobs.return_value = [sample_cron_job]
 
         with patch.object(cron_manager, "_schedule_job") as mock_schedule:
             await cron_manager.sync_from_db()
 
-        mock_db.list_cron_jobs.assert_called_once()
+        mock_db.cron_jobs.list_jobs.assert_called_once()
         mock_schedule.assert_not_called()
 
     @pytest.mark.asyncio
@@ -498,7 +500,7 @@ class TestSyncFromDb:
         self, cron_manager, mock_db, sample_cron_job
     ):
         """Test that sync warns for basic jobs without handlers."""
-        mock_db.list_cron_jobs.return_value = [sample_cron_job]
+        mock_db.cron_jobs.list_jobs.return_value = [sample_cron_job]
 
         with patch("astrbot.core.cron.manager.logger") as mock_logger:
             await cron_manager.sync_from_db()
@@ -522,7 +524,7 @@ class TestRemoveScheduled:
             persistent=True,
         )
         mock_db = cron_manager.db
-        mock_db.list_cron_jobs = AsyncMock(return_value=[job])
+        mock_db.cron_jobs.list_jobs = AsyncMock(return_value=[job])
         await cron_manager.start(mock_context)
 
         # Then remove it
@@ -554,10 +556,10 @@ class TestScheduleJob:
     ):
         """Test scheduling a basic job."""
         mock_db = cron_manager.db
-        mock_db.list_cron_jobs = AsyncMock(return_value=[])
-        mock_db.update_cron_job = AsyncMock()
+        mock_db.cron_jobs.list_jobs = AsyncMock(return_value=[])
+        mock_db.cron_jobs.update = AsyncMock()
         await cron_manager.start(mock_context)
-        cron_manager._schedule_job(sample_cron_job)
+        await cron_manager._schedule_job(sample_cron_job)
 
         # Verify job was added to scheduler
         assert cron_manager.scheduler.get_job("test-job-id") is not None
@@ -570,11 +572,11 @@ class TestScheduleJob:
         sample_cron_job.cron_expression = "0 9 * * 0"
         sample_cron_job.timezone = "Asia/Shanghai"
         mock_db = cron_manager.db
-        mock_db.list_cron_jobs = AsyncMock(return_value=[])
-        mock_db.update_cron_job = AsyncMock()
+        mock_db.cron_jobs.list_jobs = AsyncMock(return_value=[])
+        mock_db.cron_jobs.update = AsyncMock()
 
         await cron_manager.start(mock_context)
-        cron_manager._schedule_job(sample_cron_job)
+        await cron_manager._schedule_job(sample_cron_job)
 
         aps_job = cron_manager.scheduler.get_job("test-job-id")
         assert aps_job is not None
@@ -593,10 +595,10 @@ class TestScheduleJob:
         """Test scheduling a job with timezone."""
         sample_cron_job.timezone = "America/New_York"
         mock_db = cron_manager.db
-        mock_db.list_cron_jobs = AsyncMock(return_value=[])
-        mock_db.update_cron_job = AsyncMock()
+        mock_db.cron_jobs.list_jobs = AsyncMock(return_value=[])
+        mock_db.cron_jobs.update = AsyncMock()
         await cron_manager.start(mock_context)
-        cron_manager._schedule_job(sample_cron_job)
+        await cron_manager._schedule_job(sample_cron_job)
 
         assert cron_manager.scheduler.get_job("test-job-id") is not None
 
@@ -607,12 +609,12 @@ class TestScheduleJob:
         """Test scheduling a job with invalid timezone."""
         sample_cron_job.timezone = "Invalid/Timezone"
         mock_db = cron_manager.db
-        mock_db.list_cron_jobs = AsyncMock(return_value=[])
-        mock_db.update_cron_job = AsyncMock()
+        mock_db.cron_jobs.list_jobs = AsyncMock(return_value=[])
+        mock_db.cron_jobs.update = AsyncMock()
 
         with patch("astrbot.core.cron.manager.logger") as mock_logger:
             await cron_manager.start(mock_context)
-            cron_manager._schedule_job(sample_cron_job)
+            await cron_manager._schedule_job(sample_cron_job)
 
         # Should still schedule with system timezone
         assert cron_manager.scheduler.get_job("test-job-id") is not None
@@ -632,10 +634,10 @@ class TestScheduleJob:
             payload={"run_at": future_date.isoformat()},
         )
         mock_db = cron_manager.db
-        mock_db.list_cron_jobs = AsyncMock(return_value=[])
-        mock_db.update_cron_job = AsyncMock()
+        mock_db.cron_jobs.list_jobs = AsyncMock(return_value=[])
+        mock_db.cron_jobs.update = AsyncMock()
         await cron_manager.start(mock_context)
-        cron_manager._schedule_job(job)
+        await cron_manager._schedule_job(job)
 
         assert cron_manager.scheduler.get_job("run-once-job") is not None
 
@@ -647,22 +649,22 @@ class TestRunJob:
     async def test_run_job_disabled(self, cron_manager, mock_db, sample_cron_job):
         """Test running a disabled job."""
         sample_cron_job.enabled = False
-        mock_db.get_cron_job.return_value = sample_cron_job
+        mock_db.cron_jobs.get.return_value = sample_cron_job
 
         await cron_manager._run_job("test-job-id")
 
         # Should not update status
-        mock_db.update_cron_job.assert_not_called()
+        mock_db.cron_jobs.update.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_run_job_not_found(self, cron_manager, mock_db):
         """Test running a non-existent job."""
-        mock_db.get_cron_job.return_value = None
+        mock_db.cron_jobs.get.return_value = None
 
         await cron_manager._run_job("non-existent")
 
         # Should not update status
-        mock_db.update_cron_job.assert_not_called()
+        mock_db.cron_jobs.update.assert_not_called()
 
 
 class TestRunActiveAgentJob:
@@ -759,9 +761,9 @@ class TestRunActiveAgentJob:
             "origin": origin,
         }
         sample_cron_job.job_type = "active_agent"
-        mock_db.get_cron_job.return_value = sample_cron_job
+        mock_db.cron_jobs.get.return_value = sample_cron_job
         await cron_manager._run_job(sample_cron_job.job_id)
-        assert mock_db.update_cron_job.await_args.kwargs["status"] == "dispatched"
+        assert mock_db.cron_jobs.update.await_args.kwargs["status"] == "dispatched"
         kwargs = wake.await_args.kwargs
         assert kwargs["umo"] == "target:GroupMessage:group-id"
         assert kwargs["source"] == "cron"
@@ -808,10 +810,10 @@ class TestGetNextRunTime:
     ):
         """Test getting next run time for existing job."""
         mock_db = cron_manager.db
-        mock_db.list_cron_jobs = AsyncMock(return_value=[])
-        mock_db.update_cron_job = AsyncMock()
+        mock_db.cron_jobs.list_jobs = AsyncMock(return_value=[])
+        mock_db.cron_jobs.update = AsyncMock()
         await cron_manager.start(mock_context)
-        cron_manager._schedule_job(sample_cron_job)
+        await cron_manager._schedule_job(sample_cron_job)
 
         next_run = cron_manager._get_next_run_time("test-job-id")
 

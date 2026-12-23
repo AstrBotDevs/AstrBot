@@ -1,17 +1,17 @@
 import asyncio
 import threading
 from collections import defaultdict
+from collections.abc import Callable
 from copy import deepcopy
 from functools import cached_property
 from pathlib import Path
 from typing import Any, TypeVar, overload
 
 from deprecated import deprecated
-from sqlmodel import col, delete, func, select
 
 from astrbot import logger
-from astrbot.core.db import BaseDatabase
-from astrbot.core.db.po import Preference
+from astrbot.core.db import Database
+from astrbot.core.db.models import Preference
 
 from .astrbot_path import get_astrbot_data_path
 
@@ -29,7 +29,7 @@ _WriteOperation = tuple[
 
 
 class SharedPreferences:
-    def __init__(self, db_helper: BaseDatabase, json_storage_path=None) -> None:
+    def __init__(self, db_helper: Database, json_storage_path=None) -> None:
         self._json_storage_path = json_storage_path
         self.db_helper = db_helper
         self.temporary_cache: dict[str, dict[str, Any]] = defaultdict(dict)
@@ -158,38 +158,23 @@ class SharedPreferences:
 
             action, scope, scope_id, key, value, completion = operation
             try:
-                if action == "put" and key is not None:
-                    await self.db_helper.insert_preference_or_update(
-                        scope,
-                        scope_id,
-                        key,
-                        {"val": value},
-                    )
-                elif action == "remove" and key is not None:
-                    await self.db_helper.remove_preference(scope, scope_id, key)
-                elif action == "clear":
-                    await self.db_helper.clear_preferences(scope, scope_id)
-                elif action == "replace_scope_key" and key is not None:
-                    async with self.db_helper.write_transaction() as session:
-                        await session.execute(
-                            delete(Preference).where(
-                                col(Preference.scope) == scope,
-                                col(Preference.key) == key,
-                            )
+                async with self.db_helper.write() as uow:
+                    if action == "put" and key is not None:
+                        await uow.preferences.set(scope, scope_id, key, {"val": value})
+                    elif action == "remove" and key is not None:
+                        await uow.preferences.remove(scope, scope_id, key)
+                    elif action == "clear":
+                        await uow.preferences.clear(scope, scope_id)
+                    elif action == "replace_scope_key" and key is not None:
+                        await uow.preferences.replace_scope_key(
+                            scope,
+                            key,
+                            {target: {"val": item} for target, item in value.items()},
                         )
-                        session.add_all(
-                            [
-                                Preference(
-                                    scope=scope,
-                                    scope_id=target_id,
-                                    key=key,
-                                    value={"val": target_value},
-                                )
-                                for target_id, target_value in value.items()
-                            ]
+                    else:
+                        raise ValueError(
+                            f"Unknown preference write operation: {action}"
                         )
-                else:
-                    raise ValueError(f"Unknown preference write operation: {action}")
             except Exception as exc:
                 if action == "replace_scope_key":
                     # Failed replacements must fall back to the committed rows.
@@ -297,16 +282,38 @@ class SharedPreferences:
         if self._writer_task is not None:
             await self._writer_task
 
-    def invalidate_cache(self) -> None:
-        """Clear the in-memory preference overlay and temporary cache.
+    async def release_key(self, scope: str, scope_id: str, key: str) -> None:
+        """Drain prior writes and release a cached key before a direct transaction.
 
-        Call after external replacement of the ``preferences`` table (such as
-        backup restore) so subsequent reads load the restored rows from the
-        database instead of returning stale process-local overlay values.
+        Call before acquiring the database writer. Subsequent reads will see the
+        committed value even when the transaction rolls back.
+
+        Args:
+            scope: Preference category.
+            scope_id: Owner within the category.
+            key: Preference updated together with other records.
+        """
+        await self.flush()
+        with self._cache_lock:
+            self._cache.pop((scope, scope_id, key), None)
+
+    def invalidate_cache(
+        self, *, matches: Callable[[str, str, str], bool] | None = None
+    ) -> None:
+        """Discard cached values so subsequent reads use the database.
+
+        Args:
+            matches: Optional predicate over scope, owner and key for a targeted
+                cleanup. After a restore, omit it to reset both caches.
         """
         with self._cache_lock:
-            self._cache.clear()
-            self.temporary_cache.clear()
+            if matches is None:
+                self._cache.clear()
+                self.temporary_cache.clear()
+            else:
+                for key in list(self._cache):
+                    if matches(*key):
+                        del self._cache[key]
 
     async def close(self) -> None:
         """Flush pending writes and cancel the temporary-cache timer."""
@@ -333,7 +340,8 @@ class SharedPreferences:
             value = self._cache.get((scope, scope_id, key), _MISSING)
             if value is not _MISSING:
                 return deepcopy(value)
-        preference = await self.db_helper.get_preference(scope, scope_id, key)
+        async with self.db_helper.read() as uow:
+            preference = await uow.preferences.get(scope, scope_id, key)
         if preference is None:
             return default
         return deepcopy(preference.value["val"])
@@ -349,8 +357,8 @@ class SharedPreferences:
         """
         await self.initialize()
         await self.flush()
-        ret = await self.db_helper.get_preferences(scope, scope_id, key)
-        return ret
+        async with self.db_helper.read() as uow:
+            return await uow.preferences.list_entries(scope, scope_id, key)
 
     async def keys_async(self, scope: str, scope_id: str) -> list[str]:
         """List keys without fetching potentially large JSON values.
@@ -364,13 +372,8 @@ class SharedPreferences:
         """
         await self.initialize()
         await self.flush()
-        query = (
-            select(Preference.key)
-            .where(Preference.scope == scope, Preference.scope_id == scope_id)
-            .order_by(col(Preference.key))
-        )
-        async with self.db_helper.get_db() as session:
-            return list(await session.scalars(query))
+        async with self.db_helper.read() as uow:
+            return await uow.preferences.keys(scope, scope_id)
 
     async def count_async(
         self, scope: str, scope_id: str, *, key: str | None = None
@@ -387,15 +390,8 @@ class SharedPreferences:
         """
         await self.initialize()
         await self.flush()
-        query = (
-            select(func.count())
-            .select_from(Preference)
-            .where(Preference.scope == scope, Preference.scope_id == scope_id)
-        )
-        if key is not None:
-            query = query.where(Preference.key == key)
-        async with self.db_helper.get_db() as session:
-            return (await session.execute(query)).scalar_one()
+        async with self.db_helper.read() as uow:
+            return await uow.preferences.count(scope, scope_id, key)
 
     @overload
     async def session_get(

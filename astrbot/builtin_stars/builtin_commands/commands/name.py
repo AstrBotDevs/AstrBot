@@ -15,7 +15,8 @@ class NameCommand:
         auto_name = get_event_auto_name(event)
         alias = normalize_umo_name(alias)
         if not alias:
-            saved_alias = await self.context.get_db().get_umo_alias(umo)
+            async with self.context.get_db().read() as uow:
+                saved_alias = await uow.umo.get_alias(umo)
             user_alias = normalize_umo_name(
                 saved_alias.user_alias if saved_alias else ""
             )
@@ -36,12 +37,13 @@ class NameCommand:
 
         sender_id = str(event.get_sender_id() or "")
 
-        await self.context.get_db().upsert_umo_alias(
-            umo=umo,
-            creator_sender_id=sender_id,
-            auto_name=auto_name,
-            user_alias=alias,
-        )
+        async with self.context.get_db().write() as uow:
+            await uow.umo.upsert_alias(
+                umo=umo,
+                creator_sender_id=sender_id,
+                auto_name=auto_name,
+                user_alias=alias,
+            )
 
         event.set_result(
             MessageEventResult()

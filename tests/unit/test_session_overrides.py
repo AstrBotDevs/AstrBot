@@ -27,8 +27,8 @@ from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import ProviderType
-from astrbot.core.star.context import Context
 from astrbot.core.provider.manager import ProviderManager
+from astrbot.core.star.context import Context
 from astrbot.core.umop_config_router import UmopConfigRouter
 from astrbot.core.utils.shared_preferences import SharedPreferences
 from astrbot.dashboard.services import session_management_service as service_module
@@ -43,9 +43,6 @@ async def override_environment(database, tmp_path, monkeypatch):
     await prefs.initialize()
     monkeypatch.setattr(overrides, "sp", prefs)
     monkeypatch.setattr(overrides, "_locks", [asyncio.Lock() for _ in range(64)])
-    monkeypatch.setattr(migration, "sp", prefs)
-    monkeypatch.setattr("astrbot.core.conversation_mgr.sp", prefs)
-    monkeypatch.setattr(service_module, "sp", prefs)
     config = AstrBotConfig(str(tmp_path / "profile.json"), deepcopy(DEFAULT_CONFIG))
     router = UmopConfigRouter(prefs)
     acm = AstrBotConfigManager(config, router, prefs)
@@ -370,10 +367,11 @@ async def test_explicit_switches_lists_restore_and_profile_changes(
 async def test_model_and_persona_writes_use_same_overrides(override_environment):
     prefs, acm, db = override_environment
     manager = ProviderManager.__new__(ProviderManager)
+    manager.acm = acm
     manager.inst_map = {"model-B": object()}
     manager._notify_provider_changed = MagicMock()
     await manager.set_provider("model-B", ProviderType.CHAT_COMPLETION, UMO)
-    conversation = ConversationManager(db, acm)
+    conversation = ConversationManager(db, acm, preferences=prefs)
     cid = await conversation.new_conversation(UMO)
     await conversation.update_conversation(UMO, cid, persona_id="B")
     values = await overrides.get_overrides(UMO)

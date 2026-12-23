@@ -6,19 +6,21 @@ import os
 import re
 import sqlite3
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from astrbot.core import logger
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
-from astrbot.core.db import BaseDatabase
+from astrbot.core.db import Database
 from astrbot.core.db.conversation import ContextUnavailableError
+from astrbot.core.db.models import PlatformMessageHistory
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.sources.webchat.message_parts_helper import (
+    WebChatAttachments,
     build_webchat_message_parts,
     create_attachment_part_from_existing_file,
     resolve_view,
@@ -192,7 +194,7 @@ class BotMessageAccumulator:
         self.pending_text = ""
         self._plain_streaming = True
         self.pending_tool_calls: dict[str, dict] = {}
-        self.record = None
+        self.record: PlatformMessageHistory | None = None
 
     def has_content(self) -> bool:
         return bool(self.parts or self.pending_text or self.pending_tool_calls)
@@ -320,7 +322,9 @@ class BotMessageAccumulator:
         if not tool_call_id:
             return
 
-        tool_call = self.pending_tool_calls.pop(tool_call_id, None)
+        tool_call: dict[str, Any] | None = self.pending_tool_calls.pop(
+            tool_call_id, None
+        )
         if tool_call is None:
             # A result without a known call is stored on its own.
             tool_call = {"id": tool_call_id}
@@ -523,23 +527,25 @@ class ChatService:
         record = await asyncio.to_thread(view_store.get, view_id)
         if record["platform_id"] != "webchat" or record["owner"] != username:
             raise ViewError("FORBIDDEN", "This view is not accessible.")
-        if record["history_platform_id"] == "webchat_thread":
-            session = await self.db.get_webchat_thread_by_id(record["session_id"])
-            umo = build_thread_unified_msg_origin(username, record["session_id"])
-        else:
-            session = await self.db.get_platform_session_by_id(record["session_id"])
-            umo = build_webchat_unified_msg_origin(session) if session else ""
-        if not session or session.creator != username:
-            raise ViewError(
-                "VIEW_UNAVAILABLE", "The source conversation is unavailable."
-            )
+        message = None
+        async with self.db.read(consistent_read=True) as uow:
+            if record["history_platform_id"] == "webchat_thread":
+                session = await uow.webchat_threads.get(record["session_id"])
+                umo = build_thread_unified_msg_origin(username, record["session_id"])
+            else:
+                session = await uow.platform_sessions.get(record["session_id"])
+                umo = build_webchat_unified_msg_origin(session) if session else ""
+            if not session or session.creator != username:
+                raise ViewError(
+                    "VIEW_UNAVAILABLE", "The source conversation is unavailable."
+                )
+            if record["message_id"]:
+                message = await uow.message_history.get(int(record["message_id"]))
         if record["message_id"]:
-            message = await self.db.get_platform_message_history_by_id(
-                int(record["message_id"])
-            )
             if (
                 not message
                 or not message.is_active
+                or not isinstance(message.content, dict)
                 or message.user_id != record["session_id"]
                 or message.platform_id != record["history_platform_id"]
             ):
@@ -547,7 +553,9 @@ class ChatService:
                     "VIEW_UNAVAILABLE", "The source message is unavailable."
                 )
             if not any(
-                part.get("type") == "view" and part.get("id") == view_id
+                isinstance(part, dict)
+                and part.get("type") == "view"
+                and part.get("id") == view_id
                 for part in message.content.get("message", [])
             ):
                 raise ViewError("VIEW_UNAVAILABLE", "The source card was removed.")
@@ -568,10 +576,11 @@ class ChatService:
 
     def __init__(
         self,
-        db: BaseDatabase,
+        db: Database,
         core_lifecycle: AstrBotCoreLifecycle,
     ) -> None:
         self.db = db
+        self.attachments = WebChatAttachments(db)
         self.core_lifecycle = core_lifecycle
         self.attachments_dir = os.path.join(get_astrbot_data_path(), "attachments")
         self.webchat_img_dir = os.path.join(get_astrbot_data_path(), "webchat", "imgs")
@@ -591,7 +600,7 @@ class ChatService:
     async def build_user_message_parts(self, message: str | list) -> list[dict]:
         return await build_webchat_message_parts(
             message,
-            get_attachment_by_id=self.db.get_attachment_by_id,
+            get_attachment_by_id=self.attachments.get,
             strict=False,
         )
 
@@ -601,7 +610,7 @@ class ChatService:
         return await create_attachment_part_from_existing_file(
             filename,
             attach_type=attach_type,
-            insert_attachment=self.db.insert_attachment,
+            insert_attachment=self.attachments.create,
             attachments_dir=self.attachments_dir,
             fallback_dirs=[self.webchat_img_dir],
             display_name=display_name,
@@ -650,7 +659,8 @@ class ChatService:
         if not attachment_id:
             raise ChatServiceError("Missing key: attachment_id")
 
-        attachment = await self.db.get_attachment_by_id(attachment_id)
+        async with self.db.read() as uow:
+            attachment = await uow.attachments.get(attachment_id)
         if not attachment:
             raise ChatServiceError("Attachment not found")
 
@@ -770,11 +780,12 @@ class ChatService:
                     await asyncio.to_thread(file_path.rename, target_path)
                     file_path = target_path
                     filename = os.path.splitext(filename)[0] + detected_suffix
-        attachment = await self.db.insert_attachment(
-            path=str(file_path),
-            type=attach_type,
-            mime_type=content_type,
-        )
+        async with self.db.write() as uow:
+            attachment = await uow.attachments.create(
+                path=str(file_path),
+                type=attach_type,
+                mime_type=content_type,
+            )
 
         if not attachment:
             raise ChatServiceError("Failed to create attachment")
@@ -935,8 +946,8 @@ class ChatService:
         refs: dict,
         turn_id: str | None = None,
         platform_history_id: str = "webchat",
-        record=None,
-    ):
+        record: PlatformMessageHistory | None = None,
+    ) -> PlatformMessageHistory:
         """Insert the bot message of a turn, or update its existing record.
 
         Args:
@@ -957,6 +968,8 @@ class ChatService:
             refs=refs,
         )
         if record is not None:
+            if record.id is None:
+                raise ChatServiceError("Cannot update an unsaved message")
             await self.platform_history_mgr.update(record.id, content=content)
         else:
             record = await self.platform_history_mgr.insert(
@@ -1025,7 +1038,7 @@ class ChatService:
         *,
         include_snapshot: bool,
         saved_user_record=None,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncGenerator[str, None]:
         """Create an SSE subscriber for a running chat generation.
 
         Args:
@@ -1104,7 +1117,7 @@ class ChatService:
         self,
         username: str,
         run_id: str,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncGenerator[str, None]:
         """Attach a new SSE subscriber to an active chat run.
 
         Args:
@@ -1298,29 +1311,12 @@ class ChatService:
                 elif msg_type == "follow_up_captured" and isinstance(result_text, dict):
                     target_turn_id = result_text.pop("_target_turn_id", None)
                     if target_turn_id and run.user_message_created_at is not None:
-                        from sqlalchemy import update
-
-                        from astrbot.core.db.po import PlatformMessageHistory
-
-                        # Move an already-saved reply below this follow-up.
-                        # A first insert after this transaction is already in order.
-                        display_at = run.user_message_created_at + timedelta(
-                            microseconds=1
-                        )
-                        async with self.db.write_transaction() as session:
-                            await session.execute(
-                                update(PlatformMessageHistory)
-                                .where(
-                                    PlatformMessageHistory.platform_id
-                                    == run.platform_history_id,
-                                    PlatformMessageHistory.user_id == run.session_id,
-                                    PlatformMessageHistory.turn_id == target_turn_id,
-                                    PlatformMessageHistory.content["type"].as_string()
-                                    == "bot",
-                                    PlatformMessageHistory.is_active.is_(True),
-                                    PlatformMessageHistory.created_at < display_at,
-                                )
-                                .values(created_at=display_at)
+                        async with self.db.write() as uow:
+                            await uow.message_history.move_reply_after(
+                                run.platform_history_id,
+                                run.session_id,
+                                target_turn_id,
+                                run.user_message_created_at,
                             )
 
                 run.message_parts = deepcopy(reply.build_message_parts())
@@ -1392,7 +1388,7 @@ class ChatService:
         *,
         ui_interaction=None,
         ui_plugin_module: str | None = None,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncGenerator[str, None]:
         if "message" not in post_data and "files" not in post_data:
             raise ChatServiceError("Missing key: message or files")
         if "session_id" not in post_data and "conversation_id" not in post_data:
@@ -1416,61 +1412,33 @@ class ChatService:
                 "Message content is empty (reply only is not allowed)"
             )
 
-        if platform_history_id == "webchat":
-            platform_session = await self.db.get_platform_session_by_id(webchat_conv_id)
-            if platform_session is not None and platform_session.creator != username:
-                raise ChatServiceError("Permission denied")
-            if platform_session is None:
-                try:
-                    await self.db.create_platform_session(
-                        creator=username,
-                        platform_id="webchat",
-                        session_id=webchat_conv_id,
-                        is_group=0,
-                    )
-                except Exception as exc:
-                    logger.warning(
-                        "Failed to create WebChat platform session %s: %s",
-                        webchat_conv_id,
-                        exc,
-                    )
-
         message_id = str(uuid.uuid4())
         turn_id = post_data.get("_turn_id") or new_event_id()
         skip_user_history = bool(post_data.get("_skip_user_history"))
-        saved_user_record = None
-
         message_parts_for_storage = strip_message_parts_path_fields(message_parts)
-        if not skip_user_history:
-            saved_user_record = await self.platform_history_mgr.insert(
-                platform_id=platform_history_id,
-                user_id=webchat_conv_id,
-                content={"type": "user", "message": message_parts_for_storage},
-                sender_id=username,
-                sender_name=username,
-                turn_id=turn_id,
-            )
 
-        if skip_user_history:
-            from sqlmodel import select
-
-            from astrbot.core.db.po import PlatformMessageHistory
-
-            async with self.db.get_db() as db_session:
-                saved_user_record = (
-                    await db_session.execute(
-                        select(PlatformMessageHistory)
-                        .where(
-                            PlatformMessageHistory.turn_id == turn_id,
-                            PlatformMessageHistory.user_id == webchat_conv_id,
-                            PlatformMessageHistory.platform_id == platform_history_id,
-                            PlatformMessageHistory.is_active.is_(True),
-                            PlatformMessageHistory.content["type"].as_string()
-                            == "user",
-                        )
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+        # Keep ownership, session creation and the first message atomic. A
+        # concurrent claimant must never append to another user's session.
+        async with self.db.write() as uow:
+            if platform_history_id == "webchat":
+                session = await uow.platform_sessions.get_or_create(
+                    webchat_conv_id, username
+                )
+                if session.creator != username:
+                    raise ChatServiceError("Permission denied")
+            if skip_user_history:
+                saved_user_record = await uow.message_history.find_user_turn(
+                    platform_history_id, webchat_conv_id, turn_id
+                )
+            else:
+                saved_user_record = await uow.message_history.add(
+                    platform_id=platform_history_id,
+                    user_id=webchat_conv_id,
+                    content={"type": "user", "message": message_parts_for_storage},
+                    sender_id=username,
+                    sender_name=username,
+                    turn_id=turn_id,
+                )
 
         back_queue = webchat_queue_mgr.get_or_create_back_queue(
             message_id,
@@ -1541,7 +1509,8 @@ class ChatService:
         return stream
 
     async def stop_session(self, username: str, session_id: str) -> dict:
-        session = await self.db.get_platform_session_by_id(session_id)
+        async with self.db.read() as uow:
+            session = await uow.platform_sessions.get(session_id)
         if not session:
             raise ChatServiceError(f"Session {session_id} not found")
         if session.creator != username:
@@ -1580,7 +1549,8 @@ class ChatService:
                 tasks.append(run.task)
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        thread_ids = await self.db.delete_webchat_threads_by_parent_session(session_id)
+        async with self.db.write() as uow:
+            thread_ids = await uow.webchat_threads.delete_for_session(session_id)
         await self.delete_threads_by_ids(thread_ids, username)
         await self.conv_mgr.delete_conversations_by_user_id(unified_msg_origin)
 
@@ -1612,13 +1582,15 @@ class ChatService:
         if session.platform_id == "webchat":
             webchat_queue_mgr.remove_queues(session_id)
 
-        await self.db.delete_platform_session(session_id)
+        async with self.db.write() as uow:
+            await uow.platform_sessions.delete(session_id)
         await asyncio.to_thread(
             view_store.delete_session, session.platform_id, session_id
         )
 
     async def delete_webchat_session(self, username: str, session_id: str) -> None:
-        session = await self.db.get_platform_session_by_id(session_id)
+        async with self.db.read() as uow:
+            session = await uow.platform_sessions.get(session_id)
         if not session:
             raise ChatServiceError(f"Session {session_id} not found")
         if session.creator != username:
@@ -1641,7 +1613,8 @@ class ChatService:
         delete_session=None,
     ) -> dict:
         delete_session = delete_session or self.delete_session_internal
-        sessions = await self.db.get_platform_sessions_by_ids(session_ids)
+        async with self.db.read() as uow:
+            sessions = await uow.platform_sessions.get_many(session_ids)
         sessions_by_id = {session.session_id: session for session in sessions}
         deleted_count = 0
         failed_items = []
@@ -1687,7 +1660,8 @@ class ChatService:
 
     async def delete_attachments(self, attachment_ids: list[str]) -> None:
         try:
-            attachments = await self.db.get_attachments(attachment_ids)
+            async with self.db.read() as uow:
+                attachments = await uow.attachments.get_many(attachment_ids)
             for attachment in attachments:
                 if not os.path.exists(attachment.path):
                     continue
@@ -1701,16 +1675,18 @@ class ChatService:
             logger.warning(f"Failed to get attachments: {e}")
 
         try:
-            await self.db.delete_attachments(attachment_ids)
+            async with self.db.write() as uow:
+                await uow.attachments.delete_many(attachment_ids)
         except Exception as e:
             logger.warning(f"Failed to delete attachments: {e}")
 
     async def new_session(self, username: str, platform_id: str) -> dict:
-        session = await self.db.create_platform_session(
-            creator=username,
-            platform_id=platform_id,
-            is_group=0,
-        )
+        async with self.db.write() as uow:
+            session = await uow.platform_sessions.create(
+                creator=username,
+                platform_id=platform_id,
+                is_group=0,
+            )
         return {
             "session_id": session.session_id,
             "platform_id": session.platform_id,
@@ -1724,13 +1700,14 @@ class ChatService:
         return await self.new_session(username, platform_id or "webchat")
 
     async def get_sessions(self, username: str, platform_id: str | None) -> list[dict]:
-        sessions, _ = await self.db.get_platform_sessions_by_creator_paginated(
-            creator=username,
-            platform_id=platform_id,
-            page=1,
-            page_size=100,
-            exclude_project_sessions=True,
-        )
+        async with self.db.read() as uow:
+            sessions = await uow.platform_sessions.list_by_creator(
+                creator=username,
+                platform_id=platform_id,
+                page=1,
+                page_size=100,
+                exclude_project_sessions=True,
+            )
 
         sessions_data = []
         for item in sessions:
@@ -1765,48 +1742,26 @@ class ChatService:
             umo: Authorized session owner, or None for unlinked records.
             running: Whether a request currently prevents editing and retrying.
         """
-        from sqlalchemy import select
-
-        from astrbot.core.db.po import ConversationEvent, ConversationV3
-
         cid = await self.conv_mgr.get_curr_conversation_id(umo) if umo else None
-        turns = {}
-        availability = {}
+        turns: dict[str, str | None] = {}
+        availability: dict[str | None, str] = {}
         if cid:
             turn_ids = list({row["turn_id"] for row in history if row.get("turn_id")})
-            async with self.db.get_db() as session:
-                for start in range(0, len(turn_ids), 400):
-                    result = await session.execute(
-                        select(ConversationEvent.event_id, ConversationEvent.payload)
-                        .join(
-                            ConversationV3,
-                            ConversationEvent.conversation_ref == ConversationV3.id,
-                        )
-                        .where(
-                            ConversationV3.conversation_id == cid,
-                            ConversationEvent.type == "turn.started",
-                            ConversationEvent.event_id.in_(
-                                turn_ids[start : start + 400]
-                            ),
-                        )
-                    )
-                    turns.update(
-                        (event_id, payload["base_leaf_event_id"])
-                        for event_id, payload in result
-                        if isinstance(payload, dict) and "base_leaf_event_id" in payload
-                    )
-            targets = set(turns.values())
-            targets.update(
-                row["context_event_id"]
-                for row in history
-                if row.get("context_event_id")
-            )
-            availability = await self.db.conversation_store.get_context_availability(
-                cid, list(targets)
-            )
+            async with self.db.read(consistent_read=True) as uow:
+                turns = await uow.conversation_events.turn_bases(cid, turn_ids)
+                targets = set(turns.values())
+                targets.update(
+                    row["context_event_id"]
+                    for row in history
+                    if row.get("context_event_id")
+                )
+                availability = await uow.conversation_events.get_context_availability(
+                    cid, list(targets)
+                )
         for row in history:
             role = (row.get("content") or {}).get("type")
             turn_id = row.get("turn_id")
+            base = turns.get(turn_id) if turn_id is not None else None
             for action, eligible, target, linked in (
                 (
                     "fork",
@@ -1814,8 +1769,8 @@ class ChatService:
                     row.get("context_event_id"),
                     bool(row.get("context_event_id")),
                 ),
-                ("edit", role == "user", turns.get(turn_id), turn_id in turns),
-                ("retry", role == "bot", turns.get(turn_id), turn_id in turns),
+                ("edit", role == "user", base, turn_id in turns),
+                ("retry", role == "bot", base, turn_id in turns),
             ):
                 reason = None
                 status = availability.get(target, "missing") if linked else "missing"
@@ -1859,16 +1814,18 @@ class ChatService:
             raise ChatServiceError("page must be at least 1")
         if page_size < 1 or page_size > 1000:
             raise ChatServiceError("page_size must be between 1 and 1000")
-        session = await self.db.get_platform_session_by_id(session_id)
+        async with self.db.read() as uow:
+            session = await uow.platform_sessions.get(session_id)
         if not session:
             raise ChatServiceError(f"Session {session_id} not found")
         if session.creator != username:
             raise ChatServiceError("Permission denied")
         platform_id = session.platform_id
 
-        project_info = await self.db.get_project_by_session(
-            session_id=session_id, creator=username
-        )
+        async with self.db.read() as uow:
+            project_info = await uow.projects.get_by_session(
+                session_id=session_id, creator=username
+            )
         history_ls = await self.platform_history_mgr.get(
             platform_id=platform_id,
             user_id=session_id,
@@ -1879,10 +1836,11 @@ class ChatService:
             platform_id=platform_id,
             user_id=session_id,
         )
-        threads = await self.db.get_webchat_threads_by_parent_session(
-            parent_session_id=session_id,
-            creator=username,
-        )
+        async with self.db.read() as uow:
+            threads = await uow.webchat_threads.list_by_parent(
+                parent_session_id=session_id,
+                creator=username,
+            )
 
         history = [serialize_history_entry(record) for record in history_ls]
         linked = any(
@@ -1945,58 +1903,61 @@ class ChatService:
         except (TypeError, ValueError) as exc:
             raise ChatServiceError("Invalid key: parent_message_id") from exc
 
-        session = await self.db.get_platform_session_by_id(session_id)
-        if not session:
-            raise ChatServiceError(f"Session {session_id} not found")
-        if session.creator != username:
-            raise ChatServiceError("Permission denied")
-
-        parent_record = await self.db.get_platform_message_history_by_id(
-            parent_message_id
-        )
-        if (
-            not parent_record
-            or parent_record.platform_id != session.platform_id
-            or parent_record.user_id != session_id
-        ):
-            raise ChatServiceError("Parent message not found")
-        if not isinstance(parent_record.content, dict):
-            raise ChatServiceError("Invalid parent message content")
-        if parent_record.content.get("type") != "bot":
-            raise ChatServiceError("Only bot messages can create threads")
-
-        source_event_id = parent_record.context_event_id
-        if not source_event_id:
-            raise ChatServiceError("Parent message is not linked to a context event")
-
-        existing = await self.db.get_webchat_thread_by_parent_message_and_text(
-            parent_session_id=session_id,
-            parent_message_id=parent_message_id,
-            selected_text=selected_text,
-            creator=username,
-        )
-        if existing:
-            return serialize_thread(existing)
-
-        thread = await self.db.create_webchat_thread(
-            creator=username,
-            parent_session_id=session_id,
-            parent_message_id=parent_message_id,
-            base_event_id=source_event_id,
-            selected_text=selected_text,
-        )
-        thread_umo = build_thread_unified_msg_origin(username, thread.thread_id)
         try:
-            cid = await self.conv_mgr.fork_conversation(thread_umo, source_event_id)
-            await self.conv_mgr.switch_conversation(thread_umo, cid)
+            async with self.db.write() as uow:
+                session = await uow.platform_sessions.get(session_id)
+                if not session:
+                    raise ChatServiceError(f"Session {session_id} not found")
+                if session.creator != username:
+                    raise ChatServiceError("Permission denied")
+
+                parent_record = await uow.message_history.get(parent_message_id)
+                if (
+                    not parent_record
+                    or parent_record.platform_id != session.platform_id
+                    or parent_record.user_id != session_id
+                ):
+                    raise ChatServiceError("Parent message not found")
+                if not isinstance(parent_record.content, dict):
+                    raise ChatServiceError("Invalid parent message content")
+                if parent_record.content.get("type") != "bot":
+                    raise ChatServiceError("Only bot messages can create threads")
+
+                source_event_id = parent_record.context_event_id
+                if not source_event_id:
+                    raise ChatServiceError(
+                        "Parent message is not linked to a context event"
+                    )
+
+                existing = await uow.webchat_threads.find_by_selection(
+                    parent_session_id=session_id,
+                    parent_message_id=parent_message_id,
+                    selected_text=selected_text,
+                    creator=username,
+                )
+                if existing:
+                    return serialize_thread(existing)
+
+                thread = await uow.webchat_threads.create(
+                    creator=username,
+                    parent_session_id=session_id,
+                    parent_message_id=parent_message_id,
+                    base_event_id=source_event_id,
+                    selected_text=selected_text,
+                )
+                thread_umo = build_thread_unified_msg_origin(username, thread.thread_id)
+                conversation = await uow.conversation_events.create(
+                    umo=thread_umo,
+                    platform_id="webchat",
+                    source_event_id=source_event_id,
+                )
+                await uow.preferences.select_conversation(
+                    thread_umo, conversation.conversation_id
+                )
         except ContextUnavailableError as exc:
-            await self.db.delete_webchat_thread(thread.thread_id)
             raise ChatServiceError(
                 "Historical context has been cleared; this action is unavailable."
             ) from exc
-        except Exception:
-            await self.db.delete_webchat_thread(thread.thread_id)
-            raise
         return serialize_thread(thread)
 
     async def create_thread_from_dashboard_payload(
@@ -2007,7 +1968,8 @@ class ChatService:
         return await self.create_thread(username, self._dashboard_payload(payload))
 
     async def get_thread(self, username: str, thread_id: str) -> dict:
-        thread = await self.db.get_webchat_thread_by_id(thread_id)
+        async with self.db.read() as uow:
+            thread = await uow.webchat_threads.get(thread_id)
         if not thread:
             raise ChatServiceError(f"Thread {thread_id} not found")
         if thread.creator != username:
@@ -2049,7 +2011,8 @@ class ChatService:
         if not thread_id:
             raise ChatServiceError("Missing key: thread_id")
 
-        thread = await self.db.get_webchat_thread_by_id(thread_id)
+        async with self.db.read() as uow:
+            thread = await uow.webchat_threads.get(thread_id)
         if not thread:
             raise ChatServiceError(f"Thread {thread_id} not found")
         if thread.creator != username:
@@ -2085,13 +2048,15 @@ class ChatService:
         )
 
     async def delete_thread(self, username: str, thread_id: str) -> dict:
-        thread = await self.db.get_webchat_thread_by_id(thread_id)
+        async with self.db.read() as uow:
+            thread = await uow.webchat_threads.get(thread_id)
         if not thread:
             raise ChatServiceError(f"Thread {thread_id} not found")
         if thread.creator != username:
             raise ChatServiceError("Permission denied")
 
-        await self.db.delete_webchat_thread(thread_id)
+        async with self.db.write() as uow:
+            await uow.webchat_threads.delete(thread_id)
         await self.delete_threads_by_ids([thread_id], username)
         return {"thread_id": thread_id}
 
@@ -2123,13 +2088,13 @@ class ChatService:
         except (TypeError, ValueError) as exc:
             raise ChatServiceError(str(exc)) from exc
 
-        session = await self.db.get_platform_session_by_id(session_id)
-        if not session:
-            raise ChatServiceError(f"Session {session_id} not found")
-        if session.creator != username:
-            raise ChatServiceError("Permission denied")
-
-        record = await self.db.get_platform_message_history_by_id(message_id)
+        async with self.db.read(consistent_read=True) as uow:
+            session = await uow.platform_sessions.get(session_id)
+            if not session:
+                raise ChatServiceError(f"Session {session_id} not found")
+            if session.creator != username:
+                raise ChatServiceError("Permission denied")
+            record = await uow.message_history.get(message_id)
         if not record:
             raise ChatServiceError(f"Message {message_id} not found")
         if record.platform_id != session.platform_id or record.user_id != session_id:
@@ -2145,28 +2110,30 @@ class ChatService:
             raise ChatServiceError("Stop the active run before editing")
         umo = build_webchat_unified_msg_origin(session)
         conversation_id = await self.conv_mgr.get_curr_conversation_id(umo)
-        snapshot = (
-            await self.db.conversation_store.read(conversation_id)
-            if conversation_id
-            else None
-        )
+        if not conversation_id:
+            raise ChatServiceError("Conversation not found")
+        async with self.db.read(consistent_read=True) as uow:
+            snapshot = await uow.conversation_events.read(
+                conversation_id, include_history=False
+            )
         if snapshot is None:
             raise ChatServiceError("Conversation not found")
         try:
-            replacement = await self.db.conversation_store.rewind_webchat(
-                conversation_id,
-                message_id,
-                content=content,
-                expected_head=snapshot.revision.head_seq,
-                expected_leaf=snapshot.revision.leaf_event_id,
-            )
+            async with self.db.write() as uow:
+                replacement = await uow.conversation_events.rewind_webchat(
+                    conversation_id,
+                    message_id,
+                    content=content,
+                    expected_head=snapshot.revision.head_seq,
+                    expected_leaf=snapshot.revision.leaf_event_id,
+                )
+                await uow.platform_sessions.update(session_id=session_id)
         except ContextUnavailableError as exc:
             raise ChatServiceError(
                 "Historical context has been cleared; this action is unavailable."
             ) from exc
         except ValueError as exc:
             raise ChatServiceError(str(exc)) from exc
-        await self.db.update_platform_session(session_id=session_id)
         return {
             "message": serialize_history_entry(replacement),
             "needs_regenerate": True,
@@ -2197,13 +2164,13 @@ class ChatService:
         except (TypeError, ValueError) as exc:
             raise ChatServiceError("Invalid key: message_id") from exc
 
-        session = await self.db.get_platform_session_by_id(session_id)
-        if not session:
-            raise ChatServiceError(f"Session {session_id} not found")
-        if session.creator != username:
-            raise ChatServiceError("Permission denied")
-
-        target_record = await self.db.get_platform_message_history_by_id(message_id)
+        async with self.db.read(consistent_read=True) as uow:
+            session = await uow.platform_sessions.get(session_id)
+            if not session:
+                raise ChatServiceError(f"Session {session_id} not found")
+            if session.creator != username:
+                raise ChatServiceError("Permission denied")
+            target_record = await uow.message_history.get(message_id)
         if not target_record:
             raise ChatServiceError(f"Message {message_id} not found")
         if (
@@ -2220,20 +2187,25 @@ class ChatService:
             raise ChatServiceError("Stop the active run before regenerating")
         umo = build_webchat_unified_msg_origin(session)
         conversation_id = await self.conv_mgr.get_curr_conversation_id(umo)
-        snapshot = (
-            await self.db.conversation_store.read(conversation_id)
-            if conversation_id
-            else None
-        )
+        if not conversation_id:
+            raise ChatServiceError("Conversation not found")
+        async with self.db.read(consistent_read=True) as uow:
+            snapshot = await uow.conversation_events.read(
+                conversation_id, include_history=False
+            )
         if snapshot is None:
             raise ChatServiceError("Conversation not found")
         try:
-            replacement = await self.db.conversation_store.rewind_webchat(
-                conversation_id,
-                message_id,
-                expected_head=snapshot.revision.head_seq,
-                expected_leaf=snapshot.revision.leaf_event_id,
-            )
+            async with self.db.write() as uow:
+                replacement = await uow.conversation_events.rewind_webchat(
+                    conversation_id,
+                    message_id,
+                    expected_head=snapshot.revision.head_seq,
+                    expected_leaf=snapshot.revision.leaf_event_id,
+                )
+                if not isinstance(replacement.content, dict):
+                    raise ChatServiceError("Invalid message content")
+                parts = replacement.content.get("message", [])
         except ContextUnavailableError as exc:
             raise ChatServiceError(
                 "Historical context has been cleared; this action is unavailable."
@@ -2242,7 +2214,7 @@ class ChatService:
             raise ChatServiceError(str(exc)) from exc
         return {
             "session_id": session_id,
-            "message": replacement.content.get("message", []),
+            "message": parts,
             "flags": resolve_webchat_request_flags(data),
             "locale": data.get("locale"),
             "selected_provider": data.get("selected_provider"),
@@ -2267,16 +2239,18 @@ class ChatService:
         session_id: str,
         display_name,
     ) -> dict:
-        session = await self.db.get_platform_session_by_id(session_id)
+        async with self.db.read() as uow:
+            session = await uow.platform_sessions.get(session_id)
         if not session:
             raise ChatServiceError(f"Session {session_id} not found")
         if session.creator != username:
             raise ChatServiceError("Permission denied")
 
-        await self.db.update_platform_session(
-            session_id=session_id,
-            display_name=display_name,
-        )
+        async with self.db.write() as uow:
+            await uow.platform_sessions.update(
+                session_id=session_id,
+                display_name=display_name,
+            )
         return {}
 
     async def update_session_display_name_from_dashboard_payload(

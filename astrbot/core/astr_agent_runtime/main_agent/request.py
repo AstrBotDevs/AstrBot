@@ -20,7 +20,7 @@ from astrbot.core.agent_input import (
 from astrbot.core.agent_input import (
     matches_provider_wake_prefix as matches_provider_wake_prefix,
 )
-from astrbot.core.db.po import ConversationRead
+from astrbot.core.db.models import ConversationRead
 from astrbot.core.llm_error_messages import LLM_ERROR_MESSAGE_EXTRA_KEY
 from astrbot.core.message.components import File, Image, Record, Reply, Video
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
@@ -318,10 +318,10 @@ async def _get_session_conv(
     cid = await conv_mgr.get_curr_conversation_id(umo)
     if not cid:
         cid = await conv_mgr.new_conversation(umo, event.get_platform_id())
-    conversation = await conv_mgr.db.get_conversation_by_id(cid)
+    conversation = await conv_mgr.get_conversation_record(cid)
     if not conversation:
         cid = await conv_mgr.new_conversation(umo, event.get_platform_id())
-        conversation = await conv_mgr.db.get_conversation_by_id(cid)
+        conversation = await conv_mgr.get_conversation_record(cid)
     if not conversation:
         raise RuntimeError("无法创建新的对话。")
     return conversation
@@ -381,7 +381,7 @@ async def prepare_request(
     if not explicit:
         if req.conversation is not None:
             conversation = (
-                await plugin_context.conversation_manager.db.get_conversation_by_id(
+                await plugin_context.conversation_manager.get_conversation_record(
                     req.conversation.cid
                 )
             )

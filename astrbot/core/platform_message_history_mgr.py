@@ -1,11 +1,11 @@
-from astrbot.core.db import BaseDatabase
-from astrbot.core.db.po import PlatformMessageHistory
+from astrbot.core.db import Database
+from astrbot.core.db.models import PlatformMessageHistory
 from astrbot.core.message.components import ComponentType
 from astrbot.core.message.message_event_result import MessageChain
 
 
 class PlatformMessageHistoryManager:
-    def __init__(self, db_helper: BaseDatabase) -> None:
+    def __init__(self, db_helper: Database) -> None:
         self.db = db_helper
 
     async def insert(
@@ -19,15 +19,16 @@ class PlatformMessageHistoryManager:
         max_messages: int | None = None,
     ) -> PlatformMessageHistory:
         """Insert a new platform message history record."""
-        return await self.db.insert_platform_message_history(
-            platform_id=platform_id,
-            user_id=user_id,
-            content=content,
-            sender_id=sender_id,
-            sender_name=sender_name,
-            turn_id=turn_id,
-            max_messages=max_messages,
-        )
+        async with self.db.write() as uow:
+            return await uow.message_history.add(
+                platform_id=platform_id,
+                user_id=user_id,
+                content=content,
+                sender_id=sender_id,
+                sender_name=sender_name,
+                turn_id=turn_id,
+                max_messages=max_messages,
+            )
 
     async def insert_message_chain(
         self,
@@ -113,12 +114,13 @@ class PlatformMessageHistoryManager:
         page_size: int = 200,
     ) -> list[PlatformMessageHistory]:
         """Get platform message history for a specific user."""
-        history = await self.db.get_platform_message_history(
-            platform_id=platform_id,
-            user_id=user_id,
-            page=page,
-            page_size=page_size,
-        )
+        async with self.db.read() as uow:
+            history = await uow.message_history.list_messages(
+                platform_id=platform_id,
+                user_id=user_id,
+                page=page,
+                page_size=page_size,
+            )
         history.reverse()
         return history
 
@@ -132,20 +134,22 @@ class PlatformMessageHistoryManager:
         Returns:
             Number of matching history rows.
         """
-        return await self.db.count_platform_message_history(
-            platform_id=platform_id,
-            user_id=user_id,
-        )
+        async with self.db.read() as uow:
+            return await uow.message_history.count(
+                platform_id=platform_id,
+                user_id=user_id,
+            )
 
     async def delete(
         self, platform_id: str, user_id: str, offset_sec: int = 86400
     ) -> None:
         """Delete platform message history records older than the specified offset."""
-        await self.db.delete_platform_message_offset(
-            platform_id=platform_id,
-            user_id=user_id,
-            offset_sec=offset_sec,
-        )
+        async with self.db.write() as uow:
+            await uow.message_history.delete_recent(
+                platform_id=platform_id,
+                user_id=user_id,
+                offset_sec=offset_sec,
+            )
 
     async def update(
         self,
@@ -154,12 +158,14 @@ class PlatformMessageHistoryManager:
         turn_id: str | None = None,
     ) -> None:
         """Update a platform message history record."""
-        await self.db.update_platform_message_history(
-            message_id=message_id,
-            content=content,
-            turn_id=turn_id,
-        )
+        async with self.db.write() as uow:
+            await uow.message_history.update(
+                message_id=message_id,
+                content=content,
+                turn_id=turn_id,
+            )
 
     async def delete_by_id(self, message_id: int) -> None:
         """Delete a platform message history record by ID."""
-        await self.db.delete_platform_message_history_by_id(message_id)
+        async with self.db.write() as uow:
+            await uow.message_history.delete(message_id)

@@ -332,7 +332,7 @@ class NativeAgentSession(AgentSession):
             Detached canonical model messages.
         """
         conversation = (
-            await self.runtime.context.conversation_manager.db.get_conversation_by_id(
+            await self.runtime.context.conversation_manager.get_conversation_record(
                 self.id
             )
         )

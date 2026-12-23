@@ -6,36 +6,22 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from astrbot.core.platform_message_history_mgr import PlatformMessageHistoryManager
 from astrbot.dashboard.api.chat import resume_chat_run
 from astrbot.dashboard.services import chat_service
 from astrbot.dashboard.services.chat_service import ChatService, ChatServiceError
 
 
 @pytest.fixture
-def chat_service_instance(monkeypatch, tmp_path):
+def chat_service_instance(monkeypatch, tmp_path, database):
     """Create a ChatService with isolated persistence dependencies."""
     monkeypatch.setattr(chat_service, "get_astrbot_data_path", lambda: str(tmp_path))
-    platform_history_mgr = Mock()
-    platform_history_mgr.insert = AsyncMock(
-        return_value=SimpleNamespace(
-            id=1,
-            created_at=datetime.now(UTC),
-        )
-    )
     core_lifecycle = SimpleNamespace(
         conversation_manager=Mock(),
-        platform_message_history_manager=platform_history_mgr,
+        platform_message_history_manager=PlatformMessageHistoryManager(database),
         umop_config_router=Mock(),
     )
-    db = Mock()
-    db.get_platform_session_by_id = AsyncMock(
-        return_value=SimpleNamespace(
-            session_id="existing-session",
-            creator="alice",
-        )
-    )
-    db.create_platform_session = AsyncMock()
-    service = ChatService(db, core_lifecycle)
+    service = ChatService(database, core_lifecycle)
     service.build_user_message_parts = AsyncMock(
         return_value=[{"type": "plain", "text": "hello"}]
     )
@@ -54,7 +40,6 @@ async def test_chat_stream_creates_missing_webchat_platform_session(
 ):
     service = chat_service_instance
     session_id = "missing-platform-session"
-    service.db.get_platform_session_by_id.return_value = None
 
     stream = await service.build_chat_stream(
         "alice",
@@ -63,13 +48,14 @@ async def test_chat_stream_creates_missing_webchat_platform_session(
     run = next(iter(service.chat_runs.values()))
 
     try:
-        service.db.get_platform_session_by_id.assert_awaited_once_with(session_id)
-        service.db.create_platform_session.assert_awaited_once_with(
-            creator="alice",
-            platform_id="webchat",
-            session_id=session_id,
-            is_group=0,
-        )
+        async with service.db.read() as uow:
+            session = await uow.platform_sessions.get(session_id)
+            assert await uow.message_history.count("webchat", session_id) == 1
+        assert session is not None
+        assert session.creator == "alice"
+        assert session.platform_id == "webchat"
+        assert session.session_id == session_id
+        assert session.is_group == 0
     finally:
         await stream.aclose()
         if run.task and not run.task.done():
@@ -95,10 +81,8 @@ async def test_chat_stream_rejects_session_owned_by_another_user(
     chat_service_instance,
 ):
     service = chat_service_instance
-    service.db.get_platform_session_by_id.return_value = SimpleNamespace(
-        session_id="alice-session",
-        creator="alice",
-    )
+    async with service.db.write() as uow:
+        await uow.platform_sessions.create(creator="alice", session_id="alice-session")
 
     with pytest.raises(ChatServiceError, match="Permission denied"):
         await service.build_chat_stream(
@@ -106,10 +90,47 @@ async def test_chat_stream_rejects_session_owned_by_another_user(
             {"message": "canary", "session_id": "alice-session"},
         )
 
-    service.db.create_platform_session.assert_not_awaited()
-    history_mgr = service.core_lifecycle.platform_message_history_manager
-    history_mgr.insert.assert_not_awaited()
+    async with service.db.read() as uow:
+        session = await uow.platform_sessions.get("alice-session")
+        assert session is not None and session.creator == "alice"
+        assert await uow.platform_sessions.list_by_creator(creator="bob") == []
+        assert await uow.message_history.count("webchat", "alice-session") == 0
     assert not service.chat_runs
+
+
+@pytest.mark.asyncio
+async def test_concurrent_first_messages_cannot_share_a_session_across_owners(
+    chat_service_instance,
+):
+    service = chat_service_instance
+    session_id = "concurrent-first-message"
+    results = await asyncio.gather(
+        *(
+            service.build_chat_stream(
+                name, {"message": "hello", "session_id": session_id}
+            )
+            for name in ("alice", "bob")
+        ),
+        return_exceptions=True,
+    )
+    try:
+        errors = [result for result in results if isinstance(result, BaseException)]
+        assert len(errors) == 1 and isinstance(errors[0], ChatServiceError)
+        assert str(errors[0]) == "Permission denied"
+        async with service.db.read() as uow:
+            session = await uow.platform_sessions.get(session_id)
+            messages = await uow.message_history.list_messages("webchat", session_id)
+        assert session is not None
+        assert [message.sender_id for message in messages] == [session.creator]
+    finally:
+        for result in results:
+            if not isinstance(result, BaseException):
+                await result.aclose()
+        tasks = [run.task for run in service.chat_runs.values() if run.task]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        chat_service.webchat_queue_mgr.remove_queues(session_id)
 
 
 @pytest.mark.asyncio

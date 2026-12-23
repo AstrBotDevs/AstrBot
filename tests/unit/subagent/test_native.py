@@ -6,12 +6,34 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from PIL import Image as PILImage
+from sqlalchemy.exc import IntegrityError
 
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.subagents.caller import DelegatedAgentInput
 from astrbot.core.astr_agent_runtime.subagents.store import AgentState
 from astrbot.core.message.components import Image
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
+
+
+@pytest.mark.asyncio
+async def test_failed_native_registration_keeps_the_existing_conversation(
+    environment, monkeypatch
+):
+    env = environment
+    history = [{"role": "user", "content": "keep this history"}]
+    main = await env.db.create_conversation(env.scope.umo, "test", content=history)
+    session = SimpleNamespace(id=main.conversation_id, close=AsyncMock())
+    monkeypatch.setattr(env.native, "open_session", AsyncMock(return_value=session))
+
+    with pytest.raises(IntegrityError):
+        await env.service.spawn(env.root, [{"type": "plain", "text": "Task"}])
+
+    restored = await env.db.get_conversation_by_id(main.conversation_id)
+    assert restored is not None
+    assert restored.content == history
+    assert not env.store.agents
+    async with env.db.read() as uow:
+        assert await uow.preferences.list_entries(scope="subagent_session") == []
 
 
 @pytest.mark.asyncio

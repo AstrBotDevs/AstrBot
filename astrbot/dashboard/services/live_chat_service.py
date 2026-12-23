@@ -9,14 +9,15 @@ import time
 import uuid
 import wave
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 import jwt
 from starlette.websockets import WebSocketDisconnect
 
 from astrbot import logger
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
+from astrbot.core.db import Database
 from astrbot.core.platform.sources.webchat.message_parts_helper import (
+    WebChatAttachments,
     build_webchat_message_parts,
     create_attachment_part_from_existing_file,
 )
@@ -121,11 +122,11 @@ class LiveChatSession:
 class LiveChatService:
     def __init__(
         self,
-        db: Any,
+        db: Database,
         core_lifecycle: AstrBotCoreLifecycle,
         chat_service: ChatService,
     ) -> None:
-        self.db = db
+        self.attachments = WebChatAttachments(db)
         self.chat_service = chat_service
         self.core_lifecycle = core_lifecycle
         self.config = core_lifecycle.astrbot_config
@@ -279,7 +280,7 @@ class LiveChatService:
         return await create_attachment_part_from_existing_file(
             filename,
             attach_type=attach_type,
-            insert_attachment=self.db.insert_attachment,
+            insert_attachment=self.attachments.create,
             attachments_dir=self.attachments_dir,
             fallback_dirs=[self.webchat_img_dir],
             display_name=display_name,
@@ -623,7 +624,7 @@ class LiveChatService:
     async def build_chat_message_parts(self, message: list[dict]) -> list[dict]:
         return await build_webchat_message_parts(
             message,
-            get_attachment_by_id=self.db.get_attachment_by_id,
+            get_attachment_by_id=self.attachments.get,
             strict=False,
         )
 

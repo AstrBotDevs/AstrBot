@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from astrbot.core import logger
-from astrbot.core.db import BaseDatabase
+from astrbot.core.db import Database
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.context import Context
@@ -30,7 +30,7 @@ async def resolve_workspace_path(umo: str, plugin_context: Context) -> Path:
         Path(get_astrbot_workspaces_path()) / normalize_umo_for_workspace(umo)
     ).resolve(strict=False)
     db = getattr(plugin_context, "_db", None)
-    if not isinstance(db, BaseDatabase):
+    if not isinstance(db, Database):
         return fallback_root
     try:
         return await resolve_workspace_root_for_umo(umo, db)
