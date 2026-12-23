@@ -319,7 +319,8 @@ class PlatformManager:
                     platform.record_error(error_msg, tb_str)
             else:
                 # run() returned on its own, so the adapter is no longer running.
-                if platform:
+                # Keep an ERROR the adapter recorded before returning.
+                if platform and platform.status == PlatformStatus.RUNNING:
                     platform.status = PlatformStatus.STOPPED
 
     async def reload(self, platform_config: dict) -> None:
