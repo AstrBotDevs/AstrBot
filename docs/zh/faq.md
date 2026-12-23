@@ -9,7 +9,7 @@
 
 ### 首次登录的默认账号和随机密码
 
-首次启动时，WebUI 的默认账号为 `astrbot`，默认密码会随机生成，不会写死为固定值。请在启动日志中查找以下内容并使用日志中的随机初始密码登录：
+WebUI 的默认用户名是 `astrbot`。如果部署时没有预设密码，AstrBot 会在首次启动时生成随机初始密码。启动日志示例如下。
 
 ```text
 [00:27:40.590] [Core] [INFO] [dashboard.server:523]:
@@ -24,7 +24,7 @@
 Set dashboard.host in data/cmd_config.json to enable remote access.
 ```
 
-其中的 `UiYVpZxnW8k22IWqf0ru5pOy` 就是默认密码。在使用默认密码登录后，会自动进入设置账户环节。
+请使用自己实例的初始密码登录，然后按提示[设置管理员账号和新密码](./use/webui.md#登录与首次引导)。
 
 ### 管理面板的密码忘记了
 
@@ -149,7 +149,9 @@ astrbot password
 
 ### 没有权限操作管理员指令
 
-1. `/name, /provider, /dashboard_update, /op, /deop, /persona, /llm, /plugin, /model, /groupnew` 等是默认的管理员指令。可以通过 `/sid` 指令得到用户的 ID，然后在 `配置文件` 中选择机器人使用的配置文件，在 `访问控制 → 管理员 → 管理员 ID` 中添加该 ID，并点击右下角的 `保存配置`。
+内置指令 `/name`、`/provider`、`/dashboard_update` 需要管理员权限。安装 `builtin_commands_extension` 后，`/op`、`/deop`、`/persona`、`/llm`、`/model`、`/groupnew` 和 `/plugin on`、`/plugin off`、`/plugin get` 等也需要管理员权限。`/plugin ls` 和 `/plugin help` 默认对普通用户开放。
+
+如需添加管理员，用 `/sid` 获取用户 ID，在 **配置文件** 中选择机器人使用的配置文件，进入 **访问控制 → 管理员 → 管理员 ID**，添加该 ID 并点击 **保存配置**。
 
 ### 本地渲染 Markdown 图片（t2i）时中文乱码
 
@@ -157,14 +159,14 @@ astrbot password
 
 推荐 [Maple Mono](https://github.com/subframe7536/maple-font) 字体。
 
-### API 返回的 completion 无法解析
+### API 返回的 completion 无法解析（LLM 返回 `<empty content>`）
 
 这是由于供应商的 API 返回了空文本，尝试以下步骤：
 
 1. 检查 API Key 是否仍然有效
 2. 检查是否达到 API 调用限制或配额
 3. 检查网络连接
-4. 尝试 `reset`
+4. 尝试 `/reset`
 5. 降低最大对话次数设置
 6. 切换使用同一供应商的其他模型，或不同供应商的模型
 

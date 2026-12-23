@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
 from astrbot.api.message_components import ActionRow, At, Image, Plain
+from astrbot.core.platform.streaming import collect_stream
 
 from .wecomai_api import WecomAIBotAPIClient
 from .wecomai_buttons import build_wecom_button_card
@@ -338,9 +339,8 @@ class WecomAIBotMessageEvent(AstrMessageEvent):
             pending_response.get("callback_params", {}).get("button_interaction")
             == "true"
         ):
-            merged_chain = MessageChain([])
-            async for chain in generator:
-                merged_chain.chain.extend(chain.chain)
+            # Button callbacks require an update even on empty streams ("Done" card).
+            merged_chain = await collect_stream(generator) or MessageChain([])
             await self.send(merged_chain)
             return
 
@@ -351,11 +351,9 @@ class WecomAIBotMessageEvent(AstrMessageEvent):
             and req_id
         ):
             if self.only_use_webhook_url_to_send and self.webhook_client:
-                merged_chain = MessageChain([])
-                async for chain in generator:
-                    merged_chain.chain.extend(chain.chain)
-                merged_chain.squash_plain()
-                await self.webhook_client.send_message_chain(merged_chain)
+                merged_chain = await collect_stream(generator)
+                if merged_chain is not None:
+                    await self.webhook_client.send_message_chain(merged_chain)
                 await self.long_connection_sender(
                     req_id,
                     {
@@ -367,7 +365,7 @@ class WecomAIBotMessageEvent(AstrMessageEvent):
                         },
                     },
                 )
-                await super().send_streaming(generator, use_fallback)
+                self._record_streaming_send()
                 return
 
             increment_plain = ""
@@ -432,17 +430,15 @@ class WecomAIBotMessageEvent(AstrMessageEvent):
                     },
                 }
             await self.long_connection_sender(req_id, body)
-            await super().send_streaming(generator, use_fallback)
+            self._record_streaming_send()
             return
 
         if self.only_use_webhook_url_to_send and self.webhook_client:
-            merged_chain = MessageChain([])
-            async for chain in generator:
-                merged_chain.chain.extend(chain.chain)
-            merged_chain.squash_plain()
-            await self.webhook_client.send_message_chain(merged_chain)
+            merged_chain = await collect_stream(generator)
+            if merged_chain is not None:
+                await self.webhook_client.send_message_chain(merged_chain)
             await self._mark_stream_complete(stream_id)
-            await super().send_streaming(generator, use_fallback)
+            self._record_streaming_send()
             return
 
         # 企业微信智能机器人不支持增量发送，因此我们需要在这里将增量内容累积起来，按间隔推送
@@ -514,4 +510,4 @@ class WecomAIBotMessageEvent(AstrMessageEvent):
                 "session_id": stream_id,
             },
         )
-        await super().send_streaming(generator, use_fallback)
+        self._record_streaming_send()

@@ -47,6 +47,7 @@ from astrbot.dashboard.services.plugin_service import (
     PluginServiceError,
 )
 from astrbot.dashboard.services.skills_service import SkillArchive, SkillsServiceError
+from astrbot.dashboard.services.update_service import UpdateServiceError
 
 JWT_SECRET = "fastapi-v1-test-secret-with-32-bytes"
 
@@ -732,6 +733,7 @@ def fake_core_lifecycle():
     return SimpleNamespace(
         astrbot_config=config,
         astrbot_updater=FakeAstrBotUpdater(),
+        pip_installer=SimpleNamespace(install=AsyncMock()),
         start_time=1234567890,
         astrbot_config_mgr=SimpleNamespace(
             confs={"default": config}, default_conf=config
@@ -806,6 +808,29 @@ def _jwt_headers() -> dict[str, str]:
         algorithm="HS256",
     )
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.mark.asyncio
+async def test_dashboard_demo_mode_applies_to_all_mutation_guards(
+    monkeypatch, fake_core_lifecycle, fake_db
+):
+    monkeypatch.setenv("DEMO_MODE", " T ")
+    app = create_dashboard_asgi_app(
+        core_lifecycle=fake_core_lifecycle, db=fake_db, jwt_secret=JWT_SECRET
+    )
+    monkeypatch.delenv("DEMO_MODE")
+    services = app.state.services
+
+    account = await services.auth.edit_account({})
+    assert account.status == "error" and "demo mode" in account.message
+    with pytest.raises(PluginServiceError, match="demo mode"):
+        await services.plugins.set_plugin_enabled({"name": "demo"}, enabled=False)
+    with pytest.raises(SkillsServiceError, match="demo mode"):
+        await services.skills.upload_skill(None)
+    with pytest.raises(stat_service.StatServiceError, match="demo mode"):
+        await services.stats.restart_core()
+    with pytest.raises(UpdateServiceError, match="demo mode"):
+        await services.updates.install_pip_package({"package": "demo"})
 
 
 @pytest.mark.asyncio
@@ -4047,7 +4072,7 @@ async def test_v1_platform_logo_refreshes_stale_tokens_and_supports_repeated_rea
         support_streaming_message=False,
         support_proactive_message=False,
     )
-    monkeypatch.setattr(file_token_service, "staged_files", {})
+    monkeypatch.setattr(file_token_service._default_service, "staged_files", {})
     monkeypatch.setattr(config_service, "platform_registry", [platform])
     monkeypatch.setitem(config_service.platform_cls_map, platform.name, FakePlatform)
     monkeypatch.setattr(
@@ -4112,7 +4137,7 @@ async def test_v1_plugin_logo_supports_repeated_reads(
 ):
     logo_file = tmp_path / "logo.png"
     PILImage.new("RGB", (1, 1), "red").save(logo_file)
-    monkeypatch.setattr(file_token_service, "staged_files", {})
+    monkeypatch.setattr(file_token_service._default_service, "staged_files", {})
     plugin_service = asgi_app.state.services.plugins
     plugin = SimpleNamespace(logo_path=str(logo_file))
     logo_url = await plugin_service.resolve_plugin_logo_url(
@@ -4798,7 +4823,7 @@ async def test_v1_log_export_packs_log_files_and_memory_logs(
 async def test_diagnostic_export_time_range_filters_logs_and_persisted_traces(
     monkeypatch, tmp_path, asgi_app, asgi_client, redact
 ):
-    from astrbot.core.utils.trace_store import TraceStore
+    from astrbot.core.utils.trace_store import TraceConfig, TraceStore
 
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
     service = asgi_app.state.services.logs
@@ -4827,7 +4852,7 @@ async def test_diagnostic_export_time_range_filters_logs_and_persisted_traces(
     service.log_broker.log_cache.append({"type": "trace", "time": base + 1, "data": "selected"})
     path = logs_dir / "traces.db"
     service.config["trace_db_path"] = str(path)
-    store = TraceStore(path, {"trace_db_max_mb": 8})
+    store = TraceStore(TraceConfig(db_path=path, max_mb=8))
     monkeypatch.setattr(
         "astrbot.dashboard.services.log_service.get_trace_store", lambda *_: store
     )
@@ -5259,12 +5284,39 @@ async def test_diagnostic_export_redaction_failure_is_closed_and_unlocks(
 
 
 @pytest.mark.asyncio
+async def test_v1_trace_toggle_preserves_startup_storage(
+    asgi_client, asgi_app, monkeypatch
+):
+    """Start and pause recording without applying pending database settings."""
+    from astrbot.core.utils import trace_store
+
+    config = asgi_app.state.services.logs.config
+    monkeypatch.setattr(config, "save_config", lambda: None)
+    monkeypatch.setattr(trace_store, "_trace_config", trace_store.TraceConfig())
+    monkeypatch.setattr(trace_store, "_store", None)
+    config["trace_db_path"] = "pending.db"
+    for enabled in (True, False):
+        response = await asgi_client.put(
+            "/api/v1/trace/settings",
+            headers=_jwt_headers(),
+            json={"trace_enable": enabled},
+        )
+        assert response.status_code == 200
+        assert config["trace_enable"] is enabled
+        assert trace_store.is_trace_enabled() is enabled
+        assert trace_store.get_trace_config() == trace_store.TraceConfig(
+            enabled=enabled
+        )
+        assert trace_store._store is None
+
+
+@pytest.mark.asyncio
 async def test_v1_persistent_trace_routes(asgi_client, asgi_app, monkeypatch, tmp_path):
     """Verify durable history/detail validation and dashboard authentication."""
-    from astrbot.core.utils.trace_store import TraceStore
+    from astrbot.core.utils.trace_store import TraceConfig, TraceStore
     from astrbot.dashboard.services import log_service
 
-    store = TraceStore(tmp_path / "traces.db", {"trace_db_max_mb": 8})
+    store = TraceStore(TraceConfig(db_path=tmp_path / "traces.db", max_mb=8))
     monkeypatch.setattr(log_service, "get_trace_store", lambda *_: store)
     stamp = str(time.time_ns())
     trace_id = "a" * 32
