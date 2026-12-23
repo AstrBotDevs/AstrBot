@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { ref, watch, computed } from 'vue';
 import { changelogApi, statsApi } from '@/api/v1';
 import { useI18n } from '@/i18n/composables';
@@ -150,11 +151,14 @@ getCurrentVersion();
             v-model="selectedVersion"
             :items="availableVersions"
             :label="t('core.navigation.changelogDialog.selectVersion')"
-            :loading="loadingVersions"
+            :aria-busy="loadingVersions"
             variant="outlined"
             density="compact"
             @update:model-value="onVersionChange"
           >
+            <template v-if="loadingVersions" #append-inner>
+              <LoadingState variant="inline" />
+            </template>
             <template v-slot:item="{ item, props }">
               <v-list-item v-bind="props" :title="`v${item.value}`">
                 <template v-slot:append v-if="item.value === changelogVersion">
@@ -172,8 +176,8 @@ getCurrentVersion();
         
         <!-- 更新日志内容 -->
         <div class="overflow-y-auto" style="max-height: 70vh">
-          <div v-if="changelogLoading" class="text-center py-8">
-            <v-progress-circular indeterminate color="primary"></v-progress-circular>
+          <div v-if="changelogLoading" class="text-center pb-6">
+            <LoadingState />
             <div class="mt-4">{{ t('core.navigation.changelogDialog.loading') }}</div>
           </div>
           <v-alert v-else-if="changelogError" type="error" variant="tonal" border="start">

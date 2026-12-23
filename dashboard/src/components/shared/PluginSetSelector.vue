@@ -1,6 +1,6 @@
 <template>
   <div v-if="inline" class="inline-plugin-selector">
-    <v-progress-linear v-if="loading" indeterminate color="primary" />
+    <LoadingState v-if="loading" />
 
     <template v-else-if="pluginList.length > 0">
       <div class="inline-plugin-selector__toolbar d-flex align-center justify-space-between">
@@ -94,7 +94,7 @@
       </v-card-title>
       
       <v-card-text class="pa-4">
-        <v-progress-linear v-if="loading" indeterminate color="primary"></v-progress-linear>
+        <LoadingState v-if="loading" />
         
         <div v-if="!loading">
           <!-- 预设选项 -->
@@ -170,6 +170,7 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref, computed, onMounted, watch } from 'vue'
 import { pluginApi } from '@/api/v1'
 import { useModuleI18n } from '@/i18n/composables'

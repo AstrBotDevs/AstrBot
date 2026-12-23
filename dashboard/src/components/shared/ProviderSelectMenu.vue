@@ -26,7 +26,7 @@
       </template>
 
       <v-card class="provider-menu-card" elevation="0">
-        <div class="provider-menu-body">
+        <div class="provider-menu-body position-relative">
           <div class="d-flex align-center ga-2 mb-2">
             <v-menu
               v-if="providerSources.length > 1"
@@ -92,12 +92,7 @@
             />
           </div>
 
-          <v-progress-linear
-            v-if="loadingProviders"
-            indeterminate
-            color="primary"
-            class="provider-loading"
-          />
+          <LoadingState v-if="loadingProviders" variant="overlay" />
 
           <div
             v-if="multiple && selectedProviderIds.length > 0"
@@ -457,6 +452,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { useDisplay } from "vuetify";
 import { providerApi } from "@/api/v1";
@@ -1078,10 +1074,6 @@ defineExpose({ getCurrentSelection });
 .provider-search :deep(.v-field .v-field__outline) {
   --v-field-border-opacity: 1;
   color: rgba(var(--v-theme-on-surface), 0.16);
-}
-
-.provider-loading {
-  margin: var(--astrbot-space-1-5) 0;
 }
 
 .selected-provider-section {

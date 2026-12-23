@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import AuthSetup from '../authForms/AuthSetup.vue';
 import AuthAppearanceControls from './AuthAppearanceControls.vue';
 import { onBeforeUnmount, onMounted, ref } from 'vue';
@@ -41,7 +42,7 @@ onMounted(async () => {
 
 <template>
   <div class="setup-page-container d-flex align-center justify-center w-100 position-relative">
-    <v-progress-circular v-if="!ready" indeterminate color="primary" />
+    <LoadingState v-if="!ready" />
     <v-card v-else class="setup-card" elevation="1">
       <v-card-title>
         <div class="setup-header d-flex align-start justify-space-between w-100">

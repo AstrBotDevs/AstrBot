@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import MarketPluginCard from "@/components/extension/MarketPluginCard.vue";
 import PluginSortControl from "@/components/extension/PluginSortControl.vue";
 import { computed, ref, watch } from "vue";
@@ -397,7 +398,8 @@ const openMarketPluginDetail = (plugin) => {
         </div>
       </div>
 
-      <v-row dense>
+      <LoadingState v-if="loading_ && !pluginMarketData.length" />
+      <v-row v-else dense>
         <v-col
           v-for="plugin in paginatedPlugins"
           :key="getMarketPluginKey(plugin)"

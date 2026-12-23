@@ -34,7 +34,7 @@
             v-if="!isSidebarCollapsed"
             class="chat-sidebar-brand-title Outfit"
           >
-            <ChatUILogo v-if="!pairedNavigation" class="chat-sidebar-brand-logo" />
+            <AstrBotLogo v-if="!pairedNavigation" class="chat-sidebar-brand-logo" />
             <span class="chat-sidebar-brand-copy d-inline-flex align-baseline">
               <span class="chat-sidebar-brand-name">{{ pairedNavigation ? t("core.navigation.chat") : "AstrBot" }}</span>
               <span v-if="!sidebarNavigation" class="chat-sidebar-brand-mode">ChatUI</span>
@@ -48,7 +48,7 @@
             @click.stop="toggleChatSidebar"
           >
             <span class="chat-sidebar-rail-icon-stack">
-              <ChatUILogo
+              <AstrBotLogo
                 v-if="!pairedNavigation"
                 class="chat-sidebar-brand-logo chat-sidebar-brand-logo--collapsed"
               />
@@ -211,12 +211,11 @@
               width="2"
             />
           </div>
-          <v-progress-linear
+          <LoadingState
             v-if="sessionsExpanded && sessionsPagination.loading"
-            color="primary"
-            height="2"
-            indeterminate
-            :aria-label="tm('conversation.loading')"
+            class="align-self-center my-2"
+            variant="inline"
+            :label="tm('conversation.loading')"
           />
           <ChatLoadError
             v-if="sessionsExpanded && sessionsPagination.error"
@@ -388,15 +387,11 @@
             <PanelRightOpen :size="18" />
           </button>
         </Teleport>
-        <v-progress-linear
-          v-if="activeSessionPagination?.loading"
+        <LoadingState
+          v-if="activeSessionPagination?.loading && !loadingMessages"
           class="history-loading"
-          color="primary"
-          height="2"
-          indeterminate
-          absolute
-          location="top"
-          :aria-label="tm('history.loading')"
+          variant="inline"
+          :label="tm('history.loading')"
         />
         <section
           ref="messagesContainer"
@@ -410,9 +405,7 @@
           @pointerdown="handleMessagesInteraction"
           @keydown="handleMessagesInteraction"
         >
-          <div v-if="loadingMessages" class="center-state">
-            <v-progress-circular indeterminate size="32" width="3" />
-          </div>
+          <LoadingState v-if="loadingMessages" class="center-state" :label="tm('history.loading')" />
 
           <div
             v-else-if="!activeMessages.length && activeSessionPagination?.error"
@@ -653,6 +646,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import {
   computed,
   defineAsyncComponent,
@@ -693,7 +687,7 @@ import ProjectList, { type Project } from "@/components/chat/ProjectList.vue";
 import ProjectView from "@/components/chat/ProjectView.vue";
 import ChatInput from "@/components/chat/ChatInput.vue";
 import ChatMessageList from "@/components/chat/ChatMessageList.vue";
-import ChatUILogo from "@/components/chat/ChatUILogo.vue";
+import AstrBotLogo from "@/components/shared/AstrBotLogo.vue";
 import type { RegenerateModelSelection } from "@/components/chat/RegenerateMenu.vue";
 import ChatLoadError from "@/components/chat/ChatLoadError.vue";
 import ThreadPanel from "@/components/chat/ThreadPanel.vue";
@@ -2910,6 +2904,14 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
 }
 
 .history-loading {
+  position: absolute;
+  top: var(--astrbot-space-2);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: var(--astrbot-space-2);
+  border-radius: 50%;
+  background: var(--astrbot-color-surface);
+  box-shadow: var(--astrbot-shadow-sm);
   z-index: 2;
   pointer-events: none;
 }

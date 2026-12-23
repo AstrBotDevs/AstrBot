@@ -474,10 +474,7 @@
                     v-if="newConfigLoading"
                     class="d-flex justify-center py-4"
                   >
-                    <v-progress-circular
-                      indeterminate
-                      color="primary"
-                    ></v-progress-circular>
+                    <LoadingState />
                   </div>
                   <div
                     v-else-if="newConfigData && newConfigMetadata"
@@ -777,6 +774,7 @@
 </template>
 
 <script>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { botApi, configProfileApi, configRouteApi, fileApi } from "@/api/v1";
 import { useModuleI18n } from "@/i18n/composables";
 import {
@@ -794,6 +792,7 @@ import { VCard, VDialog } from "vuetify/components";
 export default {
   name: "AddNewPlatform",
   components: {
+    LoadingState,
     VCard,
     VDialog,
     AstrBotConfig,

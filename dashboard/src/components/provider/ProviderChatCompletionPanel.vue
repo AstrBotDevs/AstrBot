@@ -7,6 +7,7 @@
       <div class="provider-workbench__sidebar">
         <ProviderSourcesPanel
           :displayed-provider-sources="displayedProviderSources"
+          :loading="loadingSources"
           :selected-provider-source="selectedProviderSource"
           :available-source-types="availableSourceTypes"
           :tm="tm"
@@ -26,11 +27,10 @@
           <div class="provider-config-header d-flex flex-wrap flex-0-0 align-center justify-space-between">
             <div class="provider-config-identity d-flex align-center">
               <v-avatar size="42" rounded="lg" class="provider-config-avatar flex-shrink-0">
-                <v-img
+                <ProviderIcon
                   v-if="selectedProviderSource.provider"
                   :src="resolveSourceIcon(selectedProviderSource)"
-                  :class="{ 'provider-icon--monochrome': isMonochromeSourceIcon(selectedProviderSource) }"
-                  alt=""
+                  :monochrome="isMonochromeSourceIcon(selectedProviderSource)"
                   width="28"
                   height="28"
                 />
@@ -132,7 +132,7 @@
           </v-form>
         </div>
 
-        <div v-else class="provider-empty-state d-flex flex-column align-center justify-center">
+        <div v-else-if="!loadingSources" class="provider-empty-state d-flex flex-column align-center justify-center">
           <v-icon size="48" color="grey-lighten-1">mdi-cursor-default-click</v-icon>
           <p class="mt-2">{{ tm('providerSources.selectHint') }}</p>
         </div>
@@ -214,6 +214,7 @@
 </template>
 
 <script setup>
+import ProviderIcon from '@/components/provider/ProviderIcon.vue'
 import { computed, ref } from 'vue'
 import { useModuleI18n } from '@/i18n/composables'
 import AstrBotConfig from '@/components/shared/AstrBotConfig.vue'
@@ -246,6 +247,7 @@ const {
   selectedProviderSource,
   selectedSponsor,
   availableModels,
+  loadingSources,
   loadingModels,
   savingSource,
   savingProviderToggles,

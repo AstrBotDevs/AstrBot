@@ -14,7 +14,8 @@
         </v-btn>
       </v-card-title>
       <v-divider></v-divider>
-      <v-card-text class="pa-4">
+      <v-card-text class="pa-4 position-relative">
+        <LoadingState v-if="loading || verifyingIdentity || verifying" variant="overlay" />
         <template v-if="step === 'verify'">
           <div class="totp-dialog-subtitle mb-3">
             输入当前认证器应用中的验证码以验证身份。
@@ -28,7 +29,7 @@
               class="totp-code-input"
               maxlength="6"
               :error-messages="verifyError"
-              :loading="verifyingIdentity"
+              :disabled="verifyingIdentity"
               hide-details="auto"
               prepend-inner-icon="mdi-shield-key"
               @keyup.enter="verifyIdentity"
@@ -45,8 +46,7 @@
             <v-btn
               color="primary"
               variant="tonal"
-              :loading="verifyingIdentity"
-              :disabled="!verifyCode || verifyCode.length < 6"
+              :disabled="verifyingIdentity || !verifyCode || verifyCode.length < 6"
               @click="verifyIdentity"
             >
               验证
@@ -83,7 +83,7 @@
                 class="totp-code-input mt-3"
                 maxlength="6"
                 :error-messages="codeError"
-                :loading="verifying"
+                :disabled="loading || verifying"
                 hide-details="auto"
                 prepend-inner-icon="mdi-shield-key"
                 @keyup.enter="confirmSetup"
@@ -100,8 +100,7 @@
               <v-btn
                 color="primary"
                 variant="tonal"
-                :loading="verifying"
-                :disabled="!code || code.length < 6"
+                :disabled="loading || verifying || !code || code.length < 6"
                 @click="confirmSetup"
               >
                 {{ confirmLabel }}
@@ -114,6 +113,7 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { computed, ref, watch } from 'vue'
 import { authApi } from '@/api/v1'
 import QrCodeViewer from './QrCodeViewer.vue'

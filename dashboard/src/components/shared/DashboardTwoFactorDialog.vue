@@ -14,7 +14,8 @@
         </v-btn>
       </v-card-title>
       <v-divider></v-divider>
-      <v-card-text class="pa-4">
+      <v-card-text class="pa-4 position-relative">
+        <LoadingState v-if="saving" variant="overlay" />
         <div class="totp-dialog-subtitle mb-3">
           {{ tm('system_group.system.dashboard.totp.configSaveSubtitle') }}
         </div>
@@ -29,7 +30,7 @@
           class="totp-code-input"
           maxlength="6"
           :error-messages="errorMessage"
-          :loading="saving"
+          :disabled="saving"
           hide-details="auto"
           prepend-inner-icon="mdi-shield-key"
           @keyup.enter="confirm"
@@ -45,8 +46,7 @@
           <v-btn
             color="primary"
             variant="tonal"
-            :loading="saving"
-            :disabled="!code || code.length < 6"
+            :disabled="saving || !code || code.length < 6"
             @click="confirm"
           >
             {{ tm('system_group.system.dashboard.totp.configSaveConfirm') }}
@@ -58,6 +58,7 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref } from 'vue'
 import { useModuleI18n } from '@/i18n/composables'
 

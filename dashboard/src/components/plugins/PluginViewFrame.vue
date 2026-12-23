@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import axios from "axios";
 import { computed, inject, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 import { useTheme } from "vuetify";
@@ -673,8 +674,8 @@ watch(
 
 <template>
   <div class="plugin-view-page d-flex flex-column h-100">
-    <div v-if="loading" class="plugin-view-state d-flex align-center justify-center">
-      <v-progress-circular indeterminate color="primary" />
+    <div v-if="loading" class="plugin-view-state d-flex flex-column align-center justify-center">
+      <LoadingState />
       <span>{{ tm("status.loading") }}</span>
     </div>
 

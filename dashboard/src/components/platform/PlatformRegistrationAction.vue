@@ -18,7 +18,7 @@
             :margin="1"
           />
           <div v-else class="registration-qr-loading d-flex align-center justify-center rounded-md">
-            <v-progress-circular indeterminate color="primary"></v-progress-circular>
+            <LoadingState />
           </div>
         </div>
 
@@ -56,6 +56,7 @@
 </template>
 
 <script>
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { botApi } from '@/api/v1';
 import { useModuleI18n } from '@/i18n/composables';
 import QrCodeViewer from '@/components/shared/QrCodeViewer.vue';
@@ -101,7 +102,7 @@ const REGISTRATION_ACTIONS = {
 
 export default {
   name: 'PlatformRegistrationAction',
-  components: { QrCodeViewer, WeixinVerificationForm },
+  components: { LoadingState, QrCodeViewer, WeixinVerificationForm },
   emits: ['success', 'error', 'created'],
   props: {
     platformConfig: {

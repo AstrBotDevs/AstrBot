@@ -43,10 +43,10 @@
                         </div>
 
                         <div v-else-if="exportStatus === 'processing'" class="text-center py-8">
-                            <v-progress-circular indeterminate color="primary" size="64" class="mb-4"></v-progress-circular>
+                            <LoadingState v-if="!exportProgress.current" />
                             <h3 class="mb-4">{{ t('features.settings.backup.export.processing') }}</h3>
                             <p class="text-medium-emphasis">{{ exportProgress.message || t('features.settings.backup.export.wait') }}</p>
-                            <v-progress-linear :model-value="exportProgress.current" :max="exportProgress.total" class="mt-4" color="primary"></v-progress-linear>
+                            <v-progress-linear v-if="exportProgress.current" :model-value="exportProgress.current" :max="exportProgress.total" class="mt-4" color="primary"></v-progress-linear>
                         </div>
 
                         <div v-else-if="exportStatus === 'completed'" class="text-center py-8">
@@ -207,10 +207,10 @@
 
                         <!-- 步骤3: 导入进行中 -->
                         <div v-else-if="importStatus === 'processing'" class="text-center py-8">
-                            <v-progress-circular indeterminate color="primary" size="64" class="mb-4"></v-progress-circular>
+                            <LoadingState v-if="!importProgress.current" />
                             <h3 class="mb-4">{{ t('features.settings.backup.import.processing') }}</h3>
                             <p class="text-medium-emphasis">{{ importProgress.message || t('features.settings.backup.import.wait') }}</p>
-                            <v-progress-linear :model-value="importProgress.current" :max="importProgress.total" class="mt-4" color="primary"></v-progress-linear>
+                            <v-progress-linear v-if="importProgress.current" :model-value="importProgress.current" :max="importProgress.total" class="mt-4" color="primary"></v-progress-linear>
                         </div>
 
                         <div v-else-if="importStatus === 'completed'" class="text-center py-8">
@@ -252,9 +252,7 @@
 
                     <!-- 备份列表标签页 -->
                     <v-window-item value="list">
-                        <div v-if="loadingList" class="text-center py-8">
-                            <v-progress-circular indeterminate color="primary"></v-progress-circular>
-                        </div>
+                        <LoadingState v-if="loadingList" />
 
                         <div v-else-if="backupList.length === 0" class="text-center py-8">
                             <v-icon size="64" color="grey" class="mb-4">mdi-folder-open-outline</v-icon>
@@ -378,6 +376,7 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref, computed, watch } from 'vue'
 import { backupApi } from '@/api/v1'
 import { useChunkedUpload } from '@/composables/useChunkedUpload'

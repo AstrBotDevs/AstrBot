@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { computed } from 'vue';
 import { useModuleI18n } from '@/i18n/composables';
 import type { ToolItem } from '../types';
@@ -54,9 +55,16 @@ const getPermissionLabel = (permission?: string | null): string => {
       :item-value="(item) => item.resource?.key || item.resource_key || item.name"
       hover
       show-expand
-      class="tool-table"
+      class="position-relative tool-table"
       :loading="props.loading"
     >
+      <template #loader />
+      <template v-if="!items.length" #loading>
+        <LoadingState />
+      </template>
+      <template v-else #top>
+        <LoadingState v-if="props.loading" variant="overlay" />
+      </template>
       <template #item.name="{ item }">
         <div class="tool-name text-body-2 font-weight-medium py-2">{{ item.name }}</div>
       </template>

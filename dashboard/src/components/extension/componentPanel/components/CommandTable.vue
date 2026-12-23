@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { computed } from 'vue';
 import { useModuleI18n } from '@/i18n/composables';
 import { commandPermissions, commandPermissionOptions } from '../permissions';
@@ -88,6 +89,7 @@ const getRowProps = ({ item }: { item: CommandItem }) => {
 <template>
   <v-card class="rounded-lg overflow-hidden elevation-1">
     <v-data-table
+      class="position-relative"
       :headers="commandHeaders"
       :items="items"
       item-key="handler_full_name"
@@ -95,6 +97,13 @@ const getRowProps = ({ item }: { item: CommandItem }) => {
       :row-props="getRowProps"
       :loading="props.loading"
     >
+      <template #loader />
+      <template v-if="!items.length" #loading>
+        <LoadingState />
+      </template>
+      <template v-else #top>
+        <LoadingState v-if="props.loading" variant="overlay" />
+      </template>
       <template v-slot:item.effective_command="{ item }">
         <div class="d-flex align-center py-2">
           <!-- 展开/折叠按钮（针对指令组） -->

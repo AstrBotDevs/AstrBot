@@ -4,7 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ChevronDown } from "@lucide/vue";
 import StyledMenu from "@/components/shared/StyledMenu.vue";
 import { useModuleI18n } from "@/i18n/composables";
-import ChatUILogo from "@/components/chat/ChatUILogo.vue";
+import AstrBotLogo from "@/components/shared/AstrBotLogo.vue";
 import ProviderModelMenu from "@/components/chat/ProviderModelMenu.vue";
 import { useChatHeaderStore } from "@/stores/chatHeader";
 
@@ -106,7 +106,7 @@ function onTitleMousemove(event: MouseEvent) {
     :class="{ 'chat-toolbar-context--onboarding': isOnboardingWorkspace }"
   >
     <div v-if="isOnboardingWorkspace" class="chat-onboarding-brand Outfit d-inline-flex align-center">
-      <ChatUILogo class="chat-onboarding-brand-logo" />
+      <AstrBotLogo class="chat-onboarding-brand-logo" />
       <span class="chat-onboarding-brand-name">AstrBot</span>
     </div>
     <StyledMenu v-else-if="isProviderWorkspace" location="bottom start" :offset="8">

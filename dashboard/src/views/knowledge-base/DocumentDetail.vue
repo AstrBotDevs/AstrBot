@@ -14,9 +14,7 @@
     </div>
 
     <!-- 加载状态 -->
-    <div v-if="loading" class="loading-container">
-      <v-progress-circular indeterminate color="primary" size="64" />
-    </div>
+    <LoadingState v-if="loading" class="loading-container" />
 
     <div v-else-if="loadError" class="loading-container">
       <v-icon size="72" color="error">mdi-alert-circle-outline</v-icon>
@@ -115,12 +113,20 @@
           </v-alert>
           <v-data-table
             v-else
+            class="position-relative"
             :headers="headers"
             :items="filteredChunks"
             :loading="loadingChunks"
             :items-per-page="pageSize"
             hide-default-footer
           >
+            <template #loader />
+            <template v-if="!filteredChunks.length" #loading>
+              <LoadingState />
+            </template>
+            <template v-else #top>
+              <LoadingState v-if="loadingChunks" variant="overlay" />
+            </template>
             <template #item.chunk_index="{ item }">
               <v-chip size="small" variant="tonal" color="primary">
                 #{{ item.chunk_index + 1 }}
@@ -250,6 +256,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { knowledgeApi } from '@/api/v1'

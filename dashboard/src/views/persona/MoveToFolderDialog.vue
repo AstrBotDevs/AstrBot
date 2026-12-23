@@ -30,9 +30,7 @@
                         </template>
 
                         <!-- 加载状态 -->
-                        <div v-if="treeLoading" class="text-center pa-4">
-                            <v-progress-circular indeterminate size="24" />
-                        </div>
+                        <LoadingState v-if="treeLoading" />
                     </v-list>
                 </div>
             </v-card-text>
@@ -50,6 +48,7 @@
 </template>
 
 <script lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { defineComponent, type PropType } from 'vue';
 import { useModuleI18n } from '@/i18n/composables';
 import { usePersonaStore } from '@/stores/personaStore';
@@ -74,6 +73,7 @@ interface FolderItem {
 export default defineComponent({
     name: 'MoveToFolderDialog',
     components: {
+        LoadingState,
         MoveTargetNode
     },
     props: {

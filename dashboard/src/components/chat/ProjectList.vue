@@ -85,6 +85,7 @@
               v-if="loadingProjectIds.includes(project.project_id)"
               class="project-session-empty"
             >
+              <LoadingState variant="inline" class="mr-1" />
               {{ tm("project.loadingSessions") }}
             </div>
             <template v-else-if="projectSessionList(project.project_id).length">
@@ -150,6 +151,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { chatPreferences } from "@/utils/chatPreferences";
 import { ref, watch } from "vue";
 import {

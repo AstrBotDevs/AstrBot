@@ -1,8 +1,6 @@
 <template>
   <section class="onboarding-chat conversation-stack flex-column w-100 h-100 position-relative">
-    <div v-if="!ready" class="onboarding-loading d-flex align-center justify-center">
-      <v-progress-circular indeterminate size="32" width="3" color="primary" />
-    </div>
+    <LoadingState v-if="!ready" class="onboarding-loading" />
 
     <template v-else>
       <section
@@ -401,6 +399,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { ArrowDown } from '@lucide/vue';

@@ -1,7 +1,7 @@
 <template>
   <div class="w-100">
     <div v-if="loading && kbList.length === 0" class="loading-container d-flex flex-column align-center justify-center">
-      <v-progress-circular indeterminate color="primary" size="64" />
+      <LoadingState />
       <p class="mt-4 text-medium-emphasis">{{ t('list.loading') }}</p>
     </div>
 
@@ -243,6 +243,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { knowledgeApi, providerApi } from '@/api/v1'

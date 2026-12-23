@@ -56,7 +56,7 @@
         :class="{ 'workspace-tree--with-preview': selectedFilePath }"
       >
         <div v-if="rootLoading && !rootEntries.length" class="workspace-state text-center">
-          <v-progress-circular indeterminate size="24" width="2" />
+          <LoadingState />
         </div>
         <div v-else-if="!visibleEntries.length" class="workspace-state text-center">
           {{
@@ -149,7 +149,7 @@
           </div>
         </header>
         <div v-if="fileLoading" class="workspace-preview-state text-center">
-          <v-progress-circular indeterminate size="24" width="2" />
+          <LoadingState />
         </div>
         <div v-else-if="fileError" class="workspace-preview-state text-center">
           {{ fileError }}
@@ -196,7 +196,7 @@
             </div>
           </header>
           <div v-if="fileLoading" class="workspace-preview-state text-center">
-            <v-progress-circular indeterminate size="28" width="2" />
+            <LoadingState />
           </div>
           <div v-else-if="fileError" class="workspace-preview-state text-center">
             {{ fileError }}
@@ -217,6 +217,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, ref, watch } from "vue";
 import { useTheme } from "vuetify";
 import {

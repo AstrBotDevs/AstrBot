@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import {
   computed,
   nextTick,
@@ -979,7 +980,7 @@ function changePage(nextPage: number) {
 
         <div class="conversation-list d-flex flex-column flex-fill position-relative">
           <div v-if="listLoading && !conversations.length" class="panel-state">
-            <v-progress-circular indeterminate size="28" width="3" />
+            <LoadingState />
           </div>
           <div
             v-else-if="!conversations.length"
@@ -1273,7 +1274,7 @@ function changePage(nextPage: number) {
 
         <div v-if="previewLoading" class="preview-messages flex-fill overflow-auto">
           <div class="panel-state">
-            <v-progress-circular indeterminate size="28" width="3" />
+            <LoadingState />
             <span>{{ tm("workspace.preview.loading") }}</span>
           </div>
         </div>

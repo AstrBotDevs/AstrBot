@@ -89,22 +89,9 @@
           <FolderBreadcrumb />
         </div>
 
-        <!-- 加载状态 - 只有加载超过阈值才显示骨架屏 -->
-        <v-fade-transition>
-          <div v-if="showSkeleton" class="loading-container">
-            <div class="card-grid">
-              <v-skeleton-loader
-                v-for="n in 4"
-                :key="n"
-                type="card"
-                rounded="lg"
-              />
-            </div>
-          </div>
-        </v-fade-transition>
+        <LoadingState v-if="loading" />
 
-        <!-- 内容区域 -->
-        <div v-if="!loading">
+        <div v-else>
           <!-- 子文件夹区域 -->
           <div v-if="currentFolders.length > 0" class="folders-section mb-7">
             <div class="section-heading mb-2 d-flex align-center">
@@ -451,6 +438,7 @@
 </template>
 
 <script lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { defineComponent } from "vue";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 import { usePersonaStore } from "@/stores/personaStore";
@@ -492,6 +480,7 @@ interface RenameFolderData {
 export default defineComponent({
   name: "PersonaManager",
   components: {
+    LoadingState,
     FolderTree,
     FolderBreadcrumb,
     FolderCard,
@@ -533,10 +522,6 @@ export default defineComponent({
       showMessage: false,
       message: "",
       messageType: "success" as "success" | "error",
-
-      // 骨架屏延迟显示控制
-      showSkeleton: false,
-      skeletonTimer: null as ReturnType<typeof setTimeout> | null,
     };
   },
   computed: {
@@ -569,36 +554,6 @@ export default defineComponent({
       };
       return findName(this.folderTree, this.currentFolderId);
     },
-  },
-  watch: {
-    // 监听 loading 状态变化，实现延迟显示骨架屏
-    loading: {
-      handler(newVal: boolean) {
-        if (newVal) {
-          // 加载开始时，延迟 150ms 后才显示骨架屏
-          // 如果加载在 150ms 内完成，则不显示骨架屏，避免闪烁
-          this.skeletonTimer = setTimeout(() => {
-            if (this.loading) {
-              this.showSkeleton = true;
-            }
-          }, 150);
-        } else {
-          // 加载结束，立即隐藏骨架屏并清除定时器
-          if (this.skeletonTimer) {
-            clearTimeout(this.skeletonTimer);
-            this.skeletonTimer = null;
-          }
-          this.showSkeleton = false;
-        }
-      },
-      immediate: true,
-    },
-  },
-  beforeUnmount() {
-    // 组件卸载时清除定时器
-    if (this.skeletonTimer) {
-      clearTimeout(this.skeletonTimer);
-    }
   },
   async mounted() {
     await this.initialize();

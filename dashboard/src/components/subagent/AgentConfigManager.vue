@@ -11,8 +11,8 @@
           <v-btn variant="tonal" color="primary" prepend-icon="mdi-plus" :disabled="!runtimes.length" @click="openEditor()">{{ tm('actions.create') }}</v-btn>
         </div>
       </header>
-      <section>
-        <v-progress-linear v-if="loading" indeterminate color="primary" />
+      <section class="position-relative">
+        <LoadingState v-if="loading" :variant="agents.length ? 'overlay' : 'block'" />
         <v-alert v-if="loadError" type="error" variant="tonal" class="ma-4">{{ loadError }}</v-alert>
         <div v-if="!loading && !agents.length" class="empty-state text-center">
           <v-icon size="48" color="primary">mdi-robot-outline</v-icon>
@@ -69,6 +69,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { agentConfigApi, type AgentConfig, type AgentConfigInput, type AgentRuntimeInfo } from '@/api/v1';
 import OutlinedActionListItem from '@/components/shared/OutlinedActionListItem.vue';

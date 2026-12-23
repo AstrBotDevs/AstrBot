@@ -68,11 +68,16 @@
                 <v-card-text class="pa-0">
                     <v-data-table v-model="selectedItems" :headers="tableHeaders" :items="conversations"
                         :loading="listLoading" style="font-size: var(--astrbot-font-size-sm);" density="comfortable" hide-default-footer
-                        class="elevation-0" :items-per-page="pagination.page_size"
+                        class="position-relative elevation-0" :items-per-page="pagination.page_size"
                         :items-per-page-options="pageSizeOptions" show-select return-object
                         @update:options="handleTableOptions">
-                        <template v-slot:top v-if="listLoadState === 'error' && conversations.length">
-                            <v-alert type="error" variant="tonal" density="compact" class="ma-3" closable>
+                        <template #loader />
+                        <template v-if="!conversations.length" #loading>
+                            <LoadingState />
+                        </template>
+                        <template v-else #top>
+                            <LoadingState v-if="listLoading" variant="overlay" />
+                            <v-alert v-else-if="listLoadState === 'error'" type="error" variant="tonal" density="compact" class="ma-3" closable>
                                 {{ tm('messages.fetchError') }}
                                 <template v-slot:append>
                                     <v-btn size="small" variant="text" @click="fetchConversations">
@@ -182,10 +187,7 @@
 
                         <template v-slot:no-data>
                             <div class="d-flex flex-column align-center py-6">
-                                <template v-if="listLoadState === 'loading'">
-                                    <v-progress-circular indeterminate color="primary" />
-                                </template>
-                                <template v-else-if="listLoadState === 'empty'">
+                                <template v-if="listLoadState === 'empty'">
                                     <v-icon size="64" color="grey lighten-1">mdi-chat-remove</v-icon>
                                     <span class="text-subtitle-1 text-disabled mt-3">{{ tm('status.noData') }}</span>
                                 </template>
@@ -404,6 +406,7 @@
 </template>
 
 <script>
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { isCancel } from 'axios';
 import { debounce } from 'lodash';
 import { markRaw } from 'vue';
@@ -423,6 +426,7 @@ import { copyToClipboard } from '@/utils/clipboard';
 export default {
     name: 'ConversationPage',
     components: {
+        LoadingState,
         VueMonacoEditor,
         MessageList,
         UmoDisplay

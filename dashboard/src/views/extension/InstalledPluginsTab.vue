@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import ExtensionCard from "@/components/shared/ExtensionCard.vue";
 import { normalizeTextInput } from "@/utils/inputValue";
 import {
@@ -36,6 +37,7 @@ const {
   snack_success,
   configDialog,
   extension_config,
+  loading_,
   pluginMarketData,
   curr_namespace,
   updatingAll,
@@ -334,7 +336,8 @@ const togglePinnedExtension = (extension) => {
 
     <v-fade-transition hide-on-leave>
       <div>
-        <v-row v-if="sortedInstalledPlugins.length === 0" class="text-center">
+        <LoadingState v-if="loading_ && !sortedInstalledPlugins.length" />
+        <v-row v-else-if="!sortedInstalledPlugins.length" class="text-center">
           <v-col cols="12" class="pa-2">
             <v-icon size="64" color="info" class="mb-4"
               >mdi-puzzle-outline</v-icon
@@ -406,11 +409,7 @@ const togglePinnedExtension = (extension) => {
             }}
           </div>
 
-          <v-progress-linear
-            v-if="sourceBindingDialog.loading"
-            color="primary"
-            indeterminate
-          />
+          <LoadingState v-if="sourceBindingDialog.loading" />
 
           <v-alert
             v-else-if="sourceBindingDialog.candidates.length === 0"

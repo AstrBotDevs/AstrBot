@@ -1,6 +1,7 @@
 <template>
-  <div class="provider-sources-panel d-flex flex-column overflow-hidden">
-    <div class="provider-sources-head d-flex justify-space-between flex-0-0 position-relative">
+  <div class="provider-sources-panel d-flex flex-column overflow-hidden position-relative">
+    <LoadingState v-if="loading" variant="overlay" />
+    <div class="provider-sources-head d-flex justify-space-between flex-0-0">
       <div class="provider-sources-head__copy">
         <h3 class="provider-sources-title ma-0">{{ title || tm('providerSources.title') }}</h3>
       </div>
@@ -22,14 +23,11 @@
             <template #selection="{ item }">
               <div class="provider-source-select-value d-inline-flex align-center ga-2">
                 <v-avatar size="22" rounded="lg" class="provider-source-avatar">
-                  <v-img
-                    v-if="item.raw.source?.provider"
+                  <ProviderIcon
                     :src="resolveSourceIcon(item.raw.source)"
-                    :class="{ 'provider-icon--monochrome': isMonochromeSourceIcon(item.raw.source) }"
-                    alt="provider logo"
+                    :monochrome="isMonochromeSourceIcon(item.raw.source)"
                     cover
-                  ></v-img>
-                  <v-icon v-else size="14">mdi-creation</v-icon>
+                  />
                 </v-avatar>
                 <span>{{ item.raw.title }}</span>
               </div>
@@ -42,14 +40,11 @@
               >
                 <template #prepend>
                   <v-avatar size="24" rounded="lg" class="provider-source-avatar me-2">
-                    <v-img
-                      v-if="item.raw.source?.provider"
+                    <ProviderIcon
                       :src="resolveSourceIcon(item.raw.source)"
-                      :class="{ 'provider-icon--monochrome': isMonochromeSourceIcon(item.raw.source) }"
-                      alt="provider logo"
+                      :monochrome="isMonochromeSourceIcon(item.raw.source)"
                       cover
-                    ></v-img>
-                    <v-icon v-else size="14">mdi-creation</v-icon>
+                    />
                   </v-avatar>
                 </template>
               </v-list-item>
@@ -75,14 +70,6 @@
           @select="emitAddSource"
         />
       </div>
-
-      <v-progress-linear
-        v-if="loading"
-        class="provider-sources-progress"
-        color="primary"
-        height="2"
-        indeterminate
-      />
     </div>
 
     <div v-if="displayedProviderSources.length > 0" class="provider-sources-list flex-column overflow-y-auto">
@@ -99,14 +86,11 @@
         @click="emitSelectSource(source)"
       >
         <v-avatar size="28" rounded="lg" class="provider-source-item__avatar provider-source-avatar">
-          <v-img
-            v-if="source?.provider"
+          <ProviderIcon
             :src="resolveSourceIcon(source)"
-            :class="{ 'provider-icon--monochrome': isMonochromeSourceIcon(source) }"
-            alt="provider logo"
+            :monochrome="isMonochromeSourceIcon(source)"
             cover
-          ></v-img>
-          <v-icon v-else size="16">mdi-creation</v-icon>
+          />
         </v-avatar>
 
         <div class="provider-source-item__content">
@@ -142,6 +126,8 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
+import ProviderIcon from '@/components/provider/ProviderIcon.vue'
 import { computed } from 'vue'
 import ProviderSourceDialog from '@/components/provider/ProviderSourceDialog.vue'
 
@@ -260,13 +246,6 @@ const selectSourceByValue = (value) => {
   align-items: center;
   gap: var(--astrbot-space-3);
   padding: var(--astrbot-space-6) var(--astrbot-space-5) var(--astrbot-space-4);
-}
-
-.provider-sources-progress {
-  bottom: 0;
-  left: 0;
-  position: absolute;
-  right: 0;
 }
 
 .provider-sources-head__copy {

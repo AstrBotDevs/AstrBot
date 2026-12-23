@@ -42,14 +42,19 @@
           @click="mappingsDialog = true"
         >{{ tm('mappings.title') }}</v-btn>
       </div>
-      <div class="config-toolbar-separator w-100 position-relative ml-0">
-        <v-progress-linear v-if="!fetched" indeterminate color="primary" class="config-loading" />
-      </div>
+      <div class="config-toolbar-separator w-100 ml-0"></div>
     </div>
 
     <SessionMappingsDialog ref="mappingsDialogRef" :model-value="mappingsDialog" @update:model-value="onMappingsChange" />
 
-    <div class="config-page-shell d-flex flex-column align-center w-100">
+    <div class="config-page-shell d-flex flex-column align-center w-100 position-relative">
+    <v-alert v-if="!fetched && configLoadFailed" type="error" variant="tonal" class="flex-grow-0">
+      {{ messages.loadError }}
+      <v-btn variant="text" size="small" @click="getConfigInfoList(initialConfigId || selectedConfigID || 'default')">
+        {{ t('core.common.reload') }}
+      </v-btn>
+    </v-alert>
+    <LoadingState v-else-if="!fetched" variant="overlay" />
     <div
       v-if="selectedConfigID || isSystemConfig"
       class="config-panel d-flex flex-column align-stretch h-100"
@@ -247,6 +252,7 @@
 
 
 <script>
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { configProfileApi, systemConfigApi } from '@/api/v1';
 import AstrBotCoreConfigWrapper from '@/components/config/AstrBotCoreConfigWrapper.vue';
 import SessionMappingsDialog from '@/components/config/SessionMappingsDialog.vue';
@@ -265,6 +271,7 @@ import { normalizeTextInput } from '@/utils/inputValue';
 export default {
   name: 'ConfigPage',
   components: {
+    LoadingState,
     SessionMappingsDialog,
     AstrBotCoreConfigWrapper,
     ConfigProfileMenu,
@@ -414,6 +421,7 @@ export default {
         config: {}
       },
       fetched: false,
+      configLoadFailed: false,
       metadata: {},
       save_message_snack: false,
       save_message: "",
@@ -471,7 +479,6 @@ export default {
     this.getConfigInfoList(targetConfigId);
     // 初始化配置类型状态
     this.configType = this.isSystemConfig ? 'system' : 'normal';
-    
     // 监听语言切换事件，重新加载配置以获取插件的 i18n 数据
     window.addEventListener('astrbot-locale-changed', this.handleLocaleChange);
 
@@ -531,6 +538,7 @@ export default {
     getConfigInfoList(abconf_id) {
       const loadId = this.configLoadId;
       const listId = ++this.configListId;
+      if (abconf_id) this.configLoadFailed = false;
       configProfileApi.list().then((res) => {
         // A later selection can supersede the target without invalidating a menu refresh.
         if (listId !== this.configListId) return;
@@ -538,7 +546,10 @@ export default {
         if (loadId !== this.configLoadId || !abconf_id) return;
 
         const target = this.configInfoList.find((item) => item.id === abconf_id) ?? this.configInfoList[0];
-        if (!target) return;
+        if (!target) {
+          this.configLoadFailed = true;
+          return;
+        }
 
         if (
           this.fetched &&
@@ -553,6 +564,10 @@ export default {
         this.getConfig(target.id);
       }).catch((err) => {
         if (listId !== this.configListId || loadId !== this.configLoadId) return;
+        if (abconf_id && !this.fetched) {
+          this.configLoadFailed = true;
+          return;
+        }
         this.save_message = this.messages.loadError;
         this.save_message_snack = true;
         this.save_message_success = "error";
@@ -565,6 +580,7 @@ export default {
       this.codeEditorDialog = false;
       this.codeEditorLoadId = null;
       this.fetched = false;
+      this.configLoadFailed = false;
       const request = this.isSystemConfig
         ? systemConfigApi.get()
         : configProfileApi.get(abconf_id || this.selectedConfigID);
@@ -580,11 +596,8 @@ export default {
           this.originalConfigData = JSON.parse(JSON.stringify(this.config_data));
           this.hasUnsavedChanges = false;
         });
-      }).catch((err) => {
-        if (loadId !== this.configLoadId) return;
-        this.save_message = this.messages.loadError;
-        this.save_message_snack = true;
-        this.save_message_success = "error";
+      }).catch(() => {
+        if (loadId === this.configLoadId) this.configLoadFailed = true;
       });
     },
     async updateConfig() {
@@ -1130,13 +1143,6 @@ export default {
 .config-toolbar-separator :deep(.v-divider) {
   border-color: rgba(var(--v-theme-on-surface), 0.1);
   opacity: 1;
-}
-
-.config-loading {
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
 }
 
 .unsaved-changes-pill {

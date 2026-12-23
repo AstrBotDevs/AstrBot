@@ -9,7 +9,7 @@ import NavItem from './NavItem.vue';
 import { usePluginSidebarItems } from '@/composables/usePluginSidebarItems';
 import { useDisplay } from 'vuetify';
 import { ArrowLeft, ChevronDown, ChevronRight, MessageCircle, PanelLeft, Settings } from '@lucide/vue';
-import ChatUILogo from '@/components/chat/ChatUILogo.vue';
+import AstrBotLogo from '@/components/shared/AstrBotLogo.vue';
 import { useCommonStore } from '@/stores/common';
 import { resolveModeRoute } from '@/router/chatNavigation';
 
@@ -247,7 +247,7 @@ function toggleSidebar() {
             :aria-label="t(isChatNavigation ? 'core.navigation.backToNavigation' : 'core.navigation.expandSidebar')"
             @click.stop="toggleSidebar"
           >
-            <ChatUILogo class="dashboard-sidebar-brand-logo" />
+            <AstrBotLogo class="dashboard-sidebar-brand-logo" />
           </button>
           <span class="dashboard-sidebar-brand-copy d-inline-flex align-baseline">
             <span class="dashboard-sidebar-brand-name">AstrBot</span>

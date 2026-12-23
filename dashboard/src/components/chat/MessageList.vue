@@ -4,9 +4,7 @@
     class="message-list-root w-100"
     :class="{ 'is-dark': isDark }"
   >
-    <div v-if="isLoadingMessages" class="center-state d-flex align-center justify-center">
-      <v-progress-circular indeterminate size="32" width="3" />
-    </div>
+    <LoadingState v-if="isLoadingMessages" class="center-state" />
 
     <div v-else class="messages-list d-flex flex-column">
       <div
@@ -274,6 +272,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import PluginViewMessage from "@/components/chat/message_list_comps/PluginViewMessage.vue";
 import { CodeXml } from "@lucide/vue";
 import MessageContentTransition from "@/components/chat/MessageContentTransition.vue";

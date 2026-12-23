@@ -43,8 +43,11 @@
             hide-details
             variant="outlined"
             class="flex-grow-1"
-            :loading="loading"
+            :aria-busy="loading"
           >
+            <template v-if="loading" #append-inner>
+              <LoadingState variant="inline" />
+            </template>
             <template v-slot:item="{ props, item }">
               <v-list-item v-bind="props" :title="item.raw.name">
                 <template v-slot:append>
@@ -246,6 +249,7 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref, computed, nextTick, watch } from 'vue'
 import { LazyMonacoEditor as VueMonacoEditor } from '@/components/shared/LazyMonacoEditor';
 import { useI18n, useModuleI18n } from '@/i18n/composables'

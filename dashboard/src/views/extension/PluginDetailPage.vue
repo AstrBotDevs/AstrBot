@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import axios from "axios";
 import defaultPluginIcon from "/favicon.svg";
@@ -826,11 +827,7 @@ onBeforeUnmount(() => {
       :aria-labelledby="activeTab ? `plugin-tab-${activeTab}` : undefined"
       class="detail-section"
     >
-      <v-progress-linear
-        v-if="!activeTab || activeDocument?.loading"
-        indeterminate
-        color="primary"
-      />
+      <LoadingState v-if="!activeTab || activeDocument?.loading" />
       <v-alert
         v-else-if="activeDocument?.failed"
         type="warning"

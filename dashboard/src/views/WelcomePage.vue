@@ -89,8 +89,12 @@
         <v-card-text class="pa-6">
           <p class="text-body-2 text-medium-emphasis mb-5">{{ tm('onboard.step3Desc') }}</p>
           <v-select v-model="computerAccessRuntime" :items="computerAccessOptions" item-title="title" item-value="value"
-            :label="tm('onboard.step3SelectLabel')" :loading="savingComputerAccess" :disabled="savingComputerAccess"
-            hide-details density="comfortable" variant="outlined" />
+            :label="tm('onboard.step3SelectLabel')" :aria-busy="savingComputerAccess" :disabled="savingComputerAccess"
+            hide-details density="comfortable" variant="outlined">
+            <template v-if="savingComputerAccess" #append-inner>
+              <LoadingState variant="inline" />
+            </template>
+          </v-select>
           <v-btn variant="text" color="primary" class="mt-3" @click="showComputerAccessHelpDialog = true">{{ tm('onboard.learnMore') }}</v-btn>
         </v-card-text>
         <v-card-actions class="px-6 pb-4">
@@ -127,6 +131,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue';
 import axios from 'axios';
 import OverviewStatus from '@/components/overview/OverviewStatus.vue';

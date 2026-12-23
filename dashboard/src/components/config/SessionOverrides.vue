@@ -74,7 +74,7 @@
       >{{ error }}</v-alert
     >
     <div v-if="loading" class="session-editor__empty">
-      <v-progress-circular indeterminate color="primary" />
+      <LoadingState />
     </div>
     <template v-else-if="details">
       <div
@@ -391,13 +391,8 @@
             class="mt-3"
             :aria-label="tm('groups')"
           />
-          <v-progress-linear
-            v-if="listLoading"
-            indeterminate
-            color="primary"
-            class="mt-3"
-          />
-          <div class="session-index__list overflow-auto">
+          <LoadingState v-if="listLoading" />
+          <div v-else class="session-index__list overflow-auto">
             <button
               v-for="item in visibleSessions"
               :key="item.umo"
@@ -423,7 +418,7 @@
               >
             </button>
             <p
-              v-if="!listLoading && !visibleSessions.length"
+              v-if="!visibleSessions.length"
               class="session-index__empty text-center"
             >
               {{ tm("noSessions") }}
@@ -484,6 +479,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router";
 import { sessionApi } from "@/api/v1";

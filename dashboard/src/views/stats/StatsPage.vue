@@ -10,9 +10,7 @@
         {{ errorMessage }}
       </v-alert>
 
-      <div v-if="loading && !baseStats" class="loading-wrap d-flex justify-center">
-        <v-progress-circular indeterminate color="grey-darken-1" />
-      </div>
+      <LoadingState v-if="loading && !baseStats" class="loading-wrap" />
 
       <template v-else>
         <div class="overview-grid">
@@ -247,6 +245,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue'
 import VueApexCharts from 'vue3-apexcharts'
 import type { ApexOptions } from 'apexcharts'
 import { Check, Copy, MessageCircle, MessageSquareText } from '@lucide/vue'

@@ -9,9 +9,7 @@
       </div>
     </transition>
     <section ref="messagesContainer" class="standalone-messages overflow-y-auto">
-      <div v-if="initializing" class="standalone-state">
-        <v-progress-circular indeterminate size="28" width="3" />
-      </div>
+      <LoadingState v-if="initializing" class="standalone-state" />
 
       <div v-else-if="!activeMessages.length" class="standalone-state">
         <div class="welcome-title">{{ tm("welcome.title") }}</div>
@@ -233,6 +231,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { chatPreferences } from "@/utils/chatPreferences";
 import PluginViewMessage from "@/components/chat/message_list_comps/PluginViewMessage.vue";
 import { useRouter } from "vue-router";

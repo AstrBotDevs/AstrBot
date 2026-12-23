@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { useChatHeaderStore } from "@/stores/chatHeader";
 import { useHeaderContextStore } from "@/stores/headerContext";
@@ -1427,12 +1428,7 @@ onMounted(async () => {
               </div>
 
               <div v-else-if="restartWaiting" class="update-feedback-panel">
-                <v-progress-circular
-                  indeterminate
-                  color="primary"
-                  size="42"
-                  width="4"
-                ></v-progress-circular>
+                <LoadingState />
                 <div class="text-subtitle-1 font-weight-medium">
                   {{ t("core.header.updateDialog.progress.restarting") }}
                 </div>
@@ -1590,6 +1586,7 @@ onMounted(async () => {
               </v-alert>
 
               <v-data-table
+                class="position-relative"
                 :headers="releasesHeader"
                 :items="visibleReleases"
                 item-key="name"
@@ -1597,6 +1594,13 @@ onMounted(async () => {
                 density="comfortable"
                 :loading="releasesLoading"
               >
+                <template #loader />
+                <template v-if="!visibleReleases.length" #loading>
+                  <LoadingState />
+                </template>
+                <template v-else #top>
+                  <LoadingState v-if="releasesLoading" variant="overlay" />
+                </template>
                 <template v-slot:item.tag_name="{ item }: { item: any }">
                   <div class="d-flex align-center">
                     <span>{{ item.tag_name }}</span>

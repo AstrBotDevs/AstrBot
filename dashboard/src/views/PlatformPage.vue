@@ -4,8 +4,9 @@
       <div class="platform-content d-flex w-100">
         <div class="platform-workbench w-100 overflow-hidden">
           <aside class="platform-workbench__sidebar overflow-hidden">
-            <div class="bot-list-panel d-flex flex-column overflow-hidden">
-              <div class="bot-list-panel__head d-flex justify-space-between flex-0-0 position-relative">
+            <div class="bot-list-panel d-flex flex-column overflow-hidden position-relative">
+              <LoadingState v-if="loadingPlatforms" variant="overlay" />
+              <div class="bot-list-panel__head d-flex justify-space-between flex-0-0">
                 <h3 class="bot-list-panel__title ma-0">
                   {{ tm("workspace.listTitle") }}
                 </h3>
@@ -19,13 +20,6 @@
                 >
                   {{ tm("addAdapter") }}
                 </v-btn>
-                <v-progress-linear
-                  v-if="loadingPlatforms"
-                  class="bot-list-panel__progress"
-                  color="primary"
-                  height="2"
-                  indeterminate
-                />
               </div>
 
               <div
@@ -327,6 +321,7 @@
 </template>
 
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { botApi, fileApi, systemConfigApi } from "@/api/v1";
 import AddNewPlatform from "@/components/platform/AddNewPlatform.vue";
@@ -644,13 +639,6 @@ function showError(error) {
   align-items: center;
   gap: var(--astrbot-space-3);
   padding: var(--astrbot-space-5) var(--astrbot-space-5) var(--astrbot-space-3);
-}
-
-.bot-list-panel__progress {
-  bottom: 0;
-  left: 0;
-  position: absolute;
-  right: 0;
 }
 
 .bot-list-panel__title {

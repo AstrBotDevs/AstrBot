@@ -41,11 +41,7 @@
         </div>
 
         <section class="task-surface">
-          <v-progress-linear
-            v-if="loading && !jobs.length"
-            indeterminate
-            color="primary"
-          />
+          <LoadingState v-if="loading && !jobs.length" />
 
           <div v-else-if="!jobs.length" class="text-center pa-8">
             <v-icon size="64" color="grey-lighten-1">
@@ -394,6 +390,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, onMounted, ref } from "vue";
 import { botApi, cronApi } from "@/api/v1";
 import { useModuleI18n } from "@/i18n/composables";

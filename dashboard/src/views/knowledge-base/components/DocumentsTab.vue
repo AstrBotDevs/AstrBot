@@ -11,10 +11,17 @@
 
     <!-- 文档列表 -->
     <v-card variant="outlined">
-      <v-data-table-server :headers="headers" :items="documents" :loading="loading"
+      <v-data-table-server class="position-relative" :headers="headers" :items="documents" :loading="loading"
         :items-per-page-options="[10, 25, 50, 100]"
         :items-per-page="pageSize" :page="page" :items-length="total"
         @update:page="onPageChange" @update:items-per-page="onItemsPerPageChange">
+        <template #loader />
+        <template v-if="!documents.length" #loading>
+          <LoadingState />
+        </template>
+        <template v-else #top>
+          <LoadingState v-if="loading" variant="overlay" />
+        </template>
         <template #item.doc_name="{ item }">
           <div class="d-flex align-center ga-2">
             <v-icon :color="getFileColor(item.file_type)" class="mr-2">
@@ -237,6 +244,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue'
 import TavilyKeyDialog from './TavilyKeyDialog.vue'
 import { ref, watch, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'

@@ -32,7 +32,7 @@
       </v-card-title>
       
       <v-card-text class="pa-0 overflow-y-auto" style="max-height: 400px">
-        <v-progress-linear v-if="loading" indeterminate color="primary"></v-progress-linear>
+        <LoadingState v-if="loading" />
         
         <!-- 知识库列表 -->
         <v-list v-if="!loading" density="compact">
@@ -94,6 +94,7 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref, watch } from 'vue'
 import { knowledgeApi } from '@/api/v1'
 import { useRouter } from 'vue-router'

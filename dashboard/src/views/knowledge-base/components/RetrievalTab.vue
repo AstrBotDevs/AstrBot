@@ -1,12 +1,12 @@
 <template>
   <div class="retrieval-tab">
-    <v-card variant="outlined">
+    <v-card variant="outlined" class="position-relative">
       <v-card-title class="pa-4 pb-0">{{ t('retrieval.title') }}</v-card-title>
       <v-card-subtitle class="pb-4 pt-2">
         {{ t('retrieval.subtitle') }}
       </v-card-subtitle>
 
-      <v-progress-linear v-if="loading" indeterminate color="primary" height="2" />
+      <LoadingState v-if="loading" variant="overlay" />
 
       <v-card-text class="pa-6">
         <!-- 查询输入区域 -->
@@ -21,7 +21,7 @@
                 <v-img :src="`data:image/png;base64,${debugVisualize}`" :alt="t('retrieval.tsneVisualization')" cover>
                   <template v-slot:placeholder>
                     <div class="d-flex align-center justify-center fill-height">
-                      <v-progress-circular indeterminate color="primary" />
+                      <LoadingState variant="inline" />
                     </div>
                   </template>
                 </v-img>
@@ -50,7 +50,7 @@
 
         <div class="d-flex justify-end mb-4">
           <v-btn prepend-icon="mdi-magnify" color="primary" variant="elevated" @click="performRetrieval"
-            :loading="loading" :disabled="!query || query.trim() === ''">
+            :disabled="loading || !query || query.trim() === ''">
             {{ loading ? t('retrieval.searching') : t('retrieval.search') }}
           </v-btn>
         </div>
@@ -116,6 +116,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref } from 'vue'
 import { knowledgeApi } from '@/api/v1'
 import { useModuleI18n } from '@/i18n/composables'

@@ -23,8 +23,9 @@
                 </button>
             </nav>
 
-            <main class="settings-main pe-3 h-100 overflow-y-auto">
-            <v-form ref="systemConfigForm" @submit.prevent>
+            <main class="settings-main h-100 position-relative">
+            <LoadingState v-if="systemConfigLoading || systemConfigSaving" variant="overlay" />
+            <v-form ref="systemConfigForm" class="pe-3 h-100 overflow-y-auto" @submit.prevent>
                 <v-slide-y-reverse-transition>
                     <div v-if="systemConfigRestartRequired" class="system-config-restart-bar rounded-card" role="status">
                         <div class="system-config-restart-bar__inner d-flex justify-space-between w-100">
@@ -44,13 +45,6 @@
                         </div>
                     </div>
                 </v-slide-y-reverse-transition>
-
-                <v-progress-linear
-                    v-if="systemConfigLoading || systemConfigSaving"
-                    indeterminate
-                    color="primary"
-                    class="mb-4"
-                />
 
                 <section id="system-config" class="settings-section" v-show="activeSettingsSection === 'general'">
                     <div class="settings-section__heading">
@@ -528,6 +522,7 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { apiKeyApi, systemConfigApi } from '@/api/v1';
 import AstrBotConfigV4 from '@/components/shared/AstrBotConfigV4.vue';

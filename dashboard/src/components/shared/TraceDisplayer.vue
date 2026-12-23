@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import {
   Activity,
   Bot,
@@ -979,9 +980,11 @@ onBeforeUnmount(() => {
       </aside>
     <div class="trace-explorer-body d-flex position-relative overflow-hidden" :class="{ 'has-detail': selectedEvent }">
       <section ref="traceListElement" class="trace-list d-flex flex-column overflow-hidden" :aria-label="tm('traceList')">
-        <div v-if="loading || (historyBusy && !traceRows.length)" class="trace-empty-state" role="status">
-          {{ tm("loading") }}
-        </div>
+        <LoadingState
+          v-if="loading || (historyBusy && !traceRows.length)"
+          class="trace-empty-state"
+          :label="tm('loading')"
+        />
         <v-data-table-server
           v-else-if="traceRows.length || (totalRecords && !historyError)"
           class="trace-list-table"
@@ -1119,7 +1122,7 @@ onBeforeUnmount(() => {
         </div>
 
         <v-alert v-if="selectedEvent.truncated" class="mt-3" type="warning" variant="tonal" density="compact">{{ tm("history.truncated") }}</v-alert>
-        <div v-if="detailBusy" class="trace-empty-state" aria-live="polite"><LoaderCircle :size="20" class="trace-connecting-icon" /><span>{{ tm("loading") }}</span></div>
+        <LoadingState v-if="detailBusy" class="trace-empty-state" :label="tm('loading')" />
         <v-alert v-if="detailError" class="mt-3" type="error" variant="tonal" density="compact">
           {{ detailError }}
           <v-btn size="small" variant="text" @click="loadTraceDetail(selectedSpanId)">{{ tm("refresh") }}</v-btn>

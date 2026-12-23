@@ -52,9 +52,7 @@
       </template>
 
       <!-- 加载状态 -->
-      <div v-if="treeLoading" class="text-center pa-4">
-        <v-progress-circular indeterminate size="24" />
-      </div>
+      <LoadingState v-if="treeLoading" />
 
       <!-- 空状态 -->
       <div
@@ -115,6 +113,7 @@
 </template>
 
 <script lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { defineComponent, type PropType } from "vue";
 import type { FolderTreeNode, ContextMenuEvent } from "./types";
 import BaseFolderTreeNode from "./BaseFolderTreeNode.vue";
@@ -162,6 +161,7 @@ const defaultLabels: DefaultLabels = {
 export default defineComponent({
   name: "BaseFolderTree",
   components: {
+    LoadingState,
     BaseFolderTreeNode,
   },
   props: {

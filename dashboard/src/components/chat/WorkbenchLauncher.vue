@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { ArrowUpRight, PanelsTopLeft } from "@lucide/vue";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 import { resolvePluginViewText } from "@/utils/pluginI18n";
@@ -15,7 +16,7 @@ const { tm } = useModuleI18n("features/chat");
   <section class="workbench-launcher-page h-100 overflow-auto">
     <h1>{{ tm("workbench.newTab") }}</h1>
     <p>{{ tm("workbench.chooseView") }}</p>
-    <v-progress-linear v-if="loading" indeterminate color="primary" />
+    <LoadingState v-if="loading" />
     <div v-else-if="failed" role="status">
       <p>{{ tm("workbench.loadError") }}</p>
       <v-btn variant="text" @click="$emit('retry')">{{ tm("workbench.retry") }}</v-btn>

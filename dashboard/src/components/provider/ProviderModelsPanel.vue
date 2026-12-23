@@ -194,7 +194,8 @@
           <v-chip size="x-small" variant="tonal" label>{{ availableEntries.length }}</v-chip>
         </div>
 
-        <div v-if="availableEntries.length" class="provider-models-list provider-models-list--available d-flex flex-column">
+        <LoadingState v-if="loadingModels" />
+        <div v-else-if="availableEntries.length" class="provider-models-list provider-models-list--available d-flex flex-column">
           <v-tooltip
             v-for="entry in availableEntries"
             :key="entry.model"
@@ -286,7 +287,7 @@
           </v-tooltip>
         </div>
 
-        <div v-else-if="!isSelecting || !loadingModels" class="provider-models-empty provider-models-empty--small">
+        <div v-else class="provider-models-empty provider-models-empty--small">
           <v-icon size="36" color="grey-lighten-1">mdi-database-search-outline</v-icon>
           <p>{{ tm('models.noModelsFound') }}</p>
         </div>
@@ -296,6 +297,7 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { computed } from 'vue'
 import { normalizeTextInput } from '@/utils/inputValue'
 

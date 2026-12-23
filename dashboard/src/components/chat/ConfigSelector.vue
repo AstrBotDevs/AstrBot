@@ -29,9 +29,7 @@
                     </v-btn>
                 </v-card-title>
                 <v-card-text>
-                    <div v-if="loadingConfigs" class="text-center py-6">
-                        <v-progress-circular indeterminate color="primary"></v-progress-circular>
-                    </div>
+                    <LoadingState v-if="loadingConfigs" />
 
                     <v-list v-else class="config-list" density="comfortable">
                         <v-list-item
@@ -74,6 +72,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { configProfileApi, configRouteApi } from '@/api/v1';
 import { useToast } from '@/utils/toast';

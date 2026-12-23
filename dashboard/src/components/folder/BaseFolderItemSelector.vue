@@ -59,9 +59,7 @@
                   />
                 </template>
 
-                <div v-if="treeLoading" class="text-center pa-4">
-                  <v-progress-circular indeterminate size="20" color="grey" />
-                </div>
+                <LoadingState v-if="treeLoading" />
               </div>
             </div>
 
@@ -120,12 +118,7 @@
 
               <!-- 项目列表 -->
               <div class="items-list overflow-y-auto">
-                <v-progress-linear
-                  v-if="itemsLoading"
-                  indeterminate
-                  color="grey"
-                  height="2"
-                ></v-progress-linear>
+                <LoadingState v-if="itemsLoading" />
 
                 <!-- 子文件夹 -->
                 <v-list
@@ -260,6 +253,7 @@
 </template>
 
 <script lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { defineComponent, type PropType } from "vue";
 import BaseMoveTargetNode from "./BaseMoveTargetNode.vue";
 import type {
@@ -271,6 +265,7 @@ import type {
 export default defineComponent({
   name: "BaseFolderItemSelector",
   components: {
+    LoadingState,
     BaseMoveTargetNode,
   },
   props: {

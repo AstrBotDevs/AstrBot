@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import AstrBotConfig from "@/components/shared/AstrBotConfig.vue";
 import ReadmeDialog from "@/components/shared/ReadmeDialog.vue";
 import ProxySelector from "@/components/shared/ProxySelector.vue";
@@ -366,9 +367,7 @@ const updateDialogPluginLogo = computed(() => {
     :state="pageState"
   />
 
-  <div v-else-if="selectedPluginId && loading_" class="pa-4">
-    <v-progress-linear indeterminate color="primary" />
-  </div>
+  <LoadingState v-else-if="selectedPluginId && loading_" />
 
   <div v-else-if="selectedPluginId" class="pa-4">
     <div class="d-flex align-center mb-6">
@@ -478,19 +477,23 @@ const updateDialogPluginLogo = computed(() => {
             <v-select
               :model-value="extension_config.log_level"
               :items="logLevelItems"
-              :loading="pluginLogLevelSaving"
+              :aria-busy="pluginLogLevelSaving"
               density="compact"
               variant="outlined"
               hide-details
               @update:model-value="updatePluginLogLevel"
-            ></v-select>
+            >
+              <template v-if="pluginLogLevelSaving" #append-inner>
+                <LoadingState variant="inline" />
+              </template>
+            </v-select>
           </v-col>
         </v-row>
         <v-divider
           v-if="Object.keys(extension_config.metadata?.[curr_namespace]?.items || {}).length"
           class="config-divider"
         ></v-divider>
-        <v-progress-linear v-if="configLoading" indeterminate color="primary" />
+        <LoadingState v-if="configLoading" />
         <p v-else-if="configLoadError" class="text-error" role="alert">
           {{ configLoadError }}
         </p>
@@ -698,7 +701,7 @@ const updateDialogPluginLogo = computed(() => {
             class="d-flex align-center ga-3 mt-4"
             role="status"
           >
-            <v-progress-circular indeterminate color="primary" size="24" />
+            <LoadingState variant="inline" />
             <span v-if="marketInstallLink.saving">{{ tm("dialogs.install.savingSource") }}</span>
             <span v-else-if="marketInstallLink.needsSource">{{ tm("dialogs.install.validatingSource") }}</span>
             <span v-else>{{ tm("dialogs.install.loadingPlugin") }}</span>

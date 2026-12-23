@@ -35,11 +35,7 @@
       </div>
 
       <template v-if="mode === 'local'">
-        <v-progress-linear
-          v-if="loading"
-          indeterminate
-          color="primary"
-        ></v-progress-linear>
+        <LoadingState v-if="loading" />
 
         <div v-else-if="skills.length === 0" class="text-center pa-8">
           <v-icon size="64" color="grey-lighten-1">mdi-folder-open</v-icon>
@@ -324,11 +320,7 @@
           </v-row>
         </v-card>
 
-        <v-progress-linear
-          v-if="neoLoading"
-          indeterminate
-          color="primary"
-        ></v-progress-linear>
+        <LoadingState v-if="neoLoading" />
 
         <div class="mx-3 mb-3 d-flex flex-wrap ga-2">
           <v-chip size="small" color="primary" variant="tonal"
@@ -827,11 +819,7 @@
                 <span>{{ editorDialog.currentDir || "/" }}</span>
               </div>
 
-              <v-progress-linear
-                v-if="editorDialog.loadingFiles"
-                indeterminate
-                color="primary"
-              />
+              <LoadingState v-if="editorDialog.loadingFiles" />
 
               <div v-else class="skill-editor__file-list d-flex flex-column overflow-y-auto">
                 <button
@@ -957,6 +945,7 @@
 </template>
 
 <script>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { LazyMonacoEditor as VueMonacoEditor } from '@/components/shared/LazyMonacoEditor';
 import { skillApi, systemConfigApi } from "@/api/v1";
@@ -974,6 +963,7 @@ const STATUS_SKIPPED = "skipped";
 export default {
   name: "SkillsSection",
   components: {
+    LoadingState,
     OutlinedActionListItem,
     VueMonacoEditor,
   },

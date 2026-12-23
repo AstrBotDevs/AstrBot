@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { RouterView, useRoute } from "vue-router";
 import { ref, onMounted, onBeforeUnmount, computed, defineAsyncComponent, watch } from "vue";
 import VerticalSidebarVue from "./vertical-sidebar/VerticalSidebar.vue";
@@ -153,21 +154,12 @@ onBeforeUnmount(() => {
         customizer.inputBg ? 'inputWithbg' : '',
       ]"
     >
-      <v-progress-linear
-        v-if="routerLoadingStore.isLoading"
-        :model-value="routerLoadingStore.progress"
-        color="primary"
-        height="2"
-        fixed
-        top
-        style="z-index: 9999; position: absolute; opacity: 0.3"
-      />
       <VerticalSidebarVue v-if="showSidebar" />
       <VerticalHeaderVue />
       <v-main :class="{ 'chat-main': isCurrentChatRoute }">
         <v-container
           fluid
-          class="page-wrapper"
+          class="page-wrapper position-relative"
           :class="{
             'chat-mode-container': isCurrentChatRoute,
             'onboarding-mode-container': isOnboardingRoute,
@@ -176,6 +168,10 @@ onBeforeUnmount(() => {
             'fullscreen-container': isFullScreenRoute,
           }"
         >
+          <LoadingState
+            v-if="routerLoadingStore.isLoading"
+            variant="overlay"
+          />
           <div
             class="page-content h-100 w-100"
             :class="{

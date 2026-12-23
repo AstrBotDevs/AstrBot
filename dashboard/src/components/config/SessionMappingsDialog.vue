@@ -90,8 +90,15 @@
             "
             :no-data-text="tm('empty')"
             item-value="key"
-            class="mapping-table"
+            class="position-relative mapping-table"
           >
+            <template #loader />
+            <template v-if="!filteredRows.length" #loading>
+              <LoadingState />
+            </template>
+            <template v-else #top>
+              <LoadingState v-if="loading" variant="overlay" />
+            </template>
             <template #item.target="{ item }">
               <div class="py-3 mapping-target">
                 <div>{{ item.display_name || item.target }}</div>
@@ -397,6 +404,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, ref, watch } from "vue";
 import { configProfileApi, configRouteApi, sessionApi } from "@/api/v1";
 import UmoSelector from "@/components/shared/UmoSelector.vue";

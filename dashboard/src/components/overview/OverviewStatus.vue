@@ -15,7 +15,7 @@
         <v-alert v-if="loadFailed" type="warning" variant="tonal" class="mb-4">
           {{ tm('health.loadFailed') }}
         </v-alert>
-        <v-progress-linear v-if="loading" indeterminate color="primary" class="mb-4" />
+        <LoadingState v-if="loading && !loaded" />
         <template v-if="loaded">
           <p class="text-medium-emphasis mb-4">{{ tm('health.description') }}</p>
           <v-alert v-if="!issues.length" type="success" variant="tonal">{{ tm('health.noIssues') }}</v-alert>
@@ -49,6 +49,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { botApi } from '@/api/v1';
 import { useI18n, useModuleI18n } from '@/i18n/composables';

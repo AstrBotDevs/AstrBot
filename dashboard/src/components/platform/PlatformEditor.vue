@@ -59,9 +59,7 @@
 
     <v-divider />
 
-    <div v-if="loading" class="bot-editor__loading align-center d-flex justify-center">
-      <v-progress-circular indeterminate color="primary" />
-    </div>
+    <LoadingState v-if="loading" class="bot-editor__loading" />
 
     <div v-else class="bot-editor__body overflow-y-auto">
       <section class="bot-editor__section">
@@ -395,6 +393,7 @@
 </template>
 
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, ref, watch } from "vue";
 import {
   botApi,

@@ -155,7 +155,7 @@
               </v-form>
             </div>
 
-            <div v-else class="provider-empty-state">
+            <div v-else-if="!loadingSources" class="provider-empty-state">
               <v-icon size="48" color="grey-lighten-1">mdi-cursor-default-click</v-icon>
               <p class="mt-2">{{ tm('providerSources.selectHint') }}</p>
             </div>
@@ -244,7 +244,7 @@
               </v-form>
             </div>
 
-            <div v-else class="provider-empty-state">
+            <div v-else-if="!loadingSources" class="provider-empty-state">
               <v-icon size="48" color="grey-lighten-1">mdi-cursor-default-click</v-icon>
               <p class="mt-2">{{ tm('providers.selectHint') }}</p>
             </div>

@@ -110,13 +110,12 @@
                 @click="selectSource(source.value)"
               />
               <span class="source-card__icon d-flex align-center justify-center">
-                <v-img
+                <ProviderIcon
                   v-if="source.icon"
                   :src="source.icon"
-                  :class="{ 'provider-icon--monochrome': source.isMonochrome }"
+                  :monochrome="source.isMonochrome"
                   width="24"
                   height="24"
-                  alt=""
                 />
                 <span v-else class="source-card__initial" aria-hidden="true">{{ source.label.charAt(0) }}</span>
               </span>
@@ -154,6 +153,7 @@
 </template>
 
 <script setup>
+import ProviderIcon from '@/components/provider/ProviderIcon.vue'
 import { computed, ref, watch } from 'vue'
 import { Heart } from '@lucide/vue'
 import { loadSponsorCatalog } from '@/utils/sponsorCatalog'

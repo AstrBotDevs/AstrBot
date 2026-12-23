@@ -1,6 +1,6 @@
 <template>
   <div class="local-permission-matrix w-100">
-    <v-progress-linear v-if="runtimeLoading && !runtime" indeterminate color="primary" />
+    <LoadingState v-if="runtimeLoading && !runtime" />
     <v-alert v-else-if="!runtime" type="warning" variant="tonal" density="compact">
       {{ tm('runtimeUnknown') }}
     </v-alert>
@@ -196,6 +196,7 @@ export const localPermissionDefaults = {
 </script>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { computed, onMounted, ref } from 'vue'
 import { Info, LockKeyhole } from '@lucide/vue'
 import { useModuleI18n } from '@/i18n/composables'
