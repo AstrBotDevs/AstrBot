@@ -683,13 +683,31 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 )
 
         try:
+            # Request the provider in streaming mode even when the caller asked
+            # for a single non-streaming response. Long-thinking models can stay
+            # silent for well over a minute before the first byte; a
+            # non-streaming request sends nothing until the whole reply is
+            # ready, so gateways and proxies (e.g. Cloudflare's 60s
+            # first-response limit) cut it off. Streaming upstream keeps bytes
+            # flowing while the output layer stays exactly the same: chunks are
+            # only yielded when the caller wants incremental output, otherwise
+            # the stream is drained and only the final response is yielded.
+            # Providers that do not implement text_chat_stream (the base class
+            # raises NotImplementedError) keep using the non-streaming API.
+            supports_streaming_fn = getattr(
+                self.provider, "supports_streaming_request", None
+            )
+            if callable(supports_streaming_fn):
+                supports_streaming = supports_streaming_fn() is True
+            else:
+                supports_streaming = Provider.supports_streaming_request(self.provider)
             if self._events.active:
                 await self._events.emit(
                     RequestStarted(
                         request_id=request_id,
                         provider_id=self.provider.provider_config.get("id"),
                         model=payload.get("model") or self.provider.get_model(),
-                        streaming=streaming,
+                        streaming=supports_streaming,
                     )
                 )
             if self._is_stop_requested():
@@ -697,33 +715,47 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 return
             if self._steering_signal.is_set():
                 raise _ModelInterruptedBySteering
-            if streaming:
-                stream = iterate_in_task(self.provider.text_chat_stream(**payload))
+            if supports_streaming:
+                received_any = False
                 try:
-                    while True:
-                        try:
-                            response = await self._await_or_stop(
-                                anext(stream), interrupt_for_steering=True
-                            )
-                        except StopAsyncIteration:
-                            break
-                        if response is None:
-                            status = TurnStatus.CANCELLED
-                            break
-                        if response.usage is not None:
-                            partial_usage = response.usage
-                        if not response.is_chunk:
-                            final = response
-                            status = (
-                                TurnStatus.FAILED
-                                if response.role == "err"
-                                else TurnStatus.COMPLETED
-                            )
-                            await settle()
-                        yield response
-                finally:
-                    await self._close_executor(stream)
-            else:
+                    raw_stream = self.provider.text_chat_stream(**payload)
+                except NotImplementedError:
+                    supports_streaming = False
+                else:
+                    stream = iterate_in_task(raw_stream)
+                    try:
+                        while True:
+                            try:
+                                response = await self._await_or_stop(
+                                    anext(stream), interrupt_for_steering=True
+                                )
+                            except StopAsyncIteration:
+                                break
+                            except NotImplementedError:
+                                if received_any:
+                                    raise
+                                # Provider delegates text_chat_stream to the base stub.
+                                supports_streaming = False
+                                break
+                            if response is None:
+                                status = TurnStatus.CANCELLED
+                                break
+                            received_any = True
+                            if response.usage is not None:
+                                partial_usage = response.usage
+                            if not response.is_chunk:
+                                final = response
+                                status = (
+                                    TurnStatus.FAILED
+                                    if response.role == "err"
+                                    else TurnStatus.COMPLETED
+                                )
+                                await settle()
+                            if streaming or not response.is_chunk:
+                                yield response
+                    finally:
+                        await self._close_executor(stream)
+            if not supports_streaming:
                 response = await self._await_or_stop(
                     self.provider.text_chat(**payload), interrupt_for_steering=True
                 )
