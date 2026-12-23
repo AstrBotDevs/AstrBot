@@ -7,7 +7,6 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from copy import copy
 from pathlib import Path
 
 import yaml
@@ -19,6 +18,13 @@ from astrbot.core.repository import (
     GitUnavailableError,
     normalize_repository_url,
     parse_repository_url,
+)
+from astrbot.core.utils.archive import (
+    normalize_zip_entry,
+    read_zip_member_bytes,
+    replace_dir_with_rollback,
+    safe_extract_zip,
+    staging_dir,
 )
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_plugin_path,
@@ -459,38 +465,36 @@ class _PluginUpdater(_RepoZipUpdater):
         )
         normalized_url = normalize_repository_url(repo_url) if repo_url else ""
         repository = parse_repository_url(normalized_url) if normalized_url else None
+        use_git = not download_url and bool(
+            repository and repository.transport == "git"
+        )
         if download_url:
             logger.info(
                 f"Downloading plugin update archive for {plugin.name}: {download_url}"
             )
             await self._download_file(download_url, plugin_path + ".zip")
-        elif repository and repository.transport == "git":
-            ensure_dir(self.plugin_store_path)
-            # A killed clone can still have files held by a surviving helper, and a
-            # teardown error here would replace the reason the update failed.
-            with tempfile.TemporaryDirectory(
-                prefix=".plugin-update-",
-                dir=self.plugin_store_path,
-                ignore_cleanup_errors=True,
-            ) as temp_dir:
-                checkout_path = Path(temp_dir) / repository.name
-                await self._clone_repository(normalized_url, checkout_path)
-                self.inspect_plugin_directory(checkout_path)
-                remove_dir(plugin_path)
-                shutil.move(str(checkout_path), plugin_path)
-            return plugin_path
-        elif normalized_url:
+        elif not use_git and normalized_url:
             await self._download_repository(plugin_path, normalized_url, proxy=proxy)
 
-        self.validate_plugin_archive(plugin_path + ".zip")
-        try:
-            remove_dir(plugin_path)
-        except BaseException as e:
-            logger.error(
-                f"Failed to remove old plugin directory {plugin_path}: {e!s}; using overwrite installation.",
-            )
-
-        self._extract_plugin_archive(plugin_path + ".zip", plugin_path)
+        ensure_dir(self.plugin_store_path)
+        with staging_dir(
+            Path(self.plugin_store_path),
+            ".plugin-update-",
+            backup_name="previous-plugin",
+        ) as (staging_root, backup_plugin):
+            staged_plugin = staging_root / ("checkout" if use_git else "plugin")
+            if use_git:
+                await self._clone_repository(normalized_url, staged_plugin)
+                self.inspect_plugin_directory(staged_plugin)
+            else:
+                self._extract_plugin_archive(plugin_path + ".zip", str(staged_plugin))
+            with replace_dir_with_rollback(
+                staged_plugin,
+                Path(plugin_path),
+                backup_dir=backup_plugin,
+                label=f"Plugin '{plugin.name}'",
+            ):
+                pass
 
         return plugin_path
 
@@ -620,8 +624,22 @@ class _PluginUpdater(_RepoZipUpdater):
                     )
 
                 try:
-                    metadata_text = z.read(metadata_entry).decode("utf-8")
-                    metadata = yaml.safe_load(metadata_text)
+                    members = [m for m in z.infolist() if m.filename == metadata_entry]
+                    if len(members) != 1:
+                        raise ValueError(f"{metadata_entry} 存在重复条目。")
+                    normalize_zip_entry(members[0])
+                    try:
+                        raw_bytes = read_zip_member_bytes(
+                            z,
+                            members[0],
+                            max_bytes=PLUGIN_METADATA_MAX_BYTES,
+                            label=metadata_entry,
+                        )
+                    except ValueError as exc:
+                        if "exceeds size limit" in str(exc):
+                            raise ValueError(f"{metadata_entry} 超过 1MB。") from exc
+                        raise
+                    metadata = yaml.safe_load(raw_bytes.decode("utf-8"))
                 except UnicodeDecodeError as exc:
                     raise ValueError(f"{metadata_entry} 必须使用 UTF-8 编码。") from exc
                 except yaml.YAMLError as exc:
@@ -667,23 +685,20 @@ class _PluginUpdater(_RepoZipUpdater):
         ensure_dir(target_dir)
         logger.info(f"Extracting archive: {zip_path}")
         with zipfile.ZipFile(zip_path, "r") as z:
-            update_dir = self._resolve_archive_root_dir(z.namelist())
+            entries = z.namelist()
+            update_dir = self._resolve_archive_root_dir(entries)
             root_parts = update_dir.replace("\\", "/").split("/")
             archive_root = root_parts[0]
+            rename_root: tuple[str, str] | None = None
             match = re.fullmatch(r"(.+)-([0-9a-fA-F]{40})", archive_root)
             if match and all(
                 name == archive_root or name.startswith(archive_root + "/")
-                for name in z.namelist()
+                for name in entries
             ):
                 short_root = f"{match[1]}-{match[2][:8]}"
-                # Shorten the temporary repository directory before extraction.
-                # Keep orig_filename intact for ZIP local-header validation.
-                for member in z.infolist():
-                    member = copy(member)
-                    member.filename = short_root + member.filename[len(archive_root) :]
-                    z.extract(member, target_dir)
+                rename_root = (archive_root, short_root)
                 update_dir = str(Path(short_root).joinpath(*root_parts[1:]))
-            else:
-                z.extractall(target_dir)
+
+            safe_extract_zip(z, Path(target_dir), rename_root=rename_root)
 
         self._finalize_extracted_archive(zip_path, target_dir, update_dir)
