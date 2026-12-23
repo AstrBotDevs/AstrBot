@@ -74,6 +74,24 @@ def test_spreadsheet_skill_converts_inspects_and_validates_csv(tmp_path: Path) -
     assert json.loads(validated.stdout)["valid"] is True
 
 
+def test_spreadsheet_skill_keeps_every_digit_of_long_ids(tmp_path: Path) -> None:
+    source = tmp_path / "source.csv"
+    output = tmp_path / "output.xlsx"
+    source.write_text(
+        "Order,User ID\n123456789012345,1187263548291037265\n",
+        encoding="utf-8",
+    )
+
+    converted = _run_script(SPREADSHEET_SCRIPTS / "csv_to_xlsx.py", source, output)
+
+    assert converted.returncode == 0, converted.stderr
+    workbook = load_workbook(output)
+    sheet = workbook["Data"]
+    assert sheet["A2"].value == 123456789012345
+    assert sheet["B2"].value == "1187263548291037265"
+    workbook.close()
+
+
 def test_spreadsheet_skill_rejects_broken_formula_reference(tmp_path: Path) -> None:
     path = tmp_path / "broken.xlsx"
     workbook = Workbook()
