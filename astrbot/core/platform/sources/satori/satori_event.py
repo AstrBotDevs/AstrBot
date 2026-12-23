@@ -19,13 +19,18 @@ from astrbot.api.message_components import (
 )
 from astrbot.api.platform import AstrBotMessage, Group, MessageMember, PlatformMetadata
 from astrbot.core.platform.button_interaction import encode_button_callback_async
-from astrbot.core.utils.media_utils import resolve_media_ref_to_base64_data
+from astrbot.core.utils.media_utils import (
+    detect_audio_mime_type_from_base64,
+    resolve_media_ref_to_base64_data,
+)
 
 if TYPE_CHECKING:
     from .satori_adapter import SatoriPlatformAdapter
 
 
 class SatoriPlatformEvent(AstrMessageEvent):
+    _fallback_interval: float = 0.0
+
     def __init__(
         self,
         message_str: str,
@@ -305,57 +310,6 @@ class SatoriPlatformEvent(AstrMessageEvent):
 
         await super().send(message)
 
-    async def send_streaming(self, generator, use_fallback: bool = False):
-        try:
-            content_parts = []
-
-            async for chain in generator:
-                if isinstance(chain, MessageChain):
-                    if chain.type == "break":
-                        if content_parts:
-                            content = "".join(content_parts)
-                            temp_chain = MessageChain([Plain(text=content)])
-                            await self.send(temp_chain)
-                            content_parts = []
-                        continue
-
-                    for component in chain.chain:
-                        if isinstance(component, Plain):
-                            content_parts.append(component.text)
-                        elif isinstance(component, Image):
-                            if content_parts:
-                                content = "".join(content_parts)
-                                temp_chain = MessageChain([Plain(text=content)])
-                                await self.send(temp_chain)
-                                content_parts = []
-                            try:
-                                image_data_url = await self._image_to_data_url(
-                                    component
-                                )
-                                if image_data_url:
-                                    img_chain = MessageChain(
-                                        [
-                                            Plain(
-                                                text=f'<img src="{image_data_url}"/>',
-                                            ),
-                                        ],
-                                    )
-                                    await self.send(img_chain)
-                            except Exception as e:
-                                logger.error(f"图片转换为base64失败: {e}")
-                        else:
-                            content_parts.append(str(component))
-
-            if content_parts:
-                content = "".join(content_parts)
-                temp_chain = MessageChain([Plain(text=content)])
-                await self.send(temp_chain)
-
-        except Exception as e:
-            logger.error(f"Satori 流式消息发送异常: {e}")
-
-        return await super().send_streaming(generator, use_fallback)
-
     async def _convert_component_to_satori(self, component) -> str:
         """将单个消息组件转换为 Satori 格式"""
         try:
@@ -390,7 +344,16 @@ class SatoriPlatformEvent(AstrMessageEvent):
                 try:
                     record_base64 = await component.convert_to_base64()
                     if record_base64:
-                        return f'<audio src="data:audio/wav;base64,{record_base64}"/>'
+                        # Outbound audio keeps its original container (MP3
+                        # passthrough), so the MIME type has to follow the real
+                        # payload instead of assuming WAV.
+                        record_mime_type = detect_audio_mime_type_from_base64(
+                            record_base64
+                        )
+                        return (
+                            f'<audio src="data:{record_mime_type};base64,'
+                            f'{record_base64}"/>'
+                        )
                 except Exception as e:
                     logger.error(f"语音转换为base64失败: {e}")
 
@@ -530,7 +493,16 @@ class SatoriPlatformEvent(AstrMessageEvent):
                 try:
                     record_base64 = await component.convert_to_base64()
                     if record_base64:
-                        return f'<audio src="data:audio/wav;base64,{record_base64}"/>'
+                        # Outbound audio keeps its original container (MP3
+                        # passthrough), so the MIME type has to follow the real
+                        # payload instead of assuming WAV.
+                        record_mime_type = detect_audio_mime_type_from_base64(
+                            record_base64
+                        )
+                        return (
+                            f'<audio src="data:{record_mime_type};base64,'
+                            f'{record_base64}"/>'
+                        )
                 except Exception as e:
                     logger.error(f"语音转换为base64失败: {e}")
 

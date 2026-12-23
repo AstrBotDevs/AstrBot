@@ -25,7 +25,7 @@ legacy_router = APIRouter(
 )
 
 
-def get_service(request: Request) -> SessionManagementService:
+async def get_service(request: Request) -> SessionManagementService:
     return request.app.state.services.sessions
 
 

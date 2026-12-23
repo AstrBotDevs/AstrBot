@@ -12,6 +12,12 @@ from astrbot.core.persona_error_reply import (
 )
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
+from astrbot.core.resource_settings import (
+    PersonaSelection,
+    ResourceRef,
+    resolve_tools,
+    selected_members,
+)
 from astrbot.core.skills.skill_manager import (
     SkillInfo,
     SkillManager,
@@ -143,27 +149,12 @@ async def apply_persona(
 
     tmgr = plugin_context.get_llm_tool_manager()
 
-    # inject toolset in the persona
-    if (persona and persona.get("tools") is None) or not persona:
-        persona_toolset = (
-            ToolSet(tools=list(plugin_tools.tools))
-            if plugin_tools is not None
-            else tmgr.get_full_tool_set()
-        )
-        for tool in list(persona_toolset):
-            if not tool.active:
-                persona_toolset.remove_tool(tool.name)
-    else:
-        persona_toolset = ToolSet()
-        if persona["tools"]:
-            for tool_name in persona["tools"]:
-                tool = (
-                    plugin_tools.get_tool(tool_name)
-                    if plugin_tools is not None
-                    else tmgr.get_func(tool_name)
-                )
-                if tool and tool.active:
-                    persona_toolset.add_tool(tool)
+    candidates = (
+        plugin_tools.tools if plugin_tools is not None else tmgr.get_registered_tools()
+    )
+    persona_toolset = ToolSet(
+        tools=resolve_tools(persona.get("tools") if persona else None, candidates)
+    )
     if not req.func_tool:
         req.func_tool = persona_toolset
     else:
@@ -194,7 +185,7 @@ async def apply_skills(
     plugin_context: Context,
     event: AstrMessageEvent,
     *,
-    allowed_skills: list[str] | None = None,
+    allowed_skills: PersonaSelection = None,
     plugin_skills: list[SkillInfo] | None = None,
 ) -> None:
     """Compose runtime skills and authorized plugin skills under persona selection.
@@ -204,7 +195,7 @@ async def apply_skills(
         cfg: Session settings controlling execution and plugin availability.
         plugin_context: Host services for workspace resolution.
         event: Owner of this runtime input.
-        allowed_skills: Persona selection; None permits all, an empty list none.
+        allowed_skills: Persona selection for configurable skills.
         plugin_skills: Core-authorized contributions, or None for legacy SDK lookup.
     """
     runtime = cfg.get("computer_use_runtime", "none")
@@ -212,7 +203,9 @@ async def apply_skills(
     skill_manager = None
     try:
         skill_manager = SkillManager()
-        skills = skill_manager.list_skills(active_only=True, runtime=runtime)
+        skills = skill_manager.list_skills(
+            active_only=True, runtime=runtime, include_same_names=True
+        )
         if plugin_skills is not None:
             skills = sorted(
                 [skill for skill in skills if skill.source_type != "plugin"]
@@ -231,17 +224,52 @@ async def apply_skills(
         workspace_skills.extend(skill_manager.list_workspace_skills(workspace_root))
 
     if skills or workspace_skills:
-        if allowed_skills is not None:
-            if not allowed_skills:
-                skills = []
-            else:
-                allowed = set(allowed_skills)
-                skills = [skill for skill in skills if skill.name in allowed]
-        if workspace_skills and allowed_skills != []:
-            skills_by_name = {skill.name: skill for skill in skills}
-            for skill in workspace_skills:
-                skills_by_name[skill.name] = skill
-            skills = [skills_by_name[name] for name in sorted(skills_by_name)]
+        sandbox_presets = [
+            skill
+            for skill in skills
+            if runtime == "sandbox" and skill.source_type == "sandbox_only"
+        ]
+        configurable_skills = [
+            skill for skill in skills if skill.source_type != "sandbox_only"
+        ]
+        by_ref = {skill.resource_ref: skill for skill in configurable_skills}
+        if allowed_skills is None:
+            # Workspace skills still take precedence for matching names.
+            workspace_names = {skill.name for skill in workspace_skills}
+            selected_skills = [
+                skill for skill in by_ref.values() if skill.name not in workspace_names
+            ]
+            selected_skills.extend(workspace_skills)
+        else:
+            by_name = {}
+            for skill in configurable_skills:
+                by_name.setdefault(skill.name, skill)
+            members = list(selected_members(allowed_skills, "skill", by_ref))
+            explicit_names = {
+                ref.name for ref in members if isinstance(ref, ResourceRef)
+            }
+            explicit_skills = {
+                ref: by_ref[ref]
+                for ref in members
+                if isinstance(ref, ResourceRef) and ref in by_ref
+            }
+            # A qualified selection takes precedence over legacy and workspace names.
+            legacy_skills = {
+                name: by_name[name]
+                for name in members
+                if isinstance(name, str)
+                and name in by_name
+                and name not in explicit_names
+            }
+            if allowed_skills:
+                for skill in workspace_skills:
+                    if skill.name not in explicit_names:
+                        legacy_skills[skill.name] = skill
+            selected_skills = [*legacy_skills.values(), *explicit_skills.values()]
+        skills = sorted(
+            [*selected_skills, *sandbox_presets],
+            key=lambda skill: skill.name,
+        )
         if skills:
             req.system_prompt += (
                 f"\n<skills_instructions>\n{build_skills_prompt(skills)}\n"

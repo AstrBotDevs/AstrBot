@@ -1,6 +1,6 @@
 [project]
 name = "AstrBot"
-version = "4.30.0-beta.2"
+version = "4.30.5"
 description = "Easy-to-use multi-platform LLM chatbot and development framework"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -39,7 +39,6 @@ dependencies = [
   "psutil>=5.8.0,<7.2.0",
   "py-cord>=2.6.1",
   "pydantic>=2.12.5",
-  "pydub>=0.25.1",
   "pyjwt>=2.10.1",
   "qrcode>=8.2",
   "quart>=0.20.0",
@@ -80,10 +79,10 @@ dependencies = [
 [dependency-groups]
 dev = [
   "commitizen>=4.9.1",
-  "pytest>=8.4.1",
+  "pytest>=9.1.0",
   "pytest-asyncio>=1.1.0",
   "pytest-cov>=6.2.1",
-  "ruff==0.15.22",
+  "ruff==0.17.8",
 ]
 
 [project.scripts]
@@ -95,7 +94,7 @@ Repository = "https://github.com/AstrBotDevs/AstrBot"
 [tool.ruff]
 exclude = ["astrbot/core/utils/t2i/local_strategy.py", "astrbot/api/all.py", "tests"]
 line-length = 88
-target-version = "py310"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = [
@@ -113,17 +112,26 @@ ignore = [
   "F403",
   "F405",
   "E501",
+  "ASYNC109", # Preserve explicit timeout arguments in async APIs.
   "ASYNC230", # TODO: handle ASYNC230 in AstrBot
   "ASYNC240", # TODO: handle ASYNC240 in AstrBot
+  "UP040",   # Preserve runtime type aliases used by plugins and Pydantic.
+  "UP042",   # Preserve string conversion of existing enums.
+  "UP046",   # Preserve shared TypeVars and generic class definitions in the plugin API.
 ]
 
+[tool.ruff.format]
+# Skip Markdown code blocks so pure docs PRs (which bypass Python CI via select_tests.py)
+# cannot break subsequent Python PRs under Ruff 0.16+ Markdown formatting.
+exclude = ["*.md"]
+
 [tool.pyright]
-typeCheckingMode = "basic"
-pythonVersion = "3.10"
-reportMissingTypeStubs = false
-reportMissingImports = false
-include = ["astrbot"]
-exclude = ["dashboard", "node_modules", "dist", "data", "tests"]
+typeCheckingMode = "standard"
+include = ["astrbot", "tests"]
+pythonVersion = "3.12"
+venvPath = "."
+venv = ".venv"
+reportMissingModuleSource = "none"
 
 [tool.hatch.metadata]
 allow-direct-references = true

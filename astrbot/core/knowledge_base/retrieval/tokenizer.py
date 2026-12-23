@@ -4,8 +4,6 @@ import re
 from pathlib import Path
 from re import Pattern
 
-import jieba
-
 _TERM_PATTERN: Pattern[str] = re.compile(r"\w", re.UNICODE)
 
 
@@ -15,6 +13,8 @@ def load_stopwords(path: Path | str) -> set[str]:
 
 
 def tokenize_text(text: str, stopwords: set[str]) -> list[str]:
+    import jieba
+
     tokens = []
     for token in jieba.cut(text or ""):
         token = token.strip()

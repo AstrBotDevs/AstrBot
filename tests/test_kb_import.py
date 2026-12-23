@@ -4,12 +4,12 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import pytest_asyncio
 
-from astrbot.core import LogBroker
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.exceptions import KnowledgeBaseUploadError
 from astrbot.core.knowledge_base.kb_helper import KBHelper
 from astrbot.core.knowledge_base.models import KBDocument
+from astrbot.core.log import LogBroker
 from astrbot.core.utils.auth_password import (
     hash_dashboard_password,
     hash_md5_dashboard_password,
@@ -27,8 +27,7 @@ async def core_lifecycle_td(tmp_path_factory, dashboard_test_config):
     tmp_db_path = tmp_path_factory.mktemp("data") / "test_data_kb.db"
     db = SQLiteDatabase(str(tmp_db_path))
     log_broker = LogBroker()
-    core_lifecycle = AstrBotCoreLifecycle(log_broker, db)
-    core_lifecycle.astrbot_config = dashboard_test_config
+    core_lifecycle = AstrBotCoreLifecycle(log_broker, db, dashboard_test_config)
     await core_lifecycle.initialize()
 
     kb_helper = AsyncMock(spec=KBHelper)

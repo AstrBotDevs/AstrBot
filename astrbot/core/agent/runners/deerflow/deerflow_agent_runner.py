@@ -1,20 +1,20 @@
 import asyncio
 import hashlib
 import json
-import sys
 import typing as T
 from collections import deque
 from dataclasses import dataclass, field
+from typing import override
 from uuid import uuid4
 
 import astrbot.core.message.components as Comp
 from astrbot import logger
-from astrbot.core import sp
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import (
     LLMResponse,
     ProviderRequest,
 )
+from astrbot.core.storage import sp
 from astrbot.core.utils.config_number import coerce_int_config
 
 from ...hooks import BaseAgentRunHooks
@@ -40,11 +40,6 @@ from .deerflow_stream_utils import (
     extract_task_failures_from_custom_event,
     get_message_id,
 )
-
-if sys.version_info >= (3, 12):
-    from typing import override
-else:
-    from typing_extensions import override
 
 
 class DeerFlowAgentRunner(BaseAgentRunner[TContext]):
@@ -744,7 +739,7 @@ class DeerFlowAgentRunner(BaseAgentRunner[TContext]):
 
                 if event_type == "end":
                     break
-        except (asyncio.TimeoutError, TimeoutError):
+        except TimeoutError:
             logger.warning(
                 "DeerFlow stream timed out after %ss for thread_id=%s; returning partial result.",
                 self.timeout,

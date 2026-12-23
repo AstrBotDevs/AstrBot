@@ -4,8 +4,8 @@ QQ 官方机器人平台是腾讯官方提供的一个机器人接入平台，�
 
 目前主要通过 Webhook 方式接入。
 
-- [Webhook 方式](/platform/qqofficial/webhook)
-- [Websockets 方式](/platform/qqofficial/websockets)
+- [Webhook 方式](./qqofficial/webhook.md)
+- [Websockets 方式](./qqofficial/websockets.md)
 
 ## 流式回复
 

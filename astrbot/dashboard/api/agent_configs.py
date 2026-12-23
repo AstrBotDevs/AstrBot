@@ -13,7 +13,7 @@ router = APIRouter(
 )
 
 
-def get_service(request: Request) -> AgentConfigService:
+async def get_service(request: Request) -> AgentConfigService:
     return request.app.state.services.agent_configs
 
 
