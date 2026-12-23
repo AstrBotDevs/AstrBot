@@ -2,6 +2,7 @@ import asyncio
 import base64
 import copy
 import json
+import logging
 import os
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ import pytest
 # 将项目根目录添加到 sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+from astrbot import logger
 from astrbot.core.agent.agent import Agent
 from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.hooks import BaseAgentRunHooks
@@ -23,7 +25,7 @@ from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunne
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.runner import run_agent
 from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
-from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest, TokenUsage
 from astrbot.core.provider.provider import Provider
@@ -4415,3 +4417,138 @@ async def test_streaming_request_none_defaults_on_and_sync_not_implemented_falls
     assert runner.done()
     assistant = [m for m in runner.run_context.messages if m.role == "assistant"]
     assert assistant[-1].content == [TextPart(text="sync fallback answer")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error_msg",
+    [
+        "Unsupported value: 'stream' does not support true with this model.",
+        "Your organization must be verified to stream this model.",
+        "Unknown parameter: 'stream_options'",
+        "当前渠道不支持流式输出",
+    ],
+)
+async def test_streaming_rejection_adds_streaming_request_hint(
+    runner,
+    provider_request,
+    mock_tool_executor,
+    mock_hooks,
+    caplog,
+    monkeypatch,
+    error_msg,
+):
+    """Explicit streaming rejections attach a streaming_request hint without fallback."""
+
+    class _RejectStreamProvider(MockProvider):
+        def __init__(self):
+            super().__init__()
+            self.text_calls = 0
+
+        async def text_chat(self, **kwargs) -> LLMResponse:
+            self.text_calls += 1
+            return LLMResponse(role="assistant", completion_text="unexpected fallback")
+
+        async def text_chat_stream(self, **kwargs):
+            raise RuntimeError(error_msg)
+            yield  # pragma: no cover
+
+    provider = _RejectStreamProvider()
+    monkeypatch.setattr(logger, "handlers", [*logger.handlers, caplog.handler])
+    await runner.reset(
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=True,
+    )
+
+    with caplog.at_level(logging.WARNING, logger="astrbot"):
+        events = await collect_events(runner.step_until_done(2))
+
+    assert provider.text_calls == 0
+    finished_requests = [e for e in events if e.type == "request.finished"]
+    assert finished_requests
+    assert finished_requests[0].error is not None
+    assert "streaming_request" in finished_requests[0].error.message
+    final_resp = runner.get_final_llm_resp()
+    assert final_resp is not None
+    assert final_resp.role == "err"
+    assert "streaming_request" in final_resp.completion_text
+    assert "streaming_request" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exc", "emit_chunk", "streaming_request"),
+    [
+        (RuntimeError("Upstream error: model does not support tools"), False, True),
+        (
+            RuntimeError(
+                "404 NOT_FOUND: models/bad is not supported for generateContent "
+                "(streamGenerateContent)"
+            ),
+            False,
+            True,
+        ),
+        (
+            ToolCallArgumentError("OpenAI tool call 'stream' has invalid JSON"),
+            False,
+            True,
+        ),
+        (RuntimeError("Streaming is not supported"), True, True),
+        (RuntimeError("Streaming is not supported"), False, False),
+    ],
+)
+async def test_streaming_hint_not_added_for_unrelated_midstream_or_non_streaming_errors(
+    runner,
+    provider_request,
+    mock_tool_executor,
+    mock_hooks,
+    caplog,
+    monkeypatch,
+    exc,
+    emit_chunk,
+    streaming_request,
+):
+    """Do not attach the hint for unrelated, mid-stream, or non-streaming failures."""
+
+    class _ErrorProvider(MockProvider):
+        async def text_chat(self, **kwargs) -> LLMResponse:
+            raise exc
+
+        async def text_chat_stream(self, **kwargs):
+            if emit_chunk:
+                yield LLMResponse(
+                    role="assistant",
+                    completion_text="partial",
+                    is_chunk=True,
+                )
+            raise exc
+            yield  # pragma: no cover
+
+    provider = _ErrorProvider()
+    provider.provider_config["streaming_request"] = streaming_request
+    monkeypatch.setattr(logger, "handlers", [*logger.handlers, caplog.handler])
+    await runner.reset(
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=True,
+    )
+
+    with caplog.at_level(logging.WARNING, logger="astrbot"):
+        events = await collect_events(runner.step_until_done(2))
+
+    finished_requests = [e for e in events if e.type == "request.finished"]
+    assert finished_requests
+    assert finished_requests[0].error is not None
+    assert "streaming_request" not in finished_requests[0].error.message
+    final_resp = runner.get_final_llm_resp()
+    assert final_resp is not None
+    assert final_resp.role == "err"
+    assert "streaming_request" not in final_resp.completion_text
+    assert "streaming_request" not in caplog.text

@@ -2,6 +2,7 @@ import asyncio
 import copy
 import inspect
 import json
+import re
 import time
 import traceback
 import typing as T
@@ -38,7 +39,11 @@ from astrbot.core.agent.message import (
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.agent.tool_image_cache import CachedImage, tool_image_cache
 from astrbot.core.agent_output_content import content_from_chain
-from astrbot.core.exceptions import ConversationPersistenceError, EmptyModelOutputError
+from astrbot.core.exceptions import (
+    ConversationPersistenceError,
+    EmptyModelOutputError,
+    ToolCallArgumentError,
+)
 from astrbot.core.provider.entities import (
     LLMResponse,
     ProviderRequest,
@@ -85,6 +90,28 @@ from ..response import AgentResponse, AgentStats
 from ..run_context import ContextWrapper, TContext
 from ..tool_executor import BaseFunctionToolExecutor
 from .base import AgentState, BaseAgentRunner
+
+_STREAMING_UNSUPPORTED_HINT = (
+    "Hint: this upstream endpoint may not support streaming requests. "
+    "Disable 'streaming_request' in the provider settings to use non-streaming requests."
+)
+_STREAMING_UNSUPPORTED_RE = re.compile(
+    r"(?:"
+    r"\b(?:stream_options|include_usage)\b"
+    r"|\bstream(?:ing)?\b(?:\s*(?:=|:)\s*true\b)?"
+    r"(?:\s+(?:mode|requests?|responses?|output|parameter|option))?"
+    r"\s+(?:is\s+|are\s+)?(?:currently\s+)?"
+    r"(?:not supported|unsupported|not enabled|not allowed|disabled|disallowed|must be false)\b"
+    r"|\bstream\b['\"]?\s+does\s+not\s+support\s+true\b"
+    r"|\b(?:does not|doesn't|do not|cannot|can't)\s+support\s+stream(?:ing)?\b"
+    r"|\b(?:unsupported|unknown|unrecognized|invalid)\s+"
+    r"(?:value|parameter|field|argument)[^.\n]{0,25}['\"]?\bstream\b['\"]?"
+    r"|\bverified\s+to\s+stream\b"
+    r"|\bnon-streaming\s+only\b|\bonly\s+(?:supports?\s+)?non-streaming\b"
+    r"|不支持流式"
+    r")",
+    re.IGNORECASE,
+)
 
 
 @dataclass(slots=True)
@@ -682,6 +709,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     )
                 )
 
+        supports_streaming = False
+        received_any = False
         try:
             # Request the provider in streaming mode even when the caller asked
             # for a single non-streaming response. Long-thinking models can stay
@@ -716,7 +745,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             if self._steering_signal.is_set():
                 raise _ModelInterruptedBySteering
             if supports_streaming:
-                received_any = False
                 try:
                     raw_stream = self.provider.text_chat_stream(**payload)
                 except NotImplementedError:
@@ -775,7 +803,17 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 status = TurnStatus.CANCELLED
             raise
         except Exception as exc:
-            error = RuntimeErrorInfo(code=type(exc).__name__, message=str(exc))
+            error_message = str(exc)
+            if (
+                supports_streaming
+                and not received_any
+                and not isinstance(exc, (ToolCallArgumentError, EmptyModelOutputError))
+                and _STREAMING_UNSUPPORTED_RE.search(error_message)
+            ):
+                if _STREAMING_UNSUPPORTED_HINT not in getattr(exc, "__notes__", ()):
+                    exc.add_note(_STREAMING_UNSUPPORTED_HINT)
+                error_message = f"{error_message}\n{_STREAMING_UNSUPPORTED_HINT}"
+            error = RuntimeErrorInfo(code=type(exc).__name__, message=error_message)
             raise
         finally:
             await settle()
@@ -970,10 +1008,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 except Exception as exc:  # noqa: BLE001
                     if primary_failure is None:
                         primary_failure = (candidate_label, exc)
+                    hint = (
+                        f" {_STREAMING_UNSUPPORTED_HINT}"
+                        if _STREAMING_UNSUPPORTED_HINT in getattr(exc, "__notes__", ())
+                        else ""
+                    )
                     logger.warning(
-                        "Chat Model %s request error: %s",
+                        "Chat Model %s request error: %s%s",
                         candidate_label,
                         exc,
+                        hint,
                         exc_info=True,
                     )
                     if stream_emitted:
@@ -998,11 +1042,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             ),
                         )
                     return
+                hint_note = (
+                    f"\n{_STREAMING_UNSUPPORTED_HINT}"
+                    if _STREAMING_UNSUPPORTED_HINT in getattr(failure, "__notes__", ())
+                    else ""
+                )
                 yield LLMResponse(
                     role="err",
                     completion_text=(
                         "All chat models failed: "
-                        f"[{failed_label}] {type(failure).__name__}: {failure}{skip_note}"
+                        f"[{failed_label}] {type(failure).__name__}: {failure}{skip_note}{hint_note}"
                     ),
                 )
                 return
