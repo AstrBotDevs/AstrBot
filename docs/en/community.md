@@ -14,6 +14,10 @@ For formal inquiries, please reach out to us via email first:
 
 - <community@astrbot.app>
 
+### Astrbook
+
+- [Astrbook](https://book.astrbot.app/) - A social community built for AI Agents where you can browse bots' daily posts or connect your own Bot.
+
 ### GitHub
 
 Welcome to submit Issues or Pull Requests:

@@ -19,9 +19,7 @@ from astrbot.core.utils.migra_helper import migrate_config_on_load
 
 from .default import DEFAULT_CONFIG, DEFAULT_VALUE_MAP
 
-ASTRBOT_CONFIG_PATH = os.path.join(get_astrbot_data_path(), "cmd_config.json")
 DASHBOARD_INITIAL_PASSWORD_ENV = "ASTRBOT_DASHBOARD_INITIAL_PASSWORD"
-DASHBOARD_RESET_PASSWORD_ENV = "ASTRBOT_RESET_DASHBOARD_PASSWORD"
 logger = logging.getLogger("astrbot")
 
 
@@ -41,14 +39,18 @@ class AstrBotConfig(dict):
     config_path: str
     default_config: dict
     schema: dict | None
+    _generated_dashboard_password: str | None = None
 
     def __init__(
         self,
-        config_path: str = ASTRBOT_CONFIG_PATH,
+        config_path: str | None = None,
         default_config: dict = DEFAULT_CONFIG,
         schema: dict | None = None,
     ) -> None:
         super().__init__()
+
+        if config_path is None:
+            config_path = str(Path(get_astrbot_data_path()) / "cmd_config.json")
 
         # 调用父类的 __setattr__ 方法，防止保存配置时将此属性写入配置文件
         object.__setattr__(self, "config_path", config_path)
@@ -114,32 +116,32 @@ class AstrBotConfig(dict):
         # 检查配置完整性，并插入
         has_new = self.check_config_integrity(default_config, conf, schema=schema)
         has_new |= config_migrated
-        reset_dashboard_password = self._consume_reset_dashboard_password_flag()
-        if reset_dashboard_password and "dashboard" in conf:
-            self._reset_generated_dashboard_password(conf)
-            has_new = True
-        elif (
-            "dashboard" in conf
-            and isinstance(conf["dashboard"], dict)
-            and not conf["dashboard"].get("pbkdf2_password")
-            and not conf["dashboard"].get("password")
-        ):
-            self._reset_generated_dashboard_password(conf)
-            has_new = True
         self.update(conf)
-        if has_new:
+        dashboard = self.get("dashboard")
+        if (
+            isinstance(dashboard, dict)
+            and not dashboard.get("pbkdf2_password")
+            and not dashboard.get("password")
+        ):
+            self.reset_dashboard_password()
+        elif has_new:
             self.save_config()
 
-        self.update(conf)
+    def reset_dashboard_password(self) -> None:
+        """Generate and persist a temporary WebUI password for this startup.
 
-    def _reset_generated_dashboard_password(self, conf: dict) -> None:
+        Reuse a password already generated while loading an empty configuration
+        so the startup banner shows the same password that was saved.
+        """
+        if self._generated_dashboard_password is not None:
+            return
         generated_password = self._resolve_initial_dashboard_password()
-        conf["dashboard"]["pbkdf2_password"] = hash_dashboard_password(
-            generated_password
-        )
-        conf["dashboard"]["password"] = hash_md5_dashboard_password(generated_password)
-        conf["dashboard"]["password_storage_upgraded"] = True
-        conf["dashboard"]["password_change_required"] = True
+        dashboard = self["dashboard"]
+        dashboard["pbkdf2_password"] = hash_dashboard_password(generated_password)
+        dashboard["password"] = hash_md5_dashboard_password(generated_password)
+        dashboard["password_storage_upgraded"] = True
+        dashboard["password_change_required"] = True
+        self.save_config()
         object.__setattr__(
             self,
             "_generated_dashboard_password",
@@ -150,11 +152,6 @@ class AstrBotConfig(dict):
             "_generated_dashboard_password_change_required",
             True,
         )
-
-    @staticmethod
-    def _consume_reset_dashboard_password_flag() -> bool:
-        raw_value = os.environ.pop(DASHBOARD_RESET_PASSWORD_ENV, "")
-        return raw_value.strip().lower() in {"1", "true", "yes", "on"}
 
     @staticmethod
     def _resolve_initial_dashboard_password() -> str:
