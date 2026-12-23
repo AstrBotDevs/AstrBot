@@ -125,7 +125,13 @@ class AuthService:
         self.config = config
         self.demo_mode = demo_mode
 
+    def _sync_external_dashboard_auth(self) -> None:
+        sync = getattr(self.config, "sync_external_dashboard_auth_changes", None)
+        if callable(sync):
+            sync()
+
     async def setup_status(self) -> AuthServiceResult:
+        self._sync_external_dashboard_auth()
         if is_desktop_session_auth_enabled():
             return AuthServiceResult(
                 data={
@@ -150,6 +156,7 @@ class AuthService:
         provided_secret: str | None,
         client_host: str | None,
     ) -> AuthServiceResult:
+        self._sync_external_dashboard_auth()
         if not is_desktop_session_auth_enabled() or not is_loopback_client_host(
             client_host
         ):
@@ -293,6 +300,7 @@ class AuthService:
         *,
         trusted_device_cookie_token: str,
     ) -> AuthServiceResult:
+        self._sync_external_dashboard_auth()
         username = self.config["dashboard"]["username"]
         storage_upgraded = await is_password_storage_upgraded(self.db, self.config)
         password = get_dashboard_password_hash(self.config, upgraded=storage_upgraded)
@@ -396,6 +404,7 @@ class AuthService:
         return result
 
     async def edit_account(self, post_data: object) -> AuthServiceResult:
+        self._sync_external_dashboard_auth()
         if self.demo_mode:
             return self.error("You are not permitted to do this operation in demo mode")
 
@@ -463,6 +472,7 @@ class AuthService:
         return jwt.encode(payload, jwt_token, algorithm="HS256")
 
     async def is_setup_required(self) -> bool:
+        self._sync_external_dashboard_auth()
         if self.demo_mode:
             return False
 

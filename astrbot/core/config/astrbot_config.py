@@ -21,6 +21,15 @@ from .default import DEFAULT_CONFIG, DEFAULT_VALUE_MAP
 
 DASHBOARD_INITIAL_PASSWORD_ENV = "ASTRBOT_DASHBOARD_INITIAL_PASSWORD"
 logger = logging.getLogger("astrbot")
+_MISSING = object()
+DASHBOARD_AUTH_FIELD_TYPES: dict[str, type] = {
+    "username": str,
+    "password": str,
+    "pbkdf2_password": str,
+    "password_storage_upgraded": bool,
+    "password_change_required": bool,
+}
+DASHBOARD_AUTH_KEYS: tuple[str, ...] = tuple(DASHBOARD_AUTH_FIELD_TYPES)
 
 
 class RateLimitStrategy(enum.Enum):
@@ -60,6 +69,7 @@ class AstrBotConfig(dict):
         object.__setattr__(self, "_save_commit_lock", threading.Lock())
         object.__setattr__(self, "_save_revision", 0)
         object.__setattr__(self, "_save_committed_revision", 0)
+        object.__setattr__(self, "_persisted_dashboard_auth", None)
 
         # An empty schema ({}) is falsy but valid: zero config items, not the global defaults.
         if schema is not None:
@@ -79,6 +89,11 @@ class AstrBotConfig(dict):
             if conf_str.startswith("\ufeff"):
                 conf_str = conf_str[1:]
             conf = json.loads(conf_str)
+        object.__setattr__(
+            self,
+            "_persisted_dashboard_auth",
+            self._extract_dashboard_auth(conf),
+        )
         dashboard_conf = conf.get("dashboard")
         stored_dashboard_password_change_required = bool(
             isinstance(dashboard_conf, dict)
@@ -278,6 +293,130 @@ class AstrBotConfig(dict):
 
         return has_new
 
+    @staticmethod
+    def _extract_dashboard_auth(conf: object) -> dict[str, str | bool] | None:
+        if not isinstance(conf, dict):
+            return None
+        dashboard = conf.get("dashboard")
+        if not isinstance(dashboard, dict):
+            return None
+        return {
+            key: dashboard[key]
+            for key, expected_type in DASHBOARD_AUTH_FIELD_TYPES.items()
+            if key in dashboard and isinstance(dashboard[key], expected_type)
+        }
+
+    def _read_disk_dashboard_auth(self) -> dict[str, str | bool] | None:
+        if not self.config_path or not os.path.exists(self.config_path):
+            return None
+        try:
+            with open(self.config_path, encoding="utf-8-sig") as f:
+                conf_str = f.read()
+            if conf_str.startswith("\ufeff"):
+                conf_str = conf_str[1:]
+            disk_conf = json.loads(conf_str)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            logger.warning(
+                "Failed to read existing config for dashboard auth sync (%s); "
+                "continuing with in-memory values.",
+                type(exc).__name__,
+            )
+            return None
+        return self._extract_dashboard_auth(disk_conf)
+
+    def _clear_password_change_required_flags(self) -> None:
+        object.__setattr__(self, "_generated_dashboard_password_change_required", False)
+        object.__setattr__(
+            self, "_dashboard_password_change_required_from_config", False
+        )
+
+    def _merge_external_dashboard_auth_into_snapshot(
+        self,
+        snapshot: dict,
+        baseline_auth: dict[str, str | bool] | None,
+        unchanged_keys: set[str],
+    ) -> dict[str, str | bool]:
+        if baseline_auth is None or not unchanged_keys:
+            return {}
+        dashboard = snapshot.get("dashboard")
+        snapshot_auth = self._extract_dashboard_auth(snapshot)
+        if not isinstance(dashboard, dict) or snapshot_auth is None:
+            return {}
+        disk_auth = self._read_disk_dashboard_auth()
+        updates = self._compute_external_dashboard_auth_updates(
+            snapshot_auth,
+            baseline_auth,
+            disk_auth,
+            eligible_keys=unchanged_keys,
+        )
+        if updates:
+            dashboard.update(updates)
+        return updates
+
+    @staticmethod
+    def _compute_external_dashboard_auth_updates(
+        candidate_auth: dict[str, str | bool],
+        baseline_auth: dict[str, str | bool] | None,
+        disk_auth: dict[str, str | bool] | None,
+        *,
+        eligible_keys: set[str] | None = None,
+    ) -> dict[str, str | bool]:
+        if baseline_auth is None or disk_auth is None:
+            return {}
+        updates: dict[str, str | bool] = {}
+        for key in DASHBOARD_AUTH_KEYS:
+            if eligible_keys is not None and key not in eligible_keys:
+                continue
+            if key not in disk_auth:
+                continue
+            disk_val = disk_auth[key]
+            baseline_val = baseline_auth.get(key, _MISSING)
+            candidate_val = candidate_auth.get(key, _MISSING)
+            if eligible_keys is not None:
+                if disk_val != baseline_val and disk_val != candidate_val:
+                    updates[key] = disk_val
+            elif disk_val != baseline_val and candidate_val == baseline_val:
+                updates[key] = disk_val
+        return updates
+
+    def sync_external_dashboard_auth_changes(self) -> bool:
+        """Adopt externally updated dashboard auth fields from disk.
+
+        Returns:
+            Whether any in-memory dashboard authentication field was updated.
+        """
+        with self._save_state_lock:
+            current_auth = self._extract_dashboard_auth(self)
+            baseline_auth = copy.deepcopy(self._persisted_dashboard_auth)
+        if current_auth is None or baseline_auth is None:
+            return False
+
+        disk_auth = self._read_disk_dashboard_auth()
+        if disk_auth is None:
+            return False
+
+        with self._save_state_lock:
+            dashboard = self.get("dashboard")
+            if not isinstance(dashboard, dict):
+                return False
+            current_auth = self._extract_dashboard_auth(self)
+            if current_auth is None:
+                return False
+            updates = self._compute_external_dashboard_auth_updates(
+                current_auth,
+                self._persisted_dashboard_auth,
+                disk_auth,
+            )
+            if not updates:
+                return False
+            dashboard.update(updates)
+            persisted = dict(self._persisted_dashboard_auth or {})
+            persisted.update(updates)
+            object.__setattr__(self, "_persisted_dashboard_auth", persisted)
+            if updates.get("password_change_required") is False:
+                self._clear_password_change_required_flags()
+            return True
+
     def save_config(
         self, replace_config: dict | None = None, *, indent: int = 2
     ) -> None:
@@ -287,8 +426,10 @@ class AstrBotConfig(dict):
             replace_config: Values to merge into the configuration before saving.
             indent: Number of spaces used to indent the JSON output.
         """
-        snapshot, revision = self._prepare_config_snapshot(replace_config)
-        self._write_config_snapshot(snapshot, revision, indent)
+        snapshot, revision, baseline_auth = self._prepare_config_snapshot(
+            replace_config
+        )
+        self._write_config_snapshot(snapshot, revision, indent, baseline_auth)
 
     async def save_config_async(
         self, replace_config: dict | None = None, *, indent: int = 2
@@ -303,34 +444,68 @@ class AstrBotConfig(dict):
             Whether this snapshot was committed. A newer committed snapshot supersedes
             an older snapshot.
         """
-        snapshot, revision = self._prepare_config_snapshot(replace_config)
+        snapshot, revision, baseline_auth = self._prepare_config_snapshot(
+            replace_config
+        )
         return await asyncio.to_thread(
             self._write_config_snapshot,
             snapshot,
             revision,
             indent,
+            baseline_auth,
         )
 
-    def _prepare_config_snapshot(self, replace_config: dict | None) -> tuple[dict, int]:
+    def _prepare_config_snapshot(
+        self, replace_config: dict | None
+    ) -> tuple[dict, int, dict[str, str | bool] | None]:
         """Create an isolated snapshot and allocate its save revision.
 
         Args:
             replace_config: Values to merge into the configuration before snapshotting.
 
         Returns:
-            The isolated configuration snapshot and its monotonically increasing
-            revision.
+            The isolated configuration snapshot, its monotonically increasing
+            revision, and the persisted dashboard auth baseline.
         """
         with self._save_state_lock:
             if replace_config:
                 self.update(replace_config)
             snapshot = copy.deepcopy(dict(self))
+            baseline_auth = (
+                copy.deepcopy(self._persisted_dashboard_auth)
+                if isinstance(snapshot.get("dashboard"), dict)
+                and self._persisted_dashboard_auth is not None
+                else None
+            )
             revision = self._save_revision + 1
             object.__setattr__(self, "_save_revision", revision)
-        return snapshot, revision
+        return snapshot, revision, baseline_auth
+
+    def _write_temp_snapshot(self, directory: str, snapshot: dict, indent: int) -> str:
+        fd, temp_path = tempfile.mkstemp(
+            dir=directory,
+            prefix=f".{os.path.basename(self.config_path)}.",
+            suffix=".tmp",
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8-sig") as f:
+                json.dump(snapshot, f, indent=indent, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+        except BaseException:
+            try:
+                os.unlink(temp_path)
+            except FileNotFoundError:
+                pass
+            raise
+        return temp_path
 
     def _write_config_snapshot(
-        self, snapshot: dict, revision: int, indent: int
+        self,
+        snapshot: dict,
+        revision: int,
+        indent: int,
+        baseline_auth: dict[str, str | bool] | None = None,
     ) -> bool:
         """Write and conditionally commit a prepared configuration snapshot.
 
@@ -338,6 +513,8 @@ class AstrBotConfig(dict):
             snapshot: Isolated configuration data to serialize.
             revision: Revision allocated when the snapshot was prepared.
             indent: Number of spaces used to indent the JSON output.
+            baseline_auth: Persisted dashboard auth fields observed when the
+                snapshot was prepared.
 
         Returns:
             Whether the snapshot replaced the current configuration file.
@@ -347,26 +524,63 @@ class AstrBotConfig(dict):
         # the first time (e.g. `create_conf` instantiates AstrBotConfig with a
         # brand-new path). mkstemp would raise FileNotFoundError otherwise.
         os.makedirs(directory, exist_ok=True)
-        fd, temp_path = tempfile.mkstemp(
-            dir=directory,
-            prefix=f".{os.path.basename(self.config_path)}.",
-            suffix=".tmp",
+        unchanged_keys: set[str] = set()
+        snapshot_auth = (
+            self._extract_dashboard_auth(snapshot)
+            if baseline_auth is not None
+            else None
         )
+        if baseline_auth is not None and snapshot_auth is not None:
+            unchanged_keys = {
+                key
+                for key in DASHBOARD_AUTH_KEYS
+                if snapshot_auth.get(key, _MISSING) == baseline_auth.get(key, _MISSING)
+            }
+        merged_updates = self._merge_external_dashboard_auth_into_snapshot(
+            snapshot, baseline_auth, unchanged_keys
+        )
+
+        temp_path = self._write_temp_snapshot(directory, snapshot, indent)
         committed = False
         try:
-            with os.fdopen(fd, "w", encoding="utf-8-sig") as f:
-                json.dump(snapshot, f, indent=indent, ensure_ascii=False)
-                f.flush()
-                os.fsync(f.fileno())
             with self._save_commit_lock:
                 if revision > self._save_committed_revision:
-                    os.replace(temp_path, self.config_path)
-                    object.__setattr__(
-                        self,
-                        "_save_committed_revision",
-                        revision,
+                    late_updates = self._merge_external_dashboard_auth_into_snapshot(
+                        snapshot, baseline_auth, unchanged_keys
                     )
+                    if late_updates:
+                        merged_updates.update(late_updates)
+                        new_temp_path = self._write_temp_snapshot(
+                            directory, snapshot, indent
+                        )
+                        try:
+                            os.unlink(temp_path)
+                        except FileNotFoundError:
+                            pass
+                        temp_path = new_temp_path
+
+                    os.replace(temp_path, self.config_path)
+                    object.__setattr__(self, "_save_committed_revision", revision)
                     committed = True
+                    committed_auth = self._extract_dashboard_auth(snapshot)
+                    if committed_auth is not None:
+                        with self._save_state_lock:
+                            dashboard = self.get("dashboard")
+                            if (
+                                merged_updates
+                                and isinstance(dashboard, dict)
+                                and baseline_auth is not None
+                            ):
+                                for key, value in merged_updates.items():
+                                    if dashboard.get(
+                                        key, _MISSING
+                                    ) == baseline_auth.get(key, _MISSING):
+                                        dashboard[key] = value
+                            if merged_updates.get("password_change_required") is False:
+                                self._clear_password_change_required_flags()
+                            object.__setattr__(
+                                self, "_persisted_dashboard_auth", committed_auth
+                            )
         finally:
             if not committed:
                 try:

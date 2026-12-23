@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 import zoneinfo
 from collections.abc import Callable
 from typing import Any
@@ -90,10 +92,7 @@ def _load_config() -> dict[str, Any]:
     if not config_path.exists():
         from astrbot.core.config.default import DEFAULT_CONFIG
 
-        config_path.write_text(
-            json.dumps(DEFAULT_CONFIG, ensure_ascii=False, indent=2),
-            encoding="utf-8-sig",
-        )
+        _save_config(DEFAULT_CONFIG)
 
     try:
         return json.loads(config_path.read_text(encoding="utf-8-sig"))
@@ -102,13 +101,28 @@ def _load_config() -> dict[str, Any]:
 
 
 def _save_config(config: dict[str, Any]) -> None:
-    """Save config file"""
+    """Save config file atomically."""
     config_path = get_astrbot_root() / "data" / "cmd_config.json"
-
-    config_path.write_text(
-        json.dumps(config, ensure_ascii=False, indent=2),
-        encoding="utf-8-sig",
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(
+        dir=config_path.parent,
+        prefix=f".{config_path.name}.",
+        suffix=".tmp",
     )
+    committed = False
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8-sig") as f:
+            json.dump(config, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_path, config_path)
+        committed = True
+    finally:
+        if not committed:
+            try:
+                os.unlink(temp_path)
+            except FileNotFoundError:
+                pass
 
 
 def _set_nested_item(obj: dict[str, Any], path: str, value: Any) -> None:

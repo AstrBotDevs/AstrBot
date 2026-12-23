@@ -88,3 +88,29 @@ def test_conf_set_dashboard_password_updates_password_state(monkeypatch, tmp_pat
     )
     assert dashboard_config["password_storage_upgraded"] is True
     assert dashboard_config["password_change_required"] is False
+
+
+def test_cli_save_config_preserves_existing_file_on_write_failure(
+    monkeypatch, tmp_path
+):
+    config_path = _write_config(tmp_path)
+    monkeypatch.delenv("ASTRBOT_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path)
+    original_content = config_path.read_text(encoding="utf-8-sig")
+
+    def failing_dump(*args, **kwargs):
+        file_obj = args[1]
+        file_obj.write("{")
+        raise RuntimeError("simulated interrupted write")
+
+    monkeypatch.setattr("astrbot.cli.commands.cmd_conf.json.dump", failing_dump)
+
+    runner = CliRunner()
+    result = runner.invoke(
+        password,
+        input="AstrbotChanged123\nAstrbotChanged123\n",
+    )
+
+    assert result.exit_code != 0
+    assert config_path.read_text(encoding="utf-8-sig") == original_content
+    assert [p.name for p in (tmp_path / "data").iterdir()] == ["cmd_config.json"]
