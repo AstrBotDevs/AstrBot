@@ -8,7 +8,9 @@ from astrbot.core import initial_loader
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failed_task", ["core", "dashboard"])
-@pytest.mark.parametrize("cleanup", ["graceful", "dispose-fails", "peer-timeout"])
+@pytest.mark.parametrize(
+    "cleanup", ["graceful", "dispose-fails", "peer-timeout", "peer-cancelled"]
+)
 async def test_runtime_failure_shuts_down_sibling_and_disposes_database(
     monkeypatch: pytest.MonkeyPatch, failed_task: str, cleanup: str
 ):
@@ -22,8 +24,10 @@ async def test_runtime_failure_shuts_down_sibling_and_disposes_database(
     release_peer = asyncio.Event()
     order = []
     original_error = RuntimeError(f"{failed_task} failed")
-    if cleanup == "peer-timeout":
+    if cleanup in ("peer-timeout", "peer-cancelled"):
         monkeypatch.setattr(initial_loader, "DASHBOARD_SHUTDOWN_TIMEOUT", 0)
+    if cleanup == "peer-timeout":
+        monkeypatch.setattr(initial_loader, "CANCEL_DRAIN_TIMEOUT", 0)
 
     async def fail():
         await peer_started.wait()
@@ -33,10 +37,14 @@ async def test_runtime_failure_shuts_down_sibling_and_disposes_database(
         peer_started.set()
         try:
             await shutdown.wait()
-            if cleanup == "peer-timeout":
+            if cleanup in ("peer-timeout", "peer-cancelled"):
                 await release_peer.wait()
             await asyncio.sleep(0)
             order.append("peer closed")
+        except asyncio.CancelledError:
+            if cleanup == "peer-cancelled":
+                order.append("peer cancelled")
+            raise
         finally:
             peer_done.set()
 
@@ -72,6 +80,8 @@ async def test_runtime_failure_shuts_down_sibling_and_disposes_database(
         if cleanup == "peer-timeout":
             assert order == ["stop", "dispose"]
             await asyncio.wait_for(peer_done.wait(), timeout=1)
+        elif cleanup == "peer-cancelled":
+            assert order == ["stop", "peer cancelled", "dispose"]
         else:
             assert order == ["stop", "peer closed", "dispose"]
     finally:

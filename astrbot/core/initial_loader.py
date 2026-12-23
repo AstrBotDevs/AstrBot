@@ -14,9 +14,10 @@ from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db import BaseDatabase
 from astrbot.dashboard.server import AstrBotDashboard
 
-# docker stop 默认 10 秒后发送 SIGKILL，两段超时之和需小于它
+# docker stop 默认 10 秒后发送 SIGKILL，各段超时之和需小于它
 STOP_TIMEOUT = 5
 DASHBOARD_SHUTDOWN_TIMEOUT = 3
+CANCEL_DRAIN_TIMEOUT = 1
 
 
 class InitialLoader:
@@ -104,6 +105,18 @@ class InitialLoader:
                     )
                     for task in pending:
                         task.cancel()
+                    if pending:
+                        # Wait briefly for cancellation handlers to finish
+                        # before the database engine is disposed.
+                        cancelled_done, remaining = await asyncio.wait(
+                            pending, timeout=CANCEL_DRAIN_TIMEOUT
+                        )
+                        done |= cancelled_done
+                        for task in remaining:
+                            logger.error(
+                                "Runtime task did not stop after cancellation: "
+                                f"{task.get_name()}"
+                            )
                     for task in done:
                         if not task.cancelled() and (exc := task.exception()):
                             if exc is not run_error:
