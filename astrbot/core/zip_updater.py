@@ -3,7 +3,6 @@ import inspect
 import os
 import re
 import shutil
-import threading
 import time
 import zipfile
 from contextlib import ExitStack
@@ -17,6 +16,7 @@ from astrbot.core.repository import GitHubRepository
 from astrbot.core.utils.archive import (
     DEFAULT_MAX_ENTRIES,
     normalize_zip_entry,
+    path_lock,
     replace_dir_with_rollback,
     safe_extract_zip,
     staging_dir,
@@ -26,9 +26,6 @@ from astrbot.core.utils.io import ensure_dir, on_error
 from astrbot.core.utils.version_comparator import VersionComparator
 
 __all__ = ["ReleaseInfo"]
-
-_EXTRACT_LOCKS_GUARD = threading.Lock()
-_EXTRACT_LOCKS: dict[Path, threading.Lock] = {}
 
 
 class ReleaseInfo:
@@ -271,9 +268,7 @@ class _RepoZipUpdater:
         ensure_dir(target_dir)
         target_root = Path(target_dir).resolve()
         data_root = Path(get_astrbot_data_path()).resolve()
-        with _EXTRACT_LOCKS_GUARD:
-            extract_lock = _EXTRACT_LOCKS.setdefault(target_root, threading.Lock())
-        with extract_lock:
+        with path_lock(target_root):
             with zipfile.ZipFile(zip_path, "r") as z:
                 entries = z.namelist()
                 update_dir = self._resolve_archive_root_dir(entries)

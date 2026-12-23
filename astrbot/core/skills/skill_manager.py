@@ -26,6 +26,7 @@ from astrbot.core.resource_settings import (
 from astrbot.core.utils.archive import (
     is_safe_path_component,
     normalize_zip_entry,
+    path_lock,
     replace_dir_with_rollback,
     safe_extract_zip,
     staging_dir,
@@ -956,9 +957,12 @@ class SkillManager:
             root_mode = "SKILL.md" in file_name_set or "skill.md" in file_name_set
             skills_root = Path(self.skills_root)
 
-            with staging_dir(skills_root, ".skill-stage-", backup_name="backups") as (
-                staging_root,
-                backups_dir,
+            with (
+                path_lock(skills_root),
+                staging_dir(skills_root, ".skill-stage-", backup_name="backups") as (
+                    staging_root,
+                    backups_dir,
+                ),
             ):
                 payload_dir = staging_root / "payload"
                 safe_extract_zip(

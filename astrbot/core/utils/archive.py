@@ -8,6 +8,8 @@ import re
 import shutil
 import stat
 import tempfile
+import threading
+import uuid
 import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -29,6 +31,19 @@ _WIN_RESERVED_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
     | {f"{p}{s}" for p in ("COM", "LPT") for s in "123456789\u00b9\u00b2\u00b3"}
 )
+
+_PATH_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS: dict[Path, threading.Lock] = {}
+
+
+@contextmanager
+def path_lock(path: Path) -> Iterator[None]:
+    """Serialize mutations targeting the same resolved filesystem path."""
+    key = path.resolve()
+    with _PATH_LOCKS_GUARD:
+        lock = _PATH_LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        yield
 
 
 class RollbackError(RuntimeError):
@@ -254,6 +269,22 @@ def _has_rollback_error(
     )
 
 
+def _handle_rmtree_error(func, path: str, exc: BaseException) -> None:
+    if not isinstance(exc, PermissionError):
+        raise exc
+    for candidate in (os.path.dirname(path), path):
+        if not candidate:
+            continue
+        try:
+            mode = os.lstat(candidate).st_mode
+            if not stat.S_ISLNK(mode):
+                add = stat.S_IRWXU if stat.S_ISDIR(mode) else stat.S_IWUSR
+                os.chmod(candidate, mode | add)
+        except OSError:
+            pass
+    func(path)
+
+
 @contextmanager
 def staging_dir(
     parent: Path,
@@ -271,8 +302,11 @@ def staging_dir(
         keep = _has_rollback_error(exc)
         raise
     finally:
-        if not keep:
-            shutil.rmtree(root, ignore_errors=True)
+        if not keep and root.exists():
+            try:
+                shutil.rmtree(root, onexc=_handle_rmtree_error)
+            except OSError as exc:
+                logger.warning("Failed to clean up staging directory %s: %s", root, exc)
 
 
 def _move_path(src: Path, dst: Path) -> None:
@@ -283,21 +317,28 @@ def _move_path(src: Path, dst: Path) -> None:
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
+    tmp_dst = dst.with_name(f".{dst.name}.tmp-{uuid.uuid4().hex[:8]}")
     try:
         if src.is_symlink():
-            os.symlink(os.readlink(src), dst)
+            os.symlink(os.readlink(src), tmp_dst)
         elif src.is_dir():
-            shutil.copytree(src, dst, symlinks=True)
+            shutil.copytree(src, tmp_dst, symlinks=True)
         else:
-            shutil.copy2(src, dst)
+            shutil.copy2(src, tmp_dst)
+        tmp_dst.replace(dst)
     except BaseException:
-        if dst.is_dir() and not dst.is_symlink():
-            shutil.rmtree(dst, ignore_errors=True)
-        elif dst.exists() or dst.is_symlink():
-            dst.unlink(missing_ok=True)
+        try:
+            if tmp_dst.is_dir() and not tmp_dst.is_symlink():
+                shutil.rmtree(tmp_dst, onexc=_handle_rmtree_error)
+            elif tmp_dst.exists() or tmp_dst.is_symlink():
+                tmp_dst.unlink(missing_ok=True)
+        except OSError as cleanup_exc:
+            logger.warning(
+                "Failed to clean up incomplete copy %s: %s", tmp_dst, cleanup_exc
+            )
         raise
     if src.is_dir() and not src.is_symlink():
-        shutil.rmtree(src)
+        shutil.rmtree(src, onexc=_handle_rmtree_error)
     else:
         src.unlink()
 
