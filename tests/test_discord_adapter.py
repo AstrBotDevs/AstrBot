@@ -567,6 +567,34 @@ async def test_discord_audio_attachment_resolves_to_wav_record(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_discord_sends_more_than_ten_url_images_in_batches(monkeypatch):
+    sent = []
+
+    async def send(**kwargs):
+        # py-cord rejects more than 10 embeds in one message (discord/abc.py).
+        if len(kwargs.get("embeds", [])) > 10:
+            raise discord.InvalidArgument(
+                "embeds parameter must be a list of up to 10 elements"
+            )
+        sent.append(kwargs)
+
+    channel = MagicMock(spec=discord_platform_event.discord.abc.Messageable)
+    channel.send = AsyncMock(side_effect=send)
+    event = DiscordPlatformEvent.__new__(DiscordPlatformEvent)
+    event.interaction_followup_webhook = None
+    event._get_channel = AsyncMock(return_value=channel)
+    monkeypatch.setattr(discord_platform_event.AstrMessageEvent, "send", AsyncMock())
+    urls = [f"https://example.com/{index}.png" for index in range(12)]
+    chain = [Plain("Here are the pictures")] + [Image(file=url) for url in urls]
+
+    await event.send(MessageChain(chain=chain))
+
+    assert sent[0]["content"] == "Here are the pictures"
+    delivered = [embed.image.url for kwargs in sent for embed in kwargs["embeds"]]
+    assert delivered == urls
+
+
+@pytest.mark.asyncio
 async def test_discord_send_image_resolves_data_uri_with_media_resolver(monkeypatch):
     captured = {}
 
