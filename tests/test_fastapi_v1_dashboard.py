@@ -5550,3 +5550,203 @@ async def test_session_auth_rejects_scoped_asset_token(asgi_client, asgi_app):
         asgi_app.state.services.backups.prepare_download(
             filename="sample.zip", token=asset_token, jwt_secret=JWT_SECRET
         )
+
+
+def _setup_real_dashboard_config(tmp_path, monkeypatch, fake_core_lifecycle):
+    from astrbot.core.config.astrbot_config import AstrBotConfig
+    from astrbot.core.config.default import DEFAULT_CONFIG
+
+    (tmp_path / ".astrbot").touch()
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    config_path = data_dir / "cmd_config.json"
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    monkeypatch.setenv("ASTRBOT_DASHBOARD_INITIAL_PASSWORD", "InitialDashPass123")
+    config = AstrBotConfig(
+        config_path=str(config_path),
+        default_config=copy.deepcopy(DEFAULT_CONFIG),
+    )
+    config["dashboard"]["jwt_secret"] = JWT_SECRET
+    config.save_config()
+
+    fake_core_lifecycle.astrbot_config = config
+    fake_core_lifecycle.astrbot_config_mgr = SimpleNamespace(
+        confs={"default": config}, default_conf=config
+    )
+    return config, config_path
+
+
+@pytest.mark.asyncio
+async def test_dashboard_version_login_and_config_update_sync_external_cli_auth(
+    tmp_path, monkeypatch, fake_core_lifecycle, fake_db: FakeDb
+):
+    from astrbot.cli.commands import cmd_conf
+    from astrbot.core.utils.auth_password import verify_dashboard_password
+    from astrbot.dashboard.services import auth_service
+
+    monkeypatch.setattr(auth_service.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(
+        stat_service,
+        "get_dashboard_version",
+        AsyncMock(return_value="v4.0.0"),
+    )
+
+    config, config_path = _setup_real_dashboard_config(
+        tmp_path, monkeypatch, fake_core_lifecycle
+    )
+    original_username = config["dashboard"]["username"]
+    stale_config_payload = copy.deepcopy(dict(config))
+    app = create_dashboard_asgi_app(
+        core_lifecycle=fake_core_lifecycle,
+        db=cast(BaseDatabase, fake_db),
+        jwt_secret=JWT_SECRET,
+    )
+    app.state.dashboard_app_adapter = FastAPIAppAdapter(app)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as client:
+        # Before CLI changes, the version endpoint reports the pending password change.
+        initial_version = await client.get(
+            "/api/stat/version", headers=_jwt_headers()
+        )
+        assert initial_version.status_code == 200
+        assert initial_version.json()["data"]["change_pwd_hint"] is True
+
+        # Simulate external CLI password and username update on disk.
+        disk_conf = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        cmd_conf._set_nested_item(disk_conf, "dashboard.username", "cli_runtime_user")
+        cmd_conf._set_dashboard_password(disk_conf, "CliRuntimePass123")
+        config_path.write_text(
+            json.dumps(disk_conf, ensure_ascii=False, indent=2),
+            encoding="utf-8-sig",
+        )
+
+        # Before any auth call, /api/stat/version must sync external auth flags.
+        updated_version = await client.get(
+            "/api/stat/version", headers=_jwt_headers()
+        )
+        assert updated_version.status_code == 200
+        assert updated_version.json()["data"]["change_pwd_hint"] is False
+
+        login_resp = await client.post(
+            "/api/auth/login",
+            json={"username": "cli_runtime_user", "password": "CliRuntimePass123"},
+        )
+        login_data = login_resp.json()
+        assert login_resp.status_code == 200
+        assert login_data["status"] == "ok"
+        assert login_data["data"]["change_pwd_hint"] is False
+        new_auth_header = {"Authorization": f"Bearer {login_data['data']['token']}"}
+
+        old_login_resp = await client.post(
+            "/api/auth/login",
+            json={"username": original_username, "password": "InitialDashPass123"},
+        )
+        assert old_login_resp.json()["status"] == "error"
+
+        stale_config_payload["log_level"] = "DEBUG"
+        update_resp = await client.post(
+            "/api/config/astrbot/update",
+            json={"conf_id": "default", "config": stale_config_payload},
+            headers=new_auth_header,
+        )
+        assert update_resp.status_code == 200
+        assert update_resp.json()["status"] == "ok"
+
+        config.save_config()
+        persisted = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        assert persisted["log_level"] == "DEBUG"
+        assert persisted["dashboard"]["username"] == "cli_runtime_user"
+        assert verify_dashboard_password(
+            persisted["dashboard"]["pbkdf2_password"], "CliRuntimePass123"
+        )
+        assert verify_dashboard_password(
+            persisted["dashboard"]["password"], "CliRuntimePass123"
+        )
+
+        final_login = await client.post(
+            "/api/auth/login",
+            json={"username": "cli_runtime_user", "password": "CliRuntimePass123"},
+        )
+        assert final_login.status_code == 200
+        assert final_login.json()["status"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_edit_account_rejects_and_preserves_newer_cli_password_on_conflict(
+    tmp_path, monkeypatch, fake_core_lifecycle, fake_db: FakeDb
+):
+    from astrbot.cli.commands import cmd_conf
+    from astrbot.core.utils.auth_password import verify_dashboard_password
+    from astrbot.dashboard.services import auth_service
+
+    monkeypatch.setattr(auth_service.asyncio, "sleep", AsyncMock())
+    config, config_path = _setup_real_dashboard_config(
+        tmp_path, monkeypatch, fake_core_lifecycle
+    )
+    app = create_dashboard_asgi_app(
+        core_lifecycle=fake_core_lifecycle,
+        db=cast(BaseDatabase, fake_db),
+        jwt_secret=JWT_SECRET,
+    )
+    app.state.dashboard_app_adapter = FastAPIAppAdapter(app)
+
+    original_is_change_required = auth_service.is_password_change_required
+
+    async def inject_cli_change(db, cfg):
+        result = await original_is_change_required(db, cfg)
+        disk_conf = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        cmd_conf._set_dashboard_password(disk_conf, "CliConcurrentPass123")
+        config_path.write_text(
+            json.dumps(disk_conf, ensure_ascii=False, indent=2),
+            encoding="utf-8-sig",
+        )
+        return result
+
+    monkeypatch.setattr(auth_service, "is_password_change_required", inject_cli_change)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as client:
+        edit_resp = await client.post(
+            "/api/auth/account/edit",
+            headers=_jwt_headers(),
+            json={
+                "password": "InitialDashPass123",
+                "new_password": "WebUiConflictingPass123",
+                "confirm_password": "WebUiConflictingPass123",
+            },
+        )
+        assert edit_resp.status_code == 409
+        assert edit_resp.json()["status"] == "error"
+
+        persisted = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        for dashboard in (persisted["dashboard"], config["dashboard"]):
+            assert verify_dashboard_password(
+                dashboard["pbkdf2_password"], "CliConcurrentPass123"
+            )
+            assert verify_dashboard_password(
+                dashboard["password"], "CliConcurrentPass123"
+            )
+
+        cli_login = await client.post(
+            "/api/auth/login",
+            json={
+                "username": config["dashboard"]["username"],
+                "password": "CliConcurrentPass123",
+            },
+        )
+        assert cli_login.status_code == 200
+        assert cli_login.json()["status"] == "ok"
+
+        webui_login = await client.post(
+            "/api/auth/login",
+            json={
+                "username": config["dashboard"]["username"],
+                "password": "WebUiConflictingPass123",
+            },
+        )
+        assert webui_login.json()["status"] == "error"

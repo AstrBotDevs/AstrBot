@@ -14,7 +14,11 @@ from astrbot.core import file_token_service, logger
 from astrbot.core.astr_agent_runtime.computer import computer_client
 from astrbot.core.astr_agent_runtime.computer.booters.local import LocalShellComponent
 from astrbot.core.config.agent import normalize_agent
-from astrbot.core.config.astrbot_config import DASHBOARD_AUTH_KEYS, AstrBotConfig
+from astrbot.core.config.astrbot_config import (
+    DASHBOARD_AUTH_KEYS,
+    AstrBotConfig,
+    sync_external_dashboard_auth_async,
+)
 from astrbot.core.config.default import (
     CONFIG_METADATA_2,
     CONFIG_METADATA_3,
@@ -740,9 +744,7 @@ class ConfigProfileService:
         config = copy.deepcopy(config)
         if config_id == "default":
             default_conf = getattr(self.acm, "default_conf", self.acm.confs["default"])
-            sync = getattr(default_conf, "sync_external_dashboard_auth_changes", None)
-            if callable(sync):
-                sync()
+            await sync_external_dashboard_auth_async(default_conf)
             for key in ("provider_sources", "provider", "platform"):
                 config[key] = default_conf.get(key, [])
             default_dashboard = default_conf.get("dashboard")

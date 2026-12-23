@@ -4,9 +4,14 @@ import enum
 import json
 import logging
 import os
+import stat
 import tempfile
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+
+from filelock import FileLock
 
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 from astrbot.core.utils.auth_password import (
@@ -30,6 +35,58 @@ DASHBOARD_AUTH_FIELD_TYPES: dict[str, type] = {
     "password_change_required": bool,
 }
 DASHBOARD_AUTH_KEYS: tuple[str, ...] = tuple(DASHBOARD_AUTH_FIELD_TYPES)
+
+
+class DashboardAuthConflictError(RuntimeError):
+    """Raised when disk dashboard auth changed after the caller's baseline."""
+
+
+def resolve_config_target_path(config_path: str | Path) -> Path:
+    """Resolve symlinks so atomic writes update the underlying config target."""
+    return Path(config_path).resolve()
+
+
+@contextmanager
+def config_file_lock(
+    config_path: str | Path, *, timeout: float = 10.0
+) -> Iterator[Path]:
+    """Acquire a cross-process lock for a config file and yield its target path."""
+    target_path = resolve_config_target_path(config_path)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = target_path.parent / f".{target_path.name}.lock"
+
+    existing_mode: int | None = None
+    lock_mode: int | None = None
+    if os.name != "nt":
+        try:
+            existing_mode = stat.S_IMODE(target_path.stat().st_mode)
+        except FileNotFoundError:
+            existing_mode = None
+        lock_mode = (
+            ((existing_mode & 0o666) | 0o600) if existing_mode is not None else 0o644
+        )
+        lock = FileLock(str(lock_path), timeout=timeout, mode=lock_mode)
+    else:
+        lock = FileLock(str(lock_path), timeout=timeout)
+
+    with lock:
+        if os.name != "nt" and lock_mode is not None and existing_mode is not None:
+            try:
+                lock_path.chmod(lock_mode)
+            except OSError:
+                pass
+        yield target_path
+
+
+async def sync_external_dashboard_auth_async(config: object) -> bool:
+    """Adopt external dashboard auth changes without blocking the event loop."""
+    sync_async = getattr(config, "sync_external_dashboard_auth_changes_async", None)
+    if callable(sync_async):
+        return bool(await sync_async())
+    sync = getattr(config, "sync_external_dashboard_auth_changes", None)
+    if callable(sync):
+        return bool(await asyncio.to_thread(sync))
+    return False
 
 
 class RateLimitStrategy(enum.Enum):
@@ -307,15 +364,23 @@ class AstrBotConfig(dict):
         }
 
     def _read_disk_dashboard_auth(self) -> dict[str, str | bool] | None:
-        if not self.config_path or not os.path.exists(self.config_path):
+        if not self.config_path:
+            return None
+        config_path = Path(self.config_path)
+        if not config_path.exists():
             return None
         try:
-            with open(self.config_path, encoding="utf-8-sig") as f:
+            with config_path.open(encoding="utf-8-sig") as f:
                 conf_str = f.read()
             if conf_str.startswith("\ufeff"):
                 conf_str = conf_str[1:]
             disk_conf = json.loads(conf_str)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (
+            OSError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            RecursionError,
+        ) as exc:
             logger.warning(
                 "Failed to read existing config for dashboard auth sync (%s); "
                 "continuing with in-memory values.",
@@ -330,28 +395,47 @@ class AstrBotConfig(dict):
             self, "_dashboard_password_change_required_from_config", False
         )
 
-    def _merge_external_dashboard_auth_into_snapshot(
+    def get_persisted_dashboard_auth(self) -> dict[str, str | bool] | None:
+        """Return a copy of the last persisted dashboard auth baseline."""
+        with self._save_state_lock:
+            return copy.deepcopy(self._persisted_dashboard_auth)
+
+    def _resolve_external_dashboard_auth_for_snapshot(
         self,
         snapshot: dict,
         baseline_auth: dict[str, str | bool] | None,
-        unchanged_keys: set[str],
-    ) -> dict[str, str | bool]:
-        if baseline_auth is None or not unchanged_keys:
-            return {}
+        original_snapshot_auth: dict[str, str | bool] | None,
+    ) -> tuple[bool, dict[str, str | bool], set[str]]:
+        if baseline_auth is None or original_snapshot_auth is None:
+            return False, {}, set()
         dashboard = snapshot.get("dashboard")
-        snapshot_auth = self._extract_dashboard_auth(snapshot)
-        if not isinstance(dashboard, dict) or snapshot_auth is None:
-            return {}
+        if not isinstance(dashboard, dict):
+            return False, {}, set()
         disk_auth = self._read_disk_dashboard_auth()
-        updates = self._compute_external_dashboard_auth_updates(
-            snapshot_auth,
-            baseline_auth,
-            disk_auth,
-            eligible_keys=unchanged_keys,
-        )
-        if updates:
-            dashboard.update(updates)
-        return updates
+        if disk_auth is None:
+            return False, {}, set()
+
+        adopted_updates: dict[str, str | bool] = {}
+        conflicted_keys: set[str] = set()
+        snapshot_changed = False
+        for key in DASHBOARD_AUTH_KEYS:
+            baseline_val = baseline_auth.get(key, _MISSING)
+            orig_val = original_snapshot_auth.get(key, _MISSING)
+            if key in disk_auth and disk_auth[key] != baseline_val:
+                desired = disk_auth[key]
+                adopted_updates[key] = desired
+                if orig_val != baseline_val and orig_val != desired:
+                    conflicted_keys.add(key)
+                if dashboard.get(key, _MISSING) != desired:
+                    dashboard[key] = desired
+                    snapshot_changed = True
+            elif key in original_snapshot_auth:
+                desired = original_snapshot_auth[key]
+                if dashboard.get(key, _MISSING) != desired:
+                    dashboard[key] = desired
+                    snapshot_changed = True
+
+        return snapshot_changed, adopted_updates, conflicted_keys
 
     @staticmethod
     def _compute_external_dashboard_auth_updates(
@@ -385,37 +469,144 @@ class AstrBotConfig(dict):
         Returns:
             Whether any in-memory dashboard authentication field was updated.
         """
-        with self._save_state_lock:
-            current_auth = self._extract_dashboard_auth(self)
-            baseline_auth = copy.deepcopy(self._persisted_dashboard_auth)
-        if current_auth is None or baseline_auth is None:
-            return False
+        with self._save_commit_lock:
+            with self._save_state_lock:
+                current_auth = self._extract_dashboard_auth(self)
+                baseline_auth = copy.deepcopy(self._persisted_dashboard_auth)
+            if current_auth is None or baseline_auth is None:
+                return False
 
-        disk_auth = self._read_disk_dashboard_auth()
-        if disk_auth is None:
-            return False
+            disk_auth = self._read_disk_dashboard_auth()
+            if disk_auth is None:
+                return False
 
-        with self._save_state_lock:
-            dashboard = self.get("dashboard")
-            if not isinstance(dashboard, dict):
-                return False
-            current_auth = self._extract_dashboard_auth(self)
-            if current_auth is None:
-                return False
-            updates = self._compute_external_dashboard_auth_updates(
-                current_auth,
-                self._persisted_dashboard_auth,
-                disk_auth,
-            )
-            if not updates:
-                return False
-            dashboard.update(updates)
-            persisted = dict(self._persisted_dashboard_auth or {})
-            persisted.update(updates)
-            object.__setattr__(self, "_persisted_dashboard_auth", persisted)
-            if updates.get("password_change_required") is False:
-                self._clear_password_change_required_flags()
-            return True
+            with self._save_state_lock:
+                if self._persisted_dashboard_auth != baseline_auth:
+                    return False
+                dashboard = self.get("dashboard")
+                if not isinstance(dashboard, dict):
+                    return False
+                current_auth = self._extract_dashboard_auth(self)
+                if current_auth is None:
+                    return False
+                updates = self._compute_external_dashboard_auth_updates(
+                    current_auth,
+                    baseline_auth,
+                    disk_auth,
+                )
+                if not updates:
+                    return False
+                dashboard.update(updates)
+                persisted = dict(baseline_auth)
+                persisted.update(updates)
+                object.__setattr__(self, "_persisted_dashboard_auth", persisted)
+                if updates.get("password_change_required") is False:
+                    self._clear_password_change_required_flags()
+                return True
+
+    async def sync_external_dashboard_auth_changes_async(self) -> bool:
+        """Adopt externally updated dashboard auth fields without blocking the event loop."""
+        return await asyncio.to_thread(self.sync_external_dashboard_auth_changes)
+
+    def commit_dashboard_auth(
+        self,
+        dashboard_updates: dict[str, object],
+        *,
+        expected_auth: dict[str, str | bool] | None = None,
+        indent: int = 2,
+    ) -> None:
+        """Atomically commit dashboard auth updates if disk still matches baseline.
+
+        Args:
+            dashboard_updates: Dashboard keys and values to apply atomically.
+            expected_auth: Baseline auth snapshot captured when the caller started.
+            indent: Number of spaces used to indent the JSON output.
+
+        Raises:
+            DashboardAuthConflictError: If external disk auth changes occurred
+                after the caller's baseline.
+        """
+        with self._save_commit_lock:
+            with config_file_lock(self.config_path) as locked_target_path:
+                disk_auth = self._read_disk_dashboard_auth()
+                baseline = (
+                    expected_auth
+                    if expected_auth is not None
+                    else self.get_persisted_dashboard_auth()
+                )
+                if (
+                    disk_auth is not None
+                    and baseline is not None
+                    and any(
+                        key in disk_auth
+                        and disk_auth[key] != baseline.get(key, _MISSING)
+                        for key in DASHBOARD_AUTH_KEYS
+                    )
+                ):
+                    with self._save_state_lock:
+                        dashboard = self.get("dashboard")
+                        if isinstance(dashboard, dict):
+                            dashboard.update(disk_auth)
+                        object.__setattr__(
+                            self,
+                            "_persisted_dashboard_auth",
+                            copy.deepcopy(disk_auth),
+                        )
+                        if disk_auth.get("password_change_required") is False:
+                            self._clear_password_change_required_flags()
+                    raise DashboardAuthConflictError(
+                        "Dashboard authentication configuration changed externally on disk."
+                    )
+
+                with self._save_state_lock:
+                    snapshot = copy.deepcopy(dict(self))
+                    snapshot_dashboard = snapshot.setdefault("dashboard", {})
+                    if not isinstance(snapshot_dashboard, dict):
+                        snapshot_dashboard = {}
+                        snapshot["dashboard"] = snapshot_dashboard
+                    snapshot_dashboard.update(dashboard_updates)
+                    revision = self._save_revision + 1
+                    object.__setattr__(self, "_save_revision", revision)
+
+                temp_path = self._write_temp_snapshot(
+                    locked_target_path, snapshot, indent
+                )
+                committed = False
+                try:
+                    os.replace(temp_path, locked_target_path)
+                    object.__setattr__(self, "_save_committed_revision", revision)
+                    committed = True
+                    committed_auth = self._extract_dashboard_auth(snapshot)
+                    with self._save_state_lock:
+                        target_dashboard = self.get("dashboard")
+                        if not isinstance(target_dashboard, dict):
+                            target_dashboard = {}
+                            self["dashboard"] = target_dashboard
+                        target_dashboard.update(dashboard_updates)
+                        if committed_auth is not None:
+                            object.__setattr__(
+                                self, "_persisted_dashboard_auth", committed_auth
+                            )
+                        if dashboard_updates.get("password_change_required") is False:
+                            self._clear_password_change_required_flags()
+                finally:
+                    if not committed:
+                        temp_path.unlink(missing_ok=True)
+
+    async def commit_dashboard_auth_async(
+        self,
+        dashboard_updates: dict[str, object],
+        *,
+        expected_auth: dict[str, str | bool] | None = None,
+        indent: int = 2,
+    ) -> None:
+        """Atomically commit dashboard auth updates without blocking the event loop."""
+        await asyncio.to_thread(
+            self.commit_dashboard_auth,
+            dashboard_updates,
+            expected_auth=expected_auth,
+            indent=indent,
+        )
 
     def save_config(
         self, replace_config: dict | None = None, *, indent: int = 2
@@ -481,22 +672,27 @@ class AstrBotConfig(dict):
             object.__setattr__(self, "_save_revision", revision)
         return snapshot, revision, baseline_auth
 
-    def _write_temp_snapshot(self, directory: str, snapshot: dict, indent: int) -> str:
-        fd, temp_path = tempfile.mkstemp(
-            dir=directory,
-            prefix=f".{os.path.basename(self.config_path)}.",
+    def _write_temp_snapshot(
+        self, target_path: Path, snapshot: dict, indent: int
+    ) -> Path:
+        fd, temp_name = tempfile.mkstemp(
+            dir=target_path.parent,
+            prefix=f".{target_path.name}.",
             suffix=".tmp",
         )
+        temp_path = Path(temp_name)
         try:
             with os.fdopen(fd, "w", encoding="utf-8-sig") as f:
                 json.dump(snapshot, f, indent=indent, ensure_ascii=False)
                 f.flush()
                 os.fsync(f.fileno())
+            if os.name != "nt":
+                try:
+                    temp_path.chmod(stat.S_IMODE(target_path.stat().st_mode))
+                except FileNotFoundError:
+                    pass
         except BaseException:
-            try:
-                os.unlink(temp_path)
-            except FileNotFoundError:
-                pass
+            temp_path.unlink(missing_ok=True)
             raise
         return temp_path
 
@@ -519,74 +715,82 @@ class AstrBotConfig(dict):
         Returns:
             Whether the snapshot replaced the current configuration file.
         """
-        directory = os.path.dirname(os.path.abspath(self.config_path)) or "."
+        target_path = resolve_config_target_path(self.config_path)
         # The directory may not exist yet when a config profile is created for
         # the first time (e.g. `create_conf` instantiates AstrBotConfig with a
         # brand-new path). mkstemp would raise FileNotFoundError otherwise.
-        os.makedirs(directory, exist_ok=True)
-        unchanged_keys: set[str] = set()
-        snapshot_auth = (
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        original_snapshot_auth = (
             self._extract_dashboard_auth(snapshot)
             if baseline_auth is not None
             else None
         )
-        if baseline_auth is not None and snapshot_auth is not None:
-            unchanged_keys = {
-                key
-                for key in DASHBOARD_AUTH_KEYS
-                if snapshot_auth.get(key, _MISSING) == baseline_auth.get(key, _MISSING)
-            }
-        merged_updates = self._merge_external_dashboard_auth_into_snapshot(
-            snapshot, baseline_auth, unchanged_keys
+        self._resolve_external_dashboard_auth_for_snapshot(
+            snapshot, baseline_auth, original_snapshot_auth
         )
 
-        temp_path = self._write_temp_snapshot(directory, snapshot, indent)
+        temp_path = self._write_temp_snapshot(target_path, snapshot, indent)
         committed = False
         try:
             with self._save_commit_lock:
                 if revision > self._save_committed_revision:
-                    late_updates = self._merge_external_dashboard_auth_into_snapshot(
-                        snapshot, baseline_auth, unchanged_keys
-                    )
-                    if late_updates:
-                        merged_updates.update(late_updates)
-                        new_temp_path = self._write_temp_snapshot(
-                            directory, snapshot, indent
+                    with config_file_lock(self.config_path) as locked_target_path:
+                        (
+                            snapshot_changed,
+                            adopted_updates,
+                            conflicted_keys,
+                        ) = self._resolve_external_dashboard_auth_for_snapshot(
+                            snapshot, baseline_auth, original_snapshot_auth
                         )
-                        try:
-                            os.unlink(temp_path)
-                        except FileNotFoundError:
-                            pass
-                        temp_path = new_temp_path
-
-                    os.replace(temp_path, self.config_path)
-                    object.__setattr__(self, "_save_committed_revision", revision)
-                    committed = True
-                    committed_auth = self._extract_dashboard_auth(snapshot)
-                    if committed_auth is not None:
-                        with self._save_state_lock:
-                            dashboard = self.get("dashboard")
-                            if (
-                                merged_updates
-                                and isinstance(dashboard, dict)
-                                and baseline_auth is not None
-                            ):
-                                for key, value in merged_updates.items():
-                                    if dashboard.get(
-                                        key, _MISSING
-                                    ) == baseline_auth.get(key, _MISSING):
-                                        dashboard[key] = value
-                            if merged_updates.get("password_change_required") is False:
-                                self._clear_password_change_required_flags()
-                            object.__setattr__(
-                                self, "_persisted_dashboard_auth", committed_auth
+                        if snapshot_changed or locked_target_path != target_path:
+                            new_temp_path = self._write_temp_snapshot(
+                                locked_target_path, snapshot, indent
                             )
+                            temp_path.unlink(missing_ok=True)
+                            temp_path = new_temp_path
+                        elif os.name != "nt":
+                            try:
+                                temp_path.chmod(
+                                    stat.S_IMODE(locked_target_path.stat().st_mode)
+                                )
+                            except FileNotFoundError:
+                                pass
+
+                        if conflicted_keys:
+                            logger.warning(
+                                "External dashboard auth change detected on disk "
+                                "during save; preserving disk values for conflicting "
+                                "fields."
+                            )
+
+                        os.replace(temp_path, locked_target_path)
+                        object.__setattr__(self, "_save_committed_revision", revision)
+                        committed = True
+                        committed_auth = self._extract_dashboard_auth(snapshot)
+                        if committed_auth is not None:
+                            with self._save_state_lock:
+                                dashboard = self.get("dashboard")
+                                if (
+                                    adopted_updates
+                                    and isinstance(dashboard, dict)
+                                    and original_snapshot_auth is not None
+                                ):
+                                    for key, value in adopted_updates.items():
+                                        if dashboard.get(
+                                            key, _MISSING
+                                        ) == original_snapshot_auth.get(key, _MISSING):
+                                            dashboard[key] = value
+                                if (
+                                    adopted_updates.get("password_change_required")
+                                    is False
+                                ):
+                                    self._clear_password_change_required_flags()
+                                object.__setattr__(
+                                    self, "_persisted_dashboard_auth", committed_auth
+                                )
         finally:
             if not committed:
-                try:
-                    os.unlink(temp_path)
-                except FileNotFoundError:
-                    pass
+                temp_path.unlink(missing_ok=True)
         return committed
 
     def __getattr__(self, item):
@@ -608,4 +812,4 @@ class AstrBotConfig(dict):
     def check_exist(self) -> bool:
         if not self.config_path:  # 加判空
             return False
-        return os.path.exists(self.config_path)
+        return Path(self.config_path).exists()
