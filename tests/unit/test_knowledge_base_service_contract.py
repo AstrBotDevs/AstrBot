@@ -184,7 +184,7 @@ async def test_update_kb_preserves_omitted_fields():
         rerank_provider_id="rerank-1",
         chunk_size=1024,
         chunk_overlap=50,
-        max_heading_depth=6,
+        max_heading_depth=None,
         top_k_dense=50,
         top_k_sparse=50,
         top_m_final=5,
@@ -256,6 +256,11 @@ async def test_markdown_upload_uses_saved_heading_depth(tmp_path, monkeypatch):
         assert before.chunk_count == 1
 
         await service.update_kb({"kb_id": kb_id, "max_heading_depth": 6})
+        assert await manager.get_kb(kb_id) is helper
+        # A queued call holding the same helper must use the newly committed depth.
+        assert (
+            await helper.upload_document("queued.md", content, "md")
+        ).chunk_count == 3
         await manager.terminate()
         await manager.initialize()
         helper = await manager.get_kb(kb_id)

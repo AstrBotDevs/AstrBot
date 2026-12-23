@@ -6,6 +6,7 @@ Tests the following scenarios:
 2. update_kb_stats counts chunks for the correct KB
 """
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -35,6 +36,53 @@ async def test_existing_kb_gets_default_heading_depth_once(tmp_path):
             assert await conn.scalar(query) == 6
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_fresh_kb_schema_legacy_insert_uses_heading_default(tmp_path):
+    db = KBSQLiteDatabase(str(tmp_path / "fresh.db"))
+    try:
+        await db.initialize()
+        async with db.engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO knowledge_bases "
+                    "(kb_id, kb_name, created_at, updated_at, doc_count, chunk_count) "
+                    "VALUES ('old', 'legacy', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, 0)"
+                )
+            )
+            assert (
+                await conn.scalar(
+                    text(
+                        "SELECT max_heading_depth FROM knowledge_bases WHERE kb_id='old'"
+                    )
+                )
+                == 4
+            )
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_kb_initialization_migrates_once(tmp_path):
+    path = str(tmp_path / "shared.db")
+    dbs = [KBSQLiteDatabase(path) for _ in range(4)]
+    try:
+        async with dbs[0].engine.begin() as conn:
+            await conn.execute(text("CREATE TABLE knowledge_bases (kb_id TEXT)"))
+            await conn.execute(text("INSERT INTO knowledge_bases VALUES ('old')"))
+        await asyncio.gather(*(db.initialize() for db in dbs))
+        async with dbs[0].engine.connect() as conn:
+            assert (
+                await conn.scalar(
+                    text(
+                        "SELECT max_heading_depth FROM knowledge_bases WHERE kb_id='old'"
+                    )
+                )
+                == 4
+            )
+    finally:
+        await asyncio.gather(*(db.close() for db in dbs))
 
 
 @pytest_asyncio.fixture
