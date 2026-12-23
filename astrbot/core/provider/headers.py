@@ -41,12 +41,18 @@ def build_conversation_headers(
     """
     headers = {CONVERSATION_ID_HEADER: str(conversation_id)} if conversation_id else {}
     if provider_config and command_code.is_command_code(provider_config):
-        session_id = command_code.session_id(headers.get(CONVERSATION_ID_HEADER))
-        if conversation_id:
-            headers[CONVERSATION_ID_HEADER] = session_id
+        original = headers.get(CONVERSATION_ID_HEADER)
+        # Keep correlation independent of Command Code's length and value rules.
+        # Do not give the HTTP client an invalid header or invent a correlation ID.
+        if original and not (
+            original.isascii()
+            and original.isprintable()
+            and original == original.strip()
+        ):
+            del headers[CONVERSATION_ID_HEADER]
         custom = provider_config.get("custom_headers")
         if not isinstance(custom, dict) or not any(
             str(key).lower() == command_code.SESSION_HEADER.lower() for key in custom
         ):
-            headers[command_code.SESSION_HEADER] = session_id
+            headers[command_code.SESSION_HEADER] = command_code.session_id(original)
     return headers

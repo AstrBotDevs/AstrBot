@@ -1,11 +1,13 @@
 import asyncio
 import json
+from types import SimpleNamespace
 from uuid import UUID
 
 import httpx
 import pytest
 
 from astrbot.core.config.default import CONFIG_METADATA_2
+from astrbot.core.platform.astr_message_event import current_message_event
 from astrbot.core.provider.headers import build_conversation_headers
 from astrbot.core.provider.sources import chat_request, request_retry
 from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
@@ -108,6 +110,8 @@ async def test_existing_compatible_source_reuses_session_on_retry(
         seen.append(request.headers)
         if len(seen) == 1:
             return httpx.Response(503, text="busy")
+        if len(seen) == 2:
+            return httpx.Response(429, json={"error": {"message": "rate limit"}})
         return httpx.Response(
             200,
             json={
@@ -133,7 +137,7 @@ async def test_existing_compatible_source_reuses_session_on_retry(
             "id": "custom-name",
             "provider": "openai",
             "type": "openai_chat_completion",
-            "key": ["test"],
+            "key": ["test", "other"],
             "api_base": BASE + "/",
             "model": "chat",
             "custom_headers": {"X-Custom": "keep"},
@@ -143,11 +147,16 @@ async def test_existing_compatible_source_reuses_session_on_retry(
     try:
         await provider.text_chat(prompt="standalone", request_max_retries=2)
         await provider.text_chat(prompt="next", conversation_id="second")
+        await provider.text_chat(prompt="independent")
     finally:
         await provider.terminate()
     assert UUID(seen[0][SESSION]).version == 4
     assert seen[0][SESSION] == seen[1][SESSION]
-    assert seen[2][SESSION] == "second"
+    assert seen[1]["authorization"] != seen[2]["authorization"]
+    assert seen[2][SESSION] == seen[0][SESSION]
+    assert "x-astrbot-conversation-id" not in seen[2]
+    assert seen[3][SESSION] == "second"
+    assert seen[4][SESSION] != seen[0][SESSION]
     assert all(headers["X-Custom"] == "keep" for headers in seen)
 
 
@@ -155,6 +164,11 @@ def test_session_scope_override_and_non_ascii_ids():
     config = {"api_base": BASE}
     headers = build_conversation_headers("对话", config)
     assert headers[SESSION].isascii()
+    assert "x-astrbot-conversation-id" not in headers
+    original = "a" * 257
+    long_id = build_conversation_headers(original, config)
+    assert long_id["x-astrbot-conversation-id"] == original
+    assert len(long_id[SESSION]) <= 256
     assert headers == build_conversation_headers("对话", config)
     assert headers[SESSION] != build_conversation_headers("其他", config)[SESSION]
     override = {**config, "custom_headers": {"commandcode-session-id": "manual"}}
@@ -163,3 +177,15 @@ def test_session_scope_override_and_non_ascii_ids():
     assert build_conversation_headers("one", other) == {
         "x-astrbot-conversation-id": "one"
     }
+
+
+def test_command_code_uses_active_agent_session_only_without_explicit_id():
+    config = {"api_base": BASE}
+    event = SimpleNamespace(agent_session=SimpleNamespace(session_id="active"))
+    token = current_message_event.set(event)
+    try:
+        assert build_conversation_headers(None, config) == {SESSION: "active"}
+        assert build_conversation_headers("explicit", config)[SESSION] == "explicit"
+        assert build_conversation_headers(None, {"provider": "openai"}) == {}
+    finally:
+        current_message_event.reset(token)

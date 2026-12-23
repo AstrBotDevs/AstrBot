@@ -328,6 +328,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        conversation_headers: dict[str, str] | None = None,
     ) -> LLMResponse:
         """Send a non-streaming Responses API request.
 
@@ -335,6 +336,8 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             payloads: Prepared Responses API payload.
             tools: Functions available to the model.
             request_max_retries: Maximum transport-level request attempts.
+            conversation_id: Explicit conversation attribution, if available.
+            conversation_headers: Per-call headers to reuse on adapter retries.
 
         Returns:
             Normalized AstrBot LLM response.
@@ -374,7 +377,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             model=payloads.get("model"),
             extra_body=extra_body,
         )
-        request_headers = build_conversation_headers(
+        request_headers = conversation_headers or build_conversation_headers(
             conversation_id, self.provider_config
         )
         async with chat_request(
@@ -414,6 +417,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        conversation_headers: dict[str, str] | None = None,
     ) -> AsyncGenerator[LLMResponse, None]:
         """Send a streaming Responses API request.
 
@@ -421,6 +425,8 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             payloads: Prepared Responses API payload.
             tools: Functions available to the model.
             request_max_retries: Maximum transport-level request attempts.
+            conversation_id: Explicit conversation attribution, if available.
+            conversation_headers: Per-call headers to reuse on adapter retries.
 
         Yields:
             Text/reasoning deltas followed by one complete normalized response.
@@ -460,7 +466,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             model=payloads.get("model"),
             extra_body=extra_body,
         )
-        request_headers = build_conversation_headers(
+        request_headers = conversation_headers or build_conversation_headers(
             conversation_id, self.provider_config
         )
         async with chat_request(

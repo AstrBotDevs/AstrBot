@@ -32,11 +32,19 @@ def session_id(conversation_id: str | None) -> str:
         conversation_id: AstrBot conversation ID, not the platform session ID.
 
     Returns:
-        The original ID when valid, a deterministic UUID for unsupported IDs,
-        or a fresh UUID for a standalone call without a conversation.
+        The explicit or active agent ID, a deterministic UUID for unsupported
+        IDs, or a fresh UUID for a standalone call without a conversation.
     """
     if not conversation_id:
+        from astrbot.core.platform.astr_message_event import current_message_event
+
+        event = current_message_event.get()
+        conversation_id = getattr(
+            getattr(event, "agent_session", None), "session_id", None
+        )
+    if not conversation_id:
         return str(uuid4())
+    conversation_id = str(conversation_id)
     if (
         conversation_id.isascii()
         and conversation_id.isprintable()
