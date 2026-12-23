@@ -15,21 +15,24 @@ import threading
 import time
 import traceback
 from asyncio import Queue
+from functools import partial
 from pathlib import Path
 
-from astrbot.api import logger, sp
-from astrbot.core import LogBroker, LogManager
+from astrbot.core import logger
 from astrbot.core.agent.config_store import AgentConfigStore
 from astrbot.core.agent.runtime import AgentRuntime
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
 from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.astr_agent_runtime.subagents.store import SubAgentStore
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
+from astrbot.core.config import AstrBotConfig
 from astrbot.core.config.default import VERSION
 from astrbot.core.conversation_mgr import ConversationManager
 from astrbot.core.cron import CronJobManager
 from astrbot.core.db import BaseDatabase
+from astrbot.core.file_token_service import set_callback_base_provider
 from astrbot.core.knowledge_base.kb_mgr import KnowledgeBaseManager
+from astrbot.core.log import LogBroker
 from astrbot.core.persona_mgr import PersonaManager
 from astrbot.core.pipeline.scheduler import PipelineContext, PipelineScheduler
 from astrbot.core.platform.button_interaction import (
@@ -42,17 +45,25 @@ from astrbot.core.provider.manager import ProviderManager
 from astrbot.core.star.context import Context
 from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
 from astrbot.core.star.star_manager import PluginManager
+from astrbot.core.storage import sp
 from astrbot.core.umop_config_router import UmopConfigRouter
 from astrbot.core.updater import AstrBotUpdater
 from astrbot.core.utils.event_loop_diagnostics import (
     create_event_loop_diagnostic_tasks,
 )
 from astrbot.core.utils.llm_metadata import update_llm_metadata
+from astrbot.core.utils.metrics import Metric
 from astrbot.core.utils.migra_helper import migra
+from astrbot.core.utils.pip_installer import PipInstaller
 from astrbot.core.utils.plugin_scope import plugin_scope
+from astrbot.core.utils.t2i.renderer import HtmlRenderer
 from astrbot.core.utils.temp_dir_cleaner import TempDirCleaner
+from astrbot.core.utils.trace_store import (
+    TraceConfig,
+    close_trace_store,
+    configure_tracing,
+)
 
-from . import astrbot_config, html_renderer
 from .event_bus import EventBus
 
 PLATFORM_RESTART_TIMEOUT = 10
@@ -66,15 +77,18 @@ class AstrBotCoreLifecycle:
     该类还负责加载和执行插件, 以及处理事件总线的分发。
     """
 
-    def __init__(self, log_broker: LogBroker, db: BaseDatabase) -> None:
-        self.log_broker = log_broker  # 初始化日志代理
-        self.astrbot_config = astrbot_config  # 初始化配置
-        self.db = db  # 初始化数据库
+    def __init__(
+        self, log_broker: LogBroker, db: BaseDatabase, config: AstrBotConfig
+    ) -> None:
+        self.log_broker = log_broker
+        self.astrbot_config = config
+        self.db = db
 
         self.subagents: SubAgentService | None = None
         self.agent_configs = AgentConfigStore(db)
         self.agent_runtimes: dict[str, AgentRuntime] = {}
         self.cron_manager: CronJobManager | None = None
+        self.html_renderer: HtmlRenderer | None = None
         self.temp_dir_cleaner: TempDirCleaner | None = None
         self._default_chat_provider_warning_emitted = False
 
@@ -153,15 +167,7 @@ class AstrBotCoreLifecycle:
 
         负责初始化各个组件, 包括 ProviderManager、PlatformManager、ConversationManager、PluginManager、PipelineScheduler、EventBus、AstrBotUpdater等。
         """
-        # 初始化日志代理
         logger.info("AstrBot v" + VERSION)
-        if os.environ.get("TESTING", ""):
-            LogManager.configure_logger(
-                logger, self.astrbot_config, override_level="DEBUG"
-            )
-        else:
-            LogManager.configure_logger(logger, self.astrbot_config)
-
         await self.db.initialize()
         button_callback_db_path = getattr(self.db, "db_path", None)
         if isinstance(button_callback_db_path, (str, Path)):
@@ -170,8 +176,6 @@ class AstrBotCoreLifecycle:
             )
         if sp.db_helper is self.db:
             await sp.initialize()
-
-        await html_renderer.initialize()
 
         # 初始化 UMOP 配置路由器
         self.umop_config_router = UmopConfigRouter(sp=sp)
@@ -235,7 +239,6 @@ class AstrBotCoreLifecycle:
         self.cron_manager = CronJobManager(self.db)
 
         # 初始化提供给插件的上下文
-        self.subagents = SubAgentService(SubAgentStore(self.db), self.agent_runtimes)
         self.star_context = Context(
             self.event_queue,
             self.astrbot_config,
@@ -250,6 +253,24 @@ class AstrBotCoreLifecycle:
             self.cron_manager,
             agent_runtimes=self.agent_runtimes,
         )
+        self.html_renderer = HtmlRenderer(self.astrbot_config.get("t2i_endpoint"))
+        try:
+            await self.html_renderer.initialize()
+            self.star_context.html_renderer = self.html_renderer
+            set_callback_base_provider(
+                partial(self.astrbot_config.get, "callback_api_base", "")
+            )
+            Metric.configure(
+                disabled=bool(self.astrbot_config.get("disable_metrics", False))
+            )
+            configure_tracing(TraceConfig.from_config(self.astrbot_config))
+            await self._initialize_plugins_and_platforms()
+        except (Exception, asyncio.CancelledError):
+            await self._close_shared_services()
+            raise
+
+    async def _initialize_plugins_and_platforms(self) -> None:
+        self.subagents = SubAgentService(SubAgentStore(self.db), self.agent_runtimes)
         runtime = AstrAgentRuntime(
             self.star_context,
             agent_configs=self.agent_configs,
@@ -257,10 +278,15 @@ class AstrBotCoreLifecycle:
         )
         self.star_context.agent.register_runtime("astrbot", runtime)
         await runtime.initialize()
-        self.star_context.html_renderer = html_renderer
 
-        # 初始化插件管理器
-        self.plugin_manager = PluginManager(self.star_context, self.astrbot_config)
+        # Plugin imports and dashboard installs must use the same installation lock.
+        self.pip_installer = PipInstaller(
+            self.astrbot_config.get("pip_install_arg", ""),
+            self.astrbot_config.get("pypi_index_url"),
+        )
+        self.plugin_manager = PluginManager(
+            self.star_context, self.astrbot_config, self.pip_installer
+        )
 
         # 扫描、注册插件、实例化插件类
         await self.plugin_manager.reload()
@@ -398,6 +424,19 @@ class AstrBotCoreLifecycle:
         # 同时运行curr_tasks中的所有任务
         await asyncio.gather(*self.curr_tasks, return_exceptions=True)
 
+    async def _close_shared_services(self) -> None:
+        set_callback_base_provider(None)
+        Metric.configure(disabled=True)
+        await asyncio.to_thread(close_trace_store)
+        if self.html_renderer is None:
+            return
+        try:
+            await self.html_renderer.close()
+        except Exception as e:
+            logger.warning(f"Failed to close html_renderer cleanly: {e}")
+        finally:
+            self.html_renderer = None
+
     async def stop(self) -> None:
         """停止 AstrBot 核心生命周期管理类, 取消所有当前任务并终止各个管理器."""
         if self.temp_dir_cleaner:
@@ -447,15 +486,9 @@ class AstrBotCoreLifecycle:
             except Exception as e:
                 logger.error(f"任务 {task.get_name()} 发生错误: {e}")
 
-        try:
-            await html_renderer.close()
-        except Exception as e:
-            logger.warning(f"Failed to close html_renderer cleanly: {e}")
+        await self._close_shared_services()
 
         # 释放数据库引擎连接池
-        from astrbot.core.utils.trace_store import close_trace_store
-
-        await asyncio.to_thread(close_trace_store)
         await self.db.chat_usage_writer.close()
         try:
             await self.db.engine.dispose()
@@ -492,9 +525,7 @@ class AstrBotCoreLifecycle:
                     lambda task: None if task.cancelled() else task.exception()
                 )
         await self.kb_manager.terminate()
-        from astrbot.core.utils.trace_store import close_trace_store
-
-        await asyncio.to_thread(close_trace_store)
+        await self._close_shared_services()
         if sp.db_helper is self.db:
             await sp.close()
         self.dashboard_shutdown_event.set()

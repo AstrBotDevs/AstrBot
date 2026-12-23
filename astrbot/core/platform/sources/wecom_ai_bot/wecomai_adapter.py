@@ -756,7 +756,9 @@ class WecomAIBotAdapter(Platform):
                 webhook_uuid = self.config.get("webhook_uuid")
                 if self.unified_webhook_mode and webhook_uuid:
                     log_webhook_info(
-                        f"{self.meta().id}(企业微信智能机器人)", webhook_uuid
+                        f"{self.meta().id}(企业微信智能机器人)",
+                        webhook_uuid,
+                        self.webhook_config,
                     )
                     # 只运行队列监听器
                     await self.queue_listener.run()

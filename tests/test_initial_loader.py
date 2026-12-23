@@ -61,7 +61,7 @@ def _setup(monkeypatch, stop_side_effect=None):
 
     db = MagicMock()
     db.engine.dispose = AsyncMock()
-    loader = initial_loader.InitialLoader(db, MagicMock())
+    loader = initial_loader.InitialLoader(db, MagicMock(), MagicMock())
     return loader.start, lifecycle, db, running, state
 
 

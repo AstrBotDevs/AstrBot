@@ -88,6 +88,37 @@ class _FakeStatusErrorResponse:
         )
 
 
+@pytest.mark.parametrize(
+    ("cli", "argv", "expected"),
+    [
+        (
+            "0",
+            ["main.py", "--webui-dir", "my ui", "--reset-password"],
+            ["python", "main.py", "--webui-dir", "my ui"],
+        ),
+        (
+            "1",
+            ["astrbot", "run", "--reset-password", "--port", "6190", "--reload"],
+            [
+                "python",
+                "-m",
+                "astrbot.cli.__main__",
+                "run",
+                "--port",
+                "6190",
+                "--reload",
+            ],
+        ),
+    ],
+)
+def test_restart_drops_one_time_password_reset(monkeypatch, cli, argv, expected):
+    monkeypatch.setenv("ASTRBOT_CLI", cli)
+    monkeypatch.setattr(process_restart.sys, "argv", argv)
+    monkeypatch.setattr(process_restart.sys, "frozen", False, raising=False)
+
+    assert process_restart._build_restart_argv("python") == expected
+
+
 def test_process_restart_spawns_new_console_on_windows(
     monkeypatch: pytest.MonkeyPatch,
 ):

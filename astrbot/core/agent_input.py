@@ -6,13 +6,11 @@ import asyncio
 import datetime
 import json
 import zoneinfo
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
-from astrbot.core import astrbot_config, logger
+from astrbot.core import logger
 from astrbot.core.agent.message import TextPart
-from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.message.components import File, Reply
 from astrbot.core.message.mention_render import supplement_mention_display
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
@@ -129,7 +127,6 @@ async def _apply_file_extract(
     event: AstrMessageEvent,
     req: ProviderRequest,
     config: InputProcessingSettings,
-    locale: str = "zh-CN",
 ) -> None:
     file_paths = []
     file_names = []
@@ -145,7 +142,7 @@ async def _apply_file_extract(
     if not file_paths:
         return
     if not req.prompt:
-        req.prompt = translate("file_extract_default_prompt", locale=locale)
+        req.prompt = "Please summarize what this file is about."
     if config.file_extract_prov == "moonshotai":
         if not config.file_extract_msh_api_key:
             logger.error("Moonshot AI API key for file extract is not set")
@@ -300,16 +297,8 @@ async def prepare_input_content(
     req.audio_urls = normalize_and_dedupe_strings(req.audio_urls)
 
     if config.file_extract_enabled:
-        effective_cfg = (
-            plugin_context.get_config(umo=event.unified_msg_origin)
-            if plugin_context is not None and hasattr(plugin_context, "get_config")
-            else None
-        )
-        locale = get_config_locale(
-            effective_cfg if isinstance(effective_cfg, Mapping) else astrbot_config
-        )
         try:
-            await _apply_file_extract(event, req, config, locale=locale)
+            await _apply_file_extract(event, req, config)
         except Exception as exc:  # noqa: BLE001
             logger.error("Error occurred while applying file extract: %s", exc)
 

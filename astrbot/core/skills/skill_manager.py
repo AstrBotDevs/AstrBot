@@ -17,12 +17,13 @@ from urllib.parse import quote
 
 import yaml
 
-from astrbot.core import logger, sp
+from astrbot.core import logger
 from astrbot.core.resource_settings import (
     LEGACY_SKILLS_KEY,
     SETTINGS_SCOPE,
     ResourceRef,
 )
+from astrbot.core.storage import sp
 from astrbot.core.utils.archive import (
     is_safe_path_component,
     normalize_zip_entry,

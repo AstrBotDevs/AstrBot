@@ -1,17 +1,14 @@
-"""AstrBot 启动器，负责初始化和启动核心组件和仪表板服务器。
-
-工作流程:
-1. 初始化核心生命周期, 传递数据库和日志代理实例到核心生命周期
-2. 运行核心生命周期任务和仪表板服务器
-"""
+"""Start the core lifecycle and dashboard with the same startup configuration."""
 
 import asyncio
 import signal
 import traceback
 
-from astrbot.core import LogBroker, logger
+from astrbot.core import logger
+from astrbot.core.config import AstrBotConfig
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db import BaseDatabase
+from astrbot.core.log import LogBroker
 from astrbot.dashboard.server import AstrBotDashboard
 
 # docker stop 默认 10 秒后发送 SIGKILL，两段超时之和需小于它
@@ -22,8 +19,11 @@ DASHBOARD_SHUTDOWN_TIMEOUT = 3
 class InitialLoader:
     """AstrBot 启动器，负责初始化和启动核心组件和仪表板服务器。"""
 
-    def __init__(self, db: BaseDatabase, log_broker: LogBroker) -> None:
+    def __init__(
+        self, db: BaseDatabase, log_broker: LogBroker, config: AstrBotConfig
+    ) -> None:
         self.db = db
+        self.config = config
         self.logger = logger
         self.log_broker = log_broker
         self.webui_dir: str | None = None
@@ -43,7 +43,7 @@ class InitialLoader:
                 pass
 
         try:
-            core_lifecycle = AstrBotCoreLifecycle(self.log_broker, self.db)
+            core_lifecycle = AstrBotCoreLifecycle(self.log_broker, self.db, self.config)
 
             try:
                 await core_lifecycle.initialize()

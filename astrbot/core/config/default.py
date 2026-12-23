@@ -1,12 +1,10 @@
 """如需修改配置，请在 `data/cmd_config.json` 中修改或者在管理面板中可视化修改。"""
 
-import os
-
 from astrbot import __version__
 from astrbot.core.astr_agent_runtime.computer.booters.cua_defaults import (
     CUA_DEFAULT_CONFIG,
 )
-from astrbot.core.utils.astrbot_path import get_astrbot_data_path
+from astrbot.core.utils.astrbot_path import get_astrbot_db_path
 
 from .agent import get_runtime_config_default
 
@@ -39,7 +37,7 @@ def get_local_permission_defaults(system: str | None = None) -> dict:
 
 VERSION = __version__
 
-DB_PATH = os.path.join(get_astrbot_data_path(), "data_v4.db")
+DB_PATH = get_astrbot_db_path()
 PERSONAL_WECHAT_CONFIG_METADATA = {
     "weixin_oc_base_url": {
         "description": "Base URL",
