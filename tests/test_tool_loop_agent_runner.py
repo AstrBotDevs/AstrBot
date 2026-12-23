@@ -4237,7 +4237,7 @@ class _NoStreamProvider(Provider):
     async def get_models(self) -> list[str]:
         return ["test_model"]
 
-    async def text_chat(self, **kwargs) -> LLMResponse:
+    async def text_chat(self, **kwargs) -> LLMResponse:  # type: ignore[override]
         self.text_calls += 1
         return LLMResponse(
             role="assistant",
@@ -4364,3 +4364,54 @@ async def test_provider_streaming_request_switch_disables_stream(
     assert assistant[-1].content == [TextPart(text="non-stream")]
     started = [r for r in responses if r.type == "request.started"]
     assert started and started[0].streaming is False
+
+
+@pytest.mark.asyncio
+async def test_streaming_request_none_defaults_on_and_sync_not_implemented_falls_back(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    """JSON null keeps streaming_request enabled; sync NotImplementedError falls back."""
+    stream_provider = _StreamingOnlyProvider()
+    stream_provider.provider_config["streaming_request"] = None
+    await runner.reset(
+        provider=stream_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    await collect_events(runner.step_until_done(2))
+    assert stream_provider.stream_calls == 1
+    assert stream_provider.text_calls == 0
+
+    class _SyncStubStreamProvider(MockProvider):
+        def __init__(self):
+            super().__init__()
+            self.text_calls = 0
+
+        async def text_chat(self, **kwargs) -> LLMResponse:
+            self.text_calls += 1
+            return LLMResponse(
+                role="assistant",
+                completion_text="sync fallback answer",
+                usage=TokenUsage(input_other=10, output=5),
+            )
+
+        def text_chat_stream(self, **kwargs):
+            raise NotImplementedError
+
+    sync_stub = _SyncStubStreamProvider()
+    await runner.reset(
+        provider=sync_stub,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    await collect_events(runner.step_until_done(2))
+    assert sync_stub.text_calls == 1
+    assert runner.done()
+    assistant = [m for m in runner.run_context.messages if m.role == "assistant"]
+    assert assistant[-1].content == [TextPart(text="sync fallback answer")]

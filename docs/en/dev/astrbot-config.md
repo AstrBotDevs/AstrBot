@@ -402,7 +402,7 @@ Whether to ignore @all messages. Default is `false`. When enabled, the bot won't
 
 > This item only takes effect in `data/cmd_config.json`; AstrBot does not read this from configuration files in the `data/config/` directory.
 
-List of configured model provider connection sources (storing API Base URL, API key, provider type, and related connection settings).
+List of configured model provider connection sources (storing API Base URL, API key, provider type, and related connection settings). Chat provider sources support the advanced `streaming_request` boolean option (default `true`), which controls whether AstrBot calls the upstream provider through its streaming API independently of `provider_settings.streaming_response`. Set it to `false` for relays that reject streaming or return broken SSE tool calls. Gemini provider sources with `gm_resp_image_modal` enabled use non-streaming upstream requests.
 
 ### `provider`
 
@@ -520,7 +520,7 @@ User prompt. You can use `{{prompt}}` as a placeholder for user input. If no pla
 
 #### `provider_settings.streaming_response`
 
-Enables streaming responses. Defaults to `false`. How replies appear depends on the platform adapter. For example, WebChat can display a reply as it arrives, while DingTalk buffers the entire reply and sends it once.
+Enables streaming reply delivery. Defaults to `false`. This only controls how AstrBot delivers replies to the platform, independently of upstream `provider_sources.streaming_request`. How replies appear depends on the platform adapter. For example, WebChat can display a reply as it arrives, while DingTalk buffers the entire reply and sends it once.
 
 #### `provider_settings.show_tool_use_status`
 

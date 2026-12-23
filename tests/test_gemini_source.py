@@ -671,7 +671,11 @@ async def test_gemini_isolates_foreign_legacy_and_malformed_signatures(provider)
                         }
                     ],
                 },
-                {"role": "tool", "tool_call_id": "call_foreign_server", "content": "ok"},
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_foreign_server",
+                    "content": "ok",
+                },
                 {"role": "user", "content": "follow-up"},
                 {
                     "role": "assistant",
@@ -836,14 +840,51 @@ async def test_gemini_tool_image_continuation_keeps_bypass_sentinel_on_active_ca
 
 
 @pytest.mark.asyncio
-async def test_gemini_image_modal_stream_routes_to_text_chat(provider):
+async def test_gemini_image_modal_disables_streaming_request_and_routes_via_runner(
+    provider,
+):
+    assert provider.supports_streaming_request() is True
     provider.provider_config = {"gm_resp_image_modal": True}
+    assert provider.supports_streaming_request() is False
+
+    with pytest.raises(NotImplementedError):
+        async for _ in provider.text_chat_stream(prompt="draw"):
+            pass
+
     expected = LLMResponse(role="assistant", completion_text="image answer")
     provider.text_chat = AsyncMock(return_value=expected)
+    runner = ToolLoopAgentRunner()
+    await runner.reset(
+        provider=provider,
+        request=ProviderRequest(prompt="draw"),
+        run_context=ContextWrapper(context=None),
+        tool_executor=SimpleNamespace(),  # type: ignore[arg-type]
+        agent_hooks=BaseAgentRunHooks(),
+        streaming=True,
+    )
+    events = [event async for event in runner.step_until_done(2)]
 
-    responses = [
-        response async for response in provider.text_chat_stream(prompt="draw")
-    ]
-
-    assert responses == [expected]
     provider.text_chat.assert_awaited_once()
+    assert runner.final_llm_resp == expected
+    started = [event for event in events if event.type == "request.started"]
+    assert started and started[0].streaming is False
+
+
+@pytest.mark.asyncio
+async def test_gemini_image_modal_ignores_downstream_streaming_response(provider):
+    provider.provider_settings = {"streaming_response": True}
+    provider.provider_config = {"gm_resp_image_modal": True}
+
+    non_stream_config = await provider._prepare_query_config(
+        {"model": "gemini-2.5-flash"},
+        modalities=["TEXT", "IMAGE"],
+        streaming=False,
+    )
+
+    assert non_stream_config.response_modalities == ["TEXT", "IMAGE"]
+    with pytest.raises(ValueError, match="IMAGE"):
+        await provider._prepare_query_config(
+            {"model": "gemini-2.5-flash"},
+            modalities=["TEXT", "IMAGE"],
+            streaming=True,
+        )

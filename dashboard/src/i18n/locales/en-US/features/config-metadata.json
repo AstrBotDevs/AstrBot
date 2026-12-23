@@ -1766,7 +1766,7 @@
       },
       "gm_resp_image_modal": {
         "description": "Enable image modality",
-        "hint": "When enabled, responses can include images. Requires model support or it will error. See the Google Gemini website for supported models. Tip: if you need image generation, disable the `Enable member recognition` setting for better results."
+        "hint": "When enabled, responses can include images. Requires model support or it will error. See the Google Gemini website for supported models. Upstream requests for this provider use non-streaming mode while enabled. Tip: if you need image generation, disable the `Enable member recognition` setting for better results."
       },
       "gm_native_search": {
         "description": "Enable native search",
