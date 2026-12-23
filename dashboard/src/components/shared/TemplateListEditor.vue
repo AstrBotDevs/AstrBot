@@ -434,6 +434,8 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
 </script>
 
 <style lang="scss" scoped>
+@use "@/styles/config-fields" as config;
+
 .entry-header {
   cursor: pointer;
   user-select: none;
@@ -458,37 +460,10 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
 }
 
 .config-hint {
-  font-size: 0.75rem;
-  color: var(--astrbot-color-text-secondary);
-  margin-top: var(--astrbot-space-0-5);
+  @include config.hint;
 }
 
-.config-row {
-  margin: 0;
-  align-items: center;
-  padding: var(--astrbot-space-1) var(--astrbot-space-2);
-  border-radius: var(--astrbot-radius-xs);
-}
-
-.config-row:hover {
-  background-color: rgba(0, 0, 0, 0.03);
-}
-
-.property-info {
-  padding: 0;
-}
-
-.property-name {
-  font-size: 0.875rem;
-  font-weight: var(--astrbot-weight-semibold);
-  color: var(--astrbot-color-text);
-}
-
-.property-hint {
-  font-size: 0.75rem;
-  color: var(--astrbot-color-text-secondary);
-  margin-top: var(--astrbot-space-0-5);
-}
+@include config.field-row;
 
 .entry-display-text {
   color: var(--astrbot-color-primary);
@@ -499,10 +474,6 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
   font-size: 0.85em;
   opacity: 0.7;
   font-weight: normal;
-}
-
-.config-input {
-  padding: var(--astrbot-space-1) var(--astrbot-space-2);
 }
 
 .config-field {
@@ -520,11 +491,5 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
   margin: var(--astrbot-space-3) 0;
   background-color: rgba(0, 0, 0, 0.02);
   box-shadow: var(--astrbot-shadow-sm);
-}
-
-.editor-container {
-  position: relative;
-  display: flex;
-  width: 100%;
 }
 </style>

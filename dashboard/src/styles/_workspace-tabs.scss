@@ -1,0 +1,45 @@
+@mixin scroller {
+  padding: var(--astrbot-space-1) var(--astrbot-space-3) var(--astrbot-space-2);
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+
+  @media (max-width: 600px) {
+    padding-inline: var(--astrbot-space-1);
+  }
+}
+
+@mixin list {
+  gap: var(--astrbot-space-0-5);
+  min-width: max-content;
+}
+
+@mixin tab {
+  color: var(--astrbot-color-subtle);
+  font-size: 0.8125rem;
+  font-weight: var(--astrbot-weight-medium);
+  gap: var(--astrbot-space-1-5);
+  height: 34px;
+  padding: 0 var(--astrbot-space-3);
+
+  &:hover {
+    background: rgba(var(--v-theme-on-surface), 0.045);
+    color: rgba(var(--v-theme-on-surface), 0.78);
+  }
+
+  &--active {
+    background: rgba(var(--v-theme-on-surface), 0.065);
+    color: rgba(var(--v-theme-on-surface), 0.86);
+  }
+
+  &--active:hover {
+    background: rgba(var(--v-theme-on-surface), 0.09);
+    color: rgba(var(--v-theme-on-surface), 0.9);
+  }
+
+  @media (max-width: 600px) {
+    padding-inline: 11px;
+  }
+}

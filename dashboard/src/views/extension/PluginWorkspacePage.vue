@@ -82,55 +82,21 @@ const activeTab = computed(() =>
 </template>
 
 <style lang="scss" scoped>
+@use "@/styles/workspace-tabs" as tabs;
+
 .plugin-workspace {
   min-width: 0;
 }
 
 .plugin-tabs-scroll {
-  padding: var(--astrbot-space-1) var(--astrbot-space-3) var(--astrbot-space-2);
-  scrollbar-width: none;
-}
-
-.plugin-tabs-scroll::-webkit-scrollbar {
-  display: none;
+  @include tabs.scroller;
 }
 
 .plugin-tabs {
-  gap: var(--astrbot-space-0-5);
-  min-width: max-content;
+  @include tabs.list;
 }
 
 .plugin-tab {
-  color: var(--astrbot-color-subtle);
-  font-size: 0.8125rem;
-  font-weight: var(--astrbot-weight-medium);
-  gap: var(--astrbot-space-1-5);
-  height: 34px;
-  padding: 0 var(--astrbot-space-3);
-}
-
-.plugin-tab:hover {
-  background: rgba(var(--v-theme-on-surface), 0.045);
-  color: rgba(var(--v-theme-on-surface), 0.78);
-}
-
-.plugin-tab--active {
-  background: rgba(var(--v-theme-on-surface), 0.065);
-  color: rgba(var(--v-theme-on-surface), 0.86);
-}
-
-.plugin-tab--active:hover {
-  background: rgba(var(--v-theme-on-surface), 0.09);
-  color: rgba(var(--v-theme-on-surface), 0.9);
-}
-
-@media (max-width: 600px) {
-  .plugin-tabs-scroll {
-    padding-inline: var(--astrbot-space-1);
-  }
-
-  .plugin-tab {
-    padding-inline: 11px;
-  }
+  @include tabs.tab;
 }
 </style>

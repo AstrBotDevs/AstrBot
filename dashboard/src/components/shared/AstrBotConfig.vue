@@ -530,6 +530,8 @@ function toggleSection() {
 
 
 <style lang="scss" scoped>
+@use "@/styles/config-fields" as config;
+
 .config-section {
   margin-bottom: var(--astrbot-space-3);
   transition: margin-bottom 0.3s cubic-bezier(0.4, 0, 0.2, 1);
@@ -602,9 +604,7 @@ function toggleSection() {
 }
 
 .config-hint {
-  font-size: 0.75rem;
-  color: var(--astrbot-color-text-secondary);
-  margin-top: var(--astrbot-space-0-5);
+  @include config.hint;
 }
 
 .metadata-key, .property-key {
@@ -646,10 +646,6 @@ function toggleSection() {
   overflow: hidden;
 }
 
-
-
-
-
 .property-link {
   color: var(--astrbot-color-primary);
   font-size: 0.75rem;
@@ -661,7 +657,6 @@ function toggleSection() {
   text-decoration: underline;
 }
 
-
 .property-hint__content--linked {
   display: inline-flex;
   align-items: center;
@@ -669,42 +664,13 @@ function toggleSection() {
   white-space: nowrap;
 }
 
-.type-indicator {
-  display: flex;
-  justify-content: center;
-}
-
-
 .config-field {
   margin-bottom: 0;
-}
-
-.editor-container {
-  position: relative;
-  display: flex;
-  width: 100%;
-}
-
-.editor-fullscreen-btn {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  z-index: 10;
-  background-color: rgba(0, 0, 0, 0.3);
-  border-radius: var(--astrbot-radius-xs);
-}
-
-.editor-fullscreen-btn:hover {
-  background-color: rgba(0, 0, 0, 0.5);
 }
 
 @media (max-width: 600px) {
   .nested-object {
     padding-left: var(--astrbot-space-2);
-  }
-
-  .type-indicator {
-    padding: var(--astrbot-space-1);
   }
 }
 </style>

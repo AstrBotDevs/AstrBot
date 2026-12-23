@@ -2236,6 +2236,8 @@ export default {
 </script>
 
 <style lang="scss" scoped>
+@use "@/styles/action-buttons" as actions;
+
 .skills-list {
   display: grid;
   gap: var(--astrbot-space-3);
@@ -2305,12 +2307,7 @@ export default {
 }
 
 .list-action-icon-btn {
-  color: rgba(var(--v-theme-on-surface), 0.78);
-}
-
-.list-action-icon-btn:hover {
-  background: var(--astrbot-color-active);
-  color: var(--astrbot-color-on-surface);
+  @include actions.list-icon;
 }
 
 .batch-delete-targets {
@@ -2330,21 +2327,11 @@ export default {
 }
 
 .skills-fab-stack {
-  bottom: 52px;
-  position: fixed;
-  right: 52px;
-  z-index: 10000;
+  @include actions.fab-position;
 }
 
 .skills-fab {
-  border-radius: var(--astrbot-radius-xl);
-  box-shadow: var(--astrbot-fab-shadow);
-  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-}
-
-.skills-fab:hover {
-  box-shadow: var(--astrbot-fab-shadow-hover);
-  transform: translateY(-4px) scale(1.05);
+  @include actions.fab;
 }
 
 .skill-description {

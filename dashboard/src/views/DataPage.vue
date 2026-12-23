@@ -93,55 +93,21 @@ watch(
 </template>
 
 <style lang="scss" scoped>
+@use "@/styles/workspace-tabs" as tabs;
+
 .data-workspace {
   min-width: 0;
 }
 
 .data-tabs-scroll {
-  padding: var(--astrbot-space-1) var(--astrbot-space-3) var(--astrbot-space-2);
-  scrollbar-width: none;
-}
-
-.data-tabs-scroll::-webkit-scrollbar {
-  display: none;
+  @include tabs.scroller;
 }
 
 .data-tabs {
-  gap: var(--astrbot-space-0-5);
-  min-width: max-content;
+  @include tabs.list;
 }
 
 .data-tab {
-  color: var(--astrbot-color-subtle);
-  font-size: 0.8125rem;
-  font-weight: var(--astrbot-weight-medium);
-  gap: var(--astrbot-space-1-5);
-  height: 34px;
-  padding: 0 var(--astrbot-space-3);
-}
-
-.data-tab:hover {
-  background: rgba(var(--v-theme-on-surface), 0.045);
-  color: rgba(var(--v-theme-on-surface), 0.78);
-}
-
-.data-tab--active {
-  background: rgba(var(--v-theme-on-surface), 0.065);
-  color: rgba(var(--v-theme-on-surface), 0.86);
-}
-
-.data-tab--active:hover {
-  background: rgba(var(--v-theme-on-surface), 0.09);
-  color: rgba(var(--v-theme-on-surface), 0.9);
-}
-
-@media (max-width: 600px) {
-  .data-tabs-scroll {
-    padding-inline: var(--astrbot-space-1);
-  }
-
-  .data-tab {
-    padding-inline: 11px;
-  }
+  @include tabs.tab;
 }
 </style>

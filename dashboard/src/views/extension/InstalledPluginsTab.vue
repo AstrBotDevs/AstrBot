@@ -522,13 +522,6 @@ const togglePinnedExtension = (extension) => {
           v-bind="props"
           type="button"
           class="v-btn v-btn--elevated v-btn--icon v-theme--PurpleThemeDark bg-darkprimary v-btn--density-default v-btn--size-x-large v-btn--variant-elevated fab-button"
-          style="
-            position: fixed;
-            right: 52px;
-            bottom: 52px;
-            z-index: 10000;
-            border-radius: 16px;
-          "
           @click="openInstallDialog"
         >
           <span class="v-btn__overlay"></span>
@@ -562,6 +555,8 @@ const togglePinnedExtension = (extension) => {
 </template>
 
 <style lang="scss" scoped>
+@use "@/styles/action-buttons" as actions;
+
 .plugin-view-tabs {
   background: transparent;
   flex: 0 0 auto;
@@ -621,27 +616,12 @@ const togglePinnedExtension = (extension) => {
 }
 
 .fab-button {
-  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-  box-shadow: var(--astrbot-fab-shadow);
-}
-
-.fab-button:hover {
-  transform: translateY(-4px) scale(1.05);
-  box-shadow: var(--astrbot-fab-shadow-hover);
+  @include actions.fab-position;
+  @include actions.fab;
 }
 
 .update-all-fab {
-  position: fixed;
-  right: 52px;
-  bottom: 124px;
-  z-index: 10000;
-  border-radius: var(--astrbot-radius-xl);
-  box-shadow: var(--astrbot-fab-shadow);
-  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-}
-
-.update-all-fab:hover {
-  transform: translateY(-4px) scale(1.05);
-  box-shadow: var(--astrbot-fab-shadow-hover);
+  @include actions.fab-position($row: 1);
+  @include actions.fab;
 }
 </style>

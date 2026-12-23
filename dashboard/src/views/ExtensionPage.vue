@@ -1373,16 +1373,6 @@ const updateDialogPluginLogo = computed(() => {
   background-color: #f5f5f5;
 }
 
-.fab-button {
-  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-  box-shadow: var(--astrbot-fab-shadow);
-}
-
-.fab-button:hover {
-  transform: translateY(-4px) scale(1.05);
-  box-shadow: var(--astrbot-fab-shadow-hover);
-}
-
 .market-install-confirm__logo {
   border-radius: 14px;
   height: 64px;

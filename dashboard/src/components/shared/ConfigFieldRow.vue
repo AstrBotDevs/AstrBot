@@ -31,36 +31,9 @@ defineProps({
 </script>
 
 <style lang="scss" scoped>
-.config-row {
-  margin: 0;
-  align-items: center;
-  padding: var(--astrbot-space-1) var(--astrbot-space-2);
-  border-radius: var(--astrbot-radius-xs);
-}
+@use "@/styles/config-fields" as config;
 
-.config-row:hover {
-  background-color: rgba(0, 0, 0, 0.03);
-}
-
-.property-info {
-  padding: 0;
-}
-
-.property-name {
-  font-size: 0.875rem;
-  font-weight: var(--astrbot-weight-semibold);
-  color: var(--astrbot-color-text);
-}
-
-.property-hint {
-  font-size: 0.75rem;
-  color: var(--astrbot-color-text-secondary);
-  margin-top: var(--astrbot-space-0-5);
-}
-
-.config-input {
-  padding: var(--astrbot-space-1) var(--astrbot-space-2);
-}
+@include config.field-row;
 
 @media (max-width: 600px) {
   .config-row {

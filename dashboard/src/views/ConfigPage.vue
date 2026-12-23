@@ -70,7 +70,7 @@
       <template v-if="(selectedConfigID || isSystemConfig) && fetched">
         <v-tooltip :text="tm('actions.save')" location="left">
           <template v-slot:activator="{ props }">
-            <v-btn v-bind="props" icon="mdi-content-save" size="x-large" style="position: fixed; right: 52px; bottom: 52px;"
+            <v-btn v-bind="props" icon="mdi-content-save" size="x-large" class="config-save-fab"
               color="darkprimary" @click="updateConfig">
             </v-btn>
           </template>
@@ -78,7 +78,7 @@
 
         <v-tooltip :text="tm('codeEditor.title')" location="left">
           <template v-slot:activator="{ props }">
-            <v-btn v-bind="props" icon="mdi-code-json" size="x-large" style="position: fixed; right: 52px; bottom: 124px;" color="primary"
+            <v-btn v-bind="props" icon="mdi-code-json" size="x-large" class="config-editor-fab" color="primary"
               @click="configToString(); codeEditorDialog = true">
             </v-btn>
           </template>
@@ -87,7 +87,7 @@
         <v-tooltip text="测试当前配置" location="left" v-if="!isSystemConfig">
           <template v-slot:activator="{ props }">
             <v-btn v-bind="props" icon="mdi-chat-processing" size="x-large"
-              style="position: fixed; right: 52px; bottom: 196px;" color="primary"
+              class="config-test-fab" color="primary"
               @click="openTestChat">
             </v-btn>
           </template>
@@ -1010,6 +1010,8 @@ export default {
 </script>
 
 <style lang="scss" scoped>
+@use "@/styles/action-buttons" as actions;
+
 .config-page-shell {
   flex: 1;
   min-height: 0;
@@ -1019,6 +1021,18 @@ export default {
   width: min(100%, 940px);
   min-height: 0;
   padding: 0 var(--astrbot-space-4-5) var(--astrbot-space-2);
+}
+
+.config-save-fab {
+  @include actions.fab-position($z-index: null);
+}
+
+.config-editor-fab {
+  @include actions.fab-position($row: 1, $z-index: null);
+}
+
+.config-test-fab {
+  @include actions.fab-position($row: 2, $z-index: null);
 }
 
 .config-workspace-shell {

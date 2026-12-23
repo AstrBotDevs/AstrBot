@@ -317,13 +317,6 @@ const openMarketPluginDetail = (plugin) => {
           v-bind="props"
           type="button"
           class="v-btn v-btn--elevated v-btn--icon v-theme--PurpleThemeDark bg-darkprimary v-btn--density-default v-btn--size-x-large v-btn--variant-elevated fab-button"
-          style="
-            position: fixed;
-            right: 52px;
-            bottom: 52px;
-            z-index: 10000;
-            border-radius: 16px;
-          "
           @click="openInstallDialog"
         >
           <span class="v-btn__overlay"></span>
@@ -472,6 +465,13 @@ const openMarketPluginDetail = (plugin) => {
 </template>
 
 <style lang="scss" scoped>
+@use "@/styles/action-buttons" as actions;
+
+.fab-button {
+  @include actions.fab-position;
+  border-radius: var(--astrbot-radius-xl);
+}
+
 .plugin-view-tabs {
   background: transparent;
   flex: 0 0 auto;

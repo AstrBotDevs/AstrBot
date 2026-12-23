@@ -1114,6 +1114,7 @@ onMounted(() => {
 </script>
 
 <style lang="scss" scoped>
+@use "@/styles/action-buttons" as actions;
 @use "@/styles/dashboard-shell";
 
 .cron-page {
@@ -1199,12 +1200,7 @@ onMounted(() => {
 }
 
 .list-action-icon-btn {
-  color: rgba(var(--v-theme-on-surface), 0.78);
-}
-
-.list-action-icon-btn:hover {
-  background: var(--astrbot-color-active);
-  color: var(--astrbot-color-on-surface);
+  @include actions.list-icon;
 }
 
 .cron-form-grid {

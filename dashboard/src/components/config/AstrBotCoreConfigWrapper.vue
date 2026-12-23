@@ -231,6 +231,8 @@ export default {
 </script>
 
 <style lang="scss" scoped>
+@use "@/styles/config-fields" as config;
+
 .config-workspace {
   --config-border: rgba(17, 24, 39, 0.13);
   --config-divider: rgba(17, 24, 39, 0.09);
@@ -291,11 +293,7 @@ export default {
 }
 
 .config-standard-section__title {
-  color: var(--astrbot-color-on-surface);
-  font-size: 1.34rem;
-  font-weight: 780;
-  letter-spacing: 0;
-  line-height: 1.25;
+  @include config.section-title;
 }
 
 .config-plugin-section__subtitle {

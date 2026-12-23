@@ -769,6 +769,8 @@ async function testSingleProvider(provider) {
 </script>
 
 <style lang="scss" scoped>
+@use "@/styles/workspace-tabs" as tabs;
+
 .provider-page {
   --provider-border: rgba(var(--v-theme-on-surface), 0.08);
   height: 100%;
@@ -793,44 +795,18 @@ async function testSingleProvider(provider) {
 }
 
 .provider-tabs-scroll {
-  padding: var(--astrbot-space-1) var(--astrbot-space-3) var(--astrbot-space-2);
-  scrollbar-width: none;
-}
-
-.provider-tabs-scroll::-webkit-scrollbar {
-  display: none;
+  @include tabs.scroller;
 }
 
 .provider-tabs {
-  gap: var(--astrbot-space-0-5);
-  min-width: max-content;
+  @include tabs.list;
 }
 
 .provider-tab {
   background: transparent;
   border: 0;
-  color: var(--astrbot-color-subtle);
   font: inherit;
-  font-size: 0.8125rem;
-  font-weight: var(--astrbot-weight-medium);
-  gap: var(--astrbot-space-1-5);
-  height: 34px;
-  padding: 0 var(--astrbot-space-3);
-}
-
-.provider-tab:hover {
-  background: rgba(var(--v-theme-on-surface), 0.045);
-  color: rgba(var(--v-theme-on-surface), 0.78);
-}
-
-.provider-tab--active {
-  background: rgba(var(--v-theme-on-surface), 0.065);
-  color: rgba(var(--v-theme-on-surface), 0.86);
-}
-
-.provider-tab--active:hover {
-  background: rgba(var(--v-theme-on-surface), 0.09);
-  color: rgba(var(--v-theme-on-surface), 0.9);
+  @include tabs.tab;
 }
 
 .provider-content {
@@ -1009,14 +985,6 @@ async function testSingleProvider(provider) {
 }
 
 @media (max-width: 600px) {
-  .provider-tabs-scroll {
-    padding-inline: var(--astrbot-space-1);
-  }
-
-  .provider-tab {
-    padding-inline: 11px;
-  }
-
   .provider-config-title {
     font-size: var(--astrbot-font-size-xl);
   }

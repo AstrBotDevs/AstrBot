@@ -399,6 +399,8 @@ function confirmRunnerChange() {
 </script>
 
 <style lang="scss" scoped>
+@use "@/styles/config-fields" as config;
+
 .ai-config-panel {
   min-width: 0;
 }
@@ -414,11 +416,7 @@ function confirmRunnerChange() {
 }
 
 .ai-config-panel__title {
-  color: var(--astrbot-color-on-surface);
-  font-size: 1.34rem;
-  font-weight: 780;
-  letter-spacing: 0;
-  line-height: 1.25;
+  @include config.section-title;
 }
 
 .ai-config-panel__subtitle,

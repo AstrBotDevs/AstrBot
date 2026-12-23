@@ -1200,6 +1200,8 @@ onUnmounted(() => {
 </script>
 
 <style lang="scss" scoped>
+@use "@/styles/config-fields" as config;
+
 .settings-page {
     --settings-border: rgba(17, 24, 39, 0.13);
     --settings-divider: rgba(17, 24, 39, 0.09);
@@ -1310,11 +1312,7 @@ onUnmounted(() => {
 }
 
 .settings-section__title {
-    color: var(--astrbot-color-on-surface);
-    font-size: 1.34rem;
-    font-weight: 780;
-    letter-spacing: 0;
-    line-height: 1.25;
+    @include config.section-title;
 }
 
 .settings-section__content {
