@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from astrbot_sdk.assets import AssetRef
-from astrbot_sdk.chatui import ViewResult as SDKViewResult
-from astrbot_sdk.context import PluginInfo, PluginRuntimeKind
-from astrbot_sdk.errors import InvalidRequest
-from astrbot_sdk.events import (
+from astrbot_plugin.assets import AssetRef
+from astrbot_plugin.chatui import ViewResult as SDKViewResult
+from astrbot_plugin.context import PluginInfo, PluginRuntimeKind
+from astrbot_plugin.errors import InvalidRequest
+from astrbot_plugin.events import (
     UMO,
     CommandInvocation,
     IncomingMessage,
@@ -21,7 +21,7 @@ from astrbot_sdk.events import (
     Sender,
     SenderRole,
 )
-from astrbot_sdk.message_components import (
+from astrbot_plugin.message_components import (
     ActionRow,
     At,
     AtAll,
@@ -44,8 +44,8 @@ from astrbot_sdk.message_components import (
     Video,
     ViewContext,
 )
-from astrbot_sdk.messages import MessageChain
-from astrbot_sdk.results import EventResult, MessageResult, Propagation
+from astrbot_plugin.messages import MessageChain
+from astrbot_plugin.results import EventResult, MessageResult, Propagation
 
 from astrbot.core.message import components as core_comp
 from astrbot.core.message.interactive_ui import ViewResult
@@ -573,7 +573,7 @@ async def to_core_content(
     """Convert SDK message content into the core format (str or part dicts)."""
     if content is None or isinstance(content, str):
         return content
-    from astrbot_sdk.conversations import AudioPart, ImagePart, TextPart
+    from astrbot_plugin.conversations import AudioPart, ImagePart, TextPart
 
     parts = []
     for part in content:

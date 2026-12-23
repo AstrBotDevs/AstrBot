@@ -10,17 +10,17 @@ from copy import copy
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from astrbot_sdk.assets import AssetRef
-from astrbot_sdk.conversations import (
+from astrbot_plugin.assets import AssetRef
+from astrbot_plugin.conversations import (
     AudioPart,
     ContentPart,
     ImagePart,
     Message,
     TextPart,
 )
-from astrbot_sdk.errors import InvalidRequest, NotFound
-from astrbot_sdk.llm import ChatChunk
-from astrbot_sdk.protocol.codec import encode_value
+from astrbot_plugin.errors import InvalidRequest, NotFound
+from astrbot_plugin.llm import ChatChunk
+from astrbot_plugin.protocol.codec import encode_value
 
 from astrbot.core.agent.message import ContentPart as CorePart
 from astrbot.core.utils.media_utils import resolve_media_ref_to_base64_data

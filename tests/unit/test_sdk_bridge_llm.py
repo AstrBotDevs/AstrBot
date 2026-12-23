@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from astrbot_sdk.errors import NotFound
+from astrbot_plugin.errors import NotFound
 
 from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.message.components import Image
@@ -148,9 +148,9 @@ async def test_bridge_llm_end_to_end(
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Star, on
-from astrbot_sdk.conversations import ImagePart, Message
-from astrbot_sdk.llm import ProviderKind
+from astrbot_plugin import MessageEvent, Star, on
+from astrbot_plugin.conversations import ImagePart, Message
+from astrbot_plugin.llm import ProviderKind
 
 class TestPlugin(Star):
     @on.tool("sdk_test_weather", description="Get the weather for a city")

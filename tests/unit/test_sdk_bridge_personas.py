@@ -19,8 +19,8 @@ async def test_personas_over_stdio(tmp_path, database, monkeypatch):
         root,
         """
 from datetime import datetime
-from astrbot_sdk import MessageEvent, Star, on
-from astrbot_sdk.personas import Persona
+from astrbot_plugin import MessageEvent, Star, on
+from astrbot_plugin.personas import Persona
 
 class TestPlugin(Star):
     @on.command("saved")

@@ -14,12 +14,12 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import HostUnavailable, InvalidRequest, NotFound
-from astrbot_sdk.file_transfer import WEB_FILE_LIMIT, FileTicket, TransferDirectory
-from astrbot_sdk.web import INLINE_BODY_LIMIT, WebRequestInfo
+from astrbot_plugin.errors import HostUnavailable, InvalidRequest, NotFound
+from astrbot_plugin.file_transfer import WEB_FILE_LIMIT, FileTicket, TransferDirectory
+from astrbot_plugin.web import INLINE_BODY_LIMIT, WebRequestInfo
 
 if TYPE_CHECKING:
-    from astrbot_sdk.runtime.client import PluginClient
+    from astrbot_plugin.runtime.client import PluginClient
 
     from astrbot.core.star.context import RegisteredWebApi
 

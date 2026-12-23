@@ -5,12 +5,12 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
-from astrbot_sdk.capabilities import (
+from astrbot_plugin.capabilities import (
     DEFAULT_CAPABILITY_IDS,
     CapabilityGrant,
     CapabilitySet,
 )
-from astrbot_sdk.runtime.metadata import PluginMetadata, parse_metadata
+from astrbot_plugin.runtime.metadata import PluginMetadata, parse_metadata
 
 from astrbot.core.star.star import StarMetadata
 

@@ -9,10 +9,10 @@ from contextlib import aclosing
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from astrbot_sdk.chatui import ViewResult as SDKViewResult
-from astrbot_sdk.errors import InvalidRequest
-from astrbot_sdk.registration import HandlerKind
-from astrbot_sdk.tools import ToolCallContext
+from astrbot_plugin.chatui import ViewResult as SDKViewResult
+from astrbot_plugin.errors import InvalidRequest
+from astrbot_plugin.registration import HandlerKind
+from astrbot_plugin.tools import ToolCallContext
 
 from astrbot.core.agent.delta_buffer import DEFAULT_BATCHING, validate_batching
 from astrbot.core.star.filter.button_action import ButtonActionFilter
@@ -30,7 +30,7 @@ from .hooks import (
 )
 
 if TYPE_CHECKING:
-    from astrbot_sdk.runtime.client import HandlerDescriptor
+    from astrbot_plugin.runtime.client import HandlerDescriptor
 
     from .host import PluginHost
 

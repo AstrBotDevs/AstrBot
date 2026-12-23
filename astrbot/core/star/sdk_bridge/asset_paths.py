@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from astrbot_sdk.errors import InvalidRequest
-from astrbot_sdk.resources import validate_path
+from astrbot_plugin.errors import InvalidRequest
+from astrbot_plugin.resources import validate_path
 
 
 def plugin_asset_dir(root: Path, plugin_id: str) -> Path:

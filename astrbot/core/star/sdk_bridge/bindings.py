@@ -5,8 +5,8 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
-from astrbot_sdk.errors import InvalidRequest
-from astrbot_sdk.registration import HandlerKind, HandlerSpec
+from astrbot_plugin.errors import InvalidRequest
+from astrbot_plugin.registration import HandlerKind, HandlerSpec
 
 from astrbot.core.star.star_handler import StarHandlerMetadata, star_handlers_registry
 
@@ -17,7 +17,7 @@ from .services.web import WebRouteService
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from astrbot_sdk.runtime.client import PluginHandshake
+    from astrbot_plugin.runtime.client import PluginHandshake
 
     from astrbot.core.star.star import StarMetadata
 

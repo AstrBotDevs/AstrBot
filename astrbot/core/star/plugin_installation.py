@@ -100,7 +100,7 @@ async def review_plugin_install(
     declaration = previous = None
     permissions = []
     if metadata.runtime_kind is PluginRuntimeKind.SDK:
-        from astrbot_sdk.errors import InvalidPluginMetadata
+        from astrbot_plugin.errors import InvalidPluginMetadata
 
         from .sdk_bridge.policy import preview_capabilities
 

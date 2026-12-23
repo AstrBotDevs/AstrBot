@@ -11,9 +11,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from astrbot_sdk import agents as sdk
-from astrbot_sdk.errors import InvalidRequest, NotFound, RateLimited
-from astrbot_sdk.events import UMO, MessageType
+from astrbot_plugin import agents as sdk
+from astrbot_plugin.errors import InvalidRequest, NotFound, RateLimited
+from astrbot_plugin.events import UMO, MessageType
 
 from astrbot.core.agent import input as core_input
 from astrbot.core.agent.events import OutputReady

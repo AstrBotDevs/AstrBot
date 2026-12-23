@@ -7,16 +7,16 @@ from dataclasses import dataclass, field
 from sys import maxsize
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import Conflict, InvalidRequest, NotFound, RemotePluginError
-from astrbot_sdk.events import UMO
+from astrbot_plugin.errors import Conflict, InvalidRequest, NotFound, RemotePluginError
+from astrbot_plugin.events import UMO
 
 from astrbot.core import logger
 
 from ..convert import to_sdk_event, to_umo_string
 
 if TYPE_CHECKING:
-    from astrbot_sdk.events import MessageEvent
-    from astrbot_sdk.runtime.client import PluginClient
+    from astrbot_plugin.events import MessageEvent
+    from astrbot_plugin.runtime.client import PluginClient
 
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.star.context import Context

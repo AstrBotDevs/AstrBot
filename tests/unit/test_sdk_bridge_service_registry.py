@@ -4,9 +4,9 @@ from typing import Protocol
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from astrbot_sdk.capabilities import CapabilitySet
-from astrbot_sdk.errors import CapabilityDenied, InvalidRequest
-from astrbot_sdk.runtime.client import PluginHandshake
+from astrbot_plugin.capabilities import CapabilitySet
+from astrbot_plugin.errors import CapabilityDenied, InvalidRequest
+from astrbot_plugin.runtime.client import PluginHandshake
 
 from astrbot.core.star.plugin_service import PluginServiceRegistry
 from astrbot.core.star.sdk_bridge.host import PluginHost

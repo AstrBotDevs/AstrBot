@@ -4,8 +4,8 @@ import asyncio
 from unittest.mock import MagicMock
 
 import pytest
-from astrbot_sdk.conversations import ImagePart, Message
-from astrbot_sdk.errors import InvalidRequest, NotFound
+from astrbot_plugin.conversations import ImagePart, Message
+from astrbot_plugin.errors import InvalidRequest, NotFound
 
 from astrbot.core.agent.message import TextPart
 from astrbot.core.astr_agent_runtime.llm_stream import LLMStreamObservers
@@ -38,10 +38,10 @@ async def test_hook_changes_require_modify_grant(tmp_path, modify):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Star, hooks
-from astrbot_sdk.errors import CapabilityDenied
-from astrbot_sdk.hooks import LLMRequest, MessageResult
-from astrbot_sdk.message_components import Plain
+from astrbot_plugin import MessageEvent, Star, hooks
+from astrbot_plugin.errors import CapabilityDenied
+from astrbot_plugin.hooks import LLMRequest, MessageResult
+from astrbot_plugin.message_components import Plain
 
 class TestPlugin(Star):
     @hooks.llm_request()
@@ -86,8 +86,8 @@ async def test_llm_chunk_hook_shares_one_read_only_event_snapshot(
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import Star, hooks
-from astrbot_sdk.llm import ChatChunk
+from astrbot_plugin import Star, hooks
+from astrbot_plugin.llm import ChatChunk
 
 class TestPlugin(Star):
     async def record(self, key, event, chunk):
@@ -165,9 +165,9 @@ async def test_request_hook_streams_only_requested_history_and_media(
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import Star, hooks
-from astrbot_sdk.assets import AssetRef
-from astrbot_sdk.conversations import Message, TextPart, ImagePart, AudioPart
+from astrbot_plugin import Star, hooks
+from astrbot_plugin.assets import AssetRef
+from astrbot_plugin.conversations import Message, TextPart, ImagePart, AudioPart
 
 class TestPlugin(Star):
     @hooks.llm_request()
@@ -307,9 +307,9 @@ async def test_lifecycle_and_error_hooks(tmp_path, resource_preferences):
     write_sdk_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Star, hooks
-from astrbot_sdk.context import PluginInfo
-from astrbot_sdk.hooks import PluginError
+from astrbot_plugin import MessageEvent, Star, hooks
+from astrbot_plugin.context import PluginInfo
+from astrbot_plugin.hooks import PluginError
 
 class TestPlugin(Star):
     @hooks.plugin_error()

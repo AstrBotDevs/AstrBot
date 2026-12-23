@@ -9,9 +9,9 @@ from pathlib import Path
 from unittest.mock import Mock, create_autospec
 
 import pytest
-from astrbot_sdk.errors import InvalidRequest
-from astrbot_sdk.resources import scan_skills
-from astrbot_sdk.runtime.client import PluginClient
+from astrbot_plugin.errors import InvalidRequest
+from astrbot_plugin.resources import scan_skills
+from astrbot_plugin.runtime.client import PluginClient
 
 from astrbot.core.skills.skill_manager import SkillManager
 from astrbot.core.star.sdk_bridge.resources import ResourceCache, resource_directory
@@ -49,7 +49,7 @@ async def test_external_skill_and_view_resources(
     root = tmp_path / "remote"
     write_sdk_plugin(
         root,
-        "from astrbot_sdk import Star\nclass TestPlugin(Star): pass\n",
+        "from astrbot_plugin import Star\nclass TestPlugin(Star): pass\n",
         capabilities=[{"id": "skill.provide"}] if declared else [],
     )
     skill = root / "skills" / "report"

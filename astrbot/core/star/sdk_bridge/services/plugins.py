@@ -3,14 +3,14 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import CapabilityDenied, NotFound
+from astrbot_plugin.errors import CapabilityDenied, NotFound
 
 from astrbot.core.star.star import star_registry
 
 from ..convert import to_sdk_plugin_info
 
 if TYPE_CHECKING:
-    from astrbot_sdk.capabilities import CapabilityGrant
+    from astrbot_plugin.capabilities import CapabilityGrant
 
 
 class PluginReloadService:

@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 import websockets
-from astrbot_sdk.capabilities import CapabilitySet
-from astrbot_sdk.runtime.env import runner_env
-from astrbot_sdk.runtime.ws_runner import RUNNER_TOKEN_ENV
+from astrbot_plugin.capabilities import CapabilitySet
+from astrbot_plugin.runtime.env import runner_env
+from astrbot_plugin.runtime.ws_runner import RUNNER_TOKEN_ENV
 
 from astrbot.core.star.sdk_bridge.runners import ExternalRunner
 from astrbot.core.star.sdk_bridge.session import PluginSession
@@ -32,7 +32,7 @@ async def spawn_ws_runner(plugin_root: Path, url: str, token: str):
     return await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        "astrbot_sdk.runtime",
+        "astrbot_plugin.runtime",
         "--ws",
         url,
         "--plugin-root",
@@ -145,7 +145,7 @@ async def test_external_supervisor_waits_for_redial(tmp_path: Path) -> None:
     write_sdk_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Star, on
+from astrbot_plugin import MessageEvent, Star, on
 
 
 class TestPlugin(Star):

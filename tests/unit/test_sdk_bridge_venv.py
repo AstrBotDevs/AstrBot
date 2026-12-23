@@ -65,14 +65,14 @@ import sys
 from importlib.util import find_spec
 from pathlib import Path
 
-import astrbot_sdk
+import astrbot_plugin
 
 assert Path(sys.prefix) == Path(os.environ["VIRTUAL_ENV"])
-assert Path(astrbot_sdk.__file__).is_relative_to(sys.prefix)
+assert Path(astrbot_plugin.__file__).is_relative_to(sys.prefix)
 assert find_spec("astrbot") is None
 assert find_spec("sqlalchemy") is None
 
-class TestPlugin(astrbot_sdk.Star):
+class TestPlugin(astrbot_plugin.Star):
     pass
 """,
     )
@@ -100,7 +100,7 @@ async def test_runner_imports_isolated_dependency(tmp_path, monkeypatch, source)
         staged,
         """
 from importlib.util import find_spec
-from astrbot_sdk import Star
+from astrbot_plugin import Star
 from fake_sdk_dep import VALUE
 
 class TestPlugin(Star):
@@ -182,7 +182,7 @@ async def test_groups_preserve_installed_and_transitive_pins(tmp_path, monkeypat
     wheels = tmp_path / "wheels"
     wheels.mkdir()
     monkeypatch.setenv("UV_FIND_LINKS", str(wheels))
-    fabricate_wheel(wheels, "astrbot_sdk")
+    fabricate_wheel(wheels, "astrbot_plugin_sdk")
     fabricate_wheel(wheels)
     fabricate_wheel(wheels, "indirect", requires="fake-sdk-dep<0.2")
 
@@ -197,7 +197,7 @@ async def test_groups_preserve_installed_and_transitive_pins(tmp_path, monkeypat
     ):
         root = tmp_path / name
         root.mkdir()
-        (root / "requirements.txt").write_text(f"astrbot-sdk==0.1\n{spec}\n")
+        (root / "requirements.txt").write_text(f"astrbot-plugin-sdk==0.1\n{spec}\n")
         roots.append(root)
     solo = await ensure_plugin_venv(roots[0])
     fabricate_wheel(wheels, version="0.2")

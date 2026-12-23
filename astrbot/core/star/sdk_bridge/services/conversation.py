@@ -6,9 +6,9 @@ import re
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.conversations import Conversation, ConversationRevision
-from astrbot_sdk.errors import CapabilityDenied, Conflict, InvalidRequest, NotFound
-from astrbot_sdk.events import UMO
+from astrbot_plugin.conversations import Conversation, ConversationRevision
+from astrbot_plugin.errors import CapabilityDenied, Conflict, InvalidRequest, NotFound
+from astrbot_plugin.events import UMO
 
 from astrbot.core.conversation_mgr import ConversationNotFoundError
 from astrbot.core.db.conversation import ConversationConflictError

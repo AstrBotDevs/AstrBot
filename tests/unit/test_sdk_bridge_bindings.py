@@ -3,11 +3,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from astrbot_sdk.capabilities import CapabilitySet
-from astrbot_sdk.errors import CapabilityDenied, InvalidRequest, NotFound
-from astrbot_sdk.registration import HandlerKind
-from astrbot_sdk.runtime.client import HandlerDescriptor, PluginHandshake
-from astrbot_sdk.tools import ToolDefinition
+from astrbot_plugin.capabilities import CapabilitySet
+from astrbot_plugin.errors import CapabilityDenied, InvalidRequest, NotFound
+from astrbot_plugin.registration import HandlerKind
+from astrbot_plugin.runtime.client import HandlerDescriptor, PluginHandshake
+from astrbot_plugin.tools import ToolDefinition
 
 from astrbot.core.provider.register import llm_tools
 from astrbot.core.star.sdk_bridge.bindings import PluginBindings

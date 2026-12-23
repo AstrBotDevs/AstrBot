@@ -2,8 +2,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from astrbot_sdk.agents import PlainInput
-from astrbot_sdk.errors import InvalidRequest, NotFound, RateLimited
+from astrbot_plugin.agents import PlainInput
+from astrbot_plugin.errors import InvalidRequest, NotFound, RateLimited
 
 from astrbot.core.provider.entities import LLMResponse, ProviderMeta, ProviderType
 from astrbot.core.provider.provider import Provider
@@ -57,8 +57,8 @@ async def test_bridge_agent_end_to_end(tmp_path, mock_context, mock_provider):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Star, on
-from astrbot_sdk.llm import AgentRequest
+from astrbot_plugin import MessageEvent, Star, on
+from astrbot_plugin.llm import AgentRequest
 
 class TestPlugin(Star):
     @on.tool(name="get_weather", description="Get weather for a city")

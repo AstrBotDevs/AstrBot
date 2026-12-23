@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import asyncio
 
-from astrbot_sdk.runtime.transport import WebSocketTransport
-from astrbot_sdk.runtime.ws_listener import WSPluginListener
+from astrbot_plugin.runtime.transport import WebSocketTransport
+from astrbot_plugin.runtime.ws_listener import WSPluginListener
 
 from astrbot.core import logger
 

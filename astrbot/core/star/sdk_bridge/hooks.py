@@ -4,9 +4,9 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from astrbot_sdk.errors import CapabilityDenied
-from astrbot_sdk.llm import ChatResponse
-from astrbot_sdk.protocol.codec import encode_value
+from astrbot_plugin.errors import CapabilityDenied
+from astrbot_plugin.llm import ChatResponse
+from astrbot_plugin.protocol.codec import encode_value
 
 from astrbot.core.star.star_handler import EventType
 
@@ -220,7 +220,7 @@ async def _ops_to_chain(
     Returns:
         Updated chain, preserving the original for unknown operations.
     """
-    from astrbot_sdk.protocol.codec import decode_value
+    from astrbot_plugin.protocol.codec import decode_value
 
     name = op["op"]
     if name == "clear":

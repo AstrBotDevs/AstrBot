@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import HostUnavailable
+from astrbot_plugin.errors import HostUnavailable
 
 from astrbot.core import logger
 from astrbot.core.utils.plugin_scope import plugin_failure

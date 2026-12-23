@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from astrbot_sdk.errors import InvalidRequest, NotFound
+from astrbot_plugin.errors import InvalidRequest, NotFound
 
 from astrbot.core.utils.plugin_kv_store import PluginStorage
 

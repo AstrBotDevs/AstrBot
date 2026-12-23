@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import InvalidRequest, ServiceUnavailableError
+from astrbot_plugin.errors import InvalidRequest, ServiceUnavailableError
 
 from astrbot.core.star.plugin_service import ServiceUnavailableError as CoreUnavailable
 from astrbot.core.star.service_contract import (
@@ -13,7 +13,7 @@ from astrbot.core.star.service_contract import (
 from astrbot.core.utils.plugin_scope import plugin_scope
 
 if TYPE_CHECKING:
-    from astrbot_sdk.runtime.client import PluginHandshake
+    from astrbot_plugin.runtime.client import PluginHandshake
 
     from astrbot.core.star.star import StarMetadata
 

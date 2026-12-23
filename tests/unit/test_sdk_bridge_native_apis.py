@@ -25,11 +25,11 @@ from astrbot.core.star.star_handler import star_handlers_registry
 from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
 
 SOURCE = """
-from astrbot_sdk import MessageEvent, Star, on
-from astrbot_sdk.agents import PlainInput, TextDelta
-from astrbot_sdk.decision import DecisionBooleanQuestion
-from astrbot_sdk.errors import InvalidRequest
-from astrbot_sdk.message_components import ActionRow, Button, CallbackAction
+from astrbot_plugin import MessageEvent, Star, on
+from astrbot_plugin.agents import PlainInput, TextDelta
+from astrbot_plugin.decision import DecisionBooleanQuestion
+from astrbot_plugin.errors import InvalidRequest
+from astrbot_plugin.message_components import ActionRow, Button, CallbackAction
 
 
 class TestPlugin(Star):

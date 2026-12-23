@@ -6,7 +6,7 @@ import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import HostUnavailable, InvalidRequest
+from astrbot_plugin.errors import HostUnavailable, InvalidRequest
 
 from astrbot.core import logger
 from astrbot.core.skills.skill_manager import discover_local_skills
@@ -24,7 +24,7 @@ from ..sdk_bridge.views import SDKViews
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable, Mapping
 
-    from astrbot_sdk.runtime.client import PluginClient, PluginHandshake
+    from astrbot_plugin.runtime.client import PluginClient, PluginHandshake
 
     from astrbot.core.star.context import Context
 

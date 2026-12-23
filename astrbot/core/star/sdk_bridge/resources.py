@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
 import aiofiles
-from astrbot_sdk.errors import InvalidRequest, NotFound
-from astrbot_sdk.resources import ResourceFile, read_skill_description
+from astrbot_plugin.errors import InvalidRequest, NotFound
+from astrbot_plugin.resources import ResourceFile, read_skill_description
 
 from astrbot.core import logger
 
@@ -22,8 +22,8 @@ from .asset_paths import plugin_asset_dir
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from astrbot_sdk.resources import SkillSpec
-    from astrbot_sdk.runtime.client import PluginClient
+    from astrbot_plugin.resources import SkillSpec
+    from astrbot_plugin.runtime.client import PluginClient
 
 
 def _checked_directory(directory: Path) -> Path:
