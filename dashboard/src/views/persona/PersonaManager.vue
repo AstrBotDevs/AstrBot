@@ -941,10 +941,6 @@ export default defineComponent({
     display: none;
   }
 
-  .toolbar {
-    align-items: flex-start !important;
-  }
-
   .toolbar-actions {
     width: 100%;
     overflow-x: auto;

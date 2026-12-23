@@ -143,35 +143,7 @@ async function submitRecoveryStage() {
 <style lang="scss" scoped>
 @use "./authForm";
 
-.auth-form {
-  :deep(.v-text-field .v-field--active input) {
-    font-weight: var(--astrbot-weight-medium);
-  }
-
-  :deep(.pwd-input) {
-    position: relative;
-
-    .v-input__append {
-      position: absolute;
-      right: 10px;
-      top: 50%;
-      transform: translateY(-50%);
-      opacity: 0.7;
-
-      &:hover {
-        opacity: 1;
-      }
-    }
-  }
-
-  :deep(.account-stage-header) {
-    padding: var(--astrbot-space-1-5) 0 var(--astrbot-space-1);
-  }
-
-  :deep(.account-stage-user) {
-    font-size: 0.95rem;
-    font-weight: var(--astrbot-weight-semibold);
-    color: rgba(var(--v-theme-on-surface), 0.85);
-  }
+.auth-form :deep(.v-text-field .v-field--active input) {
+  font-weight: var(--astrbot-weight-medium);
 }
 </style>

@@ -86,11 +86,6 @@ defineExpose({ open });
   opacity: 0.7;
 }
 
-.dialog-title {
-  font-size: 20px;
-  font-weight: var(--astrbot-weight-medium);
-}
-
 .confirm-button {
   color: rgb(239, 68, 68);
 }

@@ -279,12 +279,3 @@ onBeforeUnmount(() => {
   clearRestartTimer();
 });
 </script>
-
-<style lang="scss" scoped>
-.upgrade-recovery-title {
-  align-items: center;
-  display: flex;
-  white-space: normal;
-  word-break: break-word;
-}
-</style>

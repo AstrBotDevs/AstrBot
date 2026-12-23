@@ -75,6 +75,8 @@ function onSubmit() {
 </template>
 
 <style lang="scss" scoped>
+@use "./accountStage";
+
 .totp-actions {
   display: flex;
   gap: var(--astrbot-space-2);

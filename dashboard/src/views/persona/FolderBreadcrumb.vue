@@ -46,18 +46,3 @@ export default defineComponent({
     }
 });
 </script>
-
-<style lang="scss" scoped>
-.folder-breadcrumb {
-    font-size: var(--astrbot-font-size-body);
-}
-
-.breadcrumb-link {
-    cursor: pointer;
-    transition: color 0.2s;
-}
-
-.breadcrumb-link:hover {
-    color: var(--astrbot-color-primary);
-}
-</style>

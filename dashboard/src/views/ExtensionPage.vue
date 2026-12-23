@@ -1366,13 +1366,6 @@ const updateDialogPluginLogo = computed(() => {
   width: 100%;
 }
 
-.plugin-handler-item {
-  margin-bottom: var(--astrbot-space-2-5);
-  padding: 5px;
-  border-radius: 5px;
-  background-color: #f5f5f5;
-}
-
 .market-install-confirm__logo {
   border-radius: 14px;
   height: 64px;
@@ -1411,10 +1404,6 @@ const updateDialogPluginLogo = computed(() => {
 
 .market-install-source {
   min-width: 0;
-}
-
-.v-theme--PurpleThemeDark .extension-page .plugin-handler-item {
-  background-color: rgb(var(--v-theme-mcpCardBg));
 }
 </style>
 

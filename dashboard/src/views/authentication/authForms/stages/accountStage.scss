@@ -1,0 +1,9 @@
+.account-stage-header {
+  padding: var(--astrbot-space-1-5) 0 var(--astrbot-space-1);
+}
+
+.account-stage-user {
+  font-size: 0.95rem;
+  font-weight: var(--astrbot-weight-semibold);
+  color: rgba(var(--v-theme-on-surface), 0.85);
+}

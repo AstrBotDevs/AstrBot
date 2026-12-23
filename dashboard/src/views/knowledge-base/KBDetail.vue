@@ -284,11 +284,4 @@ watch(
   font-size: 0.875rem;
   margin-top: var(--astrbot-space-1);
 }
-
-/* 响应式设计 */
-@media (max-width: 768px) {
-  .kb-title {
-    font-size: 1.25rem;
-  }
-}
 </style>

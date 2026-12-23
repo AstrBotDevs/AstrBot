@@ -78,3 +78,5 @@ function onSubmit() {
     <span class="auth-submit-text">{{ t('recovery.submit') }}</span>
   </v-btn>
 </template>
+
+<style lang="scss" scoped src="./accountStage.scss"></style>

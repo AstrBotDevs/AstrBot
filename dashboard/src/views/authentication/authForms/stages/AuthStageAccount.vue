@@ -50,7 +50,7 @@ function onSubmit() {
       :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
       :type="showPassword ? 'text' : 'password'"
       @click:append-inner="showPassword = !showPassword"
-      class="pwd-input"
+      class="pwd-input position-relative"
       prepend-inner-icon="mdi-lock"
       :disabled="props.loading"
       @update:model-value="(value: string) => emit('update:password', value)"

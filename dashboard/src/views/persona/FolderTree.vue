@@ -227,20 +227,4 @@ export default defineComponent({
     display: flex;
     flex-direction: column;
 }
-
-.tree-list {
-    flex: 1;
-    overflow-y: auto;
-}
-
-.root-item {
-    margin-bottom: var(--astrbot-space-1);
-    transition: all 0.2s ease;
-}
-
-.root-item.drag-over {
-    background-color: rgba(var(--v-theme-primary), 0.15);
-    border: 2px dashed var(--astrbot-color-primary);
-    border-radius: var(--astrbot-radius-md);
-}
 </style>

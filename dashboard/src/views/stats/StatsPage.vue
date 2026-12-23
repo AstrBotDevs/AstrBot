@@ -778,7 +778,6 @@ onBeforeUnmount(() => {
 }
 
 .stats-page.is-dark .metric-label,
-.stats-page.is-dark .section-subtitle,
 .stats-page.is-dark .card-note,
 .stats-page.is-dark .empty-state {
   color: var(--stats-muted);
@@ -866,8 +865,6 @@ onBeforeUnmount(() => {
 }
 
 .stats-page.is-dark .card-label,
-.stats-page.is-dark .system-row,
-.stats-page.is-dark .system-meta-item,
 .stats-page.is-dark .provider-name {
   color: var(--stats-muted);
 }
@@ -888,7 +885,6 @@ onBeforeUnmount(() => {
 }
 
 .chart-card,
-.system-card,
 .provider-list-card,
 .token-total-card {
   padding: var(--astrbot-space-5-5);
@@ -923,12 +919,6 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 
-.section-subtitle {
-  margin-top: var(--astrbot-space-1-5);
-  color: var(--stats-muted);
-  font-size: var(--astrbot-font-size-md);
-}
-
 .metric-label {
   color: var(--stats-subtle);
   font-size: var(--astrbot-font-size-sm);
@@ -939,12 +929,6 @@ onBeforeUnmount(() => {
   font-weight: 650;
 }
 
-.system-metric + .system-metric {
-  margin-top: var(--astrbot-space-4-5);
-}
-
-.system-row,
-.system-meta-item,
 .provider-row {
   display: flex;
   justify-content: space-between;
@@ -952,33 +936,6 @@ onBeforeUnmount(() => {
   gap: var(--astrbot-space-3);
 }
 
-.system-row {
-  margin-bottom: var(--astrbot-space-2-5);
-  color: var(--stats-muted);
-  font-size: var(--astrbot-font-size-body);
-}
-
-.system-meta-list {
-  margin-top: var(--astrbot-space-5);
-  border-top: 1px solid var(--stats-border);
-  padding-top: var(--astrbot-space-3-5);
-}
-
-.stats-page.is-dark .system-meta-list {
-  border-top-color: var(--stats-border-strong);
-}
-
-.system-meta-item {
-  padding: var(--astrbot-space-2-5) 0;
-  color: var(--stats-muted);
-  font-size: var(--astrbot-font-size-body);
-}
-
-.system-meta-item + .system-meta-item {
-  border-top: 1px solid var(--stats-border);
-}
-
-.stats-page.is-dark .system-meta-item + .system-meta-item,
 .stats-page.is-dark .provider-row {
   border-color: var(--stats-border-strong);
 }
@@ -1138,19 +1095,13 @@ onBeforeUnmount(() => {
 }
 
 .token-total-card .card-label,
-.token-total-card .card-note,
-.token-side-column .section-subtitle {
+.token-total-card .card-note {
   overflow-wrap: anywhere;
 }
 
 .empty-state {
   color: var(--stats-muted);
   font-size: var(--astrbot-font-size-body);
-}
-
-.empty-state.large {
-  padding: 56px 0;
-  text-align: center;
 }
 
 @media (max-width: 1400px) {
@@ -1200,7 +1151,6 @@ onBeforeUnmount(() => {
   }
 
   .chart-card,
-  .system-card,
   .provider-list-card,
   .token-total-card {
     padding: var(--astrbot-space-4-5);
