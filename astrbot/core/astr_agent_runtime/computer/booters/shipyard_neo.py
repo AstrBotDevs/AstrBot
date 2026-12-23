@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 from astrbot.api import logger
-from astrbot.core import sp
+from astrbot.core.storage import sp
 
 from ..olayer import (
     BrowserComponent,

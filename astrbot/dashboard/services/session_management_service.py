@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, func, select
 
-from astrbot.core import logger, sp
+from astrbot.core import logger
 from astrbot.core.config_bindings import BINDING_KEY
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db import BaseDatabase
@@ -17,6 +17,7 @@ from astrbot.core.session_overrides import (
     OVERRIDE_TYPES,
     update_overrides,
 )
+from astrbot.core.storage import sp
 from astrbot.core.umo_alias import (
     build_umo_alias_map,
     normalize_umo_name,

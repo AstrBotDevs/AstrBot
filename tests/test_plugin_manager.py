@@ -36,7 +36,7 @@ from astrbot.core.star.star_manager import (
     PluginVersionUnsupportedError,
 )
 from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
-from astrbot.core.utils.pip_installer import PipInstallError
+from astrbot.core.utils.pip_installer import PipInstaller, PipInstallError
 from astrbot.core.utils.plugin_scope import plugin_scope
 from astrbot.core.utils.requirements_utils import MissingRequirementsPlan
 from astrbot.core.utils.shared_preferences import SharedPreferences
@@ -427,7 +427,9 @@ def plugin_manager_pm(tmp_path, monkeypatch):
 
     mock_context = MockContext()
     mock_config = {}
-    pm = PluginManager(cast(Any, mock_context), cast(Any, mock_config))
+    pm = PluginManager(
+        cast(Any, mock_context), cast(Any, mock_config), PipInstaller("")
+    )
 
     # Patch paths to use tmp_path
     monkeypatch.setattr(pm, "plugin_store_path", str(plugin_dir))
@@ -999,7 +1001,8 @@ async def test_install_plugin_dependency_install_flow(
 
     monkeypatch.setattr(plugin_manager_pm._updater, "install", mock_install)
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         _build_dependency_install_mock(events, dependency_install_fails),
     )
 
@@ -1063,7 +1066,8 @@ async def test_install_plugin_staging_root_does_not_shadow_the_marker_file(
 
     monkeypatch.setattr(plugin_manager_pm._updater, "install", mock_install)
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         _build_dependency_install_mock(events, False),
     )
     monkeypatch.setattr(plugin_manager_pm, "load", _build_load_mock(events))
@@ -1093,7 +1097,8 @@ async def test_install_plugin_from_file_dependency_install_flow(
     _mock_missing_requirements(monkeypatch, {"networkx"})
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         _build_dependency_install_mock(events, dependency_install_fails),
     )
 
@@ -1738,7 +1743,8 @@ async def test_reload_failed_plugin_dependency_install_flow(
     _mock_missing_requirements(monkeypatch, {"networkx"})
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         _build_dependency_install_mock(events, dependency_install_fails),
     )
 
@@ -2199,7 +2205,8 @@ async def test_ensure_plugin_requirements_reraises_cancelled_error(
         raise asyncio.CancelledError()
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         mock_install_requirements,
     )
 
@@ -2221,7 +2228,8 @@ async def test_ensure_plugin_requirements_wraps_generic_dependency_install_failu
         raise RuntimeError("pip failed")
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         mock_install_requirements,
     )
 
@@ -2247,7 +2255,8 @@ async def test_ensure_plugin_requirements_wraps_pip_install_error(
         raise PipInstallError("install failed", code=2)
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         mock_install_requirements,
     )
 
@@ -2274,7 +2283,8 @@ async def test_ensure_plugin_requirements_logs_requirements_file_install_for_mis
         return None
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         mock_install_requirements,
     )
     monkeypatch.setattr(
@@ -2318,7 +2328,8 @@ async def test_ensure_plugin_requirements_sets_target_upgrade_based_on_version_m
         observed_calls.append(kwargs)
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         mock_install_requirements,
     )
 
@@ -2341,7 +2352,8 @@ async def test_import_plugin_prefers_installed_dependencies_before_first_import(
     sentinel_module = object()
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
+        plugin_manager_pm.pip_installer,
+        "prefer_installed_dependencies",
         lambda *, requirements_path: events.append(("prefer", requirements_path)),
     )
     monkeypatch.setattr(
@@ -2384,7 +2396,8 @@ async def test_import_reserved_plugin_skips_preloading_user_site_dependencies(
     sentinel_module = object()
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
+        plugin_manager_pm.pip_installer,
+        "prefer_installed_dependencies",
         lambda *, requirements_path: events.append(("prefer", requirements_path)),
     )
 
@@ -2419,7 +2432,8 @@ async def test_import_plugin_skips_preloading_when_requirements_version_mismatch
     sentinel_module = object()
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
+        plugin_manager_pm.pip_installer,
+        "prefer_installed_dependencies",
         lambda *, requirements_path: events.append(("prefer", requirements_path)),
     )
     monkeypatch.setattr(
@@ -2462,7 +2476,8 @@ async def test_import_plugin_reinstalls_when_version_mismatch_import_fails(
     import_attempts = {"count": 0}
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
+        plugin_manager_pm.pip_installer,
+        "prefer_installed_dependencies",
         lambda *, requirements_path: events.append(("prefer", requirements_path)),
     )
     monkeypatch.setattr(
@@ -2518,7 +2533,8 @@ async def test_import_plugin_skips_preloading_when_requirement_precheck_is_unava
     sentinel_module = object()
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
+        plugin_manager_pm.pip_installer,
+        "prefer_installed_dependencies",
         lambda *, requirements_path: events.append(("prefer", requirements_path)),
     )
     monkeypatch.setattr(
@@ -2557,7 +2573,8 @@ async def test_import_plugin_attempts_dependency_recovery_when_precheck_is_unava
     import_attempts = {"count": 0}
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
+        plugin_manager_pm.pip_installer,
+        "prefer_installed_dependencies",
         lambda *, requirements_path: events.append(("prefer", requirements_path)),
     )
     monkeypatch.setattr(
@@ -2608,7 +2625,8 @@ async def test_import_plugin_does_not_recover_from_plain_import_error(
     events = []
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
+        plugin_manager_pm.pip_installer,
+        "prefer_installed_dependencies",
         lambda *, requirements_path: events.append(("prefer", requirements_path)),
     )
     monkeypatch.setattr(
@@ -2663,7 +2681,8 @@ async def test_import_plugin_surfaces_unexpected_recovery_errors(
         raise RuntimeError("unexpected recovery failure")
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
+        plugin_manager_pm.pip_installer,
+        "prefer_installed_dependencies",
         raising_prefer_installed_dependencies,
     )
     monkeypatch.setattr(
@@ -2712,7 +2731,8 @@ async def test_import_plugin_logs_error_when_missing_requirements_are_skipped_on
     sentinel_module = object()
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
+        plugin_manager_pm.pip_installer,
+        "prefer_installed_dependencies",
         lambda *, requirements_path: events.append(("prefer", requirements_path)),
     )
     monkeypatch.setattr(
@@ -2791,7 +2811,8 @@ async def test_update_plugin_dependency_install_flow(
 
     monkeypatch.setattr(plugin_manager_pm._updater, "install", mock_download)
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         _build_dependency_install_mock(events, dependency_install_fails),
     )
     monkeypatch.setattr(plugin_manager_pm, "load", AsyncMock(return_value=(True, None)))
@@ -2912,7 +2933,8 @@ async def test_install_plugin_skips_dependency_install_when_no_requirements_miss
 
     monkeypatch.setattr(plugin_manager_pm._updater, "install", mock_install)
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         _build_dependency_install_mock(events, False),
     )
 
@@ -2944,7 +2966,8 @@ async def test_install_plugin_runs_dependency_install_when_precheck_fails(
     _mock_precheck_fails(monkeypatch)
     monkeypatch.setattr(plugin_manager_pm._updater, "install", mock_install)
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         _build_dependency_install_mock(events, False),
     )
 
@@ -2979,7 +3002,8 @@ async def test_ensure_plugin_requirements_installs_only_missing_requirement_line
     )
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         _build_dependency_install_mock(events, False, capture_content=True),
     )
 
@@ -3011,7 +3035,8 @@ async def test_ensure_plugin_requirements_creates_temp_dir_before_filtered_insta
         lambda: str(temp_dir),
     )
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         _build_dependency_install_mock(events, False, capture_content=True),
     )
 
@@ -3041,7 +3066,8 @@ async def test_ensure_plugin_requirements_falls_back_when_missing_names_have_no_
         ),
     )
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         _build_dependency_install_mock(events, False),
     )
 
@@ -3075,7 +3101,8 @@ async def test_ensure_plugin_requirements_fallback_full_install_keeps_upgrade_fo
         observed_calls.append(kwargs)
 
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         mock_install_requirements,
     )
 
@@ -3117,7 +3144,8 @@ async def test_ensure_plugin_requirements_does_not_mask_install_error_when_clean
         lambda: str(temp_dir),
     )
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
+        plugin_manager_pm.pip_installer,
+        "install",
         mock_install_requirements,
     )
     monkeypatch.setattr("astrbot.core.star.star_manager.os.remove", flaky_remove)
@@ -3891,8 +3919,8 @@ async def test_import_plugin_uses_install_import_guard_without_deadlocking_on_in
 
     async def mock_check_plugin_dept_update(*, target_plugin=None):
         del target_plugin
-        assert not star_manager_module.pip_installer._install_lock.locked()
-        async with star_manager_module.pip_installer._install_lock:
+        assert not plugin_manager_pm.pip_installer._install_lock.locked()
+        async with plugin_manager_pm.pip_installer._install_lock:
             events.append("install")
 
     monkeypatch.setattr(
@@ -3903,7 +3931,7 @@ async def test_import_plugin_uses_install_import_guard_without_deadlocking_on_in
 
     def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
         del name, globals, locals, fromlist, level
-        assert star_manager_module.pip_installer._install_lock.locked()
+        assert plugin_manager_pm.pip_installer._install_lock.locked()
         attempts["count"] += 1
         events.append(f"import-{attempts['count']}")
         if attempts["count"] == 1:

@@ -9,11 +9,13 @@ from typing import Any
 
 import aiohttp
 
-from astrbot.core import db_helper, logger
+from astrbot.core import logger
 from astrbot.core.config import VERSION
+from astrbot.core.storage import db_helper
 
 
 class Metric:
+    _disabled = True
     _iid_cache = None
     _has_uploaded_once = False
     _upload_interval_seconds = 10 * 60
@@ -24,17 +26,18 @@ class Metric:
     _lock: asyncio.Lock | None = None
     _lock_loop: asyncio.AbstractEventLoop | None = None
 
-    @staticmethod
-    def _is_disabled() -> bool:
-        """检查是否禁用指标上传（配置或环境变量）"""
-        if os.environ.get("ASTRBOT_DISABLE_METRICS", "0") == "1":
-            return True
-        try:
-            from astrbot.core import astrbot_config
+    @classmethod
+    def configure(cls, *, disabled: bool) -> None:
+        """Set the upload preference for this application run.
 
-            return astrbot_config.get("disable_metrics", False)
-        except (ImportError, AttributeError, KeyError):
-            return False
+        Args:
+            disabled: Keep metrics local when true.
+        """
+        cls._disabled = disabled
+
+    @classmethod
+    def _is_disabled(cls) -> bool:
+        return cls._disabled or os.environ.get("ASTRBOT_DISABLE_METRICS") == "1"
 
     @staticmethod
     def get_installation_id():

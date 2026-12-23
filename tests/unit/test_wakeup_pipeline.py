@@ -204,7 +204,7 @@ async def runtime(monkeypatch):
 
     monkeypatch.setattr(native_builder, "build_main_agent", build)
     monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
-    monkeypatch.setitem(trace_module.astrbot_config, "trace_enable", True)
+    monkeypatch.setattr(trace_module, "is_trace_enabled", lambda: True)
     monkeypatch.setattr(
         trace_module,
         "get_trace_store",

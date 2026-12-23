@@ -6,7 +6,12 @@ import time
 
 import pytest
 
-from astrbot.core.utils.trace_store import MAX_FRAME_BYTES, QUEUE_BYTES, TraceStore
+from astrbot.core.utils.trace_store import (
+    MAX_FRAME_BYTES,
+    QUEUE_BYTES,
+    TraceConfig,
+    TraceStore,
+)
 
 
 @pytest.mark.parametrize("body_bytes", [32, 1536 * 1024])
@@ -27,7 +32,7 @@ def test_trace_queue_limits_bytes_without_frame_count_cap(tmp_path, monkeypatch,
         original_run(self)
 
     monkeypatch.setattr(TraceStore, "_run", delayed_run)
-    store = TraceStore(tmp_path / "traces.db", {})
+    store = TraceStore(TraceConfig(db_path=tmp_path / "traces.db"))
     now = str(time.time_ns())
     packet = {
         "trace": {

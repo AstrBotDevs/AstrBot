@@ -8,9 +8,9 @@ import pytest
 import pytest_asyncio
 from werkzeug.datastructures import FileStorage
 
-from astrbot.core import LogBroker
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db.sqlite import SQLiteDatabase
+from astrbot.core.log import LogBroker
 from astrbot.core.utils.auth_password import (
     hash_dashboard_password,
     hash_md5_dashboard_password,
@@ -47,8 +47,7 @@ async def core_lifecycle_td(tmp_path_factory, dashboard_test_config):
     tmp_db_path = tmp_path_factory.mktemp("data") / "test_data_api_key.db"
     db = SQLiteDatabase(str(tmp_db_path))
     log_broker = LogBroker()
-    core_lifecycle = AstrBotCoreLifecycle(log_broker, db)
-    core_lifecycle.astrbot_config = dashboard_test_config
+    core_lifecycle = AstrBotCoreLifecycle(log_broker, db, dashboard_test_config)
     await core_lifecycle.initialize()
     core_lifecycle.astrbot_config["admins_id"] = ["api-key-test-admin"]
     generated_password = getattr(

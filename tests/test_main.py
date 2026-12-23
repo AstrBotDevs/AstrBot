@@ -10,17 +10,16 @@ from unittest import mock
 
 import pytest
 
+from astrbot.core.config.astrbot_config import (
+    DASHBOARD_INITIAL_PASSWORD_ENV,
+    AstrBotConfig,
+)
 from astrbot.core.dashboard_assets import (
     _should_use_bundled_dist,
     get_dashboard_version,
     resolve_dashboard_dist,
 )
-from main import (
-    DASHBOARD_RESET_PASSWORD_ENV,
-    _apply_startup_env_flags,
-    check_dashboard_files,
-    check_env,
-)
+from main import check_dashboard_files, check_env, main
 
 
 def _write_dashboard_dist(dist_path, version: str | None = None) -> None:
@@ -68,28 +67,60 @@ def test_startup_rejects_unsupported_python_before_importing_dependencies(versio
     assert result.stderr.strip() == "Please run this project with Python 3.12 or later."
 
 
-def test_apply_startup_env_flags_sets_reset_password_env(monkeypatch):
-    monkeypatch.delenv(DASHBOARD_RESET_PASSWORD_ENV, raising=False)
+@pytest.mark.parametrize(
+    ("flags", "env_reset"),
+    [(["--reset-password"], "0"), ([], " YES "), (["--reset-password"], "1")],
+)
+def test_main_resets_existing_password_before_startup(
+    monkeypatch, tmp_path, flags, env_reset
+):
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    monkeypatch.setenv("ASTRBOT_RESET_DASHBOARD_PASSWORD", env_reset)
+    monkeypatch.setenv(DASHBOARD_INITIAL_PASSWORD_ENV, "OriginalPassword123")
+    AstrBotConfig()
+    monkeypatch.setenv(DASHBOARD_INITIAL_PASSWORD_ENV, "ReplacementPassword123")
 
-    _apply_startup_env_flags(["--webui-dir", "/tmp/webui", "--reset-password"])
+    with mock.patch("main.check_env"), mock.patch("main.main_async") as start:
+        main(["--webui-dir", "/tmp/webui", *flags])
 
-    assert os.environ[DASHBOARD_RESET_PASSWORD_ENV] == "1"
-
-
-def test_apply_startup_env_flags_ignores_unrelated_args(monkeypatch):
-    monkeypatch.delenv(DASHBOARD_RESET_PASSWORD_ENV, raising=False)
-
-    _apply_startup_env_flags(["--webui-dir", "/tmp/webui"])
-
-    assert DASHBOARD_RESET_PASSWORD_ENV not in os.environ
+    assert start.await_args is not None
+    webui_dir, config = start.await_args.args
+    assert webui_dir == "/tmp/webui"
+    assert config._generated_dashboard_password == "ReplacementPassword123"
+    assert "ASTRBOT_RESET_DASHBOARD_PASSWORD" not in os.environ
+    assert AstrBotConfig()["dashboard"] == config["dashboard"]
 
 
-def test_apply_startup_env_flags_does_not_reset_for_help(monkeypatch):
-    monkeypatch.delenv(DASHBOARD_RESET_PASSWORD_ENV, raising=False)
+def test_main_preserves_first_deploy_password_without_reset(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    monkeypatch.delenv("ASTRBOT_RESET_DASHBOARD_PASSWORD", raising=False)
+    monkeypatch.setenv(DASHBOARD_INITIAL_PASSWORD_ENV, "InitialPassword123")
 
-    _apply_startup_env_flags(["--reset-password", "--help"])
+    with mock.patch("main.check_env"), mock.patch("main.main_async") as start:
+        main(["--webui-dir", "/tmp/webui"])
+        monkeypatch.setenv("ASTRBOT_RESET_DASHBOARD_PASSWORD", "false")
+        main(["--webui-dir", "/tmp/webui"])
 
-    assert DASHBOARD_RESET_PASSWORD_ENV not in os.environ
+    first, second = (call.args[1] for call in start.await_args_list)
+    assert first.first_deploy
+    assert first._generated_dashboard_password == "InitialPassword123"
+    assert getattr(second, "_generated_dashboard_password", None) is None
+    assert (
+        first["dashboard"]["pbkdf2_password"] == second["dashboard"]["pbkdf2_password"]
+    )
+    assert "ASTRBOT_RESET_DASHBOARD_PASSWORD" not in os.environ
+
+
+def test_main_help_does_not_load_config_or_reset_password(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    monkeypatch.setenv("ASTRBOT_RESET_DASHBOARD_PASSWORD", "1")
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--reset-password", "--help"])
+
+    assert exit_info.value.code == 0
+    assert not (tmp_path / "data" / "cmd_config.json").exists()
+    assert os.environ["ASTRBOT_RESET_DASHBOARD_PASSWORD"] == "1"
 
 
 def test_check_env_appends_user_site_packages_after_runtime_paths(monkeypatch):

@@ -1,16 +1,21 @@
 import asyncio
 import traceback
 from asyncio import Queue
+from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import partial
 
 from astrbot.core import logger
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.log import log_context
 from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
 from astrbot.core.utils.plugin_scope import plugin_scope
-from astrbot.core.utils.webhook_utils import ensure_platform_webhook_config
+from astrbot.core.utils.webhook_utils import (
+    WebhookConfig,
+    ensure_platform_webhook_config,
+)
 
-from .platform import Platform, PlatformStatus
+from .platform import Platform, PlatformStatus, StatefulPlatform
 from .register import platform_cls_map
 from .sources.webchat.webchat_adapter import WebChatAdapter
 
@@ -26,7 +31,7 @@ class PlatformManager:
         self.platform_insts: list[Platform] = []
         """Loaded Platform instances."""
 
-        self._inst_map: dict[str, dict] = {}
+        self._inst_map: dict[str, Platform] = {}
         self._platform_tasks: dict[str, PlatformTasks] = {}
         self._terminating: set[asyncio.Task[None]] = set()
         self._shutting_down = False
@@ -123,6 +128,18 @@ class PlatformManager:
         webchat_inst = WebChatAdapter({}, self.settings, self.event_queue)
         self.platform_insts.append(webchat_inst)
         self._start_platform_task("webchat", webchat_inst)
+
+    async def _persist_platform_state(
+        self, config: dict, client_id: str, state: Mapping[str, object]
+    ) -> bool:
+        current = self._inst_map.get(config["id"])
+        if current is None or current.client_self_id != client_id:
+            return False
+        # A dashboard edit can replace the row before the old adapter stops.
+        if not any(row is config for row in self.astrbot_config["platform"]):
+            return False
+        config.update(state)
+        return await self.astrbot_config.save_config_async()
 
     async def load_platform(self, platform_config: dict) -> None:
         """实例化一个平台"""
@@ -246,11 +263,14 @@ class PlatformManager:
             )
             return
         cls_type = platform_cls_map[platform_config["type"]]
+        platform_id = platform_config["id"]
         inst: Platform = cls_type(platform_config, self.settings, self.event_queue)
-        self._inst_map[platform_config["id"]] = {
-            "inst": inst,
-            "client_id": inst.client_self_id,
-        }
+        if isinstance(inst, StatefulPlatform):
+            inst.persist_state = partial(
+                self._persist_platform_state, platform_config, inst.client_self_id
+            )
+        inst.webhook_config = WebhookConfig.from_config(self.astrbot_config)
+        self._inst_map[platform_id] = inst
         self.platform_insts.append(inst)
         self._start_platform_task(
             f"platform_{platform_config['type']}_{platform_config['id']}",
@@ -312,17 +332,17 @@ class PlatformManager:
                 await self.terminate_platform(key)
 
     async def terminate_platform(self, platform_id: str) -> None:
-        info = self._inst_map.get(platform_id)
-        if info is None:
+        inst = self._inst_map.get(platform_id)
+        if inst is None:
             return
 
         async def cleanup() -> None:
             # Shutdown or another reload may have claimed the adapter first.
-            if self._inst_map.get(platform_id) is not info:
+            if self._inst_map.get(platform_id) is not inst:
                 return
             del self._inst_map[platform_id]
             logger.info(f"Attempting to terminate platform adapter {platform_id} ...")
-            await self._terminate_inst_and_tasks(info["inst"])
+            await self._terminate_inst_and_tasks(inst)
 
         task = asyncio.create_task(cleanup())
         self._terminating.add(task)

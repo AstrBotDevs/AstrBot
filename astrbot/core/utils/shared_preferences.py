@@ -1,11 +1,11 @@
 import asyncio
-import os
 import threading
 from collections import defaultdict
 from copy import deepcopy
+from functools import cached_property
+from pathlib import Path
 from typing import Any, TypeVar, overload
 
-from apscheduler.schedulers.background import BackgroundScheduler
 from deprecated import deprecated
 from sqlmodel import col, delete, func, select
 
@@ -17,6 +17,7 @@ from .astrbot_path import get_astrbot_data_path
 
 _VT = TypeVar("_VT")
 _MISSING = object()
+_CACHE_CLEAR_INTERVAL = 24 * 60 * 60
 _WriteOperation = tuple[
     str,
     str,
@@ -29,12 +30,7 @@ _WriteOperation = tuple[
 
 class SharedPreferences:
     def __init__(self, db_helper: BaseDatabase, json_storage_path=None) -> None:
-        if json_storage_path is None:
-            json_storage_path = os.path.join(
-                get_astrbot_data_path(),
-                "shared_preferences.json",
-            )
-        self.path = json_storage_path
+        self._json_storage_path = json_storage_path
         self.db_helper = db_helper
         self.temporary_cache: dict[str, dict[str, Any]] = defaultdict(dict)
         """automatically clear per 24 hours. Might be helpful in some cases XD"""
@@ -63,14 +59,20 @@ class SharedPreferences:
         self._warned_sync_read_unsupported = False
         self._warned_sync_range_read_unsupported = False
 
-        self._scheduler = BackgroundScheduler()
-        self._scheduler.add_job(
-            self._clear_temporary_cache, "interval", hours=24, id="clear_sp_temp_cache"
-        )
-        self._scheduler.start()
+        self._cache_cleanup: asyncio.TimerHandle | None = None
+
+    @cached_property
+    def path(self) -> str | Path:
+        """Resolve the legacy JSON path only when requested."""
+        if self._json_storage_path is not None:
+            return self._json_storage_path
+        return str(Path(get_astrbot_data_path()) / "shared_preferences.json")
 
     def _clear_temporary_cache(self) -> None:
         self.temporary_cache.clear()
+        self._cache_cleanup = asyncio.get_running_loop().call_later(
+            _CACHE_CLEAR_INTERVAL, self._clear_temporary_cache
+        )
 
     def _apply_cache_operation(self, operation: _WriteOperation) -> None:
         """Apply one preference mutation to the in-memory cache.
@@ -253,6 +255,11 @@ class SharedPreferences:
                     self._pending_writes.clear()
                     for operation in pending_writes:
                         self._apply_cache_operation(operation)
+                    if self._cache_cleanup is not None:
+                        self._cache_cleanup.cancel()
+                    self._cache_cleanup = loop.call_later(
+                        _CACHE_CLEAR_INTERVAL, self._clear_temporary_cache
+                    )
                     self._cache_initialized = True
                     self._initializing = False
             except BaseException:
@@ -302,10 +309,14 @@ class SharedPreferences:
             self.temporary_cache.clear()
 
     async def close(self) -> None:
-        """Flush pending writes and stop the temporary-cache scheduler."""
-        await self.flush()
-        if self._scheduler.running:
-            self._scheduler.shutdown(wait=False)
+        """Flush pending writes and cancel the temporary-cache timer."""
+        try:
+            await self.flush()
+        finally:
+            if self._cache_cleanup is not None:
+                self._cache_cleanup.cancel()
+                self._cache_cleanup = None
+            self._cache_initialized = False
 
     async def get_async(
         self,

@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, Response
 from hypercorn.asyncio import serve
 from hypercorn.config import Config as HyperConfig
 
-from astrbot.core import LogManager
+from astrbot.core.log import LogManager
 
 
 class WebhookRequest:
