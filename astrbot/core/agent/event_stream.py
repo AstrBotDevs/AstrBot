@@ -16,6 +16,7 @@ class AgentEventStream(Generic[TEvent]):
 
     def __init__(self) -> None:
         self.active = False
+        self._pending: set[asyncio.Future[None]] = set()
         self._queue: asyncio.Queue[tuple[TEvent, asyncio.Future[None]]] = asyncio.Queue(
             maxsize=1
         )
@@ -29,8 +30,22 @@ class AgentEventStream(Generic[TEvent]):
         if not self.active:
             raise asyncio.CancelledError
         acknowledged = asyncio.get_running_loop().create_future()
-        await self._queue.put((response, acknowledged))
-        await acknowledged
+        self._pending.add(acknowledged)
+        try:
+            item = (response, acknowledged)
+            if self._queue.full():
+                # Track only the blocked put, never cancel the caller's task.
+                put = asyncio.create_task(self._queue.put(item))
+                self._pending.add(put)
+                try:
+                    await put
+                finally:
+                    self._pending.discard(put)
+            else:
+                self._queue.put_nowait(item)
+            await acknowledged
+        finally:
+            self._pending.discard(acknowledged)
 
     async def run(
         self, source: AsyncGenerator[TEvent, None]
@@ -72,6 +87,13 @@ class AgentEventStream(Generic[TEvent]):
                     break
         finally:
             self.active = False
+            # Cancel blocked writers before draining frees a slot. A response
+            # already yielded to the consumer still has a pending acknowledgement.
+            for pending in self._pending:
+                pending.cancel()
+            self._pending.clear()
+            while not self._queue.empty():
+                self._queue.get_nowait()
             if receiving is not None:
                 receiving.cancel()
             producer.cancel()
@@ -80,6 +102,3 @@ class AgentEventStream(Generic[TEvent]):
                 *([receiving] if receiving is not None else []),
                 return_exceptions=True,
             )
-            while not self._queue.empty():
-                _, acknowledged = self._queue.get_nowait()
-                acknowledged.cancel()
