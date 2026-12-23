@@ -16,6 +16,7 @@ class AgentEventStream(Generic[TEvent]):
 
     def __init__(self) -> None:
         self.active = False
+        self._closing = False
         self._pending: set[asyncio.Future[None]] = set()
         self._queue: asyncio.Queue[tuple[TEvent, asyncio.Future[None]]] = asyncio.Queue(
             maxsize=1
@@ -58,7 +59,7 @@ class AgentEventStream(Generic[TEvent]):
         Yields:
             Responses in execution order, one at a time.
         """
-        if self.active:
+        if self.active or self._closing:
             raise RuntimeError("A runner step is already being consumed")
         self.active = True
 
@@ -86,6 +87,8 @@ class AgentEventStream(Generic[TEvent]):
                     await producer
                     break
         finally:
+            # Reject both new runs and emissions from source finalizers.
+            self._closing = True
             self.active = False
             # Cancel blocked writers before draining frees a slot. A response
             # already yielded to the consumer still has a pending acknowledgement.
@@ -97,8 +100,11 @@ class AgentEventStream(Generic[TEvent]):
             if receiving is not None:
                 receiving.cancel()
             producer.cancel()
-            await asyncio.gather(
-                producer,
-                *([receiving] if receiving is not None else []),
-                return_exceptions=True,
-            )
+            try:
+                await asyncio.gather(
+                    producer,
+                    *([receiving] if receiving is not None else []),
+                    return_exceptions=True,
+                )
+            finally:
+                self._closing = False

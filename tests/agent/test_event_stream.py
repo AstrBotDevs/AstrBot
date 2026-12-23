@@ -39,3 +39,35 @@ async def test_close_cancels_emitters_and_isolates_next_step():
         for task in emitters:
             task.cancel()
         await asyncio.gather(*emitters, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_run_rejects_overlap_until_source_cleanup_finishes():
+    stream = AgentEventStream[str]()
+    cleaning = asyncio.Event()
+    release = asyncio.Event()
+
+    async def source():
+        try:
+            yield "first"
+        finally:
+            cleaning.set()
+            await release.wait()
+            await stream.emit("stale")
+
+    async def fresh():
+        yield "new"
+
+    events = stream.run(source())
+    assert await anext(events) == "first"
+    closing = asyncio.create_task(events.aclose())
+    try:
+        await asyncio.wait_for(cleaning.wait(), timeout=2)
+        async with aclosing(stream.run(fresh())) as overlap:
+            with pytest.raises(RuntimeError, match="already being consumed"):
+                await anext(overlap)
+    finally:
+        release.set()
+        await asyncio.wait_for(closing, timeout=2)
+
+    assert [item async for item in stream.run(fresh())] == ["new"]
