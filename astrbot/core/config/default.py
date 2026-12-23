@@ -1,12 +1,10 @@
 """如需修改配置，请在 `data/cmd_config.json` 中修改或者在管理面板中可视化修改。"""
 
-import os
-
 from astrbot import __version__
 from astrbot.core.astr_agent_runtime.computer.booters.cua_defaults import (
     CUA_DEFAULT_CONFIG,
 )
-from astrbot.core.utils.astrbot_path import get_astrbot_data_path
+from astrbot.core.utils.astrbot_path import get_astrbot_db_path
 
 from .agent import get_runtime_config_default
 
@@ -39,7 +37,7 @@ def get_local_permission_defaults(system: str | None = None) -> dict:
 
 VERSION = __version__
 
-DB_PATH = os.path.join(get_astrbot_data_path(), "data_v4.db")
+DB_PATH = get_astrbot_db_path()
 PERSONAL_WECHAT_CONFIG_METADATA = {
     "weixin_oc_base_url": {
         "description": "Base URL",
@@ -2726,7 +2724,7 @@ CONFIG_METADATA_2 = {
                     "gm_resp_image_modal": {
                         "description": "启用图片模态",
                         "type": "bool",
-                        "hint": "启用后，将支持返回图片内容。需要模型支持，否则会报错。具体支持模型请查看 Google Gemini 官方网站。温馨提示，如果您需要生成图片，请关闭 `启用群员识别` 配置获得更好的效果。",
+                        "hint": "启用后，将支持返回图片内容。需要模型支持，否则会报错。具体支持模型请查看 Google Gemini 官方网站。开启后该供应商将自动使用非流式请求。温馨提示，如果您需要生成图片，请关闭 `启用群员识别` 配置获得更好的效果。",
                     },
                     "gm_native_search": {
                         "description": "启用原生搜索功能",
@@ -2983,6 +2981,11 @@ CONFIG_METADATA_2 = {
                         "description": "超时时间",
                         "type": "int",
                         "hint": "超时时间，单位为秒。",
+                    },
+                    "streaming_request": {
+                        "description": "流式请求",
+                        "type": "bool",
+                        "hint": "启用后始终以流式接口请求供应商，再由 AstrBot 按输出设置推送或聚合；关闭后改用非流式请求，适用于不支持流式或 SSE 工具调用异常的中转。",
                     },
                     "total_timeout": {
                         "description": "总超时时间",

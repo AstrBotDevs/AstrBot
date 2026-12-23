@@ -25,13 +25,7 @@ import yaml
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
-from astrbot.core import (
-    DependencyConflictError,
-    db_helper,
-    logger,
-    pip_installer,
-    sp,
-)
+from astrbot.core import logger
 from astrbot.core.agent.handoff import FunctionTool, HandoffTool
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.config.default import VERSION
@@ -44,6 +38,7 @@ from astrbot.core.resource_settings import (
     tool_ref,
     write_legacy_setting,
 )
+from astrbot.core.storage import db_helper, sp
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_config_path,
     get_astrbot_path,
@@ -53,6 +48,7 @@ from astrbot.core.utils.astrbot_path import (
 )
 from astrbot.core.utils.io import remove_dir
 from astrbot.core.utils.metrics import Metric
+from astrbot.core.utils.pip_installer import DependencyConflictError, PipInstaller
 from astrbot.core.utils.plugin_scope import plugin_scope
 from astrbot.core.utils.requirements_utils import (
     MissingRequirementsPlan,
@@ -165,6 +161,7 @@ def _temporary_filtered_requirements_file(
 
 
 async def _install_requirements_with_precheck(
+    pip_installer: PipInstaller,
     *,
     plugin_label: str,
     requirements_path: str,
@@ -219,7 +216,9 @@ async def _install_requirements_with_precheck(
 
 
 class PluginManager:
-    def __init__(self, context: Context, config: AstrBotConfig) -> None:
+    def __init__(
+        self, context: Context, config: AstrBotConfig, pip_installer: PipInstaller
+    ) -> None:
         from .star_tools import StarTools
 
         self._updater = _PluginUpdater()
@@ -229,6 +228,7 @@ class PluginManager:
         StarTools.initialize(context)
 
         self.config = config
+        self.pip_installer = pip_installer
         self.plugin_store_path = get_astrbot_plugin_path()
         """存储插件的路径。即 data/plugins"""
         self.plugin_config_path = get_astrbot_config_path()
@@ -552,6 +552,7 @@ class PluginManager:
 
         try:
             await _install_requirements_with_precheck(
+                self.pip_installer,
                 plugin_label=plugin_label,
                 requirements_path=requirements_path,
             )
@@ -594,8 +595,8 @@ class PluginManager:
             install_plan=install_plan,
         )
 
-    @staticmethod
     def _try_import_from_installed_dependencies(
+        self,
         path: str,
         module_str: str,
         root_dir_name: str,
@@ -607,7 +608,7 @@ class PluginManager:
                 f"Plugin {root_dir_name} failed to import; attempting recovery "
                 f"from installed dependencies: {import_exc!s}"
             )
-            pip_installer.prefer_installed_dependencies(
+            self.pip_installer.prefer_installed_dependencies(
                 requirements_path=requirements_path
             )
             module = __import__(path, fromlist=[module_str])
@@ -639,8 +640,8 @@ class PluginManager:
 
         if recovery_state.mode is ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER:
             try:
-                async with pip_installer.install_import_guard():
-                    pip_installer.prefer_installed_dependencies(
+                async with self.pip_installer.install_import_guard():
+                    self.pip_installer.prefer_installed_dependencies(
                         requirements_path=requirements_path
                     )
             except Exception as preload_exc:
@@ -650,7 +651,7 @@ class PluginManager:
                 )
 
         try:
-            async with pip_installer.install_import_guard():
+            async with self.pip_installer.install_import_guard():
                 module = __import__(path, fromlist=[module_str])
             if (
                 recovery_state.install_plan is not None
@@ -670,7 +671,7 @@ class PluginManager:
                 ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER,
                 ImportDependencyRecoveryMode.RECOVER_ON_FAILURE,
             }:
-                async with pip_installer.install_import_guard():
+                async with self.pip_installer.install_import_guard():
                     recovered_module = self._try_import_from_installed_dependencies(
                         path,
                         module_str,
@@ -692,7 +693,7 @@ class PluginManager:
                 )
 
             await self._check_plugin_dept_update(target_plugin=root_dir_name)
-            async with pip_installer.install_import_guard():
+            async with self.pip_installer.install_import_guard():
                 return __import__(path, fromlist=[module_str])
 
     @staticmethod
@@ -1989,56 +1990,6 @@ class PluginManager:
         if has_load_error:
             return False, self.failed_plugin_info
         return True, None
-
-    async def _cleanup_failed_plugin_install(
-        self,
-        dir_name: str,
-        plugin_path: str,
-    ) -> None:
-        plugin = None
-        for star in self.context.get_all_stars():
-            if star.root_dir_name == dir_name:
-                plugin = star
-                break
-
-        if plugin and plugin.name and plugin.module_path:
-            try:
-                await self._terminate_plugin(plugin)
-            except Exception:
-                logger.warning(traceback.format_exc())
-            try:
-                await self._unbind_plugin(plugin.name, plugin.module_path)
-            except Exception:
-                logger.warning(traceback.format_exc())
-
-        if os.path.exists(plugin_path):
-            try:
-                remove_dir(plugin_path)
-                logger.warning(
-                    f"Removed directory for the failed plugin installation: {plugin_path}"
-                )
-            except Exception as e:
-                logger.warning(
-                    "Failed to remove the directory for the failed plugin "
-                    f"installation {plugin_path}: {e!s}",
-                )
-
-        plugin_config_path = os.path.join(
-            self.plugin_config_path,
-            f"{dir_name}_config.json",
-        )
-        if os.path.exists(plugin_config_path):
-            try:
-                os.remove(plugin_config_path)
-                logger.warning(
-                    "Removed configuration for the failed plugin installation: "
-                    f"{plugin_config_path}"
-                )
-            except Exception as e:
-                logger.warning(
-                    "Failed to remove configuration for the failed plugin "
-                    f"installation {plugin_config_path}: {e!s}",
-                )
 
     async def _cleanup_plugin_optional_artifacts(
         self,

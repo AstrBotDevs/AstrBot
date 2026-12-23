@@ -63,6 +63,8 @@ desc: 查询天气并返回未来三天的预报。
 #   - telegram
 #   - discord
 # astrbot_version: ">=4.16,<5"
+# dependencies:
+#   zhangsan/astrbot_plugin_foo: ">=1,<2"
 
 # contributors:
 #   - name: Alice
@@ -90,6 +92,7 @@ desc: 查询天气并返回未来三天的预报。
 #     target: plugin_page
 #     title: 天气预报
 #     description: 查看未来三天的天气预报
+#     icon: views/forecast/icon.svg
 ```
 
 | 字段 | 必填 | 说明 |
@@ -106,6 +109,7 @@ desc: 查询天气并返回未来三天的预报。
 | `social_link` | 否 | 作者或项目主页的 HTTPS 地址。 |
 | `support_platforms` | 否 | 插件支持的[平台适配器 ID 列表](#声明支持平台)。 |
 | `astrbot_version` | 否 | 插件要求的 [AstrBot 版本范围](#声明-astrbot-版本范围)。 |
+| `dependencies` | 否 | 依赖的 [AstrBot 插件与版本范围](#声明-astrbot-插件依赖)。 |
 | `contributors` | 否 | 插件详情页按顺序展示的贡献者列表。每项需要 `name`，可选填公开邮箱和 HTTPS 主页。没有有效条目时显示 `author`。 |
 | `links` | 否 | 项目相关的 HTTPS 链接。每个赞助平台填写一个地址，`funding.custom` 可填写多个地址。 |
 | `views` | 否 | [插件视图](./guides/plugin-views/index.md)声明列表。 |
@@ -218,6 +222,16 @@ AstrBot 采用在运行时注入插件的机制。因此，在调试插件时，
 插件的代码修改后，在 AstrBot WebUI 的 `插件` 页找到自己的插件，点击插件卡片上的刷新图标（`重载插件`）。
 
 如果插件加载失败，在 `已安装` 页面找到标记为 `加载失败` 的插件卡片。修复后点击卡片上的刷新图标重载插件。
+
+如需在插件代码中按名称加载或重载插件（v4.30.4 及以上），可以调用 `await self.context.reload_star(star_name)`：
+
+```python
+ok, err = await self.context.reload_star("astrbot_plugin_example")
+if not ok:
+    logger.error(f"Failed to reload plugin: {err}")
+```
+
+`star_name` 为目标插件 `metadata.yaml` 中的 `name` 字段。目标插件尚未加载时，也会尝试首次加载，此时 `data/plugins/` 下的目录名必须与 `name` 一致。
 
 ### 声明 AstrBot 插件依赖
 

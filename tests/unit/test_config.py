@@ -421,6 +421,12 @@ class TestAstrBotConfigLoad:
             generated_password,
         )
 
+        # A first deployment with --reset-password should issue only one password.
+        initial_hash = config["dashboard"]["pbkdf2_password"]
+        config.reset_dashboard_password()
+        assert config["dashboard"]["pbkdf2_password"] == initial_hash
+        assert config._generated_dashboard_password == generated_password
+
     def test_empty_dashboard_password_uses_initial_password_env(
         self, temp_config_path, monkeypatch
     ):
@@ -551,10 +557,10 @@ class TestAstrBotConfigLoad:
             == second["dashboard"]["pbkdf2_password"]
         )
 
-    def test_reset_dashboard_password_env_rotates_existing_password(
+    def test_only_explicit_reset_rotates_existing_dashboard_password(
         self, temp_config_path, monkeypatch
     ):
-        """Test startup reset flag rotates an already configured dashboard password."""
+        """Loading a config must neither consume a process flag nor reset credentials."""
         old_password = "OldPassword123"
         default_config = {
             "dashboard": {
@@ -582,12 +588,21 @@ class TestAstrBotConfigLoad:
             config_path=temp_config_path,
             default_config=default_config,
         )
+        assert os.environ["ASTRBOT_RESET_DASHBOARD_PASSWORD"] == "1"
+        assert verify_dashboard_password(
+            config["dashboard"]["pbkdf2_password"], old_password
+        )
+
+        config.reset_dashboard_password()
         generated_password = getattr(config, "_generated_dashboard_password", None)
 
         assert isinstance(generated_password, str)
         assert config["dashboard"]["password_change_required"] is True
         assert config["dashboard"]["password_storage_upgraded"] is True
-        assert "ASTRBOT_RESET_DASHBOARD_PASSWORD" not in os.environ
+        assert os.environ["ASTRBOT_RESET_DASHBOARD_PASSWORD"] == "1"
+        saved = Path(temp_config_path).read_text(encoding="utf-8-sig")
+        assert generated_password not in saved
+        assert json.loads(saved)["dashboard"] == config["dashboard"]
         assert verify_dashboard_password(
             config["dashboard"]["pbkdf2_password"], generated_password
         )
