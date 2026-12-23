@@ -411,6 +411,8 @@
         "isolationUnavailableNetworkHint": "本地隔离不可用时，执行代码无法单独禁网。启用本地隔离后可在“工作区”中控制联网。",
         "runtimeUnknown": "运行环境信息不可用。",
         "memberWarning": "普通成员已获得联网或整个环境访问权限。",
+        "mcpPluginScopeNotice": "“文件访问范围”只限制 AstrBot 内置的本地文件工具和代码执行工具。插件在 AstrBot 中运行，本地 MCP 服务器（stdio）以子进程运行，远端 MCP 工具（Streamable HTTP 或 SSE）在服务器上执行。“使用电脑能力”的第三方沙箱不会自动隔离插件或 MCP 服务器。",
+        "mcpPluginScopeNoticeAction": "请在“插件 → 管理行为 → 函数工具”中禁用不需要的插件和 MCP 工具，并逐一限制其余工具的调用权限。",
         "executionInactive": "未生效",
         "executionInactiveHelp": "查看未生效原因",
         "executionBlocked": "{role}已开启代码执行，但当前无法满足所配置的隔离限制。原因：{reason}",
@@ -1788,7 +1790,7 @@
       },
       "gm_resp_image_modal": {
         "description": "启用图片模态",
-        "hint": "启用后，将支持返回图片内容。需要模型支持，否则会报错。具体支持模型请查看 Google Gemini 官方网站。温馨提示，如果您需要生成图片，请关闭 `启用群员识别` 配置获得更好的效果。"
+        "hint": "启用后，将支持返回图片内容。需要模型支持，否则会报错。具体支持模型请查看 Google Gemini 官方网站。开启后该供应商将自动使用非流式请求。温馨提示，如果您需要生成图片，请关闭 `启用群员识别` 配置获得更好的效果。"
       },
       "gm_native_search": {
         "description": "启用原生搜索功能",
@@ -2034,6 +2036,10 @@
       "proxy": {
         "description": "代理地址",
         "hint": "HTTP/HTTPS 代理地址，格式如 http://127.0.0.1:7890。仅对该提供商的 API 请求生效，不影响 Docker 内网通信。"
+      },
+      "streaming_request": {
+        "description": "流式请求",
+        "hint": "启用后始终以流式接口请求供应商，再由 AstrBot 按输出设置推送或聚合；关闭后改用非流式请求，适用于不支持流式或 SSE 工具调用异常的中转。"
       },
       "model": {
         "description": "模型 ID",

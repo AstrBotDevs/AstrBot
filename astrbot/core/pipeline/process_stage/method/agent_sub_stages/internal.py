@@ -284,18 +284,20 @@ class InternalAgentSubStage(Stage):
             else:
                 await event.send(MessageChain().message(str(error)))
         finally:
-            if turn is not None:
-                active_event_registry.unregister_agent_stop_callback(
-                    event, turn.request_stop
-                )
-                if not turn.done:
-                    await turn.cancel()
-            if typing:
-                try:
-                    await event.stop_typing()
-                except Exception:
-                    logger.warning("stop_typing failed", exc_info=True)
-            if capture is not None:
-                await finalize_follow_up_capture(
-                    capture, activated=activated, consumed_marked=consumed
-                )
+            try:
+                if turn is not None:
+                    active_event_registry.unregister_agent_stop_callback(
+                        event, turn.request_stop
+                    )
+                    if not turn.done:
+                        await turn.cancel()
+                if typing:
+                    try:
+                        await event.stop_typing()
+                    except Exception:
+                        logger.warning("stop_typing failed", exc_info=True)
+            finally:
+                if capture is not None:
+                    await finalize_follow_up_capture(
+                        capture, activated=activated, consumed_marked=consumed
+                    )

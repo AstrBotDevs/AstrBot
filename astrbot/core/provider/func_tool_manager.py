@@ -15,7 +15,6 @@ import aiohttp
 from deprecated import deprecated
 
 from astrbot import logger
-from astrbot.core import sp
 from astrbot.core.agent.mcp_client import MCPClient, MCPTool
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.resource_settings import (
@@ -25,6 +24,7 @@ from astrbot.core.resource_settings import (
     tool_ref,
     update_setting,
 )
+from astrbot.core.storage import sp
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 DEFAULT_MCP_CONFIG = {"mcpServers": {}}
