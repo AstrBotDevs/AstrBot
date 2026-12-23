@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
+from contextlib import nullcontext
 from copy import deepcopy
 from functools import partial
 
@@ -33,6 +34,7 @@ from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.speech_output import stream_speech
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.plugin_scope import plugin_scope
+from astrbot.core.utils.session_lock import SessionLockManager
 
 from ....context import PipelineContext
 from ...follow_up import (
@@ -42,6 +44,7 @@ from ...follow_up import (
 )
 
 _MAX_PENDING_QUEUE_TURNS = 32
+_delivery_locks = SessionLockManager()
 
 
 class InternalAgentSubStage(Stage):
@@ -187,59 +190,65 @@ class InternalAgentSubStage(Stage):
                 self.unsupported_streaming_strategy == "turn_off"
                 and not event.platform_meta.support_streaming_message
             )
-            chains = present_turn(
-                turn,
-                streaming=streaming,
-                emit_output=emit_output,
-                stream_to_general=stream_to_general,
-                show_tool_use=self.show_tool_use,
-                show_tool_call_result=self.show_tool_call_result,
-                show_reasoning=show_reasoning,
-                buffer_intermediate_messages=self.buffer_intermediate_messages,
-                context=self.ctx.plugin_manager.context,
-            )
-            live = event.get_extra("action_type") == "live"
-            if live and emit_output:
-                provider = (
-                    await self.ctx.plugin_manager.context.get_using_tts_provider_async(
+            # A turn settles before its reply is delivered: segment intervals, TTS and
+            # image rendering all run downstream. Hold later replies of this UMO until
+            # then. run_turn() returns without yielding, so waiters keep turn order.
+            async with (
+                _delivery_locks.acquire_lock(event.unified_msg_origin)
+                if emit_output
+                else nullcontext()
+            ):
+                chains = present_turn(
+                    turn,
+                    streaming=streaming,
+                    emit_output=emit_output,
+                    stream_to_general=stream_to_general,
+                    show_tool_use=self.show_tool_use,
+                    show_tool_call_result=self.show_tool_call_result,
+                    show_reasoning=show_reasoning,
+                    buffer_intermediate_messages=self.buffer_intermediate_messages,
+                    context=self.ctx.plugin_manager.context,
+                )
+                live = event.get_extra("action_type") == "live"
+                if live and emit_output:
+                    provider = await self.ctx.plugin_manager.context.get_using_tts_provider_async(
                         event.unified_msg_origin
                     )
-                )
-                chains = stream_speech(chains, provider, event=event)
-            if emit_output and (live or streaming and not stream_to_general):
-                event.set_result(
-                    MessageEventResult()
-                    .set_result_content_type(ResultContentType.STREAMING_RESULT)
-                    .set_async_stream(chains)
-                )
-                yield
-                result = await turn.result()
-                if not live:
-                    chain = (
-                        MessageChain().message(result.text)
-                        if result.text
-                        else chain_from_content(result.content)
-                    )
+                    chains = stream_speech(chains, provider, event=event)
+                if emit_output and (live or streaming and not stream_to_general):
                     event.set_result(
-                        MessageEventResult(
-                            chain=chain.chain,
-                            result_content_type=ResultContentType.STREAMING_FINISH,
-                        )
-                    )
-            else:
-                async for chain in chains:
-                    if chain is None:
-                        continue
-                    event.set_result(
-                        MessageEventResult(
-                            chain=chain.chain,
-                            type=chain.type,
-                            result_content_type=ResultContentType.LLM_RESULT,
-                        )
+                        MessageEventResult()
+                        .set_result_content_type(ResultContentType.STREAMING_RESULT)
+                        .set_async_stream(chains)
                     )
                     yield
-                    event.clear_result()
-                result = await turn.result()
+                    result = await turn.result()
+                    if not live:
+                        chain = (
+                            MessageChain().message(result.text)
+                            if result.text
+                            else chain_from_content(result.content)
+                        )
+                        event.set_result(
+                            MessageEventResult(
+                                chain=chain.chain,
+                                result_content_type=ResultContentType.STREAMING_FINISH,
+                            )
+                        )
+                else:
+                    async for chain in chains:
+                        if chain is None:
+                            continue
+                        event.set_result(
+                            MessageEventResult(
+                                chain=chain.chain,
+                                type=chain.type,
+                                result_content_type=ResultContentType.LLM_RESULT,
+                            )
+                        )
+                        yield
+                        event.clear_result()
+                    result = await turn.result()
             if result.status == TurnStatus.CANCELLED and not event.get_extra(
                 "agent_user_aborted"
             ):

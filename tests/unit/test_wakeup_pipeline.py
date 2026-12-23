@@ -828,3 +828,111 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
         event.type == "message.appended" and event.payload["message"]["role"] == "user"
         for event in events
     ) == 1
+
+
+def _message_event(name: str, session_id: str = "user") -> AstrMessageEvent:
+    """Build an ordinary private message that asks the main agent for a reply."""
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    message.self_id = "bot"
+    message.sender = MessageMember(user_id="alice")
+    message.message = []
+    return AstrMessageEvent(
+        f"/llm {name}",
+        message,
+        PlatformMetadata(id="target", name="aiocqhttp", description="Target"),
+        session_id,
+    )
+
+
+async def _wait_for_requests(runtime, count: int) -> None:
+    """Wait for model requests, then let their settled turns reach delivery."""
+    async with asyncio.timeout(1):
+        while len(runtime.requests) < count:
+            await asyncio.sleep(0)
+    for _ in range(100):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_reply_waits_until_the_previous_reply_is_delivered(runtime, streaming):
+    """Segment intervals and TTS outlast the turn; later replies must not overtake."""
+    runtime.agent_stage.streaming_response = streaming
+    runtime.context.conversation_manager.get_curr_conversation_id = AsyncMock(
+        side_effect=lambda umo: f"conversation of {umo}"
+    )
+    sending, release, delivered = asyncio.Event(), asyncio.Event(), []
+
+    def incoming(name, session_id="user"):
+        event = _message_event(name, session_id)
+
+        async def send(_chain):
+            if name == "first":
+                sending.set()
+                await release.wait()
+            delivered.append(name)
+
+        async def send_streaming(chains, _use_fallback=False):
+            async for _ in chains:
+                pass
+            await send(None)
+
+        event.send, event.send_streaming = send, send_streaming
+        return event
+
+    queue = runtime.context.get_event_queue()
+    await queue.put(incoming("first"))
+    await asyncio.wait_for(sending.wait(), 1)
+    await queue.put(incoming("second"))
+    await queue.put(incoming("other session", "another-user"))
+    # The next turn already runs, and unrelated sessions are not held back.
+    await _wait_for_requests(runtime, 3)
+    assert delivered == ["other session"]
+
+    release.set()
+    await asyncio.wait_for(runtime.drain(), 1)
+    assert delivered == ["other session", "first", "second"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["delivery_error", "cancelled"])
+async def test_unfinished_delivery_does_not_block_later_replies(runtime, ending):
+    """Failed, cancelled and still-waiting deliveries all give up their position."""
+    runtime.agent_stage.streaming_response = True
+    sending, release, delivered = asyncio.Event(), asyncio.Event(), []
+
+    def incoming(name):
+        event = _message_event(name)
+
+        async def send_streaming(chains, _use_fallback=False):
+            async for _ in chains:
+                pass
+            if name == "first":
+                sending.set()
+                await release.wait()
+                raise ConnectionError("platform disconnected")
+            delivered.append(name)
+
+        event.send_streaming = send_streaming
+        return event
+
+    queue = runtime.context.get_event_queue()
+    await queue.put(incoming("first"))
+    await asyncio.wait_for(sending.wait(), 1)
+    (first_task,) = runtime.bus._pending_tasks
+    await queue.put(incoming("second"))
+    await _wait_for_requests(runtime, 2)
+    assert delivered == []
+    (second_task,) = set(runtime.bus._pending_tasks) - {first_task}
+    await queue.put(incoming("third"))
+    await _wait_for_requests(runtime, 3)
+    assert delivered == []
+
+    if ending == "cancelled":
+        second_task.cancel()
+        first_task.cancel()
+    else:
+        release.set()
+    await asyncio.wait_for(runtime.drain(), 1)
+    assert delivered == (["third"] if ending == "cancelled" else ["second", "third"])
