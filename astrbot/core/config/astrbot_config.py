@@ -7,8 +7,9 @@ import os
 import stat
 import tempfile
 import threading
+import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from filelock import FileLock
@@ -27,6 +28,7 @@ from .default import DEFAULT_CONFIG, DEFAULT_VALUE_MAP
 DASHBOARD_INITIAL_PASSWORD_ENV = "ASTRBOT_DASHBOARD_INITIAL_PASSWORD"
 logger = logging.getLogger("astrbot")
 _MISSING = object()
+_WINDOWS_REPLACE_RETRY_DELAYS = (0.005, 0.01, 0.02, 0.05, 0.1)
 DASHBOARD_AUTH_FIELD_TYPES: dict[str, type] = {
     "username": str,
     "password": str,
@@ -44,6 +46,23 @@ class DashboardAuthConflictError(RuntimeError):
 def resolve_config_target_path(config_path: str | Path) -> Path:
     """Resolve symlinks so atomic writes update the underlying config target."""
     return Path(config_path).resolve()
+
+
+def replace_config_file(temp_path: Path, target_path: Path) -> None:
+    """Atomically replace target_path, retrying transient Windows sharing errors."""
+    if os.name != "nt":
+        os.replace(temp_path, target_path)
+        return
+
+    for delay in _WINDOWS_REPLACE_RETRY_DELAYS:
+        try:
+            os.replace(temp_path, target_path)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in {5, 32}:
+                raise
+            time.sleep(delay)
+    os.replace(temp_path, target_path)
 
 
 @contextmanager
@@ -69,13 +88,20 @@ def config_file_lock(
     else:
         lock = FileLock(str(lock_path), timeout=timeout)
 
-    with lock:
-        if os.name != "nt" and lock_mode is not None and existing_mode is not None:
-            try:
-                lock_path.chmod(lock_mode)
-            except OSError:
-                pass
-        yield target_path
+    acquired = False
+    try:
+        with lock:
+            acquired = True
+            if os.name != "nt" and lock_mode is not None and existing_mode is not None:
+                try:
+                    lock_path.chmod(lock_mode)
+                except OSError:
+                    pass
+            yield target_path
+    finally:
+        if acquired and os.name == "nt":
+            with suppress(OSError):
+                lock_path.unlink(missing_ok=True)
 
 
 async def sync_external_dashboard_auth_async(config: object) -> bool:
@@ -363,10 +389,15 @@ class AstrBotConfig(dict):
             if key in dashboard and isinstance(dashboard[key], expected_type)
         }
 
-    def _read_disk_dashboard_auth(self) -> dict[str, str | bool] | None:
-        if not self.config_path:
+    def _read_disk_dashboard_auth(
+        self, target_path: Path | None = None
+    ) -> dict[str, str | bool] | None:
+        if target_path is not None:
+            config_path = target_path
+        elif self.config_path:
+            config_path = Path(self.config_path)
+        else:
             return None
-        config_path = Path(self.config_path)
         if not config_path.exists():
             return None
         try:
@@ -405,13 +436,15 @@ class AstrBotConfig(dict):
         snapshot: dict,
         baseline_auth: dict[str, str | bool] | None,
         original_snapshot_auth: dict[str, str | bool] | None,
+        *,
+        target_path: Path | None = None,
     ) -> tuple[bool, dict[str, str | bool], set[str]]:
         if baseline_auth is None or original_snapshot_auth is None:
             return False, {}, set()
         dashboard = snapshot.get("dashboard")
         if not isinstance(dashboard, dict):
             return False, {}, set()
-        disk_auth = self._read_disk_dashboard_auth()
+        disk_auth = self._read_disk_dashboard_auth(target_path)
         if disk_auth is None:
             return False, {}, set()
 
@@ -528,7 +561,7 @@ class AstrBotConfig(dict):
         """
         with self._save_commit_lock:
             with config_file_lock(self.config_path) as locked_target_path:
-                disk_auth = self._read_disk_dashboard_auth()
+                disk_auth = self._read_disk_dashboard_auth(locked_target_path)
                 baseline = (
                     expected_auth
                     if expected_auth is not None
@@ -573,7 +606,7 @@ class AstrBotConfig(dict):
                 )
                 committed = False
                 try:
-                    os.replace(temp_path, locked_target_path)
+                    replace_config_file(temp_path, locked_target_path)
                     object.__setattr__(self, "_save_committed_revision", revision)
                     committed = True
                     committed_auth = self._extract_dashboard_auth(snapshot)
@@ -715,7 +748,12 @@ class AstrBotConfig(dict):
         Returns:
             Whether the snapshot replaced the current configuration file.
         """
-        target_path = resolve_config_target_path(self.config_path)
+        raw_path = Path(self.config_path)
+        target_path = (
+            resolve_config_target_path(raw_path)
+            if os.name != "nt" or raw_path.is_symlink()
+            else Path(os.path.abspath(raw_path))
+        )
         # The directory may not exist yet when a config profile is created for
         # the first time (e.g. `create_conf` instantiates AstrBotConfig with a
         # brand-new path). mkstemp would raise FileNotFoundError otherwise.
@@ -725,9 +763,13 @@ class AstrBotConfig(dict):
             if baseline_auth is not None
             else None
         )
-        self._resolve_external_dashboard_auth_for_snapshot(
-            snapshot, baseline_auth, original_snapshot_auth
-        )
+        if not self._save_commit_lock.locked():
+            self._resolve_external_dashboard_auth_for_snapshot(
+                snapshot,
+                baseline_auth,
+                original_snapshot_auth,
+                target_path=target_path,
+            )
 
         temp_path = self._write_temp_snapshot(target_path, snapshot, indent)
         committed = False
@@ -740,7 +782,10 @@ class AstrBotConfig(dict):
                             adopted_updates,
                             conflicted_keys,
                         ) = self._resolve_external_dashboard_auth_for_snapshot(
-                            snapshot, baseline_auth, original_snapshot_auth
+                            snapshot,
+                            baseline_auth,
+                            original_snapshot_auth,
+                            target_path=locked_target_path,
                         )
                         if snapshot_changed or locked_target_path != target_path:
                             new_temp_path = self._write_temp_snapshot(
@@ -763,7 +808,7 @@ class AstrBotConfig(dict):
                                 "fields."
                             )
 
-                        os.replace(temp_path, locked_target_path)
+                        replace_config_file(temp_path, locked_target_path)
                         object.__setattr__(self, "_save_committed_revision", revision)
                         committed = True
                         committed_auth = self._extract_dashboard_auth(snapshot)

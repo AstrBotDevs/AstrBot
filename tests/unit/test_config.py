@@ -1618,7 +1618,7 @@ class TestExternalDashboardAuthPreservation:
         blocked_once = False
         blocked_lock = threading.Lock()
 
-        def blocking_read(cfg):
+        def blocking_read(cfg, target_path=None):
             nonlocal blocked_once
             should_block = False
             if cfg is config:
@@ -1629,7 +1629,7 @@ class TestExternalDashboardAuthPreservation:
             if should_block:
                 read_started.set()
                 assert release_read.wait(timeout=5)
-            return original_read(cfg)
+            return original_read(cfg, target_path)
 
         monkeypatch.setattr(AstrBotConfig, "_read_disk_dashboard_auth", blocking_read)
 
@@ -1738,11 +1738,11 @@ class TestExternalDashboardAuthPreservation:
         release_read = threading.Event()
         original_read = AstrBotConfig._read_disk_dashboard_auth
 
-        def blocking_read(cfg):
+        def blocking_read(cfg, target_path=None):
             if cfg is config:
                 read_started.set()
                 assert release_read.wait(timeout=5)
-            return original_read(cfg)
+            return original_read(cfg, target_path)
 
         monkeypatch.setattr(AstrBotConfig, "_read_disk_dashboard_auth", blocking_read)
 
@@ -1780,3 +1780,111 @@ class TestExternalDashboardAuthPreservation:
         persisted = json.loads(config_path.read_text(encoding="utf-8-sig"))
         assert persisted["log_level"] == "DEBUG"
         assert any("RecursionError" in msg for msg in warnings)
+
+    def test_runtime_save_and_cli_password_serialize_on_config_file_lock(
+        self, tmp_path, monkeypatch
+    ):
+        from astrbot.cli.commands import cmd_conf
+
+        config, config_path = self._init_cli_config(tmp_path, monkeypatch)
+        monkeypatch.setattr(cmd_conf.click, "echo", lambda *_a, **_k: None)
+
+        replace_entered = threading.Event()
+        release_replace = threading.Event()
+        cli_read_entered = threading.Event()
+        original_replace = os.replace
+        original_read = cmd_conf._read_config_file
+        blocked_once = False
+        blocked_lock = threading.Lock()
+
+        def blocking_replace(source, destination):
+            nonlocal blocked_once
+            should_block = False
+            with blocked_lock:
+                if not blocked_once:
+                    blocked_once = True
+                    should_block = True
+            if should_block:
+                replace_entered.set()
+                assert release_replace.wait(timeout=5)
+            original_replace(source, destination)
+
+        def signaling_cli_read(target_path):
+            cli_read_entered.set()
+            return original_read(target_path)
+
+        monkeypatch.setattr(os, "replace", blocking_replace)
+        monkeypatch.setattr(cmd_conf, "_read_config_file", signaling_cli_read)
+
+        errors: list[BaseException] = []
+
+        def run_runtime_save():
+            try:
+                config["log_level"] = "WARNING"
+                config.save_config()
+            except BaseException as exc:
+                errors.append(exc)
+
+        def run_cli_password_update():
+            try:
+                cmd_conf.set_config.callback(
+                    "dashboard.password", "CliDuringReplace123"
+                )
+            except BaseException as exc:
+                errors.append(exc)
+
+        runtime_thread = threading.Thread(target=run_runtime_save)
+        cli_thread = threading.Thread(target=run_cli_password_update)
+        runtime_thread.start()
+        assert replace_entered.wait(timeout=5), f"worker errors: {errors}"
+
+        cli_thread.start()
+        assert not cli_read_entered.wait(timeout=0.1)
+
+        release_replace.set()
+        runtime_thread.join(timeout=5)
+        cli_thread.join(timeout=5)
+        assert not runtime_thread.is_alive()
+        assert not cli_thread.is_alive()
+        assert not errors
+
+        persisted = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        assert persisted["log_level"] == "WARNING"
+        assert verify_dashboard_password(
+            persisted["dashboard"]["pbkdf2_password"], "CliDuringReplace123"
+        )
+        assert verify_dashboard_password(
+            persisted["dashboard"]["password"], "CliDuringReplace123"
+        )
+
+    def test_replace_config_file_retries_transient_windows_permission_error(
+        self, tmp_path, monkeypatch
+    ):
+        from astrbot.core.config import astrbot_config
+        from astrbot.core.config.astrbot_config import replace_config_file
+
+        src = tmp_path / "src.json"
+        dst = tmp_path / "dst.json"
+        src.write_text('{"updated": true}', encoding="utf-8")
+        dst.write_text('{"updated": false}', encoding="utf-8")
+
+        original_replace = os.replace
+        calls = 0
+
+        def flaky_replace(source, destination):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                err = PermissionError("Access is denied")
+                err.winerror = 5
+                raise err
+            original_replace(source, destination)
+
+        monkeypatch.setattr(astrbot_config.os, "name", "nt")
+        monkeypatch.setattr(astrbot_config.time, "sleep", lambda _delay: None)
+        monkeypatch.setattr(os, "replace", flaky_replace)
+
+        replace_config_file(src, dst)
+
+        assert calls == 2
+        assert dst.read_text(encoding="utf-8") == '{"updated": true}'

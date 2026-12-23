@@ -143,7 +143,9 @@ def _write_config_unlocked(config: dict[str, Any], target_path: Path) -> None:
             os.fsync(f.fileno())
         if existing_mode is not None:
             temp_path.chmod(existing_mode)
-        os.replace(temp_path, target_path)
+        from astrbot.core.config.astrbot_config import replace_config_file
+
+        replace_config_file(temp_path, target_path)
         committed = True
     finally:
         if not committed:
@@ -184,21 +186,6 @@ def _load_config() -> dict[str, Any]:
                 "Cannot acquire config lock file. Please retry after other config writes finish."
             )
     return _read_config_file(config_path)
-
-
-def _save_config(config: dict[str, Any]) -> None:
-    """Save config file atomically under the shared config file lock."""
-    from filelock import Timeout
-
-    from astrbot.core.config.astrbot_config import config_file_lock
-
-    try:
-        with config_file_lock(_resolve_cli_config_path()) as target_path:
-            _write_config_unlocked(config, target_path)
-    except Timeout:
-        raise click.ClickException(
-            "Cannot acquire config lock file. Please retry after other config writes finish."
-        )
 
 
 def _set_nested_item(obj: dict[str, Any], path: str, value: Any) -> None:
