@@ -1,16 +1,18 @@
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.gzip import GZipMiddleware
 
-from astrbot.core import DEMO_MODE, LogBroker
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db import BaseDatabase
-from astrbot.core.log import LogManager
+from astrbot.core.log import LogBroker, LogManager
 from astrbot.dashboard.responses import ApiError, error
+from astrbot.dashboard.services.agent_config_service import AgentConfigService
 from astrbot.dashboard.services.api_key_service import ApiKeyService
 from astrbot.dashboard.services.auth_service import AuthService
 from astrbot.dashboard.services.backup_service import BackupService
@@ -41,13 +43,11 @@ from astrbot.dashboard.services.session_management_service import (
 )
 from astrbot.dashboard.services.skills_service import SkillsService
 from astrbot.dashboard.services.stat_service import StatService
-from astrbot.dashboard.services.subagent_service import SubAgentService
 from astrbot.dashboard.services.t2i_service import T2iService
 from astrbot.dashboard.services.tools_service import ToolsService
 from astrbot.dashboard.services.update_service import (
     UpdateService,
     call_get_dashboard_version,
-    call_pip_install,
 )
 
 from .api_keys import legacy_router as legacy_api_keys_router
@@ -73,7 +73,6 @@ from .sessions import legacy_router as legacy_sessions_router
 from .skills import legacy_router as legacy_skills_router
 from .static_files import router as static_files_router
 from .stats import legacy_router as legacy_stats_router
-from .subagents import legacy_router as legacy_subagents_router
 from .t2i import legacy_router as legacy_t2i_router
 from .tools import legacy_router as legacy_tools_router
 from .updates import legacy_router as legacy_updates_router
@@ -95,51 +94,75 @@ def create_dashboard_asgi_app(
         docs_url=f"{API_V1_PREFIX}/docs",
         redoc_url=f"{API_V1_PREFIX}/redoc",
     )
+    # Compress JS/CSS and other sizable responses; Starlette's GZipMiddleware
+    # skips text/event-stream, so SSE endpoints are unaffected.
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.state.core_lifecycle = core_lifecycle
     app.state.db = db
     app.state.jwt_secret = jwt_secret
     app.state.dashboard_static_folder = static_folder
+    demo_mode = os.getenv("DEMO_MODE", "").strip().lower() in {"true", "1", "t"}
     log_broker = getattr(core_lifecycle, "log_broker", None) or LogBroker()
+    stats = StatService(
+        db,
+        core_lifecycle,
+        core_lifecycle.astrbot_config,
+        demo_mode=demo_mode,
+        dashboard_static_folder=static_folder,
+    )
+    chat_service = ChatService(db, core_lifecycle)
     app.state.services = SimpleNamespace(
-        config_profiles=ConfigProfileService(core_lifecycle, db),
+        config_profiles=ConfigProfileService(core_lifecycle, db, runtime=stats.runtime),
         config_display=ConfigDisplayService(core_lifecycle),
         config_files=ConfigFileService(core_lifecycle),
         config_routes=ConfigRoutingService(core_lifecycle),
         api_keys=ApiKeyService(db),
-        auth=AuthService(db, core_lifecycle.astrbot_config),
+        auth=AuthService(db, core_lifecycle.astrbot_config, demo_mode=demo_mode),
         backups=BackupService(db, core_lifecycle),
-        chat=ChatService(db, core_lifecycle),
+        chat=chat_service,
         chat_projects=ChatUIProjectService(db),
         commands=CommandService(core_lifecycle.astrbot_config, core_lifecycle),
         conversations=ConversationService(db, core_lifecycle),
         cron=CronService(core_lifecycle),
         files=FileService(),
         knowledge_bases=KnowledgeBaseService(core_lifecycle),
-        live_chat=LiveChatService(db, core_lifecycle),
-        logs=LogService(log_broker, core_lifecycle.astrbot_config),
+        live_chat=LiveChatService(db, core_lifecycle, chat_service),
+        logs=LogService(
+            log_broker,
+            core_lifecycle.astrbot_config,
+            core=core_lifecycle,
+            dashboard_static_folder=static_folder,
+        ),
         bots=BotConfigService(core_lifecycle),
         platforms=PlatformService(core_lifecycle),
         providers=ProviderConfigService(core_lifecycle),
         personas=PersonaService(core_lifecycle),
-        plugins=PluginService(core_lifecycle, core_lifecycle.plugin_manager),
+        plugins=PluginService(
+            core_lifecycle, core_lifecycle.plugin_manager, demo_mode=demo_mode
+        ),
         plugin_pages=PluginPageService(
             core_lifecycle.plugin_manager,
             core_lifecycle=core_lifecycle,
         ),
         open_api=OpenApiService(db, core_lifecycle),
         sessions=SessionManagementService(core_lifecycle, db),
-        skills=SkillsService(core_lifecycle),
-        stats=StatService(db, core_lifecycle, core_lifecycle.astrbot_config),
-        subagents=SubAgentService(core_lifecycle),
+        skills=SkillsService(core_lifecycle, demo_mode=demo_mode),
+        stats=stats,
+        agent_configs=AgentConfigService(
+            core_lifecycle.agent_configs,
+            core_lifecycle.agent_runtimes,
+            core_lifecycle.astrbot_config_mgr,
+        ),
         t2i=T2iService(core_lifecycle),
         tools=ToolsService(core_lifecycle),
         updates=UpdateService(
             core_lifecycle.astrbot_updater,
             core_lifecycle,
             get_dashboard_version_func=call_get_dashboard_version,
-            pip_install_func=call_pip_install,
-            demo_mode=DEMO_MODE,
+            pip_installer=core_lifecycle.pip_installer,
+            demo_mode=demo_mode,
             clear_site_data_headers=CLEAR_SITE_DATA_HEADERS,
+            dashboard_static_folder=static_folder,
         ),
     )
 
@@ -198,7 +221,6 @@ def create_dashboard_asgi_app(
     app.include_router(legacy_sessions_router)
     app.include_router(legacy_skills_router)
     app.include_router(legacy_stats_router)
-    app.include_router(legacy_subagents_router)
     app.include_router(legacy_tools_router)
     app.include_router(legacy_platform_router)
     app.include_router(legacy_plugins_router)

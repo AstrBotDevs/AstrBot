@@ -3,7 +3,8 @@
  */
 import { reactive } from 'vue';
 import { commandApi } from '@/api/v1';
-import type { CommandItem, RenameDialogState, DetailsDialogState, TypeInfo, StatusInfo } from '../types';
+import { resolveErrorMessage } from '@/utils/errorUtils';
+import type { CommandPermission, CommandItem, RenameDialogState, DetailsDialogState, TypeInfo, StatusInfo } from '../types';
 
 export function useCommandActions(
   toast: (message: string, color?: string) => void,
@@ -43,7 +44,7 @@ export function useCommandActions(
         toast(res.data.message || errorMessage, 'error');
       }
     } catch (err: any) {
-      toast(err?.message || errorMessage, 'error');
+      toast(resolveErrorMessage(err, errorMessage), 'error');
     }
   };
 
@@ -77,7 +78,7 @@ export function useCommandActions(
         toast(res.data.message || errorMessage, 'error');
       }
     } catch (err: any) {
-      toast(err?.message || errorMessage, 'error');
+      toast(resolveErrorMessage(err, errorMessage), 'error');
     } finally {
       renameDialog.loading = false;
     }
@@ -102,26 +103,6 @@ export function useCommandActions(
         return { text: translations.subCommand, color: 'secondary', icon: 'mdi-subdirectory-arrow-right' };
       default:
         return { text: translations.command, color: 'primary', icon: 'mdi-console-line' };
-    }
-  };
-
-  /**
-   * 获取权限颜色
-   */
-  const getPermissionColor = (permission: string): string => {
-    switch (permission) {
-      case 'admin': return 'error';
-      default: return 'success';
-    }
-  };
-
-  /**
-   * 获取权限标签
-   */
-  const getPermissionLabel = (permission: string, translations: { admin: string; everyone: string }): string => {
-    switch (permission) {
-      case 'admin': return translations.admin;
-      default: return translations.everyone;
     }
   };
 
@@ -163,7 +144,7 @@ export function useCommandActions(
    */
   const updatePermission = async (
     cmd: CommandItem,
-    permission: 'admin' | 'member',
+    permission: CommandPermission,
     successMessage: string,
     errorMessage: string
   ) => {
@@ -178,7 +159,7 @@ export function useCommandActions(
         toast(res.data.message || errorMessage, 'error');
       }
     } catch (err: any) {
-      toast(err?.message || errorMessage, 'error');
+      toast(resolveErrorMessage(err, errorMessage), 'error');
     }
   };
 
@@ -194,8 +175,6 @@ export function useCommandActions(
     confirmRename,
     openDetailsDialog,
     getTypeInfo,
-    getPermissionColor,
-    getPermissionLabel,
     getStatusInfo,
     getRowProps
   };

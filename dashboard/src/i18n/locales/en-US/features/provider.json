@@ -5,11 +5,13 @@
     "title": "Service Providers",
     "settings": "Settings",
     "addProvider": "Add Provider",
+    "deleteProvider": "Delete provider",
+    "selectHint": "Please select a provider",
     "providerType": "Provider Type",
     "tabs": {
       "all": "All",
       "chatCompletion": "Chat Completion",
-      "agentRunner": "Agent Runner",
+      "decision": "Decision",
       "speechToText": "Speech to Text",
       "textToSpeech": "Text to Speech",
       "embedding": "Embedding",
@@ -22,7 +24,28 @@
     "description": {
       "openai": "Supports all OpenAI API-style providers.",
       "kimi_code": "Dedicated Kimi CodingPlan / Kimi Code integration using a custom Anthropic API adapter.",
+      "opencode_go": "OpenCode Go subscription integration. Models are fetched dynamically from the Go API, and text requests use the OpenAI Chat Completions endpoint.",
+      "vllm_rerank": "Also supports Jina AI, Cohere, PPIO and other providers.",
       "default": ""
+    },
+    "decisionHints": {
+      "apiBase": "System One endpoint. /systemone is appended to base URLs; end the URL with / to use it as-is.",
+      "model": "System One model ID, such as jev-latest, jev-preview, or the provider's model name.",
+      "customHeaders": "HTTP headers added by AstrBot to decision requests."
+    },
+    "openaiDecisionHints": {
+      "apiBase": "OpenAI API base URL, https://api.openai.com/v1 by default. /decisions is appended unless the URL already ends with it.",
+      "model": "OpenAI Decisions currently supports gpt-6-luna."
+    },
+    "deepseekTtsHints": {
+      "apiBase": "DeepSeek TTS API base URL, https://api.deepseek.com/v1 by default. /tools/tts is appended automatically; do not add another /v1."
+    },
+    "deepseekSttHints": {
+      "apiBase": "DeepSeek STT API base URL, https://api.deepseek.com/v1 by default. /tools/asr is appended automatically; do not add another /v1."
+    },
+    "stepfunTtsHints": {
+      "model": "StepFun TTS model ID. Defaults to stepaudio-3-tts.",
+      "apiBase": "Use https://api.stepfun.com/v1 for the China API (default) or https://api.stepfun.ai/v1 for the international API. For Step Plan, use https://api.stepfun.com/step_plan/v1 in China or https://api.stepfun.ai/step_plan/v1 internationally. AstrBot appends /audio/speech."
     }
   },
   "availability": {
@@ -46,7 +69,7 @@
       "title": "Service Provider",
       "tabs": {
         "basic": "Basic",
-        "agentRunner": "Agent Runner",
+        "decision": "Decision",
         "speechToText": "Speech to Text",
         "textToSpeech": "Text to Speech",
         "embedding": "Embedding",
@@ -91,6 +114,18 @@
     "title": "Provider Types"
   },
   "providerSources": {
+    "website": "Website",
+    "setupGuide": "Setup guide",
+    "selector": {
+      "title": "New model provider",
+      "sponsors": "Sponsors",
+      "sponsorInfoTitle": "AstrBot sponsors",
+      "sponsorInfoBody": "AstrBot is a free, open-source project supported by sponsorships. We may receive a small amount of revenue when you access model resources through our sponsors. You are welcome to support us by using these services.",
+      "providers": "Providers",
+      "search": "Search",
+      "clearSearch": "Clear search",
+      "noResults": "No matching providers"
+    },
     "title": "Provider Sources",
     "add": "Add",
     "delete": "Delete provider source",
@@ -125,6 +160,17 @@
     }
   },
   "models": {
+    "reasoningEffort": {
+      "none": "Off",
+      "auto": "Auto",
+      "minimal": "Minimal",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "xhigh": "Extra high",
+      "max": "Max",
+      "ultra": "Ultra"
+    },
     "title": "Models",
     "available": "Available Models",
     "configured": "Configured Models",

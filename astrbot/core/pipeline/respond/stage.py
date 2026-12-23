@@ -7,12 +7,41 @@ import astrbot.core.message.components as Comp
 from astrbot.core import logger
 from astrbot.core.message.components import BaseMessageComponent, ComponentType
 from astrbot.core.message.message_event_result import MessageChain, ResultContentType
-from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.astr_message_event import (
+    AstrMessageEvent,
+    streaming_response_event,
+)
 from astrbot.core.star.star_handler import EventType
 from astrbot.core.utils.path_util import path_Mapping
+from astrbot.core.utils.telemetry import bounded_text
 
 from ..context import PipelineContext, call_event_hook
 from ..stage import Stage, register_stage
+
+DEFAULT_LOG_BASE = 2.6
+
+
+def _resolve_log_base(value: float | str | None) -> float:
+    """Return a log base that math.log accepts, or the documented default."""
+    if value is None:
+        logger.error("The segmented-reply log base is missing. Using default.")
+        return DEFAULT_LOG_BASE
+
+    try:
+        log_base = float(value)
+    except (TypeError, ValueError) as e:
+        logger.error(f"Failed to parse the segmented-reply log base: {e}")
+        return DEFAULT_LOG_BASE
+    if not math.isfinite(log_base) or log_base <= 1:
+        # math.log(words, 1) raises ZeroDivisionError and a non-positive base
+        # raises ValueError; both escape from _calc_comp_interval before the
+        # first send, so the whole reply is dropped.
+        logger.error(
+            f"Unusable segmented-reply log base: {log_base}, "
+            f"using the default {DEFAULT_LOG_BASE} instead.",
+        )
+        return DEFAULT_LOG_BASE
+    return log_base
 
 
 @register_stage
@@ -72,7 +101,7 @@ class RespondStage(Stage):
         self.interval_method = ctx.astrbot_config["platform_settings"][
             "segmented_reply"
         ]["interval_method"]
-        self.log_base = float(
+        self.log_base = _resolve_log_base(
             ctx.astrbot_config["platform_settings"]["segmented_reply"]["log_base"],
         )
         self.interval = [1.5, 3.5]
@@ -169,7 +198,7 @@ class RespondStage(Stage):
     async def process(
         self,
         event: AstrMessageEvent,
-    ) -> None | AsyncGenerator[None, None]:
+    ) -> None:
         result = event.get_result()
         if result is None:
             return
@@ -178,6 +207,12 @@ class RespondStage(Stage):
             return
         if result.result_content_type == ResultContentType.STREAMING_FINISH:
             event.set_extra("_streaming_finished", True)
+            return
+        if (
+            not result.chain
+            and result.result_content_type != ResultContentType.STREAMING_RESULT
+        ):
+            # 空消息链没有任何可发内容，直接返回，不打日志、也不触发 after_message_sent
             return
         sent_plain_texts = event.get_extra(
             "_send_message_to_user_current_session_plain_texts",
@@ -207,7 +242,6 @@ class RespondStage(Stage):
             f"Prepare to send - {event.get_sender_name()}/{event.get_sender_id()}: {event._outline_chain(result.chain)}",
             extra={"category": "user_chat"},
         )
-
         if result.result_content_type == ResultContentType.STREAMING_RESULT:
             if result.async_stream is None:
                 logger.warning("async_stream is empty; skipping delivery.")
@@ -221,7 +255,70 @@ class RespondStage(Stage):
                 == "realtime_segmenting"
             )
             logger.info(f"Applying streaming output ({event.get_platform_id()}).")
-            await event.send_streaming(result.async_stream, realtime_segmenting)
+            stream = result.async_stream
+            stream_outline: list[str] = []
+            outline_bytes = 0
+            outline_truncated = False
+
+            async def traced_stream() -> AsyncGenerator[MessageChain, None]:
+                """Collect response outlines as the platform consumes the stream.
+
+                Yields:
+                    Original message chunks for platform delivery.
+                """
+                nonlocal outline_bytes, outline_truncated
+                iterator = stream.__aiter__()
+                try:
+                    while True:
+                        # Tool/plugin sends during generation are independent responses.
+                        generation_token = streaming_response_event.set(None)
+                        try:
+                            chain = await iterator.__anext__()
+                        except StopAsyncIteration:
+                            break
+                        finally:
+                            streaming_response_event.reset(generation_token)
+                        if chain.type not in {
+                            "break",
+                            "reasoning",
+                            "audio_chunk",
+                            "tool_call",
+                            "agent_stats",
+                        }:
+                            fragment = event._outline_chain(chain.chain)
+                            remaining = 4096 - outline_bytes
+                            if remaining >= 16:
+                                preview = bounded_text(fragment, remaining)
+                                stream_outline.append(preview)
+                                outline_bytes += len(preview.encode())
+                                outline_truncated |= preview != fragment
+                            elif fragment:
+                                outline_truncated = True
+                        yield chain
+                finally:
+                    aclose = getattr(iterator, "aclose", None)
+                    if aclose is not None:
+                        await aclose()
+
+            # Adapter chunks and protocol closing frames share one final trace.
+            stream_token = streaming_response_event.set(event)
+            traced = traced_stream()
+            try:
+                await event.send_streaming(traced, realtime_segmenting)
+            finally:
+                try:
+                    await traced.aclose()
+                finally:
+                    streaming_response_event.reset(stream_token)
+            outline = "".join(stream_outline)
+            if outline.strip():
+                event.trace.record(
+                    "response_sent",
+                    kind="response",
+                    message=outline,
+                    streaming=True,
+                    **({"truncated": True} if outline_truncated else {}),
+                )
             return
         if len(result.chain) > 0:
             # 检查路径映射
@@ -253,6 +350,7 @@ class RespondStage(Stage):
             # 发送消息链
             # Record 需要强制单独发送
             need_separately = {ComponentType.Record}
+            sent_any = False
             if self.is_seg_reply_required(event):
                 header_comps = self._extract_comp(
                     result.chain,
@@ -270,12 +368,15 @@ class RespondStage(Stage):
                 for comp in result.chain:
                     i = await self._calc_comp_interval(comp)
                     await asyncio.sleep(i)
+                    if event.is_stopped() and event.get_extra("agent_stop_requested"):
+                        return
                     try:
                         if comp.type in need_separately:
                             await event.send(result.derive([comp]))
                         else:
                             await event.send(result.derive([*header_comps, comp]))
                             header_comps.clear()
+                        sent_any = True
                     except Exception as e:
                         logger.error(
                             "Failed to send the message chain: "
@@ -302,6 +403,7 @@ class RespondStage(Stage):
                     chain = result.derive([comp])
                     try:
                         await event.send(chain)
+                        sent_any = True
                     except Exception as e:
                         logger.error(
                             f"Failed to send the message chain: chain = {chain}, "
@@ -312,6 +414,7 @@ class RespondStage(Stage):
                 if result.chain and len(result.chain) > 0:
                     try:
                         await event.send(chain)
+                        sent_any = True
                     except Exception as e:
                         logger.error(
                             f"Failed to send the message chain: chain = {chain}, "
@@ -319,7 +422,9 @@ class RespondStage(Stage):
                             exc_info=True,
                         )
 
-        if await call_event_hook(event, EventType.OnAfterMessageSentEvent):
-            return
+            if sent_any and await call_event_hook(
+                event, EventType.OnAfterMessageSentEvent
+            ):
+                return
 
         event.clear_result()

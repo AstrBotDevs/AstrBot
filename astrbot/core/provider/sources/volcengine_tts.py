@@ -16,6 +16,8 @@ from ..provider import TTSProvider
 from ..register import register_provider_adapter
 
 
+# This TTS provider endpoint is deprecated;
+# no need to fix any bugs until adapting new endpoint.
 @register_provider_adapter(
     "volcengine_tts",
     "火山引擎 TTS",
@@ -75,7 +77,7 @@ class ProviderVolcengineTTS(TTSProvider):
 
         try:
             async with (
-                aiohttp.ClientSession() as session,
+                aiohttp.ClientSession(headers=self.request_headers) as session,
                 session.post(
                     self.api_base,
                     data=json.dumps(payload),

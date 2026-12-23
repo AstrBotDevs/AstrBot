@@ -4,14 +4,17 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from astrbot.api import sp
-from astrbot.core import db_helper, logger
+from astrbot.core import logger
 from astrbot.core.db.po import CommandConfig
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
-from astrbot.core.star.filter.permission import PermissionType, PermissionTypeFilter
+from astrbot.core.star.filter.permission import (
+    COMMAND_PERMISSION_TYPES,
+    PermissionTypeFilter,
+)
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import StarHandlerMetadata, star_handlers_registry
+from astrbot.core.storage import db_helper, sp
 
 
 @dataclass
@@ -45,16 +48,17 @@ class CommandDescriptor:
     sub_commands: list[CommandDescriptor] = field(default_factory=list)
 
 
-async def sync_command_configs() -> None:
-    """同步指令配置，清理过期配置。"""
-    descriptors = _collect_descriptors(include_sub_commands=False)
-    config_records = await db_helper.get_command_configs()
-    config_map = _bind_configs_to_descriptors(descriptors, config_records)
-    live_handlers = {desc.handler_full_name for desc in descriptors}
+async def sync_command_configs(module_path: str | None = None) -> None:
+    """Apply saved settings to registered commands.
 
-    stale_configs = [key for key in config_map if key not in live_handlers]
-    if stale_configs:
-        await db_helper.delete_command_configs(stale_configs)
+    Args:
+        module_path: Restrict restoration to this plugin during activation.
+    """
+    config_records = await db_helper.get_command_configs()
+    descriptors = _collect_descriptors(
+        include_sub_commands=True, module_path=module_path
+    )
+    _bind_configs_to_descriptors(descriptors, config_records)
 
 
 async def toggle_command(handler_full_name: str, enabled: bool) -> CommandDescriptor:
@@ -84,7 +88,6 @@ async def toggle_command(handler_full_name: str, enabled: bool) -> CommandDescri
         auto_managed=False,
     )
     _bind_descriptor_with_config(descriptor, config)
-    await sync_command_configs()
     return descriptor
 
 
@@ -135,8 +138,6 @@ async def rename_command(
         auto_managed=False,
     )
     _bind_descriptor_with_config(descriptor, config)
-
-    await sync_command_configs()
     return descriptor
 
 
@@ -148,8 +149,10 @@ async def update_command_permission(
     if not descriptor:
         raise ValueError("指定的处理函数不存在或不是指令。")
 
-    if permission_type not in ["admin", "member"]:
-        raise ValueError("权限类型必须为 admin 或 member。")
+    if permission_type not in COMMAND_PERMISSION_TYPES:
+        raise ValueError(
+            "Permission must be one of: " + ", ".join(COMMAND_PERMISSION_TYPES) + "."
+        )
 
     handler = descriptor.handler
     found_plugin = star_map.get(handler.handler_module_path)
@@ -168,9 +171,7 @@ async def update_command_permission(
 
     # 2. Update Runtime Filter
     found_permission_filter = False
-    target_perm_type = (
-        PermissionType.ADMIN if permission_type == "admin" else PermissionType.MEMBER
-    )
+    target_perm_type = COMMAND_PERMISSION_TYPES[permission_type]
 
     for filter_ in handler.event_filters:
         if isinstance(filter_, PermissionTypeFilter):
@@ -250,10 +251,19 @@ async def list_command_conflicts() -> list[dict[str, Any]]:
 # Internal helpers ----------------------------------------------------------
 
 
-def _collect_descriptors(include_sub_commands: bool) -> list[CommandDescriptor]:
+def _is_plugin_activated(desc: CommandDescriptor) -> bool:
+    plugin_meta = star_map.get(desc.module_path)
+    return bool(plugin_meta.activated) if plugin_meta else True
+
+
+def _collect_descriptors(
+    include_sub_commands: bool, module_path: str | None = None
+) -> list[CommandDescriptor]:
     """收集指令，按需包含子指令。"""
     descriptors: list[CommandDescriptor] = []
     for handler in star_handlers_registry:
+        if module_path is not None and handler.handler_module_path != module_path:
+            continue
         try:
             desc = _build_descriptor(handler)
             if not desc:
@@ -358,10 +368,13 @@ def _locate_primary_filter(
 def _determine_permission(handler: StarHandlerMetadata) -> str:
     for filter_ref in handler.event_filters:
         if isinstance(filter_ref, PermissionTypeFilter):
-            return (
-                "admin"
-                if filter_ref.permission_type == PermissionType.ADMIN
-                else "member"
+            return next(
+                (
+                    name
+                    for name, permission in COMMAND_PERMISSION_TYPES.items()
+                    if filter_ref.permission_type == permission
+                ),
+                "member",
             )
     return "everyone"
 
@@ -452,12 +465,11 @@ def _apply_config_to_runtime(
 def _bind_configs_to_descriptors(
     descriptors: list[CommandDescriptor],
     config_records: list[CommandConfig],
-) -> dict[str, CommandConfig]:
+) -> None:
     config_map = {cfg.handler_full_name: cfg for cfg in config_records}
     for desc in descriptors:
         if cfg := config_map.get(desc.handler_full_name):
             _bind_descriptor_with_config(desc, cfg)
-    return config_map
 
 
 def _group_conflicts(
@@ -465,7 +477,7 @@ def _group_conflicts(
 ) -> dict[str, list[CommandDescriptor]]:
     conflicts: dict[str, list[CommandDescriptor]] = defaultdict(list)
     for desc in descriptors:
-        if desc.effective_command and desc.enabled:
+        if desc.effective_command and desc.enabled and _is_plugin_activated(desc):
             conflicts[desc.effective_command].append(desc)
     return {k: v for k, v in conflicts.items() if len(v) > 1}
 
@@ -531,6 +543,7 @@ def _descriptor_to_dict(desc: CommandDescriptor) -> dict[str, Any]:
         "aliases": desc.aliases,
         "permission": desc.permission,
         "enabled": desc.enabled,
+        "plugin_activated": _is_plugin_activated(desc),
         "is_group": desc.is_group,
         "has_conflict": desc.has_conflict,
         "reserved": desc.reserved,
