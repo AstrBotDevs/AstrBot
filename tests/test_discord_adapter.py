@@ -295,6 +295,40 @@ async def test_discord_video_url_attachment_filename(
 
 
 @pytest.mark.asyncio
+async def test_discord_stickers_become_images_and_lottie_is_skipped():
+    """Verify that a sticker-only message still carries something to look at.
+
+    Plugins that skip messages without text or images, and the model itself,
+    would otherwise never see the sticker.
+    """
+    from discord.sticker import StickerItem
+
+    def sticker(sticker_id, name, format_type):
+        return StickerItem(
+            state=None,
+            data={"id": str(sticker_id), "name": name, "format_type": format_type},
+        )
+
+    adapter = DiscordPlatformAdapter.__new__(DiscordPlatformAdapter)
+    adapter.bot_self_id = "1"
+    adapter.client = SimpleNamespace(user=SimpleNamespace(id=1))
+    message = SimpleNamespace(
+        id=42,
+        content="",
+        channel=SimpleNamespace(id=123, guild=None),
+        author=SimpleNamespace(id=2, display_name="tester"),
+        attachments=[],
+        # One image sticker and one Lottie sticker, which has no image to read.
+        stickers=[sticker(11, "wave", 1), sticker(13, "wumpus", 3)],
+    )
+
+    abm = await adapter.convert_message({"message": message})
+
+    assert abm.message_str == ""
+    assert abm.message == [Image(file="https://cdn.discordapp.com/stickers/11.png")]
+
+
+@pytest.mark.asyncio
 async def test_discord_group_message_includes_guild_and_channel_name():
     adapter = DiscordPlatformAdapter.__new__(DiscordPlatformAdapter)
     adapter.bot_self_id = "1"
