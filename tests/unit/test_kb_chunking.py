@@ -73,4 +73,9 @@ async def test_heading_context_does_not_exceed_markdown_chunk_size():
     chunks = await MarkdownChunker(chunk_size=128, chunk_overlap=0).chunk(text)
     assert chunks and max(map(len, chunks)) <= 128, [len(chunk) for chunk in chunks]
     assert heading in chunks[0]
-    assert "verification" in " ".join(chunks[1:])
+
+    joined = "\n".join(chunks)
+    assert "## Verification" in joined
+    assert "Read the release notes before deploying." in joined
+    assert "Confirm the package lock matches the build." in joined
+    assert "Record the approval and attach the verification report." in joined
