@@ -842,6 +842,7 @@ class TestApplyFileExtract:
 
             await core_input._apply_file_extract(mock_event, req, sample_config)
 
+        assert req.prompt == "Summarize"
         assert len(req.contexts) == 1
         assert "File Extract Results" in req.contexts[0]["content"]
 
@@ -889,7 +890,7 @@ class TestApplyFileExtract:
 
             await core_input._apply_file_extract(mock_event, req, sample_config)
 
-        assert req.prompt == "总结一下文件里面讲了什么？"
+        assert req.prompt == "Please summarize what this file is about."
 
     @pytest.mark.asyncio
     async def test_file_extract_no_api_key(self, mock_event):
