@@ -16,6 +16,8 @@ from astrbot.core.provider import manager as provider_module
         (provider_module, "openai_chat_completion", "sources.openai_source"),
         (provider_module, "googlegenai_chat_completion", "sources.gemini_source"),
         (provider_module, "xinference_stt", "sources.xinference_stt_provider"),
+        (provider_module, "opencode_go_chat_completion", "sources.opencode_go_source"),
+        (provider_module, "openai_decision", "sources.openai_decision_source"),
         (platform_module, "telegram", "sources.telegram.tg_adapter"),
         (
             platform_module,
@@ -35,7 +37,9 @@ async def test_import_uses_only_the_explicit_module_map(
     imported = Mock()
     monkeypatch.setattr(scope, "import_module", imported)
     if scope is provider_module:
-        manager = provider_module.ProviderManager.__new__(provider_module.ProviderManager)
+        manager = provider_module.ProviderManager.__new__(
+            provider_module.ProviderManager
+        )
         manager.dynamic_import_provider(adapter)
     else:
         monkeypatch.setattr(platform_module, "platform_cls_map", {})

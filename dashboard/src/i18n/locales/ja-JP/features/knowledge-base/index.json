@@ -13,8 +13,7 @@
     "sessionConfig": "セッション設定",
     "initError": "初期化に失敗しました",
     "retry": "再試行",
-    "noDescription": "説明なし",
-    "switchLegacy": "旧版のナレッジベースに切り替える"
+    "noDescription": "説明なし"
   },
   "card": {
     "edit": "編集",
@@ -37,6 +36,7 @@
     "cancel": "キャンセル",
     "submit": "作成",
     "nameRequired": "ナレッジベース名を入力してください",
+    "embeddingModelRequired": "埋め込みモデルを選択してください",
     "nameChangeHint": "後からナレッジベース名を変更する場合は、設定ファイル側も更新してください。",
     "embeddingLockedHint": "埋め込みモデルは選択後に変更できません。別のモデルを使用する場合は、新しいナレッジベースを作成してください。"
   },

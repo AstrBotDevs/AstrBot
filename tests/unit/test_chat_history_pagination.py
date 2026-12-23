@@ -4,6 +4,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from inspect import signature
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -30,7 +31,7 @@ class FakeHistory:
         self.sender_id = "bot"
         self.sender_name = "bot"
         self.content = content
-        self.llm_checkpoint_id = "checkpoint"
+        self.turn_id = "turn-1"
         self.created_at = datetime.now(timezone.utc)
         self.updated_at = self.created_at
 
@@ -42,7 +43,7 @@ class FakeHistory:
             "sender_id": self.sender_id,
             "sender_name": self.sender_name,
             "content": deepcopy(self.content),
-            "llm_checkpoint_id": self.llm_checkpoint_id,
+            "turn_id": self.turn_id,
         }
 
 
@@ -95,7 +96,13 @@ async def test_get_session_returns_complete_content_and_pagination_metadata(
     class Database:
         async def get_platform_session_by_id(self, session_id):
             return SimpleNamespace(
-                session_id=session_id, platform_id="webchat", creator="owner"
+                session_id=session_id,
+                platform_id="webchat",
+                creator="owner",
+                display_name="Session title",
+                is_group=0,
+                created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
             )
 
         async def get_project_by_session(self, **kwargs):
@@ -106,11 +113,16 @@ async def test_get_session_returns_complete_content_and_pagination_metadata(
 
     service = object.__new__(ChatService)
     service.db = Database()
+    service.conv_mgr = SimpleNamespace(
+        get_curr_conversation_id=AsyncMock(return_value=None)
+    )
     service.platform_history_mgr = Manager()
     service.running_convs = {}
     service.get_active_chat_runs = lambda _username, _session_id: []
 
     result = await service.get_session("owner", "session-1", page=page, page_size=1)
+    assert result["session"]["display_name"] == "Session title"
+    assert result["session"]["session_id"] == "session-1"
     assert result["total"] == total
     assert result["page"] == page
     assert result["page_size"] == 1

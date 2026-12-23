@@ -2,18 +2,26 @@ import asyncio
 import os
 import re
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any, cast
 
 import telegramify_markdown
-from telegram import ReactionTypeCustomEmoji, ReactionTypeEmoji
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    ReactionTypeCustomEmoji,
+    ReactionTypeEmoji,
+)
 from telegram.constants import ChatAction
-from telegram.error import BadRequest
+from telegram.error import BadRequest, NetworkError, RetryAfter
 from telegram.ext import ExtBot
 
 from astrbot import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
 from astrbot.api.message_components import (
+    ActionRow,
     At,
+    Button,
     File,
     Image,
     Plain,
@@ -22,7 +30,10 @@ from astrbot.api.message_components import (
     Video,
 )
 from astrbot.api.platform import AstrBotMessage, Group, MessageType, PlatformMetadata
-from astrbot.core.utils.metrics import Metric
+from astrbot.core.platform.button_interaction import encode_button_callback
+from astrbot.core.utils.session_lock import SessionLockManager
+
+_group_stream_locks = SessionLockManager()
 
 
 def _is_gif(path: str) -> bool:
@@ -113,7 +124,11 @@ class TelegramPlatformEvent(AstrMessageEvent):
         payload: dict[str, Any],
     ) -> None:
         """按 Telegram 限制切分文本后逐段发送。"""
-        for chunk in cls._split_message(text):
+        chunks = cls._split_message(text)
+        for index, chunk in enumerate(chunks):
+            chunk_payload = dict(payload)
+            if index < len(chunks) - 1:
+                chunk_payload.pop("reply_markup", None)
             try:
                 markdown_text = telegramify_markdown.markdownify(
                     chunk,
@@ -121,13 +136,59 @@ class TelegramPlatformEvent(AstrMessageEvent):
                 await client.send_message(
                     text=markdown_text,
                     parse_mode="MarkdownV2",
-                    **cast(Any, payload),
+                    **cast(Any, chunk_payload),
                 )
             except (ValueError, BadRequest) as e:
                 logger.warning(
                     f"Failed to convert message to Markdown，using normal text: {e!s}"
                 )
-                await client.send_message(text=chunk, **cast(Any, payload))
+                await client.send_message(text=chunk, **cast(Any, chunk_payload))
+
+    @classmethod
+    def _build_inline_keyboard(
+        cls,
+        rows: list[ActionRow],
+    ) -> InlineKeyboardMarkup | None:
+        """Render common button rows as a Telegram inline keyboard.
+
+        Args:
+            rows: Common action rows to render.
+
+        Returns:
+            Telegram markup, or ``None`` when no valid buttons remain.
+        """
+        keyboard: list[list[InlineKeyboardButton]] = []
+        for row in rows:
+            telegram_row: list[InlineKeyboardButton] = []
+            for button in row.buttons:
+                if isinstance(button.action, Button.UrlAction):
+                    telegram_row.append(
+                        InlineKeyboardButton(button.label, url=button.action.url)
+                    )
+                    continue
+
+                if not isinstance(button.action, Button.CallbackAction):
+                    continue
+                callback_data = encode_button_callback(
+                    button.id, button.action.data, expires_at=row.action_expires_at
+                )
+                if len(callback_data.encode("utf-8")) > 64:
+                    logger.warning(
+                        "Skipping Telegram button %r because its callback token "
+                        "exceeds 64 bytes.",
+                        button.id,
+                    )
+                    continue
+                telegram_row.append(
+                    InlineKeyboardButton(
+                        button.label,
+                        callback_data=callback_data,
+                    )
+                )
+            if telegram_row:
+                keyboard.append(telegram_row)
+
+        return InlineKeyboardMarkup(keyboard) if keyboard else None
 
     @classmethod
     async def _send_chat_action(
@@ -274,6 +335,19 @@ class TelegramPlatformEvent(AstrMessageEvent):
     ) -> None:
         image_path = None
 
+        action_rows = [i for i in message.chain if isinstance(i, ActionRow)]
+        reply_markup = None
+        if action_rows:
+            reply_markup = await asyncio.to_thread(
+                cls._build_inline_keyboard, action_rows
+            )
+        renderable_indexes = [
+            index
+            for index, component in enumerate(message.chain)
+            if isinstance(component, (Plain, Image, File, Record, Video))
+        ]
+        last_renderable_index = renderable_indexes[-1] if renderable_indexes else None
+
         has_reply = False
         reply_message_id = None
         at_user_id = None
@@ -294,7 +368,7 @@ class TelegramPlatformEvent(AstrMessageEvent):
         action = cls._get_chat_action_for_chain(message.chain)
         await cls._send_chat_action(client, user_name, action, message_thread_id)
 
-        for i in message.chain:
+        for index, i in enumerate(message.chain):
             payload = {
                 "chat_id": user_name,
             }
@@ -302,6 +376,8 @@ class TelegramPlatformEvent(AstrMessageEvent):
                 payload["reply_to_message_id"] = str(reply_message_id)
             if message_thread_id:
                 payload["message_thread_id"] = message_thread_id
+            if reply_markup is not None and index == last_renderable_index:
+                payload["reply_markup"] = reply_markup
 
             if isinstance(i, Plain):
                 if at_user_id and not at_flag:
@@ -339,6 +415,20 @@ class TelegramPlatformEvent(AstrMessageEvent):
                     caption=getattr(i, "text", None) or None,
                     **cast(Any, payload),
                 )
+
+        if action_rows and last_renderable_index is None:
+            fallback_text = next(
+                (row.fallback_text for row in action_rows if row.fallback_text),
+                "Choose an option:",
+            )
+            payload = {"chat_id": user_name}
+            if reply_markup is not None:
+                payload["reply_markup"] = reply_markup
+            if has_reply:
+                payload["reply_to_message_id"] = str(reply_message_id)
+            if message_thread_id:
+                payload["message_thread_id"] = message_thread_id
+            await cls._send_text_chunks(client, fallback_text, payload)
 
     async def send(self, message: MessageChain) -> None:
         if self.get_message_type() == MessageType.GROUP_MESSAGE:
@@ -613,15 +703,14 @@ class TelegramPlatformEvent(AstrMessageEvent):
             )
         else:
             logger.info("[Telegram] 流式输出: 使用 edit_message_text fallback (群聊)")
-            await self._send_streaming_edit(
-                user_name, message_thread_id, payload, generator
-            )
+            # One stream per bot and destination. The group ID includes the topic.
+            key = f"{self.get_platform_id()}:{self.message_obj.group_id}"
+            async with _group_stream_locks.acquire_lock(key):
+                await self._send_streaming_edit(
+                    user_name, message_thread_id, payload, generator
+                )
 
-        # 内联父类 send_streaming 的副作用（避免传入已消费的 generator）
-        asyncio.create_task(
-            Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name),
-        )
-        self._has_send_oper = True
+        self._record_streaming_send()
 
     async def _send_streaming_draft(
         self,
@@ -734,38 +823,106 @@ class TelegramPlatformEvent(AstrMessageEvent):
         generator,
     ) -> None:
         """使用 send_message + edit_message_text 进行流式推送（群聊 fallback）。"""
+        loop = asyncio.get_running_loop()
+        limit = self.MAX_MESSAGE_LENGTH
         delta = ""
         current_content = ""
         message_id = None
-        last_edit_time = 0  # 上次编辑消息的时间
-        throttle_interval = 0.6  # 编辑消息的间隔时间 (秒)
-        last_chat_action_time = 0  # 上次发送 chat action 的时间
-        chat_action_interval = 0.5  # chat action 的节流间隔 (秒)
+        last_send = None
+        last_edit = 0.0
 
-        # 发送初始 typing 状态
         await self._ensure_typing(user_name, message_thread_id)
-        last_chat_action_time = asyncio.get_running_loop().time()
+        last_action = loop.time()
 
         def _append_text(t: str) -> None:
             nonlocal delta
             delta += t
 
+        async def write(text: str, *, final: bool) -> None:
+            nonlocal current_content, message_id, last_send, last_edit
+            if not text.strip():
+                return
+
+            # Inline code can look identical before and after conversion.
+            # Only opt into MarkdownV2 when there are actual entities.
+            rendered = None
+            if final:
+                core = text.strip()
+                try:
+                    plain, entities = telegramify_markdown.convert(core)
+                    html_stripped = any(
+                        tag not in plain
+                        for tag in re.findall(r"</?[A-Za-z][A-Za-z0-9-]*\b[^>]*>", core)
+                    )
+                    if (
+                        entities
+                        and not html_stripped
+                        and len(plain) + len(text) - len(core) <= limit
+                    ):
+                        md = telegramify_markdown.entities_to_markdownv2(
+                            plain, entities
+                        )
+                        rendered = text.replace(core, md, 1)
+                except Exception as exc:
+                    logger.warning("Telegram Markdown conversion failed: %s", exc)
+
+            if message_id is None and last_send is not None:
+                delay = 1.0 - (loop.time() - last_send)
+                if delay > 0:
+                    await asyncio.sleep(delay)
+
+            retries = 0
+            while True:
+                options = {"parse_mode": "MarkdownV2"} if rendered is not None else {}
+                try:
+                    if message_id is None:
+                        msg = await self.client.send_message(
+                            text=rendered or text, **cast(Any, payload), **options
+                        )
+                        message_id = msg.message_id
+                        last_send = loop.time()
+                    elif text != current_content or rendered is not None:
+                        await self.client.edit_message_text(
+                            text=rendered or text,
+                            chat_id=payload["chat_id"],
+                            message_id=message_id,
+                            **options,
+                        )
+                    break
+                except RetryAfter as exc:
+                    if retries >= 2:
+                        raise
+                    wait = exc.retry_after
+                    await asyncio.sleep(
+                        wait.total_seconds() if isinstance(wait, timedelta) else wait
+                    )
+                except BadRequest as exc:
+                    reason = str(exc).lower().replace("_", " ")
+                    if message_id is not None and "message is not modified" in reason:
+                        break
+                    if rendered is None or not any(
+                        s in reason for s in ("parse", "entity", "too long", "empty")
+                    ):
+                        raise
+                    rendered = None
+                    continue
+                except NetworkError:
+                    # An edit is idempotent. A timed-out send may already be visible.
+                    if message_id is None or retries >= 2:
+                        raise
+                    await asyncio.sleep(0.5 * (2**retries))
+                retries += 1
+
+            last_edit = loop.time()
+            current_content = "" if final else text
+            if final:
+                message_id = None
+
         async for chain in generator:
             if not isinstance(chain, MessageChain):
                 continue
-
             if chain.type == "break":
-                # 分割符
-                if message_id:
-                    try:
-                        await self.client.edit_message_text(
-                            text=delta,
-                            chat_id=payload["chat_id"],
-                            message_id=message_id,
-                        )
-                    except Exception as e:
-                        logger.warning(f"编辑消息失败(streaming-break): {e!s}")
-                message_id = None
+                await write(delta, final=True)
                 delta = ""
                 continue
 
@@ -773,59 +930,20 @@ class TelegramPlatformEvent(AstrMessageEvent):
                 chain, payload, user_name, message_thread_id, _append_text
             )
 
-            # 编辑或发送消息
-            if message_id and len(delta) <= self.MAX_MESSAGE_LENGTH:
-                current_time = asyncio.get_running_loop().time()
-                time_since_last_edit = current_time - last_edit_time
+            # Telegram counts code points for text, UTF-16 units for entities.
+            start = 0
+            while len(delta) - start > limit:
+                await write(delta[start : start + limit], final=True)
+                start += limit
+            delta = delta[start:]
 
-                if time_since_last_edit >= throttle_interval:
-                    current_time = asyncio.get_running_loop().time()
-                    if current_time - last_chat_action_time >= chat_action_interval:
-                        await self._ensure_typing(user_name, message_thread_id)
-                        last_chat_action_time = current_time
-                    try:
-                        await self.client.edit_message_text(
-                            text=delta,
-                            chat_id=payload["chat_id"],
-                            message_id=message_id,
-                        )
-                        current_content = delta
-                    except Exception as e:
-                        logger.warning(f"编辑消息失败(streaming): {e!s}")
-                    last_edit_time = asyncio.get_running_loop().time()
-            else:
-                current_time = asyncio.get_running_loop().time()
-                if current_time - last_chat_action_time >= chat_action_interval:
-                    await self._ensure_typing(user_name, message_thread_id)
-                    last_chat_action_time = current_time
-                try:
-                    msg = await self.client.send_message(
-                        text=delta, **cast(Any, payload)
-                    )
-                    current_content = delta
-                except Exception as e:
-                    logger.warning(f"发送消息失败(streaming): {e!s}")
-                message_id = msg.message_id
-                last_edit_time = asyncio.get_running_loop().time()
+            if not delta.strip() or delta == current_content:
+                continue
+            if message_id is not None and loop.time() - last_edit < 0.6:
+                continue
+            if loop.time() - last_action >= 0.5:
+                await self._ensure_typing(user_name, message_thread_id)
+                last_action = loop.time()
+            await write(delta, final=False)
 
-        try:
-            if delta and current_content != delta:
-                try:
-                    markdown_text = telegramify_markdown.markdownify(
-                        delta,
-                    )
-                    await self.client.edit_message_text(
-                        text=markdown_text,
-                        chat_id=payload["chat_id"],
-                        message_id=message_id,
-                        parse_mode="MarkdownV2",
-                    )
-                except Exception as e:
-                    logger.warning(f"Markdown转换失败，使用普通文本: {e!s}")
-                    await self.client.edit_message_text(
-                        text=delta,
-                        chat_id=payload["chat_id"],
-                        message_id=message_id,
-                    )
-        except Exception as e:
-            logger.warning(f"编辑消息失败(streaming): {e!s}")
+        await write(delta, final=True)

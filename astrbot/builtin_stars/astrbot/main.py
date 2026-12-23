@@ -9,17 +9,17 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.message_components import Image, Json, Plain
 from astrbot.api.provider import LLMResponse, ProviderRequest
 from astrbot.core import logger
+from astrbot.core.agent_input import matches_provider_wake_prefix
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.utils.session_waiter import (
-    FILTERS,
-    USER_SESSIONS,
+    DefaultSessionFilter,
     SessionController,
     SessionWaiter,
-    session_waiter,
 )
 
 from .group_chat_context import GroupChatContext
+from .i18n import MESSAGES
 
 
 def _iter_message_components(event: AstrMessageEvent):
@@ -38,23 +38,35 @@ class Main(star.Star):
                 self.context.astrbot_config_mgr,
                 self.context,
             )
+            context.conversation_manager.on_current_conversation_deleted = (
+                self.group_chat_context.clear_session
+            )
+            context.conversation_manager.on_platform_conversations_deleted = (
+                self.group_chat_context.clear_platform
+            )
         except BaseException as e:
             logger.error(f"group chat context init failed: {e}")
 
-    @filter.event_message_type(filter.EventMessageType.ALL, priority=maxsize)
-    async def handle_session_control_agent(self, event: AstrMessageEvent) -> None:
-        """会话控制代理"""
-        for session_filter in FILTERS:
-            session_id = session_filter.filter(event)
-            if session_id in USER_SESSIONS:
-                await SessionWaiter.trigger(session_id, event)
-                event.stop_event()
+    async def terminate(self) -> None:
+        manager = self.context.conversation_manager
+        if (
+            self.group_chat_context
+            and manager.on_current_conversation_deleted
+            == self.group_chat_context.clear_session
+        ):
+            manager.on_current_conversation_deleted = None
+            manager.on_platform_conversations_deleted = None
 
     @filter.event_message_type(filter.EventMessageType.ALL, priority=maxsize - 1)
     async def handle_empty_mention(self, event: AstrMessageEvent):
         """处理只有一个 @ 或仅有唤醒前缀的消息，并等待用户下一条内容。"""
         try:
-            messages = event.get_messages()
+            # Ignore empty text segments for detection without changing the event.
+            messages = [
+                message
+                for message in event.get_messages()
+                if not (isinstance(message, Comp.Plain) and not message.text.strip())
+            ]
             cfg = self.context.get_config(umo=event.unified_msg_origin)
             p_settings = cfg["platform_settings"]
             wake_prefix = cfg.get("wake_prefix", [])
@@ -74,48 +86,30 @@ class Main(star.Star):
             if not (is_empty_mention or is_wake_prefix_only):
                 return
 
-            if p_settings.get("empty_mention_waiting_need_reply", True):
-                try:
-                    curr_cid = await self.context.conversation_manager.get_curr_conversation_id(
-                        event.unified_msg_origin,
-                    )
-                    conversation = None
+            messages_i18n = MESSAGES["zh-CN"]
 
-                    if curr_cid:
-                        conversation = (
-                            await self.context.conversation_manager.get_conversation(
-                                event.unified_msg_origin,
-                                curr_cid,
-                            )
-                        )
-                    else:
-                        curr_cid = (
-                            await self.context.conversation_manager.new_conversation(
-                                event.unified_msg_origin,
-                                platform_id=event.get_platform_id(),
-                            )
-                        )
+            provider_wake_prefix = cfg.get("provider_settings", {}).get(
+                "wake_prefix", ""
+            )
+            for prefix in wake_prefix:
+                provider_wake_prefix = provider_wake_prefix.removeprefix(prefix)
+            should_reply = p_settings.get(
+                "empty_mention_waiting_need_reply", True
+            ) and matches_provider_wake_prefix(event, provider_wake_prefix)
+            prepare_group_context = (
+                should_reply
+                and self.group_chat_context is not None
+                and cfg["provider_ltm_settings"]["group_icl_enable"]
+                and event.get_message_type() == MessageType.GROUP_MESSAGE
+            )
+            group_context_recorded = False
+            pending_follow_up: AstrMessageEvent | None = None
 
-                    yield event.request_llm(
-                        prompt=(
-                            "注意，你正在社交媒体上中与用户进行聊天，用户只是通过@来唤醒你，但并未在这条消息中输入内容，他可能会在接下来一条发送他想发送的内容。"
-                            "你友好地询问用户想要聊些什么或者需要什么帮助，回复要符合人设，不要太过机械化。"
-                            "请注意，你仅需要输出要回复用户的内容，不要输出其他任何东西"
-                        ),
-                        session_id=curr_cid,
-                        contexts=[],
-                        system_prompt="",
-                        conversation=conversation,
-                    )
-                except Exception as e:
-                    logger.error(f"LLM response failed: {e!s}")
-                    yield event.plain_result("想要问什么呢？😄")
-
-            @session_waiter(60)
             async def empty_mention_waiter(
                 controller: SessionController,
                 event: AstrMessageEvent,
             ) -> None:
+                nonlocal pending_follow_up
                 if not event.message_str or not event.message_str.strip():
                     return
                 event.message_obj.message.insert(
@@ -123,17 +117,83 @@ class Main(star.Star):
                     Comp.At(qq=event.get_self_id(), name=event.get_self_id()),
                 )
                 new_event = copy.copy(event)
-                self.context.get_event_queue().put_nowait(new_event)
+                # Let the second pass recognize the mention we just added.
+                new_event.is_wake = False
+                new_event.is_at_or_wake_command = False
+                new_event._extras = dict(event.get_extra())
+                if prepare_group_context:
+                    pending_follow_up = new_event
+                else:
+                    self.context.get_event_queue().put_nowait(new_event)
                 event.stop_event()
                 controller.stop()
 
+            waiter = SessionWaiter(
+                DefaultSessionFilter(), event.unified_msg_origin, False
+            )
             try:
-                await empty_mention_waiter(event)
+                # A queued follow-up can run at the first yield.
+                completion = waiter.start_wait(empty_mention_waiter, timeout=60)
+                if should_reply:
+                    try:
+                        messages_i18n = MESSAGES.get(
+                            await self.context.get_locale(event.unified_msg_origin),
+                            messages_i18n,
+                        )
+                        # Record the mention before letting newer messages through.
+                        if prepare_group_context and self.group_chat_context:
+                            try:
+                                await self.group_chat_context.handle_message(event)
+                                group_context_recorded = True
+                            except Exception as e:
+                                logger.error(f"group chat context: {e}")
+                        curr_cid = await self.context.conversation_manager.get_curr_conversation_id(
+                            event.unified_msg_origin,
+                        )
+                        conversation = None
+
+                        if curr_cid:
+                            conversation = await self.context.conversation_manager.get_conversation(
+                                event.unified_msg_origin,
+                                curr_cid,
+                            )
+                        else:
+                            curr_cid = await self.context.conversation_manager.new_conversation(
+                                event.unified_msg_origin,
+                                platform_id=event.get_platform_id(),
+                            )
+
+                        request = event.request_llm(
+                            prompt=messages_i18n["empty_mention_prompt"],
+                            session_id=curr_cid,
+                            contexts=[],
+                            system_prompt="",
+                            conversation=conversation,
+                        )
+                        if group_context_recorded and self.group_chat_context:
+                            try:
+                                # Take the greeting's history before replaying the
+                                # follow-up, which also uses the group context.
+                                await self.group_chat_context.on_req_llm(event, request)
+                                event.set_extra("_empty_mention_context_prepared", True)
+                            except Exception as e:
+                                logger.error(f"group chat context: {e}")
+                        reply = request
+                    except Exception as e:
+                        logger.error(f"LLM response failed: {e!s}")
+                        reply = event.plain_result(messages_i18n["empty_mention"])
+                    finally:
+                        prepare_group_context = False
+                        if pending_follow_up is not None:
+                            self.context.get_event_queue().put_nowait(pending_follow_up)
+                    yield reply
+                await completion
             except TimeoutError:
                 pass
             except Exception as e:
-                yield event.plain_result("发生错误，请联系管理员: " + str(e))
+                yield event.plain_result(messages_i18n["error"].format(detail=str(e)))
             finally:
+                waiter.close()
                 event.stop_event()
         except Exception as e:
             logger.error("handle_empty_mention error: " + str(e))
@@ -147,8 +207,8 @@ class Main(star.Star):
             or group_context_settings["active_reply"]["enable"]
         )
 
-    @filter.platform_adapter_type(
-        filter.PlatformAdapterType.ALL,
+    @filter.event_message_type(
+        filter.EventMessageType.GROUP_MESSAGE,
         priority=maxsize - 2,
     )
     async def persist_group_message(self, event: AstrMessageEvent) -> None:
@@ -193,7 +253,10 @@ class Main(star.Star):
         except Exception:
             logger.exception("Failed to persist an incoming group message.")
 
-    @filter.platform_adapter_type(filter.PlatformAdapterType.ALL)
+    @filter.event_message_type(
+        filter.EventMessageType.GROUP_MESSAGE,
+        priority=maxsize - 2,
+    )
     async def on_message(self, event: AstrMessageEvent):
         """群聊上下文感知"""
         message_components = _iter_message_components(event)
@@ -240,7 +303,9 @@ class Main(star.Star):
 
                     if not session_curr_cid:
                         logger.error(
-                            "当前未处于对话状态，无法主动回复，请确保 平台设置->会话隔离(unique_session) 未开启，并使用 /new 创建一个会话。",
+                            "No active conversation is available for proactive replies. "
+                            "Disable Isolate Conversation in Config -> Platforms & Messages "
+                            "-> General, then use /new to create a conversation.",
                         )
                         return
 
@@ -329,6 +394,8 @@ class Main(star.Star):
         self, event: AstrMessageEvent, req: ProviderRequest
     ) -> None:
         """在请求 LLM 前注入人格信息、Identifier、时间、回复内容等 System Prompt"""
+        if event.get_extra("_empty_mention_context_prepared", False):
+            return
         if self.group_chat_context and self.group_context_enabled(event):
             try:
                 await self.group_chat_context.on_req_llm(event, req)

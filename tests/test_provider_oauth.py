@@ -39,12 +39,19 @@ def make_session(handler=None, token=None, **kwargs):
             if asyncio.iscoroutine(result):
                 result = await result
             return result
-        return httpx.Response(200, json={
-            "access_token": "new-access", "token_type": "Bearer",
-            "refresh_token": "new-refresh", "expires_in": 3600,
-        })
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "new-access",
+                "token_type": "Bearer",
+                "refresh_token": "new-refresh",
+                "expires_in": 3600,
+            },
+        )
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handle), follow_redirects=True)
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handle), follow_redirects=True
+    )
     config = dict(
         client_id="registered-public-client",
         authorization_endpoint="https://login.example.com/authorize?audience=ai",
@@ -77,9 +84,12 @@ async def test_pkce_exchange_persistence_and_public_url():
         assert query["code_challenge_method"] == ["S256"]
         assert query["scope"] == ["models:read inference"]
         assert "code_verifier" not in query
-        cb = "http://127.0.0.1:9876/callback?" + urlencode({
-            "code": "one-time-code", "state": query["state"][0],
-        })
+        cb = "http://127.0.0.1:9876/callback?" + urlencode(
+            {
+                "code": "one-time-code",
+                "state": query["state"][0],
+            }
+        )
         await session.complete_authorization(cb, owner="admin")
         assert len(calls) == 1
         form = parse_qs(calls[0].content.decode())
@@ -87,7 +97,11 @@ async def test_pkce_exchange_persistence_and_public_url():
         assert form["client_id"] == ["registered-public-client"]
         assert form["redirect_uri"] == ["http://127.0.0.1:9876/callback"]
         verifier = form["code_verifier"][0]
-        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+            .rstrip(b"=")
+            .decode()
+        )
         assert 43 <= len(verifier) <= 128
         assert challenge == query["code_challenge"][0]
         assert verifier not in url
@@ -111,9 +125,15 @@ async def test_wrong_owner_or_state_does_not_consume_login():
         assert len(calls) == 1
 
 
-@pytest.mark.parametrize("suffix", [
-    "&code=duplicate", "#fragment", "&state=duplicate", "&state=",
-])
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "&code=duplicate",
+        "#fragment",
+        "&state=duplicate",
+        "&state=",
+    ],
+)
 async def test_ambiguous_callback_rejected(suffix):
     session, _, calls, client = make_session()
     async with client:
@@ -138,7 +158,9 @@ async def test_expiry_new_attempt_and_cancel(monkeypatch):
             await session.complete_authorization(new, owner="admin")
         cb = await callback(session)
         now = time.monotonic()
-        monkeypatch.setattr("astrbot.core.provider.oauth.time.monotonic", lambda: now + 601)
+        monkeypatch.setattr(
+            "astrbot.core.provider.oauth.time.monotonic", lambda: now + 601
+        )
         with pytest.raises(OAuth2Error, match="expired"):
             await session.complete_authorization(cb, owner="admin")
         assert not calls
@@ -147,7 +169,9 @@ async def test_expiry_new_attempt_and_cancel(monkeypatch):
 async def test_denial_consumes_attempt_without_echoing_provider_text():
     session, _, calls, client = make_session()
     async with client:
-        cb = await callback(session, error="access_denied", error_description="PRIVATE_SECRET")
+        cb = await callback(
+            session, error="access_denied", error_description="PRIVATE_SECRET"
+        )
         with pytest.raises(OAuth2Error, match="denied") as error:
             await session.complete_authorization(cb, owner="admin")
         assert "PRIVATE_SECRET" not in str(error.value)
@@ -156,21 +180,25 @@ async def test_denial_consumes_attempt_without_echoing_provider_text():
         assert not calls
 
 
-@pytest.mark.parametrize("field,value", [
-    ("authorization_endpoint", "http://evil.example/authorize"),
-    ("authorization_endpoint", " https://login.example.com/auth"),
-    ("authorization_endpoint", "https://login.example.com/au\nth"),
-    ("authorization_endpoint", "https://login.example.com/a b"),
-    ("token_endpoint", "https://user:secret@example.com/token"),
-    ("token_endpoint", "https://@example.com/token"),
-    ("token_endpoint", "https://example.com:bad/token"),
-    ("redirect_uri", "https://example.com/callback#fragment"),
-    ("redirect_uri", "https://example.com/callback?state="),
-    ("authorization_endpoint", "https://example.com/authorize?client_id="),
-    ("api_base", "http://127.0.0.1.evil.example/v1"),
-    ("api_base", "https://example.com/v1?api_key=secret"),
-    ("client_id", ""), ("scopes", ("two scopes",)),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("authorization_endpoint", "http://evil.example/authorize"),
+        ("authorization_endpoint", " https://login.example.com/auth"),
+        ("authorization_endpoint", "https://login.example.com/au\nth"),
+        ("authorization_endpoint", "https://login.example.com/a b"),
+        ("token_endpoint", "https://user:secret@example.com/token"),
+        ("token_endpoint", "https://@example.com/token"),
+        ("token_endpoint", "https://example.com:bad/token"),
+        ("redirect_uri", "https://example.com/callback#fragment"),
+        ("redirect_uri", "https://example.com/callback?state="),
+        ("authorization_endpoint", "https://example.com/authorize?client_id="),
+        ("api_base", "http://127.0.0.1.evil.example/v1"),
+        ("api_base", "https://example.com/v1?api_key=secret"),
+        ("client_id", ""),
+        ("scopes", ("two scopes",)),
+    ],
+)
 async def test_invalid_configuration_rejected(field, value):
     with pytest.raises(ValueError):
         make_session(**{field: value})
@@ -184,7 +212,9 @@ async def test_loopback_http_is_allowed(host):
 
 
 async def test_callback_origin_and_fixed_query_are_bound():
-    session, _, calls, client = make_session(redirect_uri="https://ui.example/cb?workspace=one")
+    session, _, calls, client = make_session(
+        redirect_uri="https://ui.example/cb?workspace=one"
+    )
     async with client:
         url = await session.begin_authorization(owner="admin")
         state = parse_qs(urlsplit(url).query)["state"][0]
@@ -197,7 +227,9 @@ async def test_callback_origin_and_fixed_query_are_bound():
             with pytest.raises(OAuth2Error):
                 await session.complete_authorization(url, owner="admin")
         assert not calls
-        await session.complete_authorization(f"https://ui.example/cb?workspace=one&{query}", owner="admin")
+        await session.complete_authorization(
+            f"https://ui.example/cb?workspace=one&{query}", owner="admin"
+        )
 
 
 async def test_concurrent_refresh_is_single_flight_and_rotates():
@@ -214,8 +246,18 @@ async def test_concurrent_refresh_is_single_flight_and_rotates():
 
 async def test_refresh_omission_retains_refresh_but_new_login_does_not():
     def handler(_):
-        return httpx.Response(200, json={"access_token": "new-access", "token_type": "bearer", "expires_in": 3600})
-    session, store, _, client = make_session(handler, token=OAuth2Token("old", "old-refresh", 0))
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "new-access",
+                "token_type": "bearer",
+                "expires_in": 3600,
+            },
+        )
+
+    session, store, _, client = make_session(
+        handler, token=OAuth2Token("old", "old-refresh", 0)
+    )
     async with client:
         await session.get_access_token()
         assert store.token.refresh_token == "old-refresh"
@@ -225,8 +267,13 @@ async def test_refresh_omission_retains_refresh_but_new_login_does_not():
 
 async def test_invalid_grant_clears_credentials_and_does_not_leak_errors():
     def handler(_):
-        return httpx.Response(400, json={"error": "invalid_grant", "error_description": "SECRET_REFRESH"})
-    session, store, calls, client = make_session(handler, token=OAuth2Token("old", "SECRET_REFRESH", 0))
+        return httpx.Response(
+            400, json={"error": "invalid_grant", "error_description": "SECRET_REFRESH"}
+        )
+
+    session, store, calls, client = make_session(
+        handler, token=OAuth2Token("old", "SECRET_REFRESH", 0)
+    )
     async with client:
         with pytest.raises(OAuth2Error, match="sign in again") as error:
             await session.get_access_token()
@@ -240,6 +287,7 @@ async def test_invalid_grant_clears_credentials_and_does_not_leak_errors():
 async def test_transient_refresh_failure_retains_credentials():
     def handler(_):
         return httpx.Response(503, json={"error": "temporary", "secret": "PRIVATE"})
+
     old = OAuth2Token("old", "refresh", 0)
     session, store, calls, client = make_session(handler, token=old)
     async with client:
@@ -250,19 +298,25 @@ async def test_transient_refresh_failure_retains_credentials():
         assert len(calls) == 2
 
 
-@pytest.mark.parametrize("payload", [
-    [], {"access_token": "ok", "token_type": "MAC"},
-    {"access_token": "bad\r\nHeader: value", "token_type": "Bearer"},
-    {"access_token": "", "token_type": "Bearer"},
-    {"access_token": "ok", "token_type": "Bearer", "expires_in": True},
-    {"access_token": "ok", "token_type": "Bearer", "expires_in": -1},
-    {"access_token": "ok", "token_type": "Bearer", "expires_in": "NaN"},
-    {"access_token": "ok", "token_type": "Bearer", "expires_in": "Infinity"},
-    {"access_token": "ok", "token_type": "Bearer", "refresh_token": []},
-    {"access_token": "ok", "token_type": "Bearer", "scope": {}},
-])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [],
+        {"access_token": "ok", "token_type": "MAC"},
+        {"access_token": "bad\r\nHeader: value", "token_type": "Bearer"},
+        {"access_token": "", "token_type": "Bearer"},
+        {"access_token": "ok", "token_type": "Bearer", "expires_in": True},
+        {"access_token": "ok", "token_type": "Bearer", "expires_in": -1},
+        {"access_token": "ok", "token_type": "Bearer", "expires_in": "NaN"},
+        {"access_token": "ok", "token_type": "Bearer", "expires_in": "Infinity"},
+        {"access_token": "ok", "token_type": "Bearer", "refresh_token": []},
+        {"access_token": "ok", "token_type": "Bearer", "scope": {}},
+    ],
+)
 async def test_invalid_token_payloads_are_rejected(payload):
-    session, store, calls, client = make_session(lambda _: httpx.Response(200, json=payload))
+    session, store, calls, client = make_session(
+        lambda _: httpx.Response(200, json=payload)
+    )
     async with client:
         cb = await callback(session)
         with pytest.raises(OAuth2Error):
@@ -273,11 +327,14 @@ async def test_invalid_token_payloads_are_rejected(payload):
         assert len(calls) == 1
 
 
-@pytest.mark.parametrize("response", [
-    httpx.Response(302, headers={"location": "https://evil.example/token"}),
-    httpx.Response(200, content=b"x" * 65537),
-    httpx.Response(500, text="PRIVATE_ACCESS_TOKEN"),
-])
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(302, headers={"location": "https://evil.example/token"}),
+        httpx.Response(200, content=b"x" * 65537),
+        httpx.Response(500, text="PRIVATE_ACCESS_TOKEN"),
+    ],
+)
 async def test_redirects_large_bodies_and_raw_errors_are_not_exposed(response):
     session, _, calls, client = make_session(lambda _: response)
     async with client:
@@ -290,6 +347,7 @@ async def test_redirects_large_bodies_and_raw_errors_are_not_exposed(response):
 async def test_transport_error_is_sanitized():
     def handler(_):
         raise httpx.ConnectError("PRIVATE_ACCESS_TOKEN")
+
     session, _, _, client = make_session(handler)
     async with client:
         with pytest.raises(OAuth2Error) as error:
@@ -322,11 +380,15 @@ async def test_close_retains_store_but_blocks_old_transport():
         await session.close()
         assert store.token.access_token == "existing"
         with pytest.raises(OAuth2Error, match="closed"):
-            await session.authorize_request(httpx.Request("GET", "https://api.example.com/v1/models"))
+            await session.authorize_request(
+                httpx.Request("GET", "https://api.example.com/v1/models")
+            )
 
 
 @pytest.mark.parametrize("failure", [RuntimeError, asyncio.CancelledError])
-@pytest.mark.parametrize("operation", ["refresh", "login", "disconnect", "invalid_grant"])
+@pytest.mark.parametrize(
+    "operation", ["refresh", "login", "disconnect", "invalid_grant"]
+)
 async def test_failed_storage_never_reuses_old_credentials(failure, operation):
     async def fail(token):
         raise failure("PRIVATE_REFRESH_TOKEN")
@@ -338,15 +400,20 @@ async def test_failed_storage_never_reuses_old_credentials(failure, operation):
     old = OAuth2Token("old", "refresh", 0 if expired else None)
     session, store, calls, client = make_session(
         invalid_grant if operation == "invalid_grant" else None,
-        token=old, save_token=fail,
+        token=old,
+        save_token=fail,
     )
     async with client:
         if not expired:
             assert await session.get_access_token() == "old"
-        expected = asyncio.CancelledError if failure is asyncio.CancelledError else OAuth2Error
+        expected = (
+            asyncio.CancelledError if failure is asyncio.CancelledError else OAuth2Error
+        )
         with pytest.raises(expected) as error:
             if operation == "login":
-                await session.complete_authorization(await callback(session), owner="admin")
+                await session.complete_authorization(
+                    await callback(session), owner="admin"
+                )
             elif operation == "disconnect":
                 await session.disconnect()
             else:
@@ -371,13 +438,18 @@ async def test_load_error_is_sanitized():
         assert "PRIVATE_REFRESH_TOKEN" not in str(error.value)
 
 
-@pytest.mark.parametrize("url", [
-    "https://evil.example/v1/models", "http://api.example.com/v1/models",
-    "https://api.example.com:444/v1/models", "https://api.example.com/v10/models",
-    "https://api.example.com/other",
-    "https://api.example.com/v1/%2e%2e/admin",
-    "https://api.example.com/v1/%5c..%5cadmin",
-])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.example/v1/models",
+        "http://api.example.com/v1/models",
+        "https://api.example.com:444/v1/models",
+        "https://api.example.com/v10/models",
+        "https://api.example.com/other",
+        "https://api.example.com/v1/%2e%2e/admin",
+        "https://api.example.com/v1/%5c..%5cadmin",
+    ],
+)
 async def test_auth_hook_refuses_other_resources_before_loading_credentials(url):
     session, store, _, client = make_session(token=OAuth2Token("private"))
     async with client:
@@ -391,37 +463,52 @@ async def test_auth_hook_refuses_other_resources_before_loading_credentials(url)
 async def test_auth_hook_covers_redirects_and_never_replays_401():
     session, _, _, client = make_session(token=OAuth2Token("private"))
     requests = []
+
     def handler(request):
         requests.append(request)
         assert request.headers["Authorization"] == "Bearer private"
         return httpx.Response(302, headers={"location": "https://evil.example/collect"})
-    async with client, httpx.AsyncClient(
-        transport=httpx.MockTransport(handler), follow_redirects=True,
-        event_hooks={"request": [session.authorize_request]},
-    ) as resource_client:
+
+    async with (
+        client,
+        httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            follow_redirects=True,
+            event_hooks={"request": [session.authorize_request]},
+        ) as resource_client,
+    ):
         with pytest.raises(OAuth2Error, match="outside"):
             await resource_client.get("https://api.example.com/v1/models")
         assert len(requests) == 1
     session, _, _, client = make_session(token=OAuth2Token("private"))
     requests.clear()
+
     def unauthorized(request):
         requests.append(request)
         return httpx.Response(401)
-    async with client, httpx.AsyncClient(
-        transport=httpx.MockTransport(unauthorized),
-        event_hooks={"request": [session.authorize_request]},
-    ) as resource_client:
-        assert (await resource_client.post("https://api.example.com/v1/chat/completions")).status_code == 401
+
+    async with (
+        client,
+        httpx.AsyncClient(
+            transport=httpx.MockTransport(unauthorized),
+            event_hooks={"request": [session.authorize_request]},
+        ) as resource_client,
+    ):
+        assert (
+            await resource_client.post("https://api.example.com/v1/chat/completions")
+        ).status_code == 401
         assert len(requests) == 1
 
 
 async def test_cancelled_exchange_cannot_be_replayed():
     started = asyncio.Event()
     release = asyncio.Event()
+
     async def handler(_):
         started.set()
         await release.wait()
         return httpx.Response(200, json={})
+
     session, _, calls, client = make_session(handler)
     async with client:
         cb = await callback(session)
@@ -437,11 +524,18 @@ async def test_cancelled_exchange_cannot_be_replayed():
 
 async def test_logout_serializes_with_refresh():
     started, release = asyncio.Event(), asyncio.Event()
+
     async def handler(_):
         started.set()
         await release.wait()
-        return httpx.Response(200, json={"access_token": "new", "token_type": "Bearer", "expires_in": 3600})
-    session, store, _, client = make_session(handler, token=OAuth2Token("old", "refresh", 0))
+        return httpx.Response(
+            200,
+            json={"access_token": "new", "token_type": "Bearer", "expires_in": 3600},
+        )
+
+    session, store, _, client = make_session(
+        handler, token=OAuth2Token("old", "refresh", 0)
+    )
     async with client:
         refreshing = asyncio.create_task(session.get_access_token())
         await started.wait()
@@ -488,32 +582,76 @@ async def test_real_openai_sdk_discovery_chat_and_stream_use_current_bearer():
         requests.append(request)
         assert request.headers["Authorization"] == "Bearer new-access"
         if request.url.path == "/v1/models":
-            return httpx.Response(200, json={
-                "object": "list", "data": [{"id": "example-model", "object": "model", "created": 0, "owned_by": "example"}],
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": [
+                        {
+                            "id": "example-model",
+                            "object": "model",
+                            "created": 0,
+                            "owned_by": "example",
+                        }
+                    ],
+                },
+            )
         payload = json.loads(request.content)
         if payload.get("stream"):
-            chunk = {"id": "s1", "object": "chat.completion.chunk", "created": 0, "model": "example-model", "choices": [{"index": 0, "delta": {"content": "hello"}, "finish_reason": None}]}
-            return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
-        return httpx.Response(200, json={
-            "id": "c1", "object": "chat.completion", "created": 0, "model": "example-model",
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": "hello"}, "finish_reason": "stop"}],
-        })
+            chunk = {
+                "id": "s1",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": "example-model",
+                "choices": [
+                    {"index": 0, "delta": {"content": "hello"}, "finish_reason": None}
+                ],
+            }
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/event-stream"},
+                content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n",
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "c1",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "example-model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "hello"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
 
-    async with token_client, AsyncOpenAI(
-        api_key="oauth-managed",
-        base_url="https://api.example.com/v1",
-        max_retries=0,
-        http_client=httpx.AsyncClient(
-            transport=httpx.MockTransport(resource),
-            event_hooks={"request": [session.authorize_request]},
-            follow_redirects=False,
-        ),
-    ) as sdk:
+    async with (
+        token_client,
+        AsyncOpenAI(
+            api_key="oauth-managed",
+            base_url="https://api.example.com/v1",
+            max_retries=0,
+            http_client=httpx.AsyncClient(
+                transport=httpx.MockTransport(resource),
+                event_hooks={"request": [session.authorize_request]},
+                follow_redirects=False,
+            ),
+        ) as sdk,
+    ):
         assert (await sdk.models.list()).data[0].id == "example-model"
-        result = await sdk.chat.completions.create(model="example-model", messages=[{"role": "user", "content": "hi"}])
+        result = await sdk.chat.completions.create(
+            model="example-model", messages=[{"role": "user", "content": "hi"}]
+        )
         assert result.choices[0].message.content == "hello"
-        stream = await sdk.chat.completions.create(model="example-model", messages=[{"role": "user", "content": "hi"}], stream=True)
+        stream = await sdk.chat.completions.create(
+            model="example-model",
+            messages=[{"role": "user", "content": "hi"}],
+            stream=True,
+        )
         assert [chunk.choices[0].delta.content async for chunk in stream] == ["hello"]
         assert sdk.api_key == "oauth-managed"
         assert len(token_requests) == 1

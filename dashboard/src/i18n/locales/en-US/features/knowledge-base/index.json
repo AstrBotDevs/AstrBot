@@ -13,8 +13,7 @@
     "sessionConfig": "Session Config",
     "initError": "Initialization Failed",
     "retry": "Retry",
-    "noDescription": "No description",
-    "switchLegacy": "Switch to legacy knowledge base"
+    "noDescription": "No description"
   },
   "card": {
     "edit": "Edit",
@@ -37,6 +36,7 @@
     "cancel": "Cancel",
     "submit": "Create",
     "nameRequired": "Please enter knowledge base name",
+    "embeddingModelRequired": "Please select an embedding model",
     "nameChangeHint": "If you change the knowledge base name later, update it in the configuration file as well.",
     "embeddingLockedHint": "The embedding model cannot be changed after selection. Create a new knowledge base to use a different model."
   },

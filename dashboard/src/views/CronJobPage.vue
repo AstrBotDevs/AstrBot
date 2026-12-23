@@ -65,19 +65,24 @@
                 clearable
                 hide-details
               />
-              <v-autocomplete
-                v-model="selectedUmoFilter"
-                :items="jobUmoFilterOptions"
-                item-title="label"
-                item-value="value"
-                :label="tm('filters.umo')"
-                prepend-inner-icon="mdi-send-outline"
-                variant="solo-filled"
-                density="compact"
-                clearable
-                hide-details
-                :no-data-text="tm('filters.noUmos')"
-              />
+              <div class="d-flex align-center ga-2">
+                <UmoSelector
+                  :model-value="selectedUmoFilter === NO_DELIVERY_TARGET_FILTER ? '' : selectedUmoFilter || ''"
+                  :items="jobUmos"
+                  :allow-manual="false"
+                  :label="tm('filters.umo')"
+                  class="flex-grow-1"
+                  @update:model-value="value => selectedUmoFilter = String(value || '')"
+                />
+                <v-checkbox
+                  v-if="jobs.some(job => !getJobSession(job))"
+                  :model-value="selectedUmoFilter === NO_DELIVERY_TARGET_FILTER"
+                  :label="tm('filters.noDeliveryTarget')"
+                  hide-details
+                  density="compact"
+                  @update:model-value="value => selectedUmoFilter = value ? NO_DELIVERY_TARGET_FILTER : ''"
+                />
+              </div>
             </div>
 
             <div v-if="!sortedJobs.length" class="text-center pa-8">
@@ -365,54 +370,7 @@
                   />
                 </div>
 
-                <v-autocomplete
-                  v-model="newJob.session"
-                  :items="availableUmos"
-                  :loading="loadingUmos"
-                  :label="tm('form.session')"
-                  variant="outlined"
-                  density="comfortable"
-                  clearable
-                  hide-details
-                  :no-data-text="tm('form.noUmos')"
-                  @focus="loadUmos()"
-                >
-                  <template #item="{ props, item }">
-                    <v-list-item v-bind="props">
-                      <template #title>
-                        <UmoDisplay
-                          v-bind="getUmoDisplayProps(item.raw)"
-                          compact
-                          :show-info="false"
-                          :show-platform="false"
-                        />
-                      </template>
-                      <template #append>
-                        <v-chip
-                          v-if="getUmoInfo(item.raw).platform"
-                          size="x-small"
-                          :color="
-                            getPlatformColor(getUmoInfo(item.raw).platform)
-                          "
-                          class="cron-umo-platform"
-                        >
-                          {{ getUmoInfo(item.raw).platform }}
-                        </v-chip>
-                      </template>
-                    </v-list-item>
-                  </template>
-                  <template #selection="{ item }">
-                    <v-chip
-                      v-if="item && getUmoSelectionText(item.raw)"
-                      size="small"
-                      variant="tonal"
-                      color="primary"
-                      class="umo-selection-chip"
-                    >
-                      {{ getUmoSelectionText(item.raw) }}
-                    </v-chip>
-                  </template>
-                </v-autocomplete>
+                <UmoSelector v-model="newJob.session" :label="tm('form.session')" />
               </div>
             </v-card-text>
             <v-card-actions class="justify-end px-5 pb-5">
@@ -438,11 +396,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useTheme } from "vuetify";
-import { botApi, cronApi, sessionApi } from "@/api/v1";
+import { botApi, cronApi } from "@/api/v1";
 import { useModuleI18n } from "@/i18n/composables";
 import OutlinedActionListItem from "@/components/shared/OutlinedActionListItem.vue";
 import StyledMenu from "@/components/shared/StyledMenu.vue";
-import UmoDisplay from "@/components/shared/UmoDisplay.vue";
+import UmoSelector from "@/components/shared/UmoSelector.vue";
 
 const { tm } = useModuleI18n("features/cron");
 const theme = useTheme();
@@ -455,13 +413,11 @@ const selectedUmoFilter = ref<string | null>(null);
 const proactivePlatforms = ref<
   { id: string; name: string; display_name?: string }[]
 >([]);
-const availableUmos = ref<string[]>([]);
-const availableUmoInfoMap = ref<Record<string, UmoInfo>>({});
-const loadingUmos = ref(false);
 const platformDialog = ref(false);
 const createDialog = ref(false);
 const creating = ref(false);
 const editingJobId = ref("");
+let originalPayload: Record<string, unknown> = {};
 const runningJobIds = ref(new Set<string>());
 const NO_DELIVERY_TARGET_FILTER = "__astrbot_no_delivery_target__";
 type ScheduleMode =
@@ -472,16 +428,11 @@ type ScheduleMode =
   | "monthly"
   | "cron";
 type IntervalUnit = "minutes" | "hours" | "days";
-type UmoInfo = {
-  umo: string;
-  platform?: string;
-  message_type?: string;
-  session_id?: string;
-  auto_name?: string;
-  user_alias?: string;
-  display_name?: string;
+const INTERVAL_UNIT_SECONDS: Record<IntervalUnit, number> = {
+  minutes: 60,
+  hours: 3600,
+  days: 86400,
 };
-
 const newJob = ref({
   schedule_mode: "once" as ScheduleMode,
   name: "",
@@ -502,19 +453,7 @@ const newJob = ref({
 
 const snackbar = ref({ show: false, message: "", color: "success" });
 
-const jobUmoFilterOptions = computed(() => [
-  ...(jobs.value.some((job) => !getJobSession(job))
-    ? [
-        {
-          label: tm("filters.noDeliveryTarget"),
-          value: NO_DELIVERY_TARGET_FILTER,
-        },
-      ]
-    : []),
-  ...Array.from(new Set(jobs.value.map(getJobSession).filter(Boolean)))
-    .sort((a, b) => a.localeCompare(b))
-    .map((umo) => ({ label: umo, value: umo })),
-]);
+const jobUmos = computed(() => [...new Set(jobs.value.map(getJobSession).filter(Boolean))]);
 
 const filteredJobs = computed(() => {
   const query = taskSearch.value.trim().toLowerCase();
@@ -648,6 +587,16 @@ function scheduleProductLabel(item: any): string {
   if (item.run_once) {
     return tm("card.onceAt", { time: formatTime(item.run_at) });
   }
+  if (item.interval_seconds != null) {
+    const seconds = Number(item.interval_seconds);
+    if (seconds % 86400 === 0) {
+      return tm("card.everyDays", { count: seconds / 86400 });
+    }
+    if (seconds % 3600 === 0) {
+      return tm("card.everyHours", { count: seconds / 3600 });
+    }
+    return tm("card.everyMinutes", { count: seconds / 60 });
+  }
 
   const cron = String(item.cron_expression || "").trim();
   const parts = cron.split(/\s+/);
@@ -656,39 +605,6 @@ function scheduleProductLabel(item: any): string {
   }
 
   const [minute, hour, dayOfMonth, month, dayOfWeek] = parts;
-  const minuteInterval = /^\*\/(\d+)$/.exec(minute);
-  if (
-    minuteInterval &&
-    hour === "*" &&
-    dayOfMonth === "*" &&
-    month === "*" &&
-    dayOfWeek === "*"
-  ) {
-    return tm("card.everyMinutes", { count: Number(minuteInterval[1]) });
-  }
-
-  const hourInterval = /^\*\/(\d+)$/.exec(hour);
-  if (
-    minute === "0" &&
-    hourInterval &&
-    dayOfMonth === "*" &&
-    month === "*" &&
-    dayOfWeek === "*"
-  ) {
-    return tm("card.everyHours", { count: Number(hourInterval[1]) });
-  }
-
-  const dayInterval = /^\*\/(\d+)$/.exec(dayOfMonth);
-  if (
-    minute === "0" &&
-    hour === "0" &&
-    dayInterval &&
-    month === "*" &&
-    dayOfWeek === "*"
-  ) {
-    return tm("card.everyDays", { count: Number(dayInterval[1]) });
-  }
-
   const minuteNumber = Number(minute);
   const hourNumber = Number(hour);
   const dayOfMonthNumber = Number(dayOfMonth);
@@ -737,88 +653,6 @@ function weekdayText(value: number): string {
   return tm(`form.weekdays.${keyMap[value]}`);
 }
 
-function parseUmoInfo(umo: string): UmoInfo {
-  const parts = umo.split(":");
-  return {
-    umo,
-    platform: parts[0] || "",
-    message_type: parts[1] || "",
-    session_id: parts.slice(2).join(":") || umo,
-    auto_name: "",
-    user_alias: "",
-    display_name: umo,
-  };
-}
-
-function mergeUmoInfos(infos: UmoInfo[] = []) {
-  const next = { ...availableUmoInfoMap.value };
-  for (const info of infos) {
-    if (info?.umo) {
-      next[info.umo] = { ...(next[info.umo] || {}), ...info };
-    }
-  }
-  availableUmoInfoMap.value = next;
-}
-
-function getUmoInfo(umo: string): UmoInfo {
-  return availableUmoInfoMap.value[umo] || parseUmoInfo(umo);
-}
-
-function getUmoDisplayProps(umo: string) {
-  const info = getUmoInfo(umo);
-  return {
-    umo,
-    platform: info.platform || "",
-    messageType: info.message_type || "",
-    sessionId: info.session_id || "",
-    autoName: info.auto_name || "",
-    userAlias: info.user_alias || "",
-  };
-}
-
-function getPlatformColor(platform = "") {
-  const colors: Record<string, string> = {
-    aiocqhttp: "blue",
-    qq_official: "purple",
-    telegram: "light-blue",
-    discord: "indigo",
-    webchat: "orange",
-  };
-  return colors[platform] || "grey";
-}
-
-function getUmoSelectionText(value?: string | null): string {
-  if (!value) return "";
-  const info = getUmoInfo(value);
-  const aliasName = info.user_alias || "";
-  const autoName = info.auto_name || "";
-  if (aliasName && autoName && aliasName !== autoName) {
-    return `${aliasName}（${autoName}）`;
-  }
-  return aliasName || autoName || value || info.display_name || "";
-}
-
-async function loadUmos(force = false) {
-  if (loadingUmos.value || (!force && availableUmos.value.length)) return;
-  loadingUmos.value = true;
-  try {
-    const res = await sessionApi.activeUmos();
-    if (res.data.status === "ok") {
-      const loadedUmos = Array.isArray(res.data.data?.umos)
-        ? res.data.data.umos
-        : [];
-      mergeUmoInfos(res.data.data?.umo_infos || []);
-      availableUmos.value = Array.from(
-        new Set([...availableUmos.value, ...loadedUmos]),
-      );
-    }
-  } catch {
-    // The field remains editable through free search only when a UMO list is available.
-  } finally {
-    loadingUmos.value = false;
-  }
-}
-
 async function loadJobs() {
   loading.value = true;
   try {
@@ -829,9 +663,6 @@ async function loadJobs() {
         ...job,
         session: job?.payload?.session || job?.session || "",
       }));
-      mergeUmoInfos(
-        jobs.value.map(getJobSession).filter(Boolean).map(parseUmoInfo),
-      );
     } else {
       toast(res.data.message || tm("messages.loadFailed"), "error");
     }
@@ -913,7 +744,6 @@ function openCreate() {
   editingJobId.value = "";
   resetNewJob();
   createDialog.value = true;
-  loadUmos();
 }
 
 function toDatetimeLocalValue(value: any): string {
@@ -954,10 +784,6 @@ function resetNewJob() {
 function openEdit(job: any) {
   editingJobId.value = job.job_id;
   const schedule = readScheduleFromJob(job);
-  if (job.session && !availableUmos.value.includes(job.session)) {
-    availableUmos.value = [job.session, ...availableUmos.value];
-    mergeUmoInfos([parseUmoInfo(job.session)]);
-  }
   newJob.value = {
     schedule_mode: schedule.schedule_mode,
     name: job.name || "",
@@ -975,8 +801,8 @@ function openEdit(job: any) {
     timezone: job.timezone || "",
     enabled: job.enabled !== false,
   };
+  originalPayload = buildPayload();
   createDialog.value = true;
-  loadUmos(true);
 }
 
 function parseTimeParts(
@@ -1007,16 +833,6 @@ function isCronTime(minute: number, hour: number): boolean {
 
 function buildCronExpression(): string {
   const mode = newJob.value.schedule_mode;
-  if (mode === "interval") {
-    const value = Math.max(1, Number(newJob.value.interval_value || 1));
-    if (newJob.value.interval_unit === "minutes") {
-      return `*/${Math.min(value, 59)} * * * *`;
-    }
-    if (newJob.value.interval_unit === "hours") {
-      return `0 */${Math.min(value, 23)} * * *`;
-    }
-    return `0 0 */${Math.min(value, 31)} * *`;
-  }
   if (mode === "daily") {
     const time = parseTimeParts(newJob.value.daily_time);
     if (!time) return "";
@@ -1055,6 +871,19 @@ function readScheduleFromJob(job: any) {
   if (job.run_once) {
     return { ...fallback, schedule_mode: "once" as ScheduleMode };
   }
+  if (job.interval_seconds != null) {
+    const seconds = Number(job.interval_seconds);
+    const unit: IntervalUnit = seconds % 86400 === 0
+      ? "days"
+      : seconds % 3600 === 0 ? "hours" : "minutes";
+    const divisor = INTERVAL_UNIT_SECONDS[unit];
+    return {
+      ...fallback,
+      schedule_mode: "interval" as ScheduleMode,
+      interval_value: seconds / divisor,
+      interval_unit: unit,
+    };
+  }
 
   const cron = String(job.cron_expression || "").trim();
   const parts = cron.split(/\s+/);
@@ -1071,54 +900,6 @@ function readScheduleFromJob(job: any) {
   const time = hasCronTime
     ? `${padTimePart(hourNumber)}:${padTimePart(minuteNumber)}`
     : "09:00";
-
-  const minuteInterval = /^\*\/(\d+)$/.exec(minute);
-  if (
-    minuteInterval &&
-    hour === "*" &&
-    dayOfMonth === "*" &&
-    month === "*" &&
-    dayOfWeek === "*"
-  ) {
-    return {
-      ...fallback,
-      schedule_mode: "interval" as ScheduleMode,
-      interval_value: Number(minuteInterval[1]),
-      interval_unit: "minutes" as IntervalUnit,
-    };
-  }
-
-  const hourInterval = /^\*\/(\d+)$/.exec(hour);
-  if (
-    minute === "0" &&
-    hourInterval &&
-    dayOfMonth === "*" &&
-    month === "*" &&
-    dayOfWeek === "*"
-  ) {
-    return {
-      ...fallback,
-      schedule_mode: "interval" as ScheduleMode,
-      interval_value: Number(hourInterval[1]),
-      interval_unit: "hours" as IntervalUnit,
-    };
-  }
-
-  const dayInterval = /^\*\/(\d+)$/.exec(dayOfMonth);
-  if (
-    minute === "0" &&
-    hour === "0" &&
-    dayInterval &&
-    month === "*" &&
-    dayOfWeek === "*"
-  ) {
-    return {
-      ...fallback,
-      schedule_mode: "interval" as ScheduleMode,
-      interval_value: Number(dayInterval[1]),
-      interval_unit: "days" as IntervalUnit,
-    };
-  }
 
   if (hasCronTime && dayOfMonth === "*" && month === "*" && dayOfWeek === "*") {
     return {
@@ -1165,12 +946,18 @@ function readScheduleFromJob(job: any) {
 
 function buildPayload() {
   const runOnce = newJob.value.schedule_mode === "once";
-  const cronExpression = runOnce ? "" : buildCronExpression();
+  const isInterval = newJob.value.schedule_mode === "interval";
+  const cronExpression = runOnce || isInterval ? "" : buildCronExpression();
+  const intervalSeconds = isInterval
+    ? Number(newJob.value.interval_value) *
+      INTERVAL_UNIT_SECONDS[newJob.value.interval_unit]
+    : null;
   return {
     run_once: runOnce,
     name: newJob.value.name.trim(),
     note: newJob.value.note.trim(),
     cron_expression: cronExpression,
+    interval_seconds: intervalSeconds,
     run_at: runOnce ? toIsoDatetime(newJob.value.run_at) : "",
     session: newJob.value.session,
     timezone: newJob.value.timezone,
@@ -1205,7 +992,9 @@ function validateScheduleFields(): boolean {
     const validUnit = ["minutes", "hours", "days"].includes(
       newJob.value.interval_unit,
     );
-    if (!Number.isInteger(value) || value < 1 || !validUnit) {
+    const seconds = value * INTERVAL_UNIT_SECONDS[newJob.value.interval_unit];
+    if (!Number.isInteger(value) || value < 1 || !validUnit ||
+        !Number.isSafeInteger(seconds) || seconds > 2147483647) {
       toast(tm("messages.intervalRequired"), "warning");
       return false;
     }
@@ -1290,10 +1079,13 @@ async function updateJob() {
 
   creating.value = true;
   try {
-    const payload = {
-      ...buildPayload(),
-      description: newJob.value.note,
-    };
+    // Compare normalized form values so a rename never replays an old schedule.
+    const payload = Object.fromEntries(
+      Object.entries(buildPayload()).filter(
+        ([key, value]) => value !== originalPayload[key],
+      ),
+    );
+    if ("note" in payload) payload.description = payload.note;
     const res = await cronApi.update(editingJobId.value, payload);
     if (res.data.status === "ok") {
       toast(tm("messages.updateSuccess"));
@@ -1425,22 +1217,6 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-.cron-umo-platform {
-  margin-inline-start: 12px;
-  max-width: 96px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.umo-selection-chip {
-  max-width: 100%;
-}
-
-.umo-selection-chip :deep(.v-chip__content) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .list-action-icon-btn {
   color: rgba(var(--v-theme-on-surface), 0.78);

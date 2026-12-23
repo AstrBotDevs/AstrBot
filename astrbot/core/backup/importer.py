@@ -7,20 +7,24 @@
 - 版本匹配时也需要用户确认
 """
 
+import hashlib
+import hmac
 import json
 import os
 import shutil
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select, update
 
 from astrbot.core import logger
 from astrbot.core.config.default import VERSION
 from astrbot.core.db import BaseDatabase
+from astrbot.core.db.po import Attachment
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_data_path,
     get_astrbot_knowledge_base_path,
@@ -30,9 +34,11 @@ from astrbot.core.utils.version_comparator import VersionComparator
 
 # 从共享常量模块导入
 from .constants import (
+    EXCLUDED_MAIN_DB_MODELS,
     KB_METADATA_MODELS,
     MAIN_DB_MODELS,
     get_backup_directories,
+    resolve_safe_kb_dir,
 )
 
 if TYPE_CHECKING:
@@ -242,12 +248,20 @@ class AstrBotImporter:
         main_db: BaseDatabase,
         kb_manager: "KnowledgeBaseManager | None" = None,
         config_path: str = CMD_CONFIG_FILE_PATH,
-        kb_root_dir: str = KB_PATH,
+        kb_root_dir: str | None = None,
     ) -> None:
         self.main_db = main_db
         self.kb_manager = kb_manager
         self.config_path = config_path
-        self.kb_root_dir = kb_root_dir
+        if kb_root_dir is not None:
+            self.kb_root_dir = kb_root_dir
+        else:
+            kb_db_path = getattr(getattr(kb_manager, "kb_db", None), "db_path", None)
+            self.kb_root_dir = (
+                str(Path(kb_db_path).parent)
+                if isinstance(kb_db_path, (str, Path))
+                else get_astrbot_knowledge_base_path()
+            )
 
     def pre_check(self, zip_path: str) -> ImportPreCheckResult:
         """预检查备份文件
@@ -281,18 +295,91 @@ class AstrBotImporter:
                     result.error = f"manifest.json 格式错误: {e}"
                     return result
 
-                # 提取基本信息
+                if not isinstance(manifest, dict):
+                    result.error = "manifest.json 格式错误: 必须为 JSON 对象"
+                    return result
+
                 result.backup_version = manifest.get("astrbot_version", "未知")
                 result.backup_time = manifest.get("exported_at", "未知")
-                result.valid = True
 
-                # 构建备份摘要
+                try:
+                    self._validate_checksums(zf, manifest)
+                    tables = (
+                        {} if manifest.get("tables") is None else manifest["tables"]
+                    )
+                    statistics = (
+                        {}
+                        if manifest.get("statistics") is None
+                        else manifest["statistics"]
+                    )
+                    directories = (
+                        []
+                        if manifest.get("directories") is None
+                        else manifest["directories"]
+                    )
+                    if (
+                        not isinstance(tables, dict)
+                        or not isinstance(statistics, dict)
+                        or not isinstance(directories, list)
+                        or not all(isinstance(d, str) for d in directories)
+                        or len(set(directories)) != len(directories)
+                    ):
+                        raise ValueError(
+                            "manifest.json summary fields have invalid types"
+                        )
+                    if "main_db" in tables and tables["main_db"] is not None:
+                        declared_main = tables["main_db"]
+                        if not isinstance(declared_main, list) or not all(
+                            isinstance(t, str) for t in declared_main
+                        ):
+                            raise ValueError(
+                                "manifest.json tables.main_db must be a list of strings"
+                            )
+
+                    namelist = set(zf.namelist())
+                    kb_stats = statistics.get("kb_metadata")
+                    raw_has_kb = manifest.get("has_knowledge_bases")
+                    raw_has_cfg = manifest.get("has_config")
+                    if raw_has_kb is not None and not isinstance(raw_has_kb, bool):
+                        raise ValueError(
+                            "manifest.json has_knowledge_bases must be boolean"
+                        )
+                    if raw_has_cfg is not None and not isinstance(raw_has_cfg, bool):
+                        raise ValueError("manifest.json has_config must be boolean")
+
+                    has_knowledge_bases = (
+                        raw_has_kb
+                        if raw_has_kb is not None
+                        else bool(tables.get("kb_documents"))
+                        or bool(
+                            isinstance(kb_stats, dict)
+                            and kb_stats.get("knowledge_bases")
+                        )
+                        or any(
+                            n.startswith("databases/kb_")
+                            and n != "databases/kb_metadata.json"
+                            for n in namelist
+                        )
+                    )
+                    has_config = (
+                        raw_has_cfg
+                        if raw_has_cfg is not None
+                        else (
+                            "config/cmd_config.json" in namelist
+                            or "config/mcp_server.json" in namelist
+                        )
+                    )
+                except ValueError as e:
+                    result.error = str(e)
+                    return result
+
                 result.backup_summary = {
-                    "tables": list(manifest.get("tables", {}).keys()),
-                    "has_knowledge_bases": manifest.get("has_knowledge_bases", False),
-                    "has_config": manifest.get("has_config", False),
-                    "directories": manifest.get("directories", []),
+                    "tables": list(tables.keys()),
+                    "has_knowledge_bases": has_knowledge_bases,
+                    "has_config": has_config,
+                    "directories": directories,
                 }
+                result.valid = True
 
                 # 检查版本兼容性
                 version_check = self._check_version_compatibility(result.backup_version)
@@ -366,6 +453,7 @@ class AstrBotImporter:
         zip_path: str,
         mode: str = "replace",  # "replace" 清空后导入
         progress_callback: Any | None = None,
+        on_main_db_imported: Callable[[], None] | None = None,
     ) -> ImportResult:
         """从 ZIP 文件导入所有数据
 
@@ -401,10 +489,44 @@ class AstrBotImporter:
                     result.add_error(f"manifest.json 格式错误: {e}")
                     return result
 
-                # 版本校验
+                # Validate manifest, checksums, and KB metadata before any mutation
+                kb_meta_data: dict[str, list[dict]] | None = None
                 try:
+                    if not isinstance(manifest, dict):
+                        raise ValueError("manifest.json 格式错误: 必须为 JSON 对象")
                     self._validate_version(manifest)
-                except ValueError as e:
+                    self._validate_checksums(zf, manifest)
+                    directories = manifest.get("directories")
+                    if directories is not None and (
+                        not isinstance(directories, list)
+                        or not all(isinstance(d, str) for d in directories)
+                        or len(set(directories)) != len(directories)
+                    ):
+                        raise ValueError(
+                            "manifest.json directories must be a list of unique strings"
+                        )
+                    tables_meta = manifest.get("tables")
+                    if (
+                        isinstance(tables_meta, dict)
+                        and "main_db" in tables_meta
+                        and tables_meta["main_db"] is not None
+                        and (
+                            not isinstance(tables_meta["main_db"], list)
+                            or not all(
+                                isinstance(t, str) for t in tables_meta["main_db"]
+                            )
+                        )
+                    ):
+                        raise ValueError(
+                            "manifest.json tables.main_db must be a list of strings"
+                        )
+                    if (
+                        self.kb_manager
+                        and "databases/kb_metadata.json" in zf.namelist()
+                    ):
+                        kb_meta_data = json.loads(zf.read("databases/kb_metadata.json"))
+                        self._validate_kb_metadata(kb_meta_data)
+                except (ValueError, json.JSONDecodeError) as e:
                     result.add_error(str(e))
                     return result
 
@@ -418,12 +540,29 @@ class AstrBotImporter:
                 try:
                     main_data_content = zf.read("databases/main_db.json")
                     main_data = json.loads(main_data_content)
-
-                    if mode == "replace":
-                        await self._clear_main_db()
-
-                    imported = await self._import_main_database(main_data)
+                    declared_tables = (
+                        manifest.get("tables", {}).get("main_db")
+                        if isinstance(manifest.get("tables"), dict)
+                        else None
+                    )
+                    if mode == "replace" and isinstance(declared_tables, list):
+                        missing = [
+                            t
+                            for t in declared_tables
+                            if (t == "conversations" or t in MAIN_DB_MODELS)
+                            and (not isinstance(main_data, dict) or t not in main_data)
+                        ]
+                        if missing:
+                            raise ValueError(
+                                f"main_db.json is missing manifest-declared tables: {missing}"
+                            )
+                    imported = await self._import_main_database(
+                        main_data,
+                        clear_existing=(mode == "replace"),
+                    )
                     result.imported_tables.update(imported)
+                    if on_main_db_imported is not None:
+                        on_main_db_imported()
                 except DatabaseClearError as e:
                     result.add_error(f"清空主数据库失败: {e}")
                     return result
@@ -435,20 +574,17 @@ class AstrBotImporter:
                     await progress_callback("main_db", 100, 100, "主数据库导入完成")
 
                 # 3. 导入知识库
-                if self.kb_manager and "databases/kb_metadata.json" in zf.namelist():
+                if self.kb_manager and kb_meta_data is not None:
                     if progress_callback:
                         await progress_callback("kb", 0, 100, "正在导入知识库...")
 
                     try:
-                        kb_meta_content = zf.read("databases/kb_metadata.json")
-                        kb_meta_data = json.loads(kb_meta_content)
-
                         if mode == "replace":
                             await self._clear_kb_data()
 
                         await self._import_knowledge_bases(zf, kb_meta_data, result)
                     except Exception as e:
-                        result.add_warning(f"导入知识库失败: {e}")
+                        result.add_error(f"导入知识库失败: {e}")
 
                     if progress_callback:
                         await progress_callback("kb", 100, 100, "知识库导入完成")
@@ -471,6 +607,22 @@ class AstrBotImporter:
                     except Exception as e:
                         result.add_warning(f"导入配置文件失败: {e}")
 
+                if "config/mcp_server.json" in zf.namelist():
+                    try:
+                        mcp_config_path = (
+                            Path(get_astrbot_data_path()) / "mcp_server.json"
+                        )
+                        mcp_config_path.parent.mkdir(parents=True, exist_ok=True)
+                        if mcp_config_path.exists():
+                            shutil.copy2(
+                                mcp_config_path,
+                                mcp_config_path.with_suffix(".json.bak"),
+                            )
+                        mcp_config_path.write_bytes(zf.read("config/mcp_server.json"))
+                        result.imported_files["mcp_config"] = 1
+                    except Exception as e:
+                        result.add_warning(f"Failed to restore MCP configuration: {e}")
+
                 if progress_callback:
                     await progress_callback("config", 100, 100, "配置文件导入完成")
 
@@ -479,7 +631,7 @@ class AstrBotImporter:
                     await progress_callback("attachments", 0, 100, "正在导入附件...")
 
                 attachment_count = await self._import_attachments(
-                    zf, main_data.get("attachments", [])
+                    zf, main_data.get("attachments", []), result
                 )
                 result.imported_files["attachments"] = attachment_count
 
@@ -528,56 +680,285 @@ class AstrBotImporter:
         if version_check["status"] == "minor_diff":
             logger.warning(f"版本差异警告: {version_check['message']}")
 
-    async def _clear_main_db(self) -> None:
+    def _validate_checksums(self, zf: zipfile.ZipFile, manifest: dict) -> None:
+        """Verify archive uniqueness and SHA-256 checksums declared in ``manifest``.
+
+        Duplicate payload member names are rejected (except ``manifest.json``,
+        which upload provenance marking may append).
+
+        Args:
+            zf: Open backup ZIP archive.
+            manifest: Parsed ``manifest.json`` dictionary.
+
+        Raises:
+            ValueError: If duplicate payload members exist, checksum metadata
+                is malformed, a listed entry is missing, or a digest mismatches.
+        """
+        seen_names: set[str] = set()
+        for info in zf.infolist():
+            name = info.filename
+            if name != "manifest.json" and name in seen_names:
+                raise ValueError(f"Backup archive contains duplicate entry: {name}")
+            seen_names.add(name)
+
+        if "checksums" not in manifest or manifest["checksums"] is None:
+            return
+        checksums = manifest["checksums"]
+        if not isinstance(checksums, dict):
+            raise ValueError("Invalid checksums metadata in manifest.json")
+        if not checksums:
+            return
+
+        for archive_path, expected in checksums.items():
+            if not isinstance(archive_path, str) or not isinstance(expected, str):
+                raise ValueError("Invalid checksum entry in manifest.json")
+            algo, sep, expected_hex = expected.partition(":")
+            if sep != ":" or algo.lower() != "sha256" or not expected_hex:
+                raise ValueError(
+                    f"Unsupported checksum format for {archive_path}: {expected}"
+                )
+
+            hasher = hashlib.sha256()
+            try:
+                with zf.open(archive_path) as entry_file:
+                    while chunk := entry_file.read(65536):
+                        hasher.update(chunk)
+            except KeyError as exc:
+                raise ValueError(
+                    f"Backup archive is missing checksummed file: {archive_path}"
+                ) from exc
+
+            if not hmac.compare_digest(hasher.hexdigest(), expected_hex.lower()):
+                raise ValueError(f"Checksum mismatch for {archive_path}")
+
+    def _validate_kb_metadata(self, kb_meta_data: Any) -> None:
+        """Validate KB metadata structure and all referenced ``kb_id`` values.
+
+        Args:
+            kb_meta_data: Parsed ``databases/kb_metadata.json`` payload.
+
+        Raises:
+            ValueError: If the payload structure is invalid or any ``kb_id``
+                cannot be safely resolved as a direct child of ``kb_root_dir``.
+        """
+        if not isinstance(kb_meta_data, dict) or "knowledge_bases" not in kb_meta_data:
+            raise ValueError(
+                "Invalid kb_metadata.json format: expected object with knowledge_bases"
+            )
+
+        kb_root = Path(self.kb_root_dir)
+        seen_kb_ids: set[str] = set()
+        for table_name in KB_METADATA_MODELS:
+            rows = kb_meta_data.get(table_name, [])
+            if not isinstance(rows, list):
+                raise ValueError(f"Invalid KB table {table_name}: expected list")
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise ValueError(
+                        f"Invalid row in KB table {table_name}: expected object"
+                    )
+                kb_id = row.get("kb_id")
+                if table_name == "knowledge_bases":
+                    if resolve_safe_kb_dir(kb_root, kb_id) is None:
+                        raise ValueError(
+                            f"Invalid or unsafe kb_id in knowledge_bases: {kb_id!r}"
+                        )
+                    if kb_id in seen_kb_ids:
+                        raise ValueError(
+                            f"Duplicate kb_id in knowledge_bases: {kb_id!r}"
+                        )
+                    seen_kb_ids.add(kb_id)
+                elif kb_id is not None and resolve_safe_kb_dir(kb_root, kb_id) is None:
+                    raise ValueError(
+                        f"Unsafe kb_id in KB table {table_name}: {kb_id!r}"
+                    )
+
+    async def _clear_main_db(self, session: Any | None = None) -> None:
         """清空主数据库所有表"""
-        async with self.main_db.get_db() as session:
-            async with session.begin():
-                for table_name, model_class in MAIN_DB_MODELS.items():
-                    try:
-                        await session.execute(delete(model_class))
-                        logger.debug(f"已清空表 {table_name}")
-                    except Exception as e:
-                        raise DatabaseClearError(
-                            f"清空表 {table_name} 失败: {e}"
-                        ) from e
+
+        async def _delete_tables(active_session: Any) -> None:
+            # Replace restores also invalidate device trust on the target instance.
+            for table_name, model_class in reversed(
+                (MAIN_DB_MODELS | EXCLUDED_MAIN_DB_MODELS).items()
+            ):
+                try:
+                    await active_session.execute(delete(model_class))
+                    logger.debug(f"已清空表 {table_name}")
+                except Exception as e:
+                    raise DatabaseClearError(f"清空表 {table_name} 失败: {e}") from e
+
+        if session is not None:
+            await _delete_tables(session)
+            return
+
+        async with self.main_db.get_db() as owned_session:
+            async with owned_session.begin():
+                await _delete_tables(owned_session)
 
     async def _clear_kb_data(self) -> None:
-        """清空知识库数据"""
+        """Clear KB metadata and remove active and stale KB storage directories.
+
+        Preserves ``kb.db`` (and SQLite sidecars) as well as unrelated
+        directories under ``kb_root_dir`` that are neither registered in
+        ``kb.db`` nor recognizable KB storage dirs.
+        """
         if not self.kb_manager:
             return
 
-        # 清空知识库元数据表
+        kb_root = Path(self.kb_root_dir)
+        known_kb_ids: set[str] = set()
+
+        # Capture existing KB IDs from kb.db before clearing metadata so
+        # unloaded/failed KBs are also cleaned up on disk.
+        kb_model = KB_METADATA_MODELS["knowledge_bases"]
         async with self.kb_manager.kb_db.get_db() as session:
             async with session.begin():
+                result = await session.execute(select(kb_model.kb_id))
+                for kb_id in result.scalars().all():
+                    if isinstance(kb_id, str):
+                        known_kb_ids.add(kb_id)
                 for table_name, model_class in KB_METADATA_MODELS.items():
-                    try:
-                        await session.execute(delete(model_class))
-                        logger.debug(f"已清空知识库表 {table_name}")
-                    except Exception as e:
-                        logger.warning(f"清空知识库表 {table_name} 失败: {e}")
+                    await session.execute(delete(model_class))
+                    logger.debug(f"已清空知识库表 {table_name}")
 
-        # 删除知识库文件目录
+        # Terminate and delete loaded KB instances first so file handles close.
         for kb_id in list(self.kb_manager.kb_insts.keys()):
-            try:
-                kb_helper = self.kb_manager.kb_insts[kb_id]
-                await kb_helper.terminate()
-                if kb_helper.kb_dir.exists():
-                    shutil.rmtree(kb_helper.kb_dir)
-            except Exception as e:
-                logger.warning(f"清理知识库 {kb_id} 失败: {e}")
+            kb_helper = self.kb_manager.kb_insts[kb_id]
+            await kb_helper.terminate()
+            target_dir = resolve_safe_kb_dir(kb_root, kb_id)
+            if target_dir is not None and target_dir.exists():
+                shutil.rmtree(target_dir)
 
         self.kb_manager.kb_insts.clear()
 
+        # Remove remaining stale/unloaded KB directories without touching
+        # kb.db sidecars or unrelated user folders under kb_root_dir.
+        if kb_root.is_dir():
+            for entry in kb_root.iterdir():
+                if entry.is_symlink() or not entry.is_dir():
+                    continue
+                is_known_kb = entry.name in known_kb_ids
+                has_kb_markers = (entry / "doc.db").is_file() or (
+                    entry / "index.faiss"
+                ).is_file()
+                if is_known_kb or has_kb_markers:
+                    shutil.rmtree(entry)
+
     async def _import_main_database(
-        self, data: dict[str, list[dict]]
+        self,
+        data: dict[str, list[dict]],
+        *,
+        clear_existing: bool = False,
     ) -> dict[str, int]:
         """导入主数据库数据"""
+        if not isinstance(data, dict):
+            raise ValueError("Invalid main_db.json format: expected JSON object")
+
+        recognized_tables = [
+            table_name
+            for table_name in data
+            if table_name == "conversations" or table_name in MAIN_DB_MODELS
+        ]
+        if clear_existing and not recognized_tables:
+            raise ValueError("Invalid main_db.json: no recognized tables found")
+
+        for table_name in recognized_tables:
+            rows = data[table_name]
+            if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+                raise ValueError(
+                    f"Invalid main_db.json table {table_name}: expected list of objects"
+                )
+
         imported: dict[str, int] = {}
+
+        from sqlalchemy import text
+
+        from astrbot.core.db.migration.migra_conversation_events import (
+            linearize_legacy_events,
+            migrate_conversations,
+        )
+        from astrbot.core.db.po import ConversationV2
+
+        if data.get("conversations") and data.get("conversations_v3"):
+            raise ValueError("Backup contains ambiguous V2 and V3 conversations")
+
+        if any("parent_event_id" in row for row in data.get("conversation_events", [])):
+            conversations, events = linearize_legacy_events(
+                data.get("conversations_v3", []), data["conversation_events"]
+            )
+            data = {
+                **data,
+                "conversations_v3": conversations,
+                "conversation_events": events,
+            }
+
+        # A recycled baseline is valid; a missing baseline or an empty message
+        # payload is not. Validate historical targets as well as the active leaf.
+        event_rows = {
+            row["event_id"]: row for row in data.get("conversation_events", [])
+        }
+        baselines = {}
+        latest_context = {}
+        latest_seq = {}
+        for event in sorted(
+            event_rows.values(), key=lambda row: (row["conversation_ref"], row["seq"])
+        ):
+            kind = event["type"]
+            owner = event["conversation_ref"]
+            latest_seq[owner] = event["seq"]
+            if event.get("payload") is None and kind != "context.rebased":
+                raise ValueError("Only a rebase may have a recycled payload")
+            if kind == "context.rebased":
+                baselines[owner] = event["event_id"]
+            # Validate legacy pointers before discarding them. New backups derive
+            # recovery boundaries solely from the ordered rebase events.
+            if "replay_from_event_id" in event and event["replay_from_event_id"] != (
+                baselines.get(owner)
+                if kind in {"message.appended", "context.rebased"}
+                else None
+            ):
+                raise ValueError("Invalid conversation recovery baseline in backup")
+            if kind in {"message.appended", "context.rebased"}:
+                latest_context[owner] = event["event_id"]
+
+        for conv in data.get("conversations_v3", []):
+            baseline_id = baselines.get(conv["id"])
+            if (
+                (
+                    "leaf_event_id" in conv
+                    and conv["leaf_event_id"] != latest_context.get(conv["id"])
+                )
+                or (
+                    "head_seq" in conv
+                    and conv["head_seq"] != latest_seq.get(conv["id"], 0)
+                )
+                or (
+                    "replay_from_event_id" in conv
+                    and conv["replay_from_event_id"] != baseline_id
+                )
+                or (baseline_id and event_rows[baseline_id]["payload"] is None)
+            ):
+                raise ValueError("Invalid current conversation context in backup")
 
         async with self.main_db.get_db() as session:
             async with session.begin():
+                await session.execute(text("BEGIN IMMEDIATE"))
+                await session.execute(text("PRAGMA defer_foreign_keys=ON"))
+                if clear_existing:
+                    await self._clear_main_db(session=session)
+                if "conversations" in data:
+                    connection = await session.connection()
+                    await connection.run_sync(
+                        lambda conn: ConversationV2.__table__.create(
+                            conn, checkfirst=True
+                        )
+                    )
                 for table_name, rows in data.items():
-                    model_class = MAIN_DB_MODELS.get(table_name)
+                    model_class = (
+                        ConversationV2
+                        if table_name == "conversations"
+                        else MAIN_DB_MODELS.get(table_name)
+                    )
                     if not model_class:
                         logger.warning(f"未知的表: {table_name}")
                         continue
@@ -586,16 +967,42 @@ class AstrBotImporter:
                     count = 0
                     for row in normalized_rows:
                         try:
+                            row = dict(row)
+                            if (
+                                table_name == "platform_message_history"
+                                and "llm_checkpoint_id" in row
+                            ):
+                                row["turn_id"] = row.pop("llm_checkpoint_id")
+                            if (
+                                table_name == "webchat_threads"
+                                and "base_checkpoint_id" in row
+                            ):
+                                row["base_event_id"] = row.pop("base_checkpoint_id")
                             # 转换 datetime 字符串为 datetime 对象
                             row = self._convert_datetime_fields(row, model_class)
                             obj = model_class(**row)
                             session.add(obj)
                             count += 1
                         except Exception as e:
+                            if clear_existing or table_name in {
+                                "conversations",
+                                "conversations_v3",
+                                "conversation_events",
+                                "platform_message_history",
+                                "webchat_threads",
+                            }:
+                                raise ValueError(
+                                    f"Invalid backup row in {table_name}: {e}"
+                                ) from e
                             logger.warning(f"导入记录到 {table_name} 失败: {e}")
 
                     imported[table_name] = count
                     logger.debug(f"导入表 {table_name}: {count} 条记录")
+                await session.flush()
+                if "conversations" in data:
+                    await migrate_conversations(
+                        self.main_db.conversation_store, session=session
+                    )
 
         return imported
 
@@ -690,9 +1097,9 @@ class AstrBotImporter:
         if isinstance(value, datetime):
             dt = value
             if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
+                dt = dt.replace(tzinfo=UTC)
             else:
-                dt = dt.astimezone(timezone.utc)
+                dt = dt.astimezone(UTC)
             return dt.isoformat()
         if isinstance(value, str):
             timestamp = value.strip()
@@ -703,9 +1110,9 @@ class AstrBotImporter:
             try:
                 dt = datetime.fromisoformat(timestamp)
                 if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=timezone.utc)
+                    dt = dt.replace(tzinfo=UTC)
                 else:
-                    dt = dt.astimezone(timezone.utc)
+                    dt = dt.astimezone(UTC)
                 return dt.isoformat()
             except ValueError:
                 return None
@@ -742,46 +1149,45 @@ class AstrBotImporter:
                     result.imported_tables[f"kb_{table_name}"] = count
 
         # 2. 导入每个知识库的文档和文件
+        kb_root = Path(self.kb_root_dir)
         for kb_data in kb_meta_data.get("knowledge_bases", []):
             kb_id = kb_data.get("kb_id")
             if not kb_id:
                 continue
 
-            # 创建知识库目录
-            kb_dir = Path(self.kb_root_dir) / kb_id
+            kb_dir = resolve_safe_kb_dir(kb_root, kb_id)
+            if kb_dir is None:
+                raise ValueError(f"Unsafe kb_id in backup: {kb_id!r}")
             kb_dir.mkdir(parents=True, exist_ok=True)
 
             # 导入文档数据
             doc_path = f"databases/kb_{kb_id}/documents.json"
             if doc_path in zf.namelist():
-                try:
-                    doc_content = zf.read(doc_path)
-                    doc_data = json.loads(doc_content)
-
-                    # 导入到文档存储数据库
-                    await self._import_kb_documents(kb_id, doc_data)
-                except Exception as e:
-                    result.add_warning(f"导入知识库 {kb_id} 的文档失败: {e}")
+                doc_content = zf.read(doc_path)
+                doc_data = json.loads(doc_content)
+                await self._import_kb_documents(kb_id, doc_data)
 
             # 导入 FAISS 索引
             faiss_path = f"databases/kb_{kb_id}/index.faiss"
             if faiss_path in zf.namelist():
-                try:
-                    target_path = kb_dir / "index.faiss"
-                    with zf.open(faiss_path) as src, open(target_path, "wb") as dst:
-                        dst.write(src.read())
-                except Exception as e:
-                    result.add_warning(f"导入知识库 {kb_id} 的 FAISS 索引失败: {e}")
+                target_path = kb_dir / "index.faiss"
+                with zf.open(faiss_path) as src, open(target_path, "wb") as dst:
+                    dst.write(src.read())
 
-            # 导入媒体文件
+            # 导入媒体文件（限制在 medias 子目录下）
             media_prefix = f"files/kb_media/{kb_id}/"
+            media_root = kb_dir / "medias"
+            media_root_safe = not media_root.is_symlink() and _validate_path_within(
+                media_root, kb_dir
+            )
             for name in zf.namelist():
                 if name.startswith(media_prefix):
                     try:
                         rel_path = name[len(media_prefix) :]
                         target_path = kb_dir / rel_path
-                        # Validate path is within kb directory (CWE-22)
-                        if not _validate_path_within(target_path, kb_dir):
+                        if not media_root_safe or not _validate_path_within(
+                            target_path, media_root
+                        ):
                             logger.warning(f"媒体文件路径越界，已跳过: {target_path}")
                             continue
                         target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -797,7 +1203,10 @@ class AstrBotImporter:
         """导入知识库文档到向量数据库"""
         from astrbot.core.db.vec_db.faiss_impl.document_storage import DocumentStorage
 
-        kb_dir = Path(self.kb_root_dir) / kb_id
+        kb_root = Path(self.kb_root_dir)
+        kb_dir = resolve_safe_kb_dir(kb_root, kb_id)
+        if kb_dir is None:
+            raise ValueError(f"Unsafe kb_id: {kb_id!r}")
         doc_db_path = kb_dir / "doc.db"
 
         # 初始化文档存储
@@ -807,14 +1216,21 @@ class AstrBotImporter:
         try:
             documents = doc_data.get("documents", [])
             for doc in documents:
-                try:
-                    await doc_storage.insert_document(
-                        doc_id=doc.get("doc_id", ""),
-                        text=doc.get("text", ""),
-                        metadata=json.loads(doc.get("metadata", "{}")),
-                    )
-                except Exception as e:
-                    logger.warning(f"导入文档块失败: {e}")
+                raw_meta = doc.get("metadata")
+                metadata = (
+                    json.loads(raw_meta)
+                    if isinstance(raw_meta, str)
+                    else raw_meta
+                    if isinstance(raw_meta, dict)
+                    else {}
+                )
+                await doc_storage.insert_document(
+                    doc_id=doc.get("doc_id", ""),
+                    text=doc.get("text", ""),
+                    metadata=metadata,
+                    # The copied FAISS index refers to these integer IDs.
+                    integer_id=doc.get("id"),
+                )
         finally:
             await doc_storage.close()
 
@@ -822,18 +1238,28 @@ class AstrBotImporter:
         self,
         zf: zipfile.ZipFile,
         attachments: list[dict],
+        result: ImportResult,
     ) -> int:
-        """导入附件文件"""
+        """Restore attachments and rebase paths when the data directory changes.
+
+        Args:
+            zf: Open backup archive.
+            attachments: Attachment records containing their original paths.
+            result: Import result used to report attachment failures.
+
+        Returns:
+            Number of files restored with their database paths updated.
+        """
         count = 0
 
-        attachments_dir = Path(self.config_path).parent / "attachments"
+        attachments_dir = (Path(self.config_path).parent / "attachments").resolve()
         attachments_dir.mkdir(parents=True, exist_ok=True)
 
         attachment_prefix = "files/attachments/"
         for name in zf.namelist():
             if name.startswith(attachment_prefix) and name != attachment_prefix:
                 try:
-                    # 从附件记录中找到原始路径
+                    # Preserve paths within this instance; rebase migrated files.
                     attachment_id = os.path.splitext(os.path.basename(name))[0]
                     original_path = None
                     for att in attachments:
@@ -841,22 +1267,34 @@ class AstrBotImporter:
                             original_path = att.get("path")
                             break
 
-                    if original_path:
+                    if original_path and _validate_path_within(
+                        Path(original_path), attachments_dir
+                    ):
                         target_path = Path(original_path)
                     else:
                         target_path = attachments_dir / os.path.basename(name)
 
                     # Validate path is within attachments directory (CWE-22)
                     if not _validate_path_within(target_path, attachments_dir):
-                        logger.warning(f"附件路径越界，已跳过: {target_path}")
+                        result.add_error(
+                            f"Attachment path is outside the attachments directory: {target_path}"
+                        )
                         continue
 
                     target_path.parent.mkdir(parents=True, exist_ok=True)
                     with zf.open(name) as src, open(target_path, "wb") as dst:
                         dst.write(src.read())
+                    if original_path != str(target_path):
+                        async with self.main_db.get_db() as session:
+                            async with session.begin():
+                                await session.execute(
+                                    update(Attachment)
+                                    .where(Attachment.attachment_id == attachment_id)
+                                    .values(path=str(target_path))
+                                )
                     count += 1
                 except Exception as e:
-                    logger.warning(f"导入附件 {name} 失败: {e}")
+                    result.add_error(f"Failed to restore attachment {name}: {e}")
 
         return count
 
@@ -884,7 +1322,7 @@ class AstrBotImporter:
             logger.info("备份版本不支持目录备份，跳过目录导入")
             return dir_stats
 
-        backed_up_dirs = manifest.get("directories", [])
+        backed_up_dirs = manifest.get("directories") or []
         backup_directories = get_backup_directories()
 
         for dir_name in backed_up_dirs:

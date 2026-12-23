@@ -1,23 +1,23 @@
 import { markRaw, type Component } from 'vue';
 import {
-  BookOpen,
+  BookSearch,
   Bot,
+  Box,
   Clock3,
   Database,
-  Ellipsis,
-  Hand,
+  House,
   Heart,
-  PencilRuler,
   Puzzle,
-  Settings,
-  Sparkles,
-  Workflow,
+  SlidersHorizontal,
 } from '@lucide/vue';
 
 export interface menu {
   header?: string;
+  value?: string;
   title?: string;
   icon?: string | Component;
+  iconUrl?: string;
+  logoUrl?: string | null;
   to?: string;
   divider?: boolean;
   chip?: string;
@@ -29,17 +29,29 @@ export interface menu {
   type?: string;
   subCaption?: string;
   isRawTitle?: boolean;
+  collapsible?: boolean;
+  pluginInfo?: {
+    id: string;
+    displayName?: string;
+    author?: string | null;
+    version?: string;
+  };
+  groupToggle?: boolean;
 }
 
-export const MORE_GROUP_KEY = 'core.navigation.groups.more';
+export const SYSTEM_GROUP_KEY = 'core.navigation.groups.system';
+export const EXTENSION_GROUP_KEY = 'core.navigation.groups.extension';
 
 // 注意：这个文件现在包含i18n键值而不是直接的文本
 // 在组件中使用时需要通过t()函数进行翻译
 // 所有键名都使用 core.navigation.* 格式
 const sidebarItem: menu[] = [
   {
+    header: SYSTEM_GROUP_KEY,
+  },
+  {
     title: 'core.navigation.welcome',
-    icon: markRaw(Hand),
+    icon: markRaw(House),
     to: '/welcome',
   },
   {
@@ -49,7 +61,7 @@ const sidebarItem: menu[] = [
   },
   {
     title: 'core.navigation.providers',
-    icon: markRaw(Sparkles),
+    icon: markRaw(Box),
     to: '/providers',
   },
   {
@@ -59,18 +71,8 @@ const sidebarItem: menu[] = [
   },
   {
     title: 'core.navigation.config',
-    icon: markRaw(Settings),
+    icon: markRaw(SlidersHorizontal),
     to: '/config',
-  },
-  {
-    title: 'core.navigation.knowledgeBase',
-    icon: markRaw(BookOpen),
-    to: '/knowledge-base',
-  },
-  {
-    title: 'core.navigation.persona',
-    icon: markRaw(Heart),
-    to: '/persona'
   },
   {
     title: 'core.navigation.data',
@@ -78,31 +80,25 @@ const sidebarItem: menu[] = [
     to: '/data'
   },
   {
-    title: 'core.navigation.groups.more',
-    icon: markRaw(Ellipsis),
-    children: [
-      {
-        title: 'core.navigation.sessionManagement',
-        icon: markRaw(PencilRuler),
-        to: '/session-management'
-      },
-      {
-        title: 'core.navigation.cron',
-        icon: markRaw(Clock3),
-        to: '/cron'
-      },
-      {
-        title: 'core.navigation.subagent',
-        icon: markRaw(Workflow),
-        to: '/subagent'
-      },
-    ]
-  }
-  // {
-  //   title: 'Project ATRI',
-  //   icon: 'mdi-grain',
-  //   to: '/project-atri'
-  // },
+    header: EXTENSION_GROUP_KEY,
+    collapsible: true,
+    groupToggle: true,
+  },
+  {
+    title: 'core.navigation.persona',
+    icon: markRaw(Heart),
+    to: '/persona'
+  },
+  {
+    title: 'core.navigation.knowledgeBase',
+    icon: markRaw(BookSearch),
+    to: '/knowledge-base',
+  },
+  {
+    title: 'core.navigation.cron',
+    icon: markRaw(Clock3),
+    to: '/cron'
+  },
 ];
 
 export default sidebarItem;

@@ -1,15 +1,15 @@
 import asyncio
 import os
-import re
 import uuid
-from collections.abc import AsyncGenerator
 from pathlib import Path
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
 from astrbot.api.message_components import (
+    ActionRow,
     At,
     BaseMessageComponent,
+    Button,
     File,
     Image,
     Plain,
@@ -17,6 +17,7 @@ from astrbot.api.message_components import (
     Video,
 )
 from astrbot.api.platform import Group, MessageMember
+from astrbot.core.platform.button_interaction import encode_button_callback_async
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.media_utils import get_media_duration
 
@@ -24,6 +25,10 @@ from .line_api import LineAPIClient
 
 
 class LineMessageEvent(AstrMessageEvent):
+    POSTBACK_DATA_MAX_BYTES = 300
+    BUTTON_LABEL_MAX_CHARS = 20
+    BUTTONS_PER_TEMPLATE = 4
+
     def __init__(
         self,
         message_str,
@@ -98,6 +103,58 @@ class LineMessageEvent(AstrMessageEvent):
                 "fileName": file_name,
                 "fileSize": file_size,
                 "originalContentUrl": file_url,
+            }
+
+        if isinstance(segment, ActionRow):
+            actions: list[dict] = []
+            for button in segment.buttons:
+                label = button.label.strip()[: LineMessageEvent.BUTTON_LABEL_MAX_CHARS]
+                if not label:
+                    continue
+
+                if isinstance(button.action, Button.CallbackAction):
+                    callback_data = await encode_button_callback_async(
+                        button.id,
+                        button.action.data,
+                        expires_at=segment.action_expires_at,
+                    )
+                    if (
+                        len(callback_data.encode("utf-8"))
+                        > LineMessageEvent.POSTBACK_DATA_MAX_BYTES
+                    ):
+                        raise ValueError(
+                            "LINE postback data must not exceed 300 bytes."
+                        )
+                    actions.append(
+                        {
+                            "type": "postback",
+                            "label": label,
+                            "data": callback_data,
+                            "displayText": label,
+                        }
+                    )
+                elif isinstance(button.action, Button.UrlAction):
+                    actions.append(
+                        {
+                            "type": "uri",
+                            "label": label,
+                            "uri": button.action.url,
+                        }
+                    )
+
+            if not actions:
+                return None
+            if len(actions) > LineMessageEvent.BUTTONS_PER_TEMPLATE:
+                raise ValueError("LINE buttons templates support at most 4 actions.")
+            fallback_text = (segment.fallback_text or "").strip() or "Choose an option"
+            return {
+                "type": "template",
+                "altText": fallback_text[:400],
+                "template": {
+                    "type": "buttons",
+                    "text": fallback_text[:160],
+                    "actions": actions,
+                },
             }
 
         return None
@@ -216,14 +273,6 @@ class LineMessageEvent(AstrMessageEvent):
             if obj:
                 messages.append(obj)
 
-        if not messages:
-            return []
-
-        if len(messages) > 5:
-            logger.warning(
-                "[LINE] message count exceeds 5, extra segments will be dropped."
-            )
-            messages = messages[:5]
         return messages
 
     async def send(self, message: MessageChain) -> None:
@@ -236,52 +285,36 @@ class LineMessageEvent(AstrMessageEvent):
         if isinstance(raw, dict):
             reply_token = str(raw.get("replyToken") or "")
 
-        sent = False
-        if reply_token:
-            sent = await self.line_api.reply_message(reply_token, messages)
+        target_id = self.get_group_id() or self.get_sender_id()
+        any_sent = False
+        for idx in range(0, len(messages), 5):
+            batch = messages[idx : idx + 5]
+            sent = False
+            if idx == 0 and reply_token:
+                sent = await self.line_api.reply_message(reply_token, batch)
 
-        if not sent:
-            target_id = self.get_group_id() or self.get_sender_id()
-            if target_id:
-                await self.line_api.push_message(target_id, messages)
+            if not sent:
+                if not target_id:
+                    logger.warning(
+                        "[LINE] Missing target_id; cannot deliver remaining %d message(s).",
+                        len(messages) - idx,
+                    )
+                    break
+                sent = await self.line_api.push_message(target_id, batch)
 
-        await super().send(message)
+            if sent:
+                any_sent = True
+            else:
+                logger.warning(
+                    "[LINE] Failed to deliver batch at index %d (%d/%d messages).",
+                    idx,
+                    len(batch),
+                    len(messages),
+                )
+                break
 
-    async def send_streaming(
-        self,
-        generator: AsyncGenerator,
-        use_fallback: bool = False,
-    ):
-        if not use_fallback:
-            buffer = None
-            async for chain in generator:
-                if not buffer:
-                    buffer = chain
-                else:
-                    buffer.chain.extend(chain.chain)
-            if not buffer:
-                return None
-            buffer.squash_plain()
-            await self.send(buffer)
-            return await super().send_streaming(generator, use_fallback)
-
-        buffer = ""
-        pattern = re.compile(r"[^。？！~…]+[。？！~…]+")
-
-        async for chain in generator:
-            if isinstance(chain, MessageChain):
-                for comp in chain.chain:
-                    if isinstance(comp, Plain):
-                        buffer += comp.text
-                        if any(p in buffer for p in "。？！~…"):
-                            buffer = await self.process_buffer(buffer, pattern)
-                    else:
-                        await self.send(MessageChain(chain=[comp]))
-                        await asyncio.sleep(1.5)
-
-        if buffer.strip():
-            await self.send(MessageChain([Plain(buffer)]))
-        return await super().send_streaming(generator, use_fallback)
+        if any_sent:
+            await super().send(message)
 
     async def get_group(
         self,

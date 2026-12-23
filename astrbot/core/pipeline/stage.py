@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import abc
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable
 
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
@@ -30,16 +30,17 @@ class Stage(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    async def process(
+    def process(
         self,
         event: AstrMessageEvent,
-    ) -> None | AsyncGenerator[None]:
-        """处理事件
+    ) -> Awaitable[None] | AsyncGenerator[None, None]:
+        """Process an event in the pipeline.
 
         Args:
-            event (AstrMessageEvent): 事件对象，包含事件的相关信息
-        Returns:
-            None | AsyncGenerator[None]: 处理结果，可能是 None 或者异步生成器, 如果为 None 则表示不需要继续处理, 如果为异步生成器则表示需要继续处理(进入下一个阶段)
+            event: Event to process.
 
+        Returns:
+            An awaitable that resolves to None or an async generator that yields
+            control to downstream stages.
         """
         raise NotImplementedError

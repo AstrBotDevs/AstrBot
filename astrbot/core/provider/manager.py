@@ -4,18 +4,20 @@ import os
 import traceback
 from collections.abc import Callable
 from importlib import import_module
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from deprecated import deprecated
 
-from astrbot.core import astrbot_config, logger, sp
+from astrbot.core import logger
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 from astrbot.core.db import BaseDatabase
+from astrbot.core.session_overrides import PROVIDER_PATHS, update_overrides
+from astrbot.core.storage import sp
 from astrbot.core.utils.error_redaction import safe_error
 
-from ..persona_mgr import PersonaManager
 from .entities import ProviderType
 from .provider import (
+    DecisionProvider,
     EmbeddingProvider,
     Provider,
     Providers,
@@ -24,6 +26,9 @@ from .provider import (
     TTSProvider,
 )
 from .register import llm_tools, provider_cls_map
+
+if TYPE_CHECKING:
+    from ..persona_mgr import PersonaManager
 
 # Explicit module names keep lazy imports separate from user configuration.
 _PROVIDER_MODULES = {
@@ -42,13 +47,17 @@ _PROVIDER_MODULES = {
     "ssycloud_chat_completion": "sources.ssycloud_source",
     "anthropic_chat_completion": "sources.anthropic_source",
     "kimi_code_chat_completion": "sources.kimi_code_source",
+    "opencode_go_chat_completion": "sources.opencode_go_source",
     "googlegenai_chat_completion": "sources.gemini_source",
     "sensevoice_stt_selfhost": "sources.sensevoice_selfhosted_source",
     "openai_whisper_api": "sources.whisper_api_source",
     "mimo_stt_api": "sources.mimo_stt_api_source",
+    "deepseek_stt_api": "sources.deepseek_stt_api_source",
     "openai_whisper_selfhost": "sources.whisper_selfhosted_source",
     "xinference_stt": "sources.xinference_stt_provider",
     "openai_tts_api": "sources.openai_tts_api_source",
+    "stepfun_tts_api": "sources.stepfun_tts_api_source",
+    "deepseek_tts_api": "sources.deepseek_tts_api_source",
     "mimo_tts_api": "sources.mimo_tts_api_source",
     "genie_tts": "sources.genie_tts",
     "edge_tts": "sources.edge_tts_source",
@@ -66,11 +75,14 @@ _PROVIDER_MODULES = {
     "nvidia_embedding": "sources.nvidia_embedding_source",
     "ollama_embedding": "sources.ollama_embedding_source",
     "dashscope_embedding": "sources.dashscope_embedding_source",
+    "volcengine_embedding": "sources.volcengine_embedding_source",
     "vllm_rerank": "sources.vllm_rerank_source",
     "xinference_rerank": "sources.xinference_rerank_source",
     "bailian_rerank": "sources.bailian_rerank_source",
     "nvidia_rerank": "sources.nvidia_rerank_source",
     "tei_rerank": "sources.tei_rerank_source",
+    "system_one_decision": "sources.system_one_decision_source",
+    "openai_decision": "sources.openai_decision_source",
 }
 
 # Keep the public instance lists and legacy current-provider fields in sync.
@@ -88,6 +100,11 @@ _PROVIDER_TYPES = {
     ),
     ProviderType.EMBEDDING: (EmbeddingProvider, "embedding_provider_insts", None),
     ProviderType.RERANK: (RerankProvider, "rerank_provider_insts", None),
+    ProviderType.DECISION: (
+        DecisionProvider,
+        "decision_provider_insts",
+        "curr_decision_provider_inst",
+    ),
 }
 
 
@@ -101,7 +118,7 @@ class ProviderManager:
         self,
         acm: AstrBotConfigManager,
         db_helper: BaseDatabase,
-        persona_mgr: PersonaManager,
+        persona_mgr: "PersonaManager",
     ) -> None:
         self.reload_lock = asyncio.Lock()
         self.resource_lock = asyncio.Lock()
@@ -111,11 +128,11 @@ class ProviderManager:
         self.providers_config: list = config["provider"]
         self.provider_sources_config: list = config.get("provider_sources", [])
         self.provider_settings: dict = config["provider_settings"]
-        agent_runner = config.get("agent_runner", {})
+        agent_runner = config.get("agent", {})
         agent_runner_config = agent_runner.get("config", {})
         self.default_chat_provider_id = (
             agent_runner_config.get("model", {}).get("provider_id", "")
-            if agent_runner.get("runner_type") == "local"
+            if agent_runner.get("runtime") == "astrbot"
             else ""
         )
         self.provider_stt_settings: dict = config.get("provider_stt_settings", {})
@@ -134,6 +151,8 @@ class ProviderManager:
         """Loaded Embedding Provider instances."""
         self.rerank_provider_insts: list[RerankProvider] = []
         """Loaded Rerank Provider instances."""
+        self.decision_provider_insts: list[DecisionProvider] = []
+        """Loaded decision Provider instances."""
         self.inst_map: dict[
             str,
             Providers,
@@ -147,6 +166,8 @@ class ProviderManager:
         """Default speech-to-text Provider. Deprecated; use get_using_provider()."""
         self.curr_tts_provider_inst: TTSProvider | None = None
         """Default text-to-speech Provider. Deprecated; use get_using_provider()."""
+        self.curr_decision_provider_inst: DecisionProvider | None = None
+        """Default decision Provider."""
         self.db_helper = db_helper
         self._provider_change_callback: (
             Callable[[str, ProviderType, str | None], None] | None
@@ -237,11 +258,10 @@ class ProviderManager:
                 f"Provider {provider_id} does not exist and cannot be set."
             )
         if umo:
-            await sp.session_put(
-                umo,
-                f"provider_perf_{provider_type.value}",
-                provider_id,
-            )
+            path = PROVIDER_PATHS.get(provider_type.value)
+            if path is None:
+                raise ValueError(f"Unsupported session provider type: {provider_type}")
+            await update_overrides(umo, {path: provider_id})
             self._notify_provider_changed(provider_id, provider_type, umo)
             return
         # 不启用提供商会话隔离模式的情况
@@ -283,6 +303,18 @@ class ProviderManager:
                 scope_id="global",
             )
             self._notify_provider_changed(provider_id, provider_type, umo)
+        elif provider_type == ProviderType.DECISION and isinstance(
+            prov,
+            DecisionProvider,
+        ):
+            self.curr_decision_provider_inst = prov
+            await sp.put_async(
+                key="curr_provider_decision",
+                value=provider_id,
+                scope="global",
+                scope_id="global",
+            )
+            self._notify_provider_changed(provider_id, provider_type, umo)
 
     async def get_provider_by_id(self, provider_id: str) -> Providers | None:
         """根据提供商 ID 获取提供商实例"""
@@ -292,14 +324,12 @@ class ProviderManager:
         self,
         provider_type: ProviderType,
         umo: str | None,
-        provider_id: str | None,
     ) -> Providers | None:
-        """Resolve a provider preference with configuration fallbacks.
+        """Resolve the configured provider with fallbacks.
 
         Args:
             provider_type: Provider type to resolve.
             umo: User message origin used to load session configuration.
-            provider_id: Preferred provider ID, if one is configured.
 
         Returns:
             Resolved provider instance, or None when the provider type is disabled
@@ -308,44 +338,48 @@ class ProviderManager:
         Raises:
             ValueError: If provider_type is unsupported.
         """
-        provider = self.inst_map.get(provider_id) if provider_id else None
-        if not provider:
-            # default setting
-            config = self.acm.get_conf(umo)
-            if provider_type == ProviderType.CHAT_COMPLETION:
-                agent_runner = config.get("agent_runner", {})
-                provider_id = (
-                    agent_runner.get("config", {}).get("model", {}).get("provider_id")
-                    if agent_runner.get("runner_type") == "local"
-                    else None
+        provider_id = None
+        config = self.acm.get_conf(umo)
+        if provider_type == ProviderType.CHAT_COMPLETION:
+            agent_runner = config.get("agent", {})
+            provider_id = (
+                agent_runner.get("config", {}).get("model", {}).get("provider_id")
+                if agent_runner.get("runtime") == "astrbot"
+                else None
+            )
+            provider = self.inst_map.get(provider_id)
+            if not provider:
+                provider = self.provider_insts[0] if self.provider_insts else None
+        elif provider_type == ProviderType.SPEECH_TO_TEXT:
+            provider_id = config["provider_stt_settings"].get("provider_id")
+            if not config["provider_stt_settings"].get("enable"):
+                return None
+            if not provider_id:
+                return None
+            provider = self.inst_map.get(provider_id)
+            if not provider:
+                provider = (
+                    self.stt_provider_insts[0] if self.stt_provider_insts else None
                 )
-                provider = self.inst_map.get(provider_id)
-                if not provider:
-                    provider = self.provider_insts[0] if self.provider_insts else None
-            elif provider_type == ProviderType.SPEECH_TO_TEXT:
-                provider_id = config["provider_stt_settings"].get("provider_id")
-                if not config["provider_stt_settings"].get("enable"):
-                    return None
-                if not provider_id:
-                    return None
-                provider = self.inst_map.get(provider_id)
-                if not provider:
-                    provider = (
-                        self.stt_provider_insts[0] if self.stt_provider_insts else None
-                    )
-            elif provider_type == ProviderType.TEXT_TO_SPEECH:
-                provider_id = config["provider_tts_settings"].get("provider_id")
-                if not config["provider_tts_settings"].get("enable"):
-                    return None
-                if not provider_id:
-                    return None
-                provider = self.inst_map.get(provider_id)
-                if not provider:
-                    provider = (
-                        self.tts_provider_insts[0] if self.tts_provider_insts else None
-                    )
-            else:
-                raise ValueError(f"Unknown provider type: {provider_type}")
+        elif provider_type == ProviderType.TEXT_TO_SPEECH:
+            provider_id = config["provider_tts_settings"].get("provider_id")
+            if not config["provider_tts_settings"].get("enable"):
+                return None
+            if not provider_id:
+                return None
+            provider = self.inst_map.get(provider_id)
+            if not provider:
+                provider = (
+                    self.tts_provider_insts[0] if self.tts_provider_insts else None
+                )
+        elif provider_type == ProviderType.DECISION:
+            provider = self.curr_decision_provider_inst or (
+                self.decision_provider_insts[0]
+                if self.decision_provider_insts
+                else None
+            )
+        else:
+            raise ValueError(f"Unknown provider type: {provider_type}")
 
         if not provider and provider_id:
             logger.warning(
@@ -370,15 +404,7 @@ class ProviderManager:
         Returns:
             正在使用的提供商实例。
         """
-        provider_id = None
-        if umo:
-            provider_id = sp.get(
-                f"provider_perf_{provider_type.value}",
-                None,
-                scope="umo",
-                scope_id=umo,
-            )
-        return self._resolve_using_provider(provider_type, umo, provider_id)
+        return self._resolve_using_provider(provider_type, umo)
 
     async def get_using_provider_async(
         self,
@@ -394,15 +420,7 @@ class ProviderManager:
         Returns:
             Provider instance currently in use, or None if unavailable.
         """
-        provider_id = None
-        if umo:
-            provider_id = await sp.get_async(
-                "umo",
-                umo,
-                f"provider_perf_{provider_type.value}",
-                None,
-            )
-        return self._resolve_using_provider(provider_type, umo, provider_id)
+        return self._resolve_using_provider(provider_type, umo)
 
     async def initialize(self) -> None:
         # 逐个初始化提供商
@@ -428,6 +446,12 @@ class ProviderManager:
         selected_tts_provider_id = await sp.get_async(
             key="curr_provider_tts",
             default=self.provider_tts_settings.get("provider_id"),
+            scope="global",
+            scope_id="global",
+        )
+        selected_decision_provider_id = await sp.get_async(
+            key="curr_provider_decision",
+            default=None,
             scope="global",
             scope_id="global",
         )
@@ -464,6 +488,17 @@ class ProviderManager:
         )
         if not self.curr_tts_provider_inst and self.tts_provider_insts:
             self.curr_tts_provider_inst = self.tts_provider_insts[0]
+
+        temp_decision = (
+            self.inst_map.get(selected_decision_provider_id)
+            if isinstance(selected_decision_provider_id, str)
+            else None
+        )
+        self.curr_decision_provider_inst = (
+            temp_decision if isinstance(temp_decision, DecisionProvider) else None
+        )
+        if not self.curr_decision_provider_inst and self.decision_provider_insts:
+            self.curr_decision_provider_inst = self.decision_provider_insts[0]
 
         async def _init_mcp_clients_bg() -> None:
             try:
@@ -530,7 +565,10 @@ class ProviderManager:
 
     def _resolve_env_key_list(self, provider_config: dict) -> dict:
         keys = provider_config.get("key", [])
-        if not isinstance(keys, list):
+        single_key = isinstance(keys, str)
+        if single_key:
+            keys = [keys]
+        elif not isinstance(keys, list):
             return provider_config
         resolved_keys = []
         for idx, key in enumerate(keys):
@@ -554,14 +592,17 @@ class ProviderManager:
                     resolved_keys.append(key)
             else:
                 resolved_keys.append(key)
-        provider_config["key"] = resolved_keys
+        provider_config["key"] = resolved_keys[0] if single_key else resolved_keys
         return provider_config
 
     async def load_provider(self, provider_config: dict) -> None:
         # 如果 provider_source_id 存在且不为空，则从 provider_sources 中找到对应的配置并合并
         provider_config = self.get_merged_provider_config(provider_config)
 
-        if provider_config.get("provider_type", "") == "chat_completion":
+        if provider_config.get("provider_type", "") in {
+            "chat_completion",
+            "decision",
+        }:
             provider_config = self._resolve_env_key_list(provider_config)
 
         if not provider_config["enable"]:
@@ -644,7 +685,7 @@ class ProviderManager:
                     ProviderType.TEXT_TO_SPEECH: self.provider_tts_settings.get(
                         "provider_id"
                     ),
-                }[provider_type]
+                }.get(provider_type)
                 if preferred_id == provider_config["id"]:
                     setattr(self, current_attr, inst)
                     logger.info(
@@ -674,8 +715,9 @@ class ProviderManager:
                 await self.load_provider(provider_config)
 
             # 和配置文件保持同步
-            self.providers_config = astrbot_config["provider"]
-            self.provider_sources_config = astrbot_config.get("provider_sources", [])
+            config = self.acm.default_conf
+            self.providers_config = config["provider"]
+            self.provider_sources_config = config.get("provider_sources", [])
             config_ids = [provider["id"] for provider in self.providers_config]
             logger.info(f"providers in user's config: {config_ids}")
             for key in list(self.inst_map.keys()):
@@ -772,7 +814,7 @@ class ProviderManager:
             await self.reload(new_config)
 
     async def create_provider(self, new_config: dict) -> None:
-        """Add new provider config and load the instance. Config will be saved after addition."""
+        """Add and load a provider, saving config only after it loads successfully."""
         async with self.resource_lock:
             npid = new_config.get("id", None)
             if not npid:
@@ -783,11 +825,15 @@ class ProviderManager:
                     raise ValueError(f"Provider ID {npid} already exists")
             # add to config
             config["provider"].append(new_config)
-            config.save_config()
             # load instance
-            await self.load_provider(new_config)
+            try:
+                await self.load_provider(new_config)
+            except Exception:
+                config["provider"].remove(new_config)
+                raise
+            config.save_config()
             # sync in-memory config for API queries (e.g., embedding provider list)
-            self.providers_config = astrbot_config["provider"]
+            self.providers_config = config["provider"]
 
     async def terminate(self) -> None:
         if self._mcp_init_task and not self._mcp_init_task.done():

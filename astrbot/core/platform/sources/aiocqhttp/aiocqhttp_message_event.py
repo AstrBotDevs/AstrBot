@@ -1,14 +1,14 @@
 import asyncio
-import re
-from collections.abc import AsyncGenerator
 
 from aiocqhttp import CQHttp, Event
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
 from astrbot.api.message_components import (
+    ActionRow,
     At,
     BaseMessageComponent,
+    Button,
     File,
     Image,
     Node,
@@ -82,6 +82,30 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
                     continue
                 d = await AiocqhttpMessageEvent._from_segment_to_dict(segment)
                 ret.append(d)
+            elif isinstance(segment, ActionRow | Button):
+                # OneBot v11 has no portable button segment. Keep URL actions usable
+                # as plain links and make callback degradation explicit.
+                lines = []
+                if isinstance(segment, ActionRow):
+                    buttons = segment.buttons
+                    if segment.fallback_text and segment.fallback_text.strip():
+                        lines.append(segment.fallback_text.strip())
+                else:
+                    buttons = [segment]
+
+                for button in buttons:
+                    if isinstance(button.action, Button.UrlAction):
+                        lines.append(f"{button.label}: {button.action.url}")
+                    elif isinstance(button.action, Button.CallbackAction):
+                        lines.append(f"[Button unavailable] {button.label}")
+
+                if lines:
+                    ret.append(
+                        {
+                            "type": "text",
+                            "data": {"text": "\n".join(lines)},
+                        }
+                    )
             else:
                 d = await AiocqhttpMessageEvent._from_segment_to_dict(segment)
                 ret.append(d)
@@ -196,43 +220,6 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
             session_id=session_id,
         )
         await super().send(message)
-
-    async def send_streaming(
-        self,
-        generator: AsyncGenerator,
-        use_fallback: bool = False,
-    ):
-        if not use_fallback:
-            buffer = None
-            async for chain in generator:
-                if not buffer:
-                    buffer = chain
-                else:
-                    buffer.chain.extend(chain.chain)
-            if not buffer:
-                return None
-            buffer.squash_plain()
-            await self.send(buffer)
-            return await super().send_streaming(generator, use_fallback)
-
-        buffer = ""
-        pattern = re.compile(r"[^。？！~…]+[。？！~…]+")
-
-        async for chain in generator:
-            if isinstance(chain, MessageChain):
-                for comp in chain.chain:
-                    if isinstance(comp, Plain):
-                        buffer += comp.text
-                        if any(p in buffer for p in "。？！~…"):
-                            buffer = await self.process_buffer(buffer, pattern)
-                    else:
-                        await self.send(MessageChain(chain=[comp]))
-                        await asyncio.sleep(1.5)  # 限速
-
-        buffer = buffer.strip()
-        if buffer:
-            await self.send(MessageChain([Plain(buffer)]))
-        return await super().send_streaming(generator, use_fallback)
 
     async def get_group(self, group_id=None, **kwargs):
         """Get OneBot group details while preserving inbound data on failures.

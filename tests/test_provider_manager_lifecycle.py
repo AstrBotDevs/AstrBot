@@ -34,17 +34,22 @@ CATEGORIES = [
         None,
     ),
     (module.ProviderType.RERANK, module.RerankProvider, "rerank_provider_insts", None),
+    (
+        module.ProviderType.DECISION,
+        module.DecisionProvider,
+        "decision_provider_insts",
+        "curr_decision_provider_inst",
+    ),
 ]
 
 
 @pytest.fixture
 def manager(monkeypatch):
     config = {"provider": [], "provider_settings": {}}
-    acm = SimpleNamespace(confs={"default": config})
+    acm = SimpleNamespace(confs={"default": config}, default_conf=config)
     manager = module.ProviderManager(acm, None, SimpleNamespace(default_persona=None))
     manager.llm_tools = SimpleNamespace(disable_mcp_server=AsyncMock())
     monkeypatch.setattr(module, "provider_cls_map", {})
-    monkeypatch.setattr(module, "astrbot_config", config)
     return manager
 
 
@@ -80,7 +85,7 @@ def config(category, provider_id="model"):
 async def test_load_unload_and_reload_all_categories(manager, category):
     created = register_adapter(category)
     settings = config(category)
-    module.astrbot_config["provider"] = [settings]
+    manager.acm.default_conf["provider"] = [settings]
     collection = getattr(manager, category[2])
     await manager.load_provider(settings)
     created[0].initialize.assert_awaited_once()
@@ -118,7 +123,9 @@ async def test_failed_initialization_closes_unpublished_instance(
     manager, category, failure
 ):
     created = register_adapter(category, failure("initialization failed"))
-    expected = asyncio.CancelledError if failure is asyncio.CancelledError else Exception
+    expected = (
+        asyncio.CancelledError if failure is asyncio.CancelledError else Exception
+    )
     with pytest.raises(expected):
         await manager.load_provider(config(category))
     assert not manager.inst_map and not getattr(manager, category[2])
@@ -178,11 +185,15 @@ async def test_replacement_during_close_is_not_removed(manager):
 
 def test_merged_config_does_not_share_nested_source_values(manager):
     source = {
-        "id": "source", "key": ["original"], "custom_headers": {"x-test": "original"}
+        "id": "source",
+        "key": ["original"],
+        "custom_headers": {"x-test": "original"},
     }
     manager.provider_sources_config = [source]
     settings = {
-        "id": "model", "provider_source_id": "source", "options": {"model": True}
+        "id": "model",
+        "provider_source_id": "source",
+        "options": {"model": True},
     }
     first = manager.get_merged_provider_config(settings)
     second = manager.get_merged_provider_config(settings)

@@ -21,7 +21,9 @@ def example(monkeypatch):
     return main
 
 
-@pytest.mark.parametrize("failure", [None, "oauth", "first", "second", "unregister", "http", "replacement"])
+@pytest.mark.parametrize(
+    "failure", [None, "oauth", "first", "second", "unregister", "http", "replacement"]
+)
 async def test_cleanup_attempts_all_owned_resources(monkeypatch, failure, example):
     events = []
 
@@ -51,10 +53,16 @@ async def test_cleanup_attempts_all_owned_resources(monkeypatch, failure, exampl
     plugin.provider_class = type("OwnedProvider", (), {})
     plugin.oauth = SimpleNamespace(close=close_auth)
     plugin.http = SimpleNamespace(aclose=close_http)
-    plugin.context = SimpleNamespace(provider_manager=SimpleNamespace(
-        inst_map={"first": plugin.provider_class(), "second": plugin.provider_class(), "foreign": object()},
-        terminate_provider=terminate_provider,
-    ))
+    plugin.context = SimpleNamespace(
+        provider_manager=SimpleNamespace(
+            inst_map={
+                "first": plugin.provider_class(),
+                "second": plugin.provider_class(),
+                "foreign": object(),
+            },
+            terminate_provider=terminate_provider,
+        )
+    )
     monkeypatch.setattr(example, "unregister_provider_adapter", unregister)
 
     if failure in {None, "replacement"}:
@@ -75,12 +83,20 @@ async def test_initialization_failure_releases_acquired_resources(monkeypatch, e
     unregister = Mock()
     monkeypatch.setattr(example.httpx, "AsyncClient", Mock(return_value=http))
     monkeypatch.setattr(example, "OAuth2Session", Mock(return_value=session))
-    monkeypatch.setattr(example, "register_provider_adapter", lambda *a, **kw: lambda cls: cls)
+    monkeypatch.setattr(
+        example, "register_provider_adapter", lambda *a, **kw: lambda cls: cls
+    )
     monkeypatch.setattr(example, "unregister_provider_adapter", unregister)
     plugin = example.OAuthProviderPlugin.__new__(example.OAuthProviderPlugin)
     plugin.oauth = plugin.http = plugin.provider_class = None
     plugin.config = dict.fromkeys(
-        ("client_id", "authorization_endpoint", "token_endpoint", "redirect_uri", "api_base"),
+        (
+            "client_id",
+            "authorization_endpoint",
+            "token_endpoint",
+            "redirect_uri",
+            "api_base",
+        ),
         "unused-by-session-stub",
     )
     plugin.context = SimpleNamespace(
