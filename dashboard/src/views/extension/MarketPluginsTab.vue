@@ -404,7 +404,7 @@ const openMarketPluginDetail = (plugin) => {
         </div>
       </div>
 
-      <v-row style="min-height: 26rem" dense>
+      <v-row dense>
         <v-col
           v-for="plugin in paginatedPlugins"
           :key="getMarketPluginKey(plugin)"

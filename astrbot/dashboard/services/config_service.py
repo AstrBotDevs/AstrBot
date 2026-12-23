@@ -2032,15 +2032,6 @@ class ProviderConfigService:
             return None
         return self.CAPABILITY_TO_PROVIDER_TYPE.get(capability, capability)
 
-    async def _reload_providers_for_source(self, source_id: str) -> None:
-        await self._reload_providers(
-            [
-                provider
-                for provider in list(self.config.get("provider", []))
-                if provider.get("provider_source_id") == source_id
-            ]
-        )
-
     def _move_providers_to_source(
         self,
         old_source_id: str,

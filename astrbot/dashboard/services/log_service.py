@@ -13,13 +13,19 @@ import zipfile
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
-from astrbot.core import LogBroker, logger
+from astrbot.core import logger
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.config.default import VERSION
 from astrbot.core.dashboard_assets import get_dashboard_version
+from astrbot.core.log import LogBroker
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_temp_path
 from astrbot.core.utils.storage_cleaner import StorageCleaner
-from astrbot.core.utils.trace_store import get_trace_store
+from astrbot.core.utils.trace_store import (
+    TraceConfig,
+    get_trace_config,
+    get_trace_store,
+    set_trace_enabled,
+)
 from astrbot.dashboard.services.diagnostic_service import collect_diagnostics
 
 
@@ -41,6 +47,10 @@ class LogService:
         self.core = core
         self.dashboard_static_folder = dashboard_static_folder
         self._export_lock = threading.Lock()
+
+    @property
+    def _trace_config(self) -> TraceConfig:
+        return get_trace_config() or TraceConfig.from_config(self.config)
 
     @staticmethod
     def format_log_sse(log: dict, ts: float) -> str:
@@ -158,6 +168,7 @@ class LogService:
                 with contextlib.suppress(OSError):
                     if time.time() - stale.lstat().st_mtime > 3600:
                         stale.unlink()
+            trace_config = self._trace_config
             manifest = {
                 "schema_version": 1,
                 "astrbot_version": VERSION,
@@ -185,7 +196,7 @@ class LogService:
                     "last_timestamp": cached[-1].get("time") if cached else None,
                     "cache_limit": self.log_broker.log_cache.maxlen,
                 },
-                "trace_enabled": bool(self.config.get("trace_enable", False)),
+                "trace_enabled": trace_config.enabled,
                 "trace_history": {
                     "count": 0,
                     "limit": 50,
@@ -201,13 +212,11 @@ class LogService:
                     {"name": "disk_logs", "reason": type(exc).__name__}
                 )
             history = []
-            trace_path = Path(self.config.get("trace_db_path") or "logs/traces.db")
-            if not trace_path.is_absolute():
-                trace_path = data_dir / trace_path
+            trace_path = data_dir / trace_config.db_path
             # Do not create a database, enable tracing, or change trace settings.
             if trace_path.is_file():
                 try:
-                    store = get_trace_store(self.config)
+                    store = get_trace_store(trace_config)
                     page = store.list_traces(
                         limit=50, start_time=start_time, end_time=end_time
                     )
@@ -397,7 +406,7 @@ class LogService:
 
     def get_trace_settings(self) -> dict:
         try:
-            return {"trace_enable": self.config.get("trace_enable", True)}
+            return {"trace_enable": self._trace_config.enabled}
         except Exception as exc:
             logger.error(f"获取 Trace 设置失败: {exc}")
             raise LogServiceError(f"获取 Trace 设置失败: {exc}") from exc
@@ -415,7 +424,7 @@ class LogService:
             LogServiceError: If the cursor or database is unavailable.
         """
         try:
-            store = get_trace_store(self.config)
+            store = get_trace_store(self._trace_config)
             return await asyncio.to_thread(store.list_traces, **filters)
         except Exception as exc:
             logger.error("Failed to query trace history: %s", exc)
@@ -435,7 +444,7 @@ class LogService:
         """
         try:
             return await asyncio.to_thread(
-                get_trace_store(self.config).get_trace, trace_id
+                get_trace_store(self._trace_config).get_trace, trace_id
             )
         except Exception as exc:
             logger.error("Failed to query trace detail: %s", exc)
@@ -448,8 +457,10 @@ class LogService:
 
             trace_enable = payload.get("trace_enable")
             if trace_enable is not None:
-                self.config["trace_enable"] = bool(trace_enable)
+                enabled = bool(trace_enable)
+                self.config["trace_enable"] = enabled
                 self.config.save_config()
+                set_trace_enabled(enabled)
 
             return "Trace 设置已更新"
         except LogServiceError:

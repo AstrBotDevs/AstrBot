@@ -136,6 +136,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     EMPTY_OUTPUT_RETRY_ATTEMPTS = 3
     EMPTY_OUTPUT_RETRY_WAIT_MIN_S = 1
     EMPTY_OUTPUT_RETRY_WAIT_MAX_S = 4
+    MAX_CONSECUTIVE_TOOL_ARG_ERROR_ROUNDS = 2
     USER_INTERRUPTION_REQUEST = "Stop output."
     USER_INTERRUPTION_MESSAGE = "Output stopped."
     MAX_STEPS_REACHED_PROMPT = (
@@ -205,13 +206,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             logger.error(f"Error in on_llm_response hook: {e}", exc_info=True)
 
         parts = []
-        if llm_resp.reasoning_content or llm_resp.reasoning_signature:
-            parts.append(
-                ThinkPart(
-                    think=llm_resp.reasoning_content or "",
-                    encrypted=llm_resp.reasoning_signature,
-                )
-            )
+        if think_part := llm_resp.to_think_part():
+            parts.append(think_part)
         history_text = (
             llm_resp.result_chain.get_plain_text(with_other_comps_mark=True)
             if llm_resp.result_chain
@@ -363,6 +359,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self._last_tool_name: str | None = None
         self._last_tool_args: dict[str, T.Any] | None = None
         self._same_tool_streak = 0
+        self._consecutive_tool_arg_error_rounds = 0
         self._step_budget_max: int | None = None
         self._step_budget_used = 0
         self._step_budget_notified: set[int] = set()
@@ -631,13 +628,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 parts = []
                 if final is not None:
                     self._sanitize_malformed_tool_calls(final)
-                    if final.reasoning_content or final.reasoning_signature:
-                        parts.append(
-                            ThinkPart(
-                                think=final.reasoning_content or "",
-                                encrypted=final.reasoning_signature,
-                            )
-                        )
+                    if think_part := final.to_think_part():
+                        parts.append(think_part)
                     if final.completion_text:
                         parts.append(TextPart(text=final.completion_text))
                 else:
@@ -691,13 +683,31 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 )
 
         try:
+            # Request the provider in streaming mode even when the caller asked
+            # for a single non-streaming response. Long-thinking models can stay
+            # silent for well over a minute before the first byte; a
+            # non-streaming request sends nothing until the whole reply is
+            # ready, so gateways and proxies (e.g. Cloudflare's 60s
+            # first-response limit) cut it off. Streaming upstream keeps bytes
+            # flowing while the output layer stays exactly the same: chunks are
+            # only yielded when the caller wants incremental output, otherwise
+            # the stream is drained and only the final response is yielded.
+            # Providers that do not implement text_chat_stream (the base class
+            # raises NotImplementedError) keep using the non-streaming API.
+            supports_streaming_fn = getattr(
+                self.provider, "supports_streaming_request", None
+            )
+            if callable(supports_streaming_fn):
+                supports_streaming = supports_streaming_fn() is True
+            else:
+                supports_streaming = Provider.supports_streaming_request(self.provider)
             if self._events.active:
                 await self._events.emit(
                     RequestStarted(
                         request_id=request_id,
                         provider_id=self.provider.provider_config.get("id"),
                         model=payload.get("model") or self.provider.get_model(),
-                        streaming=streaming,
+                        streaming=supports_streaming,
                     )
                 )
             if self._is_stop_requested():
@@ -705,33 +715,47 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 return
             if self._steering_signal.is_set():
                 raise _ModelInterruptedBySteering
-            if streaming:
-                stream = iterate_in_task(self.provider.text_chat_stream(**payload))
+            if supports_streaming:
+                received_any = False
                 try:
-                    while True:
-                        try:
-                            response = await self._await_or_stop(
-                                anext(stream), interrupt_for_steering=True
-                            )
-                        except StopAsyncIteration:
-                            break
-                        if response is None:
-                            status = TurnStatus.CANCELLED
-                            break
-                        if response.usage is not None:
-                            partial_usage = response.usage
-                        if not response.is_chunk:
-                            final = response
-                            status = (
-                                TurnStatus.FAILED
-                                if response.role == "err"
-                                else TurnStatus.COMPLETED
-                            )
-                            await settle()
-                        yield response
-                finally:
-                    await self._close_executor(stream)
-            else:
+                    raw_stream = self.provider.text_chat_stream(**payload)
+                except NotImplementedError:
+                    supports_streaming = False
+                else:
+                    stream = iterate_in_task(raw_stream)
+                    try:
+                        while True:
+                            try:
+                                response = await self._await_or_stop(
+                                    anext(stream), interrupt_for_steering=True
+                                )
+                            except StopAsyncIteration:
+                                break
+                            except NotImplementedError:
+                                if received_any:
+                                    raise
+                                # Provider delegates text_chat_stream to the base stub.
+                                supports_streaming = False
+                                break
+                            if response is None:
+                                status = TurnStatus.CANCELLED
+                                break
+                            received_any = True
+                            if response.usage is not None:
+                                partial_usage = response.usage
+                            if not response.is_chunk:
+                                final = response
+                                status = (
+                                    TurnStatus.FAILED
+                                    if response.role == "err"
+                                    else TurnStatus.COMPLETED
+                                )
+                                await settle()
+                            if streaming or not response.is_chunk:
+                                yield response
+                    finally:
+                        await self._close_executor(stream)
+            if not supports_streaming:
                 response = await self._await_or_stop(
                     self.provider.text_chat(**payload), interrupt_for_steering=True
                 )
@@ -1213,9 +1237,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         if key != "message"
                     },
                 }
-            await self._conversation_event_sink(AgentResponse("context.appended", data))
-            if event is not None:
+                # The writer now owns this ID, even if its acknowledgement
+                # is lost. Finalization must not reuse it for a _no_save copy.
                 self._pending_assistant_event = None
+            await self._conversation_event_sink(AgentResponse("context.appended", data))
 
     def _context_response(
         self, reason="legacy_replace", origin="unknown"
@@ -1244,6 +1269,13 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 "origin": origin,
             },
         )
+
+    def _fail_step(self, error_resp: LLMResponse) -> MessageCompleted | None:
+        self.final_llm_resp = error_resp
+        self.stats.end_time = time.time()
+        self._transition_state(AgentState.ERROR)
+        self._resolve_unconsumed_follow_ups()
+        return self._finish_message(TurnStatus.FAILED)
 
     def _finish_message(
         self, status: TurnStatus | None = None
@@ -1471,15 +1503,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
         if llm_resp.role == "err":
             # 如果 LLM 响应错误，转换到错误状态
-            self.final_llm_resp = llm_resp
-            self.stats.end_time = time.time()
-            self._transition_state(AgentState.ERROR)
-            self._resolve_unconsumed_follow_ups()
-            if completed := self._finish_message(TurnStatus.FAILED):
+            if completed := self._fail_step(llm_resp):
                 yield completed
             return
 
         if not llm_resp.tools_call_name:
+            self._consecutive_tool_arg_error_rounds = 0
             await self._complete_with_assistant_response(llm_resp)
 
         content = []
@@ -1494,13 +1523,17 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
         # 如果有工具调用，还需处理工具调用
         if llm_resp.tools_call_name:
-            if self.tool_schema_mode == "skills_like":
+            reject_all_stage1 = self.tool_schema_mode == "skills_like" and (
+                llm_resp.is_truncated or bool(llm_resp.tools_call_errors)
+            )
+            if self.tool_schema_mode == "skills_like" and not reject_all_stage1:
                 self._usage_prefix_length = None
                 requery_resp, _ = await self._resolve_tool_exec(llm_resp)
                 if self._is_stop_requested():
                     await self._finalize_aborted_step()
                     return
                 if not requery_resp.tools_call_name:
+                    self._consecutive_tool_arg_error_rounds = 0
                     llm_resp = requery_resp
                     logger.warning(
                         "skills_like tool re-query returned no tool calls; fallback to assistant response."
@@ -1531,18 +1564,59 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     llm_resp.tools_call_extra_content = (
                         requery_resp.tools_call_extra_content
                     )
+                    llm_resp.finish_reason = requery_resp.finish_reason
+                    llm_resp.tools_call_errors = requery_resp.tools_call_errors
                     llm_resp.reasoning_content = requery_resp.reasoning_content
                     llm_resp.reasoning_signature = requery_resp.reasoning_signature
+                    llm_resp.replay_origin = requery_resp.replay_origin
+            elif reject_all_stage1 and not llm_resp.is_truncated:
+                first_err = next(iter(llm_resp.tools_call_errors.values()))
+                for call_id in llm_resp.tools_call_ids:
+                    llm_resp.tools_call_errors.setdefault(
+                        call_id,
+                        "Skipped because another tool call in the tool-selection stage "
+                        f"had invalid arguments ({first_err})",
+                    )
+
+            all_tool_args_invalid = llm_resp.is_truncated or (
+                bool(llm_resp.tools_call_errors)
+                and bool(llm_resp.tools_call_ids)
+                and all(
+                    call_id in llm_resp.tools_call_errors
+                    for call_id in llm_resp.tools_call_ids
+                )
+            )
+            if all_tool_args_invalid:
+                self._consecutive_tool_arg_error_rounds += 1
+                if (
+                    self._consecutive_tool_arg_error_rounds
+                    >= self.MAX_CONSECUTIVE_TOOL_ARG_ERROR_ROUNDS
+                ):
+                    if llm_resp.is_truncated:
+                        error_text = (
+                            "Tool call failed repeatedly: model output reached the "
+                            "output token limit (max_tokens) and truncated tool "
+                            "arguments. Please shorten the request or increase "
+                            "max_tokens."
+                        )
+                    else:
+                        first_error = next(iter(llm_resp.tools_call_errors.values()))
+                        error_text = (
+                            "Tool call failed repeatedly due to invalid tool "
+                            f"arguments: {first_error}"
+                        )
+                    if completed := self._fail_step(
+                        LLMResponse(role="err", completion_text=error_text)
+                    ):
+                        yield completed
+                    return
+            else:
+                self._consecutive_tool_arg_error_rounds = 0
 
             # Persist the assistant decision before any tool side effects.
             parts = []
-            if llm_resp.reasoning_content or llm_resp.reasoning_signature:
-                parts.append(
-                    ThinkPart(
-                        think=llm_resp.reasoning_content or "",
-                        encrypted=llm_resp.reasoning_signature,
-                    )
-                )
+            if think_part := llm_resp.to_think_part():
+                parts.append(think_part)
             if llm_resp.completion_text:
                 parts.append(TextPart(text=llm_resp.completion_text))
             if len(parts) == 0:
@@ -1939,6 +2013,49 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 func_tool_args,
             )
             try:
+                arg_error = llm_response.tools_call_errors.get(func_tool_id)
+                if llm_response.is_truncated or arg_error:
+                    error_code = (
+                        "tool_call_truncated"
+                        if llm_response.is_truncated
+                        else "invalid_tool_arguments"
+                    )
+                    if llm_response.is_truncated:
+                        tool_err_msg = (
+                            f"error: Tool '{func_tool_name}' was not executed because "
+                            "the response reached the output token limit (max_tokens) "
+                            "and its arguments may be truncated. Re-issue the tool "
+                            "call with shorter, complete arguments, or split the work "
+                            "into smaller tool calls."
+                        )
+                    else:
+                        tool_err_msg = (
+                            f"error: Tool '{func_tool_name}' was not executed because "
+                            f"its arguments are invalid ({arg_error}). Fix the JSON "
+                            "arguments and re-issue the tool call."
+                        )
+                    logger.warning(
+                        "Skipping execution of tool '%s' (%s): %s",
+                        func_tool_name,
+                        error_code,
+                        arg_error or f"finish_reason={llm_response.finish_reason}",
+                    )
+                    if self._events.active:
+                        await self._events.emit(
+                            ToolRejected(
+                                call_id=str(func_tool_id),
+                                name=func_tool_name,
+                                arguments=func_tool_args or {},
+                                error=RuntimeErrorInfo(
+                                    code=error_code,
+                                    message=tool_err_msg,
+                                ),
+                                content=(PlainOutput(text=tool_err_msg),),
+                            )
+                        )
+                    _append_tool_call_result(func_tool_id, tool_err_msg)
+                    continue
+
                 if not req.func_tool:
                     if self._events.active:
                         await self._events.emit(
@@ -1953,7 +2070,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                 content=(PlainOutput(text="No tools are available"),),
                             )
                         )
-                    return
+                    _append_tool_call_result(
+                        func_tool_id, "error: No tools are available."
+                    )
+                    continue
 
                 func_tool = req.func_tool.get_tool(func_tool_name)
 
@@ -2040,6 +2160,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 else:
                     # Tools without a Python handler (such as MCP tools) accept all args.
                     valid_params = func_tool_args
+
+                # Keep hook edits local to execution and preserve the recorded call.
+                valid_params = copy.deepcopy(valid_params)
 
                 try:
                     await self.agent_hooks.on_tool_start(
@@ -2215,12 +2338,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 self._tool_schema_param_set, tool_names
             )
             if param_subset.tools and tool_names:
+                is_primary = self.provider is self._primary_provider
+                requery_model = self.req.model if is_primary else None
                 contexts = self._build_tool_requery_context(tool_names)
                 requery_resp = None
                 async for recorded in self._recorded_responses(
                     {
                         "func_tool": param_subset,
-                        "model": self.req.model,
+                        "model": requery_model,
                         "session_id": self.req.session_id,
                         "extra_user_content_parts": self.req.extra_user_content_parts,
                         # tool_choice="required",
@@ -2253,7 +2378,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     async for recorded in self._recorded_responses(
                         {
                             "func_tool": param_subset,
-                            "model": self.req.model,
+                            "model": requery_model,
                             "session_id": self.req.session_id,
                             "extra_user_content_parts": self.req.extra_user_content_parts,
                             # tool_choice="required",
@@ -2380,7 +2505,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         try:
             executor = self._iter_tool_executor_results(
                 self.tool_executor.execute(
-                    tool=tool, run_context=self.run_context, **arguments
+                    tool=tool, run_context=self.run_context, **copy.deepcopy(arguments)
                 )
             )
             async for item in executor:

@@ -1,4 +1,4 @@
-# Inter-plugin service calls
+# Inter-plugin service calls <Badge type="warning" text="beta" />
 
 Call async methods provided by another plugin in the same AstrBot instance through `ctx.service`. This guide uses an `echo-me` service that returns its input text.
 

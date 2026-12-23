@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from PIL import Image as PILImage
 
-from astrbot.core import html_renderer
 from astrbot.core.config import AstrBotConfig
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.message.components import Image, Plain, Record
@@ -20,6 +19,7 @@ from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
+from astrbot.core.utils.t2i.renderer import HtmlRenderer
 
 
 @pytest.fixture
@@ -30,6 +30,7 @@ def t2i_reply(tmp_path: Path) -> tuple[PipelineContext, AstrMessageEvent]:
     config.update(t2i=True, t2i_word_threshold=50, t2i_strategy="remote")
     config["provider_tts_settings"]["enable"] = False
     plugin_manager = Mock()
+    plugin_manager.context.html_renderer = HtmlRenderer(config.get("t2i_endpoint"))
     plugin_manager.context.get_using_tts_provider_async = AsyncMock(return_value=None)
     plugin_manager.context.get_config.return_value = config
     message = AstrBotMessage()
@@ -52,7 +53,9 @@ async def test_t2i_without_tts(t2i_reply, monkeypatch, case):
     ctx, event = t2i_reply
     url = "https://example.com/render.png"
     monkeypatch.setattr(
-        html_renderer.network_strategy, "render", AsyncMock(return_value=url)
+        ctx.plugin_manager.context.html_renderer.network_strategy,
+        "render",
+        AsyncMock(return_value=url),
     )
     chain = [Plain("short" if case == "short" else "A" * 60)]
     if case == "leading-attachment":
@@ -117,7 +120,7 @@ async def test_tts_dual_output_preserves_audio_and_attachments(
         PILImage.new("RGB", (1, 1), len(images)).save(path, format="PNG")
         images.append(Image.fromBytes(Path(path).read_bytes()))
 
-    monkeypatch.setattr(html_renderer.network_strategy, "render", render)
+    monkeypatch.setattr(context.html_renderer.network_strategy, "render", render)
     monkeypatch.setattr("astrbot.core.utils.media_utils.download_file", download)
 
     event.platform_meta.name = platform

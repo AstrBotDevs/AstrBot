@@ -28,7 +28,7 @@ Proactive message push: Supported.
 
 #### Add to a Group Chat
 
-Open the created QQ bot profile page (mobile QQ -> Contacts -> Bots tab). You can find `Add to group chat` near the bottom. Currently, the bot can only be added to groups where you are the group owner.
+Open the created QQ bot profile page (mobile QQ -> Contacts -> Bots tab). You can find `Add to group chat` near the bottom. Currently, you need to be a group administrator or owner to add the bot to a group chat.
 
 #### Set Message Access Scope and Proactive Speaking
 
@@ -84,7 +84,7 @@ Open `Development -> Development Settings`, find IP whitelist, and add your serv
 1. Open AstrBot Dashboard.
 2. Click `Platforms` in the left sidebar.
 3. Click `Add Adapter`.
-4. Select `qq_official`.
+4. Select `QQ Official Bot (WebSocket)`.
 
 Recommended: use `One-click QR setup`.
 
