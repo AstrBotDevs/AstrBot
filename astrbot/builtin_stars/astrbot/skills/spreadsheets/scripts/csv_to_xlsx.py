@@ -61,7 +61,7 @@ def _parse_scalar(value: str) -> str | int | float | bool | date | datetime | No
     if _INTEGER_RE.fullmatch(stripped):
         unsigned = stripped.lstrip("+-")
         if len(unsigned) > _MAX_INTEGER_DIGITS:
-            return value
+            return stripped
         if len(unsigned) == 1 or not unsigned.startswith("0"):
             return int(stripped)
     if _FLOAT_RE.fullmatch(stripped) and any(char in stripped for char in ".eE"):

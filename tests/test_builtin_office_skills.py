@@ -78,7 +78,7 @@ def test_spreadsheet_skill_keeps_every_digit_of_long_ids(tmp_path: Path) -> None
     source = tmp_path / "source.csv"
     output = tmp_path / "output.xlsx"
     source.write_text(
-        "Order,User ID\n123456789012345,1187263548291037265\n",
+        "Order,User ID\n123456789012345, 1187263548291037265\n",
         encoding="utf-8",
     )
 
