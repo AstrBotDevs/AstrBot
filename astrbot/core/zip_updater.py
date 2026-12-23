@@ -3,6 +3,7 @@ import inspect
 import os
 import re
 import shutil
+import threading
 import time
 import zipfile
 from contextlib import ExitStack
@@ -25,6 +26,9 @@ from astrbot.core.utils.io import ensure_dir, on_error
 from astrbot.core.utils.version_comparator import VersionComparator
 
 __all__ = ["ReleaseInfo"]
+
+_EXTRACT_LOCKS_GUARD = threading.Lock()
+_EXTRACT_LOCKS: dict[Path, threading.Lock] = {}
 
 
 class ReleaseInfo:
@@ -267,45 +271,54 @@ class _RepoZipUpdater:
         ensure_dir(target_dir)
         target_root = Path(target_dir).resolve()
         data_root = Path(get_astrbot_data_path()).resolve()
-        with zipfile.ZipFile(zip_path, "r") as z:
-            entries = z.namelist()
-            update_dir = self._resolve_archive_root_dir(entries)
-            with staging_dir(
-                target_root, ".astrbot-extract-", backup_name="backups"
-            ) as (staging_root, backups_dir):
-                payload_dir = staging_root / "payload"
-                safe_extract_zip(z, payload_dir)
-                logger.debug(f"Finished extracting archive: {zip_path}")
-                source_root = payload_dir / update_dir if update_dir else payload_dir
-                items = sorted(source_root.iterdir(), key=lambda p: p.name)
-                for item in items:
-                    target_item = target_root / item.name
-                    if (
-                        item.name.casefold() in {"data", ".git"}
-                        or target_item == data_root
-                        or data_root.is_relative_to(target_item)
-                    ):
-                        raise ValueError(
-                            f"Refusing to overwrite protected path: {item.name}"
-                        )
-                    if target_item.is_symlink() or target_item.is_junction():
-                        raise ValueError(
-                            f"Refusing to overwrite symlink/junction: {target_item}"
-                        )
-                    if target_item.exists() and target_item.is_dir() != item.is_dir():
-                        raise ValueError(
-                            f"Archive entry type conflicts with existing path: {item.name}"
-                        )
-                with ExitStack() as stack:
+        with _EXTRACT_LOCKS_GUARD:
+            extract_lock = _EXTRACT_LOCKS.setdefault(target_root, threading.Lock())
+        with extract_lock:
+            with zipfile.ZipFile(zip_path, "r") as z:
+                entries = z.namelist()
+                update_dir = self._resolve_archive_root_dir(entries)
+                with staging_dir(
+                    target_root, ".astrbot-extract-", backup_name="backups"
+                ) as (staging_root, backups_dir):
+                    payload_dir = staging_root / "payload"
+                    safe_extract_zip(z, payload_dir)
+                    logger.debug(f"Finished extracting archive: {zip_path}")
+                    source_root = (
+                        payload_dir / update_dir if update_dir else payload_dir
+                    )
+                    items = sorted(source_root.iterdir(), key=lambda p: p.name)
                     for item in items:
-                        stack.enter_context(
-                            replace_dir_with_rollback(
-                                item,
-                                target_root / item.name,
-                                backup_dir=backups_dir / item.name,
-                                label=f"Core entry '{item.name}'",
+                        target_item = target_root / item.name
+                        if (
+                            item.name.casefold() in {"data", ".git"}
+                            or target_item == data_root
+                            or data_root.is_relative_to(target_item)
+                        ):
+                            raise ValueError(
+                                f"Refusing to overwrite protected path: {item.name}"
                             )
-                        )
+                        if target_item.is_symlink() or target_item.is_junction():
+                            raise ValueError(
+                                f"Refusing to overwrite symlink/junction: {target_item}"
+                            )
+                        if (
+                            target_item.exists()
+                            and target_item.is_dir() != item.is_dir()
+                        ):
+                            raise ValueError(
+                                "Archive entry type conflicts with existing path: "
+                                f"{item.name}"
+                            )
+                    with ExitStack() as stack:
+                        for item in items:
+                            stack.enter_context(
+                                replace_dir_with_rollback(
+                                    item,
+                                    target_root / item.name,
+                                    backup_dir=backups_dir / item.name,
+                                    label=f"Core entry '{item.name}'",
+                                )
+                            )
 
         try:
             os.remove(zip_path)

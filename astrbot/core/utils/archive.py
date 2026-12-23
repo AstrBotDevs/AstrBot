@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import os
 import re
 import shutil
 import stat
@@ -127,7 +129,7 @@ def safe_extract_zip(
 
     plan: list[tuple[zipfile.ZipInfo, tuple[str, ...], bool]] = []
     seen_files: set[str] = set()
-    seen_dirs: set[str] = set()
+    seen_dirs: dict[str, str] = {}
     declared_total = 0
 
     for member in members:
@@ -144,16 +146,21 @@ def safe_extract_zip(
         is_dir = member.is_dir() or member.filename.endswith(("/", "\\"))
         parts = tuple(mapped.split("/"))
         for idx in range(len(parts) - 1):
-            parent_key = "/".join(parts[: idx + 1]).casefold()
+            parent = "/".join(parts[: idx + 1])
+            parent_key = parent.casefold()
             if parent_key in seen_files:
                 raise ValueError(f"Archive file/directory conflict: {mapped}")
-            seen_dirs.add(parent_key)
+            if parent_key in seen_dirs and seen_dirs[parent_key] != parent:
+                raise ValueError(f"Case-conflicting archive directory: {mapped}")
+            seen_dirs[parent_key] = parent
 
         key = mapped.casefold()
         if is_dir:
             if key in seen_files:
                 raise ValueError(f"Archive file/directory conflict: {mapped}")
-            seen_dirs.add(key)
+            if key in seen_dirs and seen_dirs[key] != mapped:
+                raise ValueError(f"Case-conflicting archive directory: {mapped}")
+            seen_dirs[key] = mapped
         else:
             if key in seen_files or key in seen_dirs:
                 raise ValueError(f"Duplicate or conflicting archive entry: {mapped}")
@@ -268,6 +275,33 @@ def staging_dir(
             shutil.rmtree(root, ignore_errors=True)
 
 
+def _move_path(src: Path, dst: Path) -> None:
+    """Move ``src`` to ``dst``, falling back to copy+remove on EXDEV (e.g. OverlayFS)."""
+    try:
+        src.replace(dst)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    try:
+        if src.is_symlink():
+            os.symlink(os.readlink(src), dst)
+        elif src.is_dir():
+            shutil.copytree(src, dst, symlinks=True)
+        else:
+            shutil.copy2(src, dst)
+    except BaseException:
+        if dst.is_dir() and not dst.is_symlink():
+            shutil.rmtree(dst, ignore_errors=True)
+        elif dst.exists() or dst.is_symlink():
+            dst.unlink(missing_ok=True)
+        raise
+    if src.is_dir() and not src.is_symlink():
+        shutil.rmtree(src)
+    else:
+        src.unlink()
+
+
 @contextmanager
 def replace_dir_with_rollback(
     staged_dir: Path,
@@ -285,12 +319,27 @@ def replace_dir_with_rollback(
         if backup_dir.exists() or backup_dir.is_symlink():
             raise FileExistsError(f"Backup path already exists: {backup_dir}")
         backup_dir.parent.mkdir(parents=True, exist_ok=True)
-        target_dir.replace(backup_dir)
+        try:
+            _move_path(target_dir, backup_dir)
+        except BaseException as exc:
+            if backup_dir.exists() or backup_dir.is_symlink():
+                logger.critical(
+                    "%s backup completed at %s but removing original %s failed: %s",
+                    label,
+                    backup_dir,
+                    target_dir,
+                    exc,
+                )
+                raise RollbackError(
+                    f"{label} replacement failed while removing previous {label}; "
+                    f"complete backup preserved at {backup_dir}"
+                ) from exc
+            raise
         moved_existing = True
 
     try:
         target_dir.parent.mkdir(parents=True, exist_ok=True)
-        staged_dir.replace(target_dir)
+        _move_path(staged_dir, target_dir)
         installed = True
         yield
     except BaseException as apply_error:
@@ -299,7 +348,7 @@ def replace_dir_with_rollback(
             try:
                 if target_dir.exists() or target_dir.is_symlink():
                     if not staged_dir.exists() and not staged_dir.is_symlink():
-                        target_dir.replace(staged_dir)
+                        _move_path(target_dir, staged_dir)
                     elif target_dir.is_dir() and not target_dir.is_symlink():
                         shutil.rmtree(target_dir)
                     else:
@@ -316,7 +365,7 @@ def replace_dir_with_rollback(
                         undo_error or "the target path reappeared before rollback"
                     )
                 else:
-                    backup_dir.replace(target_dir)
+                    _move_path(backup_dir, target_dir)
                     moved_existing = False
             except BaseException as exc:
                 rollback_error = exc

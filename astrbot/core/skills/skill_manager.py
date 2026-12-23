@@ -1029,6 +1029,14 @@ class SkillManager:
                             f"paths: {', '.join(conflicts)}"
                         )
 
+                for _, _, dest in plan:
+                    if (dest.exists() or dest.is_symlink()) and (
+                        dest.is_symlink() or not dest.is_dir()
+                    ):
+                        raise NotADirectoryError(
+                            f"Target path is not a directory: {dest}"
+                        )
+
                 missing = object()
                 with ExitStack() as stack:
                     for src_dir, skill_name, dest_dir in plan:
