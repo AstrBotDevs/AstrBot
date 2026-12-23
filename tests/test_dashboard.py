@@ -10,17 +10,22 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlsplit, urlunsplit
+from unittest.mock import AsyncMock, MagicMock, call
+from urllib.parse import parse_qs, urlsplit
 
+import jwt
 import pyotp
 import pytest
 import pytest_asyncio
 from werkzeug.datastructures import FileStorage
 
-from astrbot.core import LogBroker
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.desktop_runtime import DESKTOP_MANAGED_RESTART_MESSAGE
+from astrbot.core.log import LogBroker
+from astrbot.core.message.interactive_ui import ViewSpec
+from astrbot.core.resource_settings import ResourceRef
+from astrbot.core.skills.skill_manager import SkillInfo
 from astrbot.core.star.star import StarMetadata, star_registry
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils.auth_password import (
@@ -42,13 +47,14 @@ from astrbot.dashboard.password_state import (
     set_password_storage_upgraded,
 )
 from astrbot.dashboard.server import AstrBotDashboard
+from astrbot.dashboard.services import auth_service
 from astrbot.dashboard.services.auth_service import DASHBOARD_JWT_COOKIE_NAME
 from astrbot.dashboard.services.plugin_page_service import PluginPageService
 from astrbot.dashboard.services.plugin_service import PluginService
+from astrbot.dashboard.services.skills_service import SkillsService
 from tests.fixtures.helpers import (
     MockPluginBuilder,
     create_mock_updater_install,
-    create_mock_updater_update,
 )
 
 _TEST_DASHBOARD_PASSWORD = "AstrbotTest123"
@@ -56,13 +62,86 @@ PLUGIN_PAGE_DEMO_NAME = "astrbot_plugin_page_demo"
 PLUGIN_PAGE_DEMO_PAGE_NAME = "bridge-demo"
 
 
+def test_skills_service_marks_inactive_plugin_skills(monkeypatch):
+    skills = [
+        SkillInfo(
+            name="local-skill",
+            description="",
+            path="SKILL.md",
+            active=True,
+            source_type="local_only",
+        ),
+        SkillInfo(
+            name="active-plugin-skill",
+            description="",
+            path="SKILL.md",
+            active=True,
+            source_type="plugin",
+            plugin_name="astrbot_plugin_active",
+            plugin_id="unknown/active",
+        ),
+        SkillInfo(
+            name="inactive-plugin-skill",
+            description="",
+            path="SKILL.md",
+            active=True,
+            source_type="plugin",
+            plugin_name="astrbot_plugin_inactive",
+            plugin_id="unknown/inactive",
+        ),
+    ]
+    skill_manager = SimpleNamespace(
+        list_skills=MagicMock(return_value=skills),
+        get_sandbox_skills_cache_status=lambda: {},
+    )
+    plugins = [
+        StarMetadata(
+            name="active",
+            display_name="Active Plugin",
+            root_dir_name="astrbot_plugin_active",
+            activated=True,
+        ),
+        StarMetadata(
+            name="inactive",
+            display_name="Inactive Plugin",
+            root_dir_name="astrbot_plugin_inactive",
+            activated=False,
+        ),
+    ]
+    core_lifecycle = SimpleNamespace(
+        astrbot_config={"provider_settings": {}},
+        plugin_manager=SimpleNamespace(
+            context=SimpleNamespace(get_all_stars=lambda: plugins)
+        ),
+    )
+    monkeypatch.setattr(
+        "astrbot.dashboard.services.skills_service.SkillManager",
+        lambda: skill_manager,
+    )
+
+    result = SkillsService(core_lifecycle, demo_mode=False).get_skills()
+
+    assert result["runtime"] == "none"
+    skill_manager.list_skills.assert_called_once_with(
+        active_only=False,
+        runtime="none",
+        show_sandbox_path=False,
+        include_same_names=True,
+    )
+    assert [skill["name"] for skill in result["skills"]] == [
+        "local-skill",
+        "active-plugin-skill",
+        "inactive-plugin-skill",
+    ]
+    assert result["skills"][1]["plugin_display_name"] == "Active Plugin"
+    assert result["skills"][1]["plugin_active"] is True
+    assert result["skills"][2]["plugin_display_name"] == "Inactive Plugin"
+    assert result["skills"][2]["plugin_active"] is False
+    assert result["skills"][2]["resource"]["source_id"] == "unknown/inactive"
+
+
 def _removed_md5_hint_alias_key() -> str:
     return "le" + "gacy_pwd_hint"
-
-
-def _strip_query(url: str) -> str:
-    parsed = urlsplit(url)
-    return urlunsplit(("", "", parsed.path, "", parsed.fragment))
 
 
 def _assert_cookie_samesite_strict(cookie_header: str) -> None:
@@ -78,6 +157,8 @@ async def _wait_for_update_progress(
     test_client,
     authenticated_header: dict,
     progress_id: str,
+    *,
+    use_v1: bool = False,
 ) -> dict:
     """Wait until a dashboard update task reaches a terminal status.
 
@@ -85,15 +166,18 @@ async def _wait_for_update_progress(
         test_client: Quart/FastAPI adapter test client.
         authenticated_header: Headers for authenticated dashboard requests.
         progress_id: Update progress id to poll.
+        use_v1: Poll the current WebUI endpoint instead of its legacy fallback.
 
     Returns:
         The progress response payload.
     """
+    path = (
+        f"/api/v1/updates/progress/{progress_id}"
+        if use_v1
+        else f"/api/update/progress?id={progress_id}"
+    )
     for _ in range(100):
-        response = await test_client.get(
-            f"/api/update/progress?id={progress_id}",
-            headers=authenticated_header,
-        )
+        response = await test_client.get(path, headers=authenticated_header)
         data = await response.get_json()
         if data["data"].get("status") in {"success", "error"}:
             return data
@@ -195,12 +279,12 @@ window.renderTabs = renderTabs;
 
 
 @pytest_asyncio.fixture(scope="module")
-async def core_lifecycle_td(tmp_path_factory):
+async def core_lifecycle_td(tmp_path_factory, dashboard_test_config):
     """Creates and initializes a core lifecycle instance with a temporary database."""
     tmp_db_path = tmp_path_factory.mktemp("data") / "test_data_v3.db"
     db = SQLiteDatabase(str(tmp_db_path))
     log_broker = LogBroker()
-    core_lifecycle = AstrBotCoreLifecycle(log_broker, db)
+    core_lifecycle = AstrBotCoreLifecycle(log_broker, db, dashboard_test_config)
     await core_lifecycle.initialize()
     generated_password = getattr(
         core_lifecycle.astrbot_config,
@@ -253,6 +337,29 @@ def app(core_lifecycle_td: AstrBotCoreLifecycle):
     return server.app
 
 
+class _ConfigWithAttributes(dict):
+    """Minimal config stub that supports the generated-password attribute."""
+
+
+def test_dashboard_credentials_display_hints_reset_when_initial_password_is_gone():
+    unavailable = _ConfigWithAttributes(
+        dashboard={"username": "astrbot", "password_change_required": True}
+    )
+    display = AstrBotDashboard._build_dashboard_credentials_display(
+        SimpleNamespace(config=unavailable)
+    )
+    assert "Username: astrbot" in display
+    assert "--reset-password" in display
+
+    fresh = _ConfigWithAttributes(dashboard={"username": "astrbot"})
+    object.__setattr__(fresh, "_generated_dashboard_password", "AstrbotTest123")
+    fresh_display = AstrBotDashboard._build_dashboard_credentials_display(
+        SimpleNamespace(config=fresh)
+    )
+    assert "Initial password: AstrbotTest123" in fresh_display
+    assert getattr(fresh, "_generated_dashboard_password", None) is None
+
+
 def _resolve_dashboard_password(core_lifecycle_td: AstrBotCoreLifecycle) -> str:
     """Return the login password for hashed and plain dashboard defaults."""
     generated_password = getattr(core_lifecycle_td, "_dashboard_plain_password", None)
@@ -276,8 +383,15 @@ def test_dashboard_uses_bundled_dist_when_data_dist_is_stale(
     bundled_dist = tmp_path / "bundled-dist"
     user_dist.mkdir(parents=True)
     bundled_dist.mkdir()
-    (bundled_dist / "index.html").write_text("bundled", encoding="utf-8")
+    (bundled_dist / "index.html").write_text(
+        '<script type="module" src="/assets/app.js"></script>',
+        encoding="utf-8",
+    )
     (bundled_dist / "assets").mkdir()
+    (bundled_dist / "assets" / "app.js").write_text(
+        "export {};",
+        encoding="utf-8",
+    )
     (bundled_dist / "assets" / "version").write_text(
         f"v{VERSION}",
         encoding="utf-8",
@@ -398,11 +512,27 @@ async def authenticated_header(
     return {"Authorization": f"Bearer {token}"}
 
 
+@pytest.fixture
+def failed_login_sleep(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """Record failed login delays inside the auth service.
+
+    Args:
+        monkeypatch: Restores the auth module's asyncio binding after the test.
+
+    Returns:
+        The mock awaited by the failed login branch.
+    """
+    sleep = AsyncMock(return_value=None)
+    monkeypatch.setattr(auth_service, "asyncio", SimpleNamespace(sleep=sleep))
+    return sleep
+
+
 @pytest.mark.asyncio
 async def test_auth_login(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
     monkeypatch: pytest.MonkeyPatch,
+    failed_login_sleep: AsyncMock,
 ):
     """Tests the login functionality with both wrong and correct credentials."""
     monkeypatch.setitem(app.config, "DASHBOARD_JWT_COOKIE_SECURE", False)
@@ -414,6 +544,8 @@ async def test_auth_login(
     )
     data = await response.get_json()
     assert data["status"] == "error"
+    failed_login_sleep.assert_awaited_once_with(3)
+    failed_login_sleep.reset_mock()
 
     response = await test_client.post(
         "/api/auth/login",
@@ -424,6 +556,7 @@ async def test_auth_login(
     )
     data = await response.get_json()
     assert data["status"] == "ok" and "token" in data["data"]
+    failed_login_sleep.assert_not_awaited()
     set_cookie_headers = response.headers.getlist("Set-Cookie")
     jwt_cookie_header = next(
         (value for value in set_cookie_headers if DASHBOARD_JWT_COOKIE_NAME in value),
@@ -433,6 +566,121 @@ async def test_auth_login(
     assert "HttpOnly" in jwt_cookie_header
     _assert_cookie_samesite_strict(jwt_cookie_header)
     assert "Secure" not in jwt_cookie_header
+
+
+@pytest.mark.asyncio
+async def test_desktop_session_issues_jwt_without_password(
+    app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    secret = "desktop-session-secret-" * 2
+    monkeypatch.setenv("ASTRBOT_DESKTOP_MANAGED", "1")
+    monkeypatch.setenv("ASTRBOT_DESKTOP_SESSION_SECRET", secret)
+    app._dashboard_server._rate_limiter_registry.clear()
+
+    response = await app.test_client().post(
+        "/api/v1/auth/desktop-session",
+        headers={"X-AstrBot-Desktop-Session": secret},
+        json={},
+    )
+    data = await response.get_json()
+
+    assert response.status_code == 200
+    assert data["status"] == "ok"
+    assert (
+        data["data"]["username"]
+        == core_lifecycle_td.astrbot_config["dashboard"]["username"]
+    )
+    token = data["data"]["token"]
+    payload = jwt.decode(
+        token,
+        core_lifecycle_td.astrbot_config["dashboard"]["jwt_secret"],
+        algorithms=["HS256"],
+    )
+    assert payload["auth_source"] == "desktop"
+
+
+@pytest.mark.asyncio
+async def test_desktop_session_rejects_wrong_secret(
+    app: FastAPIAppAdapter,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ASTRBOT_DESKTOP_MANAGED", "1")
+    monkeypatch.setenv("ASTRBOT_DESKTOP_SESSION_SECRET", "a" * 64)
+    app._dashboard_server._rate_limiter_registry.clear()
+
+    response = await app.test_client().post(
+        "/api/v1/auth/desktop-session",
+        headers={"X-AstrBot-Desktop-Session": "b" * 64},
+        json={},
+    )
+    data = await response.get_json()
+
+    assert response.status_code == 401
+    assert data["status"] == "error"
+    assert "token" not in (data.get("data") or {})
+
+
+@pytest.mark.asyncio
+async def test_desktop_session_endpoint_is_hidden_when_not_managed(
+    app: FastAPIAppAdapter,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.delenv("ASTRBOT_DESKTOP_MANAGED", raising=False)
+    monkeypatch.delenv("ASTRBOT_DESKTOP_SESSION_SECRET", raising=False)
+    app._dashboard_server._rate_limiter_registry.clear()
+
+    response = await app.test_client().post(
+        "/api/v1/auth/desktop-session",
+        headers={"X-AstrBot-Desktop-Session": "a" * 64},
+        json={},
+    )
+    data = await response.get_json()
+
+    assert response.status_code == 404
+    assert data["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_desktop_session_suppresses_password_setup_and_warnings(
+    app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    secret = "desktop-session-secret-" * 2
+    monkeypatch.setenv("ASTRBOT_DESKTOP_MANAGED", "1")
+    monkeypatch.setenv("ASTRBOT_DESKTOP_SESSION_SECRET", secret)
+    app._dashboard_server._rate_limiter_registry.clear()
+    await _set_dashboard_password_change_required(core_lifecycle_td, True)
+
+    try:
+        client = app.test_client()
+        setup_response = await client.get("/api/v1/auth/setup-status")
+        setup_data = await setup_response.get_json()
+        assert setup_data["data"] == {
+            "setup_required": False,
+            "skip_default_password_auth": False,
+            "password_upgrade_required": False,
+        }
+
+        session_response = await client.post(
+            "/api/v1/auth/desktop-session",
+            headers={"X-AstrBot-Desktop-Session": secret},
+            json={},
+        )
+        session_data = await session_response.get_json()
+        token = session_data["data"]["token"]
+        version_response = await client.get(
+            "/api/v1/stats/version",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        version_data = await version_response.get_json()
+        assert version_data["data"]["change_pwd_hint"] is False
+        assert version_data["data"]["md5_pwd_hint"] is False
+        assert version_data["data"]["password_upgrade_required"] is False
+    finally:
+        await _set_dashboard_password_change_required(core_lifecycle_td, False)
 
 
 @pytest.mark.asyncio
@@ -468,6 +716,7 @@ async def test_auth_rate_limit_uses_same_bucket_across_paths(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
     monkeypatch: pytest.MonkeyPatch,
+    failed_login_sleep: AsyncMock,
 ):
     """Same client IP shares a rate-limit bucket across different auth endpoints."""
     monkeypatch.setenv("ASTRBOT_TEST_MODE", "false")
@@ -494,6 +743,7 @@ async def test_auth_rate_limit_uses_same_bucket_across_paths(
         assert r2.status_code == 429, (
             "second request from same IP should be rate limited"
         )
+        failed_login_sleep.assert_awaited_once_with(3)
     finally:
         cfg["auth_rate_limit"] = rl_original
         cfg["trust_proxy_headers"] = tp_original
@@ -504,6 +754,7 @@ async def test_auth_rate_limit_separates_different_client_ips(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
     monkeypatch: pytest.MonkeyPatch,
+    failed_login_sleep: AsyncMock,
 ):
     """Different client IPs have independent rate-limit buckets."""
     monkeypatch.setenv("ASTRBOT_TEST_MODE", "false")
@@ -542,6 +793,7 @@ async def test_auth_rate_limit_separates_different_client_ips(
             headers={"X-Forwarded-For": "198.51.100.11"},
         )
         assert r_c.status_code != 429, "different IP has its own bucket"
+        assert failed_login_sleep.await_args_list == [call(3), call(3)]
     finally:
         cfg["auth_rate_limit"] = rl_original
         cfg["trust_proxy_headers"] = tp_original
@@ -552,6 +804,7 @@ async def test_auth_rate_limit_applies_to_v1_login(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
     monkeypatch: pytest.MonkeyPatch,
+    failed_login_sleep: AsyncMock,
 ):
     """The v1 login endpoint uses the same token-bucket limiter as legacy login."""
     monkeypatch.setenv("ASTRBOT_TEST_MODE", "false")
@@ -582,6 +835,7 @@ async def test_auth_rate_limit_applies_to_v1_login(
             headers=headers,
         )
         assert second.status_code == 429, "v1 login should be rate limited"
+        failed_login_sleep.assert_awaited_once_with(3)
     finally:
         cfg["auth_rate_limit"] = rl_original
         cfg["trust_proxy_headers"] = tp_original
@@ -592,6 +846,7 @@ async def test_auth_rate_limit_ignores_proxy_headers_by_default(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
     monkeypatch: pytest.MonkeyPatch,
+    failed_login_sleep: AsyncMock,
 ):
     """When trust_proxy_headers is False, all proxy-spoofed IPs fall back to the connection IP."""
     monkeypatch.setenv("ASTRBOT_TEST_MODE", "false")
@@ -623,6 +878,7 @@ async def test_auth_rate_limit_ignores_proxy_headers_by_default(
         assert r2.status_code == 429, (
             "same connection IP, same bucket despite proxy headers"
         )
+        failed_login_sleep.assert_awaited_once_with(3)
     finally:
         cfg["auth_rate_limit"] = rl_original
         cfg["trust_proxy_headers"] = tp_original
@@ -779,9 +1035,11 @@ async def test_auth_login_with_recovery_code_disables_totp(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("login_path", ["/api/auth/login", "/api/v1/auth/login"])
 async def test_auth_login_sets_trusted_device_cookie_when_flag_true(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
+    login_path: str,
 ):
     original_dashboard_config = copy.deepcopy(
         core_lifecycle_td.astrbot_config["dashboard"]
@@ -797,7 +1055,7 @@ async def test_auth_login_sets_trusted_device_cookie_when_flag_true(
             "recovery_code_hash": recovery_code_hash,
         }
         response = await test_client.post(
-            "/api/auth/login",
+            login_path,
             json={
                 "username": core_lifecycle_td.astrbot_config["dashboard"]["username"],
                 "password": _resolve_dashboard_password(core_lifecycle_td),
@@ -807,19 +1065,21 @@ async def test_auth_login_sets_trusted_device_cookie_when_flag_true(
         )
         data = await response.get_json()
         assert data["status"] == "ok"
-        set_cookie_headers = response.headers.getlist("Set-Cookie")
-        trusted_cookie_header = next(
-            (
-                value
-                for value in set_cookie_headers
-                if TOTP_TRUSTED_DEVICE_COOKIE_NAME in value
-            ),
-            "",
+        trusted_cookies = [
+            value
+            for value in response.headers.getlist("Set-Cookie")
+            if TOTP_TRUSTED_DEVICE_COOKIE_NAME in value
+        ]
+        paths = {value.split("Path=")[1].split(";")[0] for value in trusted_cookies}
+        assert len(trusted_cookies) == 3
+        assert paths == {"/api/auth/login", "/api/v1/auth/login", "/api/auth"}
+        live_cookies = [value for value in trusted_cookies if "Max-Age=0" not in value]
+        assert all("HttpOnly" in value for value in live_cookies)
+        _assert_cookie_samesite_strict(live_cookies[0])
+        assert any(
+            "Path=/api/auth;" in value and "Max-Age=0" in value
+            for value in trusted_cookies
         )
-        assert trusted_cookie_header
-        assert "HttpOnly" in trusted_cookie_header
-        _assert_cookie_samesite_strict(trusted_cookie_header)
-        assert "Path=/api/auth" in trusted_cookie_header
     finally:
         await _restore_dashboard_password_state(
             core_lifecycle_td,
@@ -828,9 +1088,11 @@ async def test_auth_login_sets_trusted_device_cookie_when_flag_true(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("login_path", ["/api/auth/login", "/api/v1/auth/login"])
 async def test_auth_login_skips_totp_when_trusted_cookie_valid(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
+    login_path: str,
 ):
     original_dashboard_config = copy.deepcopy(
         core_lifecycle_td.astrbot_config["dashboard"]
@@ -846,7 +1108,7 @@ async def test_auth_login_skips_totp_when_trusted_cookie_valid(
             "recovery_code_hash": recovery_code_hash,
         }
         first_login = await test_client.post(
-            "/api/auth/login",
+            login_path,
             json={
                 "username": core_lifecycle_td.astrbot_config["dashboard"]["username"],
                 "password": _resolve_dashboard_password(core_lifecycle_td),
@@ -858,7 +1120,7 @@ async def test_auth_login_skips_totp_when_trusted_cookie_valid(
         assert first_data["status"] == "ok"
 
         second_login = await test_client.post(
-            "/api/auth/login",
+            login_path,
             json={
                 "username": core_lifecycle_td.astrbot_config["dashboard"]["username"],
                 "password": _resolve_dashboard_password(core_lifecycle_td),
@@ -954,7 +1216,7 @@ async def test_config_save_accepts_totp_code_for_protected_totp_changes(
             json={"conf_id": "default", "config": post_config},
         )
         data = await response.get_json()
-        assert data["status"] == "ok"
+        assert data["status"] == "ok", data
         assert core_lifecycle_td.astrbot_config["dashboard"]["totp"] == {
             "enable": False,
             "secret": "",
@@ -1138,6 +1400,7 @@ async def test_md5_dashboard_password_keeps_md5_auth_until_edit(
 async def test_md5_login_failure_includes_upgrade_faq_hint(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
+    failed_login_sleep: AsyncMock,
 ):
     original_dashboard_config = copy.deepcopy(
         core_lifecycle_td.astrbot_config["dashboard"]
@@ -1166,6 +1429,7 @@ async def test_md5_login_failure_includes_upgrade_faq_hint(
 
         assert data["status"] == "error"
         assert data["message"].startswith("Incorrect username or password.")
+        failed_login_sleep.assert_awaited_once_with(3)
         assert "用户名或密码错误" in data["message"]
         assert "https://docs.astrbot.app/en/faq.html" in data["message"]
         assert "https://docs.astrbot.app/faq.html" in data["message"]
@@ -1661,18 +1925,18 @@ async def test_plugin_web_api_supports_dynamic_route(
     assert calls == ["example"]
 
 
-def test_plugin_page_content_path_escapes_plugin_name():
+def test_plugin_page_view_content_path_escapes_plugin_name():
     assert (
-        PluginPageService.build_plugin_page_content_path(
-            "plugin with space", "main page"
+        PluginPageService.build_plugin_page_view_content_path(
+            "plugin with space", "main page", "token"
         )
-        == "/api/plugin/page/content/plugin%20with%20space/main%20page/"
+        == "/api/v1/plugins/plugin%20with%20space/views/main%20page/_t/token/"
     )
     assert (
-        PluginPageService.build_plugin_page_content_path(
-            "plugin with space", "main page", "assets/main file.js"
+        PluginPageService.build_plugin_page_view_content_path(
+            "plugin with space", "main page", "token", "assets/main file.js"
         )
-        == "/api/plugin/page/content/plugin%20with%20space/main%20page/assets/main%20file.js"
+        == "/api/v1/plugins/plugin%20with%20space/views/main%20page/_t/token/assets/main%20file.js"
     )
 
 
@@ -1696,6 +1960,83 @@ async def test_plugin_get_excludes_scanned_pages(
     assert "pages" in plugin
     assert isinstance(plugin["pages"], list)
     assert PLUGIN_PAGE_DEMO_PAGE_NAME in plugin["pages"]
+    assert "icon_url" not in plugin["views"][0]
+
+
+@pytest.mark.asyncio
+async def test_plugin_view_list_issues_a_scoped_icon_url(
+    app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    authenticated_header: dict,
+    registered_plugin_page: StarMetadata,
+):
+    pages = PluginPageService(core_lifecycle_td.plugin_manager)
+    root = pages.get_plugin_root_dir(registered_plugin_page)
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"/>'
+    (root / "icons").mkdir()
+    (root / "icons" / "dashboard.svg").write_bytes(svg)
+    registered_plugin_page.views = [
+        ViewSpec(name=PLUGIN_PAGE_DEMO_PAGE_NAME, icon="icons/dashboard.svg"),
+    ]
+
+    client = app.test_client()
+    listing = await client.get("/api/v1/plugins", headers=authenticated_header)
+    assert listing.status_code == 200
+    plugin = next(
+        item
+        for item in (await listing.get_json())["data"]
+        if item["name"] == PLUGIN_PAGE_DEMO_NAME
+    )
+    icon_url = plugin["views"][0]["icon_url"]
+    assert "dashboard.svg" not in icon_url
+    response = await client.get(icon_url)
+    assert response.status_code == 200
+    assert await response.get_data() == svg
+    assert response.headers["content-type"] == "image/svg+xml"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in response.headers["content-security-policy"]
+
+    other_page = icon_url.replace(f"/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}/", "/views/other/")
+    assert (await client.get(other_page)).status_code == 401
+    asset_url = icon_url.replace("/icon/", "/_t/") + "/app.js"
+    assert (await client.get(asset_url)).status_code == 401
+    registered_plugin_page.activated = False
+    assert (await client.get(icon_url)).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "icon_path",
+    ["missing.svg", "../outside.svg", "C:/outside.svg", "pages/bridge-demo/app.js", "linked.svg"],
+)
+@pytest.mark.asyncio
+async def test_plugin_view_icon_rejects_unavailable_files(
+    app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    authenticated_header: dict,
+    registered_plugin_page: StarMetadata,
+    icon_path: str,
+):
+    if icon_path == "linked.svg":
+        service = PluginPageService(core_lifecycle_td.plugin_manager)
+        root = service.get_plugin_root_dir(registered_plugin_page)
+        outside = root.parent / "outside.svg"
+        outside.write_text("<svg/>", encoding="utf-8")
+        try:
+            (root / icon_path).symlink_to(outside)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                pytest.skip("symlink creation is not permitted on this platform")
+            raise
+
+    registered_plugin_page.views = [ViewSpec(name=PLUGIN_PAGE_DEMO_PAGE_NAME, icon=icon_path)]
+    client = app.test_client()
+    view = await client.get(
+        f"/api/v1/plugins/{PLUGIN_PAGE_DEMO_NAME}/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}",
+        headers=authenticated_header,
+    )
+    assert view.status_code == 200
+    icon_url = (await view.get_json())["data"]["icon_url"]
+    assert (await client.get(icon_url)).status_code == 404
 
 
 @pytest.mark.asyncio
@@ -1724,8 +2065,8 @@ async def test_plugin_detail_includes_scanned_page_component(
             "name": PLUGIN_PAGE_DEMO_PAGE_NAME,
             "title": PLUGIN_PAGE_DEMO_PAGE_NAME,
             "page_name": PLUGIN_PAGE_DEMO_PAGE_NAME,
-            "i18n_key": f"pages.{PLUGIN_PAGE_DEMO_PAGE_NAME}",
-            "description": "Plugin Page entry",
+            "i18n_key": f"views.{PLUGIN_PAGE_DEMO_PAGE_NAME}",
+            "description": "",
             "plugin_name": PLUGIN_PAGE_DEMO_NAME,
             "plugin_marketplace_name": PLUGIN_PAGE_DEMO_NAME.replace("_", "-"),
         }
@@ -1751,29 +2092,89 @@ async def test_plugin_page_entry_returns_signed_content_path(
     assert data["status"] == "ok"
     assert data["data"]["name"] == PLUGIN_PAGE_DEMO_PAGE_NAME
     assert data["data"]["title"] == PLUGIN_PAGE_DEMO_PAGE_NAME
-    assert data["data"]["i18n_key"] == f"pages.{PLUGIN_PAGE_DEMO_PAGE_NAME}"
+    assert data["data"]["i18n_key"] == f"views.{PLUGIN_PAGE_DEMO_PAGE_NAME}"
     assert data["data"]["content_path"].startswith(
-        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/{PLUGIN_PAGE_DEMO_PAGE_NAME}/"
+        f"/api/v1/plugins/{PLUGIN_PAGE_DEMO_NAME}/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}/_t/"
     )
     assert "asset_token=" in data["data"]["content_path"]
 
 
 @pytest.mark.asyncio
-async def test_plugin_page_content_requires_auth(
+async def test_plugin_page_view_token_path_serves_raw_assets(
     app: FastAPIAppAdapter,
+    authenticated_header: dict,
     registered_plugin_page: StarMetadata,
 ):
+    """Path-token view URLs serve assets without content rewriting."""
     test_client = app.test_client()
-    response = await test_client.get(
-        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/{PLUGIN_PAGE_DEMO_PAGE_NAME}/"
+    entry_response = await test_client.get(
+        (
+            f"/api/plugin/page/entry?name={PLUGIN_PAGE_DEMO_NAME}"
+            f"&page={PLUGIN_PAGE_DEMO_PAGE_NAME}"
+        ),
+        headers=authenticated_header,
     )
-    assert response.status_code == 401
-    data = await response.get_json()
-    assert data["status"] == "error"
+    assert entry_response.status_code == 200
+    content_path = (await entry_response.get_json())["data"]["content_path"]
+
+    # The signed entry document is fetchable anonymously via its path token.
+    anonymous_client = app.test_client()
+    html_response = await anonymous_client.get(content_path)
+    assert html_response.status_code == 200
+    html_text = (await html_response.get_data()).decode("utf-8")
+    assert "Single plugin Page with internal navigation" in html_text
+    # Bridge SDK is still injected and carries the token for its own fetch.
+    bridge_sdk_url = re.search(
+        r'src="([^"]+/bridge-sdk\.js[^"]*)"',
+        html_text,
+    )
+    assert bridge_sdk_url is not None
+    assert "asset_token=" in bridge_sdk_url.group(1)
+    # Relative asset URLs are NOT rewritten on the path-token route.
+    app_js_url = re.search(
+        r'src="([^"]*app\.js[^"]*)"',
+        html_text,
+    )
+    assert app_js_url is not None
+    assert "/api/plugin/page/content/" not in app_js_url.group(1)
+
+    # A relative asset resolves under the path-token prefix and is served raw.
+    asset_response = await anonymous_client.get(urlsplit(content_path).path + "app.js")
+    assert asset_response.status_code == 200
+
+    # A token scoped to another plugin is rejected.
+    other_path = urlsplit(content_path).path.replace(
+        f"/plugins/{PLUGIN_PAGE_DEMO_NAME}/",
+        "/plugins/another_plugin/",
+    )
+    other_response = await anonymous_client.get(other_path)
+    assert other_response.status_code == 401
+
+    # No token at all is rejected.
+    no_token_response = await anonymous_client.get(
+        f"/api/v1/plugins/{PLUGIN_PAGE_DEMO_NAME}/views/"
+        f"{PLUGIN_PAGE_DEMO_PAGE_NAME}/_t//app.js"
+    )
+    assert no_token_response.status_code in (401, 404)
 
 
 @pytest.mark.asyncio
-async def test_plugin_page_content_supports_cookie_auth(
+async def test_plugin_page_legacy_content_route_is_removed(
+    app: FastAPIAppAdapter,
+    authenticated_header: dict,
+    registered_plugin_page: StarMetadata,
+):
+    """The query-token content route was replaced by path-token view URLs."""
+    test_client = app.test_client()
+    response = await test_client.get(
+        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/{PLUGIN_PAGE_DEMO_PAGE_NAME}/",
+        headers=authenticated_header,
+    )
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_plugin_page_view_supports_cookie_auth(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
     registered_plugin_page: StarMetadata,
@@ -1788,38 +2189,39 @@ async def test_plugin_page_content_supports_cookie_auth(
     )
     assert login_response.status_code == 200
 
-    response = await test_client.get(
-        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/{PLUGIN_PAGE_DEMO_PAGE_NAME}/"
+    entry_response = await test_client.get(
+        (
+            f"/api/plugin/page/entry?name={PLUGIN_PAGE_DEMO_NAME}"
+            f"&page={PLUGIN_PAGE_DEMO_PAGE_NAME}"
+        ),
     )
+    assert entry_response.status_code == 200
+    content_path = (await entry_response.get_json())["data"]["content_path"]
+
+    response = await test_client.get(content_path)
     assert response.status_code == 200
     content = (await response.get_data()).decode("utf-8")
     assert "Single plugin Page with internal navigation" in content
     assert response.headers["X-Frame-Options"] == "SAMEORIGIN"
     assert response.headers["Cache-Control"] == "no-store"
     assert "frame-ancestors 'self'" in response.headers["Content-Security-Policy"]
-    assert "asset_token=" in content
 
-    asset_url_match = re.search(
-        r'src="([^"]+/app\.js[^"]*)"',
-        content,
-    )
+    # Relative asset URLs stay untouched and resolve under the token path.
+    asset_url_match = re.search(r'src="([^"]*app\.js[^"]*)"', content)
     assert asset_url_match is not None
-    asset_response = await test_client.get(asset_url_match.group(1))
+    asset_response = await test_client.get(
+        urlsplit(content_path).path + asset_url_match.group(1)
+    )
     assert asset_response.status_code == 200
     asset_content = (await asset_response.get_data()).decode("utf-8")
     assert "renderTabs" in asset_content
     assert 'from "react"' in asset_content
-    assert (
-        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/{PLUGIN_PAGE_DEMO_PAGE_NAME}/shared/common.js"
-        in asset_content
-    )
-    assert "asset_token=" in asset_content
+    assert "shared/common.js" in asset_content
+    assert "/api/plugin/page/content/" not in asset_content
 
-    bridge_url_match = re.search(
-        r'src="([^"]+/bridge-sdk\.js[^"]*)"',
-        content,
-    )
+    bridge_url_match = re.search(r'src="([^"]+/bridge-sdk\.js[^"]*)"', content)
     assert bridge_url_match is not None
+    assert "asset_token=" in bridge_url_match.group(1)
     bridge_response = await test_client.get(bridge_url_match.group(1))
     assert bridge_response.status_code == 200
     bridge_content = (await bridge_response.get_data()).decode("utf-8")
@@ -1827,75 +2229,63 @@ async def test_plugin_page_content_supports_cookie_auth(
 
 
 @pytest.mark.asyncio
-async def test_plugin_page_content_issues_scoped_asset_token(
+async def test_plugin_page_view_issues_scoped_asset_token(
     app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
     authenticated_header: dict,
     registered_plugin_page: StarMetadata,
 ):
-    authorized_client = app.test_client()
-    response = await authorized_client.get(
-        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/{PLUGIN_PAGE_DEMO_PAGE_NAME}/",
+    test_client = app.test_client()
+    entry_response = await test_client.get(
+        (
+            f"/api/plugin/page/entry?name={PLUGIN_PAGE_DEMO_NAME}"
+            f"&page={PLUGIN_PAGE_DEMO_PAGE_NAME}"
+        ),
         headers=authenticated_header,
     )
-    assert response.status_code == 200
-    html_text = (await response.get_data()).decode("utf-8")
-
-    app_js_url = re.search(
-        r'src="([^"]+/app\.js[^"]*)"',
-        html_text,
+    assert entry_response.status_code == 200
+    content_path = (await entry_response.get_json())["data"]["content_path"]
+    asset_token = parse_qs(urlsplit(content_path).query).get("asset_token", [""])[0]
+    assert asset_token
+    payload = jwt.decode(
+        asset_token,
+        core_lifecycle_td.astrbot_config["dashboard"]["jwt_secret"],
+        algorithms=["HS256"],
     )
+    assert payload["exp"] - payload["iat"] == 8 * 60 * 60
+
+    html_response = await test_client.get(content_path)
+    assert html_response.status_code == 200
+    html_text = (await html_response.get_data()).decode("utf-8")
     bridge_sdk_url = re.search(
         r'src="([^"]+/bridge-sdk\.js[^"]*)"',
         html_text,
     )
-    css_url = re.search(
-        r'href="([^"]+/base\.css[^"]*)"',
-        html_text,
-    )
-    assert app_js_url is not None
     assert bridge_sdk_url is not None
-    assert css_url is not None
-    assert "asset_token=" in app_js_url.group(1)
     assert "asset_token=" in bridge_sdk_url.group(1)
-    assert "asset_token=" in css_url.group(1)
-
-    query = parse_qs(urlsplit(app_js_url.group(1)).query)
-    asset_token = query.get("asset_token", [""])[0]
-    assert asset_token
 
     anonymous_client = app.test_client()
-    app_js_response = await anonymous_client.get(app_js_url.group(1))
-    assert app_js_response.status_code == 200
     bridge_response = await anonymous_client.get(bridge_sdk_url.group(1))
     assert bridge_response.status_code == 200
     bridge_js = (await bridge_response.get_data()).decode("utf-8")
-    assert "window.AstrBotPluginPage?.__setInitialContext" in bridge_js
+    assert "window.AstrBotPluginView?.__setInitialContext" in bridge_js
+    assert "window.AstrBotPluginPage = window.AstrBotPluginView;" in bridge_js
     assert '"locale": "zh-CN"' in bridge_js
     assert '"displayName": "插件页面演示"' in bridge_js
     assert '"pageTitle": "Bridge 演示页"' in bridge_js
-    css_response = await anonymous_client.get(css_url.group(1))
-    assert css_response.status_code == 200
 
+    # A stale dashboard cookie does not block a valid view token.
     stale_cookie_response = await anonymous_client.get(
-        app_js_url.group(1),
+        bridge_sdk_url.group(1),
         headers={"Cookie": f"{DASHBOARD_JWT_COOKIE_NAME}=stale.dashboard.token"},
     )
     assert stale_cookie_response.status_code == 200
 
+    # Scoped view tokens are rejected outside plugin view paths.
     out_of_scope_response = await anonymous_client.get(
         f"/api/plugin/get?asset_token={asset_token}"
     )
     assert out_of_scope_response.status_code == 401
-
-    cross_plugin_response = await anonymous_client.get(
-        f"/api/plugin/page/content/another_plugin/{PLUGIN_PAGE_DEMO_PAGE_NAME}/app.js?asset_token={asset_token}"
-    )
-    assert cross_plugin_response.status_code == 401
-
-    cross_page_response = await anonymous_client.get(
-        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/another-page/app.js?asset_token={asset_token}"
-    )
-    assert cross_page_response.status_code == 401
 
 
 @pytest.mark.asyncio
@@ -1906,10 +2296,16 @@ async def test_plugin_page_bridge_sdk_includes_is_dark_when_theme_param_provided
 ):
     """Bridge SDK initial context should include isDark based on ?theme= query param."""
     authorized_client = app.test_client()
-    response = await authorized_client.get(
-        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/{PLUGIN_PAGE_DEMO_PAGE_NAME}/",
+    entry_response = await authorized_client.get(
+        (
+            f"/api/plugin/page/entry?name={PLUGIN_PAGE_DEMO_NAME}"
+            f"&page={PLUGIN_PAGE_DEMO_PAGE_NAME}"
+        ),
         headers=authenticated_header,
     )
+    assert entry_response.status_code == 200
+    content_path = (await entry_response.get_json())["data"]["content_path"]
+    response = await authorized_client.get(content_path)
     assert response.status_code == 200
     html_text = (await response.get_data()).decode("utf-8")
     bridge_sdk_url = re.search(
@@ -1950,61 +2346,45 @@ async def test_plugin_page_bridge_sdk_includes_is_dark_when_theme_param_provided
 
 
 @pytest.mark.asyncio
-async def test_plugin_page_content_propagates_theme_in_rewritten_urls(
+async def test_plugin_page_view_propagates_theme(
     app: FastAPIAppAdapter,
     authenticated_header: dict,
     registered_plugin_page: StarMetadata,
 ):
-    """Theme query param should be propagated through rewritten asset and bridge URLs."""
+    """The theme query param reaches the view HTML and the bridge SDK URL."""
     test_client = app.test_client()
-    response = await test_client.get(
-        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/{PLUGIN_PAGE_DEMO_PAGE_NAME}/"
-        "?asset_token=&theme=dark",
+    entry_response = await test_client.get(
+        (
+            f"/api/plugin/page/entry?name={PLUGIN_PAGE_DEMO_NAME}"
+            f"&page={PLUGIN_PAGE_DEMO_PAGE_NAME}"
+        ),
         headers=authenticated_header,
     )
-    assert response.status_code == 200
-    html_text = (await response.get_data()).decode("utf-8")
+    assert entry_response.status_code == 200
+    content_path = (await entry_response.get_json())["data"]["content_path"]
 
-    # Verify theme=dark appears in bridge SDK URL in rewritten HTML
-    bridge_sdk_url_match = re.search(
+    # theme=dark -> data-theme and color-scheme on <html>, theme on bridge URL
+    dark_response = await test_client.get(content_path + "&theme=dark")
+    assert dark_response.status_code == 200
+    dark_html = (await dark_response.get_data()).decode("utf-8")
+    assert 'data-theme="dark"' in dark_html
+    assert '<meta name="color-scheme" content="dark">' in dark_html
+    bridge_sdk_url = re.search(
         r'src="([^"]+/bridge-sdk\.js[^"]*)"',
-        html_text,
+        dark_html,
     )
-    assert bridge_sdk_url_match is not None
-    bridge_query = parse_qs(urlsplit(bridge_sdk_url_match.group(1)).query)
-    assert bridge_query.get("theme") == ["dark"]
+    assert bridge_sdk_url is not None
+    assert parse_qs(urlsplit(bridge_sdk_url.group(1)).query).get("theme") == ["dark"]
 
-    # Verify theme=dark appears in CSS asset URL in rewritten HTML
-    css_url_match = re.search(
-        r'href="([^"]+/base\.css[^"]*)"',
-        html_text,
-    )
-    assert css_url_match is not None
-    css_query = parse_qs(urlsplit(css_url_match.group(1)).query)
-    assert css_query.get("theme") == ["dark"]
-
-    # Verify data-theme is injected on <html> tag to prevent flash
-    assert 'data-theme="dark"' in html_text
-    # Verify color-scheme meta tag is injected for browser-level default styles
-    assert '<meta name="color-scheme" content="dark">' in html_text
-
-    # theme=light → data-theme="light" on <html> and color-scheme meta
-    light_response = await test_client.get(
-        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/{PLUGIN_PAGE_DEMO_PAGE_NAME}/"
-        "?asset_token=&theme=light",
-        headers=authenticated_header,
-    )
+    # theme=light -> data-theme="light" and matching color-scheme meta
+    light_response = await test_client.get(content_path + "&theme=light")
     assert light_response.status_code == 200
     light_html = (await light_response.get_data()).decode("utf-8")
     assert 'data-theme="light"' in light_html
     assert '<meta name="color-scheme" content="light">' in light_html
 
-    # no theme param → no data-theme or color-scheme meta on <html>
-    no_theme_response = await test_client.get(
-        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/{PLUGIN_PAGE_DEMO_PAGE_NAME}/"
-        "?asset_token=",
-        headers=authenticated_header,
-    )
+    # no theme param -> no data-theme or color-scheme meta on <html>
+    no_theme_response = await test_client.get(content_path)
     assert no_theme_response.status_code == 200
     no_theme_html = (await no_theme_response.get_data()).decode("utf-8")
     assert "data-theme=" not in no_theme_html
@@ -2012,48 +2392,25 @@ async def test_plugin_page_content_propagates_theme_in_rewritten_urls(
 
 
 @pytest.mark.asyncio
-async def test_plugin_page_assets_require_dashboard_auth(
-    app: FastAPIAppAdapter,
-    authenticated_header: dict,
-    registered_plugin_page: StarMetadata,
-):
-    authorized_client = app.test_client()
-    response = await authorized_client.get(
-        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/{PLUGIN_PAGE_DEMO_PAGE_NAME}/",
-        headers=authenticated_header,
-    )
-    assert response.status_code == 200
-    html_text = (await response.get_data()).decode("utf-8")
-
-    app_js_url = re.search(
-        r'src="([^"]+/app\.js[^"]*)"',
-        html_text,
-    )
-    bridge_sdk_url = re.search(
-        r'src="([^"]+/bridge-sdk\.js[^"]*)"',
-        html_text,
-    )
-    assert app_js_url is not None
-    assert bridge_sdk_url is not None
-
-    anonymous_client = app.test_client()
-    app_js_response = await anonymous_client.get(_strip_query(app_js_url.group(1)))
-    assert app_js_response.status_code == 401
-    bridge_response = await anonymous_client.get(_strip_query(bridge_sdk_url.group(1)))
-    assert bridge_response.status_code == 401
-
-
-@pytest.mark.asyncio
-async def test_plugin_page_content_blocks_path_traversal(
+async def test_plugin_page_view_blocks_path_traversal(
     app: FastAPIAppAdapter,
     authenticated_header: dict,
     registered_plugin_page: StarMetadata,
 ):
     test_client = app.test_client()
-    response = await test_client.get(
-        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/{PLUGIN_PAGE_DEMO_PAGE_NAME}/..%2Fmain.py",
+    entry_response = await test_client.get(
+        (
+            f"/api/plugin/page/entry?name={PLUGIN_PAGE_DEMO_NAME}"
+            f"&page={PLUGIN_PAGE_DEMO_PAGE_NAME}"
+        ),
         headers=authenticated_header,
     )
+    assert entry_response.status_code == 200
+    content_path = urlsplit(
+        (await entry_response.get_json())["data"]["content_path"]
+    ).path
+
+    response = await test_client.get(f"{content_path}..%2Fmain.py")
     assert response.status_code == 404
 
 
@@ -2073,13 +2430,12 @@ async def test_logout_clears_cookie_for_plugin_page(
     )
     assert response.status_code == 200
 
-    response = await test_client.get(
-        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/{PLUGIN_PAGE_DEMO_PAGE_NAME}/"
+    entry_url = (
+        f"/api/plugin/page/entry?name={PLUGIN_PAGE_DEMO_NAME}"
+        f"&page={PLUGIN_PAGE_DEMO_PAGE_NAME}"
     )
+    response = await test_client.get(entry_url)
     assert response.status_code == 200
-    html_text = (await response.get_data()).decode("utf-8")
-    asset_url_match = re.search(r'src="([^"]+/app\.js[^"]*)"', html_text)
-    assert asset_url_match is not None
 
     logout_response = await test_client.post("/api/auth/logout")
     assert logout_response.status_code == 200
@@ -2096,12 +2452,10 @@ async def test_logout_clears_cookie_for_plugin_page(
     assert "Max-Age=0" in clear_cookie_header
     _assert_cookie_samesite_strict(clear_cookie_header)
 
-    response = await test_client.get(
-        f"/api/plugin/page/content/{PLUGIN_PAGE_DEMO_NAME}/{PLUGIN_PAGE_DEMO_PAGE_NAME}/"
-    )
+    response = await test_client.get(entry_url)
     assert response.status_code == 401
-    asset_response = await test_client.get(_strip_query(asset_url_match.group(1)))
-    assert asset_response.status_code == 401
+    bridge_response = await test_client.get("/api/plugin/page/bridge-sdk.js")
+    assert bridge_response.status_code == 401
 
 
 @pytest.mark.asyncio
@@ -2168,52 +2522,23 @@ async def test_dashboard_ssl_missing_cert_and_key_falls_back_to_http(
 
 
 @pytest.mark.asyncio
-async def test_subagent_config_accepts_default_persona(
-    app: FastAPIAppAdapter,
-    authenticated_header: dict,
-    core_lifecycle_td: AstrBotCoreLifecycle,
+async def test_agent_config_accepts_default_persona(
+    app: FastAPIAppAdapter, authenticated_header: dict,
 ):
     test_client = app.test_client()
-    old_cfg = copy.deepcopy(
-        core_lifecycle_td.astrbot_config.get("subagent_orchestrator", {})
+    response = await test_client.post(
+        "/api/v1/agent-configs",
+        json={"name": "planner", "runtime": "astrbot", "config": {"persona": {"persona_id": "default"}}},
+        headers=authenticated_header,
     )
-    payload = {
-        "main_enable": True,
-        "remove_main_duplicate_tools": True,
-        "agents": [
-            {
-                "name": "planner",
-                "persona_id": "default",
-                "public_description": "planner",
-                "system_prompt": "",
-                "enabled": True,
-            }
-        ],
-    }
-
+    assert response.status_code == 200
+    saved = (await response.get_json())["data"]
     try:
-        response = await test_client.post(
-            "/api/subagent/config",
-            json=payload,
-            headers=authenticated_header,
-        )
+        response = await test_client.get(f"/api/v1/agent-configs/{saved['config_id']}", headers=authenticated_header)
         assert response.status_code == 200
-        data = await response.get_json()
-        assert data["status"] == "ok"
-
-        get_response = await test_client.get(
-            "/api/subagent/config", headers=authenticated_header
-        )
-        assert get_response.status_code == 200
-        get_data = await get_response.get_json()
-        assert get_data["status"] == "ok"
-        assert get_data["data"]["agents"][0]["persona_id"] == "default"
+        assert (await response.get_json())["data"]["config"]["persona"]["persona_id"] == "default"
     finally:
-        await test_client.post(
-            "/api/subagent/config",
-            json=old_cfg,
-            headers=authenticated_header,
-        )
+        await test_client.delete(f"/api/v1/agent-configs/{saved['config_id']}", headers=authenticated_header)
 
 
 @pytest.mark.asyncio
@@ -2371,7 +2696,7 @@ async def test_plugins(
     core_lifecycle_td: AstrBotCoreLifecycle,
     monkeypatch,
 ):
-    """测试插件 API 端点，使用 Mock 避免真实网络调用。"""
+    """Test plugin endpoints with mocked marketplace and repository operations."""
     test_client = app.test_client()
 
     # 已经安装的插件
@@ -2388,7 +2713,15 @@ async def test_plugins(
         assert isinstance(installed_at, str)
         datetime.fromisoformat(installed_at)
 
-    # 插件市场
+    # Keep marketplace requests independent of external services and local caches.
+    market_plugins = {
+        "test/market-plugin": {
+            "name": "market-plugin",
+            "repo": "https://github.com/test/market-plugin",
+        }
+    }
+    get_online_plugins = AsyncMock(return_value=(market_plugins, None))
+    monkeypatch.setattr(PluginService, "get_online_plugins", get_online_plugins)
     response = await test_client.get(
         "/api/plugin/market_list",
         headers=authenticated_header,
@@ -2396,9 +2729,20 @@ async def test_plugins(
     assert response.status_code == 200
     data = await response.get_json()
     assert data["status"] == "ok"
+    assert data["data"] == {
+        "test/market-plugin": {
+            **market_plugins["test/market-plugin"],
+            "astrbot_version_supported": True,
+            "astrbot_support_message": None,
+        }
+    }
+    get_online_plugins.assert_awaited_once_with(
+        custom_registry=None, force_refresh=False
+    )
 
     # 使用 MockPluginBuilder 创建测试插件
     plugin_store_path = core_lifecycle_td.plugin_manager.plugin_store_path
+    monkeypatch.syspath_prepend(str(Path(plugin_store_path).parent.parent))
     builder = MockPluginBuilder(plugin_store_path)
 
     # 定义测试插件
@@ -2410,14 +2754,14 @@ async def test_plugins(
         builder,
         repo_to_plugin={test_repo_url: test_plugin_name},
     )
-    mock_update = create_mock_updater_update(builder)
-
     # 设置 Mock
     monkeypatch.setattr(
         core_lifecycle_td.plugin_manager._updater, "install", mock_install
     )
     monkeypatch.setattr(
-        core_lifecycle_td.plugin_manager._updater, "update", mock_update
+        core_lifecycle_td.plugin_manager,
+        "inspect_plugin_repository",
+        AsyncMock(return_value={}),
     )
 
     try:
@@ -2470,6 +2814,14 @@ async def test_plugins(
         exists = any(md.name == test_plugin_name for md in star_registry)
         assert exists is True, f"插件 {test_plugin_name} 未成功载入"
 
+        async def download_update(*args, **kwargs):
+            staged = Path(await mock_install(*args, **kwargs))
+            (staged / ".updated").write_text("ok", encoding="utf-8")
+            return str(staged)
+
+        monkeypatch.setattr(
+            core_lifecycle_td.plugin_manager._updater, "install", download_update
+        )
         # Git URL installs can be explicitly reinstalled from their repository.
         response = await test_client.post(
             "/api/plugin/update",
@@ -2919,7 +3271,8 @@ async def test_do_update(
         mock_update,
     )
     monkeypatch.setattr(
-        "astrbot.dashboard.services.update_service.pip_installer.install",
+        core_lifecycle_td.pip_installer,
+        "install",
         mock_pip_install,
     )
 
@@ -2988,6 +3341,38 @@ async def test_do_update_reports_updater_failure(
 
 
 @pytest.mark.asyncio
+async def test_cli_update_guidance_in_polled_progress(
+    app: FastAPIAppAdapter,
+    authenticated_header: dict,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASTRBOT_CLI", "1")
+    update = AsyncMock(side_effect=RuntimeError("unexpected download"))
+    monkeypatch.setattr(core_lifecycle_td.astrbot_updater, "update", update)
+    client = app.test_client()
+    response = await client.post(
+        "/api/v1/updates/core",
+        headers=authenticated_header,
+        json={"version": "v4.30.2", "progress_id": "cli-progress"},
+    )
+    started = await response.get_json()
+    assert started["status"] == "ok"
+    polled = await _wait_for_update_progress(
+        client, authenticated_header, started["data"]["id"], use_v1=True
+    )
+    progress = polled["data"]
+    assert progress["status"] == "error"
+    assert progress.get("error_code") == "cli_update_required"
+    assert "uv tool upgrade astrbot" in progress["message"]
+    assert "python -m pip install --upgrade astrbot" in progress["message"]
+    assert "original Python environment" in progress["message"]
+    assert "https://docs.astrbot.app/en/deploy/update#package" in progress["message"]
+    assert progress["overall_percent"] == 0
+    update.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_do_update_rejects_desktop_managed_backend(
     app: FastAPIAppAdapter,
     authenticated_header: dict,
@@ -3039,6 +3424,183 @@ def test_extract_dashboard_rejects_zip_path_traversal(tmp_path: Path):
     assert not (tmp_path / "evil.txt").exists()
 
 
+def test_extract_dashboard_replaces_dist_only_after_validation(tmp_path: Path):
+    from astrbot.core.dashboard_assets import _extract_package
+
+    archive_path = tmp_path / "dashboard.zip"
+    extract_path = tmp_path / "data"
+    old_dist = extract_path / "dist"
+    (old_dist / "assets").mkdir(parents=True)
+    (old_dist / "index.html").write_text("old", encoding="utf-8")
+    (old_dist / "assets" / "old.js").write_text("old", encoding="utf-8")
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr(
+            "dist/index.html",
+            '<script type="module" src="/assets/new.js"></script>',
+        )
+        archive.writestr("dist/assets/new.js", "export {};")
+        archive.writestr("dist/assets/version", "v9.9.9")
+
+    _extract_package(archive_path, extract_path, expected_version="v9.9.9")
+
+    assert "new.js" in (old_dist / "index.html").read_text(encoding="utf-8")
+    assert (old_dist / "assets" / "new.js").is_file()
+    assert not (old_dist / "assets" / "old.js").exists()
+
+
+@pytest.mark.parametrize(
+    ("index_html", "version", "error"),
+    [
+        (
+            '<script type="module" src="/assets/missing.js"></script>',
+            "v9.9.9",
+            "incomplete",
+        ),
+        (
+            '<script type="module" src="/assets/new.js"></script>',
+            "v9.9.8",
+            "does not match",
+        ),
+    ],
+)
+def test_extract_dashboard_keeps_existing_dist_when_validation_fails(
+    tmp_path: Path,
+    index_html: str,
+    version: str,
+    error: str,
+):
+    from astrbot.core.dashboard_assets import _extract_package
+
+    archive_path = tmp_path / "dashboard.zip"
+    extract_path = tmp_path / "data"
+    old_dist = extract_path / "dist"
+    old_dist.mkdir(parents=True)
+    (old_dist / "index.html").write_text("old", encoding="utf-8")
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr("dist/index.html", index_html)
+        if "new.js" in index_html:
+            archive.writestr("dist/assets/new.js", "export {};")
+        archive.writestr("dist/assets/version", version)
+
+    with pytest.raises(RuntimeError, match=error):
+        _extract_package(archive_path, extract_path, expected_version="v9.9.9")
+
+    assert (old_dist / "index.html").read_text(encoding="utf-8") == "old"
+
+
+def test_extract_dashboard_rolls_back_when_replacement_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    from astrbot.core.dashboard_assets import _extract_package
+
+    archive_path = tmp_path / "dashboard.zip"
+    extract_path = tmp_path / "data"
+    old_dist = extract_path / "dist"
+    old_dist.mkdir(parents=True)
+    (old_dist / "index.html").write_text("old", encoding="utf-8")
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr(
+            "dist/index.html",
+            '<script type="module" src="/assets/new.js"></script>',
+        )
+        archive.writestr("dist/assets/new.js", "export {};")
+        archive.writestr("dist/assets/version", "v9.9.9")
+
+    original_replace = Path.replace
+
+    def fail_staged_replace(path: Path, target: Path):
+        if path.name == "dist" and path.parent.name.startswith(".dashboard-stage-"):
+            raise OSError("simulated replacement failure")
+        return original_replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", fail_staged_replace)
+
+    with pytest.raises(OSError, match="simulated replacement failure"):
+        _extract_package(archive_path, extract_path, expected_version="v9.9.9")
+
+    assert (old_dist / "index.html").read_text(encoding="utf-8") == "old"
+
+
+def test_extract_dashboard_preserves_backup_when_rollback_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    from astrbot.core.dashboard_assets import _extract_package
+
+    archive_path = tmp_path / "dashboard.zip"
+    extract_path = tmp_path / "data"
+    old_dist = extract_path / "dist"
+    old_dist.mkdir(parents=True)
+    (old_dist / "index.html").write_text("old", encoding="utf-8")
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr(
+            "dist/index.html",
+            '<script type="module" src="/assets/new.js"></script>',
+        )
+        archive.writestr("dist/assets/new.js", "export {};")
+        archive.writestr("dist/assets/version", "v9.9.9")
+
+    original_replace = Path.replace
+
+    def fail_replacement_and_rollback(path: Path, target: Path):
+        if path.name == "dist" and path.parent.name.startswith(".dashboard-stage-"):
+            raise OSError("simulated replacement failure")
+        if path.name == "previous-dist":
+            raise OSError("simulated rollback failure")
+        return original_replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", fail_replacement_and_rollback)
+
+    with pytest.raises(RuntimeError, match="must be restored from"):
+        _extract_package(archive_path, extract_path, expected_version="v9.9.9")
+
+    staging_dirs = list(extract_path.glob(".dashboard-stage-*"))
+    assert len(staging_dirs) == 1
+    preserved_backup = staging_dirs[0] / "previous-dist" / "index.html"
+    assert preserved_backup.read_text(encoding="utf-8") == "old"
+
+
+def test_extract_dashboard_preserves_backup_when_target_reappears(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    from astrbot.core.dashboard_assets import _extract_package
+
+    archive_path = tmp_path / "dashboard.zip"
+    extract_path = tmp_path / "data"
+    target_dist = extract_path / "dist"
+    target_dist.mkdir(parents=True)
+    (target_dist / "index.html").write_text("old", encoding="utf-8")
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr(
+            "dist/index.html",
+            '<script type="module" src="/assets/new.js"></script>',
+        )
+        archive.writestr("dist/assets/new.js", "export {};")
+        archive.writestr("dist/assets/version", "v9.9.9")
+
+    original_replace = Path.replace
+
+    def recreate_target_before_failure(path: Path, target: Path):
+        if path.name == "dist" and path.parent.name.startswith(".dashboard-stage-"):
+            target.mkdir(parents=True)
+            (target / "index.html").write_text("concurrent", encoding="utf-8")
+            raise OSError("simulated replacement failure")
+        return original_replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", recreate_target_before_failure)
+
+    with pytest.raises(RuntimeError, match="must be restored from"):
+        _extract_package(archive_path, extract_path, expected_version="v9.9.9")
+
+    staging_dirs = list(extract_path.glob(".dashboard-stage-*"))
+    assert len(staging_dirs) == 1
+    preserved_backup = staging_dirs[0] / "previous-dist" / "index.html"
+    assert preserved_backup.read_text(encoding="utf-8") == "old"
+    assert (target_dist / "index.html").read_text(encoding="utf-8") == "concurrent"
+
+
 @pytest.mark.asyncio
 async def test_do_update_hides_internal_error_message_in_response_and_progress(
     app: FastAPIAppAdapter,
@@ -3084,6 +3646,7 @@ async def test_do_update_hides_internal_error_message_in_response_and_progress(
 @pytest.mark.asyncio
 async def test_install_pip_package_returns_generic_error_message(
     app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
     authenticated_header: dict,
     monkeypatch,
 ):
@@ -3094,7 +3657,8 @@ async def test_install_pip_package_returns_generic_error_message(
         raise PipInstallError("install failed", code=2)
 
     monkeypatch.setattr(
-        "astrbot.dashboard.services.update_service.pip_installer.install",
+        core_lifecycle_td.pip_installer,
+        "install",
         mock_pip_install,
     )
 
@@ -3517,6 +4081,7 @@ async def test_skill_file_browser_and_editor_security(
     authenticated_header: dict,
     monkeypatch,
     tmp_path,
+    require_symlink,
 ):
     async def _fake_sync_skills_to_active_sandboxes():
         return
@@ -3608,3 +4173,74 @@ async def test_skill_file_browser_and_editor_security(
     binary_data = await binary_response.get_json()
     assert binary_data["status"] == "error"
     assert binary_data["message"] == "File is not valid UTF-8 text"
+
+
+@pytest.mark.asyncio
+async def test_skill_editor_resolves_same_named_skills_by_source(
+    app, authenticated_header, monkeypatch, tmp_path
+):
+    skills_root = tmp_path / "skills"
+    plugins_root = tmp_path / "plugins"
+    local_ref = ResourceRef("skill", "local", None, "shared")
+    directories = {local_ref: skills_root / "shared"}
+    plugins = [
+        StarMetadata(
+            name="demo", author=author, root_dir_name=f"{author}_demo", activated=True
+        )
+        for author in ("alice", "bob")
+    ]
+    for plugin in plugins:
+        directories[ResourceRef("skill", "plugin", plugin.plugin_id, "shared")] = (
+            plugins_root / plugin.root_dir_name / "skills" / "shared"
+        )
+    for ref, directory in directories.items():
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(ref.key, encoding="utf-8")
+        (directory / f"{directory.parent.parent.name}.txt").touch()
+
+    monkeypatch.setattr(
+        "astrbot.core.skills.skill_manager.get_astrbot_skills_path", lambda: skills_root
+    )
+    monkeypatch.setattr(
+        "astrbot.core.skills.skill_manager.get_astrbot_plugin_path",
+        lambda: plugins_root,
+    )
+    monkeypatch.setattr("astrbot.core.star.star.star_registry", plugins)
+    monkeypatch.setattr(
+        "astrbot.dashboard.services.skills_service.sync_skills_to_active_sandboxes",
+        AsyncMock(),
+    )
+
+    client = app.test_client()
+    for ref, directory in directories.items():
+        params = {"skill_name": ref.name, "resource_key": ref.key}
+        response = await client.get(
+            "/api/v1/skills/files", params=params, headers=authenticated_header
+        )
+        data = await response.get_json()
+        assert data["status"] == "ok"
+        paths = {item["path"] for item in data["data"]["entries"]}
+        assert paths == {"SKILL.md", f"{directory.parent.parent.name}.txt"}
+
+        params["path"] = "SKILL.md"
+        response = await client.get(
+            "/api/v1/skills/file", params=params, headers=authenticated_header
+        )
+        data = await response.get_json()
+        assert data["status"] == "ok"
+        assert data["data"]["content"] == ref.key
+        assert data["data"]["editable"] is (ref == local_ref)
+
+        response = await client.put(
+            "/api/v1/skills/file",
+            json={**params, "content": "Updated"},
+            headers=authenticated_header,
+        )
+        data = await response.get_json()
+        editable = ref == local_ref
+        assert data["status"] == ("ok" if editable else "error")
+        if not editable:
+            assert data["message"] == "Plugin-provided skill is read-only."
+        assert (directory / "SKILL.md").read_text(encoding="utf-8") == (
+            "Updated" if editable else ref.key
+        )

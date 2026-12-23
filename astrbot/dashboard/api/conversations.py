@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
@@ -19,7 +19,7 @@ from astrbot.dashboard.services.conversation_service import (
     ConversationServiceError,
 )
 
-from .auth import AuthContext, require_dashboard_user, require_scope
+from .auth import AuthContext, ScopeDependency, require_dashboard_user
 
 router = APIRouter(tags=["Conversations"])
 legacy_router = APIRouter(
@@ -29,12 +29,11 @@ legacy_router = APIRouter(
 )
 
 
-def get_service(request: Request) -> ConversationService:
+async def get_service(request: Request) -> ConversationService:
     return request.app.state.services.conversations
 
 
-async def require_data_scope(request: Request) -> AuthContext:
-    return await require_scope(request, "data")
+require_data_scope = ScopeDependency("data")
 
 
 async def _json_or_empty(request: Request) -> dict[str, Any]:
@@ -95,7 +94,13 @@ async def _list_conversations(
     search: str,
     exclude_ids: str,
     exclude_platforms: str,
+    keyword: str,
+    umo: str,
+    sort_by: Literal["created_at", "updated_at"],
+    sort_order: Literal["asc", "desc"],
+    group_by_session: bool,
     include_history: bool,
+    group_webchat: bool = False,
 ):
     return await _run(
         lambda: service.list_conversations(
@@ -106,6 +111,12 @@ async def _list_conversations(
             search_query=search,
             exclude_ids=exclude_ids,
             exclude_platforms=exclude_platforms,
+            keyword_query=keyword,
+            umo_query=umo,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            group_by_session=group_by_session,
+            group_webchat=group_webchat,
             include_history=include_history,
         )
     )
@@ -120,6 +131,12 @@ async def list_conversations(
     search: str = Query(default=""),
     exclude_ids: str = Query(default=""),
     exclude_platforms: str = Query(default=""),
+    keyword: str = Query(default=""),
+    umo: str = Query(default=""),
+    sort_by: Literal["created_at", "updated_at"] = Query(default="created_at"),
+    sort_order: Literal["asc", "desc"] = Query(default="desc"),
+    group_by_session: bool = Query(default=False),
+    group_webchat: bool = Query(default=False),
     include_history: bool = Query(default=True),
     _auth: AuthContext = Depends(require_data_scope),
     service: ConversationService = Depends(get_service),
@@ -133,8 +150,22 @@ async def list_conversations(
         search=search,
         exclude_ids=exclude_ids,
         exclude_platforms=exclude_platforms,
+        keyword=keyword,
+        umo=umo,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        group_by_session=group_by_session,
+        group_webchat=group_webchat,
         include_history=include_history,
     )
+
+
+@router.get("/conversations/filter-options")
+async def get_conversation_filter_options(
+    _auth: AuthContext = Depends(require_data_scope),
+    service: ConversationService = Depends(get_service),
+):
+    return await _run(service.get_filter_options)
 
 
 @router.post("/conversations/export")
@@ -228,6 +259,11 @@ async def list_dashboard_conversations(
     search: str = Query(default=""),
     exclude_ids: str = Query(default=""),
     exclude_platforms: str = Query(default=""),
+    keyword: str = Query(default=""),
+    umo: str = Query(default=""),
+    sort_by: Literal["created_at", "updated_at"] = Query(default="created_at"),
+    sort_order: Literal["asc", "desc"] = Query(default="desc"),
+    group_by_session: bool = Query(default=False),
     include_history: bool = Query(default=True),
     _username: str = Depends(require_dashboard_user),
     service: ConversationService = Depends(get_service),
@@ -241,6 +277,11 @@ async def list_dashboard_conversations(
         search=search,
         exclude_ids=exclude_ids,
         exclude_platforms=exclude_platforms,
+        keyword=keyword,
+        umo=umo,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        group_by_session=group_by_session,
         include_history=include_history,
     )
 

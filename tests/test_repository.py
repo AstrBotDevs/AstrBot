@@ -18,6 +18,22 @@ def test_github_repository_resolves_branch_with_slashes() -> None:
     assert repository.archive_url == (
         "https://github.com/AstrBotDevs/AstrBot/archive/refs/heads/feature/updater.zip"
     )
+    assert repository.raw_file_url("metadata.yaml") == (
+        "https://raw.githubusercontent.com/AstrBotDevs/AstrBot/"
+        "feature/updater/metadata.yaml"
+    )
+
+
+def test_github_repository_uses_head_when_branch_is_unspecified() -> None:
+    repository = GitHubRepository.parse("https://github.com/AstrBotDevs/AstrBot")
+
+    assert repository.branch is None
+    assert repository.archive_url == (
+        "https://github.com/AstrBotDevs/AstrBot/archive/HEAD.zip"
+    )
+    assert repository.raw_file_url("metadata.yaml") == (
+        "https://raw.githubusercontent.com/AstrBotDevs/AstrBot/HEAD/metadata.yaml"
+    )
 
 
 def test_non_github_http_repository_uses_git_transport() -> None:
@@ -84,3 +100,24 @@ def test_repository_parser_rejects_unsafe_or_non_repository_urls(url: str) -> No
 def test_repository_parser_rejects_encoded_path_separators(url: str) -> None:
     with pytest.raises(ValueError):
         parse_repository_url(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/owner/..git",
+        "https://example.com/owner/...git",
+        "ssh://git@example.com/owner/...git",
+        "git@example.com:owner/...git",
+    ],
+)
+def test_repository_parser_rejects_dot_name_after_git_suffix(url: str) -> None:
+    with pytest.raises(ValueError):
+        parse_repository_url(url)
+
+
+def test_repository_parser_accepts_nested_namespace() -> None:
+    repository = parse_repository_url("https://gitlab.com/group/nested/plugin.git")
+    assert repository.owner == "group/nested"
+    assert repository.name == "plugin"
+    assert repository.transport == "git"

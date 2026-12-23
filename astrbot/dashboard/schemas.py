@@ -2,7 +2,23 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from astrbot.core.resource_settings import (
+    SourceSelectionGroup,
+    without_sandbox_skill_selections,
+)
+
+BotCleanupTarget = Literal[
+    "custom_rules",
+    "preferences",
+    "routing",
+    "cron_jobs",
+    "conversations",
+    "message_history",
+    "traces",
+    "stats",
+]
 
 
 class OpenModel(BaseModel):
@@ -70,6 +86,16 @@ class BackupUploadSessionRequest(OpenModel):
     upload_id: str | None = None
 
 
+class ChatUploadInitRequest(OpenModel):
+    filename: str | None = None
+    total_size: int | None = None
+    content_type: str | None = None
+
+
+class ChatUploadSessionRequest(OpenModel):
+    upload_id: str | None = None
+
+
 class BackupImportRequest(OpenModel):
     confirmed: bool | None = None
 
@@ -95,8 +121,17 @@ class ChatProjectRequest(OpenModel):
     title: str | None = None
     emoji: str | None = None
     description: str | None = None
-    workspace_type: str | None = None
-    workspace_path: str | None = None
+    workspace_type: str | None = Field(
+        default=None,
+        description=(
+            "Workspace mode. API key callers may use only session or project; "
+            "project is the default."
+        ),
+    )
+    workspace_path: str | None = Field(
+        default=None,
+        description="Dashboard-only custom workspace path.",
+    )
 
 
 class ChatProjectSessionRequest(OpenModel):
@@ -120,9 +155,11 @@ class ChatFlags(BaseModel):
     enable_inline_genui: bool = True
     enable_default_system_prompt: bool = True
     enable_streaming: bool = True
+    enable_reasoning: bool = True
 
 
 class ChatMessageRegenerateRequest(OpenModel):
+    locale: str | None = None
     selected_provider: str | None = None
     selected_model: str | None = None
     enable_streaming: bool | None = None
@@ -136,6 +173,7 @@ class ChatThreadCreateRequest(OpenModel):
 
 
 class ChatThreadMessageRequest(OpenModel):
+    locale: str | None = None
     message: Any
     selected_provider: str | None = None
     selected_model: str | None = None
@@ -144,7 +182,9 @@ class ChatThreadMessageRequest(OpenModel):
 
 
 class CronJobRequest(OpenModel):
-    pass
+    interval_seconds: int | None = Field(
+        default=None, strict=True, ge=60, le=2_147_483_647, multiple_of=60
+    )
 
 
 class CommandUpdateRequest(BaseModel):
@@ -170,11 +210,14 @@ class CommandPermissionRequest(BaseModel):
     permission: str
 
 
-class SubAgentConfigRequest(OpenModel):
-    main_enable: bool | None = None
-    enable: bool | None = None
-    remove_main_duplicate_tools: bool | None = None
-    agents: list[dict[str, Any]] | None = None
+class AgentConfigRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=128)
+    description: str = ""
+    enabled: bool = True
+    runtime: str = Field(min_length=1)
+    config: dict[str, Any] = Field(default_factory=dict)
 
 
 class TraceSettingsRequest(BaseModel):
@@ -182,24 +225,27 @@ class TraceSettingsRequest(BaseModel):
 
 
 class StorageCleanupRequest(BaseModel):
-    target: str = "all"
+    target: Literal["logs", "cache", "traces", "all"] = "all"
 
 
 class GhProxyTestRequest(BaseModel):
     proxy_url: str | None = None
 
 
+class PypiIndexTestRequest(BaseModel):
+    index_url: str | None = None
+
+
 class OpenApiChatRequest(OpenModel):
+    locale: str | None = None
     message: Any = None
     session_id: str | None = None
     conversation_id: str | None = None
     username: str | None = Field(
         default=None,
         description=(
-            "Caller-declared WebChat sender/session owner. This value is used "
-            "as the message sender identity and may participate in "
-            "sender-ID-based permission checks; trusted integrations should "
-            "validate or map it before accepting end-user input."
+            "Caller-declared WebChat sender/session owner. Configured AstrBot "
+            "administrator IDs require the chat:admin API key subscope."
         ),
     )
     config_id: str | None = None
@@ -287,10 +333,12 @@ class KnowledgeBaseRetrieveRequest(OpenModel):
 
 class ToolEnabledRequest(BaseModel):
     enabled: bool
+    resource_key: str | None = None
 
 
 class ToolPermissionRequest(BaseModel):
     permission: Literal["admin", "member"]
+    resource_key: str | None = None
 
 
 class McpServerRequest(OpenModel):
@@ -326,11 +374,26 @@ class PersonaRequest(OpenModel):
     persona_id: str | None = None
     system_prompt: str | None = None
     begin_dialogs: list[Any] | None = None
-    tools: list[str] | None = None
-    skills: list[str] | None = None
+    tools: list[str | SourceSelectionGroup] | None = None
+    skills: list[str | SourceSelectionGroup] | None = None
     custom_error_message: str | None = None
     folder_id: str | None = None
     sort_order: int | None = None
+
+    @field_validator("skills", mode="before")
+    @classmethod
+    def discard_sandbox_selections(cls, value: Any) -> Any:
+        return without_sandbox_skill_selections(value)
+
+    @model_validator(mode="after")
+    def validate_selection_kinds(self) -> PersonaRequest:
+        for kind, entries in (("tool", self.tools), ("skill", self.skills)):
+            if any(
+                isinstance(entry, SourceSelectionGroup) and entry.kind != kind
+                for entry in entries or []
+            ):
+                raise ValueError(f"Expected {kind} selection group")
+        return self
 
 
 class PersonaByIdRequest(OpenModel):
@@ -361,6 +424,7 @@ class PersonaFolderRequest(OpenModel):
 
 
 class SkillUpdateRequest(OpenModel):
+    resource_key: str | None = None
     enabled: bool | None = None
     active: bool | None = None
 
@@ -380,6 +444,7 @@ class SkillFileUpdateRequest(OpenModel):
     skill_name: str
     path: str
     content: str = ""
+    resource_key: str | None = None
 
 
 class SkillNeoRequest(OpenModel):
@@ -449,10 +514,11 @@ class BotConfigRequest(OpenModel):
 
 
 class BotRegistrationRequest(OpenModel):
-    action: Literal["start", "poll"] | str | None = None
+    action: Literal["start", "poll", "verify"] | str | None = None
     platform_config: dict[str, Any] | None = None
     registration_code: str | None = None
     device_code: str | None = None
+    verify_code: str | None = None
 
 
 class ProviderSourceRequest(OpenModel):
@@ -520,11 +586,11 @@ class ProviderConfigRequest(OpenModel):
         if self.capability and "provider_type" not in config:
             capability_map = {
                 "chat": "chat_completion",
-                "agent": "agent_runner",
                 "stt": "speech_to_text",
                 "tts": "text_to_speech",
                 "embedding": "embedding",
                 "rerank": "rerank",
+                "decision": "decision",
             }
             config["provider_type"] = capability_map.get(
                 self.capability, self.capability
@@ -548,7 +614,11 @@ class PluginInstallRequest(OpenModel):
     url: str | None = None
     download_url: str | None = None
     proxy: str | None = None
-    ignore_version_check: bool | None = None
+    ignore_version_check: bool | None = Field(
+        default=None,
+        deprecated=True,
+        description="Accepted for compatibility. Installation always checks AstrBot version requirements.",
+    )
 
 
 class PluginValidateRepoRequest(OpenModel):
@@ -622,6 +692,8 @@ class ConfigRouteUpsertRequest(BaseModel):
 
 
 class SessionRuleRequest(OpenModel):
+    profile_id: str | None = Field(None, min_length=1, max_length=255)
+    user_alias: str | None = Field(None, max_length=255)
     umo: str | None = None
     rule_key: str | None = None
     rule_value: Any = None
@@ -632,25 +704,11 @@ class UmoListRequest(OpenModel):
     umos: list[str] | None = None
     scope: Literal["all", "group", "private", "custom_group"] | None = None
     group_id: str | None = None
-    rule_key: str | None = None
-
-
-class BatchSessionProviderRequest(UmoListRequest):
-    provider_id: str | None = None
-    provider_type: (
-        Literal[
-            "chat_completion",
-            "speech_to_text",
-            "text_to_speech",
-        ]
-        | None
-    ) = None
-
-
-class BatchSessionServiceRequest(UmoListRequest):
-    session_enabled: bool | None = None
-    llm_enabled: bool | None = None
-    tts_enabled: bool | None = None
+    rule_key: str | None = Field(
+        None,
+        description="For rule deletion, config_binding clears both profile selection "
+        "and overrides; config_overrides or omission clears only overrides.",
+    )
 
 
 class SessionGroupRequest(OpenModel):

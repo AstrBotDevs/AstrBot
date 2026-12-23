@@ -2,27 +2,35 @@ from __future__ import annotations
 
 import enum
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeAlias
 
-from anthropic.types import Message as AnthropicMessage
 from deprecated import deprecated
-from google.genai.types import GenerateContentResponse
-from openai.types.chat.chat_completion import ChatCompletion
 
 import astrbot.core.message.components as Comp
 from astrbot import logger
 from astrbot.core.agent.message import (
     AssistantMessageSegment,
     ContentPart,
+    ThinkPart,
     ToolCall,
     ToolCallMessageSegment,
-    is_checkpoint_message,
 )
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.db.po import Conversation
 from astrbot.core.message.message_event_result import MessageChain
-from astrbot.core.utils.media_utils import MediaResolver
+from astrbot.core.utils.media_utils import (
+    MediaResolver,
+    is_recoverable_image_error,
+    resolve_image_ref_to_base64_data,
+)
+
+if TYPE_CHECKING:
+    from anthropic.types import Message as AnthropicMessage
+    from google.genai.types import GenerateContentResponse
+    from openai.types.chat.chat_completion import ChatCompletion
+    from openai.types.responses import Response
 
 
 class ProviderType(enum.Enum):
@@ -31,6 +39,106 @@ class ProviderType(enum.Enum):
     TEXT_TO_SPEECH = "text_to_speech"
     EMBEDDING = "embedding"
     RERANK = "rerank"
+    DECISION = "decision"
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionChoiceQuestion:
+    """A decision question with a fixed set of choices.
+
+    Attributes:
+        instructions: The question or instruction evaluated by the model.
+        criteria: Mapping of option IDs to descriptions. At least two entries are required.
+    """
+
+    instructions: str
+    criteria: Mapping[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionBooleanQuestion:
+    """A decision question that asks for the probability of a statement being true.
+
+    Attributes:
+        instructions: The statement or question evaluated by the model.
+        criteria: Optional descriptions for the "true" and/or "false" outcomes.
+    """
+
+    instructions: str
+    criteria: Mapping[str, str] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionScoreQuestion:
+    """A decision question scored against ordered levels.
+
+    Attributes:
+        instructions: The question or instruction evaluated by the model.
+        criteria: Two to ten level descriptions, ordered from lowest to highest.
+    """
+
+    instructions: str
+    criteria: list[str]
+
+
+DecisionQuestion: TypeAlias = (
+    DecisionChoiceQuestion | DecisionBooleanQuestion | DecisionScoreQuestion
+)
+DecisionState: TypeAlias = str | list[Any] | dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionChoiceAnswer:
+    """The normalized answer for a choice question.
+
+    Attributes:
+        choice: Selected option ID.
+        probability: Probability of the selected option.
+        probabilities: Full probability distribution over option IDs.
+        confidence: Model confidence in the selected option.
+    """
+
+    choice: str
+    probability: float
+    probabilities: Mapping[str, float]
+    confidence: float
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionBooleanAnswer:
+    """The normalized answer for a boolean question.
+
+    Attributes:
+        probability: Probability of the statement being true.
+    """
+
+    probability: float
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionScoreAnswer:
+    """The normalized answer for a score question.
+
+    Attributes:
+        score: Probability-weighted level number, possibly fractional.
+        legend: Mapping of string level numbers to descriptions.
+        probabilities: Full probability distribution over string level numbers.
+        confidence: Model confidence in the score.
+    """
+
+    score: float
+    legend: Mapping[str, str]
+    probabilities: Mapping[str, float]
+    confidence: float
+
+
+DecisionAnswer: TypeAlias = (
+    DecisionChoiceAnswer | DecisionBooleanAnswer | DecisionScoreAnswer
+)
+
+
+class DecisionError(RuntimeError):
+    """Raised when a decision provider is unavailable or returns an invalid answer."""
 
 
 @dataclass
@@ -113,6 +221,7 @@ class ProviderRequest:
     """附加的上次请求后工具调用的结果。参考: https://platform.openai.com/docs/guides/function-calling#handling-function-calls"""
     model: str | None = None
     """模型名称，为 None 时使用提供商的默认模型"""
+    _plugin_id: str | None = field(default=None, init=False, repr=False)
 
     def __repr__(self) -> str:
         return (
@@ -147,8 +256,6 @@ class ProviderRequest:
         result_parts = []
 
         for ctx in self.contexts:
-            if is_checkpoint_message(ctx):
-                continue
             role = ctx.get("role", "unknown")
             content = ctx.get("content", "")
 
@@ -185,9 +292,14 @@ class ProviderRequest:
         return "\n".join(result_parts)
 
     async def assemble_context(self) -> dict:
-        """将请求(prompt、image_urls 和 audio_urls)包装成统一消息格式。"""
+        """Serialize current media references without transforming image content.
+
+        Returns:
+            A user message containing encoded media, text or a failure placeholder.
+        """
         # 构建内容块列表
         content_blocks = []
+        image_capture_failed = False
 
         # 1. 用户原始发言（OpenAI 建议：用户发言在前）
         if self.prompt and self.prompt.strip():
@@ -202,17 +314,60 @@ class ProviderRequest:
         # 2. 额外的内容块（系统提醒、指令等）
         if self.extra_user_content_parts:
             for part in self.extra_user_content_parts:
-                content_blocks.append(part.model_dump_for_context())
+                dumped = (
+                    part if isinstance(part, dict) else part.model_dump_for_context()
+                )
+                # Capture bytes before event cleanup. Extra image paths must also
+                # reach providers and persisted history as portable data URIs.
+                if isinstance(dumped, dict) and dumped.get("type") == "image_url":
+                    image_url = dumped.get("image_url")
+                    url = image_url.get("url") if isinstance(image_url, dict) else None
+                    if isinstance(url, str) and url:
+                        try:
+                            resolved = await resolve_image_ref_to_base64_data(url)
+                        except Exception as exc:
+                            if not is_recoverable_image_error(exc):
+                                raise
+                            logger.warning(
+                                "Image source capture failed; skipping image (%s).",
+                                type(exc).__name__,
+                            )
+                            image_capture_failed = True
+                            continue
+                        if resolved is None:
+                            logger.warning(
+                                "Image source capture returned no data; skipping image."
+                            )
+                            image_capture_failed = True
+                            continue
+                        dumped = {
+                            **dumped,
+                            "image_url": {
+                                **image_url,
+                                "url": resolved.to_data_url(),
+                            },
+                        }
+                content_blocks.append(dumped)
 
-        # 3. 图片内容
+        # 3. Read image references without resizing or transcoding.
         if self.image_urls:
             for image_url in self.image_urls:
-                image_data = await MediaResolver(
-                    image_url,
-                    media_type="image",
-                ).to_base64_data()
-                if not image_data:
-                    logger.warning("图片预处理结果为空，将忽略。")
+                try:
+                    image_data = await resolve_image_ref_to_base64_data(image_url)
+                except Exception as exc:
+                    if not is_recoverable_image_error(exc):
+                        raise
+                    logger.warning(
+                        "Image source capture failed; skipping image (%s).",
+                        type(exc).__name__,
+                    )
+                    image_capture_failed = True
+                    continue
+                if image_data is None:
+                    logger.warning(
+                        "Image source capture returned no data; skipping image."
+                    )
+                    image_capture_failed = True
                     continue
                 content_blocks.append(
                     {
@@ -245,6 +400,12 @@ class ProviderRequest:
                         "audio_url": {"url": audio_data.to_data_url()},
                     },
                 )
+
+        if image_capture_failed and not any(
+            block.get("type") != "text" or block.get("text", "").strip()
+            for block in content_blocks
+        ):
+            content_blocks = [{"type": "text", "text": "[Image unavailable]"}]
 
         # 只有当只有一个来自 prompt 的文本块且没有额外内容块时，才降级为简单格式以保持向后兼容
         if (
@@ -292,6 +453,31 @@ class TokenUsage:
         )
 
 
+def parse_tool_call_arguments(raw_args: Any) -> tuple[dict[str, Any], str | None]:
+    """Parse tool-call arguments into a dict and an optional safe error message.
+
+    Omits raw argument text so sensitive payloads cannot leak into user-facing errors.
+    """
+    if isinstance(raw_args, str):
+        if not raw_args.strip():
+            return {}, None
+        try:
+            parsed = json.loads(raw_args)
+        except json.JSONDecodeError as exc:
+            return {}, f"Invalid JSON arguments ({exc.msg} at pos {exc.pos})."
+    else:
+        parsed = raw_args
+
+    if parsed is None:
+        return {}, None
+    if not isinstance(parsed, dict):
+        return (
+            {},
+            f"Arguments must be a JSON object (got {type(parsed).__name__}).",
+        )
+    return parsed, None
+
+
 @dataclass
 class LLMResponse:
     role: str
@@ -306,13 +492,19 @@ class LLMResponse:
     """Tool call IDs."""
     tools_call_extra_content: dict[str, dict[str, Any]] = field(default_factory=dict)
     """Tool call extra content. tool_call_id -> extra_content dict"""
+    tools_call_errors: dict[str, str] = field(default_factory=dict)
+    """Tool call argument errors. tool_call_id -> error description."""
+    finish_reason: str | None = None
+    """Provider finish/stop reason; token-limit reasons normalized to 'length'."""
     reasoning_content: str | None = None
     """The reasoning content extracted from the LLM, if any."""
     reasoning_signature: str | None = None
     """The signature of the reasoning content, if any."""
+    replay_origin: str | None = None
+    """Opaque origin fingerprint scoping provider replay state."""
 
     raw_completion: (
-        ChatCompletion | GenerateContentResponse | AnthropicMessage | None
+        ChatCompletion | Response | GenerateContentResponse | AnthropicMessage | None
     ) = None
     """The raw completion response from the LLM provider."""
 
@@ -326,6 +518,8 @@ class LLMResponse:
     """The ID of the response. For chunked responses, it's the ID of the chunk; for non-chunked responses, it's the ID of the response."""
     usage: TokenUsage | None = None
     """The usage of the response. For chunked responses, it's the usage of the chunk; for non-chunked responses, it's the usage of the response."""
+    context_token_usage: int | None = None
+    """Provider estimate of tokens retained in the conversation after this response."""
 
     def __init__(
         self,
@@ -339,12 +533,16 @@ class LLMResponse:
         reasoning_content: str | None = None,
         reasoning_signature: str | None = None,
         raw_completion: ChatCompletion
+        | Response
         | GenerateContentResponse
         | AnthropicMessage
         | None = None,
         is_chunk: bool = False,
         id: str | None = None,
         usage: TokenUsage | None = None,
+        replay_origin: str | None = None,
+        tools_call_errors: dict[str, str] | None = None,
+        finish_reason: str | None = None,
     ) -> None:
         """初始化 LLMResponse
 
@@ -365,6 +563,8 @@ class LLMResponse:
             tools_call_ids = []
         if tools_call_extra_content is None:
             tools_call_extra_content = {}
+        if tools_call_errors is None:
+            tools_call_errors = {}
 
         self.role = role
         self.completion_text = completion_text
@@ -373,8 +573,11 @@ class LLMResponse:
         self.tools_call_name = tools_call_name
         self.tools_call_ids = tools_call_ids
         self.tools_call_extra_content = tools_call_extra_content
+        self.tools_call_errors = tools_call_errors
+        self.finish_reason = finish_reason
         self.reasoning_content = reasoning_content
         self.reasoning_signature = reasoning_signature
+        self.replay_origin = replay_origin
         self.raw_completion = raw_completion
         self.is_chunk = is_chunk
 
@@ -382,6 +585,11 @@ class LLMResponse:
             self.id = id
         if usage is not None:
             self.usage = usage
+
+    @property
+    def is_truncated(self) -> bool:
+        """Whether the response stopped due to an output token limit."""
+        return self.finish_reason in {"length", "max_tokens"}
 
     @property
     def completion_text(self):
@@ -401,6 +609,21 @@ class LLMResponse:
         else:
             self._completion_text = value
 
+    def to_think_part(self) -> ThinkPart | None:
+        """Convert reasoning text and signature into a history ``ThinkPart``.
+
+        Returns:
+            A ``ThinkPart`` carrying ``replay_origin`` only when an encrypted
+            signature is present, or ``None`` when neither text nor signature exists.
+        """
+        if not self.reasoning_content and not self.reasoning_signature:
+            return None
+        return ThinkPart(
+            think=self.reasoning_content or "",
+            encrypted=self.reasoning_signature,
+            replay_origin=self.replay_origin if self.reasoning_signature else None,
+        )
+
     @deprecated(reason="Use to_openai_tool_calls_model instead.")
     def to_openai_tool_calls(self) -> list[dict]:
         """Convert to OpenAI tool calls format. Deprecated, use to_openai_tool_calls_model instead."""
@@ -410,7 +633,11 @@ class LLMResponse:
                 "id": self.tools_call_ids[idx],
                 "function": {
                     "name": self.tools_call_name[idx],
-                    "arguments": json.dumps(tool_call_arg),
+                    # backslashreplace re-escapes lone surrogates as \uXXXX so
+                    # the request body stays valid UTF-8.
+                    "arguments": json.dumps(tool_call_arg, ensure_ascii=False)
+                    .encode("utf-8", "backslashreplace")
+                    .decode("utf-8"),
                 },
                 "type": "function",
             }
@@ -430,7 +657,11 @@ class LLMResponse:
                     id=self.tools_call_ids[idx],
                     function=ToolCall.FunctionBody(
                         name=self.tools_call_name[idx],
-                        arguments=json.dumps(tool_call_arg),
+                        # backslashreplace re-escapes lone surrogates as \uXXXX
+                        # so the request body stays valid UTF-8.
+                        arguments=json.dumps(tool_call_arg, ensure_ascii=False)
+                        .encode("utf-8", "backslashreplace")
+                        .decode("utf-8"),
                     ),
                     # the extra_content will not serialize if it's None when calling ToolCall.model_dump()
                     extra_content=self.tools_call_extra_content.get(

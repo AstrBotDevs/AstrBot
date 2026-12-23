@@ -1,4 +1,16 @@
-from datetime import datetime, timezone
+import uuid
+from datetime import UTC, datetime
+
+
+def generate_timestamp_id() -> str:
+    """Generate a compact timestamp-based identifier.
+
+    Returns:
+        The local time in ``YYYYMMDDHHMMSSmmm`` format followed by four random
+        hexadecimal characters.
+    """
+    timestamp = datetime.now().strftime("%Y%m%d%H%M%S%f")[:-3]
+    return f"{timestamp}_{uuid.uuid4().hex[:4]}"
 
 
 def normalize_datetime_utc(dt: datetime | None) -> datetime | None:
@@ -9,8 +21,8 @@ def normalize_datetime_utc(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
     if dt.tzinfo is None or dt.tzinfo.utcoffset(dt) is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def to_utc_isoformat(dt: datetime | None) -> str | None:

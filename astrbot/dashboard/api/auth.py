@@ -6,6 +6,7 @@ import jwt
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from astrbot.core.workspace import API_KEY_USERNAME_PREFIX
 from astrbot.dashboard.responses import ApiError
 from astrbot.dashboard.schemas import (
     AccountUpdateRequest,
@@ -18,12 +19,15 @@ from astrbot.dashboard.services.auth_service import (
     ALL_OPEN_API_SCOPES,
     DASHBOARD_JWT_COOKIE_MAX_AGE,
     DASHBOARD_JWT_COOKIE_NAME,
+    DEFAULT_OPEN_API_SCOPES,
     OPEN_API_SCOPE_INCLUDES,
     TOTP_TRUSTED_DEVICE_COOKIE_NAME,
     TOTP_TRUSTED_DEVICE_MAX_AGE,
     AuthService,
     AuthServiceResult,
 )
+
+DESKTOP_SESSION_HEADER = "X-AstrBot-Desktop-Session"
 
 router = APIRouter(tags=["Auth"])
 legacy_router = APIRouter(
@@ -41,12 +45,32 @@ class AuthContext:
     via: str = "jwt"
 
 
+@dataclass(frozen=True)
+class ScopeDependency:
+    """Authenticate a request and expose its API key scope to OpenAPI."""
+
+    scope: str
+
+    async def __call__(self, request: Request) -> AuthContext:
+        """Require the configured scope for a request.
+
+        Args:
+            request: Current FastAPI request.
+
+        Returns:
+            Authentication context for the authorized caller.
+        """
+        return await require_scope(request, self.scope)
+
+
 def _extract_raw_api_key(request: Request) -> str | None:
     auth_header = request.headers.get("Authorization", "").strip()
-    if auth_header.startswith("Bearer "):
+    scheme, _, credentials = auth_header.partition(" ")
+    scheme_lower = scheme.lower()
+    if scheme_lower == "bearer" and credentials.strip():
         return None
-    if auth_header.startswith("ApiKey "):
-        return auth_header.removeprefix("ApiKey ").strip()
+    if scheme_lower == "apikey" and credentials.strip():
+        return credentials.strip()
     if key := request.query_params.get("api_key"):
         return key.strip()
     if key := request.query_params.get("key"):
@@ -71,8 +95,9 @@ def _get_dashboard_state_username(request: Request) -> str | None:
 
 def _extract_dashboard_jwt(request: Request) -> str | None:
     auth_header = request.headers.get("Authorization", "").strip()
-    if auth_header.startswith("Bearer "):
-        token = auth_header.removeprefix("Bearer ").strip()
+    scheme, _, credentials = auth_header.partition(" ")
+    if scheme.lower() == "bearer":
+        token = credentials.strip()
         if token:
             return token
 
@@ -101,6 +126,9 @@ async def require_dashboard_user(request: Request) -> str:
     except jwt.InvalidTokenError as exc:
         raise ApiError("Token 无效", status_code=401) from exc
 
+    if "token_type" in payload:
+        raise ApiError("Token 无效", status_code=401)
+
     username = payload.get("username")
     if not isinstance(username, str) or not username.strip():
         raise ApiError("Token 无效", status_code=401)
@@ -122,7 +150,7 @@ async def _require_api_key_scope(
     scopes = (
         [str(scope) for scope in api_key.scopes]
         if isinstance(api_key.scopes, list)
-        else [str(scope) for scope in ALL_OPEN_API_SCOPES]
+        else [str(scope) for scope in DEFAULT_OPEN_API_SCOPES]
     )
     if (
         "*" not in scopes
@@ -135,7 +163,7 @@ async def _require_api_key_scope(
         raise ApiError("Insufficient API key scope", status_code=403)
     await request.app.state.db.touch_api_key(api_key.key_id)
     return AuthContext(
-        username=f"api_key:{api_key.key_id}",
+        username=f"{API_KEY_USERNAME_PREFIX}{api_key.key_id}",
         scopes=scopes,
         api_key_id=api_key.key_id,
         via="api_key",
@@ -160,12 +188,16 @@ async def require_scope(request: Request, scope: str) -> AuthContext:
         raise ApiError("Token expired", status_code=401) from exc
     except jwt.InvalidTokenError as exc:
         auth_header = request.headers.get("Authorization", "").strip()
-        if auth_header.startswith("Bearer "):
+        scheme, _, credentials = auth_header.partition(" ")
+        if scheme.lower() == "bearer" and credentials.strip():
             try:
                 return await _require_api_key_scope(request, token, scope)
             except ApiError as api_key_exc:
                 raise api_key_exc from exc
         raise ApiError("Invalid token", status_code=401) from exc
+
+    if "token_type" in payload:
+        raise ApiError("Invalid token", status_code=401)
 
     username = payload.get("username")
     if not isinstance(username, str) or not username.strip():
@@ -173,7 +205,7 @@ async def require_scope(request: Request, scope: str) -> AuthContext:
     return AuthContext(username=username, scopes=["*"], via="jwt")
 
 
-def get_auth_service(request: Request) -> AuthService:
+async def get_auth_service(request: Request) -> AuthService:
     return request.app.state.services.auth
 
 
@@ -240,13 +272,24 @@ def _set_trusted_device_cookie(
     response: JSONResponse,
     token: str,
 ) -> None:
-    response.set_cookie(
+    secure = _use_secure_dashboard_jwt_cookie(request)
+    for path in ("/api/auth/login", "/api/v1/auth/login"):
+        response.set_cookie(
+            TOTP_TRUSTED_DEVICE_COOKIE_NAME,
+            token,
+            max_age=TOTP_TRUSTED_DEVICE_MAX_AGE,
+            httponly=True,
+            samesite="strict",
+            secure=secure,
+            path=path,
+        )
+    # Expire the old prefix-scoped cookie so it cannot shadow the login-scoped
+    # one on the legacy route.
+    response.delete_cookie(
         TOTP_TRUSTED_DEVICE_COOKIE_NAME,
-        token,
-        max_age=TOTP_TRUSTED_DEVICE_MAX_AGE,
         httponly=True,
         samesite="strict",
-        secure=_use_secure_dashboard_jwt_cookie(request),
+        secure=secure,
         path="/api/auth",
     )
 
@@ -267,9 +310,10 @@ def _auth_service_response(
 
 
 def _has_auth_credentials(request: Request) -> bool:
-    auth_header = request.headers.get("Authorization", "")
+    auth_header = request.headers.get("Authorization", "").strip()
+    scheme, _, credentials = auth_header.partition(" ")
     return bool(
-        auth_header.startswith(("Bearer ", "ApiKey "))
+        (scheme.lower() in {"bearer", "apikey"} and credentials.strip())
         or request.query_params.get("api_key")
         or request.query_params.get("key")
         or request.headers.get("X-API-Key")
@@ -367,6 +411,18 @@ async def login(
     service: AuthService = Depends(get_auth_service),
 ):
     return await _login(request, payload, service)
+
+
+@router.post("/auth/desktop-session", include_in_schema=False)
+async def desktop_session(
+    request: Request,
+    service: AuthService = Depends(get_auth_service),
+):
+    result = await service.desktop_session(
+        request.headers.get(DESKTOP_SESSION_HEADER),
+        request.client.host if request.client else None,
+    )
+    return _auth_service_response(request, result)
 
 
 @legacy_router.post("/login")

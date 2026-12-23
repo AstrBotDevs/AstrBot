@@ -21,7 +21,7 @@ from astrbot.dashboard.services.skills_service import (
     SkillsServiceError,
 )
 
-from .auth import AuthContext, require_dashboard_user, require_scope
+from .auth import AuthContext, ScopeDependency, require_dashboard_user
 from .multipart import multipart_parts, single_upload
 
 router = APIRouter(tags=["Skills"])
@@ -32,12 +32,11 @@ legacy_router = APIRouter(
 )
 
 
-def get_service(request: Request) -> SkillsService:
+async def get_service(request: Request) -> SkillsService:
     return request.app.state.services.skills
 
 
-async def require_skill_scope(request: Request) -> AuthContext:
-    return await require_scope(request, "skill")
+require_skill_scope = ScopeDependency("skill")
 
 
 async def _json_or_empty(request: Request) -> dict[str, Any]:
@@ -149,6 +148,11 @@ async def update_skill_by_name(
             {
                 "name": skill_name,
                 "active": payload.active_value(),
+                **(
+                    {"resource_key": payload.resource_key}
+                    if payload.resource_key is not None
+                    else {}
+                ),
             }
         )
     )
@@ -174,16 +178,14 @@ async def download_skill_by_name(
 
 @router.get("/skills/files")
 async def list_skill_files_by_name(
-    request: Request,
     skill_name: str,
+    path: str = "",
+    resource_key: str | None = None,
     _auth: AuthContext = Depends(require_skill_scope),
     service: SkillsService = Depends(get_service),
 ):
     return await _run(
-        lambda: service.list_skill_files(
-            skill_name,
-            request.query_params.get("path", ""),
-        )
+        lambda: service.list_skill_files(skill_name, path, resource_key=resource_key)
     )
 
 
@@ -191,10 +193,13 @@ async def list_skill_files_by_name(
 async def get_skill_file_by_name(
     skill_name: str,
     path: str,
+    resource_key: str | None = None,
     _auth: AuthContext = Depends(require_skill_scope),
     service: SkillsService = Depends(get_service),
 ):
-    return await _run(lambda: service.get_skill_file(skill_name, path))
+    return await _run(
+        lambda: service.get_skill_file(skill_name, path, resource_key=resource_key)
+    )
 
 
 @router.put("/skills/file")
@@ -211,6 +216,7 @@ async def update_skill_file_by_name(
                 "name": skill_name,
                 "path": path,
                 "content": payload.content,
+                "resource_key": payload.resource_key,
             }
         )
     )
@@ -278,6 +284,11 @@ async def update_skill(
             {
                 "name": skill_name,
                 "active": payload.active_value(),
+                **(
+                    {"resource_key": payload.resource_key}
+                    if payload.resource_key is not None
+                    else {}
+                ),
             }
         )
     )

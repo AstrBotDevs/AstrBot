@@ -5,12 +5,7 @@
         v-if="neoEnabled"
         class="d-flex justify-end align-center px-4 py-3 pb-4"
       >
-        <v-btn-toggle
-          v-model="mode"
-          mandatory
-          divided
-          density="comfortable"
-        >
+        <v-btn-toggle v-model="mode" mandatory divided density="comfortable">
           <v-btn value="local">{{ tm("skills.modeLocal") }}</v-btn>
           <v-btn value="neo">{{ tm("skills.modeNeo") }}</v-btn>
         </v-btn-toggle>
@@ -52,87 +47,227 @@
           <small class="text-grey">{{ tm("skills.emptyHint") }}</small>
         </div>
 
-        <div v-else class="skills-list pb-3">
-          <OutlinedActionListItem
-            v-for="skill in skills"
-            :key="skill.name"
-            :title="skill.name"
-            clickable
-            @click="openSkillEditor(skill)"
-          >
-            <template #title-extra>
-              <v-chip
-                size="x-small"
+        <div v-else class="pb-3">
+          <div class="skills-list-header">
+            <h3 class="skills-list-title text-h3">
+              {{ tm("status.installed") }}
+            </h3>
+            <div class="skills-search-wrap">
+              <v-text-field
+                v-model="skillSearch"
+                :label="tm('skills.searchPlaceholder')"
+                prepend-inner-icon="mdi-magnify"
+                density="compact"
+                variant="solo-filled"
+                flat
+                clearable
+                hide-details
+                single-line
+                class="skills-search-field"
+              />
+            </div>
+            <div class="skills-list-actions">
+              <template v-if="batchSelectionEnabled">
+                <v-btn
+                  variant="text"
+                  size="small"
+                  :disabled="batchDeleting"
+                  @click="toggleSelectAll"
+                >
+                  {{
+                    allDeletableSelected
+                      ? tm("skills.clearSelection")
+                      : tm("skills.selectAll")
+                  }}
+                </v-btn>
+                <v-btn
+                  color="error"
+                  variant="tonal"
+                  size="small"
+                  prepend-icon="mdi-delete-outline"
+                  :disabled="selectedSkillNames.length === 0 || batchDeleting"
+                  @click="confirmBatchDelete"
+                >
+                  {{
+                    tm("skills.deleteSelected", {
+                      count: selectedSkillNames.length,
+                    })
+                  }}
+                </v-btn>
+                <v-btn
+                  variant="text"
+                  size="small"
+                  :disabled="batchDeleting"
+                  @click="cancelBatchSelection"
+                >
+                  {{ tm("skills.cancel") }}
+                </v-btn>
+              </template>
+              <v-btn
+                v-else
                 variant="tonal"
-                :color="sourceTypeColor(skill.source_type)"
+                size="small"
+                prepend-icon="mdi-select-multiple"
+                :disabled="deletableSkills.length === 0"
+                @click="startBatchSelection"
               >
-                {{ sourceTypeLabel(skill.source_type, skill) }}
-              </v-chip>
-            </template>
-
-            <div class="skill-description text-body-2 text-medium-emphasis">
-              {{ skill.description || tm("skills.noDescription") }}
+                {{ tm("skills.select") }}
+              </v-btn>
             </div>
+          </div>
 
-            <div class="skill-path text-caption text-medium-emphasis">
-              <v-icon size="small" class="me-1">mdi-file-document</v-icon>
-              {{ tm("skills.path") }}: {{ skill.path }}
-            </div>
+          <div v-if="filteredSkills.length === 0" class="text-center pa-8">
+            <v-icon size="64" color="grey-lighten-1">mdi-magnify</v-icon>
+            <p class="text-grey mt-4">{{ tm("skills.noSearchResult") }}</p>
+          </div>
 
-            <template #actions>
-              <v-tooltip :text="tm('skills.download')" location="top">
-                <template #activator="{ props }">
-                  <v-btn
-                    v-bind="props"
-                    icon="mdi-download-outline"
-                    variant="text"
-                    size="small"
-                    class="list-action-icon-btn"
-                    :disabled="itemLoading[skill.name] || isReadOnlySourceSkill(skill)"
-                    @click.stop="downloadSkill(skill)"
-                  />
-                </template>
-              </v-tooltip>
+          <div v-else class="skills-list">
+            <OutlinedActionListItem
+              v-for="skill in filteredSkills"
+              :key="skill.resource?.key || skill.name"
+              :title="skill.name"
+              class="skill-list-item"
+              :class="{
+                'skill-list-item--inactive':
+                  skill.active === false || isInactivePluginSkill(skill),
+                'skill-list-item--selected':
+                  batchSelectionEnabled &&
+                  selectedSkillNames.includes(skill.name),
+              }"
+              :clickable="!batchSelectionEnabled"
+              @click="openSkillEditor(skill)"
+            >
+              <template #title-prepend>
+                <v-checkbox-btn
+                  v-if="batchSelectionEnabled && !isReadOnlySourceSkill(skill)"
+                  v-model="selectedSkillNames"
+                  :value="skill.name"
+                  density="compact"
+                  hide-details
+                  :disabled="batchDeleting"
+                  :aria-label="
+                    tm('skills.selectSkill', {
+                      name: skill.name,
+                    })
+                  "
+                  @click.stop
+                />
+              </template>
 
-              <v-tooltip :text="t('core.common.itemCard.delete')" location="top">
-                <template #activator="{ props }">
-                  <v-btn
-                    v-bind="props"
-                    icon="mdi-delete-outline"
-                    variant="text"
-                    size="small"
-                    class="list-action-icon-btn"
-                    :disabled="itemLoading[skill.name] || isReadOnlySourceSkill(skill)"
-                    @click.stop="confirmDelete(skill)"
-                  />
-                </template>
-              </v-tooltip>
-            </template>
+              <template #title-extra>
+                <div class="d-flex align-center ga-1">
+                  <v-chip
+                    v-if="skillSourceChip(skill)"
+                    size="x-small"
+                    variant="tonal"
+                    :color="skillSourceChip(skill).color"
+                  >
+                    {{ skillSourceChip(skill).text }}
+                  </v-chip>
+                  <v-chip
+                    v-if="skill.preset"
+                    size="x-small"
+                    variant="tonal"
+                    color="secondary"
+                  >
+                    {{ tm("status.preset") }}
+                  </v-chip>
+                  <v-chip
+                    v-if="isInactivePluginSkill(skill)"
+                    size="x-small"
+                    variant="tonal"
+                    color="warning"
+                  >
+                    {{ tm("skills.pluginDisabled") }}
+                  </v-chip>
+                </div>
+              </template>
 
-            <template #control>
-              <v-tooltip location="top">
-                <template #activator="{ props }">
-                  <v-switch
-                    v-bind="props"
-                    color="primary"
-                    density="compact"
-                    hide-details
-                    inset
-                    :model-value="skill.active"
-                    :loading="itemLoading[skill.name] || false"
-                    :disabled="itemLoading[skill.name] || isSandboxPresetSkill(skill)"
-                    @click.stop
-                    @update:model-value="toggleSkill(skill)"
-                  />
-                </template>
-                <span>{{
-                  skill.active
-                    ? t("core.common.itemCard.enabled")
-                    : t("core.common.itemCard.disabled")
-                }}</span>
-              </v-tooltip>
-            </template>
-          </OutlinedActionListItem>
+              <div class="skill-description text-body-2 text-medium-emphasis">
+                {{ skill.description || tm("skills.noDescription") }}
+              </div>
+
+              <div class="skill-path text-caption text-medium-emphasis">
+                <v-icon size="small" class="me-1">mdi-file-document</v-icon>
+                {{ tm("skills.path") }}: {{ skill.path }}
+              </div>
+
+              <template v-if="!batchSelectionEnabled" #actions>
+                <v-tooltip :text="tm('skills.download')" location="top">
+                  <template #activator="{ props }">
+                    <v-btn
+                      v-bind="props"
+                      icon="mdi-download-outline"
+                      variant="text"
+                      size="small"
+                      class="list-action-icon-btn"
+                      :disabled="
+                        itemLoading[skill.resource?.key || skill.name] || isReadOnlySourceSkill(skill)
+                      "
+                      @click.stop="downloadSkill(skill)"
+                    />
+                  </template>
+                </v-tooltip>
+
+                <v-tooltip
+                  :text="t('core.common.itemCard.delete')"
+                  location="top"
+                >
+                  <template #activator="{ props }">
+                    <v-btn
+                      v-bind="props"
+                      icon="mdi-delete-outline"
+                      variant="text"
+                      size="small"
+                      class="list-action-icon-btn"
+                      :disabled="
+                        itemLoading[skill.resource?.key || skill.name] || isReadOnlySourceSkill(skill)
+                      "
+                      @click.stop="confirmDelete(skill)"
+                    />
+                  </template>
+                </v-tooltip>
+              </template>
+
+              <template v-if="!batchSelectionEnabled && !isSandboxPresetSkill(skill)" #control>
+                <v-tooltip location="top">
+                  <template #activator="{ props }">
+                    <v-switch
+                      v-bind="props"
+                      color="primary"
+                      density="compact"
+                      hide-details
+                      inset
+                      :model-value="
+                        skill.active && !isInactivePluginSkill(skill)
+                      "
+                      :aria-label="
+                        isInactivePluginSkill(skill)
+                          ? tm('skills.pluginDisabled')
+                          : skill.active
+                          ? tm('skills.disable')
+                          : tm('skills.enable')
+                      "
+                      :loading="itemLoading[skill.resource?.key || skill.name] || false"
+                      :disabled="
+                        itemLoading[skill.resource?.key || skill.name] ||
+                        isInactivePluginSkill(skill)
+                      "
+                      @click.stop
+                      @update:model-value="toggleSkill(skill)"
+                    />
+                  </template>
+                  <span>{{
+                    isInactivePluginSkill(skill)
+                      ? tm("skills.pluginDisabled")
+                      : skill.active
+                      ? tm("skills.disable")
+                      : tm("skills.enable")
+                  }}</span>
+                </v-tooltip>
+              </template>
+            </OutlinedActionListItem>
+          </div>
         </div>
       </template>
 
@@ -372,7 +507,9 @@
 
     <v-dialog v-model="uploadDialog" max-width="880px" :persistent="uploading">
       <v-card class="skills-upload-dialog">
-        <v-card-title class="text-h3 pa-4 pb-0 pl-6 skills-upload-dialog__header">
+        <v-card-title
+          class="text-h3 pa-4 pb-0 pl-6 skills-upload-dialog__header"
+        >
           <div class="skills-upload-dialog__heading">
             <div>
               {{ tm("skills.uploadDialogTitle") }}
@@ -579,14 +716,73 @@
 
     <v-dialog v-model="deleteDialog" max-width="400px">
       <v-card>
-        <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{ tm("skills.deleteTitle") }}</v-card-title>
+        <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{
+          tm("skills.deleteTitle")
+        }}</v-card-title>
         <v-card-text>{{ tm("skills.deleteMessage") }}</v-card-text>
         <v-card-actions class="d-flex justify-end">
           <v-btn variant="text" @click="deleteDialog = false">{{
             tm("skills.cancel")
           }}</v-btn>
-          <v-btn color="error" variant="tonal" :loading="deleting" @click="deleteSkill">
+          <v-btn
+            color="error"
+            variant="tonal"
+            :loading="deleting"
+            @click="deleteSkill"
+          >
             {{ t("core.common.itemCard.delete") }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog
+      v-model="batchDeleteDialog"
+      max-width="520px"
+      :persistent="batchDeleting"
+    >
+      <v-card>
+        <v-card-title class="text-h3 pa-4 pb-0 pl-6">
+          {{ tm("skills.batchDeleteTitle") }}
+        </v-card-title>
+        <v-card-text>
+          <p>
+            {{
+              tm("skills.batchDeleteMessage", {
+                count: batchDeleteTargets.length,
+              })
+            }}
+          </p>
+          <v-list class="batch-delete-targets mt-3" density="compact">
+            <v-list-item
+              v-for="name in batchDeleteTargets"
+              :key="name"
+              class="batch-delete-target"
+              :title="name"
+              prepend-icon="mdi-puzzle-outline"
+            />
+          </v-list>
+        </v-card-text>
+        <v-card-actions class="d-flex justify-end">
+          <v-btn
+            variant="text"
+            :disabled="batchDeleting"
+            @click="batchDeleteDialog = false"
+          >
+            {{ tm("skills.cancel") }}
+          </v-btn>
+          <v-btn
+            color="error"
+            variant="tonal"
+            :loading="batchDeleting"
+            :disabled="batchDeleteTargets.length === 0"
+            @click="deleteSelectedSkills"
+          >
+            {{
+              tm("skills.batchDeleteConfirm", {
+                count: batchDeleteTargets.length,
+              })
+            }}
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -595,10 +791,13 @@
     <v-dialog
       v-model="editorDialog.show"
       max-width="1180px"
+      :fullscreen="$vuetify.display.mdAndDown"
       :persistent="editorDialog.saving"
     >
       <v-card class="skill-editor-dialog">
-        <v-card-title class="text-h3 pa-4 pb-0 pl-6 skill-editor-dialog__header">
+        <v-card-title
+          class="text-h3 pa-4 pb-0 pl-6 skill-editor-dialog__header"
+        >
           <div>
             <div>
               {{ editorDialog.skillName }}
@@ -620,7 +819,9 @@
                   icon="mdi-arrow-up"
                   size="small"
                   variant="text"
-                  :disabled="!editorDialog.currentDir || editorDialog.loadingFiles"
+                  :disabled="
+                    !editorDialog.currentDir || editorDialog.loadingFiles
+                  "
                   @click="openParentSkillDir"
                 />
                 <span>{{ editorDialog.currentDir || "/" }}</span>
@@ -694,7 +895,7 @@
                   :theme="editorTheme"
                   :language="editorLanguage"
                   :options="editorOptions"
-                  style="height: 100%; width: 100%;"
+                  style="height: 100%; width: 100%"
                   @change="editorDialog.fileDirty = true"
                 />
               </div>
@@ -730,7 +931,9 @@
 
     <v-dialog v-model="payloadDialog.show" max-width="820px">
       <v-card>
-        <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{ tm("skills.neoPayloadTitle") }}</v-card-title>
+        <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{
+          tm("skills.neoPayloadTitle")
+        }}</v-card-title>
         <v-card-text>
           <pre class="payload-preview">{{ payloadDialog.content }}</pre>
         </v-card-text>
@@ -755,11 +958,12 @@
 
 <script>
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
-import { VueMonacoEditor } from "@guolao/vue-monaco-editor";
+import { LazyMonacoEditor as VueMonacoEditor } from '@/components/shared/LazyMonacoEditor';
 import { skillApi, systemConfigApi } from "@/api/v1";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 import OutlinedActionListItem from "@/components/shared/OutlinedActionListItem.vue";
 import { useCustomizerStore } from "@/stores/customizer";
+import { buildSearchQuery, matchesText } from "@/utils/pluginSearch";
 
 const STATUS_WAITING = "waiting";
 const STATUS_UPLOADING = "uploading";
@@ -769,7 +973,10 @@ const STATUS_SKIPPED = "skipped";
 
 export default {
   name: "SkillsSection",
-  components: { OutlinedActionListItem, VueMonacoEditor },
+  components: {
+    OutlinedActionListItem,
+    VueMonacoEditor,
+  },
   setup() {
     const { t } = useI18n();
     const { tm } = useModuleI18n("features/extension");
@@ -777,6 +984,7 @@ export default {
 
     const mode = ref("local");
     const skills = ref([]);
+    const skillSearch = ref("");
     const loading = ref(false);
     const runtime = ref("local");
     const sandboxCache = reactive({ ready: false, count: 0, updated_at: null });
@@ -789,6 +997,11 @@ export default {
     const deleteDialog = ref(false);
     const deleting = ref(false);
     const skillToDelete = ref(null);
+    const batchSelectionEnabled = ref(false);
+    const selectedSkillNames = ref([]);
+    const batchDeleteTargets = ref([]);
+    const batchDeleteDialog = ref(false);
+    const batchDeleting = ref(false);
     const snackbar = reactive({ show: false, message: "", color: "success" });
 
     const neoLoading = ref(false);
@@ -807,6 +1020,7 @@ export default {
     const editorDialog = reactive({
       show: false,
       skillName: "",
+      resourceKey: undefined,
       currentDir: "",
       entries: [],
       filePath: "",
@@ -818,6 +1032,7 @@ export default {
       saving: false,
       error: "",
     });
+    let editorSession = 0;
 
     const neoEnabled = ref(false);
     const neoUnavailableMessage = ref("");
@@ -944,29 +1159,61 @@ export default {
       return payload.skills || [];
     };
 
-    const sourceTypeLabel = (sourceType, skill = null) => {
-      if (sourceType === "plugin") {
-        return tm("skills.sourcePlugin", {
-          plugin: skill?.source_label || skill?.plugin_name || "",
-        });
-      }
-      if (sourceType === "sandbox_only") return tm("skills.sourceSandboxOnly");
-      if (sourceType === "both") return tm("skills.sourceBoth");
-      return tm("skills.sourceLocalOnly");
-    };
-
-    const sourceTypeColor = (sourceType) => {
-      if (sourceType === "sandbox_only") return "indigo";
-      if (sourceType === "plugin") return "secondary";
-      if (sourceType === "both") return "success";
-      return "primary";
-    };
-
     const isSandboxPresetSkill = (skill) =>
       skill?.source_type === "sandbox_only";
     const isPluginProvidedSkill = (skill) => skill?.source_type === "plugin";
+    const isInactivePluginSkill = (skill) =>
+      isPluginProvidedSkill(skill) && skill?.plugin_active === false;
     const isReadOnlySourceSkill = (skill) =>
       isSandboxPresetSkill(skill) || isPluginProvidedSkill(skill);
+    // Resolve the origin chip for a skill. Plugin skills prefer the plugin's
+    // display name, then its internal source label / name.
+    const skillSourceChip = (skill) => {
+      if (!skill) return null;
+      if (isPluginProvidedSkill(skill)) {
+        const pluginName =
+          skill.plugin_display_name ||
+          skill.source_label ||
+          skill.plugin_name ||
+          "";
+        return {
+          text: tm("skills.sourcePlugin", { plugin: pluginName }),
+          color: "primary",
+        };
+      }
+      if (skill.source_type === "both") {
+        return { text: tm("skills.sourceBoth"), color: "secondary" };
+      }
+      if (skill.source_type === "sandbox_only") {
+        return { text: tm("skills.sourceSandboxOnly"), color: "secondary" };
+      }
+      return { text: tm("skills.sourceLocalOnly"), color: undefined };
+    };
+    const deletableSkills = computed(() =>
+      skills.value.filter((skill) => !isReadOnlySourceSkill(skill)),
+    );
+
+    const filteredSkills = computed(() => {
+      const query = buildSearchQuery(skillSearch.value);
+      if (!query) return skills.value;
+      return skills.value.filter((skill) =>
+        [skill.name, skill.description, skill.path].some((field) =>
+          matchesText(field, query),
+        ),
+      );
+    });
+
+    // Select-all only applies to the currently visible (filtered) deletable skills.
+    const visibleDeletableSkills = computed(() =>
+      filteredSkills.value.filter((skill) => !isReadOnlySourceSkill(skill)),
+    );
+    const allDeletableSelected = computed(
+      () =>
+        visibleDeletableSkills.value.length > 0 &&
+        visibleDeletableSkills.value.every((skill) =>
+          selectedSkillNames.value.includes(skill.name),
+        ),
+    );
 
     const normalizeNeoItemsPayload = (res) => {
       const payload = res?.data?.data || [];
@@ -1158,8 +1405,21 @@ export default {
       try {
         const res = await skillApi.list();
         skills.value = normalizeSkillsPayload(res);
+        const deletableNames = new Set(
+          skills.value
+            .filter((skill) => !isReadOnlySourceSkill(skill))
+            .map((skill) => skill.name),
+        );
+        selectedSkillNames.value = selectedSkillNames.value.filter((name) =>
+          deletableNames.has(name),
+        );
+        if (batchSelectionEnabled.value && deletableNames.size === 0) {
+          batchSelectionEnabled.value = false;
+        }
+        return true;
       } catch (_err) {
         showMessage(tm("skills.loadFailed"), "error");
+        return false;
       } finally {
         loading.value = false;
       }
@@ -1233,15 +1493,117 @@ export default {
       }
     };
 
+    const startBatchSelection = () => {
+      selectedSkillNames.value = [];
+      batchDeleteTargets.value = [];
+      batchSelectionEnabled.value = true;
+    };
+
+    const cancelBatchSelection = () => {
+      if (batchDeleting.value) return;
+      batchSelectionEnabled.value = false;
+      selectedSkillNames.value = [];
+      batchDeleteTargets.value = [];
+      batchDeleteDialog.value = false;
+    };
+
+    const toggleSelectAll = () => {
+      if (allDeletableSelected.value) {
+        selectedSkillNames.value = [];
+        return;
+      }
+      selectedSkillNames.value = visibleDeletableSkills.value.map(
+        (skill) => skill.name,
+      );
+    };
+
+    const confirmBatchDelete = () => {
+      const selectedNames = new Set(selectedSkillNames.value);
+      batchDeleteTargets.value = [
+        ...new Set(
+          visibleDeletableSkills.value
+            .filter((skill) => selectedNames.has(skill.name))
+            .map((skill) => skill.name),
+        ),
+      ];
+      if (batchDeleteTargets.value.length === 0) return;
+      batchDeleteDialog.value = true;
+    };
+
+    const deleteSelectedSkills = async () => {
+      if (batchDeleting.value || batchDeleteTargets.value.length === 0) return;
+
+      const targets = [...batchDeleteTargets.value];
+      const failed = [];
+      let succeeded = 0;
+      batchDeleting.value = true;
+
+      try {
+        for (const name of targets) {
+          try {
+            const res = await skillApi.delete(name);
+            if (res?.data?.status === "ok") {
+              succeeded += 1;
+            } else {
+              failed.push(name);
+            }
+          } catch (_err) {
+            failed.push(name);
+          }
+        }
+
+        const refreshed = await fetchSkills();
+        if (refreshed) {
+          const currentDeletableNames = new Set(
+            skills.value
+              .filter((skill) => !isReadOnlySourceSkill(skill))
+              .map((skill) => skill.name),
+          );
+          selectedSkillNames.value = failed.filter((name) =>
+            currentDeletableNames.has(name),
+          );
+        } else {
+          selectedSkillNames.value = failed;
+          batchSelectionEnabled.value = failed.length > 0;
+        }
+        batchDeleteDialog.value = false;
+        batchDeleteTargets.value = [];
+
+        if (!refreshed) return;
+
+        if (failed.length === 0) {
+          batchSelectionEnabled.value = false;
+          showMessage(
+            tm("skills.batchDeleteSuccess", { count: succeeded }),
+            "success",
+          );
+        } else {
+          showMessage(
+            tm("skills.batchDeletePartial", {
+              succeeded,
+              failed: failed.length,
+            }),
+            "warning",
+          );
+        }
+      } finally {
+        batchDeleting.value = false;
+      }
+    };
+
     const toggleSkill = async (skill) => {
+      if (isInactivePluginSkill(skill)) {
+        showMessage(tm("skills.pluginDisabled"), "warning");
+        return;
+      }
       if (isSandboxPresetSkill(skill)) {
         showMessage(tm("skills.sandboxPresetReadonly"), "warning");
         return;
       }
       const nextActive = !skill.active;
-      itemLoading[skill.name] = true;
+      itemLoading[skill.resource?.key || skill.name] = true;
       try {
-        const res = await skillApi.setEnabled(skill.name, nextActive);
+        const res = await skillApi.setEnabled(skill.name, nextActive, skill.resource?.key);
         handleApiResponse(
           res,
           tm("skills.updateSuccess"),
@@ -1253,7 +1615,7 @@ export default {
       } catch (_err) {
         showMessage(tm("skills.updateFailed"), "error");
       } finally {
-        itemLoading[skill.name] = false;
+        itemLoading[skill.resource?.key || skill.name] = false;
       }
     };
 
@@ -1300,7 +1662,7 @@ export default {
         showMessage(tm("skills.pluginReadonly"), "warning");
         return;
       }
-      itemLoading[skill.name] = true;
+      itemLoading[skill.resource?.key || skill.name] = true;
       try {
         const res = await skillApi.download(skill.name);
         const blob = new Blob([res.data], { type: "application/zip" });
@@ -1316,12 +1678,14 @@ export default {
       } catch (_err) {
         showMessage(tm("skills.downloadFailed"), "error");
       } finally {
-        itemLoading[skill.name] = false;
+        itemLoading[skill.resource?.key || skill.name] = false;
       }
     };
 
     const resetEditorDialog = () => {
+      editorSession++;
       editorDialog.skillName = "";
+      editorDialog.resourceKey = undefined;
       editorDialog.currentDir = "";
       editorDialog.entries = [];
       editorDialog.filePath = "";
@@ -1336,10 +1700,16 @@ export default {
 
     const loadSkillDir = async (path = "") => {
       if (!editorDialog.skillName) return [];
+      const session = editorSession;
       editorDialog.loadingFiles = true;
       editorDialog.error = "";
       try {
-        const res = await skillApi.listFiles(editorDialog.skillName, path);
+        const res = await skillApi.listFiles(
+          editorDialog.skillName,
+          path,
+          editorDialog.resourceKey,
+        );
+        if (session !== editorSession) return [];
         if (res?.data?.status !== "ok") {
           editorDialog.error =
             res?.data?.message || tm("skills.editorLoadFailed");
@@ -1352,10 +1722,11 @@ export default {
           : [];
         return editorDialog.entries;
       } catch (_err) {
-        editorDialog.error = tm("skills.editorLoadFailed");
+        if (session === editorSession)
+          editorDialog.error = tm("skills.editorLoadFailed");
         return [];
       } finally {
-        editorDialog.loadingFiles = false;
+        if (session === editorSession) editorDialog.loadingFiles = false;
       }
     };
 
@@ -1367,10 +1738,16 @@ export default {
       ) {
         return;
       }
+      const session = editorSession;
       editorDialog.loadingFile = true;
       editorDialog.error = "";
       try {
-        const res = await skillApi.getFile(editorDialog.skillName, path);
+        const res = await skillApi.getFile(
+          editorDialog.skillName,
+          path,
+          editorDialog.resourceKey,
+        );
+        if (session !== editorSession) return;
         if (res?.data?.status !== "ok") {
           editorDialog.error =
             res?.data?.message || tm("skills.editorLoadFailed");
@@ -1381,11 +1758,12 @@ export default {
         editorDialog.content = payload.content || "";
         editorDialog.fileEditable = payload.editable !== false;
         await nextTick();
-        editorDialog.fileDirty = false;
+        if (session === editorSession) editorDialog.fileDirty = false;
       } catch (_err) {
-        editorDialog.error = tm("skills.editorLoadFailed");
+        if (session === editorSession)
+          editorDialog.error = tm("skills.editorLoadFailed");
       } finally {
-        editorDialog.loadingFile = false;
+        if (session === editorSession) editorDialog.loadingFile = false;
       }
     };
 
@@ -1396,8 +1774,11 @@ export default {
       }
       resetEditorDialog();
       editorDialog.skillName = skill.name;
+      editorDialog.resourceKey = skill.resource?.key;
       editorDialog.show = true;
+      const session = editorSession;
       const entries = await loadSkillDir("");
+      if (session !== editorSession) return;
       const skillMd = entries.find((entry) => entry.path === "SKILL.md");
       if (skillMd?.editable) {
         await loadSkillFile(skillMd.path);
@@ -1459,6 +1840,7 @@ export default {
           editorDialog.skillName,
           editorDialog.filePath,
           editorDialog.content,
+          editorDialog.resourceKey,
         );
         if (res?.data?.status !== "ok") {
           editorDialog.error =
@@ -1509,7 +1891,7 @@ export default {
         const config = res?.data?.data?.config || {};
         const providerSettings = config?.provider_settings || {};
         const currentRuntime =
-          providerSettings?.computer_use_runtime || "local";
+          providerSettings?.computer_use_runtime || "none";
         const booter = providerSettings?.sandbox?.booter || "";
         neoEnabled.value =
           currentRuntime === "sandbox" && booter === "shipyard_neo";
@@ -1729,6 +2111,7 @@ export default {
 
     watch(mode, async (nextMode) => {
       if (nextMode === "neo") {
+        cancelBatchSelection();
         await loadNeoAvailability();
         if (neoEnabled.value) {
           await fetchNeoData();
@@ -1736,6 +2119,16 @@ export default {
       } else {
         await fetchSkills();
       }
+    });
+
+    // Keep the batch selection in sync with the active filter so skills hidden
+    // by the search can never be included in a batch delete.
+    watch(visibleDeletableSkills, (visibleSkills) => {
+      if (!batchSelectionEnabled.value) return;
+      const visibleNames = new Set(visibleSkills.map((skill) => skill.name));
+      selectedSkillNames.value = selectedSkillNames.value.filter((name) =>
+        visibleNames.has(name),
+      );
     });
 
     watch(uploadDialog, (isOpen) => {
@@ -1756,6 +2149,7 @@ export default {
       tm,
       mode,
       skills,
+      skillSearch,
       loading,
       runtime,
       sandboxCache,
@@ -1769,6 +2163,11 @@ export default {
       itemLoading,
       deleteDialog,
       deleting,
+      batchSelectionEnabled,
+      selectedSkillNames,
+      batchDeleteTargets,
+      batchDeleteDialog,
+      batchDeleting,
       snackbar,
       neoEnabled,
       neoUnavailableMessage,
@@ -1779,6 +2178,9 @@ export default {
       candidateStatusItems,
       releaseStageItems,
       activeReleaseCount,
+      deletableSkills,
+      filteredSkills,
+      allDeletableSelected,
       candidateHeaders,
       releaseHeaders,
       payloadDialog,
@@ -1807,6 +2209,11 @@ export default {
       toggleSkill,
       confirmDelete,
       deleteSkill,
+      startBatchSelection,
+      cancelBatchSelection,
+      toggleSelectAll,
+      confirmBatchDelete,
+      deleteSelectedSkills,
       evaluateCandidate,
       promoteCandidate,
       isCandidatePromoteLoading,
@@ -1818,11 +2225,11 @@ export default {
       viewPayload,
       deleteCandidate,
       deleteRelease,
-      sourceTypeLabel,
-      sourceTypeColor,
       isSandboxPresetSkill,
       isPluginProvidedSkill,
+      isInactivePluginSkill,
       isReadOnlySourceSkill,
+      skillSourceChip,
     };
   },
 };
@@ -1830,9 +2237,81 @@ export default {
 
 <style scoped>
 .skills-list {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.skills-list-header {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.skills-list-title {
+  margin: 0 auto 0 0;
+}
+
+.skills-list-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.skills-search-wrap {
+  flex: 0 1 300px;
+  min-width: 200px;
+}
+
+.skills-search-field {
+  width: 100%;
+}
+
+.skill-list-item :deep(.outlined-action-list-item__main) {
+  gap: 0;
+}
+
+.skill-list-item--inactive {
+  opacity: 0.58;
+}
+
+.skill-list-item--selected {
+  background: rgba(var(--v-theme-primary), 0.06);
+  border-color: rgba(var(--v-theme-primary), 0.5);
+}
+
+.skill-list-item :deep(.outlined-action-list-item__content) {
+  flex: 1 1 auto;
+}
+
+.skill-list-item :deep(.outlined-action-list-item__actions) {
+  gap: 0;
+  margin-left: 0;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+  visibility: hidden;
+}
+
+.skill-list-item:hover :deep(.outlined-action-list-item__actions),
+.skill-list-item:focus-within :deep(.outlined-action-list-item__actions) {
+  gap: 8px;
+  margin-left: auto;
+  max-width: 180px;
+  opacity: 1;
+  overflow: visible;
+  pointer-events: auto;
+  visibility: visible;
+}
+
+.skill-list-item:hover :deep(.outlined-action-list-item__main),
+.skill-list-item:focus-within :deep(.outlined-action-list-item__main) {
+  gap: 16px;
 }
 
 .list-action-icon-btn {
@@ -1842,6 +2321,22 @@ export default {
 .list-action-icon-btn:hover {
   background: rgba(var(--v-theme-on-surface), 0.08);
   color: rgb(var(--v-theme-on-surface));
+}
+
+.batch-delete-targets {
+  background: transparent;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 0;
+}
+
+.batch-delete-target {
+  background: rgba(var(--v-theme-on-surface), 0.05);
+  border-radius: 8px;
+}
+
+.batch-delete-target + .batch-delete-target {
+  margin-top: 6px;
 }
 
 .skills-fab-stack {
@@ -2315,12 +2810,83 @@ export default {
 }
 
 @media (max-width: 860px) {
+  .skill-editor-dialog {
+    max-height: none;
+    overflow-y: auto;
+  }
+
+  .skills-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .skill-editor {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .skill-editor__files {
+    max-height: 20vh;
+  }
+
+  .skill-editor__monaco {
+    min-height: 40vh;
+  }
+
+  .skill-list-item :deep(.outlined-action-list-item__actions) {
+    gap: 8px;
+    margin-left: auto;
+    max-width: none;
+    opacity: 1;
+    overflow: visible;
+    pointer-events: auto;
+    visibility: visible;
+  }
+
+  .skill-list-item :deep(.outlined-action-list-item__main) {
+    gap: 16px;
+  }
+
   .skills-upload-capabilities {
     grid-template-columns: 1fr;
   }
 }
 
+@media (hover: none) {
+  .skill-list-item :deep(.outlined-action-list-item__actions) {
+    gap: 8px;
+    margin-left: auto;
+    max-width: none;
+    opacity: 1;
+    overflow: visible;
+    pointer-events: auto;
+    visibility: visible;
+  }
+
+  .skill-list-item :deep(.outlined-action-list-item__main) {
+    gap: 16px;
+  }
+
+  .skill-list-item :deep(.outlined-action-list-item__hover-actions) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 @media (max-width: 640px) {
+  .skills-list-header {
+    align-items: stretch;
+  }
+
+  .skills-search-wrap {
+    flex: 1 1 100%;
+  }
+
+  .skills-list-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+
   .skills-upload-dialog {
     max-height: 92vh;
   }

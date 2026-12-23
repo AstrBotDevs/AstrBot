@@ -20,21 +20,34 @@ from lark_oapi.api.im.v1 import (
     CreateMessageReactionRequest,
     CreateMessageReactionRequestBody,
     Emoji,
+    GetChatMembersRequest,
     ReplyMessageRequest,
     ReplyMessageRequestBody,
 )
 
 from astrbot import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
-from astrbot.api.message_components import At, File, Json, Plain, Record, Video
+from astrbot.api.message_components import (
+    ActionRow,
+    At,
+    Button,
+    File,
+    Json,
+    Plain,
+    Record,
+    Video,
+)
 from astrbot.api.message_components import Image as AstrBotImage
+from astrbot.api.platform import Group, MessageMember
+from astrbot.core.platform.button_interaction import encode_button_callback
 from astrbot.core.utils.media_utils import (
     MediaResolver,
     convert_audio_to_opus,
     convert_video_format,
     get_media_duration,
 )
-from astrbot.core.utils.metrics import Metric
+
+from .lark_group_info import get_lark_group
 
 
 class LarkMessageEvent(AstrMessageEvent):
@@ -49,6 +62,96 @@ class LarkMessageEvent(AstrMessageEvent):
         super().__init__(message_str, message_obj, platform_meta, session_id)
         self.bot = bot
 
+    async def get_group(
+        self,
+        group_id: str | None = None,
+        **kwargs,
+    ) -> Group | None:
+        """Get cached Lark chat details and fetch its current members.
+
+        Args:
+            group_id: Chat ID to query. Defaults to the current chat ID.
+            **kwargs: Reserved for platform-compatible query options.
+
+        Returns:
+            Enriched group details, a basic group when the API is unavailable, or
+            ``None`` when no chat ID can be resolved.
+        """
+        resolved_group_id = str(group_id or self.get_group_id())
+        if not resolved_group_id:
+            return None
+
+        basic_group = Group(group_id=resolved_group_id)
+        if (
+            self.message_obj.group
+            and self.message_obj.group.group_id == resolved_group_id
+        ):
+            basic_group = self.message_obj.group
+
+        group = await get_lark_group(self.bot, basic_group)
+        if group is None:
+            return basic_group
+
+        group.members = None
+        members: list[MessageMember] = []
+        members_complete = False
+        page_token: str | None = None
+        try:
+            while True:
+                request_builder = (
+                    GetChatMembersRequest.builder()
+                    .chat_id(resolved_group_id)
+                    .member_id_type("open_id")
+                    .page_size(100)
+                )
+                if page_token:
+                    request_builder.page_token(page_token)
+                members_response = await self.bot.im.v1.chat_members.aget(
+                    request_builder.build(),
+                )
+                if not members_response.success() or members_response.data is None:
+                    logger.warning(
+                        "[Lark] Failed to get members for chat %s (%s): %s",
+                        resolved_group_id,
+                        members_response.code,
+                        members_response.msg,
+                    )
+                    break
+
+                members_data = members_response.data
+                for member in members_data.items or []:
+                    if member.member_id:
+                        members.append(
+                            MessageMember(
+                                user_id=member.member_id,
+                                nickname=member.name,
+                            ),
+                        )
+                if group.member_count is None and members_data.member_total is not None:
+                    group.member_count = members_data.member_total
+
+                if getattr(members_data, "trigger_security_conf_limit", False):
+                    logger.warning(
+                        "[Lark] Member list for chat %s was truncated by its security policy",
+                        resolved_group_id,
+                    )
+                    break
+
+                page_token = members_data.page_token
+                if not members_data.has_more or not page_token:
+                    members_complete = True
+                    break
+        except Exception as exc:
+            logger.warning(
+                "[Lark] Failed to get members for chat %s: %s",
+                resolved_group_id,
+                exc,
+            )
+
+        if members_complete:
+            group.members = members
+        return group
+
     @staticmethod
     async def _send_im_message(
         lark_client: lark.Client,
@@ -58,21 +161,29 @@ class LarkMessageEvent(AstrMessageEvent):
         reply_message_id: str | None = None,
         receive_id: str | None = None,
         receive_id_type: str | None = None,
+        fallback_chat_id: str | None = None,
     ) -> bool:
-        """发送飞书 IM 消息的通用辅助函数
+        """Send one IM message, retrying rejected private sends by chat ID once.
 
         Args:
-            lark_client: 飞书客户端
-            content: 消息内容（JSON字符串）
-            msg_type: 消息类型（post/file/audio/media等）
-            reply_message_id: 回复的消息ID（用于回复消息）
-            receive_id: 接收者ID（用于主动发送）
-            receive_id_type: 接收者ID类型（用于主动发送）
+            lark_client: Lark API client.
+            content: JSON-encoded message content.
+            msg_type: Lark message type.
+            reply_message_id: Message to reply to, when sending a reply.
+            receive_id: Recipient for proactive messages.
+            receive_id_type: Recipient ID type for proactive messages.
+            fallback_chat_id: Known private chat to use if open ID is rejected.
 
         Returns:
-            是否发送成功
+            Whether the message was delivered.
+
+        Raises:
+            RuntimeError: A proactive send fails, including its fallback attempt.
+            ValueError: A proactive send has no recipient or recipient ID type.
         """
         if lark_client.im is None:
+            if not reply_message_id:
+                raise RuntimeError("[Lark] IM API client is not initialized")
             logger.error("[Lark] API Client im 模块未初始化")
             return False
 
@@ -98,10 +209,9 @@ class LarkMessageEvent(AstrMessageEvent):
             )
 
             if receive_id_type is None or receive_id is None:
-                logger.error(
-                    "[Lark] 主动发送消息时，receive_id 和 receive_id_type 不能为空",
+                raise ValueError(
+                    "[Lark] Proactive messages require receive_id and receive_id_type"
                 )
-                return False
 
             request = (
                 CreateMessageRequest.builder()
@@ -117,8 +227,37 @@ class LarkMessageEvent(AstrMessageEvent):
                 .build()
             )
             response = await lark_client.im.v1.message.acreate(request)
+            if (
+                not response.success()
+                and receive_id_type == "open_id"
+                and fallback_chat_id
+            ):
+                logger.warning(
+                    "[Lark] Open ID send failed (%s): %s; retrying with private chat ID",
+                    response.code,
+                    response.msg,
+                )
+                # Retry only this rejected message, preserving its deduplication UUID.
+                fallback_request = (
+                    CreateMessageRequest.builder()
+                    .receive_id_type("chat_id")
+                    .request_body(
+                        CreateMessageRequestBody.builder()
+                        .receive_id(fallback_chat_id)
+                        .content(content)
+                        .msg_type(msg_type)
+                        .uuid(request.request_body.uuid)
+                        .build()
+                    )
+                    .build()
+                )
+                response = await lark_client.im.v1.message.acreate(fallback_request)
 
         if not response.success():
+            if not reply_message_id:
+                raise RuntimeError(
+                    f"[Lark] Message send failed ({response.code}): {response.msg}"
+                )
             logger.error(f"[Lark] 发送飞书消息失败({response.code}): {response.msg}")
             return False
 
@@ -239,9 +378,10 @@ class LarkMessageEvent(AstrMessageEvent):
 
                 image_key = response.data.image_key
                 logger.debug(image_key)
-                ret.append(_stage)
+                if _stage:
+                    ret.append(_stage.copy())
+                    _stage.clear()
                 ret.append([{"tag": "img", "image_key": image_key}])
-                _stage.clear()
             elif isinstance(comp, File):
                 # 文件将通过 _send_file_message 方法单独发送，这里跳过
                 logger.debug("[Lark] 检测到文件组件，将单独发送")
@@ -342,12 +482,99 @@ class LarkMessageEvent(AstrMessageEvent):
         )
 
     @staticmethod
+    def _build_button_card(
+        components: list[Plain | ActionRow],
+        message_type: str | None = None,
+    ) -> dict:
+        """Build a Card JSON 2.0 payload for portable buttons.
+
+        Args:
+            components: Plain text and button rows to render in order.
+            message_type: AstrBot message type used to restore click context.
+
+        Returns:
+            A Lark Card JSON 2.0 object.
+        """
+        style_map = {
+            Button.Style.DEFAULT: "default",
+            Button.Style.PRIMARY: "primary",
+            Button.Style.SUCCESS: "primary",
+            Button.Style.DANGER: "danger",
+        }
+        elements: list[dict] = []
+        for component in components:
+            if isinstance(component, Plain):
+                if component.text:
+                    elements.append({"tag": "markdown", "content": component.text})
+                continue
+
+            columns: list[dict] = []
+            for button in component.buttons:
+                lark_button = {
+                    "tag": "button",
+                    "type": style_map[button.style],
+                    "text": {
+                        "tag": "plain_text",
+                        "content": button.label,
+                    },
+                }
+                if isinstance(button.action, Button.CallbackAction):
+                    callback = encode_button_callback(
+                        button.id,
+                        button.action.data,
+                        expires_at=component.action_expires_at,
+                    )
+                    callback_value = {"astrbot_callback": callback}
+                    if message_type:
+                        callback_value["astrbot_message_type"] = message_type
+                    lark_button["behaviors"] = [
+                        {
+                            "type": "callback",
+                            "value": callback_value,
+                        }
+                    ]
+                elif isinstance(button.action, Button.UrlAction):
+                    lark_button["behaviors"] = [
+                        {
+                            "type": "open_url",
+                            "default_url": button.action.url,
+                        }
+                    ]
+
+                columns.append(
+                    {
+                        "tag": "column",
+                        "width": "auto",
+                        "vertical_align": "top",
+                        "elements": [lark_button],
+                    }
+                )
+
+            if columns:
+                elements.append(
+                    {
+                        "tag": "column_set",
+                        "flex_mode": "flow",
+                        "horizontal_spacing": "8px",
+                        "columns": columns,
+                    }
+                )
+
+        return {
+            "schema": "2.0",
+            "body": {
+                "elements": elements,
+            },
+        }
+
+    @staticmethod
     async def _send_interactive_card(
         card_json: dict,
         lark_client: lark.Client,
         reply_message_id: str | None = None,
         receive_id: str | None = None,
         receive_id_type: str | None = None,
+        fallback_chat_id: str | None = None,
     ) -> bool:
         if lark_client.cardkit is None:
             logger.error("[Lark] API Client cardkit 模块未初始化，无法发送卡片")
@@ -386,6 +613,7 @@ class LarkMessageEvent(AstrMessageEvent):
             reply_message_id=reply_message_id,
             receive_id=receive_id,
             receive_id_type=receive_id_type,
+            fallback_chat_id=fallback_chat_id,
         )
 
     @staticmethod
@@ -396,6 +624,7 @@ class LarkMessageEvent(AstrMessageEvent):
         reply_message_id: str | None = None,
         receive_id: str | None = None,
         receive_id_type: str | None = None,
+        fallback_chat_id: str | None = None,
     ) -> bool:
         if not reasoning_content:
             return True
@@ -409,6 +638,7 @@ class LarkMessageEvent(AstrMessageEvent):
             reply_message_id=reply_message_id,
             receive_id=receive_id,
             receive_id_type=receive_id_type,
+            fallback_chat_id=fallback_chat_id,
         )
 
     @staticmethod
@@ -418,17 +648,26 @@ class LarkMessageEvent(AstrMessageEvent):
         reply_message_id: str | None = None,
         receive_id: str | None = None,
         receive_id_type: str | None = None,
+        message_type: str | None = None,
+        fallback_chat_id: str | None = None,
     ) -> None:
-        """通用的消息链发送方法
+        """Send each message component with an optional private chat fallback.
 
         Args:
-            message_chain: 要发送的消息链
-            lark_client: 飞书客户端
-            reply_message_id: 回复的消息ID（用于回复消息）
-            receive_id: 接收者ID（用于主动发送）
-            receive_id_type: 接收者ID类型，如 'open_id', 'chat_id'（用于主动发送）
+            message_chain: Message components to send.
+            lark_client: Lark API client.
+            reply_message_id: Message to reply to, when sending a reply.
+            receive_id: Recipient for proactive messages.
+            receive_id_type: Recipient ID type for proactive messages.
+            message_type: AstrBot message type embedded in callback context.
+            fallback_chat_id: Known private chat to use if open ID is rejected.
+
+        Raises:
+            RuntimeError: A proactive message cannot be delivered.
         """
         if lark_client.im is None:
+            if not reply_message_id:
+                raise RuntimeError("[Lark] IM API client is not initialized")
             logger.error("[Lark] API Client im 模块未初始化")
             return
 
@@ -467,8 +706,44 @@ class LarkMessageEvent(AstrMessageEvent):
                 reply_message_id=reply_message_id,
                 receive_id=receive_id,
                 receive_id_type=receive_id_type,
+                fallback_chat_id=fallback_chat_id,
             ):
                 return
+
+        button_components = [
+            comp for comp in other_components if isinstance(comp, (Plain, ActionRow))
+        ]
+        action_rows = [
+            comp for comp in button_components if isinstance(comp, ActionRow)
+        ]
+        if action_rows:
+            other_components = [
+                comp
+                for comp in other_components
+                if not isinstance(comp, (Plain, ActionRow))
+            ]
+            card_json = await asyncio.to_thread(
+                LarkMessageEvent._build_button_card,
+                button_components,
+                message_type,
+            )
+            if not await LarkMessageEvent._send_interactive_card(
+                card_json,
+                lark_client=lark_client,
+                reply_message_id=reply_message_id,
+                receive_id=receive_id,
+                receive_id_type=receive_id_type,
+                fallback_chat_id=fallback_chat_id,
+            ):
+                for component in button_components:
+                    if isinstance(component, Plain):
+                        other_components.append(component)
+                        continue
+                    fallback = component.fallback_text or " / ".join(
+                        button.label for button in component.buttons
+                    )
+                    if fallback:
+                        other_components.append(Plain(fallback))
 
         # 先发送非文件内容（如果有）
         if other_components:
@@ -501,6 +776,7 @@ class LarkMessageEvent(AstrMessageEvent):
                         reply_message_id=reply_message_id,
                         receive_id=receive_id,
                         receive_id_type=receive_id_type,
+                        fallback_chat_id=fallback_chat_id,
                     )
 
             # 维持组件顺序：遇到折叠面板标记先 flush 当前普通内容并发送卡片
@@ -520,6 +796,7 @@ class LarkMessageEvent(AstrMessageEvent):
                                 reply_message_id=reply_message_id,
                                 receive_id=receive_id,
                                 receive_id_type=receive_id_type,
+                                fallback_chat_id=fallback_chat_id,
                             )
                             if not success:
                                 buffered_components.append(
@@ -535,26 +812,45 @@ class LarkMessageEvent(AstrMessageEvent):
         # 发送附件
         for file_comp in file_components:
             await LarkMessageEvent._send_file_message(
-                file_comp, lark_client, reply_message_id, receive_id, receive_id_type
+                file_comp,
+                lark_client,
+                reply_message_id,
+                receive_id,
+                receive_id_type,
+                fallback_chat_id,
             )
 
         for audio_comp in audio_components:
             await LarkMessageEvent._send_audio_message(
-                audio_comp, lark_client, reply_message_id, receive_id, receive_id_type
+                audio_comp,
+                lark_client,
+                reply_message_id,
+                receive_id,
+                receive_id_type,
+                fallback_chat_id,
             )
 
         for media_comp in media_components:
             await LarkMessageEvent._send_media_message(
-                media_comp, lark_client, reply_message_id, receive_id, receive_id_type
+                media_comp,
+                lark_client,
+                reply_message_id,
+                receive_id,
+                receive_id_type,
+                fallback_chat_id,
             )
 
-    async def send(self, message: MessageChain) -> None:
-        """发送消息链到飞书，然后交给父类做框架级发送/记录"""
+    async def _send_reply(self, message: MessageChain) -> None:
         await LarkMessageEvent.send_message_chain(
             message,
             self.bot,
             reply_message_id=self.message_obj.message_id,
+            message_type=self.message_obj.type.value,
         )
+
+    async def send(self, message: MessageChain) -> None:
+        """发送消息链到飞书，然后交给父类做框架级发送/记录"""
+        await self._send_reply(message)
         await super().send(message)
 
     @staticmethod
@@ -564,21 +860,28 @@ class LarkMessageEvent(AstrMessageEvent):
         reply_message_id: str | None = None,
         receive_id: str | None = None,
         receive_id_type: str | None = None,
+        fallback_chat_id: str | None = None,
     ) -> None:
-        """发送文件消息
+        """Upload and send a file.
 
         Args:
-            file_comp: 文件组件
-            lark_client: 飞书客户端
-            reply_message_id: 回复的消息ID（用于回复消息）
-            receive_id: 接收者ID（用于主动发送）
-            receive_id_type: 接收者ID类型（用于主动发送）
+            file_comp: File component to upload.
+            lark_client: Lark API client.
+            reply_message_id: Message to reply to, when sending a reply.
+            receive_id: Recipient for proactive messages.
+            receive_id_type: Recipient ID type for proactive messages.
+            fallback_chat_id: Known private chat to use if open ID is rejected.
+
+        Raises:
+            RuntimeError: A proactive message cannot be delivered.
         """
         file_path = file_comp.file or ""
         file_key = await LarkMessageEvent._upload_lark_file(
             lark_client, path=file_path, file_type="stream"
         )
         if not file_key:
+            if not reply_message_id:
+                raise RuntimeError("[Lark] Attachment upload failed")
             return
 
         content = json.dumps({"file_key": file_key})
@@ -589,6 +892,7 @@ class LarkMessageEvent(AstrMessageEvent):
             reply_message_id=reply_message_id,
             receive_id=receive_id,
             receive_id_type=receive_id_type,
+            fallback_chat_id=fallback_chat_id,
         )
 
     @staticmethod
@@ -598,15 +902,20 @@ class LarkMessageEvent(AstrMessageEvent):
         reply_message_id: str | None = None,
         receive_id: str | None = None,
         receive_id_type: str | None = None,
+        fallback_chat_id: str | None = None,
     ) -> None:
-        """发送音频消息
+        """Upload and send an audio message.
 
         Args:
-            audio_comp: 音频组件
-            lark_client: 飞书客户端
-            reply_message_id: 回复的消息ID（用于回复消息）
-            receive_id: 接收者ID（用于主动发送）
-            receive_id_type: 接收者ID类型（用于主动发送）
+            audio_comp: Audio component to upload.
+            lark_client: Lark API client.
+            reply_message_id: Message to reply to, when sending a reply.
+            receive_id: Recipient for proactive messages.
+            receive_id_type: Recipient ID type for proactive messages.
+            fallback_chat_id: Known private chat to use if open ID is rejected.
+
+        Raises:
+            RuntimeError: A proactive message cannot be delivered.
         """
         # 获取音频文件路径
         try:
@@ -653,6 +962,8 @@ class LarkMessageEvent(AstrMessageEvent):
                 logger.warning(f"[Lark] 删除转换后的音频文件失败: {e}")
 
         if not file_key:
+            if not reply_message_id:
+                raise RuntimeError("[Lark] Attachment upload failed")
             return
 
         await LarkMessageEvent._send_im_message(
@@ -662,6 +973,7 @@ class LarkMessageEvent(AstrMessageEvent):
             reply_message_id=reply_message_id,
             receive_id=receive_id,
             receive_id_type=receive_id_type,
+            fallback_chat_id=fallback_chat_id,
         )
 
     @staticmethod
@@ -671,15 +983,20 @@ class LarkMessageEvent(AstrMessageEvent):
         reply_message_id: str | None = None,
         receive_id: str | None = None,
         receive_id_type: str | None = None,
+        fallback_chat_id: str | None = None,
     ) -> None:
-        """发送视频消息
+        """Upload and send a video message.
 
         Args:
-            media_comp: 视频组件
-            lark_client: 飞书客户端
-            reply_message_id: 回复的消息ID（用于回复消息）
-            receive_id: 接收者ID（用于主动发送）
-            receive_id_type: 接收者ID类型（用于主动发送）
+            media_comp: Video component to upload.
+            lark_client: Lark API client.
+            reply_message_id: Message to reply to, when sending a reply.
+            receive_id: Recipient for proactive messages.
+            receive_id_type: Recipient ID type for proactive messages.
+            fallback_chat_id: Known private chat to use if open ID is rejected.
+
+        Raises:
+            RuntimeError: A proactive message cannot be delivered.
         """
         # 获取视频文件路径
         try:
@@ -726,6 +1043,8 @@ class LarkMessageEvent(AstrMessageEvent):
                 logger.warning(f"[Lark] 删除转换后的视频文件失败: {e}")
 
         if not file_key:
+            if not reply_message_id:
+                raise RuntimeError("[Lark] Attachment upload failed")
             return
 
         await LarkMessageEvent._send_im_message(
@@ -735,6 +1054,7 @@ class LarkMessageEvent(AstrMessageEvent):
             reply_message_id=reply_message_id,
             receive_id=receive_id,
             receive_id_type=receive_id_type,
+            fallback_chat_id=fallback_chat_id,
         )
 
     async def react(self, emoji: str) -> None:
@@ -917,24 +1237,6 @@ class LarkMessageEvent(AstrMessageEvent):
         else:
             logger.debug(f"[Lark] 流式模式已关闭: {card_id}")
 
-    async def _fallback_send_streaming(self, generator, use_fallback: bool = False):
-        """回退到非流式发送：缓冲全部文本后一次性发送，并保留父类副作用。"""
-        buffer = None
-        async for chain in generator:
-            if not buffer:
-                buffer = chain
-            else:
-                buffer.chain.extend(chain.chain)
-
-        if buffer:
-            buffer.squash_plain()
-            await self.send(buffer)
-
-        asyncio.create_task(
-            Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name)
-        )
-        self._has_send_oper = True
-
     async def send_streaming(self, generator, use_fallback: bool = False):
         """使用 CardKit 流式卡片实现打字机效果。
 
@@ -943,135 +1245,71 @@ class LarkMessageEvent(AstrMessageEvent):
         使用解耦发送循环，LLM token 到达时只更新 buffer 并唤醒发送协程，
         发送频率由网络 RTT 自然限流。
         """
-        # Lazy-init: card & sender loop created on first text token
-        card_id = None
-        sequence = 0
         delta = ""
-        last_sent = ""
-        done = False
         text_changed = asyncio.Event()
+        segment_done = False
         sender_task = None
-        fallback_used = False  # 回退路径已处理 Metric，避免重复上报
+        fallback = False
 
-        async def _sender_loop() -> None:
-            """信号驱动的文本发送循环，有新内容就发，RTT 自然限流。"""
-            nonlocal sequence, last_sent
-            while not done:
+        async def _stream_text_card(card_id: str) -> None:
+            sequence = 0
+            last_sent = ""
+            while True:
                 await text_changed.wait()
                 text_changed.clear()
+                closing = segment_done
                 snapshot = delta
-                if snapshot and snapshot != last_sent and card_id:
+                if snapshot and snapshot != last_sent:
                     sequence += 1
-                    ok = await self._update_streaming_text(card_id, snapshot, sequence)
-                    if ok:
+                    if await self._update_streaming_text(card_id, snapshot, sequence):
                         last_sent = snapshot
-                    if delta != snapshot:
-                        text_changed.set()
+                if closing:
+                    break
+            await self._close_streaming_mode(card_id, sequence + 1)
 
-        async def _consume_rest_and_fallback(gen, initial_text: str) -> None:
-            """Card creation failed; consume remaining chunks and send non-streaming."""
-            nonlocal fallback_used
-            fallback_used = True
-            buffer = MessageChain().message(initial_text) if initial_text else None
-            async for chain in gen:
-                if not isinstance(chain, MessageChain):
-                    continue
-                if buffer is None:
-                    buffer = chain
-                else:
-                    buffer.chain.extend(chain.chain)
-            if buffer:
-                buffer.squash_plain()
-                await self.send(buffer)
-            asyncio.create_task(
-                Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name)
-            )
-            self._has_send_oper = True
-
-        async def _flush_and_close_card() -> None:
-            """补发最终文本并关闭当前卡片的流式模式。"""
-            if not card_id:
-                return
-            nonlocal sequence
-            if delta and delta != last_sent:
-                sequence += 1
-                await self._update_streaming_text(card_id, delta, sequence)
-            sequence += 1
-            await self._close_streaming_mode(card_id, sequence)
+        async def _finish_text_segment() -> None:
+            nonlocal delta, segment_done, sender_task
+            if sender_task is not None:
+                segment_done = True
+                text_changed.set()
+                await sender_task
+                sender_task = None
+                segment_done = False
+                delta = ""
+            elif fallback and delta:
+                text, delta = delta, ""
+                await self._send_reply(MessageChain([Plain(text)]))
 
         try:
             async for chain in generator:
                 if not isinstance(chain, MessageChain):
                     continue
-
                 if chain.type == "break":
-                    # Tool call boundary: close current card, next text
-                    # token will lazily create a new one below the tool
-                    # status message.
-                    if card_id and sender_task:
-                        done = True
-                        text_changed.set()
-                        await sender_task
-                        await _flush_and_close_card()
-                        # Reset for lazy new-card creation
-                        card_id = None
-                        sequence = 0
-                        delta = ""
-                        last_sent = ""
-                        done = False
-                        sender_task = None
+                    await _finish_text_segment()
                     continue
 
                 for comp in chain.chain:
-                    if isinstance(comp, Plain):
-                        delta += comp.text
+                    if not isinstance(comp, Plain):
+                        await _finish_text_segment()
+                        await self._send_reply(MessageChain([comp]))
+                        continue
 
-                        # Lazy card creation on first text token
-                        if card_id is None:
-                            card_id = await self._create_streaming_card()
-                            if not card_id:
-                                logger.warning(
-                                    "[Lark] 无法创建流式卡片，回退到非流式发送"
-                                )
-                                await _consume_rest_and_fallback(generator, delta)
-                                return
-
-                            sent = await self._send_card_message(
-                                card_id,
-                                reply_message_id=self.message_obj.message_id,
+                    delta += comp.text
+                    if fallback:
+                        continue
+                    if sender_task is None:
+                        card_id = await self._create_streaming_card()
+                        if not card_id or not await self._send_card_message(
+                            card_id, reply_message_id=self.message_obj.message_id
+                        ):
+                            logger.warning(
+                                "[Lark] Streaming card unavailable, sending plain messages"
                             )
-                            if not sent:
-                                logger.error(
-                                    "[Lark] 发送流式卡片消息失败，回退到非流式发送"
-                                )
-                                await _consume_rest_and_fallback(generator, delta)
-                                return
-
-                            logger.info("[Lark] 流式输出: 使用 CardKit 流式卡片")
-                            sender_task = asyncio.create_task(_sender_loop())
-
-                        text_changed.set()
+                            fallback = True
+                            continue
+                        sender_task = asyncio.create_task(_stream_text_card(card_id))
+                    text_changed.set()
         finally:
-            done = True
-            text_changed.set()
-            if sender_task:
-                await sender_task
+            await _finish_text_segment()
 
-        # If no text was produced at all, no card was created
-        if card_id is None:
-            if not fallback_used:
-                asyncio.create_task(
-                    Metric.upload(
-                        msg_event_tick=1, adapter_name=self.platform_meta.name
-                    )
-                )
-                self._has_send_oper = True
-            return
-
-        await _flush_and_close_card()
-
-        # 内联父类 send_streaming 的副作用
-        asyncio.create_task(
-            Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name)
-        )
-        self._has_send_oper = True
+        self._record_streaming_send()

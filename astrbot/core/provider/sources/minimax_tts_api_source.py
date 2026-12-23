@@ -1,12 +1,12 @@
 import json
 import os
-import uuid
 from collections.abc import AsyncIterator
 
 import aiohttp
 
 from astrbot.api import logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
+from astrbot.core.utils.datetime_utils import generate_timestamp_id
 
 from ..entities import ProviderType
 from ..provider import TTSProvider
@@ -54,9 +54,6 @@ class ProviderMiniMaxTTSAPI(TTSProvider):
                 self.timber_weight = default_timber_weight
 
         self.voice_setting: dict = {
-            "speed": provider_config.get("minimax-voice-speed", 1.0),
-            "vol": provider_config.get("minimax-voice-vol", 1.0),
-            "pitch": provider_config.get("minimax-voice-pitch", 0),
             "voice_id": ""
             if self.is_timber_weight
             else provider_config.get("minimax-voice-id", ""),
@@ -67,6 +64,10 @@ class ProviderMiniMaxTTSAPI(TTSProvider):
                 False,
             ),
         }
+        for field in ("speed", "vol", "pitch"):
+            value = provider_config.get(f"minimax-voice-{field}")
+            if value not in (None, ""):
+                self.voice_setting[field] = value
 
         if self.voice_setting["emotion"] == "auto":
             self.voice_setting.pop("emotion", None)
@@ -103,7 +104,7 @@ class ProviderMiniMaxTTSAPI(TTSProvider):
         """进行流式请求"""
         try:
             async with (
-                aiohttp.ClientSession() as session,
+                aiohttp.ClientSession(headers=self.request_headers) as session,
                 session.post(
                     self.concat_base_url,
                     headers=self.headers,
@@ -156,7 +157,7 @@ class ProviderMiniMaxTTSAPI(TTSProvider):
     async def get_audio(self, text: str) -> str:
         temp_dir = get_astrbot_temp_path()
         os.makedirs(temp_dir, exist_ok=True)
-        path = os.path.join(temp_dir, f"minimax_tts_api_{uuid.uuid4()}.wav")
+        path = os.path.join(temp_dir, f"minimax_tts_api_{generate_timestamp_id()}.wav")
 
         try:
             # 直接将异步生成器传递给 _audio_play 方法

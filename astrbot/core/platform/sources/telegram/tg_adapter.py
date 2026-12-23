@@ -1,24 +1,33 @@
 import asyncio
 import os
 import re
-import sys
 import uuid
+from collections.abc import Sequence
 from contextlib import suppress
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
+import httpx
 from apscheduler.events import EVENT_JOB_ERROR
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from telegram import BotCommand, Update
 from telegram.constants import ChatType
-from telegram.error import Forbidden, InvalidToken, NetworkError
-from telegram.ext import ApplicationBuilder, ContextTypes, ExtBot, filters
+from telegram.error import Forbidden, InvalidToken, NetworkError, TimedOut
+from telegram.ext import (
+    ApplicationBuilder,
+    CallbackQueryHandler,
+    ContextTypes,
+    ExtBot,
+    filters,
+)
 from telegram.ext import MessageHandler as TelegramMessageHandler
+from telegram.request import HTTPXRequest
 
 import astrbot.api.message_components as Comp
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
 from astrbot.api.platform import (
     AstrBotMessage,
+    Group,
     MessageMember,
     MessageType,
     Platform,
@@ -26,6 +35,11 @@ from astrbot.api.platform import (
     register_platform_adapter,
 )
 from astrbot.core.platform.astr_message_event import MessageSesion
+from astrbot.core.platform.button_interaction import (
+    BUTTON_ACTION_EXPIRED_MESSAGE,
+    ButtonActionExpiredError,
+    decode_button_callback_async,
+)
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.star import star_map
@@ -36,14 +50,74 @@ from astrbot.core.utils.media_utils import MediaResolver
 
 from .tg_event import TelegramPlatformEvent
 
-if sys.version_info >= (3, 12):
-    from typing import override
-else:
-    from typing_extensions import override
+if TYPE_CHECKING:
+    from telegram import MessageEntity
+
+from typing import override
+
+
+class _TelegramPollingRequest(HTTPXRequest):
+    """Detect pool exhaustion hidden by the SDK's timeout retry loop."""
+
+    def __init__(
+        self, recovery_requested: asyncio.Event, recovery_threshold: int
+    ) -> None:
+        """Create a request with the SDK's default polling pool size.
+
+        Args:
+            recovery_requested: Event observed by the adapter's recovery loop.
+            recovery_threshold: Consecutive pool timeouts needed to request recovery.
+        """
+        super().__init__(connection_pool_size=1)
+        self._recovery_requested = recovery_requested
+        self._recovery_threshold = recovery_threshold
+        self._consecutive_pool_timeouts = 0
+
+    async def do_request(self, *args, **kwargs) -> tuple[int, bytes]:
+        """Forward a request and signal repeated connection pool timeouts.
+
+        Args:
+            *args: Positional arguments forwarded to HTTPXRequest.do_request.
+            **kwargs: Keyword arguments forwarded to HTTPXRequest.do_request.
+
+        Returns:
+            The HTTP status code and response body from the SDK request.
+
+        Raises:
+            TimedOut: The original SDK timeout, with its HTTPX cause preserved.
+            Exception: Any other request error, unchanged.
+        """
+        try:
+            result = await super().do_request(*args, **kwargs)
+        except TimedOut as error:
+            # The SDK retries TimedOut without invoking the polling error callback.
+            if isinstance(error.__cause__, httpx.PoolTimeout):
+                self._consecutive_pool_timeouts += 1
+                if (
+                    self._consecutive_pool_timeouts == self._recovery_threshold
+                    and not self._recovery_requested.is_set()
+                ):
+                    logger.warning(
+                        "Telegram polling encountered %s consecutive pool timeouts; "
+                        "scheduling client rebuild.",
+                        self._consecutive_pool_timeouts,
+                    )
+                    self._recovery_requested.set()
+            else:
+                self._consecutive_pool_timeouts = 0
+            raise
+        except Exception:
+            self._consecutive_pool_timeouts = 0
+            raise
+        else:
+            self._consecutive_pool_timeouts = 0
+            return result
 
 
 @register_platform_adapter("telegram", "telegram 适配器")
 class TelegramPlatformAdapter(Platform):
+    _FORUM_TOPIC_NAME_CACHE_MAX_SIZE = 1000
+
     def __init__(
         self,
         platform_config: dict,
@@ -117,6 +191,7 @@ class TelegramPlatformAdapter(Platform):
         self._polling_recovery_threshold = 3
         self._polling_failure_window = 60.0
         self._application_started = False
+        self._forum_topic_names: dict[tuple[str, int | None], str] = {}
         self._build_application()
 
         # Media group handling
@@ -135,12 +210,18 @@ class TelegramPlatformAdapter(Platform):
             .token(self.config["telegram_token"])
             .base_url(self.base_url)
             .base_file_url(self.file_base_url)
+            .get_updates_request(
+                _TelegramPollingRequest(
+                    self._polling_recovery_requested, self._polling_recovery_threshold
+                )
+            )
             .build()
         )
         message_handler = TelegramMessageHandler(
             filters=filters.ALL,
             callback=self.message_handler,
         )
+        self.application.add_handler(CallbackQueryHandler(self.callback_query_handler))
         self.application.add_handler(message_handler)
         self.client = self.application.bot
         logger.debug(f"Telegram base url: {self.client.base_url}")
@@ -263,6 +344,7 @@ class TelegramPlatformAdapter(Platform):
                     continue
 
                 if not self._terminating:
+                    await asyncio.sleep(self._polling_restart_delay)
                     logger.info("Telegram polling restarted with a fresh client.")
                     continue
             except asyncio.CancelledError:
@@ -286,12 +368,19 @@ class TelegramPlatformAdapter(Platform):
                 await asyncio.sleep(self._polling_restart_delay)
 
     def _on_polling_error(self, error: Exception) -> None:
+        # Non-network errors (e.g. Conflict when two bot instances poll the
+        # same token) have a clear cause; log a concise message instead of a
+        # full traceback to avoid filling the log.
+        if not isinstance(error, NetworkError):
+            logger.error(
+                f"Telegram polling request failed: {type(error).__name__}: {error!s}"
+            )
+            return
+
         logger.error(
             f"Telegram polling request failed: {type(error).__name__}: {error!s}",
             exc_info=error,
         )
-        if not isinstance(error, NetworkError):
-            return
 
         if self._loop is None:
             return
@@ -436,6 +525,145 @@ class TelegramPlatformAdapter(Platform):
         if abm:
             await self.handle_msg(abm)
 
+    async def callback_query_handler(
+        self,
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE,
+    ) -> None:
+        """Convert a Telegram callback query into a button interaction event.
+
+        Args:
+            update: Telegram update containing the callback query.
+            context: Telegram callback context.
+        """
+        query = update.callback_query
+        if query is None:
+            return
+
+        action_id = None
+        data = None
+        try:
+            if isinstance(query.data, str):
+                action_id, data = await decode_button_callback_async(query.data)
+        except ButtonActionExpiredError:
+            try:
+                await query.answer(text=BUTTON_ACTION_EXPIRED_MESSAGE, show_alert=True)
+            except Exception as exc:
+                logger.warning("Failed to send Telegram button expiry notice: %s", exc)
+            return
+        except (TypeError, ValueError):
+            pass
+
+        try:
+            await query.answer()
+        except Exception as exc:
+            logger.warning("Failed to answer Telegram callback query: %s", exc)
+
+        if action_id is None:
+            logger.debug("Ignoring a Telegram callback query not created by AstrBot.")
+            return
+
+        source_message = query.message
+        chat = source_message.chat if source_message else update.effective_chat
+        if chat is None:
+            logger.warning("Received a Telegram callback query without a chat.")
+            return
+
+        message = AstrBotMessage()
+        message.session_id = str(chat.id)
+        if chat.type == ChatType.PRIVATE:
+            message.type = MessageType.FRIEND_MESSAGE
+        else:
+            message.type = MessageType.GROUP_MESSAGE
+            message.group_id = str(chat.id)
+            if (
+                source_message is not None
+                and getattr(source_message, "is_topic_message", False)
+                and getattr(source_message, "message_thread_id", None)
+            ):
+                message.group_id += f"#{source_message.message_thread_id}"
+                message.session_id = message.group_id
+
+        source_message_id = (
+            str(source_message.message_id) if source_message is not None else None
+        )
+        message.message_id = str(query.id)
+        message.sender = MessageMember(
+            str(query.from_user.id),
+            query.from_user.username or "Unknown",
+        )
+        message.self_id = str(context.bot.username)
+        message.raw_message = update
+        message.message_str = action_id
+        message.message = [
+            Comp.ButtonInteraction(
+                action_id=action_id,
+                data=data,
+                interaction_id=str(query.id),
+                source_message_id=source_message_id,
+                callback_data=query.data,
+            )
+        ]
+        await self.handle_msg(message)
+
+    @staticmethod
+    def _parse_text_entities(
+        text: str,
+        entities: Sequence["MessageEntity"],
+        self_id: str,
+        *,
+        strip_self_mention: bool = False,
+    ) -> tuple[str, list[Comp.Plain | Comp.At]]:
+        """Build command text and an ordered message chain from Telegram entities.
+
+        Args:
+            text: Original message body or media caption.
+            entities: Telegram entities with UTF-16 offsets into the text.
+            self_id: Bot username used to identify mentions of the bot.
+            strip_self_mention: Remove self mentions from command text for text messages.
+
+        Returns:
+            Command text and the ordered text and mention components.
+        """
+        utf16 = text.encode("utf-16-le")
+        command_parts: list[str] = []
+        plain_parts: list[str] = []
+        components: list[Comp.Plain | Comp.At] = []
+        cursor = 0
+        for entity in sorted(entities, key=lambda item: item.offset):
+            end = (entity.offset + entity.length) * 2
+            if entity.type == "mention":
+                start = entity.offset * 2
+                before = utf16[cursor:start].decode("utf-16-le")
+                command_parts.append(before)
+                plain_parts.append(before)
+                if plain := "".join(plain_parts):
+                    components.append(Comp.Plain(plain))
+                plain_parts.clear()
+
+                mention_text = utf16[start:end].decode("utf-16-le")
+                name = mention_text[1:]
+                is_self = name.lower() == self_id.lower()
+                components.append(Comp.At(qq=self_id if is_self else name, name=name))
+                if not (is_self and strip_self_mention):
+                    command_parts.append(mention_text)
+            elif entity.type == "text_link" and entity.url:
+                text_with_url = (
+                    utf16[cursor:end].decode("utf-16-le") + f" ({entity.url})"
+                )
+                command_parts.append(text_with_url)
+                plain_parts.append(text_with_url)
+            else:
+                continue
+            cursor = end
+
+        tail = utf16[cursor:].decode("utf-16-le")
+        command_parts.append(tail)
+        plain_parts.append(tail)
+        if plain := "".join(plain_parts):
+            components.append(Comp.Plain(plain))
+        return "".join(command_parts), components
+
     async def convert_message(
         self,
         update: Update,
@@ -453,18 +681,13 @@ class TelegramPlatformAdapter(Platform):
             return None
 
         def _apply_caption() -> None:
-            if not update.message:
-                return
-            if update.message.caption:
-                message.message_str = update.message.caption
-                message.message.append(Comp.Plain(message.message_str))
-            if update.message.caption and update.message.caption_entities:
-                for entity in update.message.caption_entities:
-                    if entity.type == "mention":
-                        name = update.message.caption[
-                            entity.offset + 1 : entity.offset + entity.length
-                        ]
-                        message.message.append(Comp.At(qq=name, name=name))
+            if update.message and update.message.caption:
+                message.message_str, components = self._parse_text_entities(
+                    update.message.caption,
+                    update.message.caption_entities or (),
+                    message.self_id,
+                )
+                message.message.extend(components)
 
         message = AstrBotMessage()
         message.session_id = str(update.message.chat.id)
@@ -474,11 +697,69 @@ class TelegramPlatformAdapter(Platform):
             message.type = MessageType.FRIEND_MESSAGE
         else:
             message.type = MessageType.GROUP_MESSAGE
-            message.group_id = str(update.message.chat.id)
-            if update.message.is_topic_message and update.message.message_thread_id:
+            chat_id = str(update.message.chat.id)
+            group_id = chat_id
+            is_forum = getattr(update.message.chat, "is_forum", False) is True
+            raw_thread_id = (
+                update.message.message_thread_id
+                if update.message.is_topic_message
+                else None
+            )
+            thread_id = (
+                raw_thread_id
+                if raw_thread_id and not (is_forum and raw_thread_id == 1)
+                else None
+            )
+            if thread_id is not None:
                 # Telegram Topic Group: include thread id to isolate per-topic sessions.
-                message.group_id += "#" + str(update.message.message_thread_id)
-                message.session_id = message.group_id
+                group_id += "#" + str(thread_id)
+                message.session_id = group_id
+
+            chat_title = getattr(update.message.chat, "title", None)
+            group_name = chat_title if isinstance(chat_title, str) else None
+            topic_name = None
+            topic_created = getattr(update.message, "forum_topic_created", None)
+            topic_edited = getattr(update.message, "forum_topic_edited", None)
+            discovered_topic_name = getattr(topic_created, "name", None)
+            if not isinstance(discovered_topic_name, str):
+                discovered_topic_name = getattr(topic_edited, "name", None)
+            if not isinstance(discovered_topic_name, str):
+                reply_message = update.message.reply_to_message
+                reply_topic_created = getattr(
+                    reply_message, "forum_topic_created", None
+                )
+                discovered_topic_name = getattr(reply_topic_created, "name", None)
+
+            topic_key = None
+            if thread_id is not None:
+                topic_key = (chat_id, thread_id)
+            elif is_forum:
+                topic_key = (chat_id, None)
+
+            if topic_key is not None:
+                cached_topic_name = self._forum_topic_names.pop(topic_key, None)
+                if (
+                    isinstance(discovered_topic_name, str)
+                    and discovered_topic_name.strip()
+                ):
+                    cached_topic_name = discovered_topic_name.strip()
+                if cached_topic_name:
+                    self._forum_topic_names[topic_key] = cached_topic_name
+                    if (
+                        len(self._forum_topic_names)
+                        > self._FORUM_TOPIC_NAME_CACHE_MAX_SIZE
+                    ):
+                        oldest_topic_key = next(iter(self._forum_topic_names))
+                        del self._forum_topic_names[oldest_topic_key]
+                topic_name = cached_topic_name
+
+            if group_name and topic_name:
+                group_name = f"{group_name}-{topic_name}"
+            message.group = Group(
+                group_id=group_id,
+                group_name=group_name,
+            )
+            message._telegram_topic_name = topic_name
         message.message_id = str(update.message.message_id)
         _from_user = update.message.from_user
         if not _from_user:
@@ -486,7 +767,7 @@ class TelegramPlatformAdapter(Platform):
             return None
         message.sender = MessageMember(
             str(_from_user.id),
-            _from_user.username or "Unknown",
+            _from_user.username or _from_user.full_name or "Unknown",
         )
         message.self_id = str(context.bot.username)
         message.raw_message = update
@@ -510,6 +791,33 @@ class TelegramPlatformAdapter(Platform):
                 reply_chain = reply_abm.message
                 reply_message_str = reply_abm.message_str
                 if quote_text:
+                    quote_utf16 = quote_text.encode("utf-16-le")
+                    original = update.message.reply_to_message
+                    original_utf16 = (original.text or original.caption or "").encode(
+                        "utf-16-le"
+                    )
+                    start = update.message.quote.position * 2
+                    end = start + len(quote_utf16)
+                    # Telegram omits links from quote entities; use the matched source.
+                    if original_utf16[start:end] == quote_utf16:
+                        for entity in reversed(
+                            original.entities or original.caption_entities or ()
+                        ):
+                            link_start = entity.offset * 2
+                            link_end = (entity.offset + entity.length) * 2
+                            if (
+                                entity.type == "text_link"
+                                and entity.url
+                                and link_start < end
+                                and link_end > start
+                            ):
+                                offset = min(link_end, end) - start
+                                quote_utf16 = (
+                                    quote_utf16[:offset]
+                                    + f" ({entity.url})".encode("utf-16-le")
+                                    + quote_utf16[offset:]
+                                )
+                    quote_text = quote_utf16.decode("utf-16-le")
                     reply_chain = [Comp.Plain(quote_text)]
                     reply_message_str = quote_text
 
@@ -527,8 +835,13 @@ class TelegramPlatformAdapter(Platform):
                 )
 
         if update.message.text:
-            # 处理文本消息
-            plain_text = update.message.text
+            plain_text, components = self._parse_text_entities(
+                update.message.text,
+                update.message.entities or (),
+                message.self_id,
+                strip_self_mention=True,
+            )
+
             if (
                 message.type == MessageType.GROUP_MESSAGE
                 and update.message
@@ -536,8 +849,12 @@ class TelegramPlatformAdapter(Platform):
                 and update.message.reply_to_message.from_user
                 and update.message.reply_to_message.from_user.id == context.bot.id
             ):
-                plain_text2 = f"/@{context.bot.username} " + plain_text
-                plain_text = plain_text2
+                prefix = f"/@{context.bot.username} "
+                plain_text = prefix + plain_text
+                if components and isinstance(components[0], Comp.Plain):
+                    components[0].text = prefix + components[0].text
+                else:
+                    components.insert(0, Comp.Plain(prefix))
 
             # 群聊场景命令特殊处理
             if plain_text.startswith("/"):
@@ -548,23 +865,16 @@ class TelegramPlatformAdapter(Platform):
                         plain_text = command + (
                             f" {command_parts[1]}" if len(command_parts) > 1 else ""
                         )
+                        for component in components:
+                            if isinstance(component, Comp.Plain):
+                                if component.text.startswith(command_parts[0]):
+                                    component.text = (
+                                        command
+                                        + component.text[len(command_parts[0]) :]
+                                    )
+                                break
 
-            if update.message.entities:
-                for entity in update.message.entities:
-                    if entity.type == "mention":
-                        name = plain_text[
-                            entity.offset + 1 : entity.offset + entity.length
-                        ]
-                        message.message.append(Comp.At(qq=name, name=name))
-                        # 如果mention是当前bot则移除；否则保留
-                        if name.lower() == context.bot.username.lower():
-                            plain_text = (
-                                plain_text[: entity.offset]
-                                + plain_text[entity.offset + entity.length :]
-                            )
-
-            if plain_text:
-                message.message.append(Comp.Plain(plain_text))
+            message.message.extend(components)
             message.message_str = plain_text
 
             if message.message_str.strip() == "/start":
@@ -588,6 +898,25 @@ class TelegramPlatformAdapter(Platform):
             record.path = path_wav
             message.message = [record]
 
+        elif update.message.audio:
+            # Audio files use their own Bot API field and do not fall back to document.
+            file = await update.message.audio.get_file()
+
+            file_basename = os.path.basename(cast(str, file.file_path))
+            temp_dir = get_astrbot_temp_path()
+            temp_path = os.path.join(temp_dir, file_basename)
+            await download_file(cast(str, file.file_path), path=temp_path)
+            path_wav = await MediaResolver(
+                temp_path,
+                media_type="audio",
+                default_suffix=".wav",
+            ).to_path(target_format="wav")
+
+            record = Comp.Record(file=path_wav, url=path_wav)
+            record.path = path_wav
+            message.message.append(record)
+            _apply_caption()
+
         elif update.message.photo:
             photo = update.message.photo[-1]  # get the largest photo
             file = await photo.get_file()
@@ -596,10 +925,18 @@ class TelegramPlatformAdapter(Platform):
 
         elif update.message.sticker:
             # 将sticker当作图片处理
-            file = await update.message.sticker.get_file()
-            message.message.append(Comp.Image(file=file.file_path, url=file.file_path))
-            if update.message.sticker.emoji:
-                sticker_text = f"Sticker: {update.message.sticker.emoji}"
+            sticker = update.message.sticker
+            if sticker.is_animated or sticker.is_video:
+                # .tgs/.webm stickers are not bitmaps; use the static thumbnail.
+                file = await sticker.thumbnail.get_file() if sticker.thumbnail else None
+            else:
+                file = await sticker.get_file()
+            if file:
+                message.message.append(
+                    Comp.Image(file=file.file_path, url=file.file_path)
+                )
+            if sticker.emoji:
+                sticker_text = f"Sticker: {sticker.emoji}"
                 message.message_str = sticker_text
                 message.message.append(Comp.Plain(sticker_text))
 
@@ -628,6 +965,17 @@ class TelegramPlatformAdapter(Platform):
             else:
                 message.message.append(Comp.Video(file=file_path, path=file.file_path))
                 _apply_caption()
+
+        elif update.message.video_note:
+            # Video notes carry no file_name and cannot have a caption.
+            file = await update.message.video_note.get_file()
+            file_path = file.file_path
+            if file_path is None:
+                logger.warning(
+                    "Telegram video note file_path is None, cannot save the file.",
+                )
+            else:
+                message.message.append(Comp.Video(file=file_path, path=file_path))
 
         return message
 

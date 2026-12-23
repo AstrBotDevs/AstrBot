@@ -16,72 +16,47 @@ from astrbot.core.skills.skill_manager import (
 # ---------- _parse_frontmatter_description tests ----------
 
 
-def test_parse_frontmatter_description():
-    text = (
-        "---\n"
-        "name: screenshot-capture\n"
-        "description: Captures full-page screenshots of web pages. "
-        "Use when user asks to screenshot, take a picture of a page, "
-        "截图, or needs a visual snapshot of any URL.\n"
-        "---\n"
-        "# Screenshot Skill\n"
-    )
-    desc = _parse_frontmatter_description(text)
-    assert "Captures full-page screenshots" in desc
-    assert "截图" in desc
-
-
-def test_parse_frontmatter_description_only():
-    text = "---\ndescription: legacy skill\n---\n# Title\n"
-    assert _parse_frontmatter_description(text) == "legacy skill"
-
-
-def test_parse_frontmatter_empty():
-    assert _parse_frontmatter_description("no frontmatter") == ""
-    assert _parse_frontmatter_description("") == ""
-
-
-def test_parse_frontmatter_missing_end_delimiter():
-    text = "---\ndescription: broken\n"
-    assert _parse_frontmatter_description(text) == ""
-
-
-def test_parse_frontmatter_quoted_description():
-    text = '---\ndescription: "quoted value"\n---\n'
-    assert _parse_frontmatter_description(text) == "quoted value"
-
-
-def test_parse_frontmatter_multiline_literal_description():
-    text = (
-        "---\n"
-        "name: humanizer-zh\n"
-        "description: |\n"
-        "  去除文本中的 AI 生成痕迹。\n"
-        "  适用于编辑或审阅文本，使其听起来更自然。\n"
-        "---\n"
-    )
-    assert _parse_frontmatter_description(text) == (
-        "去除文本中的 AI 生成痕迹。\n适用于编辑或审阅文本，使其听起来更自然。"
-    )
-
-
-def test_parse_frontmatter_multiline_folded_description():
-    text = (
-        "---\n"
-        "name: humanizer-zh\n"
-        "description: >\n"
-        "  去除文本中的 AI 生成痕迹。\n"
-        "  适用于编辑或审阅文本，使其听起来更自然。\n"
-        "---\n"
-    )
-    assert _parse_frontmatter_description(text) == (
-        "去除文本中的 AI 生成痕迹。 适用于编辑或审阅文本，使其听起来更自然。"
-    )
-
-
-def test_parse_frontmatter_invalid_yaml_returns_empty():
-    text = "---\ndescription: [broken\n---\n"
-    assert _parse_frontmatter_description(text) == ""
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "---\n"
+            "name: screenshot-capture\n"
+            "description: Captures full-page screenshots of web pages. "
+            "Use when user asks to screenshot, 截图, or needs a visual snapshot.\n"
+            "---\n"
+            "# Screenshot Skill\n",
+            "Captures full-page screenshots of web pages. "
+            "Use when user asks to screenshot, 截图, or needs a visual snapshot.",
+        ),
+        ("---\ndescription: legacy skill\n---\n# Title\n", "legacy skill"),
+        ("no frontmatter", ""),
+        ("", ""),
+        ("---\ndescription: broken\n", ""),
+        ('---\ndescription: "quoted value"\n---\n', "quoted value"),
+        (
+            "---\n"
+            "name: humanizer-zh\n"
+            "description: |\n"
+            "  去除文本中的 AI 生成痕迹。\n"
+            "  适用于编辑或审阅文本，使其听起来更自然。\n"
+            "---\n",
+            "去除文本中的 AI 生成痕迹。\n适用于编辑或审阅文本，使其听起来更自然。",
+        ),
+        (
+            "---\n"
+            "name: humanizer-zh\n"
+            "description: >\n"
+            "  去除文本中的 AI 生成痕迹。\n"
+            "  适用于编辑或审阅文本，使其听起来更自然。\n"
+            "---\n",
+            "去除文本中的 AI 生成痕迹。 适用于编辑或审阅文本，使其听起来更自然。",
+        ),
+        ("---\ndescription: [broken\n---\n", ""),
+    ],
+)
+def test_parse_frontmatter_description(text: str, expected: str):
+    assert _parse_frontmatter_description(text) == expected
 
 
 # ---------- build_skills_prompt tests ----------
@@ -102,184 +77,70 @@ def test_build_skills_prompt_basic_format():
     assert "`/abs/skills/screenshot/SKILL.md`" in prompt
 
 
-def test_build_skills_prompt_absolute_path_in_example():
-    """The mandatory grounding example should show the absolute path."""
-    skills = [
-        SkillInfo(
-            name="foo",
-            description="do foo",
-            path="/home/pan/AstrBot/skills/foo/SKILL.md",
-            active=True,
+@pytest.mark.parametrize(
+    ("os_name", "path", "expected_example"),
+    [
+        (
+            "posix",
+            "/home/pan/AstrBot/skills/foo/SKILL.md",
+            "cat /home/pan/AstrBot/skills/foo/SKILL.md",
         ),
-    ]
-    prompt = build_skills_prompt(skills)
-    assert "cat /home/pan/AstrBot/skills/foo/SKILL.md" in prompt
-
-
-def test_build_skills_prompt_keeps_placeholder_example_literal():
-    skills = [
-        SkillInfo(
-            name="foo",
-            description="do foo",
-            path="`\n",
-            active=True,
+        ("posix", "`\n", "cat <skills_root>/<skill_name>/SKILL.md"),
+        (
+            "nt",
+            "C:/AstrBot/data/skills/foo/SKILL.md",
+            'type "C:/AstrBot/data/skills/foo/SKILL.md"',
         ),
-    ]
-    prompt = build_skills_prompt(skills)
-    example_fragment = prompt.split("(e.g. `", 1)[1].split("`).", 1)[0]
-    assert example_fragment == "cat <skills_root>/<skill_name>/SKILL.md"
-
-
-def test_build_skills_prompt_preserves_windows_absolute_path_in_example(monkeypatch):
-    monkeypatch.setattr("astrbot.core.skills.skill_manager.os.name", "nt")
-    skills = [
-        SkillInfo(
-            name="foo",
-            description="do foo",
-            path="C:/AstrBot/data/skills/foo/SKILL.md",
-            active=True,
+        (
+            "nt",
+            "C:/AstrBot/My Skills/foo/SKILL.md",
+            'type "C:/AstrBot/My Skills/foo/SKILL.md"',
         ),
-    ]
-    prompt = build_skills_prompt(skills)
-    assert 'type "C:/AstrBot/data/skills/foo/SKILL.md"' in prompt
-
-
-def test_build_skills_prompt_uses_windows_friendly_command_for_windows_paths(
-    monkeypatch,
+        (
+            "nt",
+            r"C:\AstrBot\My Skills\foo\SKILL.md",
+            'type "C:/AstrBot/My Skills/foo/SKILL.md"',
+        ),
+        (
+            "nt",
+            r"\\server\share\skills\foo\SKILL.md",
+            'type "//server/share/skills/foo/SKILL.md"',
+        ),
+        (
+            "posix",
+            "//server/share/skills/foo/SKILL.md",
+            "cat //server/share/skills/foo/SKILL.md",
+        ),
+        (
+            "posix",
+            r"C:\Users\Alice\技能\SKILL.md",
+            "cat 'C:/Users/Alice/技能/SKILL.md'",
+        ),
+        (
+            "nt",
+            "C:/AstrBot/data/skills/fo`o/SKILL.md",
+            'type "C:/AstrBot/data/skills/foo/SKILL.md"',
+        ),
+        (
+            "posix",
+            "/tmp/evil:payload/SKILL.md",
+            "cat /tmp/evilpayload/SKILL.md",
+        ),
+        (
+            "posix",
+            "/home/pan/技能/العربية/café/SKILL.md",
+            "cat '/home/pan/技能/العربية/café/SKILL.md'",
+        ),
+    ],
+)
+def test_build_skills_prompt_example_path_formatting(
+    monkeypatch, os_name: str, path: str, expected_example: str
 ):
-    monkeypatch.setattr("astrbot.core.skills.skill_manager.os.name", "nt")
-    skills = [
-        SkillInfo(
-            name="foo",
-            description="do foo",
-            path="D:/skills/foo/SKILL.md",
-            active=True,
-        ),
-    ]
-    prompt = build_skills_prompt(skills)
-    assert 'type "D:/skills/foo/SKILL.md"' in prompt
-    assert 'cat "D:/skills/foo/SKILL.md"' not in prompt
-
-
-def test_build_skills_prompt_quotes_windows_paths_with_spaces(monkeypatch):
-    monkeypatch.setattr("astrbot.core.skills.skill_manager.os.name", "nt")
-    skills = [
-        SkillInfo(
-            name="foo",
-            description="do foo",
-            path="C:/AstrBot/My Skills/foo/SKILL.md",
-            active=True,
-        ),
-    ]
-    prompt = build_skills_prompt(skills)
-    assert 'type "C:/AstrBot/My Skills/foo/SKILL.md"' in prompt
-
-
-def test_build_skills_prompt_normalizes_windows_backslashes_in_example(monkeypatch):
-    monkeypatch.setattr("astrbot.core.skills.skill_manager.os.name", "nt")
-    skills = [
-        SkillInfo(
-            name="foo",
-            description="do foo",
-            path=r"C:\AstrBot\My Skills\foo\SKILL.md",
-            active=True,
-        ),
-    ]
-    prompt = build_skills_prompt(skills)
-    assert 'type "C:/AstrBot/My Skills/foo/SKILL.md"' in prompt
-
-
-def test_build_skills_prompt_uses_windows_command_for_unc_paths(monkeypatch):
-    monkeypatch.setattr("astrbot.core.skills.skill_manager.os.name", "nt")
-    skills = [
-        SkillInfo(
-            name="foo",
-            description="do foo",
-            path=r"\\server\share\skills\foo\SKILL.md",
-            active=True,
-        ),
-    ]
-    prompt = build_skills_prompt(skills)
-    assert 'type "//server/share/skills/foo/SKILL.md"' in prompt
-
-
-def test_build_skills_prompt_keeps_posix_double_slash_paths_on_non_windows(monkeypatch):
-    monkeypatch.setattr("astrbot.core.skills.skill_manager.os.name", "posix")
-    skills = [
-        SkillInfo(
-            name="foo",
-            description="do foo",
-            path="//server/share/skills/foo/SKILL.md",
-            active=True,
-        ),
-    ]
+    monkeypatch.setattr("astrbot.core.skills.skill_manager.os.name", os_name)
+    skills = [SkillInfo(name="foo", description="do foo", path=path, active=True)]
     prompt = build_skills_prompt(skills)
     example_fragment = prompt.split("(e.g. `", 1)[1].split("`).", 1)[0]
-    assert example_fragment == "cat //server/share/skills/foo/SKILL.md"
-
-
-def test_build_skills_prompt_normalizes_windows_backslashes_on_non_windows_host(
-    monkeypatch,
-):
-    monkeypatch.setattr("astrbot.core.skills.skill_manager.os.name", "posix")
-    skills = [
-        SkillInfo(
-            name="foo",
-            description="do foo",
-            path=r"C:\Users\Alice\技能\SKILL.md",
-            active=True,
-        ),
-    ]
-    prompt = build_skills_prompt(skills)
-    example_fragment = prompt.split("(e.g. `", 1)[1].split("`).", 1)[0]
-    assert example_fragment == "cat 'C:/Users/Alice/技能/SKILL.md'"
-
-
-def test_build_skills_prompt_preserves_drive_colon_while_sanitizing_unsafe_chars(
-    monkeypatch,
-):
-    monkeypatch.setattr("astrbot.core.skills.skill_manager.os.name", "nt")
-    skills = [
-        SkillInfo(
-            name="foo",
-            description="do foo",
-            path="C:/AstrBot/data/skills/fo`o/SKILL.md",
-            active=True,
-        ),
-    ]
-    prompt = build_skills_prompt(skills)
-    assert 'type "C:/AstrBot/data/skills/foo/SKILL.md"' in prompt
-
-    example_fragment = prompt.split("(e.g. `", 1)[1].split("`).", 1)[0]
-    assert example_fragment == 'type "C:/AstrBot/data/skills/foo/SKILL.md"'
-
-
-def test_build_skills_prompt_strips_non_drive_colons_from_example_path():
-    skills = [
-        SkillInfo(
-            name="foo",
-            description="do foo",
-            path="/tmp/evil:payload/SKILL.md",
-            active=True,
-        ),
-    ]
-    prompt = build_skills_prompt(skills)
-    example_fragment = prompt.split("(e.g. `", 1)[1].split("`).", 1)[0]
-    assert example_fragment == "cat /tmp/evilpayload/SKILL.md"
-
-
-def test_build_skills_prompt_preserves_unicode_local_path_in_example():
-    skills = [
-        SkillInfo(
-            name="foo",
-            description="do foo",
-            path="/home/pan/技能/العربية/café/SKILL.md",
-            active=True,
-        ),
-    ]
-    prompt = build_skills_prompt(skills)
-    example_fragment = prompt.split("(e.g. `", 1)[1].split("`).", 1)[0]
-    assert "/home/pan/技能/العربية/café/SKILL.md" in example_fragment
+    assert example_fragment == expected_example
 
 
 def test_build_skills_prompt_sanitizes_sandbox_skill_metadata_in_inventory():
@@ -614,6 +475,73 @@ def test_list_skills_includes_plugin_provided_skills(monkeypatch, tmp_path: Path
     assert skill.plugin_name == "astrbot_plugin_demo"
     assert skill.readonly is True
     assert skill.path.endswith("plugins/astrbot_plugin_demo/skills/demo-skill/SKILL.md")
+
+
+def test_list_skills_includes_builtin_plugin_skill_as_preset(
+    monkeypatch,
+    tmp_path: Path,
+):
+    import astrbot.core.star.star as star_module
+    from astrbot.core.star.star import StarMetadata
+
+    data_dir = tmp_path / "data"
+    skills_root = tmp_path / "skills"
+    plugins_root = tmp_path / "plugins"
+    builtin_plugins_root = tmp_path / "builtin_plugins"
+    data_dir.mkdir(parents=True)
+    skills_root.mkdir()
+    plugins_root.mkdir()
+
+    monkeypatch.setattr(
+        "astrbot.core.skills.skill_manager.get_astrbot_data_path",
+        lambda: str(data_dir),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.skills.skill_manager.get_astrbot_builtin_plugin_path",
+        lambda: str(builtin_plugins_root),
+    )
+    monkeypatch.setattr(
+        star_module,
+        "star_registry",
+        [
+            StarMetadata(
+                name="astrbot",
+                root_dir_name="astrbot",
+                reserved=True,
+                activated=True,
+            )
+        ],
+    )
+
+    skill_dir = builtin_plugins_root / "astrbot" / "skills" / "skill-creator"
+    skill_dir.mkdir(parents=True)
+    skill_dir.joinpath("SKILL.md").write_text(
+        "---\n"
+        "name: skill-creator\n"
+        "description: Create AstrBot Skills.\n"
+        "---\n"
+        "# Skill Creator\n",
+        encoding="utf-8",
+    )
+
+    mgr = SkillManager(skills_root=str(skills_root), plugins_root=str(plugins_root))
+    skills = mgr.list_skills()
+
+    assert len(skills) == 1
+    skill = skills[0]
+    assert skill.name == "skill-creator"
+    assert skill.active is True
+    assert skill.preset is True
+    assert skill.source_type == "plugin"
+    assert skill.plugin_name == "astrbot"
+    assert skill.readonly is True
+    assert [item.name for item in mgr.list_skills(active_only=True)] == [
+        "skill-creator"
+    ]
+
+    mgr.set_skill_active("skill-creator", False)
+
+    assert mgr.list_skills(active_only=True) == []
 
 
 def test_list_skills_includes_inactive_plugin_provided_skills_for_inventory(

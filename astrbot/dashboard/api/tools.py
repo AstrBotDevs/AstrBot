@@ -15,7 +15,7 @@ from astrbot.dashboard.schemas import (
 )
 from astrbot.dashboard.services.tools_service import ToolsService, ToolsServiceError
 
-from .auth import AuthContext, require_dashboard_user, require_scope
+from .auth import AuthContext, ScopeDependency, require_dashboard_user, require_scope
 
 router = APIRouter(tags=["Extension Components"])
 legacy_router = APIRouter(
@@ -25,7 +25,7 @@ legacy_router = APIRouter(
 )
 
 
-def get_service(request: Request) -> ToolsService:
+async def get_service(request: Request) -> ToolsService:
     return request.app.state.services.tools
 
 
@@ -33,8 +33,7 @@ async def require_tool_scope(request: Request) -> AuthContext:
     return await require_scope(request, "tool")
 
 
-async def require_mcp_scope(request: Request) -> AuthContext:
-    return await require_scope(request, "mcp")
+require_mcp_scope = ScopeDependency("mcp")
 
 
 async def _json_or_empty(request: Request) -> dict[str, Any]:
@@ -111,9 +110,12 @@ async def _toggle_tool(
     tool_id: str,
     enabled: bool,
     service: ToolsService,
+    resource_key: str | None = None,
 ):
     return await _run(
-        lambda: service.toggle_tool({"name": tool_id, "activate": enabled}),
+        lambda: service.toggle_tool(
+            {"name": tool_id, "activate": enabled, "resource_key": resource_key}
+        ),
         result_as_message=True,
     )
 
@@ -179,10 +181,24 @@ async def _sync_modelscope_mcp_servers(
 
 @router.get("/tools")
 async def list_tools(
+    include_saved: bool = Query(default=False),
     _auth: AuthContext = Depends(require_tool_scope),
     service: ToolsService = Depends(get_service),
 ):
-    return await _run(service.get_tool_list)
+    return await _run(lambda: service.get_tool_list(include_saved=include_saved))
+
+
+@router.delete("/tools/saved")
+async def delete_saved_tool_settings(
+    tool_name: str = Query(min_length=1),
+    resource_key: str | None = None,
+    _auth: AuthContext = Depends(require_tool_scope),
+    service: ToolsService = Depends(get_service),
+):
+    return await _run(
+        lambda: service.delete_unregistered_tool_settings(tool_name, resource_key),
+        result_as_message=True,
+    )
 
 
 @router.patch("/tools/{tool_id:path}/enabled")
@@ -192,7 +208,7 @@ async def set_tool_enabled(
     _auth: AuthContext = Depends(require_tool_scope),
     service: ToolsService = Depends(get_service),
 ):
-    return await _toggle_tool(tool_id, payload.enabled, service)
+    return await _toggle_tool(tool_id, payload.enabled, service, payload.resource_key)
 
 
 @router.patch("/tools/{tool_id:path}/permission")
@@ -204,7 +220,11 @@ async def set_tool_permission(
 ):
     return await _run(
         lambda: service.update_tool_permission(
-            {"name": tool_id, "permission": payload.permission}
+            {
+                "name": tool_id,
+                "permission": payload.permission,
+                "resource_key": payload.resource_key,
+            }
         ),
         result_as_message=True,
     )

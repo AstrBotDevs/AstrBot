@@ -2,18 +2,18 @@
   "title": "插件管理",
   "subtitle": "管理和配置系统插件",
   "tabs": {
-    "installedPlugins": "AstrBot 插件",
-    "market": "AstrBot 插件市场",
+    "installedPlugins": "插件",
+    "market": "插件市场",
     "installedMcpServers": "MCP",
-    "skills": "Skills",
+    "skills": "技能",
     "handlersOperation": "管理行为"
   },
   "titles": {
-    "installedAstrBotPlugins": "已安装的 AstrBot 插件"
+    "installedAstrBotPlugins": "已安装"
   },
   "failedPlugins": {
     "title": "加载失败插件（{count}）",
-    "hint": "这些插件加载失败，仍可尝试重载或直接卸载。",
+    "hint": "这些插件加载失败，仍可尝试重载或直接删除。",
     "columns": {
       "plugin": "插件",
       "error": "错误"
@@ -34,18 +34,20 @@
     "showSystemPlugins": "显示系统插件",
     "hideSystemPlugins": "隐藏系统插件",
     "install": "安装",
-    "uninstall": "卸载",
+    "uninstall": "删除",
     "update": "更新",
     "reload": "重载",
     "enable": "启用",
     "disable": "禁用",
+    "load": "打开插件",
+    "stop": "关闭插件",
     "configure": "配置",
     "viewInfo": "行为",
     "viewDocs": "文档",
     "viewRepo": "仓库",
     "openPages": "Pages",
     "openPage": "打开",
-    "openWebui": "打开插件UI界面",
+    "openView": "打开视图",
     "close": "关闭",
     "save": "保存",
     "saveAndClose": "保存并关闭",
@@ -67,8 +69,10 @@
     "system": "系统",
     "loading": "加载中...",
     "installed": "已安装",
+    "loadFailed": "加载失败",
+    "preset": "预置",
     "unknown": "未知",
-    "unsupported": "不支持"
+    "unsupported": "版本不兼容"
   },
   "tooltips": {
     "enable": "点击启用",
@@ -78,7 +82,7 @@
     "viewInfo": "行为",
     "viewDocs": "文档",
     "update": "更新",
-    "uninstall": "卸载"
+    "uninstall": "删除插件"
   },
   "table": {
     "headers": {
@@ -104,10 +108,12 @@
     "contents": "插件行为",
     "noContents": "暂无行为",
     "notFound": "未找到该插件",
-    "docsTitle": "文档",
-    "docsEmpty": "暂无文档",
+    "backToInstalled": "返回已安装",
+    "backToMarket": "返回插件市场",
+    "overview": "简介",
+    "documentUnavailable": "文档加载失败。",
+    "retry": "重试",
     "changelogTitle": "更新日志",
-    "changelogEmpty": "暂无更新日志",
     "subCommandsCount": "{count} 个子指令",
     "handlerGroups": {
       "page": "页面",
@@ -127,29 +133,34 @@
       "author": "作者",
       "category": "类别",
       "stars": "Star数",
+      "updatedAt": "更新时间",
       "tags": "标签",
       "astrbotVersion": "AstrBot 版本要求",
       "supportPlatforms": "支持平台",
       "authorWebsite": "作者网站",
-      "repository": "仓库"
+      "pluginHomepage": "插件主页",
+      "funding": "赞助",
+      "fundingAfdian": "爱发电",
+      "links": "相关链接",
+      "repository": "仓库",
+      "contributors": "贡献者",
+      "issues": "问题反馈",
+      "documentation": "使用文档",
+      "community": "社区"
     }
   },
   "market": {
     "recommended": "🥳 推荐",
-    "allPlugins": "📦 全部插件",
     "category": "分类",
+    "expandCategories": "展开全部分类",
+    "collapseCategories": "收起分类",
+    "refresh": "刷新",
     "categories": {
-      "all": "全部",
-      "ai_tools": "AI 增强",
-      "entertainment": "娱乐",
-      "productivity": "效率",
-      "integrations": "外部集成",
-      "utilities": "生活实用",
-      "other": "其他"
+      "all": "全部"
     },
     "showFullName": "完整名称",
     "devDocs": "插件开发文档",
-    "submitRepo": "提交插件仓库",
+    "submitRepo": "提交我的插件",
     "customSource": "自定义插件源",
     "source": "插件源",
     "availableSources": "可用源",
@@ -180,6 +191,7 @@
     "installTime": "最后修改时间",
     "name": "名称",
     "stars": "Star数",
+    "downloads": "下载量",
     "author": "作者名",
     "updated": "更新时间",
     "updateStatus": "更新状态",
@@ -195,20 +207,15 @@
       "checkConsole": "详情请检查平台日志"
     },
     "config": {
-      "title": "插件配置",
-      "noConfig": "这个插件没有其他配置项",
+      "title": "{name} 配置",
       "coreSettings": {
         "logLevel": "日志级别",
         "logLevelHint": "仅影响该插件的日志输出，立即生效，无需重启",
         "followGlobal": "跟随全局"
       }
     },
-    "loading": {
-      "title": "加载中...",
-      "logs": "日志"
-    },
     "uninstall": {
-      "title": "删除确认",
+      "title": "删除插件",
       "message": "你确定要删除当前插件吗？",
       "deleteConfig": "同时删除插件配置文件",
       "deleteData": "同时删除插件持久化数据",
@@ -216,6 +223,16 @@
       "dataHint": "删除 data/plugin_data、plugins_data 目录下的数据，以及数据库中插件的 KV 数据"
     },
     "install": {
+      "sourceRequired": "请先添加这个插件源，再确认安装插件。继续后，AstrBot 将访问该地址，请仅添加可信的插件源。",
+      "addSourceAndContinue": "添加并继续",
+      "validatingSource": "正在验证插件源…",
+      "savingSource": "正在添加插件源…",
+      "loadingPlugin": "正在查找插件…",
+      "retryPreview": "重试",
+      "marketPluginNotFound": "指定的插件源中没有找到可安装的插件。",
+      "invalidMarketPluginId": "无效的市场插件 ID，应为作者/插件名。",
+      "invalidRegistryUrl": "插件源地址必须是有效的 HTTPS URL。",
+      "linkConflict": "安装链接包含多个安装来源。",
       "title": "安装插件",
       "fromFile": "从文件安装",
       "fromUrl": "从链接安装",
@@ -228,19 +245,15 @@
       "title": "更新插件",
       "sectionTitle": "更新",
       "downloadSource": "将从以下位置安装更新包体：",
-      "confirm": "确认更新"
+      "confirm": "确认更新",
+      "changelogUnavailable": "无法加载更新日志。",
+      "retryChangelog": "重试"
     },
     "danger_warning": {
       "title": "警告",
       "message": "该插件可能包含不安全的代码或功能，可能导致系统异常或数据损失等。请确认是否继续安装？",
       "confirm": "继续",
       "cancel": "取消"
-    },
-    "versionSupport": {
-      "title": "版本兼容性警告",
-      "message": "该插件声明的 AstrBot 版本范围与当前版本不匹配。你可以无视警告继续安装，但可能无法正常运行。",
-      "confirm": "无视警告，继续安装",
-      "cancel": "取消安装"
     },
     "forceUpdate": {
       "title": "未检测到新版本",
@@ -264,7 +277,7 @@
     }
   },
   "messages": {
-    "uninstalling": "正在卸载",
+    "uninstalling": "正在删除",
     "refreshing": "正在刷新插件列表...",
     "refreshSuccess": "插件列表已刷新！",
     "refreshFailed": "刷新插件列表时发生错误",
@@ -298,9 +311,10 @@
     "invalidRepositoryUrl": "请输入有效的 Git 仓库链接",
     "enterJsonUrl": "请输入返回插件列表JSON数据的URL地址",
     "pluginNotFound": "未找到该插件",
-    "pluginDisabled": "该插件当前已禁用，请先启用后再访问页面",
-    "pluginPageNotFound": "未找到该插件页面",
-    "pluginPageLoadFailed": "加载插件页面失败",
+    "pluginDisabled": "该插件当前已关闭，请先打开后再访问视图",
+    "pluginViewNotFound": "未找到该插件可视化视图",
+    "pluginViewLoadFailed": "加载插件可视化视图失败",
+    "incompatibleAstrbotVersion": "当前 AstrBot 版本与此插件不兼容，无法安装。",
     "missingMarketPluginId": "缺少合法的插件标识，无法从该插件市场源安装",
     "sourceBindSuccess": "插件源已更新",
     "validatingPlugin": "正在校验插件...",
@@ -314,14 +328,18 @@
     "enterUrl": "输入插件仓库链接"
   },
   "skills": {
-    "modeLocal": "本地 Skills",
-    "modeNeo": "Neo Skills",
+    "searchPlaceholder": "搜索技能...",
+    "noSearchResult": "未找到匹配的技能",
+    "modeLocal": "本地技能",
+    "modeNeo": "Neo 技能",
     "actions": "操作",
-    "upload": "上传 Skills",
+    "enable": "启用技能",
+    "disable": "停用技能",
+    "upload": "上传技能",
     "refresh": "刷新",
-    "empty": "暂无 Skills",
-    "emptyHint": "请上传 Skills 压缩包",
-    "uploadDialogTitle": "上传 Skills",
+    "empty": "暂无技能",
+    "emptyHint": "请上传技能压缩包",
+    "uploadDialogTitle": "上传技能",
     "uploadHint": "支持批量上传 zip 技能包，也支持拖拽批量上传 zip 技能包。系统会自动校验目录结构，并给出逐个文件的结果。",
     "structureRequirement": "支持压缩包内含多个 skills 文件夹。",
     "abilityMultiple": "支持一次上传多个zip文件",
@@ -366,13 +384,23 @@
     "download": "下载",
     "downloadSuccess": "下载成功",
     "downloadFailed": "下载失败",
-    "loadFailed": "加载 Skills 失败",
+    "loadFailed": "加载技能失败",
     "updateSuccess": "更新成功",
     "updateFailed": "更新失败",
     "deleteTitle": "删除确认",
-    "deleteMessage": "确定要删除该 Skill 吗？",
+    "deleteMessage": "确定要删除该技能吗？",
     "deleteSuccess": "删除成功",
     "deleteFailed": "删除失败",
+    "select": "选择",
+    "selectSkill": "选择技能 {name}",
+    "selectAll": "全选",
+    "clearSelection": "清除选择",
+    "deleteSelected": "删除所选（{count}）",
+    "batchDeleteTitle": "批量删除技能",
+    "batchDeleteMessage": "确定要删除以下 {count} 个技能吗？此操作无法撤销。",
+    "batchDeleteConfirm": "删除 {count} 个技能",
+    "batchDeleteSuccess": "已删除 {count} 个技能",
+    "batchDeletePartial": "已删除 {succeeded} 个，{failed} 个删除失败",
     "neoSkillKey": "skill_key 过滤",
     "neoStatus": "候选状态",
     "neoStage": "发布阶段",
@@ -380,7 +408,7 @@
     "neoAll": "全部",
     "neoCandidates": "Neo Candidates",
     "neoReleases": "Neo Releases",
-    "neoLoadFailed": "加载 Neo Skills 数据失败",
+    "neoLoadFailed": "加载 Neo 技能数据失败",
     "neoPass": "通过",
     "neoReject": "拒绝",
     "neoEvaluateSuccess": "评测更新成功",
@@ -401,20 +429,21 @@
     "neoDeleteFailed": "删除失败",
     "neoPayloadTitle": "Neo Payload 详情",
     "neoPayloadFailed": "读取 Payload 失败",
-    "runtimeNoneWarning": "Computer Use 运行环境为无，Skills 可能无法正确被 Agent 运行，因为没有启用运行环境。",
-    "runtimeHint": "需要在配置的 “使用电脑能力” 中将运行环境设置为 “local” 或 “sandbox” 才能让 AstrBot 正常使用你提供的 Skills。工作区的 Skills 暂不在此页面显示。",
-    "neoRuntimeRequired": "Neo Skills 仅在运行环境为 sandbox 且沙箱驱动为 shipyard_neo 时可用。",
-    "sourceLocalOnly": "本地 Skill",
-    "sourceSandboxOnly": "Sandbox 预置 Skill",
+    "runtimeNoneWarning": "Computer Use 运行环境为无，技能可能无法正确被 Agent 运行，因为没有启用运行环境。",
+    "runtimeHint": "需要在配置的“使用电脑能力”中将运行环境设置为“local”或“sandbox”，才能让 AstrBot 正常使用你提供的技能。工作区技能暂不在此页面显示。",
+    "neoRuntimeRequired": "Neo 技能仅在运行环境为 sandbox 且沙箱驱动为 shipyard_neo 时可用。",
+    "sourceLocalOnly": "本地技能",
+    "sourceSandboxOnly": "Sandbox 预置技能",
     "sourceBoth": "本地 + Sandbox",
     "sourcePlugin": "插件：{plugin}",
-    "sandboxDiscoveryPending": "尚未发现 Sandbox 预置 Skill。请至少启动一次 Sandbox 会话后再查看。",
-    "sandboxPresetReadonly": "Sandbox 预置 Skill 在此处为只读，无法在本地 Skills 页面删除或启用/禁用。",
-    "pluginReadonly": "插件提供的 Skill 由插件管理，无法在本地 Skills 页面删除或下载。",
+    "sandboxDiscoveryPending": "尚未发现 Sandbox 预置技能。请至少启动一次 Sandbox 会话后再查看。",
+    "sandboxPresetReadonly": "Sandbox 预置技能在此处为只读，无法在本地技能页面删除或启用/停用。",
+    "pluginReadonly": "插件提供的技能由插件管理，无法在本地技能页面删除或下载。",
+    "pluginDisabled": "插件已禁用",
     "openEditor": "查看/编辑",
-    "editorTitle": "编辑 Skill",
-    "editorLoadFailed": "读取 Skill 文件失败",
-    "editorSaveFailed": "保存 Skill 文件失败",
+    "editorTitle": "编辑技能",
+    "editorLoadFailed": "读取技能文件失败",
+    "editorSaveFailed": "保存技能文件失败",
     "editorSaveSuccess": "保存成功",
     "saveFile": "保存文件",
     "readonly": "只读",
@@ -425,7 +454,7 @@
   "card": {
     "actions": {
       "pluginConfig": "插件配置",
-      "uninstallPlugin": "卸载插件",
+      "uninstallPlugin": "删除插件",
       "reloadPlugin": "重载插件",
       "togglePlugin": "插件",
       "viewHandlers": "查看行为",
@@ -435,7 +464,7 @@
     },
     "status": {
       "hasUpdate": "有新版本可用",
-      "disabled": "该插件已经被禁用",
+      "disabled": "该插件已关闭",
       "handlersCount": "个行为",
       "supportPlatform": "支持平台",
       "supportPlatformsCount": "支持 {count} 个平台",
@@ -448,6 +477,28 @@
     "errors": {
       "confirmNotRegistered": "$confirm 未正确注册"
     }
+  },
+  "platformTypes": {
+    "aiocqhttp": "OneBot v11",
+    "qq_official": "QQ 官方机器人（Websocket）",
+    "qq_official_webhook": "QQ 官方机器人（Webhook）",
+    "lark": "飞书（Lark）",
+    "weixin_oc": "个人微信",
+    "wecom_ai_bot": "企业微信（智能机器人）",
+    "wecom": "企业微信应用 & 微信客服",
+    "weixin_official_account": "微信公众平台",
+    "dingtalk": "钉钉（DingTalk）",
+    "telegram": "Telegram",
+    "discord": "Discord",
+    "misskey": "Misskey",
+    "slack": "Slack",
+    "line": "Line",
+    "satori": "Satori",
+    "kook": "KOOK",
+    "mattermost": "Mattermost",
+    "vocechat": "VoceChat",
+    "matrix": "Matrix",
+    "webchat": "Web ChatUI"
   },
   "conflicts": {
     "title": "检测到指令冲突",

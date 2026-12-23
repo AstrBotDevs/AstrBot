@@ -1,23 +1,18 @@
 <template>
-  <div class="markdown-content">
-    <MarkdownRender
-      custom-id="chat-message"
-      :content="content"
-      :custom-html-tags="customHtmlTags"
-      :is-dark="isDark"
-      :final="!isStreaming"
-      :smooth-streaming="isStreaming ? 'auto' : false"
-      :fade="false"
-      :typewriter="false"
-      :max-live-nodes="MARKDOWN_RENDER_MAX_LIVE_NODES"
-    />
-  </div>
+  <MarkdownContent
+    class="chat-markdown markdown-content"
+    custom-id="chat-message"
+    :content="content"
+    :custom-html-tags="customHtmlTags"
+    :is-dark="isDark"
+    :streaming="isStreaming"
+  />
 </template>
 
 <script setup lang="ts">
 import { computed, provide } from "vue";
-import { MarkdownRender } from "markstream-vue";
-import { MARKDOWN_RENDER_MAX_LIVE_NODES } from "@/components/chat/markdownRenderConfig";
+import MarkdownContent from "@/components/shared/MarkdownContent.vue";
+import "@/components/chat/chatMarkdown.css";
 
 const props = defineProps<{
   content: string;
@@ -27,7 +22,6 @@ const props = defineProps<{
   isStreaming?: boolean;
 }>();
 
-const isDarkRef = computed(() => props.isDark);
 const refsByIndex = computed(() => {
   const messageRefs = props.refs;
   const refs =
@@ -40,6 +34,5 @@ const refsByIndex = computed(() => {
   }, {});
 });
 
-provide("isDark", isDarkRef);
 provide("webSearchResults", () => refsByIndex.value);
 </script>

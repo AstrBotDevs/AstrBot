@@ -1,55 +1,69 @@
 <template>
-
-  <div style="display: flex; flex-direction: column; align-items: center;">
-    <div v-if="selectedConfigID || isSystemConfig" class="mt-4 config-panel"
-      style="display: flex; flex-direction: column; align-items: start;">
-
-      <div class="config-toolbar d-flex flex-row pr-4"
-        style="margin-bottom: 16px; align-items: center; gap: 12px; width: 100%; justify-content: space-between;">
-        <div class="config-toolbar-controls d-flex flex-row align-center" style="gap: 12px;">
-          <v-select class="config-select" style="min-width: 130px;" :model-value="selectedConfigID" :items="configSelectItems" item-title="name" :disabled="initialConfigId !== null"
-            v-if="!isSystemConfig" item-value="id" :label="tm('configSelection.selectConfig')" hide-details density="compact" rounded="md"
-            variant="outlined" @update:model-value="onConfigSelect">
-          </v-select>
-          <v-text-field
-            class="config-search-input"
-            :model-value="configSearchKeyword"
-            @update:model-value="onConfigSearchInput"
-            prepend-inner-icon="mdi-magnify"
-            :label="tm('search.placeholder')"
-            clearable
-            hide-details
-            density="compact"
-            rounded="md"
-            variant="outlined"
-            style="min-width: 280px;"
+  <div class="config-workspace-shell">
+    <div class="config-toolbar-header config-toolbar-header--profiles">
+      <div class="config-toolbar">
+        <div class="config-toolbar-controls">
+          <ConfigProfileMenu
+            v-if="!isSystemConfig"
+            :model-value="selectedConfigID || ''"
+            :items="configInfoList"
+            :disabled="initialConfigId !== null"
+            @select="onConfigSelect"
+            @manage="configManageDialog = true"
           />
-          <!-- <a style="color: inherit;" href="https://blog.astrbot.app/posts/what-is-changed-in-4.0.0/#%E5%A4%9A%E9%85%8D%E7%BD%AE%E6%96%87%E4%BB%B6" target="_blank"><v-btn icon="mdi-help-circle" size="small" variant="plain"></v-btn></a> -->
-
         </div>
+        <v-text-field
+          v-if="configSearchExpanded"
+          ref="configSearchInput"
+          class="config-search-input"
+          :model-value="configSearchKeyword"
+          @update:model-value="onConfigSearchInput"
+          @keydown.esc.prevent="configSearchKeyword = ''; configSearchExpanded = false; $nextTick(() => $refs.configSearchToggle?.$el.focus())"
+          @blur="!configSearchKeyword && (configSearchExpanded = false)"
+          prepend-inner-icon="mdi-magnify"
+          :placeholder="tm('search.placeholder')"
+          :aria-label="tm('search.placeholder')"
+          hide-details clearable density="compact" variant="outlined"
+        />
+        <v-btn
+          v-else
+          ref="configSearchToggle"
+          icon="mdi-magnify"
+          variant="text"
+          size="small"
+          :aria-label="tm('search.placeholder')"
+          @click="configSearchExpanded = true; $nextTick(() => $refs.configSearchInput?.focus())"
+        />
+        <v-btn
+          v-if="!initialConfigId && !isSystemConfig"
+          class="config-mappings-trigger"
+          variant="text"
+          prepend-icon="mdi-sitemap-outline"
+          @click="mappingsDialog = true"
+        >{{ tm('mappings.title') }}</v-btn>
       </div>
-      <v-slide-y-transition>
-        <div v-if="fetched && hasUnsavedChanges" class="unsaved-changes-banner-wrap">
-          <v-banner
-            icon="$warning"
-            lines="one"
-            class="unsaved-changes-banner my-4"
-          >
-            {{ tm('messages.unsavedChangesNotice') }}
-          </v-banner>
-        </div>
-      </v-slide-y-transition>
-      <!-- <v-progress-linear v-if="!fetched" indeterminate color="primary"></v-progress-linear> -->
+      <div class="config-toolbar-separator">
+        <v-progress-linear v-if="!fetched" indeterminate color="primary" class="config-loading" />
+      </div>
+    </div>
+
+    <SessionMappingsDialog ref="mappingsDialogRef" :model-value="mappingsDialog" @update:model-value="onMappingsChange" />
+
+    <div class="config-page-shell">
+    <div
+      v-if="selectedConfigID || isSystemConfig"
+      class="config-panel"
+    >
 
       <v-slide-y-transition mode="out-in">
-        <div v-if="(selectedConfigID || isSystemConfig) && fetched" :key="configContentKey" class="config-content" style="width: 100%;">
+        <v-form v-if="(selectedConfigID || isSystemConfig) && fetched" ref="configForm" :key="configLoadId" class="config-content" style="width: 100%;" @submit.prevent>
           <!-- 可视化编辑 -->
           <AstrBotCoreConfigWrapper
             :metadata="metadata"
             :config_data="config_data"
             :search-keyword="configSearchKeyword"
           />
-        </div>
+        </v-form>
       </v-slide-y-transition>
 
       <!-- 浮动按钮放在 transition 外部 -->
@@ -73,7 +87,7 @@
         <v-tooltip text="测试当前配置" location="left" v-if="!isSystemConfig">
           <template v-slot:activator="{ props }">
             <v-btn v-bind="props" icon="mdi-chat-processing" size="x-large"
-              style="position: fixed; right: 52px; bottom: 196px;" color="secondary"
+              style="position: fixed; right: 52px; bottom: 196px;" color="primary"
               @click="openTestChat">
             </v-btn>
           </template>
@@ -82,6 +96,18 @@
 
     </div>
   </div>
+
+  <v-slide-y-reverse-transition>
+    <div
+      v-if="fetched && hasUnsavedChanges"
+      class="unsaved-changes-pill"
+      role="status"
+      aria-live="polite"
+    >
+      <v-icon size="18">mdi-alert-circle-outline</v-icon>
+      <span>{{ tm('messages.unsavedChangesNotice') }}</span>
+    </div>
+  </v-slide-y-reverse-transition>
 
 
   <!-- Full Screen Editor Dialog -->
@@ -98,7 +124,7 @@
             tm('editor.revertCode') }}</v-btn>
           <v-btn v-if="config_data_has_changed" style="margin-left: 16px;" size="small" variant="tonal" @click="applyStrConfig()">{{
             tm('editor.applyConfig') }}</v-btn>
-          <small style="margin-left: 16px;">💡 {{ tm('editor.applyTip') }}</small>
+          <small style="margin-left: 16px;"><span aria-hidden="true">💡</span> {{ tm('editor.applyTip') }}</small>
         </v-toolbar-items>
       </v-toolbar>
       <v-card-text class="pa-0">
@@ -127,7 +153,12 @@
 
         <!-- Config List -->
         <v-list lines="two">
-          <v-list-item v-for="config in configInfoList" :key="config.id" :title="config.name">
+          <v-list-item
+            v-for="config in configInfoList"
+            :key="config.id"
+            :title="configDisplayName(config)"
+            :subtitle="config.id"
+          >
             <template v-slot:append>
               <div class="d-flex align-center" style="gap: 8px;">
                 <v-btn icon="mdi-content-copy" size="small" variant="text" color="primary"
@@ -171,6 +202,7 @@
   </v-snackbar>
 
   <DashboardTwoFactorDialog
+    v-if="configSavePendingPostData"
     v-model="configSave2faDialogVisible"
     :error-message="configSave2faError"
     :saving="configSave2faSaving"
@@ -193,7 +225,7 @@
         <div>
           <span class="text-h6">测试配置</span>
           <div v-if="selectedConfigInfo.name" class="text-caption text-grey">
-            {{ selectedConfigInfo.name }} ({{ testConfigId }})
+            {{ configDisplayName(selectedConfigInfo) }} ({{ testConfigId }})
           </div>
         </div>
         <v-btn icon variant="text" @click="closeTestChat">
@@ -210,14 +242,17 @@
   <!-- 未保存更改确认弹窗 -->
   <UnsavedChangesConfirmDialog ref="unsavedChangesDialog" />
 
+  </div>
 </template>
 
 
 <script>
 import { configProfileApi, systemConfigApi } from '@/api/v1';
 import AstrBotCoreConfigWrapper from '@/components/config/AstrBotCoreConfigWrapper.vue';
+import SessionMappingsDialog from '@/components/config/SessionMappingsDialog.vue';
+import ConfigProfileMenu from '@/components/config/ConfigProfileMenu.vue';
 import StandaloneChat from '@/components/chat/StandaloneChat.vue';
-import { VueMonacoEditor } from '@guolao/vue-monaco-editor'
+import { LazyMonacoEditor as VueMonacoEditor } from '@/components/shared/LazyMonacoEditor';
 import { useI18n, useModuleI18n } from '@/i18n/composables';
 import {
   askForConfirmation as askForConfirmationDialog,
@@ -230,7 +265,9 @@ import { normalizeTextInput } from '@/utils/inputValue';
 export default {
   name: 'ConfigPage',
   components: {
+    SessionMappingsDialog,
     AstrBotCoreConfigWrapper,
+    ConfigProfileMenu,
     VueMonacoEditor,
     StandaloneChat,
     UnsavedChangesConfirmDialog,
@@ -258,6 +295,10 @@ export default {
 
 // 检查未保存的更改
   async beforeRouteLeave(to, from, next) {
+    if (this.mappingsDialog && !await this.$refs.mappingsDialogRef?.canLeave()) {
+      next(false);
+      return;
+    }
     if (this.hasUnsavedChanges) {
       const confirmed = await this.$refs.unsavedChangesDialog?.open({
         title: this.tm('unsavedChangesWarning.dialogTitle'),
@@ -324,15 +365,6 @@ export default {
       const isNameEmpty = !this.normalizeConfigName(this.configFormData.name);
       return isNameEmpty || (this.isCopyingConfig && !this.copySourceConfigId);
     },
-    configSelectItems() {
-      const items = [...this.configInfoList];
-      items.push({
-        id: '_%manage%_',
-        name: this.tm('configManagement.manageConfigs'),
-        umop: []
-      });
-      return items;
-    },
     hasUnsavedChanges() {
       if (!this.fetched) {
         return false;
@@ -352,6 +384,9 @@ export default {
         }
       }
     },
+    '$route.query.scope'(scope) {
+      if (scope === 'sessions' && !this.initialConfigId) this.mappingsDialog = true;
+    },
     async '$route.fullPath'(newVal) {
       if (this.extractConfigTypeFromHash(newVal) === 'system') {
         this.$router.replace('/settings#system-config');
@@ -360,16 +395,14 @@ export default {
       await this.syncConfigTypeFromHash(newVal);
     },
     initialConfigId(newVal) {
-      if (!newVal) {
-        return;
-      }
-      if (this.selectedConfigID !== newVal) {
+      if (newVal) {
         this.getConfigInfoList(newVal);
       }
     }
   },
   data() {
     return {
+      mappingsDialog: false,
       codeEditorDialog: false,
       configManageDialog: false,
       showConfigForm: false,
@@ -385,7 +418,9 @@ export default {
       save_message_snack: false,
       save_message: "",
       save_message_success: "",
-      configContentKey: 0,
+      configLoadId: 0,
+      configListId: 0,
+      codeEditorLoadId: null,
       lastSavedConfigSnapshot: '',
       configSave2faDialogVisible: false,
       configSave2faError: '',
@@ -396,13 +431,13 @@ export default {
       // 配置类型切换
       configType: 'normal', // 'normal' 或 'system'
       configSearchKeyword: '',
+      configSearchExpanded: false,
 
       // 系统配置开关
       isSystemConfig: false,
 
       // 多配置文件管理
       selectedConfigID: null, // 用于存储当前选中的配置项信息
-      currentConfigId: null, // 跟踪当前正在编辑的配置id
       configInfoList: [],
       configFormData: {
         name: '',
@@ -431,6 +466,7 @@ export default {
     this.configType = hashConfigType || 'normal';
     this.isSystemConfig = this.configType === 'system';
 
+    if (this.$route?.query?.scope === 'sessions' && !this.initialConfigId) this.mappingsDialog = true;
     const targetConfigId = this.initialConfigId || 'default';
     this.getConfigInfoList(targetConfigId);
     // 初始化配置类型状态
@@ -452,6 +488,14 @@ export default {
     window.removeEventListener('astrbot-locale-changed', this.handleLocaleChange);
   },
   methods: {
+    onMappingsChange(open) {
+      this.mappingsDialog = open;
+      if (!open && this.$route?.query?.scope === 'sessions') {
+        const query = {...this.$route.query};
+        delete query.scope;
+        this.$router.replace({path: '/config', query});
+      }
+    },
     // 处理语言切换事件，重新加载配置以获取插件的 i18n 数据
     handleLocaleChange() {
       // 重新加载当前配置
@@ -464,6 +508,7 @@ export default {
     onConfigSearchInput(value) {
       this.configSearchKeyword = normalizeTextInput(value);
     },
+
     extractConfigTypeFromHash(hash) {
       const rawHash = String(hash || '');
       const lastHashIndex = rawHash.lastIndexOf('#');
@@ -484,56 +529,59 @@ export default {
       return true;
     },
     getConfigInfoList(abconf_id) {
-      // 获取配置列表
+      const loadId = this.configLoadId;
+      const listId = ++this.configListId;
       configProfileApi.list().then((res) => {
+        // A later selection can supersede the target without invalidating a menu refresh.
+        if (listId !== this.configListId) return;
         this.configInfoList = res.data.data.info_list;
+        if (loadId !== this.configLoadId || !abconf_id) return;
 
-        if (abconf_id) {
-          let matched = false;
-          for (let i = 0; i < this.configInfoList.length; i++) {
-            if (this.configInfoList[i].id === abconf_id) {
-              this.selectedConfigID = this.configInfoList[i].id;
-              this.currentConfigId = this.configInfoList[i].id;
-              this.getConfig(abconf_id);
-              matched = true;
-              break;
-            }
-          }
+        const target = this.configInfoList.find((item) => item.id === abconf_id) ?? this.configInfoList[0];
+        if (!target) return;
 
-          if (!matched && this.configInfoList.length) {
-            // 当找不到目标配置时，默认展示列表中的第一个配置
-            this.selectedConfigID = this.configInfoList[0].id;
-            this.currentConfigId = this.configInfoList[0].id;
-            this.getConfig(this.selectedConfigID);
-          }
+        if (
+          this.fetched &&
+          this.hasUnsavedChanges &&
+          this.configInfoList.some((item) => item.id === this.selectedConfigID)
+        ) {
+          if (target.id !== this.selectedConfigID) this.onConfigSelect(target.id);
+          return;
         }
+
+        this.selectedConfigID = target.id;
+        this.getConfig(target.id);
       }).catch((err) => {
+        if (listId !== this.configListId || loadId !== this.configLoadId) return;
         this.save_message = this.messages.loadError;
         this.save_message_snack = true;
         this.save_message_success = "error";
       });
     },
     getConfig(abconf_id) {
-      this.fetched = false
+      // Switching away and back can leave two requests for the same profile in flight.
+      const loadId = ++this.configLoadId;
+      this.resetConfigSave2fa();
+      this.codeEditorDialog = false;
+      this.codeEditorLoadId = null;
+      this.fetched = false;
       const request = this.isSystemConfig
         ? systemConfigApi.get()
         : configProfileApi.get(abconf_id || this.selectedConfigID);
 
       request.then((res) => {
+        if (loadId !== this.configLoadId) return;
         this.config_data = res.data.data.config;
         this.lastSavedConfigSnapshot = this.getConfigSnapshot(this.config_data);
-        this.fetched = true
+        this.fetched = true;
         this.metadata = res.data.data.metadata;
-        this.configContentKey += 1;
-        // 获取配置后更新
-          this.$nextTick(() => {
-            this.originalConfigData = JSON.parse(JSON.stringify(this.config_data));
-            this.hasUnsavedChanges = false;
-            if (!this.isSystemConfig) {
-              this.currentConfigId = abconf_id || this.selectedConfigID;
-            }
-          });
+        this.$nextTick(() => {
+          if (loadId !== this.configLoadId) return;
+          this.originalConfigData = JSON.parse(JSON.stringify(this.config_data));
+          this.hasUnsavedChanges = false;
+        });
       }).catch((err) => {
+        if (loadId !== this.configLoadId) return;
         this.save_message = this.messages.loadError;
         this.save_message_snack = true;
         this.save_message_success = "error";
@@ -541,6 +589,11 @@ export default {
     },
     async updateConfig() {
       if (!this.fetched) return;
+      const loadId = this.configLoadId;
+      if (this.$refs.configForm && !(await this.$refs.configForm.validate()).valid) {
+        return { success: false };
+      }
+      if (loadId !== this.configLoadId) return { success: false };
 
       const postData = {
         config: JSON.parse(JSON.stringify(this.config_data)),
@@ -555,6 +608,7 @@ export default {
       return this.saveAstrbotConfig(postData);
     },
     async saveAstrbotConfig(postData, headers = {}, allow2faPrompt = true) {
+      const loadId = this.configLoadId;
       try {
         const confId = postData.conf_id || 'default';
         const requestConfig = {
@@ -564,6 +618,7 @@ export default {
         const res = this.isSystemConfig
           ? await systemConfigApi.update(postData.config, requestConfig)
           : await configProfileApi.update(confId, postData.config, requestConfig);
+        if (loadId !== this.configLoadId) return { success: false };
 
         if (res.status === 401 && res.data?.data?.totp_required) {
           if (allow2faPrompt && !headers['X-2FA-Code']) {
@@ -579,14 +634,13 @@ export default {
         }
 
         if (res.data.status === "ok") {
-          this.configSavePendingPostData = null;
-          this.configSave2faDialogVisible = false;
-          this.configSave2faError = '';
-          this.lastSavedConfigSnapshot = this.getConfigSnapshot(this.config_data);
+          this.resetConfigSave2fa();
+          const savedSnapshot = this.getConfigSnapshot(postData.config);
+          this.lastSavedConfigSnapshot = savedSnapshot;
           this.save_message = res.data.message || this.messages.saveSuccess;
           this.save_message_snack = true;
           this.save_message_success = "success";
-          this.onConfigSaved();
+          this.onConfigSaved(postData.config, savedSnapshot);
 
           return { success: true };
         }
@@ -596,6 +650,7 @@ export default {
         this.save_message_success = "error";
         return { success: false };
       } catch (err) {
+        if (loadId !== this.configLoadId) return { success: false };
         this.save_message = this.messages.saveError;
         this.save_message_snack = true;
         this.save_message_success = "error";
@@ -606,6 +661,7 @@ export default {
       if (!this.configSavePendingPostData || this.configSave2faSaving) {
         return;
       }
+      const loadId = this.configLoadId;
       this.configSave2faSaving = true;
       this.configSave2faError = '';
       const headers = {
@@ -618,7 +674,7 @@ export default {
           false,
         );
       } finally {
-        this.configSave2faSaving = false;
+        if (loadId === this.configLoadId) this.configSave2faSaving = false;
       }
     },
     handleConfigSave2faCancel() {
@@ -635,9 +691,14 @@ export default {
           // ignore parse errors
         }
       }
+      this.resetConfigSave2fa();
+    },
+    resetConfigSave2fa() {
       this.configSavePendingPostData = null;
-      this.configSave2faError = '';
       this.configSave2faDialogVisible = false;
+      this.configSave2faSaving = false;
+      this.configSave2faError = '';
+      this.configSave2faRotationHint = '';
     },
     _getConfigSaveRotationHint(postData) {
       const postedSecret = postData?.config?.dashboard?.totp?.secret;
@@ -647,16 +708,18 @@ export default {
       return '';
     },
     // 重置未保存状态
-    onConfigSaved() {
-      this.hasUnsavedChanges = false;
-      this.originalConfigData = JSON.parse(JSON.stringify(this.config_data));
+    onConfigSaved(savedConfig = this.config_data, savedSnapshot = this.getConfigSnapshot(savedConfig)) {
+      this.originalConfigData = JSON.parse(JSON.stringify(savedConfig));
+      this.hasUnsavedChanges = this.getConfigSnapshot(this.config_data) !== savedSnapshot;
     },
 
     configToString() {
+      this.codeEditorLoadId = this.configLoadId;
       this.config_data_str = JSON.stringify(this.config_data, null, 2);
       this.config_data_has_changed = false;
     },
     applyStrConfig() {
+      if (this.codeEditorLoadId !== this.configLoadId) return;
       try {
         this.config_data = JSON.parse(this.config_data_str);
         this.config_data_has_changed = false;
@@ -694,6 +757,12 @@ export default {
     normalizeConfigName(name) {
       return typeof name === 'string' ? name.trim() : '';
     },
+    configDisplayName(config) {
+      if (config?.id === 'default') {
+        return this.tm('configSelection.defaultConfig');
+      }
+      return config?.name || config?.id || '';
+    },
     hasDuplicateConfigName(name, excludeId = null) {
       const normalizedName = this.normalizeConfigName(name);
       if (!normalizedName) {
@@ -712,16 +781,11 @@ export default {
     async onConfigSelect(value) {
       if (value === '_%manage%_') {
         this.configManageDialog = true;
-        // 重置选择到之前的值
-        this.$nextTick(() => {
-          this.selectedConfigID = this.selectedConfigInfo.id || 'default';
-          this.getConfig(this.selectedConfigID);
-        });
+        return;
       } else {
         // 检查是否有未保存的更改
-        if (this.hasUnsavedChanges) {
-          // 获取之前正在编辑的配置id
-          const prevConfigId = this.isSystemConfig ? 'default' : (this.currentConfigId || this.selectedConfigID || 'default');
+        if (this.fetched && this.hasUnsavedChanges) {
+          const loadId = this.configLoadId;
           const message = this.tm('unsavedChangesWarning.switchConfig');
           const saveAndSwitch = await this.$refs.unsavedChangesDialog?.open({
             title: this.tm('unsavedChangesWarning.dialogTitle'),
@@ -731,31 +795,16 @@ export default {
             closeHint: `${this.tm('unsavedChangesWarning.options.closeCard')}:"x"`
           });
           // 关闭弹窗不切换
-          if (saveAndSwitch === 'close') {
+          if (loadId !== this.configLoadId || saveAndSwitch === 'close') {
             return;
           }
           if (saveAndSwitch) {
-            // 设置临时变量保存切换后的id
-            const currentSelectedId = this.selectedConfigID;
-            // 把id设置回切换前的用于保存上一次的配置，保存完后恢复id为切换后的
-            this.selectedConfigID = prevConfigId;
             const result = await this.updateConfig();
-            this.selectedConfigID = currentSelectedId;
-            if (result?.success) {
-              this.selectedConfigID = value;
-              this.getConfig(value);
-            }
-            return;
-          } else {
-            // 取消保存并切换配置
-            this.selectedConfigID = value;
-            this.getConfig(value);
+            if (loadId !== this.configLoadId || !result?.success || this.hasUnsavedChanges) return;
           }
-        } else {
-          // 无未保存更改直接切换
-          this.selectedConfigID = value;
-          this.getConfig(value);
         }
+        this.selectedConfigID = value;
+        this.getConfig(value);
       }
     },
     setConfigFormState({ mode = 'create', config = null, visible = true } = {}) {
@@ -856,7 +905,7 @@ export default {
           this.save_message_success = "success";
           this.cancelConfigForm();
           // 删除成功后，更新配置列表
-          this.getConfigInfoList("default");
+          this.getConfigInfoList(configId === this.selectedConfigID ? "default" : null);
         } else {
           this.save_message = res.data.message;
           this.save_message_snack = true;
@@ -875,7 +924,7 @@ export default {
           this.save_message = res.data.message;
           this.save_message_snack = true;
           this.save_message_success = "success";
-          this.getConfigInfoList(this.editingConfigId);
+          this.getConfigInfoList();
           this.cancelConfigForm();
         } else {
           this.save_message = res.data.message;
@@ -961,28 +1010,161 @@ export default {
 </script>
 
 <style>
-.v-tab {
-  text-transform: none !important;
-}
-
-.unsaved-changes-banner {
-  border-radius: 8px;
-}
-
-.v-theme--light .unsaved-changes-banner {
-  background-color: #f1f4f9 !important;
-}
-
-.v-theme--dark .unsaved-changes-banner {
-  background-color: #2d2d2d !important;
-}
-
-.unsaved-changes-banner-wrap {
-  position: sticky;
-  top: calc(var(--v-layout-top, 64px));
-  z-index: 20;
+.config-page-shell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   width: 100%;
-  margin-bottom: 6px;
+  flex: 1;
+  min-height: 0;
+}
+
+.config-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: min(100%, 940px);
+  height: 100%;
+  min-height: 0;
+  padding: 0 18px 8px;
+}
+
+.config-workspace-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.config-workspace-shell > .config-toolbar-header {
+  flex: 0 0 auto;
+  width: min(100%, 940px);
+  margin: 8px auto 24px;
+  padding: 0 18px;
+}
+
+.config-workspace-shell > .config-toolbar-header .config-profile-trigger {
+  padding: 8px 0;
+  max-width: 220px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.config-workspace-shell > .config-toolbar-header .config-profile-trigger__title {
+  font-size: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.config-toolbar-header--profiles :is(.config-toolbar, .config-toolbar-separator) {
+  max-width: 840px;
+}
+.config-toolbar-separator { background: rgba(var(--v-theme-on-surface), .1); margin-top: 12px; }
+.config-mappings-trigger { margin-left: auto; flex: 0 0 auto; font-size: 13px; color: rgba(var(--v-theme-on-surface), .7); }
+@media (max-width: 720px) {
+  .config-workspace-shell > .config-toolbar-header { padding: 0; margin-bottom: 16px; }
+  .config-toolbar { flex-wrap: wrap; }
+  .config-mappings-trigger { margin-left: auto; }
+}
+
+/* Pin the toolbar and navigation while the right configuration form scrolls. */
+.config-content {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.config-panel .config-content .config-workspace {
+  height: 100%;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.config-panel .config-content .config-workspace__nav {
+  position: static;
+  top: auto;
+  height: 100%;
+  overflow-y: auto;
+}
+
+.config-panel .config-content .config-workspace__main {
+  height: 100%;
+  overflow-y: auto;
+}
+
+@media (max-width: 720px) {
+  .config-panel .config-content .config-workspace {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .config-panel .config-content .config-workspace__nav {
+    height: auto;
+    overflow-y: hidden;
+  }
+}
+
+.config-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 16px;
+  width: 100%;
+  padding: 0;
+}
+
+.config-toolbar-controls {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.config-search-input {
+  flex: 1 1 200px;
+  max-width: 320px;
+  min-width: 140px;
+}
+
+.config-toolbar :is(.v-field) {
+  border-radius: var(--astrbot-radius-control);
+}
+
+.config-toolbar-separator {
+  position: relative;
+  width: 100%;
+  height: 1px;
+  margin-left: 0;
+}
+
+.config-toolbar-separator :is(.v-divider) {
+  border-color: rgba(var(--v-theme-on-surface), 0.1);
+  opacity: 1;
+}
+
+.config-loading {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+}
+
+.unsaved-changes-pill {
+  position: fixed;
+  left: calc(var(--v-layout-left, 0px) + 32px);
+  bottom: 52px;
+  z-index: 1005;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(440px, calc(100vw - var(--v-layout-left, 0px) - 160px));
+  padding: 9px 14px 9px 12px;
+  border-radius: 999px;
+  background: rgba(var(--v-theme-surface), 0.94);
+  color: rgba(var(--v-theme-on-surface), 0.82);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  backdrop-filter: blur(16px);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 /* 按钮切换样式优化 */
@@ -1018,12 +1200,6 @@ export default {
   font-style: italic;
 }
 
-@media (min-width: 768px) {
-  .config-panel {
-    width: 750px;
-  }
-}
-
 @media (max-width: 767px) {
   .v-container {
     padding: 4px;
@@ -1031,21 +1207,30 @@ export default {
 
   .config-panel {
     width: 100%;
+    padding: 0 14px 8px;
   }
 
   .config-toolbar {
+    flex-wrap: wrap;
+    padding: 4px 0;
     padding-right: 0 !important;
   }
 
   .config-toolbar-controls {
-    width: 100%;
-    flex-wrap: wrap;
+    flex: 0 1 auto;
+    width: auto;
   }
 
-  .config-select,
   .config-search-input {
-    width: 100%;
     min-width: 0 !important;
+  }
+
+  .unsaved-changes-pill {
+    right: 16px;
+    bottom: 16px;
+    left: 16px;
+    max-width: none;
+    white-space: normal;
   }
 }
 

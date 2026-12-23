@@ -6,8 +6,6 @@ from astrbot.core import logger
 from astrbot.dashboard.async_utils import run_maybe_async
 from astrbot.dashboard.responses import error, ok
 from astrbot.dashboard.schemas import (
-    BatchSessionProviderRequest,
-    BatchSessionServiceRequest,
     SessionGroupRequest,
     SessionRuleRequest,
     UmoListRequest,
@@ -17,7 +15,7 @@ from astrbot.dashboard.services.session_management_service import (
     SessionManagementServiceError,
 )
 
-from .auth import AuthContext, require_dashboard_user, require_scope
+from .auth import AuthContext, ScopeDependency, require_dashboard_user
 
 router = APIRouter(tags=["Sessions"])
 legacy_router = APIRouter(
@@ -27,12 +25,11 @@ legacy_router = APIRouter(
 )
 
 
-def get_service(request: Request) -> SessionManagementService:
+async def get_service(request: Request) -> SessionManagementService:
     return request.app.state.services.sessions
 
 
-async def require_data_scope(request: Request) -> AuthContext:
-    return await require_scope(request, "data")
+require_data_scope = ScopeDependency("data")
 
 
 async def _json_or_empty(request: Request) -> dict:
@@ -72,43 +69,46 @@ async def _run_dashboard_json(
     return await _run(lambda: operation(body), label=label)
 
 
-@router.get("/sessions")
-async def list_sessions(
-    page: int = Query(1),
-    page_size: int = Query(20),
-    search: str = Query(""),
-    message_type: str = Query("all"),
-    platform: str = Query(""),
-    _auth: AuthContext = Depends(require_data_scope),
-    service: SessionManagementService = Depends(get_service),
-):
-    try:
-        return ok(
-            await service.list_all_umos_with_status(
-                page=page,
-                page_size=page_size,
-                search=search.strip(),
-                message_type=message_type,
-                platform=platform,
-            )
-        )
-    except SessionManagementServiceError as exc:
-        return _service_error(exc)
-    except Exception as exc:
-        return _unexpected_error("获取会话状态列表失败", exc)
-
-
 @router.get("/sessions/active-umos")
 async def list_active_umos(
+    platform_id: str = Query(""),
     _auth: AuthContext = Depends(require_data_scope),
     service: SessionManagementService = Depends(get_service),
 ):
     try:
-        return ok(await service.list_active_umos())
+        return ok(await service.list_active_umos(platform_id=platform_id))
     except SessionManagementServiceError as exc:
         return _service_error(exc)
     except Exception as exc:
         return _unexpected_error("获取 UMO 列表失败", exc)
+
+
+@router.get("/sessions/senders")
+async def list_session_senders(
+    search: str = Query("", max_length=512),
+    limit: int = Query(50, ge=1, le=100),
+    page: int = Query(1, ge=1),
+    sender_ids: list[str] | None = Query(None, max_length=100),
+    _auth: AuthContext = Depends(require_data_scope),
+    service: SessionManagementService = Depends(get_service),
+):
+    """Search known senders for ID selection.
+
+    Args:
+        search: Substring matched against sender and session metadata.
+        limit: Maximum number of suggestions per page.
+        page: One-based page of deduplicated suggestions.
+        sender_ids: Resolve the latest record for each exact sender ID.
+        _auth: Authenticated caller with the data scope.
+        service: Session management service.
+
+    Returns:
+        Response envelope containing sender suggestions.
+    """
+    return await _run(
+        lambda: service.list_senders(search, limit, sender_ids, page),
+        label="Failed to list session senders",
+    )
 
 
 @router.get("/sessions/rules")
@@ -133,6 +133,30 @@ async def list_session_rules(
         return _unexpected_error("获取规则列表失败", exc)
 
 
+@router.get("/sessions/overrides")
+async def get_session_overrides(
+    umo: str = Query(..., min_length=1, max_length=512),
+    profile_id: str | None = Query(None, max_length=255),
+    _auth: AuthContext = Depends(require_data_scope),
+    service: SessionManagementService = Depends(get_service),
+):
+    """Read a session's explicit values and inherited profile settings.
+
+    Args:
+        umo: Exact unified message origin.
+        profile_id: Optional profile preview; empty string follows routing.
+        _auth: Authenticated caller with data access.
+        service: Session management service.
+
+    Returns:
+        Session editor data in the standard response envelope.
+    """
+    return await _run(
+        lambda: service.get_session_overrides(umo, profile_id),
+        label="Failed to read session overrides",
+    )
+
+
 @router.post("/sessions/rules")
 async def update_session_rule(
     payload: SessionRuleRequest,
@@ -141,7 +165,7 @@ async def update_session_rule(
 ):
     try:
         return ok(
-            await service.update_session_rule(payload.model_dump(exclude_none=True))
+            await service.update_session_rule(payload.model_dump(exclude_unset=True))
         )
     except SessionManagementServiceError as exc:
         return _service_error(exc)
@@ -165,45 +189,13 @@ async def delete_session_rule(
         return _unexpected_error("删除会话规则失败", exc)
 
 
-@router.patch("/sessions/provider")
-async def update_session_provider(
-    payload: BatchSessionProviderRequest,
-    _auth: AuthContext = Depends(require_data_scope),
-    service: SessionManagementService = Depends(get_service),
-):
-    try:
-        return ok(
-            await service.batch_update_provider(payload.model_dump(exclude_none=True))
-        )
-    except SessionManagementServiceError as exc:
-        return _service_error(exc)
-    except Exception as exc:
-        return _unexpected_error("批量更新 Provider 失败", exc)
-
-
-@router.patch("/sessions/service")
-async def update_session_service(
-    payload: BatchSessionServiceRequest,
-    _auth: AuthContext = Depends(require_data_scope),
-    service: SessionManagementService = Depends(get_service),
-):
-    try:
-        return ok(
-            await service.batch_update_service(payload.model_dump(exclude_none=True))
-        )
-    except SessionManagementServiceError as exc:
-        return _service_error(exc)
-    except Exception as exc:
-        return _unexpected_error("批量更新服务状态失败", exc)
-
-
 @router.get("/session-groups")
 async def list_session_groups(
     _auth: AuthContext = Depends(require_data_scope),
     service: SessionManagementService = Depends(get_service),
 ):
     try:
-        return ok(service.list_groups())
+        return ok(await service.list_groups())
     except SessionManagementServiceError as exc:
         return _service_error(exc)
     except Exception as exc:
@@ -217,7 +209,7 @@ async def create_session_group(
     service: SessionManagementService = Depends(get_service),
 ):
     try:
-        return ok(service.create_group(payload.model_dump(exclude_none=True)))
+        return ok(await service.create_group(payload.model_dump(exclude_none=True)))
     except SessionManagementServiceError as exc:
         return _service_error(exc)
     except Exception as exc:
@@ -233,7 +225,7 @@ async def update_session_group(
 ):
     try:
         body = payload.model_dump(exclude_none=True)
-        return ok(service.update_group({"group_id": group_id, **body}))
+        return ok(await service.update_group({"group_id": group_id, **body}))
     except SessionManagementServiceError as exc:
         return _service_error(exc)
     except Exception as exc:
@@ -247,7 +239,7 @@ async def delete_session_group(
     service: SessionManagementService = Depends(get_service),
 ):
     try:
-        return ok(service.delete_group({"group_id": group_id}))
+        return ok(await service.delete_group({"group_id": group_id}))
     except SessionManagementServiceError as exc:
         return _service_error(exc)
     except Exception as exc:
@@ -317,54 +309,6 @@ async def list_dashboard_active_umos(
     service: SessionManagementService = Depends(get_service),
 ):
     return await _run(service.list_active_umos, label="获取 UMO 列表失败")
-
-
-@legacy_router.get("/list-all-with-status")
-async def list_dashboard_umos_with_status(
-    page: int = Query(1),
-    page_size: int = Query(20),
-    search: str = Query(""),
-    message_type: str = Query("all"),
-    platform: str = Query(""),
-    _username: str = Depends(require_dashboard_user),
-    service: SessionManagementService = Depends(get_service),
-):
-    return await _run(
-        lambda: service.list_all_umos_with_status(
-            page=page,
-            page_size=page_size,
-            search=search.strip(),
-            message_type=message_type,
-            platform=platform,
-        ),
-        label="获取会话状态列表失败",
-    )
-
-
-@legacy_router.post("/batch-update-service")
-async def batch_update_dashboard_session_service(
-    request: Request,
-    _username: str = Depends(require_dashboard_user),
-    service: SessionManagementService = Depends(get_service),
-):
-    return await _run_dashboard_json(
-        request,
-        service.batch_update_service,
-        label="批量更新服务状态失败",
-    )
-
-
-@legacy_router.post("/batch-update-provider")
-async def batch_update_dashboard_session_provider(
-    request: Request,
-    _username: str = Depends(require_dashboard_user),
-    service: SessionManagementService = Depends(get_service),
-):
-    return await _run_dashboard_json(
-        request,
-        service.batch_update_provider,
-        label="批量更新 Provider 失败",
-    )
 
 
 @legacy_router.get("/groups")

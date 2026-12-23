@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import Column, Text, bindparam
+from sqlalchemy import Column, DateTime, Text, bindparam
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from sqlmodel import Field, MetaData, SQLModel, col, func, select, text
@@ -37,8 +37,9 @@ class Document(BaseDocModel, table=True):
     doc_id: str = Field(nullable=False, unique=True)
     text: str = Field(nullable=False)
     metadata_: str | None = Field(default=None, sa_column=Column("metadata", Text))
-    created_at: datetime | None = Field(default=None)
-    updated_at: datetime | None = Field(default=None)
+    # Retain the legacy local timestamps without reinterpreting them as UTC.
+    created_at: datetime | None = Field(default=None, sa_type=DateTime)
+    updated_at: datetime | None = Field(default=None, sa_type=DateTime)
 
 
 class DocumentStorage:
@@ -276,13 +277,22 @@ class DocumentStorage:
 
             return [self._document_to_dict(doc) for doc in documents]
 
-    async def insert_document(self, doc_id: str, text: str, metadata: dict) -> int:
+    async def insert_document(
+        self,
+        doc_id: str,
+        text: str,
+        metadata: dict,
+        *,
+        integer_id: int | None = None,
+    ) -> int:
         """Insert a single document and return its integer ID.
 
         Args:
             doc_id (str): The document ID (UUID string).
             text (str): The document text.
             metadata (dict): The document metadata.
+            integer_id (int | None): Original integer ID when restoring a backup.
+                Defaults to automatic ID allocation for new documents.
 
         Returns:
             int: The integer ID of the inserted document.
@@ -292,6 +302,7 @@ class DocumentStorage:
 
         async with self.get_session() as session, session.begin():
             document = Document(
+                id=integer_id,
                 doc_id=doc_id,
                 text=text,
                 metadata_=json.dumps(metadata),
@@ -327,10 +338,10 @@ class DocumentStorage:
             import json
 
             documents = []
-            for doc_id, text, metadata in zip(doc_ids, texts, metadatas):
+            for doc_id, doc_text, metadata in zip(doc_ids, texts, metadatas):
                 document = Document(
                     doc_id=doc_id,
-                    text=text,
+                    text=doc_text,
                     metadata_=json.dumps(metadata),
                     created_at=datetime.now(),
                     updated_at=datetime.now(),
@@ -381,30 +392,6 @@ class DocumentStorage:
             if document:
                 return self._document_to_dict(document)
             return None
-
-    async def update_document_by_doc_id(self, doc_id: str, new_text: str) -> None:
-        """Update a document by its doc_id.
-
-        Args:
-            doc_id (str): The doc_id.
-            new_text (str): The new text to update the document with.
-
-        """
-        assert self.engine is not None, "Database connection is not initialized."
-
-        async with self.get_session() as session, session.begin():
-            query = select(Document).where(col(Document.doc_id) == doc_id)
-            result = await session.execute(query)
-            document = result.scalar_one_or_none()
-
-            if document:
-                if document.id is not None:
-                    await self._delete_fts_row(session, int(document.id), document.text)
-                document.text = new_text
-                document.updated_at = datetime.now()
-                session.add(document)
-                if document.id is not None:
-                    await self._insert_fts_row(session, int(document.id), new_text)
 
     async def delete_documents(self, metadata_filters: dict) -> None:
         """Delete documents by their metadata filters.
@@ -779,27 +766,6 @@ class DocumentStorage:
             "updated_at": document.updated_at.isoformat()
             if isinstance(document.updated_at, datetime)
             else document.updated_at,
-        }
-
-    async def tuple_to_dict(self, row):
-        """Convert a tuple to a dictionary.
-
-        Args:
-            row (tuple): The row to convert.
-
-        Returns:
-            dict: The converted dictionary.
-
-        Note: This method is kept for backward compatibility but is no longer used internally.
-
-        """
-        return {
-            "id": row[0],
-            "doc_id": row[1],
-            "text": row[2],
-            "metadata": row[3],
-            "created_at": row[4],
-            "updated_at": row[5],
         }
 
     async def close(self) -> None:

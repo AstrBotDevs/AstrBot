@@ -15,16 +15,23 @@ from astrbot.core.dashboard_assets import (
     _extract_package,
     _get_bundled_dist_path,
     _is_dist_compatible,
+    _is_dist_complete,
     _read_dashboard_version,
     _should_use_bundled_dist,
 )
+from astrbot.core.desktop_runtime import is_desktop_managed_backend
 from astrbot.core.repository import GitHubRepository
+from astrbot.core.utils.archive import (
+    replace_dir_with_rollback,
+    staging_dir,
+    verify_zip_archive,
+)
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_data_path,
     get_astrbot_path,
     get_astrbot_temp_path,
 )
-from astrbot.core.utils.io import ensure_dir, remove_dir
+from astrbot.core.utils.io import ensure_dir
 
 from .zip_updater import ReleaseInfo, _RepoZipUpdater
 
@@ -290,9 +297,7 @@ class AstrBotUpdater(_RepoZipUpdater):
             def verify_packages() -> None:
                 for zip_path in (dashboard_zip_path, core_zip_path):
                     with zipfile.ZipFile(zip_path, "r") as archive:
-                        corrupt_member = archive.testzip()
-                    if corrupt_member:
-                        raise ValueError(f"更新包校验失败: {corrupt_member}")
+                        verify_zip_archive(archive)
 
             await asyncio.to_thread(verify_packages)
             await emit_progress(
@@ -313,6 +318,7 @@ class AstrBotUpdater(_RepoZipUpdater):
                 _extract_package,
                 dashboard_zip_path,
                 Path(get_astrbot_data_path()),
+                target_version if len(target_version) != 40 else None,
             )
             await emit_progress(
                 "apply",
@@ -322,13 +328,17 @@ class AstrBotUpdater(_RepoZipUpdater):
             )
 
     async def ensure_dashboard(self) -> Path:
-        """Ensure a complete Dashboard matching the running Core version exists.
+        """Ensure acceptable Dashboard assets exist for the active runtime.
+
+        Desktop-managed runtimes only receive assets matching the running Core.
+        Standalone runtimes retain the legacy offline fallback to a structurally
+        complete ``data/dist`` when a matching package cannot be prepared.
 
         Returns:
             Directory containing the Dashboard assets to serve.
 
         Raises:
-            Exception: If no compatible Dashboard can be prepared.
+            Exception: If no acceptable Dashboard can be prepared.
         """
         data_dist_path = Path(get_astrbot_data_path()) / "dist"
         bundled_dist = _get_bundled_dist_path()
@@ -342,8 +352,20 @@ class AstrBotUpdater(_RepoZipUpdater):
 
         if _should_use_bundled_dist(data_dist_path, VERSION):
             try:
-                remove_dir(str(data_dist_path))
-                shutil.copytree(bundled_dist, data_dist_path)
+                with staging_dir(
+                    data_dist_path.parent,
+                    ".dashboard-stage-",
+                    backup_name="previous-dist",
+                ) as (staging_root, backup_dist):
+                    staged_dist = staging_root / "dist"
+                    shutil.copytree(bundled_dist, staged_dist)
+                    with replace_dir_with_rollback(
+                        staged_dist,
+                        data_dist_path,
+                        backup_dir=backup_dist,
+                        label="Dashboard",
+                    ):
+                        pass
                 return data_dist_path
             except Exception as exc:
                 logger.warning(
@@ -359,10 +381,10 @@ class AstrBotUpdater(_RepoZipUpdater):
                 allow_insecure_ssl_fallback=False,
             )
         except Exception:
-            if (data_dist_path / "index.html").is_file():
+            if not is_desktop_managed_backend() and _is_dist_complete(data_dist_path):
                 logger.warning(
-                    "Using existing Dashboard %s because a compatible package "
-                    "could not be prepared for v%s.",
+                    "Using existing standalone Dashboard %s because a compatible "
+                    "package could not be prepared for v%s.",
                     existing_version or "unknown",
                     VERSION,
                 )

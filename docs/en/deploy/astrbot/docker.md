@@ -26,9 +26,9 @@ sudo docker compose up -d
 > If your network environment is in mainland China, the above command will not pull properly. You may need to modify the compose.yml file and replace `image: soulter/astrbot:latest` with `image: m.daocloud.io/docker.io/soulter/astrbot:latest`.
 :::
 
-::: details Deploy with Agent Sandbox Environment
+::: details Deploy with Agent Sandbox Environment (Legacy Sandbox)
 
-Supports native Python code execution, Shell code execution, and other features.
+Supports native Python code execution, Shell code execution, and other features. This file uses the legacy sandbox setup; see the sandbox guide below for the current setup.
 
 Deployment method:
 
@@ -40,7 +40,7 @@ docker compose -f compose-with-shipyard.yml up -d
 docker pull soulter/shipyard-ship:latest
 ```
 
-For configuration and usage details, see the [Agent Sandbox Environment](/en/use/astrbot-agent-sandbox.md) documentation.
+For configuration and usage details, see the [Agent Sandbox Environment](../../use/astrbot-agent-sandbox.md) documentation.
 :::
 
 
@@ -114,13 +114,45 @@ docker run -itd -p 6185:6185 -p 6199:6199 -e TZ=Asia/Shanghai -v "${PWD}\data:/A
 
 If everything goes well, you will see logs printed by AstrBot.
 
-If there are no errors, you will see a log message similar to `🌈 Dashboard started, accessible at` with several links. Open one of the links to access the AstrBot dashboard.
+If there are no errors, you will see a log message similar to `AstrBot v<version> WebUI is ready` with several links. Open one of the links to access the AstrBot dashboard.
 
 > [!TIP]
 > Since Docker isolates the network environment, you cannot use `localhost` to access the dashboard.
 >
 > New users must use the random password printed in the startup logs to log in for the first time. Use the username shown in the logs (usually `astrbot`) and change the password after first login.
 >
-> If deployed on a cloud server, you need to open ports `6180-6200` and `11451` in the cloud provider's console.
+> If deployed on a cloud server, you need to open the mapped ports in the cloud provider's console.
 
 Next, you need to deploy any messaging platform to use AstrBot on that platform.
+
+## Reset the Dashboard Password
+
+If you forget the dashboard password, you can reset it with the built-in AstrBot CLI inside the container:
+
+```bash
+sudo docker exec -it astrbot astrbot password
+```
+
+The first `astrbot` is the container name; replace it with your actual container name (check with `sudo docker ps`).
+
+Follow the prompt to enter a new password. To also change the username:
+
+```bash
+sudo docker exec -it astrbot astrbot password --username <new-username>
+```
+
+> [!TIP]
+> The new password takes effect after restarting the container: `sudo docker restart astrbot`.
+
+## Configure an HTTP proxy in Docker
+
+Set the HTTP proxy in the WebUI under `Settings → Network → Proxy & Dependency Sources → HTTP Proxy`. AstrBot reaches that address **from inside its own container**, so `http://127.0.0.1:7890` points at the AstrBot container itself rather than the host or another container.
+
+If the proxy runs on the host, or in another container with the port published to the host:
+
+- Mac / Windows (Docker Desktop): `http://host.docker.internal:7890`
+- Linux: `http://172.17.0.1:7890` (replace `172.17.0.1` with your docker0 gateway if it differs)
+
+If AstrBot and the proxy share a Docker network, use the proxy container name, for example `http://clash:7890`.
+
+Clash-style clients commonly use HTTP on `7890` and SOCKS on `7891`. Use `http://` or `socks5://` to match the protocol. Make sure the proxy listens on a host interface reachable from Docker (such as `0.0.0.0` or the Docker gateway interface) rather than only `127.0.0.1` (for a containerized proxy, do not bind the published port as `127.0.0.1:7890:7890`, or other containers cannot reach it via the gateway).
