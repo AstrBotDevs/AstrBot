@@ -339,7 +339,7 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 
 .section-action-btn,
 .project-action-btn {
-  color: var(--chat-muted);
+  color: var(--astrbot-color-muted);
 }
 
 .section-action-btn :deep(svg),
@@ -419,7 +419,7 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 }
 
 .project-chevron {
-  color: var(--chat-muted);
+  color: var(--astrbot-color-muted);
 }
 
 .project-actions,
@@ -481,7 +481,7 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 .project-list-empty,
 .project-session-empty {
   padding: 5px 10px;
-  color: var(--chat-muted);
+  color: var(--astrbot-color-muted);
   font-size: var(--astrbot-font-size-md);
 }
 </style>

@@ -1384,7 +1384,7 @@ function changePage(nextPage: number) {
   --workspace-card: #f5f6f7;
   --workspace-sheet: #f5f6f7;
   --workspace-surface: var(--astrbot-color-surface);
-  --workspace-muted: rgba(var(--v-theme-on-surface), 0.58);
+  --workspace-muted: var(--astrbot-color-subtle);
   --workspace-subtle: rgba(var(--v-theme-on-surface), 0.08);
   min-height: 0;
   overflow: hidden;

@@ -1357,7 +1357,7 @@ const updateDialogPluginLogo = computed(() => {
 .plugin-config-form {
   /* v-card-text padding, published for the fold headers so their hover highlight
      reaches the card edges. */
-  --config-group-inset: 16px;
+  --config-group-inset: var(--astrbot-space-4);
 }
 
 .extension-page {

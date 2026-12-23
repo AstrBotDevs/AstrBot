@@ -511,7 +511,7 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
 
 .config-divider {
   border-color: rgba(0, 0, 0, 0.05);
-  margin: 0px 16px;
+  margin: 0 var(--astrbot-space-4);
 }
 
 .nested-container {

@@ -511,8 +511,8 @@ function getSelectItems(itemMeta) {
 
 .editor-fullscreen-btn {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: var(--astrbot-space-1);
+  right: var(--astrbot-space-1);
   z-index: 10;
   background-color: rgba(0, 0, 0, 0.3);
   border-radius: var(--astrbot-radius-xs);

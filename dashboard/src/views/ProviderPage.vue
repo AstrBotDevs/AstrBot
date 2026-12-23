@@ -770,7 +770,6 @@ async function testSingleProvider(provider) {
 
 <style lang="scss" scoped>
 .provider-page {
-  --provider-surface: var(--astrbot-color-surface);
   --provider-border: rgba(var(--v-theme-on-surface), 0.08);
   height: 100%;
   min-width: 0;
@@ -846,7 +845,7 @@ async function testSingleProvider(provider) {
 .provider-workbench {
   border: 1px solid var(--provider-border);
   border-radius: var(--astrbot-radius-card);
-  background: var(--provider-surface);
+  background: var(--astrbot-color-surface);
   display: grid;
   flex: 1;
   grid-template-columns: minmax(280px, 320px) 1px minmax(0, 1fr);
@@ -876,7 +875,7 @@ async function testSingleProvider(provider) {
 }
 
 .provider-config-header {
-  background: var(--provider-surface);
+  background: var(--astrbot-color-surface);
   display: flex;
   flex-wrap: wrap;
   flex: 0 0 auto;

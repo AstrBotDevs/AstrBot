@@ -749,10 +749,7 @@ onBeforeUnmount(() => {
 
 <style lang="scss" scoped>
 .stats-page {
-  --stats-bg: var(--astrbot-color-background);
-  --stats-surface: var(--astrbot-color-surface);
   --stats-card: #f5f6f7;
-  --stats-text: var(--astrbot-color-on-surface);
   --stats-muted: rgba(var(--v-theme-on-surface), 0.68);
   --stats-subtle: rgba(var(--v-theme-on-surface), 0.56);
   --stats-border: rgba(var(--v-theme-on-surface), 0.1);
@@ -760,7 +757,7 @@ onBeforeUnmount(() => {
   --stats-soft: rgba(var(--v-theme-primary), 0.08);
   --stats-soft-strong: rgba(var(--v-theme-primary), 0.14);
   min-height: 100%;
-  background: var(--stats-bg);
+  background: var(--astrbot-color-background);
 }
 
 .stats-page.is-dark {
@@ -776,7 +773,7 @@ onBeforeUnmount(() => {
   margin: 0 auto;
   padding-left: var(--astrbot-space-3) !important;
   padding-right: var(--astrbot-space-3) !important;
-  color: var(--stats-text);
+  color: var(--astrbot-color-on-surface);
   font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
@@ -994,12 +991,12 @@ onBeforeUnmount(() => {
 .range-switch {
   padding: var(--astrbot-space-1-5);
   border: 1px solid var(--stats-border);
-  background: var(--stats-surface);
+  background: var(--astrbot-color-surface);
 }
 
 .stats-page.is-dark .range-switch {
   border-color: var(--stats-border-strong);
-  background: var(--stats-surface);
+  background: var(--astrbot-color-surface);
 }
 
 .range-chip {
@@ -1086,7 +1083,7 @@ onBeforeUnmount(() => {
 }
 
 .provider-name {
-  color: var(--stats-text);
+  color: var(--astrbot-color-on-surface);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1133,7 +1130,7 @@ onBeforeUnmount(() => {
 .umo-copy-button:hover,
 .umo-conversation-link:hover {
   background: rgba(var(--v-theme-on-surface), 0.07);
-  color: var(--stats-text);
+  color: var(--astrbot-color-on-surface);
 }
 
 .umo-copy-button--copied {

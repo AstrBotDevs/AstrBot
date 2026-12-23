@@ -597,7 +597,6 @@ function showError(error) {
 <style lang="scss" scoped>
 .platform-page {
   --platform-border: rgba(var(--v-theme-on-surface), 0.08);
-  --platform-surface: var(--astrbot-color-surface);
   min-width: 0;
 }
 
@@ -617,7 +616,7 @@ function showError(error) {
 }
 
 .platform-workbench {
-  background: var(--platform-surface);
+  background: var(--astrbot-color-surface);
   border: 1px solid var(--platform-border);
   border-radius: var(--astrbot-radius-xl);
   display: grid;

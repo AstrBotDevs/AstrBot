@@ -304,7 +304,6 @@ function handleSave() {
 <style lang="scss" scoped>
 .project-dialog-card {
     --project-border: rgba(var(--v-theme-on-surface), 0.13);
-    --project-divider: rgba(var(--v-theme-on-surface), 0.09);
     --project-muted: rgba(var(--v-theme-on-surface), 0.64);
     overflow: hidden !important;
     border: 1px solid var(--project-border);

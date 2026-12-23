@@ -983,7 +983,6 @@ function formatDuration(seconds: number) {
 .chat-message-list {
   container: chat-messages / inline-size;
   --chat-border: rgba(var(--v-border-color), 0.16);
-  --chat-muted: rgba(var(--v-theme-on-surface), 0.62);
   color: var(--astrbot-color-on-surface);
 }
 
@@ -1300,14 +1299,14 @@ function formatDuration(seconds: number) {
 }
 
 .tool-call-inline-status {
-  color: var(--chat-muted);
+  color: var(--astrbot-color-muted);
   font-size: var(--astrbot-font-size-sm);
 }
 
 .message-meta {
   gap: var(--astrbot-space-0-5);
   min-height: 24px;
-  color: var(--chat-muted);
+  color: var(--astrbot-color-muted);
   font-size: var(--astrbot-font-size-sm);
 }
 
@@ -1381,7 +1380,7 @@ function formatDuration(seconds: number) {
 }
 
 .stats-row span {
-  color: var(--chat-muted);
+  color: var(--astrbot-color-muted);
 }
 
 .stats-row strong {

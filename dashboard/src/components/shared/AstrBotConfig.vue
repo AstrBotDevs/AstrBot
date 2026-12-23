@@ -564,7 +564,7 @@ function toggleSection() {
   /* The same block in both states: it starts at the container padding and ends a few px
      past it, which is the empty space above the first row of an expanded group. */
   inset: calc(-1 * var(--config-group-inset, 0px)) calc(-1 * var(--config-group-inset, 0px))
-    calc(-1 * (var(--config-group-inset, 0px) + 4px));
+    calc(-1 * (var(--config-group-inset, 0px) + var(--astrbot-space-1)));
   border-radius: var(--config-group-radius, 0px) var(--config-group-radius, 0px) 0 0;
   background-color: transparent;
   pointer-events: none;
@@ -634,15 +634,15 @@ function toggleSection() {
 .nested-container {
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: var(--astrbot-radius-md);
-  padding: var(--astrbot-space-3);
+  padding: var(--config-group-inset);
   margin: var(--astrbot-space-3) 0;
   background-color: rgba(0, 0, 0, 0.02);
   box-shadow: var(--astrbot-shadow-sm);
   /* Publish the padding so nested fold headers can make their hover highlight reach
      the border, and clip that highlight to the rounded corners. */
-  --config-group-inset: 12px;
-  /* Inner radius: the 8px outer radius minus the 1px border. */
-  --config-group-radius: 7px;
+  --config-group-inset: var(--astrbot-space-3);
+  /* The inner radius excludes the border. */
+  --config-group-radius: calc(var(--astrbot-radius-md) - 1px);
   overflow: hidden;
 }
 

@@ -2346,7 +2346,6 @@ async function stopCurrentSession() {
   --chat-session-active-bg: rgba(var(--v-theme-on-surface), 0.05);
   --chat-page-bg: #fdfcfc;
   --chat-border: #f2f2f2;
-  --chat-muted: rgba(var(--v-theme-on-surface), 0.62);
   --chat-section-label: rgba(var(--v-theme-on-surface), 0.48);
   --chat-content-width: 76%;
   --chat-content-max-width: 760px;
@@ -2567,7 +2566,7 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
 }
 
 .chat-sidebar-brand-mode {
-  color: var(--chat-muted);
+  color: var(--astrbot-color-muted);
   font-size: var(--astrbot-font-size-xl);
   font-weight: var(--astrbot-weight-medium);
 }
@@ -2578,7 +2577,7 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
   min-width: 36px;
   background: transparent !important;
   box-shadow: none !important;
-  color: var(--chat-muted);
+  color: var(--astrbot-color-muted);
 }
 
 .chat-sidebar-brand-toggle :deep(.v-btn__overlay) {
@@ -2832,7 +2831,7 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
 }
 
 .session-action-btn {
-  color: var(--chat-muted);
+  color: var(--astrbot-color-muted);
 }
 
 .session-action-btn:hover {
@@ -2988,7 +2987,7 @@ html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar {
 
 .welcome-subtitle {
   margin-top: var(--astrbot-space-2);
-  color: var(--chat-muted);
+  color: var(--astrbot-color-muted);
   font-size: var(--astrbot-font-size-lg);
 }
 

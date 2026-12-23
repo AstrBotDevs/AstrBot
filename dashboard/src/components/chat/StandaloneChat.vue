@@ -588,7 +588,6 @@ function closeImage() {
 
 <style lang="scss" scoped>
 .standalone-chat {
-  --standalone-muted: rgba(var(--v-theme-on-surface), 0.62);
   min-height: 0;
   background: var(--astrbot-color-background);
 }
@@ -690,7 +689,7 @@ function closeImage() {
 }
 
 .tool-call-inline-status {
-  color: var(--standalone-muted);
+  color: var(--astrbot-color-muted);
 }
 
 .image-part {

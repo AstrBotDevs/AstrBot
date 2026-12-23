@@ -226,7 +226,6 @@ const transportOptions = computed(() => [
 <style lang="scss" scoped>
 .chat-settings {
   --settings-border: rgba(var(--v-theme-on-surface), 0.13);
-  --settings-divider: rgba(var(--v-theme-on-surface), 0.09);
   display: grid !important;
   grid-template-columns: 200px minmax(0, 1fr);
   height: 100%;
@@ -239,7 +238,7 @@ const transportOptions = computed(() => [
 
 .settings-sidebar {
   padding: var(--astrbot-space-4) var(--astrbot-space-3);
-  border-right: 1px solid var(--settings-divider);
+  border-right: 1px solid var(--astrbot-color-divider);
 }
 
 .settings-sidebar-header {
@@ -304,7 +303,7 @@ const transportOptions = computed(() => [
   gap: var(--astrbot-space-4-5);
   min-height: 76px;
   padding: var(--astrbot-space-4);
-  border-bottom: 1px solid var(--settings-divider);
+  border-bottom: 1px solid var(--astrbot-color-divider);
 }
 
 .settings-item:last-child {
@@ -345,7 +344,7 @@ const transportOptions = computed(() => [
 
   .settings-sidebar {
     border-right: 0;
-    border-bottom: 1px solid var(--settings-divider);
+    border-bottom: 1px solid var(--astrbot-color-divider);
     padding: var(--astrbot-space-3);
   }
 

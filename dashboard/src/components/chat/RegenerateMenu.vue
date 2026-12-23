@@ -262,11 +262,11 @@ function metadataForProvider(provider: ProviderConfig) {
 
 .regenerate-model-name {
   min-width: 0;
-  color: var(--chat-muted, var(--astrbot-color-muted));
+  color: var(--astrbot-color-muted);
 }
 
 .regenerate-model-icons {
-  color: var(--chat-muted, var(--astrbot-color-muted));
+  color: var(--astrbot-color-muted);
 }
 
 .regenerate-model-icon-badge {
@@ -294,7 +294,7 @@ function metadataForProvider(provider: ProviderConfig) {
 
 .regenerate-empty {
   padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
-  color: var(--chat-muted, var(--astrbot-color-muted));
+  color: var(--astrbot-color-muted);
   font-size: var(--astrbot-font-size-sm);
 }
 </style>
