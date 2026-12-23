@@ -481,7 +481,9 @@ async def test_execute_handoff_skips_renormalize_when_image_urls_prepared(
     "envelope",
     [
         '\n\n<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="exec">payload',
-        "<｜DSML｜tool_calls>payload",
+        'I will check that for you.\n<｜DSML｜tool_calls>\n'
+        '<｜DSML｜invoke name="exec">payload</｜DSML｜invoke></｜DSML｜tool_calls>',
+        'thinking...\n<｜DSML｜invoke name="exec">payload</｜DSML｜invoke>',
     ],
 )
 async def test_execute_handoff_rejects_unparsed_dsml_envelope(envelope, monkeypatch):
@@ -521,13 +523,21 @@ async def test_execute_handoff_rejects_unparsed_dsml_envelope(envelope, monkeypa
 
     assert len(results) == 1
     assert results[0].isError is True
+    assert len(results[0].content) == 1
     text = results[0].content[0].text
     assert "unparsed tool-call envelope" in text
-    assert "payload" not in text
+    assert all("payload" not in block.text for block in results[0].content)
 
 
 @pytest.mark.asyncio
-async def test_execute_handoff_allows_dsml_documentation(monkeypatch):
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "The <｜DSML｜tool_calls> token is valid documentation.",
+        "<｜DSML｜tool_calls> is the token used for tool calls.",
+    ],
+)
+async def test_execute_handoff_allows_dsml_documentation(answer, monkeypatch):
     monkeypatch.setattr(
         "astrbot.core.astr_agent_runtime.tool_executor.AstrAgentContext",
         SimpleNamespace,
@@ -537,9 +547,7 @@ async def test_execute_handoff_allows_dsml_documentation(monkeypatch):
         return "provider-id"
 
     async def _fake_tool_loop_agent(**_kwargs):
-        return SimpleNamespace(
-            completion_text="The <｜DSML｜tool_calls> token is valid documentation."
-        )
+        return SimpleNamespace(completion_text=answer)
 
     context = SimpleNamespace(
         get_current_chat_provider_id=_fake_get_current_chat_provider_id,
@@ -566,7 +574,7 @@ async def test_execute_handoff_allows_dsml_documentation(monkeypatch):
 
     assert len(results) == 1
     assert not results[0].isError
-    assert "valid documentation" in results[0].content[0].text
+    assert results[0].content[0].text == answer
 
 
 @pytest.mark.asyncio
