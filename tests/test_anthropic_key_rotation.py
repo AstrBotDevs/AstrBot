@@ -6,6 +6,7 @@ provider config was ignored even after an authentication failure.
 """
 
 import asyncio
+import inspect
 from types import SimpleNamespace
 
 import pytest
@@ -46,7 +47,9 @@ def _message(text: str = "ok") -> Message:
     )
 
 
-def _make_provider(monkeypatch, behavior, keys=("bad-key", "good-key"), cls=None):
+def _make_provider(
+    monkeypatch, behavior, keys=("bad-key", "good-key"), cls=None, models_behavior=None
+):
     """Create a provider whose fake SDK clients apply ``behavior(api_key)``."""
     created = []
 
@@ -55,16 +58,27 @@ def _make_provider(monkeypatch, behavior, keys=("bad-key", "good-key"), cls=None
             self.kwargs = kwargs
             self.closed = False
             self.messages = SimpleNamespace(create=self._create)
+            self.models = SimpleNamespace(list=self._list)
             created.append(self)
 
         async def close(self):
             self.closed = True
 
-        async def _create(self, **kwargs):
-            result = behavior(self.kwargs["api_key"])
+        @staticmethod
+        async def _resolve(result):
+            if inspect.isawaitable(result):
+                result = await result
             if isinstance(result, Exception):
                 raise result
             return result
+
+        async def _create(self, **kwargs):
+            return await self._resolve(behavior(self.kwargs["api_key"]))
+
+        async def _list(self):
+            if models_behavior is None:
+                return SimpleNamespace(data=[])
+            return await self._resolve(models_behavior(self.kwargs["api_key"]))
 
     monkeypatch.setattr(anthropic_source, "AsyncAnthropic", FakeClient)
     provider_cls = cls or anthropic_source.ProviderAnthropic
@@ -270,3 +284,120 @@ async def test_kimi_code_provider_rotates_keys_like_anthropic(monkeypatch):
     assert response.completion_text == "recovered"
     assert calls == ["sk-qq", "sk-kimi-valid"]
     assert provider.client.kwargs["default_headers"]["X-Api-Key"] == "sk-kimi-valid"
+
+
+@pytest.mark.asyncio
+async def test_failed_client_rebuild_keeps_previous_key_and_client(monkeypatch):
+    """A failed rebuild must not split the stored key from the live client."""
+    provider, _ = _make_provider(monkeypatch, lambda key: _message())
+    old_client = provider.client
+
+    def failing_factory(**kwargs):
+        raise RuntimeError("invalid replacement key")
+
+    monkeypatch.setattr(anthropic_source, "AsyncAnthropic", failing_factory)
+
+    with pytest.raises(RuntimeError, match="invalid replacement key"):
+        provider.set_key("good-key")
+
+    assert provider.chosen_api_key == "bad-key"
+    assert provider.client is old_client
+
+
+@pytest.mark.asyncio
+async def test_concurrent_requests_rotate_with_their_own_failed_key(monkeypatch):
+    """Two overlapping requests reject the same first key exactly once each."""
+    calls = []
+
+    def behavior(key):
+        async def run():
+            await asyncio.sleep(0)  # let both requests overlap on the old client
+            calls.append(key)
+            if key == "bad-key":
+                raise _status_error(AuthenticationError, 401)
+            return _message(f"ok:{key}")
+
+        return run()
+
+    provider, created = _make_provider(monkeypatch, behavior)
+
+    responses = await asyncio.gather(
+        provider._query(
+            {"model": "claude-test", "messages": []}, None, request_max_retries=1
+        ),
+        provider._query(
+            {"model": "claude-test", "messages": []}, None, request_max_retries=1
+        ),
+    )
+
+    assert [r.completion_text for r in responses] == ["ok:good-key"] * 2
+    # Each request drops the key its own attempt used; neither revives it, and
+    # the second request adopts the key the first one already rotated to.
+    assert calls.count("bad-key") == 2
+    assert "bad-key" not in calls[2:]
+    assert provider.chosen_api_key == "good-key"
+    assert len(created) == 2  # initial client + a single shared rebuild
+
+
+@pytest.mark.asyncio
+async def test_replaced_client_closes_only_after_inflight_request_finishes(monkeypatch):
+    release_first = asyncio.Event()
+    first_started = asyncio.Event()
+    state = {"bad_calls": 0}
+
+    def behavior(key):
+        async def run():
+            if key == "bad-key":
+                state["bad_calls"] += 1
+                if state["bad_calls"] == 1:
+                    first_started.set()
+                    await release_first.wait()  # keep the old client busy
+                    return _message("slow-ok")
+                raise _status_error(AuthenticationError, 401)
+            return _message("ok:good-key")
+
+        return run()
+
+    provider, _ = _make_provider(monkeypatch, behavior)
+    old_client = provider.client
+    slow_request = asyncio.create_task(
+        provider._query(
+            {"model": "claude-test", "messages": []}, None, request_max_retries=1
+        )
+    )
+    await first_started.wait()
+
+    # A second request rotates away while the first still uses the old client.
+    response = await provider._query(
+        {"model": "claude-test", "messages": []}, None, request_max_retries=1
+    )
+
+    assert response.completion_text == "ok:good-key"
+    assert not old_client.closed  # in-flight work must not be interrupted
+
+    release_first.set()
+    assert (await slow_request).completion_text == "slow-ok"
+    for _ in range(3):
+        await asyncio.sleep(0)
+    assert old_client.closed  # the last release closes the retired client
+
+
+@pytest.mark.asyncio
+async def test_get_models_rotates_to_remaining_key(monkeypatch):
+    seen = []
+
+    def models_behavior(key):
+        seen.append(key)
+        if key == "bad-key":
+            return _status_error(AuthenticationError, 401)
+        return SimpleNamespace(
+            data=[SimpleNamespace(id="claude-b"), SimpleNamespace(id="claude-a")]
+        )
+
+    provider, _ = _make_provider(
+        monkeypatch, lambda key: _message(), models_behavior=models_behavior
+    )
+
+    assert await provider.get_models() == ["claude-a", "claude-b"]
+    assert seen == ["bad-key", "good-key"]
+    assert provider.chosen_api_key == "good-key"

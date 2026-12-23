@@ -131,6 +131,8 @@ class ProviderAnthropic(Provider):
         self.chosen_api_key: str = ""
         self.api_keys: list = super().get_keys()
         self.chosen_api_key = self.api_keys[0] if len(self.api_keys) > 0 else ""
+        self._client_request_counts: dict[int, int] = {}
+        self._retired_clients: dict[int, Any] = {}
         self._create_client(provider_config, self.chosen_api_key)
 
     def _create_client(self, provider_config: dict, api_key: str) -> None:
@@ -149,9 +151,9 @@ class ProviderAnthropic(Provider):
             # Match older SDK casing to avoid duplicate API key headers.
             name = "X-Api-Key" if name.lower() == "x-api-key" else name
             default_headers[name] = value
-        previous_client = getattr(self, "client", None)
-        self.chosen_api_key = api_key
-        self.client = AsyncAnthropic(
+        # Construct first: if this raises, the previous client and its key
+        # must stay installed so later rotation decisions stay consistent.
+        new_client = AsyncAnthropic(
             api_key=api_key,
             timeout=self.timeout,
             max_retries=0,  # Retry each attempt through the AstrBot request wrapper.
@@ -159,8 +161,40 @@ class ProviderAnthropic(Provider):
             default_headers=default_headers,
             http_client=self._create_http_client(provider_config),
         )
-        if previous_client is not None and previous_client is not self.client:
-            self._close_client_soon(previous_client)
+        previous_client = getattr(self, "client", None)
+        self.chosen_api_key = api_key
+        self.client = new_client
+        if previous_client is not None and previous_client is not new_client:
+            self._retire_client(previous_client)
+
+    def _retire_client(self, client) -> None:
+        """Retire a replaced client without interrupting its in-flight work."""
+        retired = self.__dict__.setdefault("_retired_clients", {})
+        counts = self.__dict__.setdefault("_client_request_counts", {})
+        if counts.get(id(client)):
+            # Another request/stream is still using it; the last release closes it.
+            retired[id(client)] = client
+            return
+        self._close_client_soon(client)
+
+    def _acquire_client(self):
+        """Pin the current client for one attempt and track its key pairing."""
+        client = self.client
+        counts = self.__dict__.setdefault("_client_request_counts", {})
+        counts[id(client)] = counts.get(id(client), 0) + 1
+        return client
+
+    def _release_client(self, client) -> None:
+        """Release one attempt; close the client once retired and unused."""
+        counts = self.__dict__.setdefault("_client_request_counts", {})
+        remaining = counts.get(id(client), 1) - 1
+        if remaining > 0:
+            counts[id(client)] = remaining
+            return
+        counts.pop(id(client), None)
+        retired = self.__dict__.setdefault("_retired_clients", {})
+        if retired.pop(id(client), None) is not None:
+            self._close_client_soon(client)
 
     @staticmethod
     def _close_client_soon(client) -> None:
@@ -192,28 +226,44 @@ class ProviderAnthropic(Provider):
         status_code = getattr(response, "status_code", None)
         return status_code if isinstance(status_code, int) else None
 
-    def _rotate_api_key(self, error: Exception, available_api_keys: list[str]) -> bool:
-        """Drop a rejected key and switch the client to a remaining one.
+    def _rotate_api_key(
+        self,
+        error: Exception,
+        request_key: str,
+        available_api_keys: list[str],
+    ) -> bool:
+        """Drop the key that actually failed and select a remaining one.
 
-        Returns True when another key is ready for a retry. Non-credential
-        errors and an exhausted key pool both leave the error to the caller.
+        ``request_key`` is the key paired with the failed attempt, not whatever
+        the shared provider state points to now: a concurrent request may have
+        already rotated away. Returns True when a retry with another key is
+        ready; non-credential errors and an exhausted pool re-raise instead.
         """
         status_code = self._get_error_status_code(error)
         if status_code not in (401, 403, 429):
             return False
-        failed_key = self.chosen_api_key
-        if failed_key in available_api_keys:
-            available_api_keys.remove(failed_key)
+        if request_key in available_api_keys:
+            available_api_keys.remove(request_key)
         if not available_api_keys:
             return False
-        next_key = random.choice(available_api_keys)
+        current_key = getattr(self, "chosen_api_key", "")
+        if (
+            current_key
+            and current_key != request_key
+            and current_key in available_api_keys
+        ):
+            # A concurrent request already moved the shared client off the
+            # rejected key; adopt it instead of reviving the rejected key.
+            next_key = current_key
+        else:
+            next_key = random.choice(available_api_keys)
+            self.set_key(next_key)
         logger.warning(
             "Anthropic request was rejected (status=%s); retrying with a different "
             "API key. Current key: %s...",
             status_code,
             next_key[:12],
         )
-        self.set_key(next_key)
         return True
 
     def _remaining_api_keys(self) -> list[str]:
@@ -692,25 +742,34 @@ class ProviderAnthropic(Provider):
         """Run one logical request, trying the remaining keys on auth failures."""
         available_api_keys = self._remaining_api_keys()
         while True:
+            # Pin key and client together: a concurrent rotation must not
+            # change which credential this attempt is judged by.
+            request_key = getattr(self, "chosen_api_key", "")
+            request_client = self._acquire_client()
             try:
                 return await self._query_once(
                     payloads,
                     tools,
+                    client=request_client,
                     request_max_retries=request_max_retries,
                     conversation_id=conversation_id,
                 )
             except Exception as error:
-                if not self._rotate_api_key(error, available_api_keys):
+                if not self._rotate_api_key(error, request_key, available_api_keys):
                     raise
+            finally:
+                self._release_client(request_client)
 
     async def _query_once(
         self,
         payloads: dict,
         tools: ToolSet | None,
         *,
+        client=None,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
     ) -> LLMResponse:
+        request_client = client or self.client
         if tools:
             if tool_list := tools.get_func_desc_anthropic_style():
                 payloads["tools"] = tool_list
@@ -748,7 +807,7 @@ class ProviderAnthropic(Provider):
                 self,
                 "Anthropic",
                 extra_body.get("model") or payloads.get("model") or self.get_model(),
-                lambda: self.client.messages.create(
+                lambda: request_client.messages.create(
                     **payloads,
                     stream=False,
                     extra_body=extra_body,
@@ -851,12 +910,15 @@ class ProviderAnthropic(Provider):
         """
         available_api_keys = self._remaining_api_keys()
         while True:
+            request_key = getattr(self, "chosen_api_key", "")
+            request_client = self._acquire_client()
             emitted = False
             try:
                 async with aclosing(
                     self._query_stream_once(
                         payloads,
                         tools,
+                        client=request_client,
                         request_max_retries=request_max_retries,
                         conversation_id=conversation_id,
                     )
@@ -866,17 +928,23 @@ class ProviderAnthropic(Provider):
                         yield response
                 return
             except Exception as error:
-                if emitted or not self._rotate_api_key(error, available_api_keys):
+                if emitted or not self._rotate_api_key(
+                    error, request_key, available_api_keys
+                ):
                     raise
+            finally:
+                self._release_client(request_client)
 
     async def _query_stream_once(
         self,
         payloads: dict,
         tools: ToolSet | None,
         *,
+        client=None,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
     ) -> AsyncGenerator[LLMResponse, None]:
+        request_client = client or self.client
         if tools:
             if tool_list := tools.get_func_desc_anthropic_style():
                 payloads["tools"] = tool_list
@@ -921,7 +989,7 @@ class ProviderAnthropic(Provider):
             self,
             "Anthropic",
             extra_body.get("model") or payloads.get("model") or self.get_model(),
-            lambda: self.client.messages.stream(
+            lambda: request_client.messages.stream(
                 **payloads,
                 extra_body=extra_body,
                 extra_headers=build_conversation_headers(conversation_id),
@@ -1335,20 +1403,38 @@ class ProviderAnthropic(Provider):
         return self.chosen_api_key
 
     async def get_models(self) -> list[str]:
-        models_str = []
-        models = await retry_provider_request(
-            "Anthropic",
-            lambda: self.client.models.list(),
-        )
+        # Model listing shares the chat rotation: a rejected key must not
+        # break the dashboard when another configured key still works.
+        available_api_keys = self._remaining_api_keys()
+        while True:
+            request_key = getattr(self, "chosen_api_key", "")
+            request_client = self._acquire_client()
+            try:
+                models = await retry_provider_request(
+                    "Anthropic",
+                    lambda: request_client.models.list(),
+                )
+                break
+            except Exception as error:
+                if not self._rotate_api_key(error, request_key, available_api_keys):
+                    raise
+            finally:
+                self._release_client(request_client)
         models = sorted(models.data, key=lambda x: x.id)
-        for model in models:
-            models_str.append(model.id)
-        return models_str
+        return [model.id for model in models]
 
     def set_key(self, key: str) -> None:
         # Rebuild the client so the new key is actually used for requests.
         self._create_client(self.provider_config, key)
 
     async def terminate(self):
-        if self.client:
-            await self.client.close()
+        clients = []
+        if getattr(self, "client", None) is not None:
+            clients.append(self.client)
+        clients.extend(getattr(self, "_retired_clients", {}).values())
+        closed: set[int] = set()
+        for client in clients:
+            if id(client) in closed:
+                continue
+            closed.add(id(client))
+            await client.close()
