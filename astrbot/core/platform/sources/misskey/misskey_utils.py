@@ -33,50 +33,6 @@ class FileIDExtractor:
         return None
 
 
-class MessagePayloadBuilder:
-    """构建不同类型消息负载的帮助类（无状态）。"""
-
-    @staticmethod
-    def build_chat_payload(
-        user_id: str,
-        text: str | None,
-        file_id: str | None = None,
-    ) -> dict[str, Any]:
-        payload = {"toUserId": user_id}
-        if text:
-            payload["text"] = text
-        if file_id:
-            payload["fileId"] = file_id
-        return payload
-
-    @staticmethod
-    def build_room_payload(
-        room_id: str,
-        text: str | None,
-        file_id: str | None = None,
-    ) -> dict[str, Any]:
-        payload = {"toRoomId": room_id}
-        if text:
-            payload["text"] = text
-        if file_id:
-            payload["fileId"] = file_id
-        return payload
-
-    @staticmethod
-    def build_note_payload(
-        text: str | None,
-        file_ids: list[str] | None = None,
-        **kwargs,
-    ) -> dict[str, Any]:
-        payload: dict[str, Any] = {}
-        if text:
-            payload["text"] = text
-        if file_ids:
-            payload["fileIds"] = file_ids
-        payload |= kwargs
-        return payload
-
-
 def serialize_message_chain(chain: list[Any]) -> tuple[str, bool]:
     """将消息链序列化为文本字符串"""
     text_parts = []

@@ -1991,56 +1991,6 @@ class PluginManager:
             return False, self.failed_plugin_info
         return True, None
 
-    async def _cleanup_failed_plugin_install(
-        self,
-        dir_name: str,
-        plugin_path: str,
-    ) -> None:
-        plugin = None
-        for star in self.context.get_all_stars():
-            if star.root_dir_name == dir_name:
-                plugin = star
-                break
-
-        if plugin and plugin.name and plugin.module_path:
-            try:
-                await self._terminate_plugin(plugin)
-            except Exception:
-                logger.warning(traceback.format_exc())
-            try:
-                await self._unbind_plugin(plugin.name, plugin.module_path)
-            except Exception:
-                logger.warning(traceback.format_exc())
-
-        if os.path.exists(plugin_path):
-            try:
-                remove_dir(plugin_path)
-                logger.warning(
-                    f"Removed directory for the failed plugin installation: {plugin_path}"
-                )
-            except Exception as e:
-                logger.warning(
-                    "Failed to remove the directory for the failed plugin "
-                    f"installation {plugin_path}: {e!s}",
-                )
-
-        plugin_config_path = os.path.join(
-            self.plugin_config_path,
-            f"{dir_name}_config.json",
-        )
-        if os.path.exists(plugin_config_path):
-            try:
-                os.remove(plugin_config_path)
-                logger.warning(
-                    "Removed configuration for the failed plugin installation: "
-                    f"{plugin_config_path}"
-                )
-            except Exception as e:
-                logger.warning(
-                    "Failed to remove configuration for the failed plugin "
-                    f"installation {plugin_config_path}: {e!s}",
-                )
-
     async def _cleanup_plugin_optional_artifacts(
         self,
         *,

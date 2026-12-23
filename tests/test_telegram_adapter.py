@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 import httpx
 import pytest
 from telegram import Message, MessageEntity, TextQuote
-from telegram.error import NetworkError, TimedOut
+from telegram.error import BadRequest, NetworkError, RetryAfter, TimedOut
 from telegram.ext._utils.networkloop import network_retry_loop
 from telegram.request import HTTPXRequest
 
@@ -24,6 +24,9 @@ from astrbot.core.platform.sources.telegram.tg_adapter import (
 )
 from astrbot.core.platform.sources.telegram.tg_adapter import (
     _TelegramPollingRequest,
+)
+from astrbot.core.platform.sources.telegram.tg_event import (
+    TelegramPlatformEvent as RealTelegramPlatformEvent,
 )
 from tests.fixtures.helpers import (
     NoopAwaitable,
@@ -1230,6 +1233,97 @@ async def test_telegram_foreign_callback_query_is_answered_and_ignored():
 
     query.answer.assert_awaited_once_with()
     adapter.handle_msg.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_telegram_group_stream_keeps_text_across_message_limits():
+    limit = RealTelegramPlatformEvent.MAX_MESSAGE_LENGTH
+    payload = {"chat_id": "-100123", "message_thread_id": "42"}
+    messages: dict[int, str] = {}
+    destinations: list[dict] = []
+
+    async def send_message(*, text, **kwargs):
+        if not text.strip():
+            raise BadRequest("Message text is empty")
+        if len(text) > limit:
+            raise BadRequest("Message_too_long")
+        destinations.append(kwargs)
+        message_id = len(messages) + 1
+        messages[message_id] = text
+        return SimpleNamespace(message_id=message_id)
+
+    async def edit_message_text(*, text, message_id, **kwargs):
+        if len(text) > limit:
+            raise BadRequest("Message_too_long")
+        if messages[message_id] == text and "parse_mode" not in kwargs:
+            raise BadRequest("Message is not modified")
+        messages[message_id] = text
+
+    client = SimpleNamespace(
+        send_message=send_message,
+        edit_message_text=edit_message_text,
+        send_chat_action=AsyncMock(),
+    )
+    event = RealTelegramPlatformEvent(
+        "msg", MagicMock(), MagicMock(), "session", client
+    )
+
+    async def stream(parts):
+        for text in parts:
+            yield MessageChain(chain=[Comp.Plain(text)])
+
+    parts = ["intro", "x" * (limit - 6) + "😀  " + "y" * limit, "tail"]
+    with patch("asyncio.sleep", new_callable=AsyncMock):
+        await event._send_streaming_edit("-100123", "42", payload.copy(), stream(parts))
+        assert messages[1].endswith("😀")
+        assert "".join(messages.values()) == "".join(parts)
+        assert destinations == [payload] * 3
+
+        messages.clear()
+        await event._send_streaming_edit(
+            "-100123", "42", payload.copy(), stream(["a" * (limit - 1) + "Z", "\n"])
+        )
+        assert messages == {1: "a" * (limit - 1) + "Z"}
+
+        messages.clear()
+        html = "**a**\n\n<pre>some code here</pre>"
+        await event._send_streaming_edit(
+            "-100123", "42", payload.copy(), stream([html])
+        )
+        assert messages == {1: html}
+
+
+@pytest.mark.asyncio
+async def test_telegram_group_stream_retries_edits_and_flood_control(monkeypatch):
+    monkeypatch.setenv("PTB_TIMEDELTA", "1")
+    limit = RealTelegramPlatformEvent.MAX_MESSAGE_LENGTH
+    first = "**bold** " + "x" * (limit - 9)
+    client = MagicMock(
+        send_chat_action=AsyncMock(),
+        send_message=AsyncMock(
+            side_effect=[
+                SimpleNamespace(message_id=1),
+                RetryAfter(2),
+                SimpleNamespace(message_id=2),
+            ]
+        ),
+        edit_message_text=AsyncMock(side_effect=[TimedOut(), True, True]),
+    )
+    event = RealTelegramPlatformEvent("msg", MagicMock(), MagicMock(), "group", client)
+
+    async def stream():
+        yield MessageChain(chain=[Comp.Plain(first[:10])])
+        yield MessageChain(chain=[Comp.Plain(first[10:] + "`tail`")])
+
+    with patch("asyncio.sleep", new_callable=AsyncMock) as sleep:
+        await event._send_streaming_edit("-123", None, {"chat_id": "-123"}, stream())
+
+    edits = client.edit_message_text.await_args_list
+    assert edits[0] == edits[1]
+    assert edits[1].kwargs["text"] == "*bold* " + "x" * (limit - 9)
+    assert edits[2].kwargs["text"] == "`tail`"
+    assert all(call.kwargs["parse_mode"] == "MarkdownV2" for call in edits)
+    sleep.assert_any_await(2)
 
 
 @pytest.mark.asyncio
