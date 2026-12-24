@@ -9,6 +9,7 @@ from astrbot.core import logger
 from astrbot.core.config.default import VERSION
 from astrbot.core.desktop_runtime import is_desktop_managed_backend
 from astrbot.core.utils.archive import (
+    path_lock,
     replace_dir_with_rollback,
     safe_extract_zip,
     staging_dir,
@@ -395,9 +396,13 @@ def _extract_package(
     """
     extract_root = Path(extract_path).resolve()
     target_dist = extract_root / "dist"
-    with staging_dir(
-        extract_root, ".dashboard-stage-", backup_name="previous-dist"
-    ) as (staging_root, backup_dist):
+    with (
+        path_lock(extract_root),
+        staging_dir(extract_root, ".dashboard-stage-", backup_name="previous-dist") as (
+            staging_root,
+            backup_dist,
+        ),
+    ):
         with zipfile.ZipFile(zip_path, "r") as archive:
             try:
                 safe_extract_zip(

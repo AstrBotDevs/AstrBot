@@ -20,6 +20,7 @@ from astrbot.core.repository import (
     parse_repository_url,
 )
 from astrbot.core.utils.archive import (
+    is_macos_metadata,
     normalize_zip_entry,
     read_zip_member_bytes,
     replace_dir_with_rollback,
@@ -694,11 +695,17 @@ class _PluginUpdater(_RepoZipUpdater):
             if match and all(
                 name == archive_root or name.startswith(archive_root + "/")
                 for name in entries
+                if not is_macos_metadata(normalize_zip_entry(name))
             ):
                 short_root = f"{match[1]}-{match[2][:8]}"
                 rename_root = (archive_root, short_root)
                 update_dir = str(Path(short_root).joinpath(*root_parts[1:]))
 
-            safe_extract_zip(z, Path(target_dir), rename_root=rename_root)
+            safe_extract_zip(
+                z,
+                Path(target_dir),
+                entry_filter=lambda n: not is_macos_metadata(n),
+                rename_root=rename_root,
+            )
 
         self._finalize_extracted_archive(zip_path, target_dir, update_dir)

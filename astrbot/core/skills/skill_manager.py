@@ -25,6 +25,7 @@ from astrbot.core.resource_settings import (
 )
 from astrbot.core.storage import sp
 from astrbot.core.utils.archive import (
+    is_macos_metadata,
     is_safe_path_component,
     normalize_zip_entry,
     path_lock,
@@ -112,13 +113,6 @@ def _normalize_cached_sandbox_skill_path(
     if ".." in pure_path.parts or pure_path.parts[-len(expected) :] != expected:
         return _default_sandbox_skill_path(directory)
     return str(pure_path)
-
-
-def _is_ignored_zip_entry(name: str) -> bool:
-    parts = PurePosixPath(name).parts
-    if not parts:
-        return True
-    return parts[0] == "__MACOSX" or parts[-1] == ".DS_Store"
 
 
 def _normalize_skill_markdown_path(
@@ -947,7 +941,7 @@ class SkillManager:
                 norm
                 for member in zf.infolist()
                 if (norm := normalize_zip_entry(member))
-                and not _is_ignored_zip_entry(norm)
+                and not is_macos_metadata(norm)
                 and not (member.is_dir() or member.filename.endswith(("/", "\\")))
             ]
 
@@ -969,7 +963,7 @@ class SkillManager:
                 safe_extract_zip(
                     zf,
                     payload_dir,
-                    entry_filter=lambda name: not _is_ignored_zip_entry(name),
+                    entry_filter=lambda name: not is_macos_metadata(name),
                 )
 
                 plan: list[tuple[Path, str, Path]] = []
@@ -1012,12 +1006,8 @@ class SkillManager:
                         "No valid SKILL.md found in any folder of the zip archive."
                     )
 
-                seen_targets: set[str] = set()
-                for _, skill_name, _ in plan:
-                    key = skill_name.casefold()
-                    if key in seen_targets:
-                        raise FileExistsError(f"Skill {skill_name} already exists.")
-                    seen_targets.add(key)
+                if len({name.casefold() for _, name, _ in plan}) != len(plan):
+                    raise ValueError("Duplicate skill name in archive.")
 
                 if not overwrite:
                     conflicts = [
@@ -1035,14 +1025,17 @@ class SkillManager:
                         )
 
                 for _, _, dest in plan:
-                    if (dest.exists() or dest.is_symlink()) and (
-                        dest.is_symlink() or not dest.is_dir()
+                    if (
+                        dest.is_symlink()
+                        or dest.is_junction()
+                        or (dest.exists() and not dest.is_dir())
                     ):
                         raise NotADirectoryError(
                             f"Target path is not a directory: {dest}"
                         )
 
                 missing = object()
+                sp_scope = {"scope": SETTINGS_SCOPE, "scope_id": "global"}
                 with ExitStack() as stack:
                     for src_dir, skill_name, dest_dir in plan:
                         stack.enter_context(
@@ -1059,28 +1052,16 @@ class SkillManager:
                     try:
                         for _, skill_name, _ in plan:
                             ref = ResourceRef("skill", "local", None, skill_name)
-                            prev = sp.get(
-                                ref.key,
-                                missing,
-                                scope=SETTINGS_SCOPE,
-                                scope_id="global",
-                            )
+                            prev = sp.get(ref.key, missing, **sp_scope)
                             saved.append((ref.key, prev))
                             self.save_skill_switch(ref, True)
                     except BaseException:
                         for key, prev in reversed(saved):
                             try:
                                 if prev is missing:
-                                    sp.remove(
-                                        key, scope=SETTINGS_SCOPE, scope_id="global"
-                                    )
+                                    sp.remove(key, **sp_scope)
                                 else:
-                                    sp.put(
-                                        key,
-                                        prev,
-                                        scope=SETTINGS_SCOPE,
-                                        scope_id="global",
-                                    )
+                                    sp.put(key, prev, **sp_scope)
                             except BaseException as exc:
                                 logger.warning(
                                     "Failed to roll back skill switch %s: %s", key, exc
