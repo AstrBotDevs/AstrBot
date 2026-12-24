@@ -175,6 +175,64 @@ def test_provider_context_dicts_preserve_no_save_markers():
     assert sanitized == expected
 
 
+def test_strip_no_save_markers_removes_top_level_and_nested_parts():
+    original = [
+        {"role": "user", "content": "transient", "_no_save": True},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "persisted"},
+                {"type": "text", "text": "temporary", "_no_save": True},
+            ],
+        },
+    ]
+
+    cleaned = Provider._strip_no_save_markers(original)
+
+    assert cleaned == [
+        {"role": "user", "content": "transient"},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "persisted"},
+                {"type": "text", "text": "temporary"},
+            ],
+        },
+    ]
+    assert original[0]["_no_save"] is True
+    assert original[1]["content"][1]["_no_save"] is True
+
+
+def test_sanitize_contexts_preserves_no_save_on_placeholders_and_strips_continuation():
+    from astrbot.core.provider.modalities import sanitize_contexts_by_modalities
+
+    contexts = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}, "_no_save": True},
+                {"type": "audio_url", "audio_url": {"url": "https://example.com/a.wav"}, "_no_save": True},
+            ],
+            "_turn_continuation": True,
+        },
+        {
+            "role": "tool",
+            "content": "secret output",
+            "_no_save": True,
+        },
+    ]
+
+    sanitized, _ = sanitize_contexts_by_modalities(contexts, ["text"])
+
+    assert "_turn_continuation" not in sanitized[0]
+    assert sanitized[0]["content"] == [
+        {"type": "text", "text": "[Image]", "_no_save": True},
+        {"type": "text", "text": "[Audio]", "_no_save": True},
+    ]
+    assert sanitized[1]["role"] == "user"
+    assert sanitized[1]["_no_save"] is True
+
+
 @pytest.mark.asyncio
 async def test_failed_llm_response_preserves_input_for_linked_turn_retry():
     writer = SimpleNamespace(turn_id="turn-1", save_history=AsyncMock())

@@ -287,9 +287,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 )
             )
 
-        for message in context_query:
-            if isinstance(message, dict):
-                message.pop("_no_save", None)
+        context_query = self._strip_no_save_markers(context_query)
 
         if tool_calls_result:
             if isinstance(tool_calls_result, ToolCallsResult):

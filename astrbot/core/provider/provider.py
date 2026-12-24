@@ -336,6 +336,28 @@ class Provider(AbstractProvider):
 
         return dicts
 
+    @staticmethod
+    def _strip_no_save_markers(messages: list[dict]) -> list[dict]:
+        """Return messages with top-level and nested ``_no_save`` markers removed."""
+        cleaned: list[dict] = []
+        for message in messages:
+            if not isinstance(message, dict):
+                cleaned.append(message)
+                continue
+            msg = {k: v for k, v in message.items() if k != "_no_save"}
+            content = msg.get("content")
+            if isinstance(content, list) and any(
+                isinstance(part, dict) and "_no_save" in part for part in content
+            ):
+                msg["content"] = [
+                    {k: v for k, v in part.items() if k != "_no_save"}
+                    if isinstance(part, dict) and "_no_save" in part
+                    else part
+                    for part in content
+                ]
+            cleaned.append(msg)
+        return cleaned
+
     async def test(self, timeout: float = 45.0) -> None:
         # Health checks must fail fast on a single attempt rather than silently
         # retrying against failing or rate-limited upstreams.

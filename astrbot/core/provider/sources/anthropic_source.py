@@ -973,9 +973,7 @@ class ProviderAnthropic(Provider):
         if system_prompt:
             context_query.insert(0, {"role": "system", "content": system_prompt})
 
-        for part in context_query:
-            if "_no_save" in part:
-                del part["_no_save"]
+        context_query = self._strip_no_save_markers(context_query)
 
         # tool calls result
         if tool_calls_result:
@@ -1053,9 +1051,7 @@ class ProviderAnthropic(Provider):
         if system_prompt:
             context_query.insert(0, {"role": "system", "content": system_prompt})
 
-        for part in context_query:
-            if "_no_save" in part:
-                del part["_no_save"]
+        context_query = self._strip_no_save_markers(context_query)
 
         # tool calls result
         if tool_calls_result:
