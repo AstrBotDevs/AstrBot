@@ -832,9 +832,8 @@ class SatoriPlatformAdapter(Platform):
                     elements.append(Plain(text="[JSON卡片]"))
 
             else:
-                # 未知标签，递归处理其内容
-                if child.text and child.text.strip():
-                    elements.append(Plain(text=child.text))
+                # Unknown tag: recurse into it. The recursive call already emits
+                # the tag's own text, so it must not be appended here as well.
                 await self._parse_xml_node(child, elements)
 
             # 处理标签后的文本
