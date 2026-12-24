@@ -243,6 +243,7 @@ async def test_scheduler_uses_event_scope(event, frames, monkeypatch, failure_at
     """
     scheduler = object.__new__(scheduler_module.PipelineScheduler)
     scheduler.ctx = MagicMock()
+    scheduler._bot_loop_guard = MagicMock(is_paused=lambda _: False)
     scheduler.ctx.plugin_manager.context.astrbot_config_mgr._create_message_config.return_value = (
         {},
         frozenset(),

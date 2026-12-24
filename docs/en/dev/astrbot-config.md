@@ -25,6 +25,12 @@ The default AstrBot configuration is as follows:
             "count": 30,
             "strategy": "stall" // stall, discard
         },
+        "bot_loop_guard": {
+            "enable": false,
+            "time": 120,
+            "count": 8,
+            "cooldown": 300
+        },
         "reply_prefix": "",
         "forward_threshold": 1500,
         "enable_id_white_list": true,
@@ -308,6 +314,17 @@ The setting also rewrites the session identifier of group messages, but **only o
 #### `platform_settings.rate_limit`
 
 Strategy when message rate exceeds limits. `time` is the window, `count` is the number of messages, and `strategy` is the limit strategy. `stall` means wait, `discard` means drop.
+
+#### `platform_settings.bot_loop_guard`
+
+Stops two bots in a group from replying to each other forever.
+
+- `enable`: Whether to enable the guard. Default is `false`.
+- `time`: Length of the detection window in seconds. Default is `120`.
+- `count`: Number of replies to one sender within the window that triggers the guard. Default is `8`. A `time` or `count` of `0` or less disables the guard.
+- `cooldown`: How long to ignore that sender in seconds. Default is `300`.
+
+Many platforms do not mark messages that come from bots, so the guard counts the replies AstrBot sends to each sender in each group session. During the cooldown, AstrBot drops all messages from that sender in that session, including commands and messages for plugins. Other members are not affected. The guard does not apply to AstrBot admins or private chats.
 
 #### `platform_settings.reply_prefix`
 

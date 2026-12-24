@@ -25,6 +25,12 @@ AstrBot 默认配置如下：
             "count": 30,
             "strategy": "stall" // stall, discard
         },
+        "bot_loop_guard": {
+            "enable": false,
+            "time": 120,
+            "count": 8,
+            "cooldown": 300
+        },
         "reply_prefix": "",
         "forward_threshold": 1500,
         "enable_id_white_list": true,
@@ -308,6 +314,17 @@ AstrBot 默认配置如下：
 #### `platform_settings.rate_limit`
 
 当消息速率超过限制时的处理策略。`time` 为时间窗口，`count` 为消息数量，`strategy` 为限制策略。`stall` 为等待，`discard` 为丢弃。
+
+#### `platform_settings.bot_loop_guard`
+
+防止群聊中两个机器人无限互相回复。
+
+- `enable`: 是否启用保护。默认为 `false`。
+- `time`: 检测时间窗口，单位为秒。默认为 `120`。
+- `count`: 在时间窗口内对同一发送者的回复达到多少次时触发保护。默认为 `8`。`time` 或 `count` 小于等于 `0` 时不启用保护。
+- `cooldown`: 触发后忽略该发送者的时长，单位为秒。默认为 `300`。
+
+许多平台不会标记来自机器人的消息，因此该保护按群聊会话统计 AstrBot 对每个发送者的回复次数。冷却期间，AstrBot 会丢弃该发送者在此会话中的所有消息，包括指令和交给插件处理的消息，其他成员不受影响。该保护不适用于 AstrBot 管理员和私聊。
 
 #### `platform_settings.reply_prefix`
 

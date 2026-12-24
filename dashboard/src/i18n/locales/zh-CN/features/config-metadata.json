@@ -1088,6 +1088,21 @@
           "strategy": {
             "description": "速率限制策略"
           }
+        },
+        "bot_loop_guard": {
+          "enable": {
+            "description": "启用机器人循环回复保护",
+            "hint": "防止群聊中两个机器人无限互相回复。对同一发送者的回复过于频繁时，暂时忽略该发送者在此会话中的消息。管理员不受影响。"
+          },
+          "time": {
+            "description": "循环检测时间窗口(秒)"
+          },
+          "count": {
+            "description": "窗口内对同一发送者的最大回复次数"
+          },
+          "cooldown": {
+            "description": "触发后忽略该发送者的时长(秒)"
+          }
         }
       }
     },

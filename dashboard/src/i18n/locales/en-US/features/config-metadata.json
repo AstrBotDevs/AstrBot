@@ -1064,6 +1064,21 @@
           "strategy": {
             "description": "Rate Limit Strategy"
           }
+        },
+        "bot_loop_guard": {
+          "enable": {
+            "description": "Enable Bot Loop Guard",
+            "hint": "Stops two bots in a group from replying to each other forever. When AstrBot replies to one sender too often, it ignores that sender in the session for a while. Admins are not affected."
+          },
+          "time": {
+            "description": "Loop Detection Window (seconds)"
+          },
+          "count": {
+            "description": "Maximum Replies to One Sender per Window"
+          },
+          "cooldown": {
+            "description": "Ignore Duration After Trigger (seconds)"
+          }
         }
       }
     },
