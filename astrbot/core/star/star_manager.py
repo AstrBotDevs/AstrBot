@@ -341,16 +341,25 @@ class PluginManager:
                 logger.warning(
                     "Cannot inspect plugin directory candidate %s: %r", directory, exc
                 )
-                modules.append({"pname": name, "inspection_error": exc})
+                modules.append(
+                    {"pname": name, "inspection_error": exc, "error_path": directory}
+                )
                 continue
             # Only a missing entry permits falling back to the legacy name.
             for entry in ("main", name):
+                entry_path = directory / f"{entry}.py"
                 try:
-                    (directory / f"{entry}.py").stat()
+                    entry_path.stat()
                 except FileNotFoundError:
                     continue
                 except OSError as exc:
-                    modules.append({"pname": name, "discovery_error": exc})
+                    modules.append(
+                        {
+                            "pname": name,
+                            "discovery_error": exc,
+                            "error_path": entry_path,
+                        }
+                    )
                     break
                 modules.append(
                     {
@@ -422,7 +431,11 @@ class PluginManager:
                     f"{namespace}.{name}.{name}",
                 ):
                     continue
-                message = f"Plugin discovery failed for {name}: {type(error).__name__}: {error}"
+                kind = "directory" if "inspection_error" in module else "entry"
+                message = (
+                    f"Plugin discovery failed while checking {kind} {module['error_path']}: "
+                    f"{type(error).__name__}: {error}"
+                )
                 logger.error(message)
                 self.failed_plugin_dict[name] = _PluginDiscoveryFailure(
                     name=name,

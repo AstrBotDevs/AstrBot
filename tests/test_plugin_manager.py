@@ -1742,7 +1742,8 @@ def discovery_plugins(plugin_manager_pm, resource_preferences, monkeypatch, tmp_
     def check_access(method):
         def checked(path, *args, **kwargs):
             if path in errors:
-                raise errors[path](str(path))
+                # Discovery must identify the failing path even if the OS omits it.
+                raise errors[path]("Access denied")
             return method(path, *args, **kwargs)
 
         return checked
@@ -1761,10 +1762,13 @@ async def test_rescan_expires_only_stale_plugin_discovery_failures(discovery_plu
     builtin = Path(pm.reserved_plugin_path) / "builtin"
     for directory in (store / "first", store / "second", builtin):
         directory.mkdir(parents=True)
-        errors[directory / "main.py"] = PermissionError
+        errors[directory / f"{directory.name}.py"] = PermissionError
     pm.failed_plugin_dict["unrelated"] = {"error": "Import failed"}
     assert not (await pm.load())[0]
     assert set(pm.failed_plugin_dict) == {"first", "second", "builtin", "unrelated"}
+    assert (
+        str(store / "second" / "second.py") in pm.failed_plugin_dict["second"]["error"]
+    )
 
     errors.clear()
     success, error = await pm.reload_failed_plugin("first")
@@ -1826,7 +1830,8 @@ async def test_plugin_discovery_failure_is_isolated_and_retryable(
     user_path = f"data.plugins.{healthy.name}.{healthy.name}"
     user = star_manager_module.star_map[user_path]
     assert not (await pm.reload_failed_plugin(blocked.name))[0]
-    assert "PermissionError" in pm.failed_plugin_dict[blocked.name]["error"]
+    message = pm.failed_plugin_dict[blocked.name]["error"]
+    assert "PermissionError" in message and str(blocked / "main.py") in message
 
     errors.clear()
     _write_requirements(blocked)
