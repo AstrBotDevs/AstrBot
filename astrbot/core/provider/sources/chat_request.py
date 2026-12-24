@@ -52,6 +52,7 @@ async def chat_request[T](
     conversation_id: str | None,
     max_attempts: int | None,
     streaming: bool = False,
+    retry_rate_limits: bool = True,
 ) -> AsyncIterator[tuple[T, ChatAttempt]]:
     """Track each attempt, including failed opens and interrupted streams.
 
@@ -63,6 +64,8 @@ async def chat_request[T](
         conversation_id: Explicit conversation attribution when provided.
         max_attempts: Transport retry limit.
         streaming: Whether to close the returned stream when the consumer exits.
+        retry_rate_limits: Whether HTTP 429 may be retried in place. Adapters
+            with spare API keys disable this so rate limits rotate immediately.
 
     Yields:
         The SDK response and its record for the adapter to fill from usage metadata.
@@ -122,6 +125,9 @@ async def chat_request[T](
             db_helper.chat_usage_writer.enqueue(record)
 
     async with retry_provider_request_context(
-        label, attempt, max_attempts=max_attempts
+        label,
+        attempt,
+        max_attempts=max_attempts,
+        retry_rate_limits=retry_rate_limits,
     ) as result:
         yield result

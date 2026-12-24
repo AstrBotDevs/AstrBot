@@ -165,14 +165,22 @@ class ProviderAnthropic(Provider):
             default_headers[name] = value
         # Construct first: if this raises, the previous client and its key
         # must stay installed so later rotation decisions stay consistent.
-        new_client = AsyncAnthropic(
-            api_key=api_key,
-            timeout=self.timeout,
-            max_retries=0,  # Retry each attempt through the AstrBot request wrapper.
-            base_url=self.base_url,
-            default_headers=default_headers,
-            http_client=self._create_http_client(provider_config),
-        )
+        http_client = self._create_http_client(provider_config)
+        try:
+            new_client = AsyncAnthropic(
+                api_key=api_key,
+                timeout=self.timeout,
+                max_retries=0,  # Retry each attempt through the AstrBot request wrapper.
+                base_url=self.base_url,
+                default_headers=default_headers,
+                http_client=http_client,
+            )
+        except Exception:
+            # A proxy HTTP client built for a failed construction must not
+            # leak its connections; the previous client stays installed.
+            if http_client is not None:
+                self._close_client_soon(http_client)
+            raise
         previous_client = getattr(self, "client", None)
         self.chosen_api_key = api_key
         self.client = new_client
@@ -218,21 +226,23 @@ class ProviderAnthropic(Provider):
             self._close_client_soon(client)
 
     def _close_client_soon(self, client) -> None:
-        """Close a replaced SDK client without making set_key asynchronous."""
+        """Close a replaced SDK/HTTP client without making set_key asynchronous."""
+        close = getattr(client, "close", None) or getattr(client, "aclose", None)
+        if close is None:
+            return
 
         async def _close() -> None:
             try:
-                await client.close()
+                await close()
             except Exception as e:  # noqa: BLE001
                 logger.debug(f"Failed to close replaced Anthropic client: {e}")
 
-        close = getattr(client, "close", None)
-        if close is None:
-            return
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            # No running loop (e.g. synchronous setup code): drop the reference.
+            # No running loop (synchronous setup code): keep the client on the
+            # retired list so terminate() closes it instead of leaking it.
+            self.__dict__.setdefault("_retired_clients", {})[id(client)] = client
             return
         # Keep a strong reference so the close is not garbage-collected early.
         tasks = self.__dict__.setdefault("_close_tasks", set())
@@ -774,6 +784,9 @@ class ProviderAnthropic(Provider):
             # change which credential this attempt is judged by.
             request_key = getattr(self, "chosen_api_key", "")
             request_client = self._acquire_client()
+            # With a spare key available, rotate on 429 immediately instead of
+            # backing off and retrying the same throttled key in place.
+            retry_rate_limits = len(available_api_keys) <= 1
             try:
                 return await self._query_once(
                     payloads,
@@ -781,6 +794,7 @@ class ProviderAnthropic(Provider):
                     client=request_client,
                     request_max_retries=request_max_retries,
                     conversation_id=conversation_id,
+                    retry_rate_limits=retry_rate_limits,
                 )
             except Exception as error:
                 if not self._rotate_api_key(error, request_key, available_api_keys):
@@ -796,6 +810,7 @@ class ProviderAnthropic(Provider):
         client=None,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        retry_rate_limits: bool = True,
     ) -> LLMResponse:
         request_client = client or self.client
         if tools:
@@ -843,6 +858,7 @@ class ProviderAnthropic(Provider):
                 ),
                 conversation_id=conversation_id,
                 max_attempts=request_max_retries,
+                retry_rate_limits=retry_rate_limits,
             ) as (completion, request):
                 if isinstance(completion, Message) and completion.usage is not None:
                     request.usage = self._extract_usage(completion.usage)
@@ -965,6 +981,7 @@ class ProviderAnthropic(Provider):
         while True:
             request_key = getattr(self, "chosen_api_key", "")
             request_client = self._acquire_client()
+            retry_rate_limits = len(available_api_keys) <= 1
             emitted = False
             try:
                 async with aclosing(
@@ -974,6 +991,7 @@ class ProviderAnthropic(Provider):
                         client=request_client,
                         request_max_retries=request_max_retries,
                         conversation_id=conversation_id,
+                        retry_rate_limits=retry_rate_limits,
                     )
                 ) as responses:
                     async for response in responses:
@@ -996,6 +1014,7 @@ class ProviderAnthropic(Provider):
         client=None,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        retry_rate_limits: bool = True,
     ) -> AsyncGenerator[LLMResponse, None]:
         request_client = client or self.client
         if tools:
@@ -1056,6 +1075,7 @@ class ProviderAnthropic(Provider):
             conversation_id=conversation_id,
             max_attempts=request_max_retries,
             streaming=True,
+            retry_rate_limits=retry_rate_limits,
         ) as (stream, request):
             async for event in stream:
                 if event.type == "message_start":
@@ -1524,7 +1544,9 @@ class ProviderAnthropic(Provider):
             if id(client) in closed:
                 continue
             closed.add(id(client))
-            await client.close()
+            close = getattr(client, "close", None) or getattr(client, "aclose", None)
+            if close is not None:
+                await close()
         # Drain scheduled closes too, so replaced clients are not left open
         # when the provider is shut down right after a rotation.
         pending = [

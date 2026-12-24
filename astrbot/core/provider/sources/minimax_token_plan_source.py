@@ -43,20 +43,25 @@ class ProviderMiniMaxTokenPlan(ProviderAnthropic):
 
     async def get_models(self) -> list[str]:
         """Dynamically fetch available models from the MiniMax API."""
-        key = self.chosen_api_key
-        if not key:
+        # MiniMax uses a plain HTTP call here, but rejected keys still rotate
+        # through the same pool as chat requests.
+        available_api_keys = self._remaining_api_keys()
+        if not available_api_keys:
             logger.warning("No API key configured for MiniMax Token Plan.")
             return []
-        try:
-            async with httpx.AsyncClient(headers=self.request_headers) as client:
-                resp = await client.get(
-                    "https://api.minimaxi.com/v1/models",
-                    headers={"Authorization": f"Bearer {key}"},
-                    timeout=10,
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                return [m["id"] for m in data.get("data", [])]
-        except Exception as e:
-            logger.error(f"Failed to fetch MiniMax model list: {e}")
-            return []
+        while True:
+            request_key = getattr(self, "chosen_api_key", "")
+            try:
+                async with httpx.AsyncClient(headers=self.request_headers) as client:
+                    resp = await client.get(
+                        "https://api.minimaxi.com/v1/models",
+                        headers={"Authorization": f"Bearer {request_key}"},
+                        timeout=10,
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                    return [m["id"] for m in data.get("data", [])]
+            except Exception as e:
+                if not self._rotate_api_key(e, request_key, available_api_keys):
+                    logger.error(f"Failed to fetch MiniMax model list: {e}")
+                    return []

@@ -17,17 +17,26 @@ from anthropic import (
     RateLimitError,
 )
 from anthropic import _base_client as anthropic_base_client
-from anthropic.types import Message, TextBlock, Usage
+from anthropic.types import Message, MessageDeltaUsage, TextBlock, Usage
 
 import astrbot.core.provider.sources.anthropic_source as anthropic_source
 import astrbot.core.provider.sources.kimi_code_source as kimi_code_source
 import astrbot.core.provider.sources.minimax_token_plan_source as minimax_source
 import astrbot.core.provider.sources.xiaomi_token_plan_source as xiaomi_source
+from astrbot.core import db_helper
 from astrbot.core.provider.entities import LLMResponse
 
 sdk_httpx = getattr(
     anthropic_base_client, "httpx", getattr(anthropic_base_client, "httpx2", None)
 )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_usage_writer(monkeypatch):
+    """Keep request accounting away from the global sqlite writer."""
+    monkeypatch.setattr(
+        db_helper, "chat_usage_writer", SimpleNamespace(enqueue=lambda record: None)
+    )
 
 
 def _status_error(exc_type, status_code: int):
@@ -47,6 +56,35 @@ def _message(text: str = "ok") -> Message:
         type="message",
         usage=Usage(input_tokens=1, output_tokens=1),
     )
+
+
+def _sse_events(text: str) -> list[SimpleNamespace]:
+    """Minimal raw-SSE event sequence accepted by the real stream parser."""
+    return [
+        SimpleNamespace(
+            type="message_start",
+            message=SimpleNamespace(
+                id="msg_stream", usage=Usage(input_tokens=1, output_tokens=1)
+            ),
+        ),
+        SimpleNamespace(
+            type="content_block_start",
+            index=0,
+            content_block=SimpleNamespace(type="text"),
+        ),
+        SimpleNamespace(
+            type="content_block_delta",
+            index=0,
+            delta=SimpleNamespace(type="text_delta", text=text),
+        ),
+        SimpleNamespace(type="content_block_stop", index=0),
+        SimpleNamespace(
+            type="message_delta",
+            delta=SimpleNamespace(stop_reason="end_turn"),
+            usage=MessageDeltaUsage(output_tokens=1),
+        ),
+        SimpleNamespace(type="message_stop"),
+    ]
 
 
 def _make_provider(
@@ -80,7 +118,11 @@ def _make_provider(
             return result
 
         async def _create(self, **kwargs):
-            return await self._resolve(behavior(self.kwargs["api_key"]))
+            if "stream" in inspect.signature(behavior).parameters:
+                result = behavior(self.kwargs["api_key"], stream=kwargs.get("stream"))
+            else:
+                result = behavior(self.kwargs["api_key"])
+            return await self._resolve(result)
 
         async def _list(self):
             if models_behavior is None:
@@ -211,23 +253,21 @@ async def test_query_with_single_key_does_not_rebuild_client(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_query_stream_rotates_key_before_first_chunk(monkeypatch):
-    provider, _ = _make_provider(monkeypatch, lambda key: _message())
+    """Real SSE parsing path: a rejected key is swapped before any chunk."""
     seen = []
 
-    def fake_stream_once(payloads, tools, **kwargs):
-        key = provider.chosen_api_key
+    def behavior(key, stream=False):
         seen.append(key)
+        if key == "bad-key":
+            return _status_error(AuthenticationError, 401)
 
-        async def gen():
-            if key == "bad-key":
-                raise _status_error(AuthenticationError, 401)
-            yield LLMResponse(
-                role="assistant", completion_text="recovered", is_chunk=False
-            )
+        async def events():
+            for event in _sse_events("recovered"):
+                yield event
 
-        return gen()
+        return events()
 
-    monkeypatch.setattr(provider, "_query_stream_once", fake_stream_once)
+    provider, _ = _make_provider(monkeypatch, behavior)
 
     responses = [
         response
@@ -243,19 +283,20 @@ async def test_query_stream_rotates_key_before_first_chunk(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_query_stream_never_replays_partial_answer_with_new_key(monkeypatch):
-    provider, _ = _make_provider(monkeypatch, lambda key: _message())
+    """A mid-stream failure after a text chunk must not rotate and replay."""
     seen = []
 
-    def fake_stream_once(payloads, tools, **kwargs):
-        seen.append(provider.chosen_api_key)
+    def behavior(key, stream=False):
+        seen.append(key)
 
-        async def gen():
-            yield LLMResponse(role="assistant", completion_text="part", is_chunk=True)
+        async def events():
+            for event in _sse_events("part")[:3]:  # includes one text_delta chunk
+                yield event
             raise _status_error(AuthenticationError, 401)
 
-        return gen()
+        return events()
 
-    monkeypatch.setattr(provider, "_query_stream_once", fake_stream_once)
+    provider, _ = _make_provider(monkeypatch, behavior)
 
     with pytest.raises(AuthenticationError):
         async for _ in provider._query_stream(
@@ -598,3 +639,135 @@ async def test_concurrent_adopt_with_three_keys_rebuilds_only_once(monkeypatch):
     assert all(r.completion_text.startswith("ok:") for r in responses)
     assert provider.chosen_api_key in {"good-key", "third-key"}
     assert len(created) == 2  # initial client + one shared rotation, no extra rebuild
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_rotates_immediately_with_spare_key(monkeypatch):
+    """With a spare key, 429 must not burn the in-place retry budget first."""
+    calls = []
+
+    def behavior(key):
+        calls.append(key)
+        if key == "bad-key":
+            return _status_error(RateLimitError, 429)
+        return _message("recovered")
+
+    provider, _ = _make_provider(monkeypatch, behavior)
+
+    # No explicit retry cap: the in-place default is 5 attempts. Rotation must
+    # happen after the first 429 instead of retrying the throttled key.
+    response = await provider._query({"model": "claude-test", "messages": []}, None)
+
+    assert response.completion_text == "recovered"
+    assert calls == ["bad-key", "good-key"]
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_single_key_still_retries_in_place(monkeypatch):
+    """Single-key providers keep the original in-place 429 backoff behavior."""
+    calls = []
+
+    def behavior(key):
+        calls.append(key)
+        if len(calls) < 3:
+            return _status_error(RateLimitError, 429)
+        return _message("recovered")
+
+    provider, _ = _make_provider(monkeypatch, behavior, keys=["only-key"])
+
+    response = await provider._query({"model": "claude-test", "messages": []}, None)
+
+    assert response.completion_text == "recovered"
+    assert len(calls) == 3  # retried the same key in place instead of rotating
+    assert provider.chosen_api_key == "only-key"
+
+
+@pytest.mark.asyncio
+async def test_minimax_get_models_rotates_keys(monkeypatch):
+    """MiniMax's own HTTP model listing also follows rejected-key rotation."""
+
+    class FakeResponse:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                request = minimax_source.httpx.Request(
+                    "GET", "https://api.minimaxi.com/v1/models"
+                )
+                response = minimax_source.httpx.Response(
+                    self.status_code, request=request
+                )
+                raise minimax_source.httpx.HTTPStatusError(
+                    "rejected", request=request, response=response
+                )
+
+        def json(self):
+            return self._payload
+
+    class FakeAsyncClient:
+        def __init__(self, headers=None):
+            self.headers = headers
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, headers=None, timeout=None):
+            if headers["Authorization"] == "Bearer bad-key":
+                return FakeResponse(401, {})
+            return FakeResponse(200, {"data": [{"id": "MiniMax-M3"}]})
+
+    monkeypatch.setattr(minimax_source.httpx, "AsyncClient", FakeAsyncClient)
+    provider, _ = _make_provider(
+        monkeypatch, lambda key: _message(), cls=minimax_source.ProviderMiniMaxTokenPlan
+    )
+
+    assert await provider.get_models() == ["MiniMax-M3"]
+    assert provider.chosen_api_key == "good-key"
+
+
+@pytest.mark.asyncio
+async def test_failed_construction_closes_proxy_http_client(monkeypatch):
+    """A failed SDK construction must not leak a freshly built proxy client."""
+    provider, _ = _make_provider(monkeypatch, lambda key: _message())
+    old_client = provider.client
+    closed = []
+
+    class FakeHttpClient:
+        async def aclose(self):
+            closed.append(True)
+
+    monkeypatch.setattr(
+        anthropic_source.ProviderAnthropic,
+        "_create_http_client",
+        lambda self, config: FakeHttpClient(),
+    )
+
+    def failing_factory(**kwargs):
+        raise RuntimeError("construction failed")
+
+    monkeypatch.setattr(anthropic_source, "AsyncAnthropic", failing_factory)
+
+    with pytest.raises(RuntimeError, match="construction failed"):
+        provider.set_key("good-key")
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+    assert closed == [True]
+    assert provider.client is old_client
+    assert provider.chosen_api_key == "bad-key"
+
+
+def test_set_key_without_running_loop_retires_client_for_terminate(monkeypatch):
+    """Synchronous set_key must not drop the old client without closing it."""
+    provider, _ = _make_provider(monkeypatch, lambda key: _message())
+    old_client = provider.client
+
+    provider.set_key("good-key")
+
+    # No running loop here: the old client is kept for terminate(), not dropped.
+    assert provider._retired_clients.get(id(old_client)) is old_client
