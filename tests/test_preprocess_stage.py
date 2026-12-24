@@ -3,6 +3,7 @@ import base64
 import wave
 from io import BytesIO
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
@@ -10,6 +11,7 @@ import pytest_asyncio
 from astrbot.core.message.components import Image, Plain, Record, Reply
 from astrbot.core.pipeline.preprocess_stage import stage as preprocess_stage
 from astrbot.core.pipeline.preprocess_stage.stage import PreProcessStage
+from astrbot.core.pipeline.scheduler import PipelineScheduler
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.utils import media_utils
 
@@ -28,6 +30,9 @@ class FakeEvent:
 
     def get_messages(self):
         return self.message_obj.message
+
+    def get_message_str(self):
+        return self.message_str
 
     track_temporary_local_file = AstrMessageEvent.track_temporary_local_file
     untrack_temporary_local_file = AstrMessageEvent.untrack_temporary_local_file
@@ -239,7 +244,13 @@ async def test_preprocess_stt_does_not_log_transcription(tmp_path, caplog):
         return "private transcription"
 
     provider = SimpleNamespace(get_text=get_text)
-    config = {"provider_stt_settings": {"enable": True, "provider_id": "stt"}}
+    config = {
+        "provider_stt_settings": {"enable": True, "provider_id": "stt"},
+        "content_safety": {
+            "internal_keywords": {"enable": False, "extra_keywords": []},
+            "baidu_aip": {"enable": False},
+        },
+    }
 
     async def get_using_stt_provider_async(_umo):
         return provider
@@ -297,3 +308,49 @@ async def test_preprocess_stt_propagates_cancellation(tmp_path):
 
     with pytest.raises(asyncio.CancelledError):
         await stage.process(event)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("quoted", [False, True])
+async def test_unsafe_speech_is_refused_before_later_stages(tmp_path, quoted):
+    audio_path = tmp_path / "voice.wav"
+    with wave.open(str(audio_path), "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(16000)
+        wav_file.writeframes(b"\x00\x00" * 160)
+
+    provider = SimpleNamespace(get_text=AsyncMock(return_value="blocked speech"))
+    config = {
+        "provider_stt_settings": {"enable": True, "provider_id": "stt"},
+        "content_safety": {
+            "internal_keywords": {"enable": True, "extra_keywords": ["blocked"]},
+            "baidu_aip": {"enable": False},
+        },
+    }
+    context = SimpleNamespace(
+        get_config=lambda **_: config,
+        get_using_stt_provider_async=AsyncMock(return_value=provider),
+    )
+    stage = PreProcessStage()
+    await stage.initialize(
+        SimpleNamespace(
+            astrbot_config=config,
+            plugin_manager=SimpleNamespace(context=context),
+        )
+    )
+    record = Record(file=str(audio_path))
+    event = FakeEvent([Reply(id="1", chain=[record])] if quoted else [record])
+    event.is_at_or_wake_command = True
+    event.send = AsyncMock()
+    event.stop_event = Mock()
+    event.is_stopped = lambda: event.stop_event.called
+    downstream = SimpleNamespace(process=AsyncMock())
+    scheduler = PipelineScheduler(Mock())
+    scheduler.stages = [stage, downstream]
+
+    await scheduler._process_stages(event)
+
+    provider.get_text.assert_awaited_once()
+    downstream.process.assert_not_called()
+    event.send.assert_awaited_once()

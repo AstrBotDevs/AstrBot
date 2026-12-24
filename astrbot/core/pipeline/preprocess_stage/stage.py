@@ -16,6 +16,7 @@ from astrbot.core.utils.media_utils import (
     is_file_uri,
 )
 
+from ..content_safety_check.stage import ContentSafetyCheckStage
 from ..context import PipelineContext
 from ..stage import Stage, register_stage
 
@@ -28,6 +29,7 @@ class PreProcessStage(Stage):
         self.plugin_manager = ctx.plugin_manager
 
         self.platform_settings: dict = self.config.get("platform_settings", {})
+        self.content_safety_stage: ContentSafetyCheckStage | None = None
 
     @staticmethod
     def _track_temp_media(event: AstrMessageEvent, media_path: str) -> None:
@@ -265,11 +267,13 @@ class PreProcessStage(Stage):
                         break
                 return None
 
+            transcribed = False
             message_chain = event.get_messages()
             for idx, component in enumerate(message_chain):
                 if isinstance(component, Record):
                     plain_comp = await _stt_record(component)
                     if plain_comp:
+                        transcribed = True
                         message_chain[idx] = plain_comp
                         event.message_str += plain_comp.text
                         event.message_obj.message_str += plain_comp.text
@@ -281,4 +285,13 @@ class PreProcessStage(Stage):
                         if isinstance(reply_comp, Record):
                             plain_comp = await _stt_record(reply_comp, is_reply=True)
                             if plain_comp:
+                                transcribed = True
                                 component.chain[idx] = plain_comp
+
+            if transcribed:
+                # ContentSafetyCheckStage ran before the speech became text.
+                if self.content_safety_stage is None:
+                    safety_stage = ContentSafetyCheckStage()
+                    await safety_stage.initialize(self.ctx)
+                    self.content_safety_stage = safety_stage
+                await self.content_safety_stage.process(event)
