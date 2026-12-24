@@ -1866,13 +1866,24 @@ class ProviderOpenAIOfficial(Provider):
             if "content" in context and isinstance(context["content"], list):
                 # continue
                 new_content = []
+                removed_image = False
+                removed_audio = False
                 for item in context["content"]:
-                    if isinstance(item, dict) and "image_url" in item:
+                    if not isinstance(item, dict):
+                        new_content.append(item)
+                        continue
+                    if "image_url" in item:
+                        removed_image = True
+                        continue
+                    if "input_audio" in item or "audio_url" in item:
+                        removed_audio = True
                         continue
                     new_content.append(item)
                 if not new_content:
-                    # 用户只发了图片
-                    new_content = [{"type": "text", "text": "[图片]"}]
+                    placeholder = (
+                        "[图片]" if removed_image or not removed_audio else "[音频]"
+                    )
+                    new_content = [{"type": "text", "text": placeholder}]
                 context["content"] = new_content
             new_contexts.append(context)
         return new_contexts

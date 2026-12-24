@@ -196,7 +196,20 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                             }
                         )
                         continue
-                    if part_type in {"audio_url", "input_audio"}:
+                    if part_type == "input_audio":
+                        input_audio = part.get("input_audio")
+                        if role == "user" and isinstance(input_audio, dict):
+                            content_parts.append(
+                                {"type": "input_audio", "input_audio": input_audio}
+                            )
+                        elif role == "assistant":
+                            assistant_text.append("[Audio]")
+                        else:
+                            content_parts.append(
+                                {"type": "input_text", "text": "[Audio]"}
+                            )
+                        continue
+                    if part_type == "audio_url":
                         if role == "assistant":
                             assistant_text.append("[Audio]")
                         else:
