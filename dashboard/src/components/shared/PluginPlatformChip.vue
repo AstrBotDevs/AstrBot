@@ -12,10 +12,6 @@ const props = defineProps({
     type: String,
     default: "small",
   },
-  chipStyle: {
-    type: Object,
-    default: () => ({}),
-  },
 });
 
 const { tm } = useModuleI18n("features/extension");
@@ -37,26 +33,28 @@ const platformDetails = computed(() => {
   <div class="d-inline-block">
     <v-chip
       v-if="platformDetails.length"
-      color="info"
-      variant="outlined"
+      variant="tonal"
+      :aria-label="tm('card.status.supportPlatformsCount', { count: platformDetails.length })"
       label
       :size="size"
       class="plugin-platform-chip"
-      :style="{ cursor: 'pointer', ...chipStyle }"
       @click.stop="showMenu = !showMenu"
     >
-      <div class="d-flex align-center" style="gap: 2px">
+      <template v-if="size === 'x-small'">
+        <v-icon icon="mdi-cellphone-link" size="14" class="mr-1" />
+        {{ platformDetails.length }}
+      </template>
+      <div v-else class="d-flex align-center" style="gap: 2px">
         <!-- 显示图标，最多 5 个 -->
         <div class="d-flex align-center mr-1" v-if="platformDetails.some(p => p.icon)">
           <span
             v-for="(platform, index) in platformDetails.slice(0, 5)"
             :key="index"
             class="platform-mini-icon"
-            :class="{ 'platform-mini-icon--x-small': size === 'x-small' }"
             :style="{ marginLeft: index > 0 ? '-4px' : '0', zIndex: 10 - index }"
           >
             <img v-if="platform.icon" :src="platform.icon" alt="" />
-            <v-icon v-else icon="mdi-circle-small" :size="size === 'x-small' ? 8 : 10"></v-icon>
+            <v-icon v-else icon="mdi-circle-small" size="10"></v-icon>
           </span>
         </div>
 
@@ -70,7 +68,7 @@ const platformDetails = computed(() => {
 
         <v-icon
           :icon="showMenu ? 'mdi-chevron-up' : 'mdi-chevron-down'"
-          :size="size === 'x-small' ? 14 : 16"
+          size="16"
           class="ml-n1"
         ></v-icon>
       </div>
@@ -108,6 +106,7 @@ const platformDetails = computed(() => {
 
 <style scoped>
 .plugin-platform-chip {
+  cursor: pointer;
   padding-left: 6px !important;
   padding-right: 4px !important;
   transition: all 0.2s ease;
@@ -120,11 +119,6 @@ const platformDetails = computed(() => {
   flex: none;
   width: 12px;
   height: 12px;
-}
-
-.platform-mini-icon--x-small {
-  width: 10px;
-  height: 10px;
 }
 
 .platform-mini-icon--list {

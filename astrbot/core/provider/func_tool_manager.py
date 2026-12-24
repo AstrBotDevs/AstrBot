@@ -15,7 +15,6 @@ import aiohttp
 from deprecated import deprecated
 
 from astrbot import logger
-from astrbot.core import sp
 from astrbot.core.agent.mcp_client import MCPClient, MCPTool
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.resource_settings import (
@@ -25,6 +24,7 @@ from astrbot.core.resource_settings import (
     tool_ref,
     update_setting,
 )
+from astrbot.core.storage import sp
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 DEFAULT_MCP_CONFIG = {"mcpServers": {}}
@@ -235,6 +235,7 @@ class _PermissionGuardedTool(FunctionTool):
             name=tool.name,
             description=tool.description,
             parameters=getattr(tool, "parameters", {}),
+            is_background_task=tool.is_background_task,
             execution_timeout=tool.execution_timeout,
         )
         self._wrapped = tool
@@ -244,12 +245,23 @@ class _PermissionGuardedTool(FunctionTool):
         self.handler_module_path = getattr(tool, "handler_module_path", None)
         self.resource_ref = tool_ref(tool)
 
+    async def check_permission(self, context: Any) -> str | None:
+        """Check per-tool permission for the caller context.
+
+        Args:
+            context: Active tool execution context wrapper.
+
+        Returns:
+            An error message when denied, or None when allowed.
+        """
+        return await self._mgr._check_tool_permission(
+            self.name, context, self.resource_ref.key
+        )
+
     async def call(self, context: Any, **kwargs: Any) -> Any:
         import inspect as _inspect
 
-        error = await self._mgr._check_tool_permission(
-            self.name, context, self.resource_ref.key
-        )
+        error = await self.check_permission(context)
         if error is not None:
             return error
 

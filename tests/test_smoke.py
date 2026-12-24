@@ -34,17 +34,73 @@ def _run_code_in_fresh_interpreter(code: str, failure_message: str) -> None:
 
 def test_smoke_critical_imports_in_fresh_interpreter() -> None:
     code = (
-        "import importlib;"
+        "import importlib, sys;"
         "mods=["
         "'astrbot.core.core_lifecycle',"
         "'astrbot.core.astr_agent_runtime.main_agent',"
         "'astrbot.core.pipeline.scheduler',"
         "'astrbot.core.pipeline.process_stage.method.agent_sub_stages.internal',"
-        "'astrbot.core.pipeline.process_stage.method.agent_sub_stages.third_party'"
+        "'astrbot.core.pipeline.process_stage.method.agent_request'"
         "];"
-        "[importlib.import_module(m) for m in mods]"
+        "[importlib.import_module(m) for m in mods];"
+        "loaded = {'jieba', 'pypdf', 'openai', 'dashscope'} & sys.modules.keys();"
+        "assert not loaded, f'unexpected startup imports: {loaded}';"
+        "import astrbot.core.pipeline.process_stage.method.agent_sub_stages.third_party"
     )
     _run_code_in_fresh_interpreter(code, "Smoke import check failed.")
+
+
+def test_plugin_import_does_not_load_or_repair_host_config(tmp_path, monkeypatch):
+    """Plugin imports must not depend on a readable host configuration."""
+    config = tmp_path / "data" / "cmd_config.json"
+    config.parent.mkdir()
+    config.write_text("{", encoding="utf-8")
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    monkeypatch.setenv("ASTRBOT_RESET_DASHBOARD_PASSWORD", "1")
+
+    _run_code_in_fresh_interpreter(
+        "import os; from astrbot.api.star import Star; "
+        "from astrbot.api.event import AstrMessageEvent; "
+        "assert os.environ['ASTRBOT_RESET_DASHBOARD_PASSWORD'] == '1'",
+        "Plugin imports consumed host configuration.",
+    )
+    assert config.read_text(encoding="utf-8") == "{"
+
+
+def test_early_plugin_storage_import_uses_selected_root(tmp_path, monkeypatch):
+    """An early plugin reference must keep queued writes and use the host database."""
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    _run_code_in_fresh_interpreter(
+        """
+import asyncio
+import os
+from pathlib import Path
+from astrbot.core import db_helper, sp
+from astrbot.api import sp as api_sp
+from astrbot.core import storage
+
+assert db_helper is storage.db_helper is sp.db_helper
+assert sp is api_sp is storage.sp
+sp.put("theme", "dark", scope="global", scope_id="global")
+root = Path(os.environ["ASTRBOT_ROOT"]) / "selected"
+os.environ["ASTRBOT_ROOT"] = str(root)
+
+async def start():
+    await storage.db_helper.initialize()
+    try:
+        await storage.sp.initialize()
+        row = await db_helper.get_preference("global", "global", "theme")
+        assert row.value == {"val": "dark"}
+    finally:
+        await sp.close()
+        await db_helper.engine.dispose()
+
+asyncio.run(start())
+""",
+        "Legacy plugin storage diverged from the running host.",
+    )
+    assert (tmp_path / "selected" / "data" / "data_v4.db").is_file()
+    assert not (tmp_path / "data" / "data_v4.db").exists()
 
 
 def test_smoke_pipeline_stage_registration_matches_order() -> None:

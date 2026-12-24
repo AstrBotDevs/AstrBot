@@ -2,21 +2,37 @@
 
 ## Simple KV Storage
 
-> [!TIP]
-> Requires AstrBot version >= 4.9.2.
-
-Plugins can use AstrBot's simple key-value store to persist configuration or temporary data. The storage is scoped per plugin, so each plugin has its own isolated space.
+In-process plugins can persist key-value pairs through `self.context.storage`. Each plugin has its own store shared across all its sessions. For per-session state, include `event.unified_msg_origin` in the key.
 
 ```py
-class Main(star.Star):
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
+
+
+class Main(Star):
     @filter.command("hello")
     async def hello(self, event: AstrMessageEvent):
-        """Aloha!"""
-        await self.put_kv_data("greeted", True)
-        greeted = await self.get_kv_data("greeted", False)
-        await self.delete_kv_data("greeted")
+        storage = self.context.storage
+        key = f"greeted:{event.unified_msg_origin}"
+        greeted = await storage.get(key, False)
+        await storage.set(key, True)
+        yield event.plain_result("Welcome back!" if greeted else "Hello!")
 ```
 
+| Method | Behavior |
+| --- | --- |
+| `await storage.get(key, default=None)` | Returns the stored value, or `default` only if the key is missing. |
+| `await storage.set(key, value)` | Stores a JSON value under a string key, replacing any previous value. |
+| `await storage.delete(key)` | Removes one key-value pair. |
+| `await storage.has(key)` | Returns `True` if the key exists, even when the stored value is `None`. |
+| `await storage.clear()` | Removes all key-value pairs for this plugin across all its sessions. |
+| `await storage.keys()` | Returns a list of strings sorted by key in ascending order. |
+| `await storage.items()` | Returns a list of `(key, value)` tuples sorted by key in ascending order. |
+| `await storage.count()` | Returns the number of key-value pairs. |
+
+Plugins share a `Context`. Access `self.context.storage` within your plugin's scope, such as in `initialize()` or a message handler. To use the store in another callback, save `self.storage = self.context.storage` in `initialize()`. The saved handle stays bound to your plugin.
+
+The existing `self.get_kv_data(key, default)`, `self.put_kv_data(key, value)`, and `self.delete_kv_data(key)` methods, available since AstrBot v4.9.2, share the same data with `self.context.storage`. No migration is needed.
 
 ## Large File Storage Convention
 

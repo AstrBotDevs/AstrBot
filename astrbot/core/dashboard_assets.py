@@ -1,8 +1,6 @@
 """Dashboard asset discovery, compatibility, and package handling."""
 
 import re
-import shutil
-import tempfile
 import zipfile
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -10,6 +8,11 @@ from urllib.parse import unquote, urlsplit
 from astrbot.core import logger
 from astrbot.core.config.default import VERSION
 from astrbot.core.desktop_runtime import is_desktop_managed_backend
+from astrbot.core.utils.archive import (
+    replace_dir_with_rollback,
+    safe_extract_zip,
+    staging_dir,
+)
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_path
 from astrbot.core.utils.io import download_file, ensure_dir
 from astrbot.core.utils.version_comparator import VersionComparator
@@ -391,23 +394,21 @@ def _extract_package(
         RuntimeError: If the staged Dashboard is incomplete or mismatched.
     """
     extract_root = Path(extract_path).resolve()
-    ensure_dir(extract_root)
-    staging_root = Path(
-        tempfile.mkdtemp(prefix=".dashboard-stage-", dir=extract_root)
-    ).resolve()
-    backup_dist = staging_root / "previous-dist"
     target_dist = extract_root / "dist"
-    moved_existing = False
-    cleanup_staging = True
-    try:
+    with staging_dir(
+        extract_root, ".dashboard-stage-", backup_name="previous-dist"
+    ) as (staging_root, backup_dist):
         with zipfile.ZipFile(zip_path, "r") as archive:
-            for member in archive.infolist():
-                target_path = (staging_root / member.filename).resolve()
-                if not target_path.is_relative_to(staging_root):
-                    raise ValueError(
-                        f"Unsafe dashboard archive path: {member.filename}"
-                    )
-                archive.extract(member, staging_root)
+            try:
+                safe_extract_zip(
+                    archive,
+                    staging_root,
+                    entry_filter=lambda name: (
+                        name == "dist" or name.startswith("dist/")
+                    ),
+                )
+            except ValueError as exc:
+                raise ValueError(f"Unsafe dashboard archive path: {exc}") from exc
 
         staged_dist = staging_root / "dist"
         if not _is_dist_complete(staged_dist):
@@ -420,36 +421,7 @@ def _extract_package(
                 f"AstrBot {expected_version}"
             )
 
-        if target_dist.exists() or target_dist.is_symlink():
-            target_dist.replace(backup_dist)
-            moved_existing = True
-        try:
-            staged_dist.replace(target_dist)
-        except BaseException as apply_error:
-            if moved_existing:
-                cleanup_staging = False
-                rollback_error: BaseException | str | None = None
-                if target_dist.exists() or target_dist.is_symlink():
-                    rollback_error = "the target path reappeared before rollback"
-                else:
-                    try:
-                        backup_dist.replace(target_dist)
-                        moved_existing = False
-                        cleanup_staging = True
-                    except BaseException as exc:
-                        rollback_error = exc
-                if moved_existing:
-                    logger.critical(
-                        "Dashboard replacement and rollback both failed. The "
-                        "previous Dashboard remains at %s: %s",
-                        backup_dist,
-                        rollback_error,
-                    )
-                    raise RuntimeError(
-                        "Dashboard replacement failed and the previous Dashboard "
-                        f"must be restored from {backup_dist}"
-                    ) from apply_error
-            raise
-    finally:
-        if cleanup_staging:
-            shutil.rmtree(staging_root, ignore_errors=True)
+        with replace_dir_with_rollback(
+            staged_dist, target_dist, backup_dir=backup_dist, label="Dashboard"
+        ):
+            pass

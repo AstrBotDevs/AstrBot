@@ -26,8 +26,10 @@ class ActiveEventRegistry:
             str, dict[asyncio.Task[None], AstrMessageEvent]
         ] = defaultdict(dict)
         self._background_cancel_requested: set[asyncio.Task[None]] = set()
+        self._pending_temp_cleanup: set[AstrMessageEvent] = set()
 
     def register(self, event: AstrMessageEvent) -> None:
+        self._pending_temp_cleanup.discard(event)
         self._events[event.unified_msg_origin].add(event)
 
     def unregister(self, event: AstrMessageEvent) -> None:
@@ -117,10 +119,32 @@ class ActiveEventRegistry:
                 if not tasks:
                     del self._background_tasks[umo]
             self._background_cancel_requested.discard(done_task)
+            if event in self._pending_temp_cleanup and not self.has_background_tasks(
+                event
+            ):
+                self._pending_temp_cleanup.discard(event)
+                event.cleanup_temporary_local_files()
 
         task.add_done_callback(remove_task)
         if self.get_background_stop_signal(event).is_set():
             self.cancel_background_task(task)
+
+    def has_background_tasks(self, event: AstrMessageEvent) -> bool:
+        """Return whether the event still owns active background tasks."""
+        tasks = self._background_tasks.get(event.unified_msg_origin)
+        return bool(tasks) and any(owner is event for owner in tasks.values())
+
+    def cleanup_or_defer_temp_files(self, event: AstrMessageEvent) -> None:
+        """Clean up event temp files now, or defer until its background tasks finish.
+
+        Args:
+            event: Event exiting its outermost ``event_context()``.
+        """
+        if self.has_background_tasks(event):
+            self._pending_temp_cleanup.add(event)
+            return
+        self._pending_temp_cleanup.discard(event)
+        event.cleanup_temporary_local_files()
 
     def cancel_background_task(self, task: asyncio.Task) -> None:
         """Cancel a task once, so repeated stops do not interrupt its cleanup.
@@ -155,10 +179,26 @@ class ActiveEventRegistry:
             platform_id: Exact adapter instance whose data is being removed.
         """
         tasks = []
-        registered = {event.unified_msg_origin for event in self._agent_stop_callbacks}
+        registered = {
+            event.unified_msg_origin
+            for event in self._agent_stop_callbacks
+            if getattr(event, "targetless", False) is not True
+        }
         for umo in set(self._events) | set(self._background_tasks) | registered:
-            if umo.partition(":")[0] == platform_id:
-                tasks.extend(self._background_tasks.get(umo, {}))
+            if umo.partition(":")[0] != platform_id:
+                continue
+            owned_events = [
+                e
+                for e in self._events.get(umo, ())
+                if getattr(e, "targetless", False) is not True
+            ]
+            owned_bg = [
+                t
+                for t, e in self._background_tasks.get(umo, {}).items()
+                if getattr(e, "targetless", False) is not True
+            ]
+            if owned_events or owned_bg or umo in registered:
+                tasks.extend(owned_bg)
                 self.stop_all(umo)
         await asyncio.gather(*tasks, return_exceptions=True)
 

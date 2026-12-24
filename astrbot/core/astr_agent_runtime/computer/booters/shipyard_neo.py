@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 from astrbot.api import logger
-from astrbot.core import sp
+from astrbot.core.storage import sp
 
 from ..olayer import (
     BrowserComponent,
@@ -87,8 +87,10 @@ class NeoPythonComponent(PythonComponent):
 
         output_text = payload.get("output", "") or ""
         error_text = payload.get("error", "") or ""
-        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
-        rich_output = data.get("output") if isinstance(data.get("output"), dict) else {}
+        data = payload.get("data")
+        rich_output = data.get("output") if isinstance(data, dict) else None
+        if not isinstance(rich_output, dict):
+            rich_output = {}
         if not isinstance(rich_output.get("images"), list):
             rich_output["images"] = []
         if "text" not in rich_output:
