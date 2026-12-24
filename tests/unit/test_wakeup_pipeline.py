@@ -937,6 +937,92 @@ async def test_unfinished_delivery_does_not_block_later_replies(runtime, ending)
 
 
 @pytest.mark.asyncio
+async def test_fallback_error_keeps_its_place_in_delivery_order(runtime):
+    """An error during presentation still belongs to the first reply."""
+    sending, release = asyncio.Event(), asyncio.Event()
+    delivered = []
+
+    async def deliver(name):
+        if name == "first":
+            sending.set()
+            await release.wait()
+        delivered.append(name)
+
+    async with asyncio.timeout(5):
+        runtime.context.get_locale.side_effect = ValueError("failed to present")
+        await _submit_reply(runtime, "first", deliver)
+        await sending.wait()
+        runtime.context.get_locale.side_effect = None
+        await _submit_reply(runtime, "second", deliver)
+        release.set()
+        await runtime.drain()
+    assert delivered == ["first", "second"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_stalled_delivery_releases_the_next_reply(runtime, monkeypatch, streaming):
+    """A stalled platform send must release the next reply in the same chat."""
+    monkeypatch.setattr(internal, "_DELIVERY_TIMEOUT", 0.1)
+    runtime.agent_stage.streaming_response = streaming
+    sending, cancelled = asyncio.Event(), asyncio.Event()
+    delivered = []
+
+    async def deliver(name):
+        if name == "first":
+            sending.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        delivered.append(name)
+
+    async with asyncio.timeout(5):
+        await _submit_reply(runtime, "first", deliver)
+        await sending.wait()
+        await _submit_reply(runtime, "second", deliver)
+        await runtime.drain()
+    assert cancelled.is_set()
+    assert delivered == ["second"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("live", [False, True])
+async def test_stop_during_reply_preparation_skips_delivery(runtime, live):
+    """Do not hand a stopped reply to the adapter after a slow lookup."""
+    event = _message_event("waiting")
+    event.send = AsyncMock()
+    event.send_streaming = AsyncMock()
+    lookup = runtime.context.get_locale
+    if live:
+        event.set_extra("action_type", "live")
+        lookup = runtime.context.get_using_tts_provider_async
+    preparing, release = asyncio.Event(), asyncio.Event()
+
+    async def pause_lookup(umo):
+        preparing.set()
+        await release.wait()
+        return lookup.return_value
+
+    lookup.side_effect = pause_lookup
+    runtime.gate.clear()
+    async with asyncio.timeout(5):
+        await runtime.context.get_event_queue().put(event)
+        await preparing.wait()
+        await runtime.started.wait()
+        turn = runtime.native.active_turn(event.unified_msg_origin)
+        assert turn is not None
+        runtime.gate.set()
+        await turn.result()
+        lookup.side_effect = None
+        await ConversationCommands(runtime.context).stop(_message_event("stop"))
+        release.set()
+        await runtime.drain()
+    event.send.assert_not_awaited()
+    event.send_streaming.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("command, streaming", [("stop", False), ("reset", True)])
 async def test_stop_discards_a_completed_reply_waiting_for_delivery(
     runtime, command, streaming
@@ -967,9 +1053,10 @@ async def test_stop_discards_a_completed_reply_waiting_for_delivery(
 
 
 @pytest.mark.asyncio
-async def test_stop_preserves_history_while_the_previous_reply_finishes(runtime):
-    """Finishing delivery must not cancel the stopped turn's history write."""
-    sending, release = asyncio.Event(), asyncio.Event()
+@pytest.mark.parametrize("command", ["stop", "reset"])
+async def test_stopped_reply_with_pending_history_write(runtime, command):
+    """Let /stop finish the pending write and /reset clear it afterwards."""
+    sending, release, writing = asyncio.Event(), asyncio.Event(), asyncio.Event()
     delivered = []
 
     async def deliver(name):
@@ -988,26 +1075,31 @@ async def test_stop_preserves_history_while_the_previous_reply_finishes(runtime)
         save = update.side_effect
 
         async def save_during_delivery(*args, **kwargs):
-            # Let the waiting reply reach the front while its write is in progress.
-            release.set()
-            await asyncio.shield(first_task)
+            if kwargs["history"]:  # Only pause the reply's write, not the reset.
+                writing.set()
+                await asyncio.shield(first_task)
             await save(*args, **kwargs)
 
         update.side_effect = save_during_delivery
-        runtime.started.clear()
-        runtime.gate.clear()
         waiting = _message_event("waiting")
         waiting.send = AsyncMock()
         await runtime.context.get_event_queue().put(waiting)
-        await runtime.started.wait()
-        await ConversationCommands(runtime.context).stop(_message_event("stop"))
+        await writing.wait()
+        stopped = internal.active_event_registry.get_background_stop_signal(waiting)
+        commands = ConversationCommands(runtime.context)
+        async with asyncio.TaskGroup() as group:
+            group.create_task(getattr(commands, command)(_message_event(command)))
+            await stopped.wait()
+            release.set()
         await runtime.drain()
 
         waiting.send.assert_not_awaited()
+        if command == "reset":
+            assert json.loads(runtime.conversation.history) == []
         update.side_effect = save
         await _submit_reply(runtime, "new", deliver)
         await runtime.drain()
 
     assert delivered == ["first", "new"]
     stopped_input = {"role": "user", "content": [{"type": "text", "text": "waiting"}]}
-    assert stopped_input in runtime.requests[-1]
+    assert (stopped_input in runtime.requests[-1]) == (command == "stop")
