@@ -109,10 +109,12 @@ class _HandleFunctionToolsResult:
 @dataclass(slots=True)
 class FollowUpTicket:
     seq: int
-    text: str
+    text: str = ""
     temp_text: str | None = None
     """Temporary reminder text appended beside the follow-up; it stays visible
     for the current run but is excluded from restored long-term history."""
+    builder: T.Callable[[], T.Awaitable[Message | None]] | None = None
+    on_consumed: T.Callable[[], None] | None = None
     consumed: bool = False
     resolved: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -224,9 +226,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         if self._is_stop_requested():
             await self._finalize_aborted_step()
             return
-        if self._pending_follow_ups and self.run_context.run_end_reason != "max_steps":
+        if (
+            self._pending_follow_ups
+            and self.run_context.run_end_reason != "max_steps"
+            and await self._append_pending_follow_ups()
+        ):
             # A plain reply is also a safe boundary for accepted user input.
-            await self._append_pending_follow_ups()
             self.final_llm_resp = None
             return
 
@@ -1069,14 +1074,19 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     def follow_up(
         self,
         *,
-        message_text: str,
+        message_text: str = "",
         temp_text: str | None = None,
+        builder: T.Callable[[], T.Awaitable[Message | None]] | None = None,
+        on_consumed: T.Callable[[], None] | None = None,
     ) -> FollowUpTicket | None:
         """Queue user input and interrupt any in-progress model generation.
 
         Args:
             message_text: Additional user input to append without modification.
             temp_text: Optional temporary reminder stored beside the input.
+            builder: Optional async builder returning a prepared multimodal user
+                message at the safe consumption boundary.
+            on_consumed: Optional callback invoked once the ticket is persisted.
 
         Returns:
             A consumption ticket, or None if the input cannot be accepted.
@@ -1084,26 +1094,72 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         if self.done() or self._is_stop_requested():
             return None
         text = message_text or ""
-        if not text.strip():
+        if builder is None and not text.strip():
             return None
-        ticket = FollowUpTicket(seq=self._follow_up_seq, text=text, temp_text=temp_text)
+        ticket = FollowUpTicket(
+            seq=self._follow_up_seq,
+            text=text,
+            temp_text=temp_text,
+            builder=builder,
+            on_consumed=on_consumed,
+        )
         self._follow_up_seq += 1
         self._pending_follow_ups.append(ticket)
         self._steering_signal.set()
         return ticket
 
-    async def _append_pending_follow_ups(self) -> None:
-        """Persist queued steering inputs as one user message in the current turn."""
+    async def _append_pending_follow_ups(self) -> bool:
+        """Persist queued steering inputs in the current turn."""
         if not self._pending_follow_ups:
-            return
+            return False
         follow_ups = list(self._pending_follow_ups)
-        content: list[TextPart] = []
-        for index, ticket in enumerate(follow_ups):
-            content.append(TextPart(text=("\n" if index else "") + ticket.text))
-            if ticket.temp_text:
-                content.append(TextPart(text=ticket.temp_text).mark_as_temp())
-        content.append(
-            TextPart(
+        messages: list[Message] = []
+        plain_parts: list[ContentPart] = []
+        consumed: list[FollowUpTicket] = []
+        unconsumed: list[FollowUpTicket] = []
+
+        def _flush_plain() -> None:
+            if not plain_parts:
+                return
+            msg = Message(role="user", content=list(plain_parts))
+            msg._turn_continuation = True
+            messages.append(msg)
+            plain_parts.clear()
+
+        for ticket in follow_ups:
+            if ticket.builder is None:
+                plain_parts.append(
+                    TextPart(text=("\n" if plain_parts else "") + ticket.text)
+                )
+                if ticket.temp_text:
+                    plain_parts.append(TextPart(text=ticket.temp_text).mark_as_temp())
+                consumed.append(ticket)
+                continue
+
+            try:
+                built = await self._await_or_stop(ticket.builder())
+            except Exception:
+                logger.warning(
+                    "Failed to prepare steered input; leaving unconsumed",
+                    exc_info=True,
+                )
+                unconsumed.append(ticket)
+                continue
+            if self._is_stop_requested():
+                break
+            if built is None:
+                unconsumed.append(ticket)
+                continue
+            _flush_plain()
+            built._turn_continuation = True
+            messages.append(built)
+            consumed.append(ticket)
+
+        if self._is_stop_requested():
+            return False
+        _flush_plain()
+        if messages:
+            reminder = TextPart(
                 text=(
                     "\n<system_reminder>\n"
                     "This is a steer for the current turn. If it changes your plan, "
@@ -1112,17 +1168,24 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     "</system_reminder>"
                 )
             ).mark_as_temp()
-        )
-        message = Message(role="user", content=content)
-        message._turn_continuation = True
-        await self._append_context_messages([message])
-        # Keep inputs accepted while persistence was in flight.
-        del self._pending_follow_ups[: len(follow_ups)]
+            last = messages[-1]
+            if isinstance(last.content, str):
+                last.content = [TextPart(text=last.content)]
+            last.content.append(reminder)
+            await self._append_context_messages(messages)
+
+        # Keep inputs accepted while preparation/persistence was in flight.
+        del self._pending_follow_ups[: len(consumed) + len(unconsumed)]
         if not self._pending_follow_ups:
             self._steering_signal.clear()
-        for ticket in follow_ups:
+        for ticket in consumed:
             ticket.consumed = True
+            if ticket.on_consumed is not None:
+                ticket.on_consumed()
             ticket.resolved.set()
+        for ticket in unconsumed:
+            ticket.resolved.set()
+        return bool(messages)
 
     def _resolve_unconsumed_follow_ups(self) -> None:
         if not self._pending_follow_ups:
@@ -1378,6 +1441,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             await self._finalize_aborted_step()
             return
         await self._append_pending_follow_ups()
+        if self._is_stop_requested():
+            await self._finalize_aborted_step()
+            return
 
         # Process request-time context before sending it to the provider.
         token_usage = 0

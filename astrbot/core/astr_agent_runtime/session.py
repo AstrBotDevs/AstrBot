@@ -19,10 +19,15 @@ from astrbot.core.agent.runtime import (
     TurnResult,
     TurnStatus,
 )
+from astrbot.core.agent_input import prepare_input_content
+from astrbot.core.astr_agent_runtime.main_agent import providers as main_providers
 from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
-from astrbot.core.message.mention_render import follow_up_text
+from astrbot.core.astr_agent_runtime.main_agent.request import collect_initial_request
+from astrbot.core.message.components import File, Image, Record, Reply, Video
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+from astrbot.core.provider import capabilities as provider_capabilities
 from astrbot.core.utils.active_event_registry import active_event_registry
+from astrbot.core.utils.image_input import prepare_request_images
 from astrbot.core.utils.metrics import Metric
 from astrbot.core.utils.session_lock import session_lock_manager
 
@@ -37,6 +42,34 @@ if TYPE_CHECKING:
     from .runtime import AstrAgentRuntime
 
 
+def _input_has_images(input: AgentInput) -> bool:
+    """Return whether a platform input carries direct or quoted image attachments."""
+    if not input.from_platform_event:
+        return False
+    for comp in input.event.message_obj.message:
+        if isinstance(comp, Image):
+            return True
+        if isinstance(comp, Reply) and comp.chain:
+            if any(isinstance(reply_comp, Image) for reply_comp in comp.chain):
+                return True
+    return False
+
+
+def _input_is_empty(input: AgentInput) -> bool:
+    """Return whether an input has neither text nor attachments."""
+    if input.content is not None and format_input_content(input.content).strip():
+        return False
+    if not input.from_platform_event:
+        return True
+    event = input.event
+    if input.content is None and event.message_str.strip():
+        return False
+    return not any(
+        isinstance(comp, (Image, File, Record, Video, Reply))
+        for comp in event.message_obj.message
+    )
+
+
 class NativeAgentSession(AgentSession):
     """Run every native conversation through one execution and commit lifecycle."""
 
@@ -45,8 +78,12 @@ class NativeAgentSession(AgentSession):
     def __init__(self, runtime: AstrAgentRuntime, session_id: str, umo: str) -> None:
         super().__init__(session_id, umo)
         self.runtime = runtime
-        self._runner: AgentRunner | None = None
+        self._active: tuple[AgentRunner, MainAgentBuildConfig] | None = None
         self._steering: list[tuple[FollowUpTicket, InputReceipt]] = []
+
+    @property
+    def _runner(self) -> AgentRunner | None:
+        return self._active[0] if self._active is not None else None
 
     def _build_config(self, turn: AgentTurn) -> MainAgentBuildConfig:
         """Resolve the native settings for the upcoming turn.
@@ -112,7 +149,7 @@ class NativeAgentSession(AgentSession):
         if runner.run_context.context._output_turn is None:
             runner.run_context.context._output_turn = turn
         runner.run_context.context.agent_session = AgentSessionRef("astrbot", self.id)
-        self._runner = runner
+        self._active = (runner, config)
         runner.run_context.context._runtime = self.runtime
         if self.is_main:
             self.runtime._active_main[self.umo] = turn
@@ -265,7 +302,7 @@ class NativeAgentSession(AgentSession):
             if self.is_main:
                 if self.runtime._active_main.get(self.umo) is turn:
                     self.runtime._active_main.pop(self.umo)
-            self._runner = None
+            self._active = None
             if writer is not None:
                 journal_status = status or TurnStatus.FAILED
                 if event.is_stopped() or turn.cancellation_requested:
@@ -301,6 +338,78 @@ class NativeAgentSession(AgentSession):
             return True
         return False
 
+    async def _build_steer_message(
+        self,
+        input: AgentInput,
+        runner: AgentRunner,
+        build_config: MainAgentBuildConfig,
+        *,
+        pending_sources: list[str],
+    ) -> Message | None:
+        """Prepare steered input through the same multimodal pipeline as turns."""
+        event = input.event
+        content = input.content
+        provider = runner.provider
+        if not input.from_platform_event:
+            assert content is not None
+            text = format_input_content(content)
+            return (
+                Message(role="user", content=[TextPart(text=text)])
+                if text.strip()
+                else None
+            )
+
+        quote_refs: set[str] = set()
+        sources: list[str] = []
+        consumed_provider_prefix = event.get_extra("_consumed_provider_prefix")
+        req, quote_ref = await collect_initial_request(
+            event,
+            self.runtime.context,
+            build_config,
+            quoted_image_refs=quote_refs,
+            materialized_paths=sources,
+        )
+        if req is None:
+            return None
+        if content is not None:
+            req.prompt = format_input_content(content)
+            if not consumed_provider_prefix:
+                event.set_extra("_default_event_prompt", False)
+        if runner.req.conversation is not None:
+            req.conversation = runner.req.conversation
+        req.contexts = []
+        prepared = await prepare_input_content(
+            event,
+            self.runtime.context,
+            build_config,
+            provider,
+            req,
+            collected_request=True,
+            quote_image_ref=quote_ref,
+            quoted_image_refs=quote_refs,
+        )
+        if prepared is None:
+            return None
+        await prepare_request_images(
+            prepared.request,
+            event,
+            max_size=prepared.image_max_size,
+            prepared=prepared.images,
+            captioned_refs=prepared.captioned_refs,
+            supports_image=provider_capabilities.supports_modality(provider, "image"),
+        )
+        # Preserve file-extract results appended to req.contexts as user text so
+        # mid-turn steering stays valid for providers that forbid mid-chat system roles.
+        for ctx_msg in prepared.request.contexts:
+            prepared.request.extra_user_content_parts.append(
+                TextPart(text=ctx_msg["content"])
+            )
+        assembled = await runner._assemble_request_context_for_provider(
+            prepared.request
+        )
+        pending_sources.extend(sources)
+        return Message.model_validate(assembled)
+
     def steer_turn(self, turn: AgentTurn, input: AgentInput) -> InputReceipt | None:
         """Submit additional input through the runner's safe-boundary mechanism.
 
@@ -311,14 +420,42 @@ class NativeAgentSession(AgentSession):
         Returns:
             Receipt settled after durable consumption, or None if rejected.
         """
-        if self._runner is None:
+        if self._active is None or _input_is_empty(input):
             return None
-        if input.content is not None:
-            text = format_input_content(input.content)
-            temp_text = None
-        else:
-            text, temp_text = follow_up_text(input.event)
-        ticket = self._runner.follow_up(message_text=text, temp_text=temp_text)
+        runner, build_config = self._active
+        provider = runner.provider
+        # When an active text-only model has no captioner but a vision fallback
+        # exists, decline steering so the image opens a fresh vision-capable turn.
+        if (
+            _input_has_images(input)
+            and not provider_capabilities.supports_modality(provider, "image")
+            and not build_config.provider_settings.get(
+                "default_image_caption_provider_id"
+            )
+            and any(
+                provider_capabilities.supports_modality(fallback, "image")
+                for fallback in main_providers.resolve_fallback_providers(
+                    provider, self.runtime.context, build_config.fallback_provider_ids
+                )
+            )
+        ):
+            return None
+
+        pending_sources: list[str] = []
+
+        def _on_consumed() -> None:
+            for path in pending_sources:
+                input.event.untrack_temporary_local_file(path)
+            if input.from_platform_event and input.event is not turn.input.event:
+                if msg_id := getattr(input.event.message_obj, "message_id", None):
+                    turn.input.event.set_extra("_latest_steered_message_id", msg_id)
+
+        ticket = runner.follow_up(
+            builder=lambda: self._build_steer_message(
+                input, runner, build_config, pending_sources=pending_sources
+            ),
+            on_consumed=_on_consumed,
+        )
         if ticket is None:
             return None
         receipt = InputReceipt()
