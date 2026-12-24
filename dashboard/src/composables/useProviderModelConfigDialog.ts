@@ -13,6 +13,20 @@ interface UseProviderModelConfigDialogOptions {
   showMessage: (message: string, color?: string) => void
 }
 
+// Adapters that send assistant history through the OpenAI Chat Completions format.
+const REASONING_HISTORY_ADAPTERS = new Set([
+  'openai_chat_completion',
+  'openrouter_chat_completion',
+  'aihubmix_chat_completion',
+  'ssycloud_chat_completion',
+  'mirarouter_chat_completion',
+  'opencode_go_chat_completion',
+  'zhipu_chat_completion',
+  'xai_chat_completion',
+  'longcat_chat_completion',
+  'xiaomi_chat_completion'
+])
+
 const GEMINI_3_DEFAULT_REASONING_LEVELS = ['auto', 'minimal', 'low', 'medium', 'high']
 const GEMINI_3_REASONING_LEVELS = {
   'gemini-3.1-pro-preview': ['auto', 'low', 'medium', 'high'],
@@ -135,6 +149,9 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
     if (providerType === 'chat_completion') {
       editableProvider.custom_extra_body ??= {}
     }
+    if (REASONING_HISTORY_ADAPTERS.has(selectedProviderSource.value?.type || editableProvider.type)) {
+      editableProvider.reasoning_history ??= 'auto'
+    }
     // Keep model fields together without introducing fields on other provider types.
     for (const key of ['modalities', 'max_context_tokens', 'custom_extra_body']) {
       if (key in editableProvider) {
@@ -165,6 +182,9 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
 
     const newProviderConfig = buildModelProviderConfig?.(modelId)
     if (!newProviderConfig) return
+    if (REASONING_HISTORY_ADAPTERS.has(selectedProviderSource.value.type)) {
+      newProviderConfig.reasoning_history = 'auto'
+    }
 
     for (const key of ['modalities', 'max_context_tokens', 'custom_extra_body']) {
       if (key in newProviderConfig) {
@@ -199,6 +219,9 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
       const providerConfig = { ...providerEditData.value }
       if (providerConfig.max_context_tokens === '' || providerConfig.max_context_tokens == null) {
         delete providerConfig.max_context_tokens
+      }
+      if (providerConfig.reasoning_history === 'auto') {
+        delete providerConfig.reasoning_history
       }
       const res = isAdding
         ? await providerApi.createInSource(sourceId, providerConfig)

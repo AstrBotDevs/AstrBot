@@ -1498,6 +1498,15 @@ class ProviderOpenAIOfficial(Provider):
             "mimo-v2-flash",
         }
         is_mimo_reasoning = model in mimo_reasoning_models
+        # Relays and model aliases are not covered by the checks above, so the
+        # user can declare what the channel expects.
+        reasoning_history = (getattr(self, "provider_config", None) or {}).get(
+            "reasoning_history"
+        )
+        strip_reasoning = reasoning_history == "strip"
+        require_reasoning = reasoning_history == "required" or (
+            not strip_reasoning and (is_deepseek_v4_reasoning or is_mimo_reasoning)
+        )
         for message in payloads.get("messages", []):
             if message.get("role") == "assistant" and isinstance(
                 message.get("tool_calls"), list
@@ -1557,23 +1566,13 @@ class ProviderOpenAIOfficial(Provider):
                 if reasoning_content_present:
                     message["reasoning_content"] = reasoning_content
 
-            if (
-                message.get("role") == "assistant"
-                and is_deepseek_v4_reasoning
-                and "reasoning_content" not in message
-            ):
-                # DeepSeek v4 reasoning models require the field on assistant
-                # history messages, even when the reasoning content is empty.
-                message["reasoning_content"] = ""
-
-            if (
-                message.get("role") == "assistant"
-                and is_mimo_reasoning
-                and "reasoning_content" not in message
-            ):
-                # MiMo 推理模型要求 assistant 历史消息回传 reasoning_content，
-                # 缺失时 API 返回 400。参见 MiMo 官方文档。
-                message["reasoning_content"] = ""
+            if message.get("role") == "assistant":
+                if strip_reasoning:
+                    message.pop("reasoning_content", None)
+                elif require_reasoning:
+                    # Models in thinking mode return 400 when the field is missing
+                    # from assistant history, even if there is no reasoning to send.
+                    message.setdefault("reasoning_content", "")
 
             # Gemini 的 function_response 要求 google.protobuf.Struct（即 JSON 对象），
             # 纯文本会触发 400 Invalid argument，需要包一层 JSON。

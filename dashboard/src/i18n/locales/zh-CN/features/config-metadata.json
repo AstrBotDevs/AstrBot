@@ -1608,6 +1608,15 @@
         "description": "关闭思考模式",
         "hint": "关闭 Ollama 思考模式。"
       },
+      "reasoning_history": {
+        "description": "历史思考内容",
+        "labels": [
+          "自动",
+          "必须回传",
+          "不回传"
+        ],
+        "hint": "控制历史 assistant 消息中的 reasoning_content 字段。自动：按已知模型处理；必须回传：缺失时补空字段，适用于报错要求回传 reasoning_content 的模型；不回传：移除该字段，适用于拒绝该字段的渠道。"
+      },
       "custom_extra_body": {
         "description": "自定义请求体参数",
         "hint": "用于在请求时添加提供商支持的额外参数。填写的键会直接作为顶层请求体参数（即 SDK 的 extra_body 内容）发送，请勿再套一层 extra_body。注意：OpenAI 兼容接口（含 Gemini_OpenAI_API）不支持 Gemini 原生安全过滤配置，如需完整的思考与安全过滤控制请使用 Google Gemini 原生提供商。",

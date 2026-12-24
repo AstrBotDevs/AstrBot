@@ -2431,6 +2431,13 @@ CONFIG_METADATA_2 = {
                         "type": "bool",
                         "hint": "关闭 Ollama 思考模式。",
                     },
+                    "reasoning_history": {
+                        "description": "历史思考内容",
+                        "type": "string",
+                        "options": ["auto", "required", "strip"],
+                        "labels": ["自动", "必须回传", "不回传"],
+                        "hint": "控制历史 assistant 消息中的 reasoning_content 字段。自动：按已知模型处理；必须回传：缺失时补空字段，适用于报错要求回传 reasoning_content 的模型；不回传：移除该字段，适用于拒绝该字段的渠道。",
+                    },
                     "custom_extra_body": {
                         "description": "自定义请求体参数",
                         "type": "dict",
