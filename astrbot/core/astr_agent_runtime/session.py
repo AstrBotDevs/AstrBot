@@ -43,9 +43,12 @@ if TYPE_CHECKING:
 
 
 def _input_has_images(input: AgentInput) -> bool:
-    """Return whether a platform input carries direct or quoted image attachments."""
+    """Return whether a platform input carries direct, quoted, or request image attachments."""
     if not input.from_platform_event:
         return False
+    provider_req = input.event.get_extra("provider_request")
+    if provider_req is not None and provider_req.image_urls:
+        return True
     for comp in input.event.message_obj.message:
         if isinstance(comp, Image):
             return True

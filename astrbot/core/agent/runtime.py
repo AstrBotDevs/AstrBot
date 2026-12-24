@@ -181,7 +181,11 @@ class InputReceipt:
 
     @property
     def consumed(self) -> bool:
-        """Whether durable consumption has been confirmed."""
+        """Whether durable consumption has been confirmed.
+
+        Returns:
+            True once the receipt has resolved as durably consumed.
+        """
         return self._future.done() and bool(self._future.result())
 
     def resolve(self, consumed: bool) -> None:
@@ -479,7 +483,14 @@ class AgentTurn:
         return await self.session.run_turn(input)
 
     def can_steer_event(self, event: AstrMessageEvent) -> bool:
-        """Return whether an incoming event belongs to this turn's reply owner."""
+        """Return whether an incoming event belongs to this turn's reply owner.
+
+        Args:
+            event: Incoming event to check against this active turn.
+
+        Returns:
+            True if this turn is active and shares a compatible reply envelope.
+        """
         return (
             not self.done
             and not self._cancel_requested
@@ -583,6 +594,19 @@ class AgentSession(ABC):
         When steering is accepted, a dormant fallback turn is still placed in
         the session's FIFO queue so unconsumed steers resume in exact arrival
         order without an external ordering state machine.
+
+        Args:
+            input: Input and caller capabilities belonging to this submission.
+            mode: Whether to attempt steering an active turn or always queue.
+            admit: Core admission check, run after acquiring execution guards.
+            max_pending_turns: Optional waiting-turn limit when queuing.
+
+        Returns:
+            A submission handle containing the scheduled turn and any steer offer.
+
+        Raises:
+            ValueError: If this session is closed or the event belongs elsewhere.
+            asyncio.QueueFull: If the queued pending turn limit has been reached.
         """
         self._validate_input(input)
         active = self.active_turn

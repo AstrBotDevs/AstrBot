@@ -489,11 +489,15 @@ async def test_stop_cancels_waiting_steered_fallback_without_typing(runtime):
     second.send_typing = AsyncMock()
     await runtime.context.get_event_queue().put(second)
     for _ in range(1000):
-        if len(active.session._turns) >= 2:
+        steered_fallback = next(
+            (t for t in active.session._turns if t._steer_receipt is not None), None
+        )
+        if steered_fallback is not None:
             break
         await asyncio.sleep(0)
     else:
         pytest.fail("Steered fallback turn was not queued")
+    assert not steered_fallback._steer_receipt.done()
 
     active_event_registry.request_agent_stop_all(first.unified_msg_origin)
     runtime.gate.set()

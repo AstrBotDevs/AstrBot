@@ -1126,7 +1126,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             messages.append(msg)
             plain_parts.clear()
 
-        for ticket in follow_ups:
+        for index, ticket in enumerate(follow_ups):
             if ticket.builder is None:
                 plain_parts.append(
                     TextPart(text=("\n" if plain_parts else "") + ticket.text)
@@ -1140,16 +1140,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 built = await self._await_or_stop(ticket.builder())
             except Exception:
                 logger.warning(
-                    "Failed to prepare steered input; leaving unconsumed",
+                    "Failed to prepare steered input; leaving remaining batch unconsumed",
                     exc_info=True,
                 )
-                unconsumed.append(ticket)
-                continue
+                unconsumed.extend(follow_ups[index:])
+                break
             if self._is_stop_requested():
                 break
             if built is None:
-                unconsumed.append(ticket)
-                continue
+                unconsumed.extend(follow_ups[index:])
+                break
             _flush_plain()
             built._turn_continuation = True
             messages.append(built)

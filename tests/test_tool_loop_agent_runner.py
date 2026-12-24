@@ -3734,11 +3734,14 @@ async def test_stop_during_steer_builder_does_not_partially_commit_batch(
         streaming=False,
     )
     before_len = len(runner.run_context.messages)
+    called: list[int] = []
 
     async def build_first() -> Message:
+        called.append(1)
         return Message(role="user", content=[TextPart(text="first steer")])
 
     async def build_second() -> Message:
+        called.append(2)
         runner.request_stop()
         await asyncio.sleep(10)
         return Message(role="user", content=[TextPart(text="second steer")])
@@ -3747,6 +3750,7 @@ async def test_stop_during_steer_builder_does_not_partially_commit_batch(
     t2 = runner.follow_up(builder=build_second)
     assert t1 is not None and t2 is not None
     assert not await runner._append_pending_follow_ups()
+    assert called == [1, 2]
     assert len(runner.run_context.messages) == before_len
     runner._resolve_unconsumed_follow_ups()
     assert not t1.consumed and not t2.consumed
