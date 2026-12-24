@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import botpy
 import botpy.message
 import pytest
-from botpy import ConnectionSession
+from botpy import Client, ConnectionSession
 from PIL import Image as PILImage
 
 from astrbot.api.event import MessageChain
@@ -140,6 +140,57 @@ async def test_parse_group_message_create_plain_message_has_no_at_component(cont
     assert [
         component.text for component in abm.message if isinstance(component, Plain)
     ] == [content]
+
+
+@pytest.mark.asyncio
+async def test_group_self_id_survives_missing_mentions_without_inventing_an_at():
+    bot = SimpleNamespace(api=SimpleNamespace(_http=SimpleNamespace(request=AsyncMock(return_value={}))))
+
+    async def parse(group="group-1", mentions=None, *, force=False):
+        _, message = _dispatch_group_message(
+            _make_group_payload(group_openid=group, mentions=mentions)
+        )
+        return await QQOfficialPlatformAdapter._parse_from_qqofficial(
+            message, MessageType.GROUP_MESSAGE, bot=cast(Client, bot), force_group_mention=force
+        )
+
+    assert (await parse()).self_id == "qq_official"
+    await parse(mentions=[{"id": "bot-1", "is_you": True}])
+    plain = await parse(mentions=[{"id": "other", "is_you": False}])
+    assert plain.self_id == "bot-1"
+    assert plain.message == [Plain("hello world")]
+    assert (await parse("group-2")).self_id == "qq_official"
+    await parse(mentions=[{"id": "bot-2", "is_you": True}])
+    forced = await parse(force=True)
+    assert forced.self_id == "bot-2"
+    assert forced.message == [At(qq="bot-2"), Plain("hello world")]
+
+
+@pytest.mark.asyncio
+async def test_slow_quoted_attachment_cannot_roll_back_group_self_id(monkeypatch):
+    bot = SimpleNamespace(api=SimpleNamespace(_http=SimpleNamespace(request=AsyncMock(return_value={}))))
+
+    async def parse(**fields):
+        _, message = _dispatch_group_message(_make_group_payload(**fields))
+        return await QQOfficialPlatformAdapter._parse_from_qqofficial(
+            message, MessageType.GROUP_MESSAGE, bot=cast(Client, bot)
+        )
+
+    async def receive_newer_mention(chain, attachments):
+        if not attachments:
+            return
+        newer = await parse(message_id="new", mentions=[{"id": "new-id", "is_you": True}])
+        assert newer.self_id == "new-id"
+
+    monkeypatch.setattr(QQOfficialPlatformAdapter, "_append_attachments", receive_newer_mention)
+    older = await parse(
+        message_id="old",
+        mentions=[{"id": "old-id", "is_you": True}],
+        message_type=103,
+        msg_elements=[{"content": "quoted", "attachments": [{"url": "image"}]}],
+    )
+    assert older.self_id == "old-id"
+    assert (await parse(message_id="plain")).self_id == "new-id"
 
 
 @pytest.mark.asyncio
