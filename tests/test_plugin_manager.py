@@ -1730,6 +1730,105 @@ class Main(Star):
 
 
 @pytest.mark.asyncio
+async def test_rescan_expires_only_stale_plugin_discovery_failures(
+    plugin_manager_pm, resource_preferences, monkeypatch, tmp_path
+):
+    pm = plugin_manager_pm
+    pm.reserved_plugin_path = str(tmp_path / "reserved")
+    store = Path(pm.plugin_store_path)
+    blocked = {store / "first", store / "second", tmp_path / "reserved" / "builtin"}
+    for directory in blocked:
+        directory.mkdir(parents=True)
+    original_stat, original_iterdir = Path.stat, Path.iterdir
+
+    def denied_stat(path, *args, **kwargs):
+        if path.parent in blocked:
+            raise PermissionError(errno.EACCES, "Access denied", str(path))
+        return original_stat(path, *args, **kwargs)
+
+    def denied_iterdir(path):
+        if path == store:
+            raise PermissionError(errno.EACCES, "Access denied", str(path))
+        return original_iterdir(path)
+
+    pm.failed_plugin_dict["unrelated"] = {"error": "Import failed"}
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", denied_stat)
+        assert not (await pm.load())[0]
+        assert set(pm.failed_plugin_dict) == {"first", "second", "builtin", "unrelated"}
+
+    # Access is restored, but the directories have no plugin entries.
+    success, error = await pm.reload_failed_plugin("first")
+    assert not success and "first" in error and "PermissionError" not in error
+    assert set(pm.failed_plugin_dict) == {"second", "builtin", "unrelated"}
+
+    # Only the built-in root can be rescanned. Keep the user plugin's failure.
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "iterdir", denied_iterdir)
+        success, error = await pm.load()
+        assert not success and str(store) in error
+        assert set(pm.failed_plugin_dict) == {"second", "unrelated"}
+        assert not (await pm.reload_failed_plugin("second"))[0]
+        assert "second" in pm.failed_plugin_dict
+
+    assert await pm.load() == (True, None)
+    assert pm.failed_plugin_dict == {"unrelated": {"error": "Import failed"}}
+    assert "PermissionError" not in pm.failed_plugin_info
+
+
+@pytest.mark.asyncio
+async def test_plugin_discovery_failure_is_isolated_and_retryable(
+    plugin_manager_pm, resource_preferences, monkeypatch, tmp_path
+):
+    pm = plugin_manager_pm
+    pm.reserved_plugin_path = str(tmp_path / "reserved")
+    monkeypatch.syspath_prepend(tmp_path / "astrbot_root")
+    store = Path(pm.plugin_store_path)
+    (store / "empty").mkdir()
+    notes = store / "notes.txt"
+    notes.touch()
+    blocked = store / "broken_plugin"
+    healthy = store / TEST_PLUGIN_DIR
+    for directory, module in ((blocked, "main"), (healthy, healthy.name)):
+        directory.mkdir()
+        (directory / "metadata.yaml").write_text(
+            f'name: {directory.name}\nauthor: Test\nversion: "1.0.0"\ndesc: Retry test\n',
+            encoding="utf-8",
+        )
+        (directory / f"{module}.py").write_text(
+            "from astrbot.api.star import Star\nclass Main(Star): pass\n",
+            encoding="utf-8",
+        )
+    original_stat = Path.stat
+
+    def unavailable_stat(path, *args, **kwargs):
+        if path == notes:
+            raise OSError(errno.EIO, "I/O error", str(path))
+        if path == blocked / "main.py":
+            raise PermissionError(errno.EACCES, "Access denied", str(path))
+        return original_stat(path, *args, **kwargs)
+
+    _clear_star_runtime_state()
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "stat", unavailable_stat)
+            success, error = await pm.load()
+            assert not success and "PermissionError" in error
+            assert set(pm.failed_plugin_dict) == {blocked.name}
+            module_path = f"data.plugins.{healthy.name}.{healthy.name}"
+            assert module_path in star_manager_module.star_map
+            assert not (await pm.reload_failed_plugin(blocked.name))[0]
+            assert "PermissionError" in pm.failed_plugin_dict[blocked.name]["error"]
+
+        assert await pm.reload_failed_plugin(blocked.name) == (True, None)
+        assert "data.plugins.broken_plugin.main" in star_manager_module.star_map
+        assert not pm.failed_plugin_dict
+    finally:
+        _clear_module_cache()
+        _clear_star_runtime_state()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("dependency_install_fails", [False, True])
 async def test_reload_failed_plugin_dependency_install_flow(
     plugin_manager_pm: PluginManager,
