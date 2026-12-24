@@ -114,6 +114,7 @@
     "title": "プロバイダータイプ"
   },
   "providerSources": {
+    "loading": "プロバイダーソースを読み込み中…",
     "website": "公式サイト",
     "setupGuide": "接続ガイド",
     "selector": {

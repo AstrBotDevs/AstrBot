@@ -91,15 +91,17 @@
 
         <!-- 加载状态 - 只有加载超过阈值才显示骨架屏 -->
         <v-fade-transition>
-          <div v-if="showSkeleton" class="loading-container">
-            <div class="card-grid">
-              <v-skeleton-loader
-                v-for="n in 4"
-                :key="n"
-                type="card"
-                rounded="lg"
-              />
+          <div
+            v-if="loading"
+            class="loading-container"
+            :class="{ 'loading-container--pending': !showSkeleton }"
+          >
+            <div class="card-grid" aria-hidden="true">
+              <PersonaCardSkeleton v-for="n in 4" :key="n" />
             </div>
+            <span v-if="showSkeleton" class="d-sr-only" role="status">
+              {{ sharedTm("loading") }}
+            </span>
           </div>
         </v-fade-transition>
 
@@ -148,7 +150,7 @@
 
           <!-- 空状态 -->
           <div
-            v-if="currentFolders.length === 0 && currentPersonas.length === 0"
+            v-if="hasLoaded && currentFolders.length === 0 && currentPersonas.length === 0"
             class="empty-state"
           >
             <v-card class="text-center pa-8" elevation="0">
@@ -461,6 +463,7 @@ import FolderTree from "./FolderTree.vue";
 import FolderBreadcrumb from "./FolderBreadcrumb.vue";
 import FolderCard from "./FolderCard.vue";
 import PersonaCard from "./PersonaCard.vue";
+import PersonaCardSkeleton from "./PersonaCardSkeleton.vue";
 import PersonaForm from "@/components/shared/PersonaForm.vue";
 import CreateFolderDialog from "./CreateFolderDialog.vue";
 import MoveToFolderDialog from "./MoveToFolderDialog.vue";
@@ -496,6 +499,7 @@ export default defineComponent({
     FolderBreadcrumb,
     FolderCard,
     PersonaCard,
+    PersonaCardSkeleton,
     PersonaForm,
     CreateFolderDialog,
     MoveToFolderDialog,
@@ -537,6 +541,8 @@ export default defineComponent({
       // 骨架屏延迟显示控制
       showSkeleton: false,
       skeletonTimer: null as ReturnType<typeof setTimeout> | null,
+      // 首次加载完成前不渲染空状态，否则会先闪一下“文件夹为空”
+      hasLoaded: false,
     };
   },
   computed: {
@@ -601,7 +607,12 @@ export default defineComponent({
     }
   },
   async mounted() {
-    await this.initialize();
+    try {
+      await this.initialize();
+    } finally {
+      // 首次加载尝试结束后才允许渲染空状态
+      this.hasLoaded = true;
+    }
   },
   methods: {
     ...mapActions(usePersonaStore, [
@@ -982,5 +993,9 @@ export default defineComponent({
   .card-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.loading-container--pending {
+  visibility: hidden;
 }
 </style>

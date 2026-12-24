@@ -10,9 +10,12 @@
         {{ errorMessage }}
       </v-alert>
 
-      <div v-if="loading && !baseStats" class="loading-wrap">
-        <v-progress-circular indeterminate color="grey-darken-1" />
-      </div>
+      <template v-if="loading && !baseStats">
+        <StatsPageSkeleton :pending="!showStatsSkeleton" />
+        <span v-if="showStatsSkeleton" class="d-sr-only" role="status">
+          {{ sharedTm('loading') }}
+        </span>
+      </template>
 
       <template v-else>
         <div class="overview-grid">
@@ -60,12 +63,20 @@
                 </div>
               </div>
             </div>
-            <VueApexCharts
-              type="area"
-              height="320"
-              :options="messageChartOptions"
-              :series="messageChartSeries"
-            />
+            <div class="chart-wrap">
+              <VueApexCharts
+                type="area"
+                height="320"
+                :options="messageChartOptions"
+                :series="messageChartSeries"
+              />
+              <div
+                v-if="!errorMessage && baseStats && messageTrendEmpty"
+                class="chart-empty-overlay"
+              >
+                {{ t('empty.messageTrend') }}
+              </div>
+            </div>
           </section>
 
           <section class="stat-card provider-list-card">
@@ -257,6 +268,8 @@ import { statsApi } from '@/api/v1'
 import { useI18n, useModuleI18n } from '@/i18n/composables'
 import { copyToClipboard } from '@/utils/clipboard'
 import { ensurePlatformLogosLoaded, getPlatformIcon } from '@/utils/platformUtils'
+import StatsPageSkeleton from './StatsPageSkeleton.vue'
+import { useDelayedLoading } from '@/composables/useDelayedLoading'
 
 type TokenRange = 1 | 3 | 7
 type ChartSeries = Array<{
@@ -330,15 +343,27 @@ interface ProviderTokenStatsResponse {
 
 const { locale, t: globalT } = useI18n()
 const { tm: t } = useModuleI18n('features/stats')
+const { tm: sharedTm } = useModuleI18n('core.shared')
 const theme = useTheme()
 const loading = ref(true)
 const errorMessage = ref('')
 const baseStats = ref<BaseStatsResponse | null>(null)
+// Range the current baseStats belongs to; the empty-trend hint must not use
+// buckets from a range the user has already switched away from.
+const baseStatsRange = ref<TokenRange | null>(null)
 const providerStats = ref<ProviderTokenStatsResponse | null>(null)
 const selectedRange = ref<TokenRange>(1)
 const currentTimeMs = ref(Date.now())
 const copiedUmo = ref('')
 const failedCopyUmo = ref('')
+
+// The skeleton keeps the shell in place while the first request runs; the delay
+// keeps fast responses from flashing it.
+const showStatsSkeleton = useDelayedLoading(
+  computed(() => loading.value && !baseStats.value),
+  150,
+)
+
 const isDark = computed(() => theme.global.current.value.dark)
 const themePalette = computed(() => {
   const colors = theme.global.current.value.colors as Record<string, string>
@@ -452,12 +477,19 @@ function aggregateOverflowSeries(series: ProviderTrendItem[]): ProviderTrendItem
 }
 
 async function fetchBaseStats(): Promise<void> {
-  const response = await statsApi.get(selectedRange.value * 24 * 60 * 60, 'messages,process,instances')
+  const range = selectedRange.value
+  const response = await statsApi.get(range * 24 * 60 * 60, 'messages,process,instances')
+  // A range switch or a newer request may have landed while this one was in
+  // flight; keep only the response for the range still on screen.
+  if (range !== selectedRange.value) return
   baseStats.value = response.data.data
+  baseStatsRange.value = range
 }
 
 async function fetchProviderStats(): Promise<void> {
-  const response = await statsApi.providerTokens(selectedRange.value)
+  const range = selectedRange.value
+  const response = await statsApi.providerTokens(range)
+  if (range !== selectedRange.value) return
   providerStats.value = response.data.data
 }
 
@@ -539,6 +571,16 @@ const messageChartSeries = computed<ChartSeries>(() => [
     ])
   }
 ])
+
+// A quiet day still yields hourly buckets, all zero, which draws as a flat line
+// along the axis. Say the range is empty instead of leaving the chart blank.
+const messageTrendEmpty = computed(() => {
+  if (!baseStats.value || baseStatsRange.value !== selectedRange.value) {
+    return false
+  }
+  const series = baseStats.value?.message_time_series ?? []
+  return series.length === 0 || series.every(([, value]) => value === 0)
+})
 
 const providerTrendSeries = computed<ChartSeries>(() =>
   aggregateOverflowSeries(providerStats.value?.trend.series ?? []).map((item) => ({
@@ -787,10 +829,19 @@ onBeforeUnmount(() => {
   color: var(--stats-muted);
 }
 
-.loading-wrap {
+.chart-wrap {
+  position: relative;
+}
+
+.chart-empty-overlay {
+  position: absolute;
+  inset: 0;
   display: flex;
+  align-items: center;
   justify-content: center;
-  padding: 80px 0;
+  color: var(--stats-muted);
+  font-size: 14px;
+  pointer-events: none;
 }
 
 .overview-grid {

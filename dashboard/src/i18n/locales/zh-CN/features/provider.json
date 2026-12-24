@@ -114,6 +114,7 @@
     "title": "提供商类型"
   },
   "providerSources": {
+    "loading": "正在加载提供商来源...",
     "website": "官网",
     "setupGuide": "接入帮助",
     "selector": {
