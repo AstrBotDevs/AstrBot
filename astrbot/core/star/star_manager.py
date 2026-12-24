@@ -341,6 +341,7 @@ class PluginManager:
                 logger.warning(
                     "Cannot inspect plugin directory candidate %s: %r", directory, exc
                 )
+                modules.append({"pname": name, "inspection_error": exc})
                 continue
             # Only a missing entry permits falling back to the legacy name.
             for entry in ("main", name):
@@ -741,7 +742,13 @@ class PluginManager:
                     sorted(recovery_state.install_plan.version_mismatch_names),
                 )
 
-            await self._check_plugin_dept_update(target_plugin=root_dir_name)
+            if reserved:
+                # The user plugin store may contain an unrelated namesake.
+                await self._ensure_plugin_requirements(
+                    str(Path(requirements_path).parent), root_dir_name
+                )
+            else:
+                await self._check_plugin_dept_update(target_plugin=root_dir_name)
             async with self.pip_installer.install_import_guard():
                 return __import__(path, fromlist=[module_str])
 
@@ -1382,12 +1389,17 @@ class PluginManager:
             if dir_name not in self.failed_plugin_dict:
                 return False, "插件不存在于失败列表中"
 
-            self._cleanup_plugin_state(dir_name)
+            record = self.failed_plugin_dict[dir_name]
+            reserved = isinstance(record, dict) and record.get("reserved", False)
+            self._cleanup_plugin_state(dir_name, reserved)
 
-            plugin_path = os.path.join(self.plugin_store_path, dir_name)
+            root = self.reserved_plugin_path if reserved else self.plugin_store_path
+            plugin_path = str(Path(root) / dir_name)
             await self._ensure_plugin_requirements(plugin_path, dir_name)
 
-            success, error = await self.load(specified_dir_name=dir_name)
+            success, error = await self.load(
+                specified_dir_name=dir_name, specified_reserved=reserved
+            )
             if success:
                 remaining = self.failed_plugin_dict.pop(dir_name, None)
                 self._rebuild_failed_plugin_info()
@@ -1528,6 +1540,8 @@ class PluginManager:
         specified_module_path=None,
         specified_dir_name=None,
         ignore_version_check: bool = False,
+        *,
+        specified_reserved: bool | None = None,
     ):
         """载入插件。
         当 specified_module_path 或者 specified_dir_name 不为 None 时，只载入指定的插件。
@@ -1535,6 +1549,7 @@ class PluginManager:
         Args:
             specified_module_path (str, optional): 指定要加载的插件模块路径。例如: "data.plugins.my_plugin.main"
             specified_dir_name (str, optional): 指定要加载的插件目录名。例如: "my_plugin"
+            specified_reserved: Restrict a directory retry to its original plugin root.
 
         Returns:
             tuple: (success, error_message)
@@ -1584,10 +1599,27 @@ class PluginManager:
         plugin_modules = []
         scan_errors = {}
         for module in self._get_plugin_modules():
+            reserved = module.get("reserved", False)
+            if (
+                specified_dir_name
+                and specified_reserved is not None
+                and reserved != specified_reserved
+            ):
+                continue
             if "scan_error" in module:
-                scan_errors[module["reserved"]] = module["scan_error"]
-            else:
-                plugin_modules.append(module)
+                scan_errors[reserved] = module["scan_error"]
+                continue
+            if "inspection_error" in module:
+                # Only a previous discovery failure in this root establishes
+                # that the inaccessible path was a plugin directory.
+                record = self.failed_plugin_dict.get(module["pname"])
+                if (
+                    not isinstance(record, _PluginDiscoveryFailure)
+                    or record["reserved"] != reserved
+                ):
+                    continue
+                module["discovery_error"] = module["inspection_error"]
+            plugin_modules.append(module)
         full_load = not specified_module_path and not specified_dir_name
         if full_load:
             # Only a completed scan can invalidate a root's discovery failures.
@@ -2334,6 +2366,35 @@ class PluginManager:
             self._cleanup_plugin_state(dir_name)
 
             plugin_path = os.path.join(self.plugin_store_path, dir_name)
+            plugin_label = dir_name
+            plugin_id = None
+            if isinstance(failed_info, dict):
+                plugin_label = (
+                    failed_info.get("display_name")
+                    or failed_info.get("name")
+                    or dir_name
+                )
+                plugin_id = failed_info.get("plugin_id")
+            if (
+                delete_data
+                and not plugin_id
+                and isinstance(failed_info, _PluginDiscoveryFailure)
+            ):
+                # Discovery may have failed before metadata was readable. Resolve
+                # the KV identity before removal, never from the directory name.
+                try:
+                    metadata = self._load_plugin_metadata(plugin_path)
+                    if metadata and not any(
+                        star.plugin_id == metadata.plugin_id
+                        for star in self.context.get_all_stars()
+                    ):
+                        plugin_id = metadata.plugin_id
+                except Exception as exc:
+                    logger.warning(
+                        "Cannot identify failed plugin %s for KV cleanup: %s",
+                        dir_name,
+                        exc,
+                    )
             if os.path.exists(plugin_path):
                 try:
                     remove_dir(plugin_path)
@@ -2351,16 +2412,6 @@ class PluginManager:
                     "optional artifacts: %s",
                     plugin_path,
                 )
-
-            plugin_label = dir_name
-            plugin_id = None
-            if isinstance(failed_info, dict):
-                plugin_label = (
-                    failed_info.get("display_name")
-                    or failed_info.get("name")
-                    or dir_name
-                )
-                plugin_id = failed_info.get("plugin_id")
 
             await self._cleanup_plugin_optional_artifacts(
                 root_dir_name=dir_name,

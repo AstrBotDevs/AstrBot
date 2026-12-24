@@ -303,8 +303,10 @@ def _clear_star_runtime_state():
 
 
 def _build_load_mock(events):
-    async def mock_load(specified_dir_name=None, ignore_version_check=False):
-        del ignore_version_check
+    async def mock_load(
+        specified_dir_name=None, ignore_version_check=False, *, specified_reserved=None
+    ):
+        del ignore_version_check, specified_reserved
         events.append(("load", specified_dir_name or TEST_PLUGIN_DIR))
         return True, ""
 
@@ -1729,103 +1731,119 @@ class Main(Star):
         _clear_star_runtime_state()
 
 
-@pytest.mark.asyncio
-async def test_rescan_expires_only_stale_plugin_discovery_failures(
-    plugin_manager_pm, resource_preferences, monkeypatch, tmp_path
-):
+@pytest.fixture
+def discovery_plugins(plugin_manager_pm, resource_preferences, monkeypatch, tmp_path):
+    """Isolate both plugin roots and let tests change access between scans."""
     pm = plugin_manager_pm
     pm.reserved_plugin_path = str(tmp_path / "reserved")
-    store = Path(pm.plugin_store_path)
-    blocked = {store / "first", store / "second", tmp_path / "reserved" / "builtin"}
-    for directory in blocked:
+    monkeypatch.syspath_prepend(tmp_path / "astrbot_root")
+    errors: dict[Path, type[OSError]] = {}
+
+    def check_access(method):
+        def checked(path, *args, **kwargs):
+            if path in errors:
+                raise errors[path](str(path))
+            return method(path, *args, **kwargs)
+
+        return checked
+
+    monkeypatch.setattr(Path, "stat", check_access(Path.stat))
+    monkeypatch.setattr(Path, "iterdir", check_access(Path.iterdir))
+    _clear_star_runtime_state()
+    yield pm, Path(pm.plugin_store_path), errors
+    _clear_module_cache()
+    _clear_star_runtime_state()
+
+
+@pytest.mark.asyncio
+async def test_rescan_expires_only_stale_plugin_discovery_failures(discovery_plugins):
+    pm, store, errors = discovery_plugins
+    builtin = Path(pm.reserved_plugin_path) / "builtin"
+    for directory in (store / "first", store / "second", builtin):
         directory.mkdir(parents=True)
-    original_stat, original_iterdir = Path.stat, Path.iterdir
-
-    def denied_stat(path, *args, **kwargs):
-        if path.parent in blocked:
-            raise PermissionError(errno.EACCES, "Access denied", str(path))
-        return original_stat(path, *args, **kwargs)
-
-    def denied_iterdir(path):
-        if path == store:
-            raise PermissionError(errno.EACCES, "Access denied", str(path))
-        return original_iterdir(path)
-
+        errors[directory / "main.py"] = PermissionError
     pm.failed_plugin_dict["unrelated"] = {"error": "Import failed"}
-    with monkeypatch.context() as patch:
-        patch.setattr(Path, "stat", denied_stat)
-        assert not (await pm.load())[0]
-        assert set(pm.failed_plugin_dict) == {"first", "second", "builtin", "unrelated"}
+    assert not (await pm.load())[0]
+    assert set(pm.failed_plugin_dict) == {"first", "second", "builtin", "unrelated"}
 
-    # Access is restored, but the directories have no plugin entries.
+    errors.clear()
     success, error = await pm.reload_failed_plugin("first")
     assert not success and "first" in error and "PermissionError" not in error
     assert set(pm.failed_plugin_dict) == {"second", "builtin", "unrelated"}
 
-    # Only the built-in root can be rescanned. Keep the user plugin's failure.
-    with monkeypatch.context() as patch:
-        patch.setattr(Path, "iterdir", denied_iterdir)
+    # Losing access to the root or a single directory must preserve only known failures.
+    errors[store / "first"] = PermissionError
+    for path in (store, store / "second"):
+        errors[path] = PermissionError
         success, error = await pm.load()
-        assert not success and str(store) in error
+        assert not success and str(path) in error
         assert set(pm.failed_plugin_dict) == {"second", "unrelated"}
-        assert not (await pm.reload_failed_plugin("second"))[0]
+        success, error = await pm.reload_failed_plugin("second")
+        assert not success and "PermissionError" in error
         assert "second" in pm.failed_plugin_dict
+        del errors[path]
 
+    errors.clear()
     assert await pm.load() == (True, None)
     assert pm.failed_plugin_dict == {"unrelated": {"error": "Import failed"}}
     assert "PermissionError" not in pm.failed_plugin_info
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reserved", [False, True])
 async def test_plugin_discovery_failure_is_isolated_and_retryable(
-    plugin_manager_pm, resource_preferences, monkeypatch, tmp_path
+    discovery_plugins, resource_preferences, monkeypatch, reserved
 ):
-    pm = plugin_manager_pm
-    pm.reserved_plugin_path = str(tmp_path / "reserved")
-    monkeypatch.syspath_prepend(tmp_path / "astrbot_root")
-    store = Path(pm.plugin_store_path)
+    pm, store, errors = discovery_plugins
     (store / "empty").mkdir()
-    notes = store / "notes.txt"
-    notes.touch()
-    blocked = store / "broken_plugin"
+    (store / "notes.txt").touch()
+    errors[store / "notes.txt"] = OSError
     healthy = store / TEST_PLUGIN_DIR
-    for directory, module in ((blocked, "main"), (healthy, healthy.name)):
-        directory.mkdir()
+    blocked = store / "broken_plugin"
+    target = "data.plugins.broken_plugin.main"
+    if reserved:
+        # Retrying a built-in must leave the same-named user plugin untouched.
+        blocked = Path(pm.reserved_plugin_path) / healthy.name
+        target = f"astrbot.builtin_stars.{blocked.name}.main"
+        await resource_preferences.global_put("inactivated_plugins", [target])
+    for directory, entry, name in (
+        (healthy, healthy.name, healthy.name),
+        (blocked, "main", "broken_plugin"),
+    ):
+        directory.mkdir(parents=True)
         (directory / "metadata.yaml").write_text(
-            f'name: {directory.name}\nauthor: Test\nversion: "1.0.0"\ndesc: Retry test\n',
+            f'name: {name}\nauthor: Test\nversion: "1.0.0"\ndesc: Retry test\n',
             encoding="utf-8",
         )
-        (directory / f"{module}.py").write_text(
+        (directory / f"{entry}.py").write_text(
             "from astrbot.api.star import Star\nclass Main(Star): pass\n",
             encoding="utf-8",
         )
-    original_stat = Path.stat
+    errors[blocked / "main.py"] = PermissionError
+    success, error = await pm.load()
+    assert not success and "PermissionError" in error
+    assert set(pm.failed_plugin_dict) == {blocked.name}
+    user_path = f"data.plugins.{healthy.name}.{healthy.name}"
+    user = star_manager_module.star_map[user_path]
+    assert not (await pm.reload_failed_plugin(blocked.name))[0]
+    assert "PermissionError" in pm.failed_plugin_dict[blocked.name]["error"]
 
-    def unavailable_stat(path, *args, **kwargs):
-        if path == notes:
-            raise OSError(errno.EIO, "I/O error", str(path))
-        if path == blocked / "main.py":
-            raise PermissionError(errno.EACCES, "Access denied", str(path))
-        return original_stat(path, *args, **kwargs)
-
-    _clear_star_runtime_state()
-    try:
-        with monkeypatch.context() as patch:
-            patch.setattr(Path, "stat", unavailable_stat)
-            success, error = await pm.load()
-            assert not success and "PermissionError" in error
-            assert set(pm.failed_plugin_dict) == {blocked.name}
-            module_path = f"data.plugins.{healthy.name}.{healthy.name}"
-            assert module_path in star_manager_module.star_map
-            assert not (await pm.reload_failed_plugin(blocked.name))[0]
-            assert "PermissionError" in pm.failed_plugin_dict[blocked.name]["error"]
-
-        assert await pm.reload_failed_plugin(blocked.name) == (True, None)
-        assert "data.plugins.broken_plugin.main" in star_manager_module.star_map
-        assert not pm.failed_plugin_dict
-    finally:
-        _clear_module_cache()
-        _clear_star_runtime_state()
+    errors.clear()
+    _write_requirements(blocked)
+    events = []
+    _mock_missing_requirements(monkeypatch, {"networkx"})
+    monkeypatch.setattr(
+        pm.pip_installer, "install", _build_dependency_install_mock(events, False)
+    )
+    assert await pm.reload_failed_plugin(blocked.name) == (True, None)
+    assert star_manager_module.star_map[user_path] is user
+    assert star_manager_module.star_map[target].reserved is reserved
+    assert not pm.failed_plugin_dict
+    _assert_dependency_install_event_matches(
+        events[0],
+        expected_original_path=blocked / "requirements.txt",
+        expected_content="networkx\n",
+    )
 
 
 @pytest.mark.asyncio
@@ -3462,6 +3480,30 @@ async def test_uninstall_plugin_handles_disabled_plugin_with_plugin_id(
 
     assert len(cleanup_calls) == 1
     assert cleanup_calls[0]["plugin_id"] == "mock_author/mock_name"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shared_id", [False, True])
+async def test_uninstall_discovery_failure_clears_only_identified_plugin_data(
+    discovery_plugins, resource_preferences, shared_id
+):
+    pm, store, errors = discovery_plugins
+    directory = store / "local_copy"
+    _write_local_test_plugin(directory, TEST_PLUGIN_REPO)
+    errors[directory / "main.py"] = PermissionError
+    assert not (await pm.load())[0]
+    errors.clear()
+
+    identity = StarMetadata(name=TEST_PLUGIN_NAME, author="AstrBot Team")
+    if shared_id:
+        pm.context.stars.append(identity)
+    prefs = resource_preferences
+    for plugin_id in (identity.plugin_id, "astrbot team/local_copy"):
+        await prefs.put_async("plugin", plugin_id, "key", "value")
+    await pm.uninstall_failed_plugin(directory.name, delete_data=True)
+    value = await prefs.get_async("plugin", identity.plugin_id, "key")
+    assert value == ("value" if shared_id else None)
+    assert await prefs.get_async("plugin", "astrbot team/local_copy", "key") == "value"
 
 
 @pytest.mark.asyncio
