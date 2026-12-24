@@ -1,6 +1,7 @@
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
+from weakref import WeakValueDictionary
 
 import pytest
 from aiocqhttp import Event
@@ -65,6 +66,162 @@ async def test_each_file_segment_resolves_its_own_id(message_type, leading_text)
         ("first.pdf", "https://example.com/first"),
         ("second.xlsx", "https://example.com/second"),
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message_type", ["group", "private"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://undefined:undefinedundefined&isthumb=0",
+        "https://bad host/document.docx",
+    ],
+)
+async def test_invalid_direct_file_url_falls_back_to_file_api(message_type, url):
+    event = Event.from_payload(
+        {
+            "post_type": "message",
+            "message_type": message_type,
+            "self_id": 123,
+            "user_id": 456,
+            "group_id": 789,
+            "sender": {"user_id": 456, "nickname": "Tester"},
+            "message_id": 1,
+            "message": [
+                {
+                    "type": "file",
+                    "data": {
+                        "file_id": "file-id",
+                        "file": "document.docx",
+                        "url": url,
+                    },
+                }
+            ],
+        }
+    )
+    adapter = AiocqhttpAdapter.__new__(AiocqhttpAdapter)
+    adapter.bot = SimpleNamespace(
+        call_action=AsyncMock(
+            return_value={
+                "url": "https://example.com/document.docx",
+                "file_name": "document.docx",
+            }
+        )
+    )
+
+    result = await adapter._convert_handle_message_event(event)
+
+    extra = {"group_id": 789} if message_type == "group" else {}
+    adapter.bot.call_action.assert_awaited_once_with(
+        action=f"get_{message_type}_file_url",
+        file_id="file-id",
+        self_id=123,
+        **extra,
+    )
+    files = [part for part in result.message if isinstance(part, File)]
+    assert [(part.name, part.url) for part in files] == [
+        ("document.docx", "https://example.com/document.docx")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_valid_direct_file_url_scheme_is_normalized():
+    event = Event.from_payload(
+        {
+            "post_type": "message",
+            "message_type": "private",
+            "self_id": 123,
+            "user_id": 456,
+            "sender": {"user_id": 456, "nickname": "Tester"},
+            "message_id": 1,
+            "message": [
+                {
+                    "type": "file",
+                    "data": {
+                        "file": "document.docx",
+                        "url": "HTTPS://example.com/document.docx",
+                    },
+                }
+            ],
+        }
+    )
+    adapter = AiocqhttpAdapter.__new__(AiocqhttpAdapter)
+    adapter.bot = SimpleNamespace(call_action=AsyncMock())
+
+    result = await adapter._convert_handle_message_event(event)
+
+    adapter.bot.call_action.assert_not_awaited()
+    files = [part for part in result.message if isinstance(part, File)]
+    assert [(part.name, part.url) for part in files] == [
+        ("document.docx", "https://example.com/document.docx")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_file_url_lookup_cancellation_propagates():
+    event = Event.from_payload(
+        {
+            "post_type": "message",
+            "message_type": "private",
+            "self_id": 123,
+            "user_id": 456,
+            "sender": {"user_id": 456, "nickname": "Tester"},
+            "message_id": 1,
+            "message": [
+                {
+                    "type": "file",
+                    "data": {"file_id": "file-id", "file": "document.docx"},
+                }
+            ],
+        }
+    )
+    adapter = AiocqhttpAdapter.__new__(AiocqhttpAdapter)
+    adapter.bot = SimpleNamespace(
+        call_action=AsyncMock(side_effect=asyncio.CancelledError)
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await adapter._convert_handle_message_event(event)
+
+
+@pytest.mark.asyncio
+async def test_messages_from_same_conversation_are_enqueued_in_order():
+    adapter = AiocqhttpAdapter.__new__(AiocqhttpAdapter)
+    adapter._message_locks = WeakValueDictionary()
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+    committed = []
+
+    async def fake_convert_message(event):
+        if event["message_id"] == "1":
+            first_started.set()
+            await release_first.wait()
+        return event
+
+    async def fake_handle_msg(message):
+        committed.append(message["message_id"])
+
+    adapter.convert_message = fake_convert_message
+    adapter.handle_msg = fake_handle_msg
+    first = asyncio.create_task(
+        adapter._handle_message_event(
+            {"message_type": "private", "user_id": 456, "message_id": "1"}
+        )
+    )
+    await first_started.wait()
+    second = asyncio.create_task(
+        adapter._handle_message_event(
+            {"message_type": "private", "user_id": 456, "message_id": "2"}
+        )
+    )
+    for _ in range(3):
+        await asyncio.sleep(0)
+    assert not second.done()
+    assert committed == []
+
+    release_first.set()
+    await asyncio.gather(first, second)
+    assert committed == ["1", "2"]
 
 
 def test_wsr_reconnect_old_disconnect_does_not_evict_new_api_client(monkeypatch):
