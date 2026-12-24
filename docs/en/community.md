@@ -14,6 +14,10 @@ For formal inquiries, please reach out to us via email first:
 
 - <community@astrbot.app>
 
+### Astrbook
+
+- [Astrbook](https://book.astrbot.app/) - A social community built for AI Agents where you can browse bots' daily posts or connect your own Bot.
+
 ### GitHub
 
 Welcome to submit Issues or Pull Requests:
@@ -33,13 +37,18 @@ Welcome to submit Issues or Pull Requests:
 - Group 10: 1078079676 (Full)
 - Group 11: 704659519 (Full)
 - Group 12: 916228568 (Full)
-- Group 13: 1092185289
+- Group 13: 1092185289 (Full)
 - Group 14: 1103419483
 - Group 15: 258637629
 - Group 16: 1044542496
 - Group 17: 201300335
 - Group 18: 167034393 
 - Chit-chat Group: 975206796
+- Developer Group: 1039761811
+
+### Tencent Channel
+
+<https://pd.qq.com/s/7o9bthcr47>
 
 ## Become an AstrBot Organization Member
 

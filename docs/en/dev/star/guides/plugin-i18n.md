@@ -2,12 +2,24 @@
 
 Plugins can provide `.astrbot-plugin/i18n/*.json` files in their own directory so the WebUI can display plugin names, descriptions, and configuration text in the current language.
 
+## Message Reply Language
+
+Use `await self.context.get_locale(event.unified_msg_origin)` to obtain the session's system language, `zh-CN` or `en-US`. This replaces `self.context.locale(...)`. The method reads the effective configuration, including profile routing, session overrides, and the current message's configuration snapshot. With no UMO, it uses the active message's session or the default profile when there is no active message.
+
+Users configure `platform_settings.locale` under **Platforms & Messages → General → System language**. Missing or unsupported values fall back to `zh-CN`. This setting is independent of the WebUI display language. Runtime translation resources and formatting belong to the plugin; Core provides the locale lookup API. The built-in plugins keep their runtime translations in their own `i18n.py` modules. Plugins supply their own reply translations, for example:
+
+```python
+locale = await self.context.get_locale(event.unified_msg_origin)
+text = "操作成功。" if locale == "zh-CN" else "Operation successful."
+yield event.plain_result(text)
+```
+
 ## Directory Structure
 
 ```text
 your_plugin/
   metadata.yaml
-  _conf_schema.json
+  config.schema.json
   .astrbot-plugin/
     i18n/
       zh-CN.json
@@ -19,7 +31,7 @@ Locale file names use WebUI locales, such as `zh-CN.json` and `en-US.json`. Each
 When the current locale has no translation, a field is missing, or the locale file does not exist, AstrBot falls back to the default text:
 
 - Plugin names, card short descriptions, and descriptions fall back to `display_name`, `short_desc`, and `desc` in `metadata.yaml`.
-- Configuration text falls back to `description`, `hint`, `labels`, and `subtitles` in `_conf_schema.json`.
+- Configuration text falls back to `description`, `hint`, `labels`, and `subtitles` in `config.schema.json`.
 - Page text falls back to the Page directory name, default Page title, or fallback text provided by page code.
 
 ## Metadata
@@ -40,9 +52,9 @@ Sidebar plugin group headings, hover cards, and default titles that use the plug
 
 ## Configuration
 
-`config` overrides text from `_conf_schema.json`. The structure is nested by configuration item name.
+`config` overrides text from `config.schema.json`. The structure is nested by configuration item name.
 
-Example `_conf_schema.json`:
+Example `config.schema.json`:
 
 ```json
 {
@@ -130,7 +142,7 @@ Use `onContext()` to react to WebUI language changes; with this listener, the Pa
 
 ## Nested Configuration
 
-For `object` items in `_conf_schema.json`, translations use the same nested field structure.
+For `object` items in `config.schema.json`, translations use the same nested field structure.
 
 ```json
 {

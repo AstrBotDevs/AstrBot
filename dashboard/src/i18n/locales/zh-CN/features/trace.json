@@ -1,5 +1,6 @@
 {
   "title": "追踪",
+  "configProfile": "配置文件",
   "autoScroll": {
     "enabled": "自动滚动：开",
     "disabled": "自动滚动：关"
@@ -18,6 +19,10 @@
   "collapse": "收起",
   "showMore": "显示更多",
   "empty": "暂无追踪数据",
+  "emptyHint": "给机器人发一条能唤醒它的消息，就能在这里查看插件、模型和工具的执行过程。",
+  "pausedHint": "追踪记录已暂停。点击「{start}」后，给机器人发一条消息。",
+  "noMatches": "没有匹配的追踪记录",
+  "noMatchesHint": "试试其他关键词或调整过滤条件。",
   "search": "在 {count} 条记录中搜索消息、会话、插件",
   "clearSearch": "清除搜索",
   "live": "实时",

@@ -5,15 +5,16 @@ import copy
 import inspect
 import os
 import traceback
-from datetime import datetime, timezone
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, get_args
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from astrbot.core import file_token_service, logger
-from astrbot.core.computer import computer_client
-from astrbot.core.computer.booters.local import LocalShellComponent
-from astrbot.core.config.agent_runner import normalize_agent_runner
+from astrbot.core.astr_agent_runtime.computer import computer_client
+from astrbot.core.astr_agent_runtime.computer.booters.local import LocalShellComponent
+from astrbot.core.config.agent import normalize_agent
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.config.default import (
     CONFIG_METADATA_2,
@@ -48,7 +49,94 @@ PROTECTED_2FA_CONFIG_PATHS = (
     ("dashboard", "totp", "secret"),
     ("dashboard", "totp", "recovery_code_hash"),
 )
+_REDACTED_DASHBOARD_SECRET_KEYS = (
+    "jwt_secret",
+    "password",
+    "pbkdf2_password",
+)
+_REDACTED_API_KEY_TOTP_KEYS = (
+    "secret",
+    "recovery_code_hash",
+)
+_PRESERVED_DASHBOARD_STATE_KEYS = (
+    "username",
+    "password",
+    "pbkdf2_password",
+    "password_storage_upgraded",
+    "password_change_required",
+    "onboarding_pending",
+    "jwt_secret",
+)
 MAX_FILE_BYTES = 500 * 1024 * 1024
+
+
+def _sanitize_config_for_response(
+    config: Mapping[str, Any],
+    *,
+    redact_totp_secrets: bool = False,
+) -> dict[str, Any]:
+    """Return a detached config copy with dashboard credentials redacted."""
+    sanitized = copy.deepcopy(dict(config))
+    dashboard = sanitized.get("dashboard")
+    if isinstance(dashboard, dict):
+        for key in _REDACTED_DASHBOARD_SECRET_KEYS:
+            if key in dashboard:
+                dashboard[key] = ""
+        if redact_totp_secrets and isinstance(dashboard.get("totp"), dict):
+            totp = dashboard["totp"]
+            for key in _REDACTED_API_KEY_TOTP_KEYS:
+                if key in totp:
+                    totp[key] = ""
+    return sanitized
+
+
+def _dashboard_changed_for_api_key(
+    current_config: Mapping[str, Any],
+    submitted_config: Mapping[str, Any],
+) -> bool:
+    """Return whether an API key payload attempts to modify dashboard settings."""
+    if "dashboard" not in submitted_config:
+        return False
+    submitted_dashboard = submitted_config["dashboard"]
+    current_dashboard = current_config.get("dashboard")
+    if not isinstance(current_dashboard, dict):
+        return submitted_dashboard != current_dashboard
+    if not isinstance(submitted_dashboard, dict):
+        return True
+    expected_redacted = _sanitize_config_for_response(
+        {"dashboard": current_dashboard},
+        redact_totp_secrets=True,
+    )["dashboard"]
+    return submitted_dashboard not in (expected_redacted, current_dashboard)
+
+
+def _restore_preserved_dashboard_fields(
+    target_config: dict[str, Any],
+    current_config: Mapping[str, Any],
+    *,
+    allow_dashboard_edit: bool,
+) -> None:
+    """Restore server-owned dashboard fields from the authoritative config."""
+    current_dashboard = current_config.get("dashboard")
+    if not allow_dashboard_edit:
+        if isinstance(current_dashboard, dict):
+            target_config["dashboard"] = copy.deepcopy(current_dashboard)
+        else:
+            target_config.pop("dashboard", None)
+        return
+
+    if not isinstance(current_dashboard, dict):
+        return
+    target_dashboard = target_config.get("dashboard")
+    merged_dashboard = copy.deepcopy(current_dashboard)
+    if isinstance(target_dashboard, dict):
+        merged_dashboard.update(target_dashboard)
+    for key in _PRESERVED_DASHBOARD_STATE_KEYS:
+        if key in current_dashboard:
+            merged_dashboard[key] = copy.deepcopy(current_dashboard[key])
+        else:
+            merged_dashboard.pop(key, None)
+    target_config["dashboard"] = merged_dashboard
 
 
 def try_cast(value: Any, type_: str):
@@ -238,9 +326,9 @@ def validate_config(
                 is_core
                 and path == "provider."
                 and key == "key"
-                and data.get("type") == "system_one_decision"
+                and data.get("type") in {"system_one_decision", "openai_decision"}
             ):
-                # System One uses a single key within the shared provider schema.
+                # Decision providers use a single key within the shared provider schema.
                 meta = {**meta, "type": "string"}
             if "type" not in meta:
                 logger.debug(f"配置项 {path}{key} 没有类型定义, 跳过校验")
@@ -490,7 +578,9 @@ async def _validate_neo_connectivity(post_config: dict) -> str | None:
 
     access_token = sandbox.get("shipyard_neo_access_token", "")
     if not access_token:
-        from astrbot.core.computer.computer_client import _discover_bay_credentials
+        from astrbot.core.astr_agent_runtime.computer.computer_client import (
+            _discover_bay_credentials,
+        )
 
         access_token = _discover_bay_credentials(endpoint)
 
@@ -539,9 +629,7 @@ def save_config(
         ValueError: If configuration validation fails.
     """
     if is_core:
-        post_config["agent_runner"] = normalize_agent_runner(
-            post_config.get("agent_runner")
-        )
+        post_config["agent"] = normalize_agent(post_config.get("agent"))
 
     try:
         if is_core:
@@ -582,29 +670,38 @@ class ConfigProfileService:
         self.db = db
         self.runtime = runtime
 
-    def get_profile_schema(self) -> dict:
+    def get_profile_schema(self, *, redact_totp_secrets: bool = False) -> dict:
         return {
-            "config": DEFAULT_CONFIG,
+            "config": _sanitize_config_for_response(
+                DEFAULT_CONFIG,
+                redact_totp_secrets=redact_totp_secrets,
+            ),
             "metadata": ConfigMetadataI18n.convert_to_i18n_keys(CONFIG_METADATA_3),
         }
 
-    def get_system_schema(self) -> dict:
+    def get_system_schema(self, *, redact_totp_secrets: bool = False) -> dict:
         return {
-            "config": self.acm.confs["default"],
+            "config": _sanitize_config_for_response(
+                self.acm.confs["default"],
+                redact_totp_secrets=redact_totp_secrets,
+            ),
             "metadata": ConfigMetadataI18n.convert_to_i18n_keys(
                 CONFIG_METADATA_3_SYSTEM
             ),
         }
 
-    def get_system_config(self) -> dict:
+    def get_system_config(self, *, redact_totp_secrets: bool = False) -> dict:
         """Return the system configuration with the server's effective time.
+
+        Args:
+            redact_totp_secrets: Whether to also redact TOTP secret fields.
 
         Returns:
             System configuration metadata, an aware UTC timestamp, and the
             effective UTC offset in minutes.
         """
-        data = self.get_system_schema()
-        server_utc_time = datetime.now(timezone.utc)
+        data = self.get_system_schema(redact_totp_secrets=redact_totp_secrets)
+        server_utc_time = datetime.now(UTC)
         timezone_name = str(data["config"].get("timezone") or "").strip()
         if timezone_name:
             try:
@@ -655,19 +752,31 @@ class ConfigProfileService:
                 status_code=403,
             )
         profile_config = copy.deepcopy(config or DEFAULT_CONFIG)
-        if "agent_runner" in profile_config:
-            profile_config["agent_runner"] = normalize_agent_runner(
-                profile_config["agent_runner"]
+        if "dashboard" in profile_config:
+            if not isinstance(profile_config["dashboard"], dict):
+                raise ValueError("dashboard must be an object")
+            profile_config = _sanitize_config_for_response(
+                profile_config,
+                redact_totp_secrets=True,
             )
+            if isinstance(profile_config["dashboard"].get("totp"), dict):
+                profile_config["dashboard"]["totp"]["enable"] = False
+        if "agent" in profile_config:
+            profile_config["agent"] = normalize_agent(profile_config["agent"])
         errors, profile_config = validate_config(
             profile_config, CONFIG_METADATA_2, is_core=True, runtime=self.runtime
         )
         if errors:
             raise ValueError(f"Configuration validation failed: {errors}")
-        conf_id = await self.acm.create_conf(
-            name=name,
-            config=profile_config,
-        )
+        from astrbot.dashboard.services.agent_config_service import AgentConfigService
+
+        host = self.core_lifecycle
+        async with host.agent_configs.lock:
+            if profile_config.get("agent", {}).get("runtime") in host.agent_runtimes:
+                profile_config["agent"] = await AgentConfigService(
+                    host.agent_configs, host.agent_runtimes, self.acm
+                ).validate(profile_config["agent"])
+            conf_id = await self.acm.create_conf(name=name, config=profile_config)
         await self.core_lifecycle.reload_pipeline_scheduler(conf_id)
         return {"conf_id": conf_id}
 
@@ -680,11 +789,19 @@ class ConfigProfileService:
             raise ValueError("缺少配置数据")
         return await self.create_profile(data.get("name"), data.get("config"))
 
-    def get_profile(self, config_id: str) -> dict:
+    def get_profile(
+        self,
+        config_id: str,
+        *,
+        redact_totp_secrets: bool = False,
+    ) -> dict:
         if config_id not in self.acm.confs:
             raise ValueError(f"Config file {config_id} does not exist")
         return {
-            "config": self.acm.confs[config_id],
+            "config": _sanitize_config_for_response(
+                self.acm.confs[config_id],
+                redact_totp_secrets=redact_totp_secrets,
+            ),
             "metadata": ConfigMetadataI18n.convert_to_i18n_keys(CONFIG_METADATA_3),
         }
 
@@ -693,20 +810,27 @@ class ConfigProfileService:
         *,
         config_id: str | None,
         system_config: bool,
+        redact_totp_secrets: bool = False,
     ) -> dict:
         if not config_id and not system_config:
             raise ValueError("缺少配置文件 ID")
         if system_config:
-            return self.get_system_schema()
+            return self.get_system_schema(redact_totp_secrets=redact_totp_secrets)
         if config_id is None:
             raise ValueError("abconf_id cannot be None")
-        return self.get_profile(config_id)
+        return self.get_profile(config_id, redact_totp_secrets=redact_totp_secrets)
 
-    def get_profile_from_dashboard_args(self, args) -> dict:
+    def get_profile_from_dashboard_args(
+        self,
+        args,
+        *,
+        redact_totp_secrets: bool = False,
+    ) -> dict:
         system_config = str(args.get("system_config", "0")).lower() == "1"
         return self.get_profile_from_dashboard_query(
             config_id=args.get("id"),
             system_config=system_config,
+            redact_totp_secrets=redact_totp_secrets,
         )
 
     async def update_profile(
@@ -716,20 +840,22 @@ class ConfigProfileService:
         *,
         two_factor_code: str | None = None,
         allow_admin_id_change: bool = True,
+        allow_dashboard_edit: bool = True,
     ) -> str | None:
-        """Update a config profile with explicit admin-ID permission.
+        """Update a config profile with explicit admin-ID and dashboard permissions.
 
         Args:
             config_id: Identifier of the profile to update.
             config: Complete replacement config content.
             two_factor_code: Optional TOTP code for protected dashboard changes.
             allow_admin_id_change: Whether caller may change administrator IDs.
+            allow_dashboard_edit: Whether caller may modify dashboard settings.
 
         Returns:
             Success message, optionally including a connectivity warning.
 
         Raises:
-            ApiError: If admin IDs change without permission or TOTP is invalid.
+            ApiError: If protected fields change without permission or TOTP is invalid.
             ValueError: If the profile does not exist or validation fails.
         """
         if config_id not in self.acm.confs:
@@ -740,36 +866,60 @@ class ConfigProfileService:
             for key in ("provider_sources", "provider", "platform"):
                 config[key] = default_conf.get(key, [])
 
-        current_config = self.acm.confs[config_id]
-        if (
-            not allow_admin_id_change
-            and "admins_id" in config
-            and config.get("admins_id") != current_config.get("admins_id")
-        ):
-            raise ApiError(
-                "config:edit_admin scope is required to change admins_id",
-                status_code=403,
-            )
-        protected_2fa_changed = _protected_2fa_config_changed(current_config, config)
-        if (
-            is_totp_enabled(current_config)
-            and protected_2fa_changed
-            and not await self._verify_config_2fa(current_config, two_factor_code)
-        ):
-            raise ApiError(
-                "需要 TOTP 验证",
-                status_code=401,
-                data={"totp_required": True},
-            )
+        from astrbot.dashboard.services.agent_config_service import AgentConfigService
 
-        if not _get_nested_value(config, ("dashboard", "totp", "enable")):
-            _set_nested_value(config, ("dashboard", "totp", "secret"), "")
-            _set_nested_value(config, ("dashboard", "totp", "recovery_code_hash"), "")
-
-        set_pending_totp_secret(None)
-        save_config(
-            config, self.acm.confs[config_id], is_core=True, runtime=self.runtime
-        )
+        host = self.core_lifecycle
+        async with host.agent_configs.lock:
+            latest_config = self.acm.confs[config_id]
+            if not allow_dashboard_edit and _dashboard_changed_for_api_key(
+                latest_config, config
+            ):
+                raise ApiError(
+                    "Dashboard settings cannot be modified with an API key",
+                    status_code=403,
+                )
+            _restore_preserved_dashboard_fields(
+                config,
+                latest_config,
+                allow_dashboard_edit=allow_dashboard_edit,
+            )
+            if (
+                not allow_admin_id_change
+                and "admins_id" in config
+                and config.get("admins_id") != latest_config.get("admins_id")
+            ):
+                raise ApiError(
+                    "config:edit_admin scope is required to change admins_id",
+                    status_code=403,
+                )
+            protected_2fa_changed = (
+                allow_dashboard_edit
+                and _protected_2fa_config_changed(latest_config, config)
+            )
+            if (
+                is_totp_enabled(latest_config)
+                and protected_2fa_changed
+                and not await self._verify_config_2fa(latest_config, two_factor_code)
+            ):
+                raise ApiError(
+                    "需要 TOTP 验证",
+                    status_code=401,
+                    data={"totp_required": True},
+                )
+            if allow_dashboard_edit and not _get_nested_value(
+                config, ("dashboard", "totp", "enable")
+            ):
+                _set_nested_value(config, ("dashboard", "totp", "secret"), "")
+                _set_nested_value(
+                    config, ("dashboard", "totp", "recovery_code_hash"), ""
+                )
+            if config.get("agent", {}).get("runtime") in host.agent_runtimes:
+                config["agent"] = await AgentConfigService(
+                    host.agent_configs, host.agent_runtimes, self.acm
+                ).validate(config["agent"])
+            save_config(config, latest_config, is_core=True, runtime=self.runtime)
+        if config_id == "default" and protected_2fa_changed:
+            set_pending_totp_secret(None)
         booter = computer_client.local_booter
         if booter is not None and isinstance(booter.shell, LocalShellComponent):
             await booter.shell.shutdown_sessions(invalid_only=True)
@@ -899,8 +1049,7 @@ class ConfigRoutingService:
 
     async def delete_route_by_umo(self, umo: str) -> None:
         if umo in self.ucr.umop_to_conf_id:
-            del self.ucr.umop_to_conf_id[umo]
-            await self.ucr.update_routing_data(self.ucr.umop_to_conf_id)
+            await self.ucr.delete_route(umo)
 
     async def delete_route_from_dashboard_payload(self, payload: object) -> str:
         if not isinstance(payload, dict) or not payload:
@@ -915,15 +1064,30 @@ class ConfigDisplayService:
         self.config = core_lifecycle.astrbot_config
         self._logo_token_cache: dict[str, str] = {}
 
-    async def get_configs(self, plugin_name: str | None = None) -> dict:
+    async def get_configs(
+        self,
+        plugin_name: str | None = None,
+        *,
+        redact_totp_secrets: bool = False,
+    ) -> dict:
         if not plugin_name:
-            return await self.get_astrbot_config()
+            return await self.get_astrbot_config(
+                redact_totp_secrets=redact_totp_secrets
+            )
         return self.get_plugin_config(plugin_name)
 
-    async def get_configs_from_dashboard_args(self, args) -> dict:
-        return await self.get_configs(args.get("plugin_name", None))
+    async def get_configs_from_dashboard_args(
+        self,
+        args,
+        *,
+        redact_totp_secrets: bool = False,
+    ) -> dict:
+        return await self.get_configs(
+            args.get("plugin_name", None),
+            redact_totp_secrets=redact_totp_secrets,
+        )
 
-    async def get_astrbot_config(self) -> dict:
+    async def get_astrbot_config(self, *, redact_totp_secrets: bool = False) -> dict:
         metadata = copy.deepcopy(CONFIG_METADATA_2)
         platform_i18n = ConfigMetadataI18n.convert_to_i18n_keys(
             {
@@ -942,7 +1106,6 @@ class ConfigDisplayService:
             "config_template"
         ]
         platform_i18n_translations = {}
-        logo_registration_tasks = []
 
         for platform in platform_registry:
             if not platform.default_config_tmpl:
@@ -957,13 +1120,10 @@ class ConfigDisplayService:
                     metadata,
                     platform_i18n_translations,
                 )
-            if platform.logo_path:
-                logo_registration_tasks.append(
-                    self.register_platform_logo(platform, platform_default_tmpl),
-                )
 
-        if logo_registration_tasks:
-            await asyncio.gather(*logo_registration_tasks, return_exceptions=True)
+        metadata["platform_group"]["metadata"]["platform"][
+            "logo_tokens"
+        ] = await self.get_platform_logo_tokens()
 
         provider_default_tmpl = metadata["provider_group"]["metadata"]["provider"][
             "config_template"
@@ -974,7 +1134,10 @@ class ConfigDisplayService:
 
         return {
             "metadata": metadata,
-            "config": self.config,
+            "config": _sanitize_config_for_response(
+                self.config,
+                redact_totp_secrets=redact_totp_secrets,
+            ),
             "platform_i18n_translations": platform_i18n_translations,
         }
 
@@ -999,35 +1162,57 @@ class ConfigDisplayService:
 
         return result
 
-    async def register_platform_logo(self, platform, platform_default_tmpl) -> None:
-        """Attach a reusable logo token to a platform's configuration template.
+    async def get_platform_logo_tokens(self) -> dict[str, str]:
+        """Resolve reusable file tokens for all registered platform adapter logos.
+
+        Returns:
+            Mapping from platform adapter name to reusable file token.
+        """
+        platforms_with_logo = [
+            platform for platform in platform_registry if platform.logo_path
+        ]
+        if not platforms_with_logo:
+            return {}
+
+        results = await asyncio.gather(
+            *(
+                self.resolve_platform_logo_token(platform)
+                for platform in platforms_with_logo
+            ),
+            return_exceptions=True,
+        )
+        logo_tokens: dict[str, str] = {}
+        for platform, token in zip(platforms_with_logo, results, strict=False):
+            if isinstance(token, str) and token:
+                logo_tokens[platform.name] = token
+        return logo_tokens
+
+    async def resolve_platform_logo_token(self, platform) -> str | None:
+        """Resolve or register a reusable file token for a platform adapter logo.
 
         Args:
             platform: Registered adapter metadata including its logo path.
-            platform_default_tmpl: Configuration templates updated with the token.
+
+        Returns:
+            Reusable file token string, or None when unavailable.
         """
         if not platform.logo_path:
-            return
+            return None
 
         try:
             cache_key = f"{platform.name}:{platform.logo_path}"
             if cached_token := self._logo_token_cache.get(cache_key):
                 if not await file_token_service.check_token_expired(cached_token):
-                    self._set_platform_logo_token(
-                        platform_default_tmpl,
-                        platform.name,
-                        cached_token,
-                    )
                     logger.debug(
                         f"Using cached logo token for platform {platform.name}"
                     )
-                    return
+                    return cached_token
                 self._logo_token_cache.pop(cache_key, None)
 
             platform_cls = platform_cls_map.get(platform.name)
             if not platform_cls:
                 logger.warning(f"Platform class not found for {platform.name}")
-                return
+                return None
 
             logo_file_path = (
                 Path(inspect.getfile(platform_cls)).parent / platform.logo_path
@@ -1037,20 +1222,16 @@ class ConfigDisplayService:
                 logger.warning(
                     f"Platform {platform.name} logo file not found: {logo_file_path}",
                 )
-                return
+                return None
 
             logo_token = await file_token_service.register_file(
                 str(logo_file_path),
                 timeout=3600,
                 single_use=False,
             )
-            self._set_platform_logo_token(
-                platform_default_tmpl,
-                platform.name,
-                logo_token,
-            )
             self._logo_token_cache[cache_key] = logo_token
             logger.debug(f"Logo token registered for platform {platform.name}")
+            return logo_token
 
         except (ImportError, AttributeError) as exc:
             logger.warning(
@@ -1064,19 +1245,7 @@ class ConfigDisplayService:
             logger.warning(
                 f"Unexpected error registering logo for platform {platform.name}: {exc}",
             )
-
-    @staticmethod
-    def _set_platform_logo_token(
-        platform_default_tmpl: dict,
-        platform_name: str,
-        logo_token: str,
-    ) -> None:
-        if platform_name not in platform_default_tmpl or not isinstance(
-            platform_default_tmpl[platform_name],
-            dict,
-        ):
-            platform_default_tmpl[platform_name] = {}
-        platform_default_tmpl[platform_name]["logo_token"] = logo_token
+        return None
 
     @staticmethod
     def inject_platform_metadata_with_i18n(
@@ -1381,21 +1550,31 @@ class BotConfigService:
         self.core_lifecycle = core_lifecycle
         self.config = core_lifecycle.astrbot_config
 
-    def list_bot_types(self) -> dict:
+    def list_bot_types(self, *, logo_tokens: dict[str, str] | None = None) -> dict:
+        """List registered platform adapter types and optional logo tokens.
+
+        Args:
+            logo_tokens: Optional mapping from adapter type name to reusable
+                logo file token.
+
+        Returns:
+            Dictionary containing the ``bot_types`` list.
+        """
         bot_types = []
         for platform in platform_registry:
-            bot_types.append(
-                {
-                    "type": platform.name,
-                    "id": platform.id,
-                    "description": platform.description,
-                    "display_name": platform.adapter_display_name or platform.name,
-                    "default_config": copy.deepcopy(platform.default_config_tmpl),
-                    "schema": copy.deepcopy(platform.config_metadata or {}),
-                    "support_streaming_message": platform.support_streaming_message,
-                    "support_proactive_message": platform.support_proactive_message,
-                }
-            )
+            item = {
+                "type": platform.name,
+                "id": platform.id,
+                "description": platform.description,
+                "display_name": platform.adapter_display_name or platform.name,
+                "default_config": copy.deepcopy(platform.default_config_tmpl),
+                "schema": copy.deepcopy(platform.config_metadata or {}),
+                "support_streaming_message": platform.support_streaming_message,
+                "support_proactive_message": platform.support_proactive_message,
+            }
+            if logo_tokens and (logo_token := logo_tokens.get(platform.name)):
+                item["logo_token"] = logo_token
+            bot_types.append(item)
         return {"bot_types": bot_types}
 
     def list_bots(
@@ -1420,6 +1599,7 @@ class BotConfigService:
         return self.core_lifecycle.platform_manager.get_all_stats()
 
     async def create_bot(self, config: dict) -> None:
+        config.pop("logo_token", None)
         bot_id = config.get("id")
         if not bot_id:
             raise ValueError("Bot config must have an 'id' field")
@@ -1433,6 +1613,7 @@ class BotConfigService:
         await self.core_lifecycle.platform_manager.load_platform(config)
 
     async def update_bot(self, bot_id: str, config: dict) -> None:
+        config.pop("logo_token", None)
         if config.get("id") != bot_id:
             raise ValueError("Bot id cannot be changed")
         ensure_platform_webhook_config(config)
@@ -2007,15 +2188,6 @@ class ProviderConfigService:
         if not capability:
             return None
         return self.CAPABILITY_TO_PROVIDER_TYPE.get(capability, capability)
-
-    async def _reload_providers_for_source(self, source_id: str) -> None:
-        await self._reload_providers(
-            [
-                provider
-                for provider in list(self.config.get("provider", []))
-                if provider.get("provider_source_id") == source_id
-            ]
-        )
 
     def _move_providers_to_source(
         self,

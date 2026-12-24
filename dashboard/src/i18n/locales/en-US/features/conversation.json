@@ -149,6 +149,7 @@
       "rawData": "Raw data",
       "copyRawData": "Copy raw data",
       "messageCount": "{count} messages",
+      "showEarlier": "Show {count} earlier messages",
       "markdown": "Render Markdown",
       "fontSize": "Text size",
       "smallerText": "Decrease text size",

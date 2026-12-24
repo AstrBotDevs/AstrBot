@@ -5,6 +5,7 @@
 
 import json
 import os
+import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,18 @@ from astrbot.core.knowledge_base.retrieval.tokenizer import (
 
 if TYPE_CHECKING:
     from astrbot.core.db.vec_db.faiss_impl import FaissVecDB
+
+
+def _bm25_token(token: str) -> str:
+    """Fold case and Latin accents like the FTS5 unicode61 index."""
+    if token.isascii():
+        return token.lower()
+    return "".join(
+        unicodedata.normalize("NFD", char)[0]
+        if unicodedata.name(char, "").startswith("LATIN ")
+        else char
+        for char in token
+    ).lower()
 
 
 @dataclass
@@ -47,7 +60,6 @@ class SparseRetriever:
 
         """
         self.kb_db = kb_db
-        self._index_cache = {}  # 缓存 BM25 索引
 
         self.hit_stopwords = load_stopwords(
             os.path.join(os.path.dirname(__file__), "hit_stopwords.txt"),
@@ -108,6 +120,7 @@ class SparseRetriever:
                 query=query,
                 kb_ids=fallback_kb_ids,
                 kb_options=kb_options,
+                query_tokens=query_tokens,
             )
         results = fts_results + fallback_results
         results.sort(key=lambda x: x.score, reverse=True)
@@ -118,65 +131,58 @@ class SparseRetriever:
         query: str,
         kb_ids: list[str],
         kb_options: dict,
+        query_tokens: list[str] | None = None,
     ) -> list[SparseResult]:
+        if query_tokens is None:
+            query_tokens = tokenize_text(query, self.hit_stopwords)
+        if not query_tokens:
+            return []
+
+        query_tokens = [_bm25_token(token) for token in query_tokens]
+        query_terms = set(query_tokens)
         top_k_sparse = 0
-        chunks = []
+        results: list[SparseResult] = []
+        tokenized_corpus: list[list[str]] = []
+        matching_indices: list[int] = []
         for kb_id in kb_ids:
             vec_db: FaissVecDB | None = kb_options.get(kb_id, {}).get("vec_db")
             if not vec_db:
                 continue
-            result = await vec_db.document_storage.get_documents(
-                metadata_filters={},
-                limit=None,
-                offset=None,
-            )
-            chunk_mds = [json.loads(doc["metadata"]) for doc in result]
-            result = [
-                {
-                    "chunk_id": doc["doc_id"],
-                    "chunk_index": chunk_md["chunk_index"],
-                    "doc_id": chunk_md["kb_doc_id"],
-                    "kb_id": kb_id,
-                    "text": doc["text"],
-                }
-                for doc, chunk_md in zip(result, chunk_mds)
-            ]
-            chunks.extend(result)
+            for doc in await vec_db.document_storage.get_documents(
+                metadata_filters={}, limit=None, offset=None
+            ):
+                tokens = [
+                    _bm25_token(token)
+                    for token in tokenize_text(doc["text"], self.hit_stopwords)
+                ]
+                tokenized_corpus.append(tokens)
+                if query_terms.isdisjoint(tokens):
+                    continue
+                matching_indices.append(len(tokenized_corpus) - 1)
+                chunk_md = json.loads(doc["metadata"])
+                results.append(
+                    SparseResult(
+                        chunk_id=doc["doc_id"],
+                        chunk_index=chunk_md["chunk_index"],
+                        doc_id=chunk_md["kb_doc_id"],
+                        kb_id=kb_id,
+                        content=doc["text"],
+                        score=0.0,
+                    )
+                )
             top_k_sparse += kb_options.get(kb_id, {}).get("top_k_sparse", 50)
 
-        if not chunks:
+        if not results:
             return []
 
-        # 2. 准备文档和索引
-        corpus = [chunk["text"] for chunk in chunks]
-        tokenized_corpus = [tokenize_text(doc, self.hit_stopwords) for doc in corpus]
-
-        # 3. 构建 BM25 索引
         from rank_bm25 import BM25Okapi
 
         bm25 = BM25Okapi(tokenized_corpus)
-
-        # 4. 执行检索
-        tokenized_query = tokenize_text(query, self.hit_stopwords)
-        scores = bm25.get_scores(tokenized_query)
-
-        # 5. 排序并返回 Top-K
-        results = []
-        for idx, score in enumerate(scores):
-            chunk = chunks[idx]
-            results.append(
-                SparseResult(
-                    chunk_id=chunk["chunk_id"],
-                    chunk_index=chunk["chunk_index"],
-                    doc_id=chunk["doc_id"],
-                    kb_id=chunk["kb_id"],
-                    content=chunk["text"],
-                    score=float(score),
-                ),
-            )
+        scores = bm25.get_batch_scores(query_tokens, matching_indices)
+        for result, score in zip(results, scores):
+            result.score = float(score)
 
         results.sort(key=lambda x: x.score, reverse=True)
         for rank, result in enumerate(results, start=1):
             result.rank = rank
-        # return results[: len(results) // len(kb_ids)]
         return results[:top_k_sparse]

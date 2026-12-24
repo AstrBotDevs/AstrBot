@@ -9,17 +9,22 @@ import aiohttp
 
 from astrbot.core.config import VERSION
 from astrbot.core.utils.http_ssl import build_tls_connector
-from astrbot.core.utils.io import download_image_by_url
+from astrbot.core.utils.io import save_temp_img
 from astrbot.core.utils.t2i.template_manager import TemplateManager
 
 from . import RenderStrategy
 
 ASTRBOT_T2I_DEFAULT_ENDPOINT = "https://t2i.soulter.top/text2img"
+T2I_REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=60, connect=10)
+T2I_NON_RETRYABLE_STATUS_CODES = frozenset({400, 413, 415, 422})
 SHIKI_RUNTIME_SCRIPT_ID = "astrbot-t2i-shiki-runtime"
-SHIKI_RUNTIME_TEMPLATE_PATTERN = re.compile(r"\{\{\s*shiki_runtime\s*\|\s*safe\s*\}\}")
-JINJA_SYNTAX_PATTERN = re.compile(r"\{[{%#]")
-JINJA_RAW_OPEN_PATTERN = re.compile(r"{%-?\s*raw\s*-?%}")
-JINJA_RAW_CLOSE_PATTERN = re.compile(r"{%-?\s*endraw\s*-?%}")
+SHIKI_RUNTIME_TEMPLATE_PATTERN = re.compile(
+    r"\{\{-?\s*shiki_runtime\s*\|\s*safe\s*-?\}\}"
+)
+JINJA_RAW_OPEN_PATTERN = re.compile(r"\{%-?\s*raw\s*-?%\}")
+JINJA_RAW_CLOSE_PATTERN = re.compile(r"\{%-?\s*endraw\s*-?%\}")
+CODE_BLOCK_PATTERN = re.compile(r"```|~~~|<pre\b|<code\b", re.IGNORECASE)
+INDENTED_CODE_PATTERN = re.compile(r"(?:^|\r?\n[ \t]*\r?\n)(?:>[ \t]*)*(?: {4,}|\t)\S")
 
 logger = logging.getLogger("astrbot")
 
@@ -49,62 +54,57 @@ def get_shiki_runtime() -> str:
     return re.sub(r"</(script)", r"<\/\1", runtime, flags=re.IGNORECASE)
 
 
-def _is_inside_jinja_raw_block(tmpl_str: str, index: int) -> bool:
-    raw_open_index = -1
-    for match in JINJA_RAW_OPEN_PATTERN.finditer(tmpl_str, 0, index):
-        raw_open_index = match.start()
-
-    raw_close_index = -1
-    for match in JINJA_RAW_CLOSE_PATTERN.finditer(tmpl_str, 0, index):
-        raw_close_index = match.start()
-
-    return raw_open_index > raw_close_index
-
-
-def _wrap_runtime_for_jinja(tmpl_str: str, script: str, index: int) -> str:
-    if not JINJA_SYNTAX_PATTERN.search(script) or _is_inside_jinja_raw_block(
-        tmpl_str,
-        index,
-    ):
-        return script
-
-    return f"{{% raw %}}{script}{{% endraw %}}"
-
-
-def inject_shiki_runtime(tmpl_str: str) -> str:
-    if SHIKI_RUNTIME_SCRIPT_ID in tmpl_str or SHIKI_RUNTIME_TEMPLATE_PATTERN.search(
-        tmpl_str,
-    ):
-        return tmpl_str
-
-    runtime = get_shiki_runtime()
-    if not runtime:
-        return tmpl_str
-
-    script = f'<script id="{SHIKI_RUNTIME_SCRIPT_ID}">{runtime}</script>'
-    head_close = re.search(r"</head\s*>", tmpl_str, flags=re.IGNORECASE)
-    if head_close:
-        script = _wrap_runtime_for_jinja(tmpl_str, script, head_close.start())
-        return f"{tmpl_str[: head_close.start()]}  {script}\n{tmpl_str[head_close.start() :]}"
-
-    script = _wrap_runtime_for_jinja(tmpl_str, script, 0)
-    return f"{script}\n{tmpl_str}"
-
-
 class NetworkRenderStrategy(RenderStrategy):
     def __init__(self, base_url: str | None = None) -> None:
         super().__init__()
-        if not base_url:
-            self.BASE_RENDER_URL = ASTRBOT_T2I_DEFAULT_ENDPOINT
-        else:
-            self.BASE_RENDER_URL = self._clean_url(base_url)
-
+        self.BASE_RENDER_URL = (
+            self._clean_url(base_url) if base_url else ASTRBOT_T2I_DEFAULT_ENDPOINT
+        )
         self.endpoints = [self.BASE_RENDER_URL]
         self.template_manager = TemplateManager()
+        self._session: aiohttp.ClientSession | None = None
+        self._session_loop: asyncio.AbstractEventLoop | None = None
+        self._endpoints_task: asyncio.Task | None = None
+        self._closing = False
+
+    def _get_session(self) -> aiohttp.ClientSession:
+        if self._closing:
+            raise RuntimeError("NetworkRenderStrategy is closed")
+        loop = asyncio.get_running_loop()
+        if (
+            self._session is not None
+            and not self._session.closed
+            and self._session_loop is not loop
+        ):
+            if self._session_loop is not None and not self._session_loop.is_closed():
+                raise RuntimeError(
+                    "NetworkRenderStrategy session is bound to another running event loop"
+                )
+            self._session = self._session_loop = None
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(
+                trust_env=True,
+                connector=build_tls_connector(),
+                timeout=T2I_REQUEST_TIMEOUT,
+            )
+            self._session_loop = loop
+        return self._session
+
+    async def close(self) -> None:
+        """Close the shared HTTP session and cancel endpoint discovery."""
+        self._closing = True
+        task, self._endpoints_task = self._endpoints_task, None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        session, self._session, self._session_loop = self._session, None, None
+        if session is not None and not session.closed:
+            await session.close()
 
     async def initialize(self) -> None:
+        self._closing = False
         if self.BASE_RENDER_URL == ASTRBOT_T2I_DEFAULT_ENDPOINT:
-            asyncio.create_task(self.get_official_endpoints())
+            self._endpoints_task = asyncio.create_task(self.get_official_endpoints())
 
     async def get_template(self, name: str = "base") -> str:
         """通过名称获取文转图 HTML 模板"""
@@ -113,24 +113,21 @@ class NetworkRenderStrategy(RenderStrategy):
     async def get_official_endpoints(self) -> None:
         """获取官方的 t2i 端点列表。"""
         try:
-            async with aiohttp.ClientSession(
-                trust_env=True,
-                connector=build_tls_connector(),
-            ) as session:
-                async with session.get(
-                    "https://api.soulter.top/astrbot/t2i-endpoints",
-                ) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        all_endpoints: list[dict] = data.get("data", [])
-                        self.endpoints = [
-                            ep.get("url")
-                            for ep in all_endpoints
-                            if ep.get("active") and ep.get("url")
-                        ]
-                        logger.info(
-                            f"Successfully got {len(self.endpoints)} official T2I endpoints.",
-                        )
+            session = self._get_session()
+            async with session.get(
+                "https://api.soulter.top/astrbot/t2i-endpoints",
+            ) as resp:
+                if resp.status == 200:
+                    data = await resp.json()
+                    all_endpoints: list[dict] = data.get("data", [])
+                    self.endpoints = [
+                        ep.get("url")
+                        for ep in all_endpoints
+                        if ep.get("active") and ep.get("url")
+                    ]
+                    logger.info(
+                        f"Successfully got {len(self.endpoints)} official T2I endpoints.",
+                    )
         except Exception as e:
             logger.error(f"Failed to get official endpoints: {e}")
 
@@ -162,7 +159,7 @@ class NetworkRenderStrategy(RenderStrategy):
         if options:
             default_options |= options
 
-        # 在线程池中执行 Shiki 注入，避免 1.2MB JS 处理阻塞事件循环
+        # Keep the first runtime file read off the event loop.
         loop = asyncio.get_running_loop()
         tmpl_str, tmpl_data = await loop.run_in_executor(
             None, self._prepare_template_sync, tmpl_str, tmpl_data
@@ -181,36 +178,47 @@ class NetworkRenderStrategy(RenderStrategy):
                 self.endpoints.copy() if self.endpoints else [self.BASE_RENDER_URL]
             )
             random.shuffle(endpoints)
+        session = self._get_session()
         last_exception = None
+        image_bytes: bytes | None = None
+        non_retryable: RuntimeError | None = None
         for endpoint in endpoints:
             try:
-                if return_url:
-                    async with (
-                        aiohttp.ClientSession(
-                            trust_env=True,
-                            connector=build_tls_connector(),
-                        ) as session,
-                        session.post(
-                            f"{endpoint}/generate",
-                            json=post_data,
-                        ) as resp,
-                    ):
-                        if resp.status == 200:
+                async with session.post(f"{endpoint}/generate", json=post_data) as resp:
+                    if resp.status == 200:
+                        if return_url:
                             ret = await resp.json()
                             return f"{endpoint}/{ret['data']['id']}"
-                        raise Exception(f"HTTP {resp.status}")
-                else:
-                    # download_image_by_url 失败时抛异常
-                    return await download_image_by_url(
-                        f"{endpoint}/generate",
-                        post=True,
-                        post_data=post_data,
-                    )
+                        data = await resp.read()
+                        ctype = (getattr(resp, "content_type", "") or "").lower()
+                        if (
+                            not data
+                            or ctype.startswith(
+                                ("text/", "application/json", "application/xml")
+                            )
+                            or (
+                                ctype.startswith("application/")
+                                and ctype.endswith(("+json", "+xml"))
+                            )
+                        ):
+                            raise RuntimeError(
+                                f"Invalid image response (content_type={ctype or 'unknown'}, bytes={len(data)})"
+                            )
+                        image_bytes = data
+                        break
+                    if resp.status in T2I_NON_RETRYABLE_STATUS_CODES:
+                        non_retryable = RuntimeError(
+                            f"Render endpoint rejected request with HTTP {resp.status}"
+                        )
+                        break
+                    raise RuntimeError(f"HTTP {resp.status}")
             except Exception as e:
                 last_exception = e
                 logger.warning(f"Endpoint {endpoint} failed: {e}, trying next...")
-                continue
-        # 全部失败
+        if non_retryable is not None:
+            raise non_retryable
+        if image_bytes is not None:
+            return save_temp_img(image_bytes)
         logger.error(f"All endpoints failed: {last_exception}")
         raise RuntimeError(f"All endpoints failed: {last_exception}")
 
@@ -236,9 +244,64 @@ class NetworkRenderStrategy(RenderStrategy):
         )
 
     @staticmethod
+    def _has_code_marker(root: object) -> bool:
+        stack = [root]
+        seen: set[int] = set()
+        while stack:
+            item = stack.pop()
+            if isinstance(item, str):
+                if CODE_BLOCK_PATTERN.search(item) or INDENTED_CODE_PATTERN.search(
+                    item
+                ):
+                    return True
+                continue
+            item_id = id(item)
+            if item_id in seen:
+                continue
+            if isinstance(item, dict):
+                seen.add(item_id)
+                stack.extend(item.values())
+            elif isinstance(item, (list, tuple)):
+                seen.add(item_id)
+                stack.extend(item)
+        return False
+
+    @staticmethod
     def _prepare_template_sync(tmpl_str: str, tmpl_data: dict) -> tuple[str, dict]:
-        """在线程池中执行的同步模板预处理（避免阻塞事件循环）"""
+        """Keep the runtime in template data so Jinja can cache the template."""
         if SHIKI_RUNTIME_TEMPLATE_PATTERN.search(tmpl_str):
-            tmpl_data = {"shiki_runtime": get_shiki_runtime()} | tmpl_data
-        tmpl_str = inject_shiki_runtime(tmpl_str)
-        return tmpl_str, tmpl_data
+            return tmpl_str, tmpl_data | {"shiki_runtime": get_shiki_runtime()}
+
+        if SHIKI_RUNTIME_SCRIPT_ID in tmpl_str or "AstrBotT2IShiki" not in tmpl_str:
+            return tmpl_str, tmpl_data
+
+        if not (
+            "renderCodeToHtml" in tmpl_str
+            or "normalizeLanguage" in tmpl_str
+            or NetworkRenderStrategy._has_code_marker(tmpl_data)
+            or CODE_BLOCK_PATTERN.search(tmpl_str)
+        ):
+            return tmpl_str, tmpl_data
+
+        runtime = get_shiki_runtime()
+        if not runtime:
+            return tmpl_str, tmpl_data
+
+        script = (
+            f'<script id="{SHIKI_RUNTIME_SCRIPT_ID}">'
+            "{{ shiki_runtime | safe }}</script>"
+        )
+        head = re.search(r"</head\s*>", tmpl_str, re.IGNORECASE)
+        index = head.start() if head else 0
+        last_open = max(
+            (m.start() for m in JINJA_RAW_OPEN_PATTERN.finditer(tmpl_str, 0, index)),
+            default=-1,
+        )
+        last_close = max(
+            (m.start() for m in JINJA_RAW_CLOSE_PATTERN.finditer(tmpl_str, 0, index)),
+            default=-1,
+        )
+        if last_open > last_close:
+            script = f"{{% endraw %}}{script}{{% raw %}}"
+        tmpl_str = tmpl_str[:index] + script + tmpl_str[index:]
+        return tmpl_str, tmpl_data | {"shiki_runtime": runtime}

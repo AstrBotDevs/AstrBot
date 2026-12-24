@@ -9,6 +9,7 @@ from typing import Any, cast
 
 from aiocqhttp import CQHttp, Event
 from aiocqhttp.exceptions import ActionFailed
+from quart import websocket
 
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
@@ -25,6 +26,22 @@ from astrbot.core.platform.astr_message_event import MessageSesion
 from ...register import register_platform_adapter
 from .aiocqhttp_message_event import *
 from .aiocqhttp_message_event import AiocqhttpMessageEvent
+
+
+class _SafeCQHttp(CQHttp):
+    """CQHttp subclass that removes reverse-WS API clients only by connection identity.
+
+    Upstream aiocqhttp deletes ``self._wsr_api_clients[self_id]`` unconditionally on
+    disconnect. During a half-open reconnect where the new connection registers before
+    the old handler exits, that evicts the active connection and leaves outbound API
+    calls failing with ``ApiNotAvailable`` until restart or another reconnect.
+    """
+
+    def _remove_wsr_api_client(self) -> None:
+        ws = websocket._get_current_object()
+        self_id = websocket.headers["X-Self-ID"]
+        if self._wsr_api_clients.get(self_id) is ws:
+            del self._wsr_api_clients[self_id]
 
 
 @register_platform_adapter(
@@ -52,7 +69,7 @@ class AiocqhttpAdapter(Platform):
             support_streaming_message=False,
         )
 
-        self.bot = CQHttp(
+        self.bot = _SafeCQHttp(
             use_ws_reverse=True,
             import_name="aiocqhttp",
             api_timeout_sec=180,
@@ -347,55 +364,72 @@ class AiocqhttpAdapter(Platform):
                 at_parts = []
 
                 for m in m_group:
+                    data = m.get("data")
+                    qq_raw = data.get("qq") if isinstance(data, dict) else None
+                    if qq_raw in (None, ""):
+                        continue
+                    qq = str(qq_raw)
+                    if qq == "all":
+                        abm.message.append(At(qq="all", name="全体成员"))
+                        continue
                     try:
-                        if m["data"]["qq"] == "all":
-                            abm.message.append(At(qq="all", name="全体成员"))
-                            continue
+                        user_id = int(qq)
+                    except ValueError:
+                        continue
 
+                    nickname = ""
+                    at_info = None
+                    try:
                         at_info = await self.bot.call_action(
                             action="get_group_member_info",
                             group_id=event.group_id,
-                            user_id=int(m["data"]["qq"]),
+                            user_id=user_id,
                             no_cache=False,
                             **routing_params,
                         )
                         if at_info:
-                            nickname = at_info.get("card", "")
-                            if nickname == "":
-                                at_info = await self.bot.call_action(
-                                    action="get_stranger_info",
-                                    user_id=int(m["data"]["qq"]),
-                                    no_cache=False,
-                                    **routing_params,
+                            nickname = at_info.get("card") or ""
+                            if not nickname:
+                                try:
+                                    stranger_info = (
+                                        await self.bot.call_action(
+                                            action="get_stranger_info",
+                                            user_id=user_id,
+                                            no_cache=False,
+                                            **routing_params,
+                                        )
+                                        or {}
+                                    )
+                                except Exception as e:
+                                    logger.warning(
+                                        f"Failed to fetch stranger info for @ mention ({qq}): {e}; falling back to group member nickname."
+                                    )
+                                    stranger_info = {}
+                                nickname = (
+                                    stranger_info.get("nick")
+                                    or stranger_info.get("nickname")
+                                    or at_info.get("nickname")
+                                    or ""
                                 )
-                                nickname = at_info.get("nick", "") or at_info.get(
-                                    "nickname",
-                                    "",
-                                )
-                            is_at_self = str(m["data"]["qq"]) in {abm.self_id, "all"}
+                    except Exception as e:
+                        logger.warning(
+                            f"Failed to fetch member info for @ mention ({qq}): {e}; keeping @ segment without nickname."
+                        )
 
-                            abm.message.append(
-                                At(
-                                    qq=m["data"]["qq"],
-                                    name=nickname,
-                                ),
-                            )
-
-                            if is_at_self and not first_at_self_processed:
-                                # 第一个@是机器人，不添加到message_str
-                                first_at_self_processed = True
-                            else:
-                                # 非第一个@机器人或@其他用户，添加到message_str
-                                at_parts.append(f" @{nickname}({m['data']['qq']}) ")
-                        else:
-                            abm.message.append(At(qq=str(m["data"]["qq"]), name=""))
-                    except ActionFailed as e:
-                        logger.error(f"获取 @ 用户信息失败: {e}，此消息段将被忽略。")
-                    except BaseException as e:
-                        logger.error(f"获取 @ 用户信息失败: {e}，此消息段将被忽略。")
+                    abm.message.append(At(qq=qq, name=nickname))
+                    if qq == abm.self_id and not first_at_self_processed:
+                        first_at_self_processed = True
+                    elif at_info:
+                        at_parts.append(f" @{nickname}({qq}) ")
 
                 message_str += "".join(at_parts)
             elif t == "mface":
+                continue
+            elif t == "inline_keyboard":
+                logger.debug(
+                    f"Ignoring unsupported aiocqhttp message segment type: {t}, "
+                    f"count={sum(1 for _ in m_group)}"
+                )
                 continue
             elif t == "markdown":
                 for m in m_group:

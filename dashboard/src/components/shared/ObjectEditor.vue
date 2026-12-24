@@ -1,5 +1,5 @@
 <template>
-  <div class="d-flex align-center justify-space-between">
+  <div v-if="!inline" v-bind="$attrs" class="d-flex align-center justify-space-between">
     <div>
       <span v-if="!modelValue || Object.keys(modelValue).length === 0" style="color: rgb(var(--v-theme-primaryText));">
         {{ t('core.common.objectEditor.noItems') }}
@@ -18,6 +18,164 @@
     </v-btn>
   </div>
 
+  <!-- Inline template fields with unified advanced section -->
+  <div v-else v-bind="$attrs" class="object-editor-inline">
+    <div v-if="Object.keys(primaryTemplates).length">
+      <div v-for="(template, templateKey) in primaryTemplates" :key="templateKey" class="template-field">
+        <ConfigFieldRow :label-columns="6">
+          <template #title>{{ getTemplateTitle(template, templateKey) }}</template>
+          <template v-if="template.hint" #hint>{{ resolveTemplateText(templateKey, 'hint', template.hint) }}</template>
+          <div class="object-editor-value-group">
+            <div class="object-editor-value">
+              <ReasoningEffortInput
+                v-if="template.render_type === 'reasoning_effort'"
+                :model-value="getInlineTemplateValue(templateKey)"
+                :aria-label="getTemplateTitle(template, templateKey)"
+                :options="template.options"
+                @update:model-value="updateInlineTemplateValue(templateKey, $event)"
+              />
+              <v-select
+                v-else-if="template.options"
+                :model-value="modelValue && Object.hasOwn(modelValue, templateKey) ? getInlineTemplateValue(templateKey) : template.default ?? null"
+                :items="template.options"
+                :aria-label="getTemplateTitle(template, templateKey)"
+                @update:model-value="updateInlineTemplateValue(templateKey, $event)"
+                density="compact"
+                variant="outlined"
+                hide-details
+                clearable
+              ></v-select>
+              <v-text-field
+                v-else-if="template.type === 'string'"
+                :model-value="getInlineTemplateValue(templateKey)"
+                @update:model-value="updateInlineTemplateValue(templateKey, $event)"
+                density="compact"
+                variant="outlined"
+                hide-details
+                :aria-label="getTemplateTitle(template, templateKey)"
+                clearable
+                :placeholder="t('core.common.objectEditor.omitWhenEmpty')"
+              ></v-text-field>
+              <ConfigNumberInput
+                v-else-if="['number', 'float', 'int'].includes(template.type)"
+                :model-value="getInlineTemplateValue(templateKey)"
+                @update:model-value="updateInlineTemplateValue(templateKey, $event)"
+                :slider="template.slider"
+                :slider-preview="template.default"
+                :min="template.min"
+                :max="template.max"
+                :integer="template.integer"
+                :aria-label="getTemplateTitle(template, templateKey)"
+                :placeholder="String(template.default ?? t('core.common.objectEditor.omitWhenEmpty'))"
+              />
+              <v-switch
+                v-else-if="template.type === 'boolean' || template.type === 'bool'"
+                :model-value="getInlineTemplateValue(templateKey)"
+                @update:model-value="updateInlineTemplateValue(templateKey, $event)"
+                density="compact"
+                hide-details
+                inset
+                color="primary"
+              ></v-switch>
+            </div>
+          </div>
+        </ConfigFieldRow>
+        <ConfigFieldDivider />
+        <slot name="after-template" :template-key="templateKey" />
+      </div>
+    </div>
+
+    <component
+      :is="itemMeta?.inline_advanced_title ? 'details' : 'div'"
+      :class="{ 'object-editor-advanced': Boolean(itemMeta?.inline_advanced_title) }"
+    >
+      <summary v-if="itemMeta?.inline_advanced_title" class="object-editor-advanced__summary">
+        <span>{{ t(itemMeta.inline_advanced_title) }}</span>
+        <v-icon class="object-editor-advanced__chevron" size="20">mdi-chevron-right</v-icon>
+      </summary>
+
+      <div class="object-editor-advanced__content">
+        <div v-for="(template, templateKey) in advancedTemplates" :key="templateKey" class="template-field">
+          <ConfigFieldRow :label-columns="6">
+            <template #title>{{ getTemplateTitle(template, templateKey) }}</template>
+            <template v-if="template.hint" #hint>{{ resolveTemplateText(templateKey, 'hint', template.hint) }}</template>
+            <div class="object-editor-value-group">
+              <div class="object-editor-value">
+                <v-select
+                  v-if="template.options"
+                  :model-value="modelValue && Object.hasOwn(modelValue, templateKey) ? getInlineTemplateValue(templateKey) : template.default ?? null"
+                  :items="template.options"
+                  :aria-label="getTemplateTitle(template, templateKey)"
+                  @update:model-value="updateInlineTemplateValue(templateKey, $event)"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  clearable
+                ></v-select>
+                <v-text-field
+                  v-else-if="template.type === 'string'"
+                  :model-value="getInlineTemplateValue(templateKey)"
+                  @update:model-value="updateInlineTemplateValue(templateKey, $event)"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  :aria-label="getTemplateTitle(template, templateKey)"
+                  clearable
+                  :placeholder="t('core.common.objectEditor.omitWhenEmpty')"
+                ></v-text-field>
+                <ConfigNumberInput
+                  v-else-if="['number', 'float', 'int'].includes(template.type)"
+                  :model-value="getInlineTemplateValue(templateKey)"
+                  @update:model-value="updateInlineTemplateValue(templateKey, $event)"
+                  :slider="template.slider"
+                  :slider-preview="template.default"
+                  :min="template.min"
+                  :max="template.max"
+                  :integer="template.integer"
+                  :aria-label="getTemplateTitle(template, templateKey)"
+                  :placeholder="String(template.default ?? t('core.common.objectEditor.omitWhenEmpty'))"
+                />
+                <v-switch
+                  v-else-if="template.type === 'boolean' || template.type === 'bool'"
+                  :model-value="getInlineTemplateValue(templateKey)"
+                  @update:model-value="updateInlineTemplateValue(templateKey, $event)"
+                  density="compact"
+                  hide-details
+                  inset
+                  color="primary"
+                ></v-switch>
+              </div>
+            </div>
+          </ConfigFieldRow>
+          <ConfigFieldDivider />
+        </div>
+
+        <ConfigFieldRow>
+          <template #title>{{ fieldTitle }}</template>
+          <template v-if="fieldHint" #hint>{{ fieldHint }}</template>
+          <div class="d-flex align-center justify-space-between">
+            <div>
+              <span v-if="customKeys.length === 0" style="color: rgb(var(--v-theme-primaryText));">
+                {{ t('core.common.objectEditor.noItems') }}
+              </span>
+              <div v-else class="d-flex flex-wrap ga-2">
+                <v-chip v-for="key in customDisplayKeys" :key="key" size="x-small" label color="primary">
+                  {{ key.length > 20 ? key.slice(0, 20) + '...' : key }}
+                </v-chip>
+                <v-chip v-if="customKeys.length > maxDisplayItems" size="x-small" label color="grey-lighten-1">
+                  +{{ customKeys.length - maxDisplayItems }}
+                </v-chip>
+              </div>
+            </div>
+            <v-btn size="small" color="primary" variant="tonal" @click="openDialog">
+              {{ resolveButtonText }}
+            </v-btn>
+          </div>
+        </ConfigFieldRow>
+      </div>
+    </component>
+  </div>
+
   <!-- Key-Value Management Dialog -->
   <v-dialog v-model="dialog" max-width="600px">
     <v-card>
@@ -25,231 +183,225 @@
         {{ resolveDialogTitle }}
       </v-card-title>
 
-      <v-card-text class="pa-4" style="max-height: 400px; overflow-y: auto;">
-        <!-- Regular key-value pairs (non-template) -->
-        <div v-if="nonTemplatePairs.length > 0">
-          <div v-for="pair in nonTemplatePairs" :key="pair._id" class="key-value-pair">
-            <v-row no-gutters align="center" class="mb-2">
-              <v-col cols="4">
-                <v-text-field
-                  v-model="pair.key"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  :placeholder="t('core.common.objectEditor.placeholders.keyName')"
-                  @focus="pair._originalKey = pair.key"
-                  @blur="onKeyBlur(pair)"
-                ></v-text-field>
-              </v-col>
-              <v-col cols="7" class="pl-2 d-flex align-center justify-end">
-                <v-text-field
-                  v-if="pair.type === 'string'"
-                  v-model="pair.value"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  :placeholder="t('core.common.objectEditor.placeholders.stringValue')"
-                ></v-text-field>
-                <div v-else-if="pair.type === 'number' || pair.type === 'float' || pair.type === 'int'" class="d-flex align-center gap-2 flex-grow-1">
-                  <template v-if="pair.slider">
-                    <span style="min-width: 5px; text-align: right;">
-                      {{ pair.slider.min }}
-                    </span>
-
-                    <v-slider
-                      :model-value="Number(pair.value) || 0"
-                      @update:model-value="pair.value = $event"
-                      :min="pair.slider.min"
-                      :max="pair.slider.max"
-                      :step="pair.slider.step"
-                      color="primary"
-                      density="compact"
-                      hide-details
-                      class="flex-grow-1"
-                    ></v-slider>
-
-                    <span style="min-width: 5px; text-align: left;">
-                      {{ pair.slider.max }}
-                    </span>
-                  </template>
-                  
-                  <v-text-field
-                    v-model.number="pair.value"
-                    type="number"
-                    density="compact"
-                    variant="outlined"
-                    hide-details
-                    :placeholder="t('core.common.objectEditor.placeholders.numberValue')"
-                    :style="pair.slider ? 'max-width: 120px;' : ''"
-                  ></v-text-field>
-                </div>
-                <v-switch
-                  v-else-if="pair.type === 'boolean'"
-                  v-model="pair.value"
-                  density="compact"
-                  hide-details
-                  color="primary"
-                ></v-switch>
-                <v-text-field
-                  v-if="pair.type === 'json'"
-                  v-model="pair.value"
-                  density="compact"
-                  variant="outlined"
-                  hide-details="auto"
-                  :placeholder="t('core.common.objectEditor.placeholders.jsonValue')"
-                  @blur="validateJSON(pair)"
-                  :error-messages="pair.jsonError"
-                ></v-text-field>
-              </v-col>
-              <v-col cols="1" class="pl-2">
-                <v-btn
-                  icon
-                  variant="text"
-                  size="small"
-                  color="error"
-                  @click="removeKeyValuePairByKey(pair.key)"
-                >
-                  <v-icon>mdi-delete</v-icon>
-                </v-btn>
-              </v-col>
-            </v-row>
-          </div>
-        </div>
-
-        <!-- Template schema fields -->
-        <div v-if="hasTemplateSchema" class="mt-4">
-          <v-divider class="mb-3"></v-divider>
-          <div class="text-caption text-grey mb-2">{{ t('core.common.objectEditor.presets') }}</div>
-          <div v-for="(template, templateKey) in templateSchema" :key="templateKey" class="template-field" :class="{ 'template-field-inactive': !isTemplateKeyAdded(templateKey) }">
-            <v-row no-gutters align="center" class="mb-2">
-              <v-col cols="4">
-                <div class="d-flex flex-column">
-                  <span class="text-caption font-weight-medium">{{ getTemplateTitle(template, templateKey) }}</span>
-                  <span v-if="template.hint" class="text-caption text-grey" style="font-size: 0.7rem;">{{ resolveTemplateText(templateKey, 'hint', template.hint) }}</span>
-                </div>
-              </v-col>
-              <v-col cols="7" class="pl-2 d-flex align-center justify-end">
-                <v-text-field
-                  v-if="template.type === 'string'"
-                  :model-value="getTemplateValue(templateKey)"
-                  @update:model-value="updateTemplateValue(templateKey, $event)"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  :placeholder="t('core.common.objectEditor.placeholders.stringValue')"
-                ></v-text-field>
-                <div v-else-if="template.type === 'number' || template.type === 'float' || template.type === 'int'" class="d-flex align-center ga-4 flex-grow-1">
-                  <template v-if="template.slider">
-                    <span style="min-width: 5px; text-align: right;">
-                      {{ template.slider.min }}
-                    </span>
-
-                    <v-slider
-                      :model-value="Number(getTemplateValue(templateKey)) || 0"
+      <v-form ref="dialogForm" @submit.prevent>
+        <v-card-text class="pa-4" style="max-height: 400px; overflow-y: auto;">
+          <!-- Template schema fields -->
+          <div v-if="Object.keys(dialogTemplates).length" class="mt-4">
+            <v-divider class="mb-3"></v-divider>
+            <div class="text-caption text-grey mb-2">{{ t('core.common.objectEditor.presets') }}</div>
+            <div v-for="(template, templateKey) in dialogTemplates" :key="templateKey" class="template-field" :class="{ 'template-field-inactive': !isTemplateKeyAdded(templateKey) }">
+              <ConfigFieldRow compact :label-columns="4">
+                <template #title>{{ getTemplateTitle(template, templateKey) }}</template>
+                <template v-if="template.hint" #hint>{{ resolveTemplateText(templateKey, 'hint', template.hint) }}</template>
+                <div class="object-editor-value-group">
+                  <div class="object-editor-value">
+                    <ReasoningEffortInput
+                      v-if="template.render_type === 'reasoning_effort'"
+                      :model-value="getTemplateValue(templateKey)"
+                      :aria-label="getTemplateTitle(template, templateKey)"
+                      :options="template.options"
                       @update:model-value="updateTemplateValue(templateKey, $event)"
-                      :min="template.slider.min"
-                      :max="template.slider.max"
-                      :step="template.slider.step"
-                      color="primary"
+                    />
+                    <v-select
+                      v-else-if="template.options"
+                      :model-value="isTemplateKeyAdded(templateKey) ? getTemplateValue(templateKey) : template.default ?? null"
+                      :items="template.options"
+                      :aria-label="getTemplateTitle(template, templateKey)"
+                      @update:model-value="updateTemplateValue(templateKey, $event)"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      clearable
+                    ></v-select>
+                    <v-text-field
+                      v-else-if="template.type === 'string'"
+                      :model-value="getTemplateValue(templateKey)"
+                      @update:model-value="updateTemplateValue(templateKey, $event)"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      :aria-label="getTemplateTitle(template, templateKey)"
+                      :placeholder="t('core.common.objectEditor.placeholders.stringValue')"
+                    ></v-text-field>
+                    <ConfigNumberInput
+                      v-else-if="['number', 'float', 'int'].includes(template.type)"
+                      :model-value="getTemplateValue(templateKey)"
+                      @update:model-value="updateTemplateValue(templateKey, $event)"
+                      :slider="template.slider"
+                      :min="template.min"
+                      :max="template.max"
+                      :integer="template.integer"
+                      :aria-label="getTemplateTitle(template, templateKey)"
+                      :placeholder="t('core.common.objectEditor.placeholders.numberValue')"
+                    />
+                    <v-switch
+                      v-else-if="template.type === 'boolean' || template.type === 'bool'"
+                      :model-value="getTemplateValue(templateKey)"
+                      @update:model-value="updateTemplateValue(templateKey, $event)"
                       density="compact"
                       hide-details
-                      class="flex-grow-1"
-                    ></v-slider>
+                      inset
+                      color="primary"
+                    ></v-switch>
+                  </div>
+                  <v-btn
+                    v-if="isTemplateKeyAdded(templateKey)"
+                    icon
+                    variant="text"
+                    size="small"
+                    color="error"
+                    @click="removeKeyValuePairByKey(templateKey)"
+                  >
+                    <v-icon>mdi-close</v-icon>
+                  </v-btn>
+                </div>
+              </ConfigFieldRow>
+            </div>
+          </div>
 
-                    <span style="min-width: 5px; text-align: left;">
-                      {{ template.slider.max }}
-                    </span>
-                  </template>
-                  
-
+          <!-- Regular key-value pairs (non-template) -->
+          <div v-if="nonTemplatePairs.length > 0">
+            <div v-for="pair in nonTemplatePairs" :key="pair._id" class="key-value-pair">
+              <ConfigFieldRow compact :label-columns="4">
+                <template #label>
                   <v-text-field
-                    :model-value="getTemplateValue(templateKey)"
-                    @update:model-value="updateTemplateValue(templateKey, $event)"
-                    type="number"
+                    v-model="pair.key"
+                    density="compact"
+                    variant="outlined"
+                    hide-details="auto"
+                    :rules="[
+                      value => !localKeyValuePairs.some(other => other !== pair && other.key === value) || t('core.common.objectEditor.keyExists'),
+                      value => !(inline && inlineTemplateKeys.has(value)) || t('core.common.objectEditor.keyExists')
+                    ]"
+                    :placeholder="t('core.common.objectEditor.placeholders.keyName')"
+                    @focus="pair._originalKey = pair.key"
+                    @blur="onKeyBlur(pair)"
+                  ></v-text-field>
+                </template>
+                <template #default>
+                  <div class="object-editor-value-group">
+                    <div class="object-editor-value">
+                      <v-text-field
+                        v-if="pair.type === 'string'"
+                        v-model="pair.value"
+                        density="compact"
+                        variant="outlined"
+                        hide-details
+                        :placeholder="t('core.common.objectEditor.placeholders.stringValue')"
+                      ></v-text-field>
+                      <ConfigNumberInput
+                        v-else-if="['number', 'float', 'int'].includes(pair.type)"
+                        v-model="pair.value"
+                        :slider="pair.slider"
+                        :placeholder="t('core.common.objectEditor.placeholders.numberValue')"
+                        required
+                      />
+                      <v-switch
+                        v-else-if="pair.type === 'boolean'"
+                        v-model="pair.value"
+                        density="compact"
+                        hide-details
+                        inset
+                        color="primary"
+                      ></v-switch>
+                      <v-text-field
+                        v-if="pair.type === 'json'"
+                        v-model="pair.value"
+                        density="compact"
+                        variant="outlined"
+                        hide-details="auto"
+                        :placeholder="t('core.common.objectEditor.placeholders.jsonValue')"
+                        @blur="validateJSON(pair)"
+                        :rules="[() => { validateJSON(pair); return pair.jsonError || true }]"
+                        :error-messages="pair.jsonError"
+                      ></v-text-field>
+                    </div>
+                    <v-btn
+                      icon
+                      variant="text"
+                      size="small"
+                      color="error"
+                      :aria-label="t('core.common.delete')"
+                      @click="removeKeyValuePairByKey(pair.key)"
+                    >
+                      <v-icon>mdi-delete</v-icon>
+                    </v-btn>
+                  </div>
+                </template>
+              </ConfigFieldRow>
+            </div>
+          </div>
+
+          <div v-if="localKeyValuePairs.length === 0 && Object.keys(dialogTemplates).length === 0" class="text-center py-8">
+            <v-icon size="64" color="grey-lighten-1">mdi-code-json</v-icon>
+            <p class="text-grey mt-4">{{ t('core.common.objectEditor.noParams') }}</p>
+          </div>
+        </v-card-text>
+
+        <!-- Add new key-value pair section -->
+        <v-card-text class="pa-4">
+          <ConfigFieldRow compact :label-columns="4">
+            <template #label>
+              <v-text-field
+                v-model="newKey"
+                :label="t('core.common.objectEditor.newKeyLabel')"
+                :aria-label="t('core.common.objectEditor.newKeyLabel')"
+                density="compact"
+                variant="outlined"
+                hide-details
+              />
+            </template>
+            <template #default>
+              <div class="object-editor-value-group">
+                <div class="object-editor-value">
+                  <v-select
+                    v-model="newValueType"
+                    :items="valueTypes"
+                    :label="t('core.common.objectEditor.valueTypeLabel')"
                     density="compact"
                     variant="outlined"
                     hide-details
-                    :placeholder="t('core.common.objectEditor.placeholders.numberValue')"
-                    :style="template.slider ? 'max-width: 120px;' : ''"
-                  ></v-text-field>
+                  />
                 </div>
-                <v-switch
-                  v-else-if="template.type === 'boolean' || template.type === 'bool'"
-                  :model-value="getTemplateValue(templateKey)"
-                  @update:model-value="updateTemplateValue(templateKey, $event)"
-                  density="compact"
-                  hide-details
-                  color="primary"
-                ></v-switch>
-              </v-col>
-              <v-col cols="1" class="pl-2">
-                <v-btn
-                  v-if="isTemplateKeyAdded(templateKey)"
-                  icon
-                  variant="text"
-                  size="small"
-                  color="error"
-                  @click="removeTemplateKey(templateKey)"
-                >
-                  <v-icon>mdi-close</v-icon>
+                <v-btn @click="addKeyValuePair" variant="tonal" color="primary" :aria-label="t('core.common.add')">
+                  <v-icon>mdi-plus</v-icon>
+                  <span>{{ t('core.common.add') }}</span>
                 </v-btn>
-              </v-col>
-            </v-row>
-          </div>
-        </div>
+              </div>
+            </template>
+          </ConfigFieldRow>
+        </v-card-text>
 
-        <div v-if="localKeyValuePairs.length === 0 && !hasTemplateSchema" class="text-center py-8">
-          <v-icon size="64" color="grey-lighten-1">mdi-code-json</v-icon>
-          <p class="text-grey mt-4">{{ t('core.common.objectEditor.noParams') }}</p>
-        </div>
-      </v-card-text>
-
-      <!-- Add new key-value pair section -->
-      <v-card-text class="pa-4">
-        <div class="d-flex align-center ga-2">
-          <v-text-field
-            v-model="newKey"
-            :label="t('core.common.objectEditor.newKeyLabel')"
-            density="compact"
-            variant="outlined"
-            hide-details
-            class="flex-grow-1"
-          ></v-text-field>
-          <v-select
-            v-model="newValueType"
-            :items="['string', 'number', 'boolean', 'json']"
-            :label="t('core.common.objectEditor.valueTypeLabel')"
-            density="compact"
-            variant="outlined"
-            hide-details
-            style="max-width: 120px;"
-          ></v-select>
-          <v-btn @click="addKeyValuePair" variant="tonal" color="primary">
-            <v-icon>mdi-plus</v-icon>
-            {{ t('core.common.add') }}
-          </v-btn>
-        </div>
-      </v-card-text>
-
-      <v-card-actions class="pa-4">
-        <v-spacer></v-spacer>
-        <v-btn variant="text" @click="cancelDialog">{{ t('core.common.cancel') }}</v-btn>
-        <v-btn color="primary" variant="tonal" @click="confirmDialog">{{ t('core.common.confirm') }}</v-btn>
-      </v-card-actions>
+        <v-card-actions class="pa-4">
+          <v-spacer></v-spacer>
+          <v-btn variant="text" @click="cancelDialog">{{ t('core.common.cancel') }}</v-btn>
+          <v-btn color="primary" variant="tonal" @click="confirmDialog">{{ t('core.common.confirm') }}</v-btn>
+        </v-card-actions>
+      </v-form>
     </v-card>
   </v-dialog>
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed } from 'vue'
+import ConfigNumberInput from './ConfigNumberInput.vue'
+import ConfigFieldRow from './ConfigFieldRow.vue'
+import ConfigFieldDivider from './ConfigFieldDivider.vue'
 import { useI18n } from '@/i18n/composables'
 import { useToast } from '@/utils/toast'
 import { useConfigTextResolver } from '@/composables/useConfigTextResolver'
+import ReasoningEffortInput from '../provider/ReasoningEffortInput.vue'
 
 const { t } = useI18n()
 const { warning: toastWarning } = useToast()
 
+defineOptions({ inheritAttrs: false })
+
 const props = defineProps({
+  inline: {
+    type: Boolean,
+    default: false
+  },
   modelValue: {
     type: Object,
     required: true
@@ -291,37 +443,83 @@ const emit = defineEmits(['update:modelValue'])
 const resolveButtonText = computed(() => props.buttonText || t('core.common.list.modifyButton'))
 const resolveDialogTitle = computed(() => props.dialogTitle || t('core.common.objectEditor.dialogTitle'))
 
+const fieldTitle = computed(() => {
+  const fallback = props.itemMeta?.description || props.configKey
+  if (!props.configKey) return translateIfKey(fallback) || ''
+  return resolveConfigText(props.configKey, 'description', fallback) || props.configKey
+})
+
+const fieldHint = computed(() => {
+  if (!props.itemMeta?.hint) return ''
+  if (!props.configKey) return translateIfKey(props.itemMeta.hint) || ''
+  return resolveConfigText(props.configKey, 'hint', props.itemMeta.hint)
+})
+
 const dialog = ref(false)
+const dialogForm = ref(null)
 const localKeyValuePairs = ref([])
 const originalKeyValuePairs = ref([])
 const newKey = ref('')
 const newValueType = ref('string')
 const nextPairId = ref(0)
+const valueTypes = computed(() => [
+  { title: t('core.common.objectEditor.valueTypes.string'), value: 'string' },
+  { title: t('core.common.objectEditor.valueTypes.number'), value: 'number' },
+  { title: t('core.common.objectEditor.valueTypes.boolean'), value: 'boolean' },
+  { title: t('core.common.objectEditor.valueTypes.json'), value: 'json' }
+])
 
-// Template schema support
 const templateSchema = computed(() => {
   return props.itemMeta?.template_schema || {}
 })
 
-const hasTemplateSchema = computed(() => {
-  return Object.keys(templateSchema.value).length > 0
+const primaryTemplates = computed(() => {
+  if (!props.inline) return {}
+  if (!props.itemMeta?.inline_advanced_title) return templateSchema.value
+  const primaryKeys = new Set(props.itemMeta.inline_primary_fields || [])
+  const result = {}
+  for (const [key, template] of Object.entries(templateSchema.value)) {
+    if (primaryKeys.has(key)) result[key] = template
+  }
+  return result
 })
 
-// 计算要显示的键名
+const advancedTemplates = computed(() => {
+  if (!props.inline || !props.itemMeta?.inline_advanced_title) return {}
+  const primaryKeys = new Set(props.itemMeta.inline_primary_fields || [])
+  const result = {}
+  for (const [key, template] of Object.entries(templateSchema.value)) {
+    if (!primaryKeys.has(key)) result[key] = template
+  }
+  return result
+})
+
+// Keys rendered directly inline are excluded from the custom key-value modal.
+const inlineTemplateKeys = computed(() => {
+  if (!props.inline) return new Set()
+  return new Set(Object.keys(templateSchema.value))
+})
+
+const dialogTemplates = computed(() => {
+  return props.inline ? {} : templateSchema.value
+})
+
 const displayKeys = computed(() => {
-  return Object.keys(props.modelValue).slice(0, props.maxDisplayItems)
+  return Object.keys(props.modelValue || {}).slice(0, props.maxDisplayItems)
 })
 
-// 分离模板字段和普通字段
+const customKeys = computed(() => {
+  return Object.keys(props.modelValue || {}).filter(key => !inlineTemplateKeys.value.has(key))
+})
+
+const customDisplayKeys = computed(() => {
+  return customKeys.value.slice(0, props.maxDisplayItems)
+})
+
+// Keep custom rows visible until a key rename has been validated on blur.
 const nonTemplatePairs = computed(() => {
-  return localKeyValuePairs.value.filter(pair => !templateSchema.value[pair.key])
+  return localKeyValuePairs.value.filter(pair => !pair.template)
 })
-
-// 监听 modelValue 变化，主要用于初始化
-watch(() => props.modelValue, (newValue) => {
-  // This watch is primarily for initialization or external changes
-  // The dialog-based editing handles internal updates
-}, { immediate: true })
 
 function createPair({ key, value, type, slider, template, jsonError = '', _originalKey }) {
   return {
@@ -336,19 +534,32 @@ function createPair({ key, value, type, slider, template, jsonError = '', _origi
   }
 }
 
+function getInlineTemplateValue(templateKey) {
+  const val = props.modelValue?.[templateKey]
+  return val === undefined || val === null ? '' : val
+}
+
+function updateInlineTemplateValue(templateKey, newValue) {
+  const updated = { ...(props.modelValue || {}) }
+  if (newValue === '' || newValue === null || newValue === undefined) {
+    delete updated[templateKey]
+  } else {
+    updated[templateKey] = newValue
+  }
+  emit('update:modelValue', updated)
+}
+
 function initializeLocalKeyValuePairs() {
   localKeyValuePairs.value = []
   nextPairId.value = 0
-  for (const [key, value] of Object.entries(props.modelValue)) {
-    let _type = (typeof value) === 'object' ? 'json':(typeof value)
+  for (const [key, value] of Object.entries(props.modelValue || {})) {
+    if (props.inline && inlineTemplateKeys.value.has(key)) continue
+    let _type = (typeof value) === 'object' ? 'json' : (typeof value)
     let _value = _type === 'json' ? JSON.stringify(value) : value
 
-    // Check if this key has a template schema
-    const template = templateSchema.value[key]
+    const template = dialogTemplates.value[key]
     if (template) {
-      // Use template type if available
       _type = template.type || _type
-      // Use template default if value is missing
       if (_value === undefined || _value === null) {
         _value = template.default !== undefined ? template.default : _value
       }
@@ -376,6 +587,7 @@ function addKeyValuePair() {
   const key = newKey.value.trim()
   if (key !== '') {
     const isKeyExists = localKeyValuePairs.value.some(pair => pair.key === key)
+      || (props.inline && inlineTemplateKeys.value.has(key))
     if (isKeyExists) {
       toastWarning(t('core.common.objectEditor.keyExists'))
       return
@@ -384,7 +596,7 @@ function addKeyValuePair() {
     let defaultValue
     switch (newValueType.value) {
       case 'number':
-        defaultValue = 0
+        defaultValue = 1
         break
       case 'boolean':
         defaultValue = false
@@ -392,16 +604,21 @@ function addKeyValuePair() {
       case 'json':
         defaultValue = '{}'
         break
-      default: // string
+      default:
         defaultValue = ''
         break
     }
 
-    localKeyValuePairs.value.push(createPair({
-      key,
-      value: defaultValue,
-      type: newValueType.value
-    }))
+    const template = dialogTemplates.value[key]
+    if (template) {
+      updateTemplateValue(key, template.default ?? defaultValue)
+    } else {
+      localKeyValuePairs.value.push(createPair({
+        key,
+        value: defaultValue,
+        type: newValueType.value
+      }))
+    }
     newKey.value = ''
   }
 }
@@ -424,21 +641,26 @@ function removeKeyValuePairByKey(key) {
 
 function onKeyBlur(pair) {
   const originalKey = pair._originalKey
-  const newKey = pair.key
-  if (originalKey === undefined || originalKey === newKey) return
+  const nextKey = pair.key
+  if (originalKey === undefined || originalKey === nextKey) return
 
-  const isKeyExists = localKeyValuePairs.value.some(p => p !== pair && p.key === newKey)
+  const isKeyExists = localKeyValuePairs.value.some(p => p !== pair && p.key === nextKey)
+    || (props.inline && inlineTemplateKeys.value.has(nextKey))
   if (isKeyExists) {
     toastWarning(t('core.common.objectEditor.keyExists'))
     pair.key = originalKey
     return
   }
 
-  const template = templateSchema.value[newKey]
+  const template = dialogTemplates.value[nextKey]
   if (template) {
     pair.type = template.type || pair.type
     if (pair.value === undefined || pair.value === null || pair.value === '') {
-      pair.value = template.default !== undefined ? template.default : pair.value
+      if (template.default === undefined) {
+        removeKeyValuePairByKey(nextKey)
+        return
+      }
+      pair.value = template.default
     }
     pair.slider = template.slider
     pair.template = template
@@ -457,19 +679,21 @@ function getTemplateValue(templateKey) {
   if (pair) {
     return pair.value
   }
-  const template = templateSchema.value[templateKey]
-  return template?.default !== undefined ? template.default : getDefaultValueForType(template?.type || 'string')
+  const template = dialogTemplates.value[templateKey]
+  return template?.default ?? ''
 }
 
 function updateTemplateValue(templateKey, newValue) {
+  if (newValue === '' || newValue === null || newValue === undefined) {
+    removeKeyValuePairByKey(templateKey)
+    return
+  }
   const existingIndex = localKeyValuePairs.value.findIndex(pair => pair.key === templateKey)
-  const template = templateSchema.value[templateKey]
+  const template = dialogTemplates.value[templateKey]
 
   if (existingIndex >= 0) {
-    // 更新现有值
     localKeyValuePairs.value[existingIndex].value = newValue
   } else {
-    // 添加新字段
     const valueType = template?.type || 'string'
     localKeyValuePairs.value.push(createPair({
       key: templateKey,
@@ -481,60 +705,43 @@ function updateTemplateValue(templateKey, newValue) {
   }
 }
 
-function removeTemplateKey(templateKey) {
-  const index = localKeyValuePairs.value.findIndex(pair => pair.key === templateKey)
-  if (index >= 0) {
-    localKeyValuePairs.value.splice(index, 1)
-  }
-}
+async function confirmDialog() {
+  if (dialogForm.value && !(await dialogForm.value.validate()).valid) return
 
-function getDefaultValueForType(type) {
-  switch (type) {
-    case 'int':
-    case 'float':
-    case 'number':
-      return 0
-    case 'bool':
-    case 'boolean':
-      return false
-    case 'json':
-      return '{}'
-    case 'string':
-    default:
-      return ''
-  }
-}
-
-function confirmDialog() {
   const updatedValue = {}
+  if (props.inline) {
+    // Preserve inline-rendered template keys when saving modal edits.
+    for (const key of inlineTemplateKeys.value) {
+      if (props.modelValue && Object.hasOwn(props.modelValue, key)) {
+        updatedValue[key] = props.modelValue[key]
+      }
+    }
+  }
+
   for (const pair of localKeyValuePairs.value) {
-    if (pair.type === 'json' && pair.jsonError) return
+    if (Object.hasOwn(updatedValue, pair.key)) return
+    if (['int', 'float', 'number'].includes(pair.type) && (pair.value === '' || pair.value == null || !Number.isFinite(Number(pair.value)))) return
+    if (pair.type === 'json') {
+      validateJSON(pair)
+      if (pair.jsonError) return
+    }
     let convertedValue = pair.value
-    // 根据声明的类型进行转换
     switch (pair.type) {
       case 'int':
-        convertedValue = parseInt(pair.value) || 0
+        convertedValue = parseInt(pair.value, 10) || 0
         break
       case 'float':
       case 'number':
-        // 尝试转换为数字，如果失败则保持原值（或设为默认值0）
         convertedValue = Number(pair.value)
-        // 可选：检查是否为有效数字，无效则设为0或报错
-        // if (isNaN(convertedValue)) convertedValue = 0;
         break
       case 'bool':
       case 'boolean':
-        // 布尔值通常由 v-switch 正确处理，但为保险起见可以显式转换
-        // 注意：在 JavaScript 中，只有严格的 false, 0, '', null, undefined, NaN 会被转换为 false
-        // 这里直接赋值 pair.value 应该是安全的，因为 v-model 绑定的就是布尔值
-        // convertedValue = Boolean(pair.value)
         break
       case 'json':
         convertedValue = JSON.parse(pair.value)
         break
       case 'string':
       default:
-        // 默认转换为字符串
         convertedValue = String(pair.value)
         break
     }
@@ -545,7 +752,6 @@ function confirmDialog() {
 }
 
 function cancelDialog() {
-  // Reset to original state
   localKeyValuePairs.value = originalKeyValuePairs.value.map(pair => ({ ...pair }))
   dialog.value = false
 }
@@ -573,5 +779,64 @@ function resolveTemplateText(templateKey, attr, fallback) {
 
 .template-field-inactive {
   opacity: 0.8;
+}
+
+.object-editor-value-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.object-editor-value {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.object-editor-value-group > .v-btn {
+  flex: 0 0 auto;
+}
+
+.object-editor-advanced > .object-editor-advanced__summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 16px;
+  border-radius: var(--astrbot-radius-control, 8px);
+  cursor: pointer;
+  list-style: none;
+  font-size: 0.88rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: rgb(var(--v-theme-on-surface));
+  transition: background-color 0.2s ease;
+}
+
+.object-editor-advanced > .object-editor-advanced__summary::-webkit-details-marker {
+  display: none;
+}
+
+.object-editor-advanced > .object-editor-advanced__summary:hover {
+  background-color: rgba(var(--v-theme-on-surface), 0.045);
+}
+
+.object-editor-advanced > .object-editor-advanced__summary:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+.object-editor-advanced__chevron {
+  transition: transform 0.2s ease;
+}
+
+.object-editor-advanced[open] > .object-editor-advanced__summary .object-editor-advanced__chevron {
+  transform: rotate(90deg);
+}
+
+.object-editor-advanced__content {
+  /* Restore Vuetify's inherited box sizing across the native details content boundary. */
+  box-sizing: border-box;
 }
 </style>

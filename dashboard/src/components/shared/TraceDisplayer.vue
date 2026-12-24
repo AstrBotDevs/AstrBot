@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   Clock3,
+  FileCog,
   Hash,
   Heart,
   LoaderCircle,
@@ -25,7 +26,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { EventSourcePolyfill } from "event-source-polyfill";
 import { logApi, traceApi, pluginApi, sessionApi } from "@/api/v1";
 import { useModuleI18n } from "@/i18n/composables";
-import { getPlatformIcon } from "@/utils/platformUtils";
+import { ensurePlatformLogosLoaded, getPlatformIcon } from "@/utils/platformUtils";
 import defaultPluginIcon from "/favicon.svg";
 import TraceMessagePreview from "./TraceMessagePreview.vue";
 
@@ -122,6 +123,7 @@ const selectedEvent = computed(() => {
 });
 
 const normalizedSearch = computed(() => searchText.value.trim().toLowerCase());
+const hasTraceQuery = computed(() => Boolean(normalizedSearch.value || selectedFilters.value.length));
 
 const filteredEvents = computed(() => {
   return events.value.filter((event) => {
@@ -377,6 +379,7 @@ function normalizeTracePayload(payload) {
     umo: attrs["astrbot.umo"] || "", sender_name: attrs["astrbot.sender_name"] || "",
     message_type: attrs["astrbot.message_type"] || attrs["astrbot.umo"]?.split(":")[1] || "",
     message_outline: attrs["astrbot.message_outline"] || "",
+    config_name: attrs["astrbot.config_name"] || "",
     plugin_names: attrs["astrbot.plugins"] || "",
     platform_id: attrs["astrbot.platform_id"] || "",
     platform_name: attrs["astrbot.platform_name"] || "",
@@ -472,7 +475,7 @@ function processNewTraces(newTraces) {
         span_id: trace.span_id, name: trace.name || "AstrMessageEvent",
         umo: trace.umo || "", sender_name: trace.sender_name || "",
         message_outline: trace.message_outline || "",
-        platform_id: "", platform_name: "", platform_icon: "",
+        platform_id: "", platform_name: "",
         first_time: trace.time || Date.now() / 1000,
         last_time: trace.time || Date.now() / 1000,
         status: "running", completed: false, records: [],
@@ -484,7 +487,6 @@ function processNewTraces(newTraces) {
       if (!event.model_updated_ns || trace.model_updated_ns.padStart(20, "0") >= event.model_updated_ns.padStart(20, "0")) {
         Object.assign(event, trace);
         event.first_time = trace.time;
-        event.platform_icon = getPlatformIcon(trace.platform_name) || "";
       }
     } else {
       event.umo = event.umo || trace.umo || "";
@@ -494,7 +496,6 @@ function processNewTraces(newTraces) {
       event.platform_id = trace.fields?.platform_id || event.platform_id;
       if (trace.fields?.platform_name) {
         event.platform_name = trace.fields.platform_name;
-        event.platform_icon = getPlatformIcon(event.platform_name) || "";
       }
       event.first_time = Math.min(event.first_time, trace.time || event.first_time);
       event.last_time = Math.max(event.last_time, trace.time || event.last_time);
@@ -570,9 +571,7 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
     const newTraceIds = (data.traces || [])
       .map((trace) => trace.trace_id)
       .filter((traceId) => traceId && !eventIndex.has(traceId));
-    const isDefaultFirstPage = historyPage.value === 1
-      && !normalizedSearch.value
-      && selectedFilters.value.length === 0;
+    const isDefaultFirstPage = historyPage.value === 1 && !hasTraceQuery.value;
     processNewTraces((data.traces || []).map((trace) => ({ trace })));
     events.value = events.value.filter((event) => keep.has(event.span_id));
     if (isDefaultFirstPage) events.value = events.value.slice(0, pageSize.value);
@@ -657,9 +656,7 @@ function connectSSE() {
       if (payload?.type === "trace") {
         const traceId = payload.trace?.trace_id || payload.span?.trace_id || payload.span_id;
         const wasKnown = eventIndex.has(traceId);
-        const canInsertLive = historyPage.value === 1
-          && !normalizedSearch.value
-          && selectedFilters.value.length === 0;
+        const canInsertLive = historyPage.value === 1 && !hasTraceQuery.value;
         if (wasKnown || canInsertLive) {
           processNewTraces([payload]);
           if (!wasKnown && eventIndex.has(traceId)) {
@@ -797,8 +794,8 @@ function recordSubtitle(record) {
     return "";
   }
   if (record.action === "agent_start") {
-    const runner = fields.runner_type || "local";
-    if (runner === "local") return configTm("aiSettings.localSettingsTitle");
+    const runner = fields.runtime || "astrbot";
+    if (runner === "astrbot") return configTm("aiSettings.localSettingsTitle");
     return ["dify", "coze", "dashscope", "deerflow"].includes(runner)
       ? configTm(`aiSettings.runners.${runner}.title`) : runner;
   }
@@ -887,6 +884,7 @@ function animateTraceListInsertion(insertedIds) {
 }
 
 onMounted(async () => {
+  void ensurePlatformLogosLoaded();
   durationTimer.value = setInterval(() => { clockNow.value = Date.now() / 1000; }, 1000);
   const initialHistory = fetchTraceHistory();
   connectSSE();
@@ -957,7 +955,7 @@ onBeforeUnmount(() => {
         @click="fetchTraceHistory(true, true, true)"
       >
         <RefreshCw :size="16" aria-hidden="true" />
-        <span>{{ tm("refresh") }}</span>
+        <span class="trace-refresh-label">{{ tm("refresh") }}</span>
       </v-btn>
     </div>
 
@@ -981,9 +979,11 @@ onBeforeUnmount(() => {
       </aside>
     <div class="trace-explorer-body" :class="{ 'has-detail': selectedEvent }">
       <section ref="traceListElement" class="trace-list" :aria-label="tm('traceList')">
-        <div v-if="loading" class="trace-empty-state">{{ tm("loading") }}</div>
+        <div v-if="loading || (historyBusy && !traceRows.length)" class="trace-empty-state" role="status">
+          {{ tm("loading") }}
+        </div>
         <v-data-table-server
-          v-else
+          v-else-if="traceRows.length || (totalRecords && !historyError)"
           class="trace-list-table"
           :headers="traceHeaders"
           :items="traceRows"
@@ -994,7 +994,8 @@ onBeforeUnmount(() => {
           :items-per-page-options="[25, 50, 100]"
           :items-per-page-text="tm('pagination.perPage')"
           :page-text="tm('pagination.range')"
-          :no-data-text="tm('empty')"
+          :hide-default-header="!traceRows.length"
+          :no-data-text="tm('noMatches')"
           @update:options="({ page, itemsPerPage }) => {
             if (page === historyPage && itemsPerPage === pageSize) return;
             historyPage = itemsPerPage !== pageSize ? 1 : page;
@@ -1038,7 +1039,7 @@ onBeforeUnmount(() => {
           </template>
           <template #item.platform="{ item: { event } }">
             <span class="trace-item-platform" :title="event.platform_id || event.platform_name">
-              <img v-if="event.platform_icon && !failedPlatformLogos.has(event.platform_icon)" :src="event.platform_icon" :alt="event.platform_name" @error="failedPlatformLogos.add(event.platform_icon)" />
+              <img v-if="getPlatformIcon(event.platform_name) && !failedPlatformLogos.has(getPlatformIcon(event.platform_name))" :src="getPlatformIcon(event.platform_name)" :alt="event.platform_name" @error="failedPlatformLogos.add(getPlatformIcon(event.platform_name))" />
               <Activity v-else :size="16" aria-hidden="true" />
             </span>
           </template>
@@ -1073,6 +1074,15 @@ onBeforeUnmount(() => {
             <span :title="tm('columns.spansHint')">{{ item.spans }}</span>
           </template>
         </v-data-table-server>
+        <div v-else-if="!historyError" class="trace-list-empty" role="status">
+          <span class="trace-empty-icon" aria-hidden="true">
+            <component :is="hasTraceQuery ? Search : Activity" :size="28" />
+          </span>
+          <strong>{{ hasTraceQuery ? tm("noMatches") : tm("empty") }}</strong>
+          <p v-if="hasTraceQuery">{{ tm("noMatchesHint") }}</p>
+          <p v-else-if="recordingEnabled">{{ tm("emptyHint") }}</p>
+          <p v-else>{{ tm("pausedHint", { start: tm("controls.start") }) }}</p>
+        </div>
       </section>
 
       <main v-if="selectedEvent" class="trace-detail" @keydown.esc.stop="selectEvent(null)">
@@ -1092,6 +1102,10 @@ onBeforeUnmount(() => {
             <p class="trace-detail-meta-row" :aria-label="tm('columns.sender')">
               <UserRound :size="14" aria-hidden="true" />
               <span>{{ selectedEvent.sender_name || "-" }}</span>
+            </p>
+            <p v-if="selectedEvent.config_name" class="trace-detail-meta-row">
+              <FileCog :size="14" aria-hidden="true" />
+              <span>{{ tm("configProfile") }} · {{ selectedEvent.config_name }}</span>
             </p>
             </div>
           </div>
@@ -1131,11 +1145,11 @@ onBeforeUnmount(() => {
                 :style="{ '--stack-index': iconIndex }"
               >
                 <img
-                  v-if="record.action === 'event_received' && selectedEvent.platform_icon && !failedPlatformLogos.has(selectedEvent.platform_icon)"
+                  v-if="record.action === 'event_received' && getPlatformIcon(selectedEvent.platform_name) && !failedPlatformLogos.has(getPlatformIcon(selectedEvent.platform_name))"
                   class="timeline-platform-logo"
-                  :src="selectedEvent.platform_icon"
+                  :src="getPlatformIcon(selectedEvent.platform_name)"
                   alt=""
-                  @error="failedPlatformLogos.add(selectedEvent.platform_icon)"
+                  @error="failedPlatformLogos.add(getPlatformIcon(selectedEvent.platform_name))"
                 />
                 <img
                   v-else-if="record.kind === 'plugin_handler'"
@@ -1330,7 +1344,73 @@ onBeforeUnmount(() => {
   .trace-list-table :deep(.trace-list-row--entering) { animation: none; }
 }
 .trace-empty-state { align-items: center; color: var(--trace-muted); display: flex; flex-direction: column; font-size: 12px; gap: 8px; justify-content: center; min-height: 180px; }
+.trace-list-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 10px;
+  padding: 16px;
+  overflow: auto;
+  text-align: center;
+}
+
+.trace-empty-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 8px;
+  border-radius: 18px;
+  background: rgba(var(--v-theme-primary), 0.1);
+  color: rgb(var(--v-theme-primary));
+}
+
+.trace-list-empty p {
+  max-width: 26em;
+  margin: 0;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+  font-size: 14px;
+  line-height: 1.7;
+  text-wrap: balance;
+}
 @media (max-width: 1100px) { .trace-detail { border-left: 1px solid var(--trace-border); bottom: 0; box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12); max-width: none; min-width: 0; position: absolute; right: 0; top: 0; width: min(760px, 90%); z-index: 1; } }
 @media (max-width: 900px) { .trace-filter-panel { bottom: 0; box-shadow: 8px 0 24px rgba(0, 0, 0, 0.18); left: 0; max-width: 85%; position: absolute; top: 0; width: 220px; z-index: 3; } .trace-filter-backdrop { background: rgba(var(--v-theme-on-surface), 0.12); border: 0; display: block; inset: 0; position: absolute; z-index: 2; } .trace-detail { padding: 15px; } .trace-stat-grid, .trace-stat-grid.has-tokens { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 640px) { .trace-explorer-toolbar { flex-wrap: wrap; } .filter-toggle-btn { order: 1; } .trace-search { flex: 1 1 160px; max-width: none; order: 1; } .trace-recording-btn { order: 2; } .refresh-button { margin-left: auto; order: 2; } .trace-detail { width: 100%; } .trace-detail-time { display: none; } }
+@media (max-width: 640px) {
+  .trace-explorer-toolbar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-inline: 4px;
+  }
+
+  .trace-search {
+    flex: 1 0 100%;
+    order: -1;
+  }
+
+  .trace-recording-btn {
+    margin-inline-start: auto;
+  }
+
+  .trace-detail {
+    width: 100%;
+  }
+
+  .trace-detail-time {
+    display: none;
+  }
+}
+
+@media (max-width: 375px) {
+  .refresh-button {
+    min-width: 36px;
+    padding-inline: 0;
+  }
+
+  .trace-refresh-label {
+    display: none;
+  }
+}
 </style>

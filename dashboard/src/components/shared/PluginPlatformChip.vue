@@ -12,10 +12,6 @@ const props = defineProps({
     type: String,
     default: "small",
   },
-  chipStyle: {
-    type: Object,
-    default: () => ({}),
-  },
 });
 
 const { tm } = useModuleI18n("features/extension");
@@ -37,27 +33,29 @@ const platformDetails = computed(() => {
   <div class="d-inline-block">
     <v-chip
       v-if="platformDetails.length"
-      color="info"
-      variant="outlined"
+      variant="tonal"
+      :aria-label="tm('card.status.supportPlatformsCount', { count: platformDetails.length })"
       label
       :size="size"
       class="plugin-platform-chip"
-      :style="{ cursor: 'pointer', ...chipStyle }"
       @click.stop="showMenu = !showMenu"
     >
-      <div class="d-flex align-center" style="gap: 2px">
+      <template v-if="size === 'x-small'">
+        <v-icon icon="mdi-cellphone-link" size="14" class="mr-1" />
+        {{ platformDetails.length }}
+      </template>
+      <div v-else class="d-flex align-center" style="gap: 2px">
         <!-- 显示图标，最多 5 个 -->
         <div class="d-flex align-center mr-1" v-if="platformDetails.some(p => p.icon)">
-          <v-avatar
+          <span
             v-for="(platform, index) in platformDetails.slice(0, 5)"
             :key="index"
-            :size="size === 'x-small' ? 12 : 14"
             class="platform-mini-icon"
             :style="{ marginLeft: index > 0 ? '-4px' : '0', zIndex: 10 - index }"
           >
-            <v-img v-if="platform.icon" :src="platform.icon"></v-img>
-            <v-icon v-else icon="mdi-circle-small" :size="size === 'x-small' ? 8 : 10"></v-icon>
-          </v-avatar>
+            <img v-if="platform.icon" :src="platform.icon" alt="" />
+            <v-icon v-else icon="mdi-circle-small" size="10"></v-icon>
+          </span>
         </div>
 
         <span class="text-caption font-weight-bold">
@@ -70,7 +68,7 @@ const platformDetails = computed(() => {
 
         <v-icon
           :icon="showMenu ? 'mdi-chevron-up' : 'mdi-chevron-down'"
-          :size="size === 'x-small' ? 14 : 16"
+          size="16"
           class="ml-n1"
         ></v-icon>
       </div>
@@ -91,10 +89,10 @@ const platformDetails = computed(() => {
             class="px-2"
           >
             <template v-slot:prepend>
-              <v-avatar size="14" class="mr-2" v-if="platform.icon">
-                <v-img :src="platform.icon"></v-img>
-              </v-avatar>
-              <v-icon v-else icon="mdi-platform" size="12" class="mr-2"></v-icon>
+              <span class="platform-mini-icon platform-mini-icon--list mr-2" v-if="platform.icon">
+                <img :src="platform.icon" alt="" />
+              </span>
+              <v-icon v-else icon="mdi-circle-off-outline" size="12" class="mr-2"></v-icon>
             </template>
             <v-list-item-title class="text-caption font-weight-bold" style="font-size: 0.75rem !important">
               {{ platform.name }}
@@ -108,14 +106,32 @@ const platformDetails = computed(() => {
 
 <style scoped>
 .plugin-platform-chip {
+  cursor: pointer;
   padding-left: 6px !important;
   padding-right: 4px !important;
   transition: all 0.2s ease;
 }
 
 .platform-mini-icon {
-  border: 1px solid rgba(var(--v-theme-info), 0.3);
-  background: rgba(var(--v-theme-surface));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.platform-mini-icon--list {
+  width: 15px;
+  height: 15px;
+}
+
+/* Keep the whole logo visible: platform logos are not square, cropping them to the
+   icon box cuts off edges, so scale to fit instead of filling. */
+.platform-mini-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .plugin-platform-chip:hover {

@@ -10,23 +10,30 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from astrbot.core import astr_main_agent as ama
-from astrbot.core import astr_main_agent_resources as agent_resources
+from astrbot.core import agent_input as core_input
+from astrbot.core import llm_error_messages as agent_errors
 from astrbot.core.agent.mcp_client import MCPTool
-from astrbot.core.agent.message import Message, dump_messages_with_checkpoints
+from astrbot.core.agent.message import Message, dump_messages
 from astrbot.core.agent.runners.base import AgentState
 from astrbot.core.agent.tool import FunctionTool, ToolSet
-from astrbot.core.astr_agent_wakeup import wake_main_agent
-from astrbot.core.astr_main_agent import builder as builder_build
-from astrbot.core.astr_main_agent import computer_use as computer_use_build
-from astrbot.core.astr_main_agent import knowledge_base as knowledge_base_build
-from astrbot.core.astr_main_agent import persona as persona_build
-from astrbot.core.astr_main_agent import plugins as plugins_build
-from astrbot.core.astr_main_agent import providers as providers_build
-from astrbot.core.astr_main_agent import request as request_build
-from astrbot.core.astr_main_agent import subagent as subagent_build
-from astrbot.core.astr_main_agent import web_search as web_search_build
-from astrbot.core.astr_main_agent import workspace as workspace_build
+from astrbot.core.agent_wakeup import wake_main_agent
+from astrbot.core.astr_agent_runtime import execution as native_execution
+from astrbot.core.astr_agent_runtime import main_agent as ama
+from astrbot.core.astr_agent_runtime.main_agent import builder as builder_build
+from astrbot.core.astr_agent_runtime.main_agent import (
+    computer_use as computer_use_build,
+)
+from astrbot.core.astr_agent_runtime.main_agent import (
+    knowledge_base as knowledge_base_build,
+)
+from astrbot.core.astr_agent_runtime.main_agent import persona as persona_build
+from astrbot.core.astr_agent_runtime.main_agent import providers as providers_build
+from astrbot.core.astr_agent_runtime.main_agent import request as request_build
+from astrbot.core.astr_agent_runtime.main_agent import web_search as web_search_build
+from astrbot.core.astr_agent_runtime.main_agent import workspace as workspace_build
+from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
+    LOCAL_NETWORK_POLICY_NOTICE,
+)
 from astrbot.core.config.agent_runner import resolve_context_compression_config
 from astrbot.core.conversation_mgr import Conversation
 from astrbot.core.message.components import File, Image, Plain, Record, Reply, Video
@@ -36,10 +43,10 @@ from astrbot.core.pipeline.process_stage.method.agent_sub_stages import (
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider import Provider
-from astrbot.core.provider import manager as provider_manager_module
 from astrbot.core.provider.entities import ProviderRequest, ProviderType
 from astrbot.core.provider.manager import ProviderManager
 from astrbot.core.skills.skill_manager import SkillInfo
+from astrbot.core.star import agent_capabilities as plugins_build
 from astrbot.core.star.context import Context
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.utils.active_event_registry import active_event_registry
@@ -48,7 +55,6 @@ from astrbot.core.utils.active_event_registry import active_event_registry
 async def _apply_persona_capabilities(req, cfg, context, event):
     """Exercise persona selection together with the registered-tool policy."""
     await persona_build.apply_persona(req, cfg, context, event)
-    subagent_build.apply_subagents(req, context)
 
 
 @pytest.fixture
@@ -87,16 +93,15 @@ def mock_context():
         side_effect=lambda *args, **kwargs: ctx.get_using_provider(*args, **kwargs)
     )
     ctx.conversation_manager = MagicMock()
+    ctx.conversation_manager.to_legacy_conversation.side_effect = lambda record: record
     ctx.persona_manager = MagicMock()
     ctx.persona_manager.personas_v3 = []
     ctx.persona_manager.resolve_selected_persona = AsyncMock(
-        return_value=(None, None, None, False)
+        return_value=(None, None, False)
     )
     ctx.persona_manager.get_persona_v3_by_id = MagicMock(return_value=None)
     tool_mgr = MagicMock()
-    tool_mgr.get_builtin_tool.side_effect = lambda cls, **kwargs: cls(**kwargs)
     ctx.get_llm_tool_manager.return_value = tool_mgr
-    ctx.subagent_orchestrator = None
     return ctx
 
 
@@ -137,6 +142,7 @@ def mock_conversation():
     conv.cid = "conv-id"
     conv.persona_id = None
     conv.history = "[]"
+    conv.content = []
     return conv
 
 
@@ -173,6 +179,7 @@ def _new_mock_conversation(cid: str = "conv-id") -> MagicMock:
     conv.cid = cid
     conv.persona_id = None
     conv.history = "[]"
+    conv.content = []
     return conv
 
 
@@ -180,7 +187,7 @@ def _setup_conversation_for_build(conv_mgr, cid: str = "conv-id") -> MagicMock:
     conv_mgr.get_curr_conversation_id = AsyncMock(return_value=None)
     conv_mgr.new_conversation = AsyncMock(return_value=cid)
     conversation = _new_mock_conversation(cid=cid)
-    conv_mgr.get_conversation = AsyncMock(return_value=conversation)
+    conv_mgr.db.get_conversation_by_id = AsyncMock(return_value=conversation)
     return conversation
 
 
@@ -203,7 +210,7 @@ def test_append_system_reminders_includes_weekday(mock_event):
                 return fixed_now.astimezone(tz)
             return fixed_now
 
-    with patch("astrbot.core.astr_main_agent.request.datetime.datetime", FixedDateTime):
+    with patch("astrbot.core.agent_input.datetime.datetime", FixedDateTime):
         request_build.append_system_reminders(
             mock_event,
             req,
@@ -220,7 +227,7 @@ def test_append_system_reminders_includes_weekday(mock_event):
 def test_local_mode_prompt_uses_windows_powershell_51():
     with (
         patch(
-            "astrbot.core.astr_main_agent.computer_use.platform.system",
+            "astrbot.core.astr_agent_runtime.main_agent.computer_use.platform.system",
             return_value="Windows",
         ),
         patch.object(
@@ -241,7 +248,7 @@ def test_local_mode_prompt_uses_windows_powershell_51():
 def test_local_mode_prompt_hints_pwsh_when_resolved():
     with (
         patch(
-            "astrbot.core.astr_main_agent.computer_use.platform.system",
+            "astrbot.core.astr_agent_runtime.main_agent.computer_use.platform.system",
             return_value="Windows",
         ),
         patch.object(
@@ -261,7 +268,7 @@ def test_local_mode_prompt_hints_pwsh_when_resolved():
 def test_local_mode_prompt_ignores_pwsh_on_non_windows():
     with (
         patch(
-            "astrbot.core.astr_main_agent.computer_use.platform.system",
+            "astrbot.core.astr_agent_runtime.main_agent.computer_use.platform.system",
             return_value="Linux",
         ),
         patch.object(
@@ -280,7 +287,7 @@ def test_local_mode_prompt_ignores_pwsh_on_non_windows():
 
 def test_local_mode_prompt_keeps_posix_shell_guidance():
     with patch(
-        "astrbot.core.astr_main_agent.computer_use.platform.system",
+        "astrbot.core.astr_agent_runtime.main_agent.computer_use.platform.system",
         return_value="Linux",
     ):
         prompt = computer_use_build._build_local_mode_prompt()
@@ -297,13 +304,11 @@ class TestMainAgentBuildConfig:
         """Keep build settings stable when the source session config changes."""
         source = {
             "provider_settings": {"sandbox": {"booter": "test"}},
-            "agent_runner": {
-                "config": {"model": {"fallback_provider_ids": ["backup"]}}
-            },
+            "agent": {"config": {"model": {"fallback_provider_ids": ["backup"]}}},
         }
         config = ama.MainAgentBuildConfig.from_config(source)
         source["provider_settings"]["sandbox"]["booter"] = "changed"
-        source["agent_runner"]["config"]["model"]["fallback_provider_ids"].clear()
+        source["agent"]["config"]["model"]["fallback_provider_ids"].clear()
 
         assert config.sandbox_cfg == {"booter": "test"}
         assert config.provider_settings["sandbox"] == {"booter": "test"}
@@ -377,7 +382,7 @@ class TestSelectProvider:
 
         assert result is None
         mock_event.set_extra.assert_called_with(
-            agent_resources.LLM_ERROR_MESSAGE_EXTRA_KEY,
+            agent_errors.LLM_ERROR_MESSAGE_EXTRA_KEY,
             "LLM 请求失败：未找到指定的提供商 `non-existent`。请检查提供商配置或重新选择可用模型。",
         )
 
@@ -393,7 +398,7 @@ class TestSelectProvider:
 
         assert result is None
         mock_event.set_extra.assert_called_with(
-            agent_resources.LLM_ERROR_MESSAGE_EXTRA_KEY,
+            agent_errors.LLM_ERROR_MESSAGE_EXTRA_KEY,
             "LLM 请求失败：选择的提供商类型无效（str），已跳过本次请求。",
         )
 
@@ -425,33 +430,27 @@ class TestSelectProvider:
 
         assert result is None
         mock_event.set_extra.assert_called_with(
-            agent_resources.LLM_ERROR_MESSAGE_EXTRA_KEY,
+            agent_errors.LLM_ERROR_MESSAGE_EXTRA_KEY,
             "LLM 请求失败：Test error",
         )
 
 
 @pytest.mark.asyncio
-async def test_provider_manager_async_selection_uses_session_preference(monkeypatch):
+async def test_provider_manager_async_selection_uses_effective_config():
     preferred_provider = object()
     manager = ProviderManager.__new__(ProviderManager)
     manager.inst_map = {"preferred": preferred_provider}
     manager.acm = MagicMock()
-
-    get_async = AsyncMock(return_value="preferred")
-    monkeypatch.setattr(provider_manager_module.sp, "get_async", get_async)
+    manager.acm.get_conf.return_value = {
+        "agent": {"runtime": "astrbot", "config": {"model": {"provider_id": "preferred"}}}
+    }
 
     result = await manager.get_using_provider_async(
-        ProviderType.CHAT_COMPLETION,
-        "session-1",
+        ProviderType.CHAT_COMPLETION, "session-1"
     )
 
     assert result is preferred_provider
-    get_async.assert_awaited_once_with(
-        "umo",
-        "session-1",
-        "provider_perf_chat_completion",
-        None,
-    )
+    manager.acm.get_conf.assert_called_once_with("session-1")
 
 
 class TestGetSessionConv:
@@ -464,7 +463,7 @@ class TestGetSessionConv:
         """Test getting existing conversation."""
         conv_mgr = mock_context.conversation_manager
         conv_mgr.get_curr_conversation_id = AsyncMock(return_value="existing-conv-id")
-        conv_mgr.get_conversation = AsyncMock(return_value=mock_conversation)
+        conv_mgr.db.get_conversation_by_id = AsyncMock(return_value=mock_conversation)
 
         result = await request_build._get_session_conv(mock_event, mock_context)
 
@@ -472,8 +471,8 @@ class TestGetSessionConv:
         conv_mgr.get_curr_conversation_id.assert_called_once_with(
             mock_event.unified_msg_origin
         )
-        conv_mgr.get_conversation.assert_called_once_with(
-            mock_event.unified_msg_origin, "existing-conv-id"
+        conv_mgr.db.get_conversation_by_id.assert_called_once_with(
+            "existing-conv-id"
         )
 
     @pytest.mark.asyncio
@@ -486,7 +485,7 @@ class TestGetSessionConv:
         mock_conversation.cid = "new-conv-id"
         mock_conversation.persona_id = None
         mock_conversation.history = "[]"
-        conv_mgr.get_conversation = AsyncMock(return_value=mock_conversation)
+        conv_mgr.db.get_conversation_by_id = AsyncMock(return_value=mock_conversation)
 
         result = await request_build._get_session_conv(mock_event, mock_context)
 
@@ -500,19 +499,19 @@ class TestGetSessionConv:
         """Test retrying conversation creation after failure."""
         conv_mgr = mock_context.conversation_manager
         conv_mgr.get_curr_conversation_id = AsyncMock(return_value="conv-id")
-        conv_mgr.get_conversation = AsyncMock(return_value=None)
+        conv_mgr.db.get_conversation_by_id = AsyncMock(return_value=None)
         conv_mgr.new_conversation = AsyncMock(return_value="retry-conv-id")
         mock_conversation = MagicMock(spec=Conversation)
         mock_conversation.cid = "retry-conv-id"
         mock_conversation.persona_id = None
         mock_conversation.history = "[]"
-        conv_mgr.get_conversation.side_effect = [None, mock_conversation]
+        conv_mgr.db.get_conversation_by_id.side_effect = [None, mock_conversation]
 
         result = await request_build._get_session_conv(mock_event, mock_context)
 
         assert result == mock_conversation
         assert conv_mgr.new_conversation.call_count == 1
-        assert conv_mgr.get_conversation.call_count == 2
+        assert conv_mgr.db.get_conversation_by_id.call_count == 2
 
     @pytest.mark.asyncio
     async def test_get_session_conv_failure(self, mock_event, mock_context):
@@ -520,7 +519,7 @@ class TestGetSessionConv:
         conv_mgr = mock_context.conversation_manager
         conv_mgr.get_curr_conversation_id = AsyncMock(return_value=None)
         conv_mgr.new_conversation = AsyncMock(return_value="new-conv-id")
-        conv_mgr.get_conversation = AsyncMock(return_value=None)
+        conv_mgr.db.get_conversation_by_id = AsyncMock(return_value=None)
 
         with pytest.raises(RuntimeError, match="无法创建新的对话。"):
             await request_build._get_session_conv(mock_event, mock_context)
@@ -553,7 +552,7 @@ class TestApplyKb:
         assert isinstance(message.content, list)
         assert message.content[0].text == "test question"
         assert message.content[1].text == "[Related Knowledge Base Results]:\nKB result"
-        assert dump_messages_with_checkpoints([message]) == [
+        assert dump_messages([message]) == [
             {"role": "user", "content": [{"type": "text", "text": "test question"}]}
         ]
 
@@ -635,8 +634,8 @@ class TestApplyKb:
         assert req.func_tool is not None
 
 
-class TestBuiltinToolInjection:
-    """Tests for builtin tool injection paths."""
+class TestRuntimeToolInjection:
+    """Tests for runtime tool injection paths."""
 
     @pytest.mark.asyncio
     async def test_serpapi_injects_all_search_tools(self, mock_event, mock_context):
@@ -648,7 +647,6 @@ class TestBuiltinToolInjection:
 
         web_search_build.apply_web_search(
             req,
-            mock_context,
             mock_context.get_config()["provider_settings"],
             mock_event,
         )
@@ -670,10 +668,10 @@ class TestBuiltinToolInjection:
         )
 
     @pytest.mark.asyncio
-    async def test_apply_web_search_tools_uses_builtin_tool_manager(
+    async def test_apply_web_search_tools_adds_baidu_tool(
         self, mock_event, mock_context
     ):
-        """Test web search tool injection through the builtin tool manager."""
+        """Verify the selected Baidu search tool reaches the model request."""
         req = ProviderRequest()
         mock_context.get_config.return_value = {
             "provider_settings": {
@@ -681,24 +679,16 @@ class TestBuiltinToolInjection:
                 "websearch_provider": "baidu_ai_search",
             }
         }
-        builtin_tool = MagicMock(spec=FunctionTool)
-        builtin_tool.name = "web_search_baidu"
-        tool_mgr = MagicMock()
-        tool_mgr.get_builtin_tool.return_value = builtin_tool
-        mock_context.get_llm_tool_manager.return_value = tool_mgr
-
         web_search_build.apply_web_search(
             req,
-            mock_context,
             mock_context.get_config()["provider_settings"],
             mock_event,
         )
 
-        tool_mgr.get_builtin_tool.assert_called_once_with(
-            web_search_build.BaiduWebSearchTool
-        )
         assert req.func_tool is not None
-        assert req.func_tool.get_tool("web_search_baidu") is builtin_tool
+        assert isinstance(
+            req.func_tool.get_tool("web_search_baidu"), web_search_build.BaiduWebSearchTool
+        )
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -738,28 +728,15 @@ class TestBuiltinToolInjection:
                 "websearch_provider": provider,
             }
         }
-        search_tool = MagicMock(spec=FunctionTool)
-        search_tool.name = search_name
-        extract_tool = MagicMock(spec=FunctionTool)
-        extract_tool.name = extract_name
-        tool_mgr = MagicMock()
-        tool_mgr.get_builtin_tool.side_effect = [search_tool, extract_tool]
-        mock_context.get_llm_tool_manager.return_value = tool_mgr
-
         web_search_build.apply_web_search(
             req,
-            mock_context,
             mock_context.get_config()["provider_settings"],
             mock_event,
         )
 
-        assert tool_mgr.get_builtin_tool.call_args_list == [
-            ((search_class,),),
-            ((extract_class,),),
-        ]
         assert req.func_tool is not None
-        assert req.func_tool.get_tool(search_name) is search_tool
-        assert req.func_tool.get_tool(extract_name) is extract_tool
+        assert isinstance(req.func_tool.get_tool(search_name), search_class)
+        assert isinstance(req.func_tool.get_tool(extract_name), extract_class)
 
     @pytest.mark.parametrize(
         "tool_name",
@@ -819,22 +796,15 @@ class TestBuiltinToolInjection:
         assert web_search_build.WEB_SEARCH_CITATION_PROMPT not in req.system_prompt
 
     @pytest.mark.asyncio
-    async def test_proactive_cron_job_tools_uses_builtin_tool_manager(
+    async def test_runtime_adds_proactive_cron_job_tool(
         self, mock_context, mock_event, mock_provider
     ):
-        """Test cron tool injection through the builtin tool manager."""
+        """Verify the runtime adds the scheduled task tool."""
         mock_event.platform_meta.support_proactive_message = False
         req = ProviderRequest()
-        tool_mgr = MagicMock()
-
-        future_task_tool = MagicMock(spec=FunctionTool)
-        future_task_tool.name = "future_task"
-        tool_mgr.get_builtin_tool.return_value = future_task_tool
-        mock_context.get_llm_tool_manager.return_value = tool_mgr
-
         req.prompt = "Run task"
         with (
-            patch.object(builder_build, "AgentRunner") as runner,
+            patch.object(native_execution, "AgentRunner") as runner,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -850,9 +820,8 @@ class TestBuiltinToolInjection:
                 req=req,
             )
 
-        tool_mgr.get_builtin_tool.assert_called_once_with(builder_build.FutureTaskTool)
         assert req.func_tool is not None
-        assert req.func_tool.get_tool("future_task") is future_task_tool
+        assert isinstance(req.func_tool.get_tool("future_task"), builder_build.FutureTaskTool)
 
 
 class TestApplyFileExtract:
@@ -868,11 +837,12 @@ class TestApplyFileExtract:
 
         req = ProviderRequest(prompt="Summarize")
 
-        with patch.object(request_build, "extract_file_moonshotai") as mock_extract:
+        with patch.object(core_input, "extract_file_moonshotai") as mock_extract:
             mock_extract.return_value = "File content"
 
-            await request_build._apply_file_extract(mock_event, req, sample_config)
+            await core_input._apply_file_extract(mock_event, req, sample_config)
 
+        assert req.prompt == "Summarize"
         assert len(req.contexts) == 1
         assert "File Extract Results" in req.contexts[0]["content"]
 
@@ -882,7 +852,7 @@ class TestApplyFileExtract:
         mock_event.message_obj.message = [Plain(text="Hello")]
         req = ProviderRequest(prompt="Hello")
 
-        await request_build._apply_file_extract(mock_event, req, sample_config)
+        await core_input._apply_file_extract(mock_event, req, sample_config)
 
         assert len(req.contexts) == 0
 
@@ -898,10 +868,10 @@ class TestApplyFileExtract:
 
         req = ProviderRequest(prompt="Summarize")
 
-        with patch.object(request_build, "extract_file_moonshotai") as mock_extract:
+        with patch.object(core_input, "extract_file_moonshotai") as mock_extract:
             mock_extract.return_value = "Reply content"
 
-            await request_build._apply_file_extract(mock_event, req, sample_config)
+            await core_input._apply_file_extract(mock_event, req, sample_config)
 
         assert len(req.contexts) == 1
 
@@ -915,12 +885,12 @@ class TestApplyFileExtract:
 
         req = ProviderRequest(prompt=None)
 
-        with patch.object(request_build, "extract_file_moonshotai") as mock_extract:
+        with patch.object(core_input, "extract_file_moonshotai") as mock_extract:
             mock_extract.return_value = "Content"
 
-            await request_build._apply_file_extract(mock_event, req, sample_config)
+            await core_input._apply_file_extract(mock_event, req, sample_config)
 
-        assert req.prompt == "总结一下文件里面讲了什么？"
+        assert req.prompt == "Please summarize what this file is about."
 
     @pytest.mark.asyncio
     async def test_file_extract_no_api_key(self, mock_event):
@@ -937,7 +907,7 @@ class TestApplyFileExtract:
 
         req = ProviderRequest(prompt="Summarize")
 
-        await request_build._apply_file_extract(mock_event, req, config)
+        await core_input._apply_file_extract(mock_event, req, config)
 
         assert len(req.contexts) == 0
 
@@ -1027,7 +997,7 @@ class TestEnsurePersonaAndSkills:
         persona = {"name": "test-persona", "prompt": "You are helpful."}
         mock_context.persona_manager.personas_v3 = [persona]
         mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("test-persona", persona, "test-persona", False)
+            return_value=("test-persona", persona, False)
         )
         mock_event.trace = MagicMock(record=MagicMock())
         req = ProviderRequest()
@@ -1052,7 +1022,7 @@ class TestEnsurePersonaAndSkills:
         persona = {"name": "conv-persona", "prompt": "Custom persona."}
         mock_context.persona_manager.personas_v3 = [persona]
         mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("conv-persona", persona, None, False)
+            return_value=("conv-persona", persona, False)
         )
         req = ProviderRequest()
         req.conversation = MagicMock(persona_id="conv-persona")
@@ -1069,7 +1039,7 @@ class TestEnsurePersonaAndSkills:
         """Test inline GenUI instructions are independent of persona selection."""
         persona = {"name": "conv-persona", "prompt": "Custom persona."}
         mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("conv-persona", persona, None, False)
+            return_value=("conv-persona", persona, False)
         )
         mock_event.get_extra.side_effect = lambda key: key == "enable_inline_genui"
         req = ProviderRequest()
@@ -1102,7 +1072,7 @@ class TestEnsurePersonaAndSkills:
     ):
         """Test the default ChatUI persona prompt honors its request flag."""
         mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("_chatui_default_", None, None, True)
+            return_value=("_chatui_default_", None, True)
         )
         mock_event.get_extra.side_effect = lambda key: {
             "enable_inline_genui": False,
@@ -1124,7 +1094,7 @@ class TestEnsurePersonaAndSkills:
     ):
         """WebChat implicit default uses the ChatUI prompt, not the DB persona."""
         mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("_chatui_default_", None, None, True)
+            return_value=("_chatui_default_", None, True)
         )
         mock_event.get_platform_name.return_value = "webchat"
         mock_event.get_extra.side_effect = lambda key: {
@@ -1148,7 +1118,7 @@ class TestEnsurePersonaAndSkills:
         """Non-WebChat implicit default injects the editable DB default persona."""
         persona = {"name": "default", "prompt": "EDITED DEFAULT"}
         mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("default", persona, None, False)
+            return_value=("default", persona, False)
         )
         mock_event.get_extra.side_effect = lambda key: None
         req = ProviderRequest()
@@ -1168,7 +1138,7 @@ class TestEnsurePersonaAndSkills:
         """Explicitly selecting the default persona uses the record even when the flag is off."""
         persona = {"name": "default", "prompt": "EDITED DEFAULT"}
         mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("default", persona, None, False)
+            return_value=("default", persona, False)
         )
         mock_event.get_platform_name.return_value = "webchat"
         mock_event.get_extra.side_effect = lambda key: {
@@ -1194,8 +1164,8 @@ class TestEnsurePersonaAndSkills:
         from astrbot.core.db.po import Persona
 
         conf = {
-            "agent_runner": {
-                "runner_type": "local",
+            "agent": {
+                "runtime": "astrbot",
                 "config": {"persona": {"persona_id": "default"}},
             },
             "provider_settings": {},
@@ -1232,7 +1202,7 @@ class TestEnsurePersonaAndSkills:
         req = ProviderRequest()
         req.conversation = MagicMock(persona_id=None)
 
-        with patch.object(pm.sp, "get_async", new=AsyncMock(return_value={})):
+        with patch.object(pm, "get_overrides", new=AsyncMock(return_value={})):
             await _apply_persona_capabilities(req, {}, mock_context, mock_event)
 
         assert persona_build.CHATUI_SPECIAL_DEFAULT_PERSONA_PROMPT in req.system_prompt
@@ -1243,7 +1213,7 @@ class TestEnsurePersonaAndSkills:
         """Test that [%None] persona is explicitly set to no persona."""
         mock_context.persona_manager.personas_v3 = []
         mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("[%None]", None, None, False)
+            return_value=("[%None]", None, False)
         )
         req = ProviderRequest()
         req.conversation = MagicMock(persona_id="[%None]")
@@ -1271,7 +1241,6 @@ class TestEnsurePersonaAndSkills:
         mock_context.persona_manager.resolve_selected_persona.return_value = (
             "persona",
             selected,
-            None,
             False,
         )
         req = ProviderRequest(conversation=MagicMock(persona_id="persona"))
@@ -1416,7 +1385,7 @@ class TestEnsurePersonaAndSkills:
 
         persona = {"name": "no-skills", "prompt": "", "skills": []}
         mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("no-skills", persona, None, False)
+            return_value=("no-skills", persona, False)
         )
         req = ProviderRequest()
         req.conversation = MagicMock(persona_id="no-skills")
@@ -1499,7 +1468,7 @@ class TestEnsurePersonaAndSkills:
         persona = {"name": "persona", "prompt": "Test", "tools": ["test_tool"]}
         mock_context.persona_manager.personas_v3 = [persona]
         mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("persona", persona, None, False)
+            return_value=("persona", persona, False)
         )
         tmgr = mock_context.get_llm_tool_manager.return_value
         tmgr.get_func.return_value = mock_tool
@@ -1528,12 +1497,12 @@ class TestEnsurePersonaAndSkills:
             ),
         ],
     )
-    async def test_persona_empty_tools_keeps_late_builtin_tools(
+    async def test_persona_empty_tools_keeps_runtime_search_tools(
         self, mock_event, mock_context, mock_provider, provider, tool_names
     ):
         persona = {"name": "locked", "prompt": "No tools.", "tools": []}
         mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("locked", persona, None, False)
+            return_value=("locked", persona, False)
         )
         mock_event.platform_meta.support_proactive_message = False
         mock_context.get_config.return_value = {
@@ -1555,7 +1524,7 @@ class TestEnsurePersonaAndSkills:
         req.conversation = MagicMock(persona_id="locked", history="[]")
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -1577,7 +1546,6 @@ class TestEnsurePersonaAndSkills:
         assert result.provider_request.func_tool is not None
         assert result.provider_request.func_tool.names() == tool_names
         assert "<execution_environment" not in result.provider_request.system_prompt
-        assert "<tool_use_instructions>" in result.provider_request.system_prompt
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("role", ["admin", "member"])
@@ -1588,7 +1556,7 @@ class TestEnsurePersonaAndSkills:
         ("allow_execution", "allow_network"),
         [(True, False), (True, True), (False, False)],
     )
-    async def test_persona_empty_tools_keeps_local_runtime_builtin_tools(
+    async def test_persona_empty_tools_keeps_local_runtime_tools(
         self,
         monkeypatch,
         mock_event,
@@ -1600,12 +1568,12 @@ class TestEnsurePersonaAndSkills:
         isolation_status,
     ):
         monkeypatch.setattr(
-            "astrbot.core.tools.computer_tools.util.get_process_sandbox_status",
+            "astrbot.core.astr_agent_runtime.tools.computer_tools.util.get_process_sandbox_status",
             lambda: {"status": isolation_status},
         )
         persona = {"name": "locked", "prompt": "No tools.", "tools": []}
         mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("locked", persona, None, False)
+            return_value=("locked", persona, False)
         )
         mock_event.platform_meta.support_proactive_message = False
         mock_event.role = role
@@ -1630,7 +1598,7 @@ class TestEnsurePersonaAndSkills:
         req.conversation = MagicMock(persona_id="locked", history="[]")
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -1658,11 +1626,7 @@ class TestEnsurePersonaAndSkills:
         assert shell_tool is not None
         assert "background" not in shell_tool.parameters["properties"]
         assert "yield_time_ms" in shell_tool.parameters["properties"]
-        assert result.provider_request.system_prompt.count(
-            computer_use_build.LOCAL_NETWORK_POLICY_NOTICE
-        ) == int(
-            allow_execution and not allow_network and isolation_status == "detected"
-        )
+        assert LOCAL_NETWORK_POLICY_NOTICE not in result.provider_request.system_prompt
         assert (
             "The Agent Computer Use runtime is the local environment"
             not in result.provider_request.system_prompt
@@ -1673,12 +1637,12 @@ class TestEnsurePersonaAndSkills:
         )
 
     @pytest.mark.asyncio
-    async def test_subagent_dedupe_uses_default_persona_tools(
+    async def test_legacy_plugin_experts_are_not_mounted_by_main(
         self, mock_event, mock_context
     ):
-        """Test dedupe uses resolved default persona tools in subagent mode."""
+        """The plugin compatibility entry does not activate native main routing."""
         mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=(None, None, None, False)
+            return_value=(None, None, False)
         )
         mock_context.persona_manager.get_persona_v3_by_id = MagicMock(
             return_value={"name": "default", "tools": ["tool_a"]}
@@ -1696,7 +1660,7 @@ class TestEnsurePersonaAndSkills:
         )
         tmgr = mock_context.get_llm_tool_manager.return_value
         tmgr.func_list = [tool_a, tool_b]
-        tmgr.get_full_tool_set.return_value = ToolSet([tool_a, tool_b])
+        tmgr.get_registered_tools.return_value = [tool_a, tool_b]
         tmgr.get_func.side_effect = lambda name: {
             "tool_a": tool_a,
             "tool_b": tool_b,
@@ -1704,11 +1668,11 @@ class TestEnsurePersonaAndSkills:
 
         handoff = MagicMock()
         handoff.name = "transfer_to_planner"
-        mock_context.subagent_orchestrator = MagicMock(handoffs=[handoff])
         mock_context.get_config.return_value = {
             "subagent_orchestrator": {
                 "main_enable": True,
                 "remove_main_duplicate_tools": True,
+                "router_system_prompt": "Legacy expert routing.",
                 "agents": [
                     {
                         "name": "planner",
@@ -1725,9 +1689,10 @@ class TestEnsurePersonaAndSkills:
         await _apply_persona_capabilities(req, {}, mock_context, mock_event)
 
         assert req.func_tool is not None
-        assert "transfer_to_planner" in req.func_tool.names()
-        assert "tool_a" not in req.func_tool.names()
+        assert "transfer_to_planner" not in req.func_tool.names()
+        assert "tool_a" in req.func_tool.names()
         assert "tool_b" in req.func_tool.names()
+        assert "Legacy expert routing." not in req.system_prompt
 
 
 @pytest.mark.parametrize(
@@ -1753,7 +1718,7 @@ class TestPluginToolFix:
         req = ProviderRequest(func_tool=ToolSet())
         mock_event.plugins_name = None
 
-        plugins_build.filter_tools(mock_event, req)
+        req.func_tool = plugins_build.filter_tools(mock_event, req.func_tool)
 
         assert req.func_tool is not None
 
@@ -1780,7 +1745,7 @@ class TestPluginToolFix:
             mock_plugin.reserved = False
             mock_star_map.get.return_value = mock_plugin
 
-            plugins_build.filter_tools(mock_event, req)
+            req.func_tool = plugins_build.filter_tools(mock_event, req.func_tool)
 
         assert "mcp_tool" in req.func_tool.names()
         assert "plugin_tool" in req.func_tool.names()
@@ -1798,7 +1763,7 @@ class TestPluginToolFix:
         mock_event.plugins_name = ["other_plugin"]
 
         with patch.object(plugins_build, "star_map"):
-            plugins_build.filter_tools(mock_event, req)
+            req.func_tool = plugins_build.filter_tools(mock_event, req.func_tool)
 
         assert "mcp_tool" in req.func_tool.names()
 
@@ -1821,7 +1786,7 @@ class TestPluginToolFix:
         mock_event.plugins_name = ["other_plugin"]
 
         with patch.object(plugins_build, "star_map"):
-            plugins_build.filter_tools(mock_event, req)
+            req.func_tool = plugins_build.filter_tools(mock_event, req.func_tool)
 
         assert "transfer_to_demo_agent" in req.func_tool.names()
 
@@ -1843,7 +1808,7 @@ class TestBuildMainAgent:
         mock_context.mock_add_spec(Context)
         req = ProviderRequest(prompt="Original input")
 
-        async def hook(event, kind, request):
+        async def hook(event, kind, request, *, context_observer=None):
             request.prompt = "Plugin input"
             request.system_prompt = "Plugin instructions"
             return False
@@ -1889,7 +1854,7 @@ class TestBuildMainAgent:
         _setup_conversation_for_build(conv_mgr)
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -1910,7 +1875,7 @@ class TestBuildMainAgent:
         assert isinstance(result, ama.MainAgentBuildResult)
 
     @pytest.mark.asyncio
-    async def test_build_main_agent_passes_max_context_length_to_runner(
+    async def test_build_main_agent_defaults_to_chat_model_for_compression(
         self, mock_event, mock_context, mock_provider
     ):
         mock_context.get_provider_by_id.return_value = None
@@ -1921,7 +1886,7 @@ class TestBuildMainAgent:
         _setup_conversation_for_build(conv_mgr)
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -1935,35 +1900,59 @@ class TestBuildMainAgent:
             result = await ama.build_main_agent(
                 event=mock_event,
                 plugin_context=mock_context,
-                config=ama.MainAgentBuildConfig(
-                    tool_call_timeout=60,
-                    max_context_length=7,
-                ),
+                config=ama.MainAgentBuildConfig(tool_call_timeout=60),
             )
 
         assert result is not None
         mock_runner.reset.assert_awaited_once()
-        assert mock_runner.reset.await_args.kwargs["enforce_max_turns"] == 7
+        kwargs = mock_runner.reset.await_args.kwargs
+        assert kwargs["llm_compress_provider"] is mock_provider
+
+    @pytest.mark.asyncio
+    async def test_missing_compression_provider_does_not_use_chat_model(
+        self, mock_context, mock_provider
+    ):
+        mock_context.get_provider_by_id.return_value = None
+        with pytest.raises(ValueError, match="missing-summary"):
+            await native_execution.create_native_runner(
+                context=mock_context,
+                provider=mock_provider,
+                request=ProviderRequest(prompt="Hello"),
+                config=ama.MainAgentBuildConfig(
+                    tool_call_timeout=60,
+                    llm_compress_provider_id="missing-summary",
+                ),
+                agent_context=MagicMock(),
+            )
 
     @pytest.mark.asyncio
     async def test_build_main_agent_passes_session_compression_to_runner(
         self, mock_event, mock_context, mock_provider
     ):
-        """Pass the summary provider, token budget and turn limits to the runner."""
+        """Pass the summary provider and token budget to the runner."""
         compressor = MagicMock(spec=Provider)
-        mock_context.get_provider_by_id.side_effect = lambda provider_id: (
-            compressor if provider_id == "summary-model" else None
-        )
+        fb_meta = MagicMock(spec=Provider)
+        fb_meta.provider_config = {"id": "fb-meta", "max_context_tokens": 0}
+        fb_meta.get_model.return_value = "meta-model"
+        mock_context.get_provider_by_id.side_effect = {
+            "summary-model": compressor,
+            "fb-meta": fb_meta,
+        }.get
         mock_context.get_using_provider.return_value = mock_provider
         mock_provider.get_model.return_value = "unknown-model-for-compression-test"
         _setup_conversation_for_build(mock_context.conversation_manager)
 
         with (
-            patch.object(builder_build, "AgentRunner") as runner_cls,
+            patch.object(native_execution, "AgentRunner") as runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
                 side_effect=lambda **kwargs: SimpleNamespace(**kwargs),
+            ),
+            patch.dict(
+                "astrbot.core.utils.llm_metadata.LLM_METADATAS",
+                {"meta-model": {"limit": {"context": 163840}}},
+                clear=False,
             ),
         ):
             runner = runner_cls.return_value
@@ -1973,14 +1962,12 @@ class TestBuildMainAgent:
                 plugin_context=mock_context,
                 config=ama.MainAgentBuildConfig(
                     tool_call_timeout=60,
+                    fallback_provider_ids=["fb-meta"],
                     **resolve_context_compression_config(
                         {
-                            "overflow_strategy": "llm_compress",
                             "provider_id": "summary-model",
                             "instruction": "Keep unfinished tasks.",
                             "keep_recent_ratio": 0.3,
-                            "max_turns": 12,
-                            "trim_turns": 3,
                             "fallback_max_tokens": 16384,
                         }
                     ),
@@ -1993,9 +1980,8 @@ class TestBuildMainAgent:
         assert kwargs["llm_compress_provider"] is compressor
         assert kwargs["llm_compress_instruction"] == "Keep unfinished tasks."
         assert kwargs["llm_compress_keep_recent_ratio"] == 0.3
-        assert kwargs["enforce_max_turns"] == 12
-        assert kwargs["truncate_turns"] == 3
         assert kwargs["max_context_tokens"] == 16384
+        assert kwargs["fallback_context_limits"] == {"fb-meta": 163840}
         assert "max_context_tokens" not in kwargs["provider"].provider_config
 
     @pytest.mark.asyncio
@@ -2026,7 +2012,7 @@ class TestBuildMainAgent:
         _setup_conversation_for_build(conv_mgr)
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -2102,7 +2088,7 @@ class TestBuildMainAgent:
         _setup_conversation_for_build(conv_mgr)
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -2172,7 +2158,7 @@ class TestBuildMainAgent:
         _setup_conversation_for_build(conv_mgr)
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -2244,7 +2230,7 @@ class TestBuildMainAgent:
         _setup_conversation_for_build(conv_mgr)
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -2317,7 +2303,7 @@ class TestBuildMainAgent:
         _setup_conversation_for_build(conv_mgr)
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -2386,7 +2372,7 @@ class TestBuildMainAgent:
         mock_context.get_config.return_value = {}
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -2439,7 +2425,7 @@ class TestBuildMainAgent:
         mock_context.get_config.return_value = {}
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -2488,7 +2474,7 @@ class TestBuildMainAgent:
         _setup_conversation_for_build(conv_mgr)
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -2533,7 +2519,7 @@ class TestBuildMainAgent:
         _setup_conversation_for_build(conv_mgr)
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -2584,13 +2570,13 @@ class TestBuildMainAgent:
             raise RuntimeError("quoted")
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
                 side_effect=lambda **kwargs: SimpleNamespace(**kwargs),
             ),
-            patch("astrbot.core.astr_main_agent.media.logger") as mock_logger,
+            patch("astrbot.core.agent_media.logger") as mock_logger,
             patch.object(
                 Video,
                 "convert_to_file_path",
@@ -2654,7 +2640,7 @@ class TestBuildMainAgent:
             return quoted_path if self.file == "quoted.amr" else direct_path
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -2718,7 +2704,7 @@ class TestBuildMainAgent:
             raise Exception(f"not a valid file: {self.file}")
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -2770,7 +2756,7 @@ class TestBuildMainAgent:
         _setup_conversation_for_build(conv_mgr)
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -2838,14 +2824,14 @@ class TestBuildMainAgent:
         conv_mgr = mock_context.conversation_manager
         _setup_conversation_for_build(conv_mgr)
 
-        async def request_hook(event, kind, req):
+        async def request_hook(event, kind, req, *, context_observer=None):
             assert kind is builder_build.EventType.OnLLMRequestEvent
             mock_runner.reset.assert_not_called()
             req.prompt = "Changed by the plugin"
             return stop
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -2892,7 +2878,7 @@ class TestBuildMainAgent:
         )
 
         with (
-            patch.object(builder_build, "AgentRunner") as mock_runner_cls,
+            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
             patch.object(
                 builder_build,
                 "AstrAgentContext",
@@ -2932,11 +2918,13 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
-            await webchat_build.generate_conversation_title(mock_event, req, prov)
+            await webchat_build.generate_conversation_title(
+                mock_event, req.prompt, prov
+            )
 
         mock_db.get_platform_session_by_id.assert_called_once_with(
             "webchat-session-123"
@@ -2957,9 +2945,11 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            await webchat_build.generate_conversation_title(mock_event, req, prov)
+            await webchat_build.generate_conversation_title(
+                mock_event, req.prompt, prov
+            )
 
         prov.text_chat.assert_not_called()
 
@@ -2974,9 +2964,11 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            await webchat_build.generate_conversation_title(mock_event, req, prov)
+            await webchat_build.generate_conversation_title(
+                mock_event, req.prompt, prov
+            )
 
         prov.text_chat.assert_not_called()
 
@@ -2991,10 +2983,12 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = "Existing Title"
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
 
-            await webchat_build.generate_conversation_title(mock_event, req, prov)
+            await webchat_build.generate_conversation_title(
+                mock_event, req.prompt, prov
+            )
 
         prov.text_chat.assert_not_called()
 
@@ -3006,10 +3000,12 @@ class TestHandleWebchat:
         req = ProviderRequest(prompt="What is AI?")
         prov = MagicMock(spec=Provider)
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=None)
 
-            await webchat_build.generate_conversation_title(mock_event, req, prov)
+            await webchat_build.generate_conversation_title(
+                mock_event, req.prompt, prov
+            )
 
         prov.text_chat.assert_not_called()
 
@@ -3027,11 +3023,13 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
-            await webchat_build.generate_conversation_title(mock_event, req, prov)
+            await webchat_build.generate_conversation_title(
+                mock_event, req.prompt, prov
+            )
 
         mock_db.update_platform_session.assert_not_called()
 
@@ -3049,11 +3047,13 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
-            await webchat_build.generate_conversation_title(mock_event, req, prov)
+            await webchat_build.generate_conversation_title(
+                mock_event, req.prompt, prov
+            )
 
         mock_db.update_platform_session.assert_not_called()
 
@@ -3069,11 +3069,13 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
-            await webchat_build.generate_conversation_title(mock_event, req, prov)
+            await webchat_build.generate_conversation_title(
+                mock_event, req.prompt, prov
+            )
 
         mock_db.update_platform_session.assert_not_called()
 
@@ -3091,11 +3093,13 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
-            await webchat_build.generate_conversation_title(mock_event, req, prov)
+            await webchat_build.generate_conversation_title(
+                mock_event, req.prompt, prov
+            )
 
         mock_db.update_platform_session.assert_not_called()
 
@@ -3113,11 +3117,13 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
-            await webchat_build.generate_conversation_title(mock_event, req, prov)
+            await webchat_build.generate_conversation_title(
+                mock_event, req.prompt, prov
+            )
 
         mock_db.update_platform_session.assert_called_once_with(
             session_id="webchat-session-123",
@@ -3137,7 +3143,7 @@ class TestHandleWebchat:
         mock_session.display_name = None
 
         with (
-            patch("astrbot.core.db_helper") as mock_db,
+            patch("astrbot.core.storage.db_helper") as mock_db,
             patch(
                 "astrbot.core.pipeline.process_stage.method.agent_sub_stages.webchat.logger"
             ) as mock_logger,
@@ -3145,7 +3151,9 @@ class TestHandleWebchat:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
-            await webchat_build.generate_conversation_title(mock_event, req, prov)
+            await webchat_build.generate_conversation_title(
+                mock_event, req.prompt, prov
+            )
 
         mock_logger.exception.assert_called_once()
         mock_db.update_platform_session.assert_not_called()
@@ -3443,7 +3451,7 @@ async def test_endpoint_validation_does_not_depend_on_hook_dispatch(
         patch.object(
             builder_build, "call_event_hook", AsyncMock(return_value=False)
         ) as hook,
-        patch.object(builder_build, "AgentRunner") as runner,
+        patch.object(native_execution, "AgentRunner") as runner,
         patch.object(
             builder_build,
             "AstrAgentContext",
@@ -3480,7 +3488,7 @@ async def test_stopping_during_history_loading_does_not_initialize_an_agent(
 
     with (
         patch.object(request_build, "_get_session_conv", side_effect=load_conversation),
-        patch.object(builder_build, "AgentRunner") as runner,
+        patch.object(native_execution, "AgentRunner") as runner,
         patch.object(persona_build, "apply_persona", AsyncMock()) as persona,
     ):
         result = await ama.build_main_agent(
@@ -3515,8 +3523,6 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
     tool_schema_mode,
 ):
     """Compose real features to protect their filtering scopes and prompt order."""
-    from astrbot.core.agent.agent import Agent
-    from astrbot.core.agent.handoff import HandoffTool
 
     registered = [
         FunctionTool(name=name, description=name, parameters={"type": "object"})
@@ -3524,6 +3530,7 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
     ]
     registered[-1].handler_module_path = "plugins.disabled"
     tool_mgr = mock_context.get_llm_tool_manager.return_value
+    tool_mgr.get_registered_tools.return_value = registered
     tool_mgr.get_func.side_effect = lambda name: next(
         (tool for tool in registered if tool.name == name), None
     )
@@ -3536,11 +3543,7 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
     mock_context.persona_manager.resolve_selected_persona.return_value = (
         "persona",
         selected,
-        None,
         False,
-    )
-    mock_context.subagent_orchestrator = SimpleNamespace(
-        handoffs=[HandoffTool(Agent(name="worker"))]
     )
     mock_event.plugins_name = []
     mock_event.platform_meta.support_proactive_message = False
@@ -3564,9 +3567,7 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
     config = ama.MainAgentBuildConfig.from_config(
         {
             "kb_agentic_mode": agentic_kb,
-            "agent_runner": {
-                "config": {"misc": {"tool_schema_mode": tool_schema_mode}}
-            },
+            "agent": {"config": {"misc": {"tool_schema_mode": tool_schema_mode}}},
             "provider_settings": {
                 "computer_use_runtime": runtime,
                 "sandbox": {"booter": booter},
@@ -3595,7 +3596,7 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
     runner = MagicMock()
     runner.reset = AsyncMock()
     with (
-        patch.object(builder_build, "AgentRunner", return_value=runner),
+        patch.object(native_execution, "AgentRunner", return_value=runner),
         patch.object(
             builder_build,
             "AstrAgentContext",
@@ -3609,11 +3610,6 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
             plugins_build,
             "star_map",
             {"plugins.disabled": SimpleNamespace(name="disabled", reserved=False)},
-        ),
-        patch.object(
-            computer_use_build,
-            "get_local_permission_policy",
-            return_value=SimpleNamespace(allow_execution=True, allow_network=False),
         ),
         patch.object(
             knowledge_base_build,
@@ -3640,10 +3636,9 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
         )
     assert result is not None
     names = req.func_tool.names()
-    assert names[:3] == ["caller", "kept", "transfer_to_worker"]
-    assert not {"delegated", "disabled_plugin", "send_message_to_user"}.intersection(
-        names
-    )
+    assert names[:4] == ["caller", "send_message_to_user", "kept", "delegated"]
+    assert not {"disabled_plugin", "transfer_to_worker"}.intersection(names)
+    assert "Router marker" not in req.system_prompt
     assert {
         "web_search_tavily",
         "astrbot_execute_shell",
@@ -3658,7 +3653,7 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
         assert "Knowledge marker" in req.extra_user_content_parts[1].text
     assert req.contexts[0] == {"role": "assistant", "content": "Opening"}
     markers = [
-        agent_resources.LLM_SAFETY_MODE_SYSTEM_PROMPT,
+        persona_build.LLM_SAFETY_MODE_SYSTEM_PROMPT,
         "Caller marker",
         "<genui_instructions>",
         "</genui_instructions>",
@@ -3668,7 +3663,6 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
         "<skills_instructions>",
         "**selected-skill**",
         "</skills_instructions>",
-        "Router marker",
         "Workspace marker",
         "Local computer tools are available"
         if runtime == "local"
@@ -3678,15 +3672,7 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
     ]
     if runtime == "local":
         markers.append(f"Current workspace: `{workspace_root}`")
-        assert (
-            req.system_prompt.count(computer_use_build.LOCAL_NETWORK_POLICY_NOTICE) == 1
-        )
-    tool_prompt = (
-        agent_resources.TOOL_CALL_PROMPT
-        if tool_schema_mode == "full"
-        else agent_resources.TOOL_CALL_PROMPT_SKILLS_LIKE_MODE
-    )
-    markers.append(tool_prompt)
+        assert LOCAL_NETWORK_POLICY_NOTICE not in req.system_prompt
     markers.append(web_search_build.WEB_SEARCH_CITATION_PROMPT)
     positions = [req.system_prompt.index(marker) for marker in markers]
     assert positions == sorted(positions)
@@ -3707,24 +3693,13 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
     environment = req.system_prompt.split(environment_start, 1)[1].split(
         "</execution_environment>", 1
     )[0]
-    instructions = req.system_prompt.split("<tool_use_instructions>", 1)[1].split(
-        "</tool_use_instructions>", 1
-    )[0]
-    assert (
-        f"<tool_use_instructions>{instructions}</tool_use_instructions>" == tool_prompt
-    )
     assert req.system_prompt.count("</execution_environment>") == 1
-    assert req.system_prompt.count("<tool_use_instructions>") == 1
-    assert req.system_prompt.count("</tool_use_instructions>") == 1
-    assert req.system_prompt.index(
-        "</execution_environment>"
-    ) < req.system_prompt.index("<tool_use_instructions>")
     assert "Persona marker" not in environment
     assert "Workspace marker" not in environment
     if runtime == "local":
         assert "## Shell and sessions" in environment
-        assert "## Execution policy" in environment
-        assert "Local execution policy:" in environment
+        assert "## Execution policy" not in environment
+        assert "Local execution policy:" not in environment
         assert f"Current workspace: `{workspace_root}`" in environment
     else:
         assert "sandboxed environment" in environment
@@ -3779,10 +3754,11 @@ async def test_wakeup_collects_current_conversation_without_an_explicit_request(
     from astrbot.core.platform.message_session import MessageSession
 
     history = [{"role": "user", "content": "Existing context"}]
-    conversation = SimpleNamespace(cid="conversation", history=json.dumps(history))
+    conversation = SimpleNamespace(cid="conversation", history=json.dumps(history), content=history)
     manager = SimpleNamespace(
         get_curr_conversation_id=AsyncMock(return_value="conversation"),
-        get_conversation=AsyncMock(return_value=conversation),
+        db=SimpleNamespace(get_conversation_by_id=AsyncMock(return_value=conversation)),
+        to_legacy_conversation=lambda record: record,
     )
     context = SimpleNamespace(conversation_manager=manager)
     event = AgentWakeupEvent(
@@ -3808,6 +3784,4 @@ async def test_wakeup_collects_current_conversation_without_an_explicit_request(
     assert request.contexts == history
     assert request.session_id == event.unified_msg_origin
     manager.get_curr_conversation_id.assert_awaited_once_with(event.unified_msg_origin)
-    manager.get_conversation.assert_awaited_once_with(
-        event.unified_msg_origin, "conversation"
-    )
+    manager.db.get_conversation_by_id.assert_awaited_once_with("conversation")

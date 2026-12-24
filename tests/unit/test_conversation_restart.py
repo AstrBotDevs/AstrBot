@@ -68,10 +68,11 @@ def restart_handlers(monkeypatch):
 def restart(monkeypatch):
     context = MagicMock()
     config = {
-        "agent_runner": {"runner_type": "local"},
+        "agent": {"runtime": "astrbot"},
         "platform_settings": {},
     }
     context.get_config.return_value = config
+    context.get_locale = AsyncMock(return_value="en-US")
     manager = SimpleNamespace(
         get_curr_conversation_id=AsyncMock(return_value="old-id"),
         get_conversation=AsyncMock(return_value=SimpleNamespace(persona_id="persona")),
@@ -177,11 +178,6 @@ async def test_restart_permissions_follow_pipeline_isolation(
             "star_map",
             {handler.handler_module_path: StarMetadata(name="builtin_commands")},
         )
-    monkeypatch.setattr(
-        waking.SessionPluginManager,
-        "filter_handlers_by_session",
-        AsyncMock(side_effect=lambda event, handlers: handlers),
-    )
     profiles = {}
     # Interleave profiles and reload one of them, without changing global filters.
     for profile, enabled in [
@@ -204,6 +200,9 @@ async def test_restart_permissions_follow_pipeline_isolation(
                     astrbot_config_id=profile,
                     db_helper=MagicMock(),
                 )
+            )
+            stage.ctx.plugin_manager = SimpleNamespace(
+                context=SimpleNamespace(get_config=lambda stage=stage, **_: stage.ctx.astrbot_config)
             )
             stage._umo_auto_name_recorder = MagicMock()
             profiles[profile] = stage
@@ -323,7 +322,7 @@ async def test_reset_order_and_clearing_failure(restart):
 @pytest.mark.parametrize("entry", ["new_conv", "reset"])
 @pytest.mark.parametrize("runner", commands.THIRD_PARTY_AGENT_RUNNER_KEY)
 async def test_external_runner_restart(restart, monkeypatch, entry, runner):
-    restart.config["agent_runner"]["runner_type"] = runner
+    restart.config["agent"]["runtime"] = runner
     remove = AsyncMock()
     cleanup = AsyncMock()
     monkeypatch.setattr(commands.sp, "remove_async", remove)
@@ -442,6 +441,22 @@ async def test_reset_clears_history_but_preserves_conversation_metadata(
 
 
 @pytest.mark.asyncio
+async def test_update_conversation_clear_survives_concurrent_event(temp_db):
+    await temp_db.initialize()
+    conv = await temp_db.create_conversation("umo", "qq", content=[{"role": "user", "content": "hi"}])
+    orig_append = temp_db.conversation_store.append
+
+    async def interleave(cid, drafts, **kwargs):
+        temp_db.conversation_store.append = orig_append
+        await orig_append(cid, [{"type": "plugin.test.concurrent", "payload": {}}])
+        return await orig_append(cid, drafts, **kwargs)
+
+    temp_db.conversation_store.append = interleave
+    updated = await temp_db.update_conversation(cid=conv.conversation_id, content=[])
+    assert updated is not None and updated.content == []
+
+
+@pytest.mark.asyncio
 async def test_external_new_creates_local_conversation_and_keeps_old_record(
     restart, temp_db, monkeypatch
 ):
@@ -469,7 +484,7 @@ async def test_external_new_creates_local_conversation_and_keeps_old_record(
     monkeypatch.setattr(commands.sp, "remove_async", remove)
     manager = conversation_mgr.ConversationManager(temp_db)
     restart.context.conversation_manager = manager
-    restart.config["agent_runner"]["runner_type"] = "dify"
+    restart.config["agent"]["runtime"] = "dify"
     umo = restart.event.unified_msg_origin
     history = [{"role": "user", "content": "Keep this record"}]
     old_id = await manager.new_conversation(

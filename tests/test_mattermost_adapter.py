@@ -12,11 +12,13 @@ from astrbot.core.platform.button_interaction import (
     decode_button_callback,
     encode_button_callback,
 )
+from astrbot.core.platform.manager import PlatformManager
 from astrbot.core.platform.sources.mattermost.client import MattermostClient
 from astrbot.core.platform.sources.mattermost.mattermost_adapter import (
     MattermostPlatformAdapter,
 )
 from astrbot.core.utils import media_utils
+from astrbot.core.utils.webhook_utils import WebhookConfig
 from tests.fixtures.helpers import make_platform_config
 
 
@@ -36,6 +38,52 @@ def _build_adapter() -> MattermostPlatformAdapter:
     adapter.bot_username = "bot"
     adapter._mention_pattern = adapter._build_mention_pattern(adapter.bot_username)
     return adapter
+
+
+@pytest.mark.asyncio
+async def test_mattermost_uses_webhook_settings_from_each_load(
+    astrbot_config, monkeypatch
+):
+    config = {
+        "type": "mattermost",
+        "id": "test_mattermost",
+        "enable": True,
+        "mattermost_url": "https://chat.example.com",
+        "mattermost_bot_token": "test_token",
+        "unified_webhook_mode": True,
+        "webhook_uuid": "buttons",
+    }
+    astrbot_config["platform"] = [config]
+    astrbot_config["callback_api_base"] = "https://bot.example.com/astrbot/"
+    monkeypatch.setenv("DASHBOARD_PORT", "7777")
+    monkeypatch.setenv("DASHBOARD_SSL_ENABLE", "true")
+    manager = PlatformManager(astrbot_config, asyncio.Queue())
+    monkeypatch.setattr(manager, "_start_platform_task", lambda *_: None)
+    monkeypatch.setattr(
+        MattermostClient, "get_me", AsyncMock(return_value={"id": "bot"})
+    )
+
+    await manager.load_platform(config)
+    adapter = manager.get_insts()[0]
+    assert isinstance(adapter, MattermostPlatformAdapter)
+    assert adapter.webhook_config == WebhookConfig(
+        "https://bot.example.com/astrbot/", 7777, True
+    )
+    adapter._running = False
+    await adapter.run()
+    assert (
+        adapter.client.action_callback_url
+        == "https://bot.example.com/astrbot/api/platform/webhook/buttons"
+    )
+
+    astrbot_config["callback_api_base"] = ""
+    await manager.reload(config)
+    reloaded = manager.get_insts()[0]
+    assert isinstance(reloaded, MattermostPlatformAdapter)
+    reloaded._running = False
+    await reloaded.run()
+    assert reloaded.client.action_callback_url == ""
+    await manager.terminate()
 
 
 @pytest.mark.asyncio
@@ -245,9 +293,7 @@ async def test_mattermost_webhook_acknowledges_then_dispatches_button():
     response = await adapter.webhook_callback(FakeRequest())
 
     assert response == {}
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
-    event = adapter._event_queue.get_nowait()
+    event = await asyncio.wait_for(adapter._event_queue.get(), timeout=2)
     assert event.get_sender_id() == "user-1"
     assert event.get_session_id() == "channel-1"
     interaction = event.get_button_interaction()
@@ -314,7 +360,10 @@ async def test_mattermost_attachments_follow_preprocessing_cleanup_rules(
     stage = preprocess_stage.PreProcessStage()
     stage.config = {}
     stage.platform_settings = {}
-    stage.stt_settings = {"enable": False}
+    stage.plugin_manager = MagicMock()
+    stage.plugin_manager.context.get_config.return_value = {
+        "provider_stt_settings": {"enable": False}
+    }
 
     await stage.process(event)
     event.cleanup_temporary_local_files()

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from astrbot.core.config.astrbot_config import AstrBotConfig, RateLimitStrategy
+from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.config.default import (
     DEFAULT_CONFIG,
     DEFAULT_VALUE_MAP,
@@ -49,18 +49,6 @@ def minimal_default_config():
             "default_provider_id": "",
         },
     }
-
-
-class TestRateLimitStrategy:
-    """Tests for RateLimitStrategy enum."""
-
-    def test_stall_value(self):
-        """Test stall enum value."""
-        assert RateLimitStrategy.STALL.value == "stall"
-
-    def test_discard_value(self):
-        """Test discard enum value."""
-        assert RateLimitStrategy.DISCARD.value == "discard"
 
 
 class TestAstrBotConfigLoad:
@@ -221,7 +209,9 @@ class TestAstrBotConfigLoad:
             ),
         }
         persisted = json.loads(config_path.read_text(encoding="utf-8-sig"))
-        assert persisted["config_version"] == max(config_version, 5)
+        assert persisted["config_version"] == max(
+            config_version, DEFAULT_CONFIG["config_version"]
+        )
         assert persisted["provider_settings"]["computer_use_local_permissions"] == {
             "member": expected,
             "admin": disabled,
@@ -240,10 +230,26 @@ class TestAstrBotConfigLoad:
     @pytest.mark.parametrize(
         "member",
         [
-            {"allow_execution": False, "allow_network": False, "filesystem_scope": "workspace"},
-            {"allow_execution": False, "allow_network": False, "filesystem_scope": "host"},
-            {"allow_execution": True, "allow_network": False, "filesystem_scope": "workspace"},
-            {"allow_execution": True, "allow_network": True, "filesystem_scope": "host"},
+            {
+                "allow_execution": False,
+                "allow_network": False,
+                "filesystem_scope": "workspace",
+            },
+            {
+                "allow_execution": False,
+                "allow_network": False,
+                "filesystem_scope": "host",
+            },
+            {
+                "allow_execution": True,
+                "allow_network": False,
+                "filesystem_scope": "workspace",
+            },
+            {
+                "allow_execution": True,
+                "allow_network": True,
+                "filesystem_scope": "host",
+            },
         ],
     )
     def test_windows_workspace_upgrade_preserves_other_member_policies(
@@ -261,7 +267,10 @@ class TestAstrBotConfigLoad:
 
         loaded = AstrBotConfig(config_path=str(config_path))
 
-        assert loaded["provider_settings"]["computer_use_local_permissions"]["member"] == member
+        assert (
+            loaded["provider_settings"]["computer_use_local_permissions"]["member"]
+            == member
+        )
 
     def test_first_deploy_flag(self, temp_config_path, minimal_default_config):
         """Test first_deploy flag is set for new config."""
@@ -366,7 +375,10 @@ class TestAstrBotConfigLoad:
         assert config2.check_exist() is True
         assert os.path.exists(non_existent_path)
 
-    def test_empty_dashboard_password_generates_random_password(self, temp_config_path):
+    @pytest.mark.parametrize("existing_empty_file", [False, True])
+    def test_empty_dashboard_password_generates_random_password(
+        self, temp_config_path, existing_empty_file
+    ):
         """Test that an empty dashboard password is replaced with a random password."""
         default_config = {
             "dashboard": {
@@ -375,11 +387,15 @@ class TestAstrBotConfigLoad:
             },
         }
 
+        if existing_empty_file:
+            Path(temp_config_path).write_text("{}", encoding="utf-8")
+
         config = AstrBotConfig(
             config_path=temp_config_path,
             default_config=default_config,
         )
 
+        assert default_config["dashboard"] == {"username": "astrbot", "password": ""}
         generated_password = getattr(config, "_generated_dashboard_password", None)
         assert isinstance(generated_password, str)
         validate_dashboard_password(generated_password)
@@ -404,6 +420,12 @@ class TestAstrBotConfigLoad:
             config["dashboard"]["password"],
             generated_password,
         )
+
+        # A first deployment with --reset-password should issue only one password.
+        initial_hash = config["dashboard"]["pbkdf2_password"]
+        config.reset_dashboard_password()
+        assert config["dashboard"]["pbkdf2_password"] == initial_hash
+        assert config._generated_dashboard_password == generated_password
 
     def test_empty_dashboard_password_uses_initial_password_env(
         self, temp_config_path, monkeypatch
@@ -535,10 +557,10 @@ class TestAstrBotConfigLoad:
             == second["dashboard"]["pbkdf2_password"]
         )
 
-    def test_reset_dashboard_password_env_rotates_existing_password(
+    def test_only_explicit_reset_rotates_existing_dashboard_password(
         self, temp_config_path, monkeypatch
     ):
-        """Test startup reset flag rotates an already configured dashboard password."""
+        """Loading a config must neither consume a process flag nor reset credentials."""
         old_password = "OldPassword123"
         default_config = {
             "dashboard": {
@@ -566,12 +588,21 @@ class TestAstrBotConfigLoad:
             config_path=temp_config_path,
             default_config=default_config,
         )
+        assert os.environ["ASTRBOT_RESET_DASHBOARD_PASSWORD"] == "1"
+        assert verify_dashboard_password(
+            config["dashboard"]["pbkdf2_password"], old_password
+        )
+
+        config.reset_dashboard_password()
         generated_password = getattr(config, "_generated_dashboard_password", None)
 
         assert isinstance(generated_password, str)
         assert config["dashboard"]["password_change_required"] is True
         assert config["dashboard"]["password_storage_upgraded"] is True
-        assert "ASTRBOT_RESET_DASHBOARD_PASSWORD" not in os.environ
+        assert os.environ["ASTRBOT_RESET_DASHBOARD_PASSWORD"] == "1"
+        saved = Path(temp_config_path).read_text(encoding="utf-8-sig")
+        assert generated_password not in saved
+        assert json.loads(saved)["dashboard"] == config["dashboard"]
         assert verify_dashboard_password(
             config["dashboard"]["pbkdf2_password"], generated_password
         )

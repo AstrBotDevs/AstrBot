@@ -1,7 +1,7 @@
 # Connect OneBot v11 Protocol Implementations
 
 > [!TIP]
-> If you plan to connect AstrBot to QQ, we recommend using [QQ Official Bot (WebSockets)](/en/platform/qqofficial/websockets). It is officially provided by QQ, offers greater stability, and supports one-click login by scanning a QR code.
+> If you plan to connect AstrBot to QQ, we recommend using [QQ Official Bot (WebSockets)](./qqofficial/websockets.md). It is officially provided by QQ, offers greater stability, and supports one-click login by scanning a QR code.
 
 OneBot is a standardized bot application interface designed to unify bot development across different chat platforms, so developers can write business logic once and use it on multiple platforms.
 
@@ -9,9 +9,8 @@ AstrBot supports all client implementations that implement OneBot v11 reverse We
 
 Common OneBot v11 implementation projects are listed below:
 
-- [NapCat](https://github.com/NapNeko/NapCatQQ)
-- [OneDisc](https://github.com/ITCraftDevelopmentTeam/OneDisc)
-- [Tele-KiraLink](https://github.com/Echomirix/Tele-KiraLink)
+- [OneDisc](https://github.com/ITCraftDevelopmentTeam/OneDisc) (connects to Discord)
+- [Tele-KiraLink](https://github.com/Echomirix/Tele-KiraLink) (connects to Telegram)
 
 Please refer to each implementation project's deployment documentation.
 
@@ -28,7 +27,7 @@ Fill in the form:
 - Enable (`enable`): check it.
 - Reverse WebSocket host: fill your machine IP, usually `0.0.0.0`.
 - Reverse WebSocket port: choose any port, default is `6199`.
-- Reverse WebSocket token: fill this only when NapCat network configuration has a token set.
+- Reverse WebSocket token: fill this only when the protocol implementation enables a token in its network configuration.
 
 Click `Save`.
 
