@@ -964,3 +964,50 @@ async def test_stop_discards_a_completed_reply_waiting_for_delivery(
         await _submit_reply(runtime, "new", deliver)
         await runtime.drain()
     assert delivered == ["new"]
+
+
+@pytest.mark.asyncio
+async def test_stop_preserves_history_while_the_previous_reply_finishes(runtime):
+    """Finishing delivery must not cancel the stopped turn's history write."""
+    sending, release = asyncio.Event(), asyncio.Event()
+    delivered = []
+
+    async def deliver(name):
+        if name == "first":
+            sending.set()
+            await release.wait()
+        delivered.append(name)
+
+    async with asyncio.timeout(5):
+        first = await _submit_reply(runtime, "first", deliver)
+        await sending.wait()
+        first_task = next(
+            task for task, event in runtime.bus._pending_tasks.items() if event is first
+        )
+        update = runtime.context.conversation_manager.update_conversation
+        save = update.side_effect
+
+        async def save_during_delivery(*args, **kwargs):
+            # Let the waiting reply reach the front while its write is in progress.
+            release.set()
+            await asyncio.shield(first_task)
+            await save(*args, **kwargs)
+
+        update.side_effect = save_during_delivery
+        runtime.started.clear()
+        runtime.gate.clear()
+        waiting = _message_event("waiting")
+        waiting.send = AsyncMock()
+        await runtime.context.get_event_queue().put(waiting)
+        await runtime.started.wait()
+        await ConversationCommands(runtime.context).stop(_message_event("stop"))
+        await runtime.drain()
+
+        waiting.send.assert_not_awaited()
+        update.side_effect = save
+        await _submit_reply(runtime, "new", deliver)
+        await runtime.drain()
+
+    assert delivered == ["first", "new"]
+    stopped_input = {"role": "user", "content": [{"type": "text", "text": "waiting"}]}
+    assert stopped_input in runtime.requests[-1]

@@ -203,6 +203,8 @@ class InternalAgentSubStage(Stage):
                     emit_output
                     and active_event_registry.get_background_stop_signal(event).is_set()
                 ):
+                    # Let /stop save history before the cleanup below cancels the turn.
+                    await turn.result()
                     return
                 chains = present_turn(
                     turn,
