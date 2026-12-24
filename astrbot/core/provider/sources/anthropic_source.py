@@ -154,6 +154,15 @@ class ProviderAnthropic(Provider):
             # Match older SDK casing to avoid duplicate API key headers.
             name = "X-Api-Key" if name.lower() == "x-api-key" else name
             default_headers[name] = value
+        # Subclass credentials (e.g. Token Plan Bearer tokens) must follow the
+        # active key instead of staying on the key captured at setup time.
+        # Normalize casing so a user-supplied lowercase "authorization" cannot
+        # survive as a duplicate header next to the rotated one.
+        for name, value in self._credential_headers(api_key).items():
+            for existing in list(default_headers):
+                if existing.lower() == name.lower():
+                    del default_headers[existing]
+            default_headers[name] = value
         # Construct first: if this raises, the previous client and its key
         # must stay installed so later rotation decisions stay consistent.
         new_client = AsyncAnthropic(
@@ -169,6 +178,15 @@ class ProviderAnthropic(Provider):
         self.client = new_client
         if previous_client is not None and previous_client is not new_client:
             self._retire_client(previous_client)
+
+    def _credential_headers(self, api_key: str) -> dict[str, str]:
+        """Credential headers that must follow the key used for this client.
+
+        Applied after custom headers, so subclasses authenticating with
+        ``Authorization: Bearer <key>`` rotate cleanly. User-configured
+        ``X-Api-Key`` overrides keep their existing precedence.
+        """
+        return {}
 
     def _retire_client(self, client) -> None:
         """Retire a replaced client without interrupting its in-flight work."""
@@ -199,8 +217,7 @@ class ProviderAnthropic(Provider):
         if retired.pop(id(client), None) is not None:
             self._close_client_soon(client)
 
-    @staticmethod
-    def _close_client_soon(client) -> None:
+    def _close_client_soon(self, client) -> None:
         """Close a replaced SDK client without making set_key asynchronous."""
 
         async def _close() -> None:
@@ -217,7 +234,11 @@ class ProviderAnthropic(Provider):
         except RuntimeError:
             # No running loop (e.g. synchronous setup code): drop the reference.
             return
-        loop.create_task(_close())
+        # Keep a strong reference so the close is not garbage-collected early.
+        tasks = self.__dict__.setdefault("_close_tasks", set())
+        task = loop.create_task(_close())
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
 
     @staticmethod
     def _get_error_status_code(error: Exception) -> int | None:
@@ -250,29 +271,33 @@ class ProviderAnthropic(Provider):
         if not available_api_keys:
             return False
         current_key = getattr(self, "chosen_api_key", "")
-        if (
+        already_rotated = (
             current_key
             and current_key != request_key
             and current_key in available_api_keys
-        ):
-            # A concurrent request already moved the shared client off the
-            # rejected key; adopt it instead of reviving the rejected key.
-            next_key = current_key
-        else:
-            next_key = random.choice(available_api_keys)
-            self.set_key(next_key)
+        )
+        if not already_rotated:
+            # Nobody has rotated away from the rejected key yet, so this request
+            # performs the switch itself; otherwise the current key is adopted.
+            self.set_key(random.choice(available_api_keys))
         logger.warning(
             "Anthropic request was rejected (status=%s); retrying with a different "
-            "API key. Current key: %s...",
+            "configured API key (%d candidate(s) left in this request pool).",
             status_code,
-            next_key[:12],
+            len(available_api_keys),
         )
         return True
 
     def _remaining_api_keys(self) -> list[str]:
-        keys = list(getattr(self, "api_keys", None) or [])
-        if not keys and getattr(self, "chosen_api_key", ""):
-            keys = [self.chosen_api_key]
+        # Drop blank entries and duplicates up front: rotating onto an empty
+        # key would mask the real authentication error with a config error.
+        keys: list[str] = []
+        for key in [
+            *(getattr(self, "api_keys", None) or []),
+            getattr(self, "chosen_api_key", ""),
+        ]:
+            if isinstance(key, str) and key.strip() and key not in keys:
+                keys.append(key)
         return keys
 
     def _create_http_client(self, provider_config: dict) -> httpx.AsyncClient | None:
@@ -1500,3 +1525,10 @@ class ProviderAnthropic(Provider):
                 continue
             closed.add(id(client))
             await client.close()
+        # Drain scheduled closes too, so replaced clients are not left open
+        # when the provider is shut down right after a rotation.
+        pending = [
+            task for task in getattr(self, "_close_tasks", set()) if not task.done()
+        ]
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)

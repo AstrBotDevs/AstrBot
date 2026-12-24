@@ -21,6 +21,8 @@ from anthropic.types import Message, TextBlock, Usage
 
 import astrbot.core.provider.sources.anthropic_source as anthropic_source
 import astrbot.core.provider.sources.kimi_code_source as kimi_code_source
+import astrbot.core.provider.sources.minimax_token_plan_source as minimax_source
+import astrbot.core.provider.sources.xiaomi_token_plan_source as xiaomi_source
 from astrbot.core.provider.entities import LLMResponse
 
 sdk_httpx = getattr(
@@ -48,7 +50,12 @@ def _message(text: str = "ok") -> Message:
 
 
 def _make_provider(
-    monkeypatch, behavior, keys=("bad-key", "good-key"), cls=None, models_behavior=None
+    monkeypatch,
+    behavior,
+    keys=("bad-key", "good-key"),
+    cls=None,
+    models_behavior=None,
+    custom_headers=None,
 ):
     """Create a provider whose fake SDK clients apply ``behavior(api_key)``."""
     created = []
@@ -89,6 +96,7 @@ def _make_provider(
             "model": "claude-test",
             "key": list(keys),
             "api_base": "https://api.anthropic.test",
+            **({"custom_headers": custom_headers} if custom_headers else {}),
         },
         provider_settings={},
     )
@@ -401,3 +409,192 @@ async def test_get_models_rotates_to_remaining_key(monkeypatch):
     assert await provider.get_models() == ["claude-a", "claude-b"]
     assert seen == ["bad-key", "good-key"]
     assert provider.chosen_api_key == "good-key"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider_cls",
+    [minimax_source.ProviderMiniMaxTokenPlan, xiaomi_source.ProviderXiaomiTokenPlan],
+)
+async def test_token_plan_subclasses_rotate_bearer_header(monkeypatch, provider_cls):
+    """Token Plan Bearer headers must follow the rotated key, not keys[0]."""
+
+    def behavior(key):
+        if key == "bad-key":
+            return _status_error(AuthenticationError, 401)
+        return _message("recovered")
+
+    provider, created = _make_provider(
+        monkeypatch, behavior, cls=provider_cls, keys=["bad-key", "good-key"]
+    )
+
+    assert created[0].kwargs["default_headers"]["Authorization"] == "Bearer bad-key"
+    response = await provider._query(
+        {"model": "claude-test", "messages": []}, None, request_max_retries=1
+    )
+
+    assert response.completion_text == "recovered"
+    assert provider.chosen_api_key == "good-key"
+    assert created[-1].kwargs["default_headers"]["Authorization"] == "Bearer good-key"
+
+
+@pytest.mark.asyncio
+async def test_rotation_warning_does_not_leak_key_material(monkeypatch):
+    """CodeQL: no configured key value may reach the rotation warning log."""
+
+    class FakeLogger:
+        def __init__(self):
+            self.warnings = []
+
+        def warning(self, *args):
+            self.warnings.append(args)
+
+        def debug(self, *args):
+            pass
+
+        def info(self, *args):
+            pass
+
+        def error(self, *args):
+            pass
+
+    fake_logger = FakeLogger()
+    monkeypatch.setattr(anthropic_source, "logger", fake_logger)
+
+    def behavior(key):
+        if key == "bad-key":
+            return _status_error(AuthenticationError, 401)
+        return _message("recovered")
+
+    provider, _ = _make_provider(monkeypatch, behavior)
+    await provider._query(
+        {"model": "claude-test", "messages": []}, None, request_max_retries=1
+    )
+
+    assert fake_logger.warnings  # the rotation was actually logged
+    rendered = " ".join(str(part) for args in fake_logger.warnings for part in args)
+    assert "bad-key" not in rendered
+    assert "good-key" not in rendered
+
+
+def test_remaining_api_keys_filters_blank_and_duplicate_entries(monkeypatch):
+    provider, _ = _make_provider(
+        monkeypatch,
+        lambda key: _message(),
+        keys=["bad-key", "", "bad-key", "   ", "good-key"],
+    )
+
+    assert provider._remaining_api_keys() == ["bad-key", "good-key"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider_cls",
+    [
+        None,
+        minimax_source.ProviderMiniMaxTokenPlan,
+        xiaomi_source.ProviderXiaomiTokenPlan,
+    ],
+)
+async def test_custom_headers_keep_their_semantics_after_rotation(
+    monkeypatch, provider_cls
+):
+    """Custom X-Api-Key still wins; lowercase authorization cannot duplicate."""
+
+    def behavior(key):
+        if key == "bad-key":
+            return _status_error(AuthenticationError, 401)
+        return _message("recovered")
+
+    provider, created = _make_provider(
+        monkeypatch,
+        behavior,
+        cls=provider_cls,
+        custom_headers={"x-api-key": "custom-x", "authorization": "Bearer stale"},
+    )
+
+    response = await provider._query(
+        {"model": "claude-test", "messages": []}, None, request_max_retries=1
+    )
+
+    assert response.completion_text == "recovered"
+    headers = created[-1].kwargs["default_headers"]
+    assert headers["X-Api-Key"] == "custom-x"  # user override is preserved
+    assert "x-api-key" not in headers
+    if provider_cls is None:
+        # The base adapter keeps the user's custom Authorization value as-is.
+        assert {k.lower(): v for k, v in headers.items()}["authorization"] == (
+            "Bearer stale"
+        )
+    else:
+        assert "authorization" not in headers  # normalized, no duplicate header
+        assert headers["Authorization"] == "Bearer good-key"
+
+
+@pytest.mark.asyncio
+async def test_single_effective_key_after_filtering_does_not_rebuild(monkeypatch):
+    calls = []
+
+    def behavior(key):
+        calls.append(key)
+        return _status_error(AuthenticationError, 401)
+
+    provider, created = _make_provider(
+        monkeypatch, behavior, keys=["only-key", "", "only-key", "   "]
+    )
+
+    with pytest.raises(AuthenticationError):
+        await provider._query(
+            {"model": "claude-test", "messages": []}, None, request_max_retries=1
+        )
+
+    assert calls == ["only-key"]
+    assert len(created) == 1
+    assert provider.chosen_api_key == "only-key"
+
+
+@pytest.mark.asyncio
+async def test_close_tasks_are_drained_after_set_key(monkeypatch):
+    provider, _ = _make_provider(monkeypatch, lambda key: _message())
+    old_client = provider.client
+
+    provider.set_key("good-key")
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+    assert old_client.closed
+    assert provider._close_tasks == set()
+    await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_adopt_with_three_keys_rebuilds_only_once(monkeypatch):
+    """With 3 keys, the second request adopts instead of picking a third client."""
+    calls = []
+
+    def behavior(key):
+        async def run():
+            await asyncio.sleep(0)
+            calls.append(key)
+            if key == "bad-key":
+                raise _status_error(AuthenticationError, 401)
+            return _message(f"ok:{key}")
+
+        return run()
+
+    provider, created = _make_provider(
+        monkeypatch, behavior, keys=["bad-key", "good-key", "third-key"]
+    )
+
+    responses = await asyncio.gather(
+        provider._query(
+            {"model": "claude-test", "messages": []}, None, request_max_retries=1
+        ),
+        provider._query(
+            {"model": "claude-test", "messages": []}, None, request_max_retries=1
+        ),
+    )
+
+    assert all(r.completion_text.startswith("ok:") for r in responses)
+    assert provider.chosen_api_key in {"good-key", "third-key"}
+    assert len(created) == 2  # initial client + one shared rotation, no extra rebuild

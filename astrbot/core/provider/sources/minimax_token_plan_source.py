@@ -25,12 +25,8 @@ class ProviderMiniMaxTokenPlan(ProviderAnthropic):
     ) -> None:
         # Keep api_base fixed; Token Plan users do not need to configure it.
         provider_config["api_base"] = "https://api.minimaxi.com/anthropic"
-        # MiniMax Token Plan requires the Authorization: Bearer <token> header.
-        key = provider_config.get("key", "")
-        actual_key = key[0] if isinstance(key, list) else key
-        provider_config.setdefault("custom_headers", {})["Authorization"] = (
-            f"Bearer {actual_key}"
-        )
+        # Authorization comes from _credential_headers(api_key), so no static
+        # token is baked into custom_headers or reused proxy HTTP clients.
 
         super().__init__(
             provider_config,
@@ -39,6 +35,11 @@ class ProviderMiniMaxTokenPlan(ProviderAnthropic):
 
         configured_model = provider_config.get("model", "MiniMax-M3")
         self.set_model(configured_model)
+
+    def _credential_headers(self, api_key: str) -> dict[str, str]:
+        # Token Plan authenticates with Authorization: Bearer <key>; follow the
+        # active key instead of the first configured key captured in __init__.
+        return {"Authorization": f"Bearer {api_key}"}
 
     async def get_models(self) -> list[str]:
         """Dynamically fetch available models from the MiniMax API."""
