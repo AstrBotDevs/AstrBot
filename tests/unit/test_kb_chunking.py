@@ -74,3 +74,16 @@ async def test_recursive_chunker_overlap_stays_within_chunk_size():
 
     assert len(chunks) > 1
     assert all(len(c) <= 50 for c in chunks)
+
+
+@pytest.mark.asyncio
+async def test_markdown_chunker_keeps_context_on_fitting_fallback_chunks():
+    title = "R" * 95
+    text = f"# {title}\nparent intro\n\n## Child\n" + "A" * 128 + "tail-ENDING"
+
+    chunks = await MarkdownChunker(chunk_size=128, chunk_overlap=0).chunk(text)
+
+    assert all(len(chunk) <= 128 for chunk in chunks)
+    assert any(title in chunk and "## Child" in chunk for chunk in chunks)
+    assert "A" * 128 in chunks
+    assert any(title in chunk and "tail-ENDING" in chunk for chunk in chunks)
