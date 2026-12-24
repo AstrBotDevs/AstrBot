@@ -11,6 +11,7 @@ from PIL import Image as PILImage
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.subagents.caller import DelegatedAgentInput
 from astrbot.core.astr_agent_runtime.subagents.store import AgentState
+from astrbot.core.astr_agent_runtime.tools.subagent import WaitAgentTool
 from astrbot.core.message.components import Image
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
 
@@ -329,6 +330,51 @@ async def test_native_followup_at_final_response_continues_against_same_history(
     record = env.store.get(agent["agent_id"], env.scope)
     assert len(record.turns) == 1
     assert all(turn.state == AgentState.COMPLETED for turn in record.turns)
+
+
+@pytest.mark.asyncio
+async def test_native_running_agent_reports_completed_steps(environment):
+    env = environment
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class BlockingTool(FunctionTool):
+        async def call(self, context):
+            started.set()
+            await release.wait()
+            return "Tool done"
+
+    tool = BlockingTool(name="blocking", description="Block", parameters={})
+    env.manager.func_list.append(tool)
+    env.root.delegable_tools = ToolSet([tool])
+    env.provider.text_chat.side_effect = [
+        LLMResponse(
+            role="assistant",
+            tools_call_name=["blocking"],
+            tools_call_ids=["in-flight"],
+            tools_call_args=[{}],
+        ),
+        LLMResponse(role="assistant", completion_text="Done"),
+    ]
+    agent = await env.service.spawn(env.root, [{"type": "plain", "text": "Initial"}])
+    try:
+        await _wait_for_event(started, env.service._workers.get(agent["agent_id"]))
+        for _ in range(100):
+            waiting = json.loads(
+                await WaitAgentTool().call(
+                    env.wrapper, [agent["agent_id"]], timeout_ms=0
+                )
+            )
+            if waiting["agents"][0]["completed_steps"]:
+                break
+            await asyncio.sleep(0.01)
+        assert waiting["timed_out"]
+        assert waiting["agents"][0]["state"] == "running"
+        assert waiting["agents"][0]["completed_steps"] == 1
+    finally:
+        release.set()
+    result = await _wait_all(env.service, env.root, agent["agent_id"])
+    assert result["agents"][0]["result"] == "Done"
 
 
 @pytest.mark.asyncio
