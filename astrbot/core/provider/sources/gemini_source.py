@@ -16,10 +16,8 @@ from google.genai.errors import APIError
 import astrbot.core.message.components as Comp
 from astrbot import logger
 from astrbot.api.provider import Provider
-from astrbot.core import astrbot_config
 from astrbot.core.agent.message import AudioURLPart, ContentPart, ImageURLPart, TextPart
 from astrbot.core.exceptions import EmptyModelOutputError
-from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
 from astrbot.core.provider.func_tool_manager import ToolSet
@@ -251,6 +249,8 @@ class ProviderGoogleGenAI(Provider):
         system_instruction: str | None = None,
         modalities: list[str] | None = None,
         conversation_id: str | None = None,
+        *,
+        streaming: bool = False,
     ) -> types.GenerateContentConfig:
         """Build the shared generation config for regular and streaming requests.
 
@@ -261,6 +261,7 @@ class ProviderGoogleGenAI(Provider):
             system_instruction: System prompt for the request.
             modalities: Requested response modalities.
             conversation_id: Conversation ID sent through request-scoped headers.
+            streaming: Whether the caller is issuing a streaming API request.
 
         Returns:
             SDK config with explicit generation parameters and adapter settings.
@@ -276,15 +277,9 @@ class ProviderGoogleGenAI(Provider):
         if not modalities or is_gemini_4:
             modalities = ["TEXT"]
 
-        # 流式输出不支持图片模态
-        if (
-            self.provider_settings.get("streaming_response", False)
-            and "IMAGE" in modalities
-        ):
-            logger.warning(
-                "Streaming responses do not support IMAGE modality, falling back to TEXT modality."
-            )
-            modalities = ["TEXT"]
+        # Streaming requests do not support IMAGE modality.
+        if streaming and "IMAGE" in modalities:
+            raise ValueError("Streaming requests do not support IMAGE modality.")
 
         tool_list: list[types.Tool] | None = []
         if self.provider_config.get("gm_native_coderunner", False):
@@ -839,21 +834,14 @@ class ProviderGoogleGenAI(Provider):
         chain = []
         part: types.Part
 
-        # 暂时这样Fallback
+        # Include a text fallback for image-only responses.
         if all(
             part.inline_data
             and part.inline_data.mime_type
             and part.inline_data.mime_type.startswith("image/")
             for part in result_parts
         ):
-            chain.append(
-                Comp.Plain(
-                    translate(
-                        "gemini_image_fallback",
-                        locale=get_config_locale(astrbot_config),
-                    )
-                )
-            )
+            chain.append(Comp.Plain("Here is the image."))
         origin = replay_origin or self.get_replay_origin()
         server_side_parts: list[dict] = []
         for part in result_parts:
@@ -960,6 +948,7 @@ class ProviderGoogleGenAI(Provider):
                     system_instruction,
                     modalities,
                     conversation_id,
+                    streaming=False,
                 )
                 async with chat_request(
                     self,
@@ -1080,6 +1069,7 @@ class ProviderGoogleGenAI(Provider):
                         payloads.get("tool_choice", "auto"),
                         system_instruction,
                         conversation_id=conversation_id,
+                        streaming=True,
                     )
                     result, request = await request_stack.enter_async_context(
                         chat_request(
@@ -1322,6 +1312,12 @@ class ProviderGoogleGenAI(Provider):
 
         raise Exception("Gemini request failed.")
 
+    def supports_streaming_request(self) -> bool:
+        """Return False when image response modality is enabled."""
+        if self.provider_config.get("gm_resp_image_modal", False):
+            return False
+        return super().supports_streaming_request()
+
     async def text_chat_stream(
         self,
         prompt=None,
@@ -1339,6 +1335,11 @@ class ProviderGoogleGenAI(Provider):
         extra_user_content_parts=None,
         **kwargs,
     ) -> AsyncGenerator[LLMResponse, None]:
+        if self.provider_config.get("gm_resp_image_modal", False):
+            raise NotImplementedError(
+                "Gemini image response modality (gm_resp_image_modal) does not "
+                "support streaming requests; use text_chat() instead."
+            )
         conversation_id = kwargs.pop("conversation_id", None)
         if contexts is None:
             contexts = []

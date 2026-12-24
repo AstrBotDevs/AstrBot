@@ -31,7 +31,6 @@ from astrbot.api.message_components import (
 )
 from astrbot.api.platform import AstrBotMessage, Group, MessageType, PlatformMetadata
 from astrbot.core.platform.button_interaction import encode_button_callback
-from astrbot.core.utils.metrics import Metric
 from astrbot.core.utils.session_lock import SessionLockManager
 
 _group_stream_locks = SessionLockManager()
@@ -711,15 +710,7 @@ class TelegramPlatformEvent(AstrMessageEvent):
                     user_name, message_thread_id, payload, generator
                 )
 
-        # 内联父类 send_streaming 的副作用（避免传入已消费的 generator）
-        asyncio.create_task(
-            Metric.upload(
-                msg_event_tick=1,
-                adapter_name=self.platform_meta.name,
-                adapter_id=self.platform_meta.id,
-            ),
-        )
-        self._has_send_oper = True
+        self._record_streaming_send()
 
     async def _send_streaming_draft(
         self,

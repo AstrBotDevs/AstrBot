@@ -1,10 +1,12 @@
+import asyncio
 import random
 import re
 import time
 import traceback
 from collections.abc import AsyncGenerator
+from itertools import groupby
 
-from astrbot.core import file_token_service, html_renderer, logger
+from astrbot.core import file_token_service, logger
 from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.message.components import At, Image, Json, Node, Plain, Record, Reply
 from astrbot.core.message.message_event_result import ResultContentType
@@ -13,10 +15,14 @@ from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
+from astrbot.core.utils.media_utils import resolve_image_ref_to_base64_data
 from astrbot.core.utils.plugin_scope import plugin_scope
 
 from ..context import PipelineContext
 from ..stage import Stage, register_stage, registered_stages
+
+_DUAL_OUTPUT_RENDER_TIMEOUT = 3.0
+_T2I_SLOW_RENDER_SECONDS = 3.0
 
 
 @register_stage
@@ -123,6 +129,46 @@ class ResultDecorateStage(Stage):
             elif seg and seg.strip():
                 result.append(seg)
         return result if result else [text]
+
+    async def _render_text_image(
+        self, text: str, *, dual_output_platform: str | None
+    ) -> Image | None:
+        if len(text) <= self.t2i_word_threshold:
+            return None
+        started = time.monotonic()
+        config = self.ctx.astrbot_config
+        url = await self.ctx.plugin_manager.context.html_renderer.render_t2i(
+            text,
+            return_url=True,
+            use_network=self.t2i_use_network,
+            template_name=self.t2i_active_template,
+            endpoint=config.get("t2i_endpoint") or None,
+        )
+        if time.monotonic() - started > _T2I_SLOW_RENDER_SECONDS:
+            logger.warning(
+                f"Text-to-image rendering took more than {_T2I_SLOW_RENDER_SECONDS:g} seconds. Disable "
+                "text-to-image mode in the WebUI if it is too slow."
+            )
+        if not url:
+            return None
+        if url.startswith("http"):
+            image = Image.fromURL(url)
+            # Slack accepts HTTP(S) links directly, but LINE requires HTTPS.
+            if (
+                dual_output_platform is None
+                or dual_output_platform == "slack"
+                or (dual_output_platform == "line" and url.startswith("https://"))
+            ):
+                return image
+            # Check the download while the original text is still available.
+            data = await resolve_image_ref_to_base64_data(url)
+            if data is None:
+                raise ValueError("Could not load the rendered image.")
+            return Image.fromBase64(data.base64_data)
+        if config["t2i_use_file_service"] and config["callback_api_base"]:
+            token = await file_token_service.register_file(url)
+            return Image.fromURL(f"{config['callback_api_base']}/api/file/{token}")
+        return Image.fromFileSystem(url)
 
     async def process(
         self,
@@ -269,17 +315,16 @@ class ResultDecorateStage(Stage):
                     result.chain = new_chain
 
             # TTS
-            tts_provider = (
-                await self.ctx.plugin_manager.context.get_using_tts_provider_async(
-                    event.unified_msg_origin,
-                )
+            context = self.ctx.plugin_manager.context
+            tts_provider = await context.get_using_tts_provider_async(
+                event.unified_msg_origin,
             )
 
             should_tts = (
                 bool(
-                    self.ctx.plugin_manager.context.get_config(
-                        umo=event.unified_msg_origin
-                    )["provider_tts_settings"]["enable"]
+                    context.get_config(umo=event.unified_msg_origin)[
+                        "provider_tts_settings"
+                    ]["enable"]
                 )
                 and result.is_llm_result()
                 and random.random() <= self.tts_trigger_probability
@@ -329,7 +374,12 @@ class ResultDecorateStage(Stage):
                         ),
                     )
 
+            dual_audio_indices: set[int] = set()
+            tts_failed = False
             if should_tts and tts_provider:
+                dual_output = self.ctx.astrbot_config["provider_tts_settings"][
+                    "dual_output"
+                ]
                 new_chain = []
                 for comp in result.chain:
                     if isinstance(comp, Plain) and len(comp.text) > 1:
@@ -338,6 +388,7 @@ class ResultDecorateStage(Stage):
                             audio_path = await tts_provider.get_audio(comp.text)
                             logger.info(f"TTS result: {audio_path}")
                             if not audio_path:
+                                tts_failed = True
                                 logger.error(
                                     "Failed to convert the message segment to speech "
                                     f"because no TTS audio file was found: {comp.text}",
@@ -351,9 +402,6 @@ class ResultDecorateStage(Stage):
                             callback_api_base = self.ctx.astrbot_config[
                                 "callback_api_base"
                             ]
-                            dual_output = self.ctx.astrbot_config[
-                                "provider_tts_settings"
-                            ]["dual_output"]
 
                             url = None
                             if use_file_service and callback_api_base:
@@ -371,8 +419,10 @@ class ResultDecorateStage(Stage):
                                 ),
                             )
                             if dual_output:
+                                dual_audio_indices.add(len(new_chain) - 1)
                                 new_chain.append(comp)
                         except Exception:
+                            tts_failed = True
                             logger.error(traceback.format_exc())
                             logger.error("TTS failed; sending text instead.")
                             new_chain.append(comp)
@@ -381,50 +431,74 @@ class ResultDecorateStage(Stage):
                 result.chain = new_chain
 
             # 文本转图片
-            elif (
-                result.use_t2i_ is None and self.ctx.astrbot_config["t2i"]
-            ) or result.use_t2i_:
-                parts = []
-                for comp in result.chain:
-                    if isinstance(comp, Plain):
-                        parts.append("\n\n" + comp.text)
-                    else:
-                        break
-                plain_str = "".join(parts)
-                if plain_str and len(plain_str) > self.t2i_word_threshold:
-                    render_start = time.time()
-                    try:
-                        url = await html_renderer.render_t2i(
-                            plain_str,
-                            return_url=True,
-                            use_network=self.t2i_use_network,
-                            template_name=self.t2i_active_template,
-                            endpoint=self.ctx.astrbot_config.get("t2i_endpoint")
-                            or None,
-                        )
-                    except Exception:
-                        logger.error(
-                            "Text-to-image rendering failed; sending text instead."
-                        )
+            use_t2i = (
+                self.ctx.astrbot_config["t2i"]
+                if result.use_t2i_ is None
+                else result.use_t2i_
+            )
+            # Leave the fallback text intact if any segment failed to synthesize.
+            has_dual_output = bool(dual_audio_indices)
+            if use_t2i and not tts_failed and (not should_tts or has_dual_output):
+                dual_platform = event.get_platform_name() if has_dual_output else None
+                timeout = (
+                    _DUAL_OUTPUT_RENDER_TIMEOUT
+                    if has_dual_output and self.t2i_use_network
+                    else None
+                )
+
+                # Only generated audio belongs to a text run. Attachments separate runs.
+                blocks = groupby(
+                    enumerate(result.chain),
+                    key=lambda item: (
+                        item[0] in dual_audio_indices or isinstance(item[1], Plain)
+                    ),
+                )
+                new_chain = []
+                rendered_records: list[Record] = []
+                try:
+                    async with asyncio.timeout(timeout):
+                        for is_text, group in blocks:
+                            if not is_text:
+                                if not has_dual_output:
+                                    break
+                                new_chain.extend(comp for _, comp in group)
+                                continue
+                            block = [comp for _, comp in group]
+                            text = "".join(
+                                "\n\n" + c.text for c in block if isinstance(c, Plain)
+                            )
+                            image = await self._render_text_image(
+                                text, dual_output_platform=dual_platform
+                            )
+                            if image is None:
+                                new_chain.extend(block)
+                                continue
+                            if not has_dual_output:
+                                result.chain = [image]
+                                break
+                            records = [c for c in block if isinstance(c, Record)]
+                            rendered_records.extend(records)
+                            new_chain.extend(records)
+                            new_chain.append(image)
+                except TimeoutError:
+                    logger.warning(
+                        "Text-to-image rendering timed out. Keeping the original reply."
+                    )
+                    if not has_dual_output:
                         return
-                    if time.time() - render_start > 3:
-                        logger.warning(
-                            "Text-to-image rendering took more than 3 seconds. Disable "
-                            "text-to-image mode in the WebUI if it is too slow.",
-                        )
-                    if url:
-                        if url.startswith("http"):
-                            result.chain = [Image.fromURL(url)]
-                        elif (
-                            self.ctx.astrbot_config["t2i_use_file_service"]
-                            and self.ctx.astrbot_config["callback_api_base"]
-                        ):
-                            token = await file_token_service.register_file(url)
-                            url = f"{self.ctx.astrbot_config['callback_api_base']}/api/file/{token}"
-                            logger.debug(f"Registered: {url}")
-                            result.chain = [Image.fromURL(url)]
-                        else:
-                            result.chain = [Image.fromFileSystem(url)]
+                except Exception:
+                    logger.exception(
+                        "Text-to-image conversion failed. Keeping the original reply."
+                    )
+                    if not has_dual_output:
+                        return
+                else:
+                    if has_dual_output:
+                        # An empty KOOK title exposes the generated filename.
+                        if dual_platform == "kook":
+                            for record in rendered_records:
+                                record.text = "Voice"
+                        result.chain = new_chain
 
             # 触发转发消息
             if event.get_platform_name() == "aiocqhttp":

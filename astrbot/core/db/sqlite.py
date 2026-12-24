@@ -6,6 +6,7 @@ import typing as T
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from functools import cached_property
 from pathlib import Path
 
 from deprecated import deprecated
@@ -14,7 +15,7 @@ from sqlalchemy.dialects.sqlite import dialect as sqlite_dialect
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlmodel import col, delete, desc, func, or_, select, text, update
 
 from astrbot.core.db import BaseDatabase
@@ -52,6 +53,7 @@ from astrbot.core.db.po import (
     Stats as DeprecatedStats,
 )
 from astrbot.core.sentinels import NOT_GIVEN
+from astrbot.core.utils.astrbot_path import get_astrbot_db_path
 
 TxResult = T.TypeVar("TxResult")
 CRON_FIELD_NOT_SET = object()
@@ -147,14 +149,27 @@ def _conversation_content_match(keyword: str):
 
 
 class SQLiteDatabase(BaseDatabase):
-    def __init__(self, db_path: str) -> None:
-        self.db_path = db_path
-        self.DATABASE_URL = f"sqlite+aiosqlite:///{db_path}"
+    def __init__(self, db_path: str | None = None) -> None:
+        self._db_path = db_path
         self.inited = False
         self._write_lock = asyncio.Lock()
         super().__init__()
 
-        @event.listens_for(self.engine.sync_engine, "connect")
+    @cached_property
+    def db_path(self) -> str:
+        """Resolve the default path once for both synchronous and async access."""
+        return self._db_path if self._db_path is not None else get_astrbot_db_path()
+
+    @property
+    def DATABASE_URL(self) -> str:
+        return f"sqlite+aiosqlite:///{self.db_path}"
+
+    def _create_engine(self) -> AsyncEngine:
+        if self._db_path is None:
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        engine = super()._create_engine()
+
+        @event.listens_for(engine.sync_engine, "connect")
         def configure_sqlite_connection(connection, _record):
             """Apply per-connection SQLite integrity, durability, and memory PRAGMAs."""
             cursor = connection.cursor()
@@ -169,6 +184,8 @@ class SQLiteDatabase(BaseDatabase):
                 cursor.execute("PRAGMA mmap_size=0")
             finally:
                 cursor.close()
+
+        return engine
 
     async def initialize(self) -> None:
         """Serialize schema migration before allowing application traffic."""

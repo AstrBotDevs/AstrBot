@@ -1,0 +1,85 @@
+name: Request release reviewers
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: release-reviewers-${{ github.event.pull_request.number }}
+
+jobs:
+  request-reviews:
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch &&
+      (startsWith(github.head_ref, 'release-') || startsWith(github.head_ref, 'release/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request reviews from people who merged PRs since the last release
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const pull = { ...context.repo, pull_number: context.issue.number };
+            const { data: pr } = await github.rest.pulls.get(pull);
+            if (pr.state !== 'open' || pr.draft) return;
+
+            // On the default branch, GitHub links a commit to the PR that introduced it.
+            const reviewers = new Set();
+            let cursor = null;
+            do {
+              const { repository } = await github.graphql(`
+                query($owner: String!, $repo: String!, $base: String!, $cursor: String) {
+                  repository(owner: $owner, name: $repo) {
+                    latestRelease {
+                      tagName
+                      tag {
+                        compare(headRef: $base) {
+                          commits(first: 100, after: $cursor) {
+                            pageInfo { hasNextPage endCursor }
+                            nodes {
+                              associatedPullRequests(first: 1) {
+                                nodes { mergedBy { ... on User { login } } }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }`, { ...context.repo, base: pr.base.sha, cursor });
+
+              const release = repository.latestRelease;
+              if (!release) {
+                core.info('No previous release found. Skipping review requests.');
+                return;
+              }
+              const commits = release.tag?.compare?.commits;
+              if (!commits) throw new Error(`Cannot compare ${release.tagName} with ${pr.base.sha}`);
+              for (const commit of commits.nodes) {
+                const login = commit.associatedPullRequests.nodes[0]?.mergedBy?.login;
+                if (login) reviewers.add(login);
+              }
+              cursor = commits.pageInfo.hasNextPage ? commits.pageInfo.endCursor : null;
+            } while (cursor);
+
+            reviewers.delete(pr.user.login);
+            for (const user of pr.requested_reviewers) reviewers.delete(user.login);
+            const reviews = await github.paginate(github.rest.pulls.listReviews, pull);
+            for (const review of reviews) reviewers.delete(review.user?.login);
+
+            // A former collaborator should not block requests for everyone else.
+            for (const login of reviewers) {
+              try {
+                await github.rest.pulls.requestReviewers({ ...pull, reviewers: [login] });
+                core.info(`Requested review from @${login}`);
+              } catch (error) {
+                if (error.status !== 422) throw error;
+                core.warning(`Could not request review from @${login}: ${error.message}`);
+              }
+            }

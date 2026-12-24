@@ -402,7 +402,7 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 
 > 此配置项仅在 `data/cmd_config.json` 中生效，AstrBot 不会读取 `data/config/` 目录下的配置文件中的此项。
 
-已配置的模型提供商连接源列表（保存 API Base URL、API Key、提供商类型等连接信息）。
+已配置的模型提供商连接源列表（保存 API Base URL、API Key、提供商类型等连接信息）。聊天类连接源支持高级选项 `streaming_request`（布尔值，默认 `true`），用于控制 AstrBot 向上游模型发起请求时是否使用流式接口，与回复给平台的 `streaming_response` 相互独立；对于不支持流式或 SSE 工具调用异常的中转，可将该项设为 `false` 回退到非流式请求。对于启用了 `gm_resp_image_modal` 的 Gemini 连接源，上游请求会自动使用非流式模式。
 
 ### `provider`
 
@@ -520,7 +520,7 @@ SerpApi Google Search、Google News、Google Images Light、Google Finance 和 G
 
 #### `provider_settings.streaming_response`
 
-是否启用流式响应。默认为 `false`。启用后，回复的显示方式取决于平台适配器。例如，WebChat 可以逐步显示回复，钉钉则会收齐内容后一次发送。
+是否启用流式响应输出。默认为 `false`。该选项仅控制 AstrBot 向平台交付回复的方式，与上游请求的 `provider_sources.streaming_request` 相互独立。启用后，回复的显示方式取决于平台适配器。例如，WebChat 可以逐步显示回复，钉钉则会收齐内容后一次发送。
 
 #### `provider_settings.show_tool_use_status`
 
