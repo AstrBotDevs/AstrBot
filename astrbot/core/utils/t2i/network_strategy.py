@@ -58,7 +58,7 @@ class NetworkRenderStrategy(RenderStrategy):
     def __init__(
         self,
         base_url: str | None = None,
-        t2i_strategy: str = "remote",
+        t2i_strategy: str | None = "remote",
     ) -> None:
         super().__init__()
         self.BASE_RENDER_URL = (
@@ -106,11 +106,10 @@ class NetworkRenderStrategy(RenderStrategy):
         if session is not None and not session.closed:
             await session.close()
 
-    async def initialize(self, t2i_strategy: str | None = None) -> None:
+    async def initialize(self) -> None:
         self._closing = False
-        strategy = t2i_strategy if t2i_strategy is not None else self.t2i_strategy
         if (
-            str(strategy).strip().lower() == "remote"
+            str(self.t2i_strategy).strip().lower() == "remote"
             and self.BASE_RENDER_URL == ASTRBOT_T2I_DEFAULT_ENDPOINT
         ):
             self._endpoints_task = asyncio.create_task(self.get_official_endpoints())

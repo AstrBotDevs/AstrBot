@@ -43,7 +43,7 @@ class ResultDecorateStage(Stage):
         except BaseException:
             self.t2i_word_threshold = 150
         self.t2i_strategy = ctx.astrbot_config["t2i_strategy"]
-        self.t2i_use_network = self.t2i_strategy == "remote"
+        self.t2i_use_network = str(self.t2i_strategy).strip().lower() == "remote"
         self.t2i_active_template = ctx.astrbot_config["t2i_active_template"]
 
         self.forward_threshold = ctx.astrbot_config["platform_settings"][

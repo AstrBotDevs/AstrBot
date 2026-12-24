@@ -255,7 +255,7 @@ class AstrBotCoreLifecycle:
         )
         self.html_renderer = HtmlRenderer(
             self.astrbot_config.get("t2i_endpoint"),
-            t2i_strategy=self.astrbot_config.get("t2i_strategy") or "remote",
+            t2i_strategy=self.astrbot_config.get("t2i_strategy", "remote"),
         )
         try:
             await self.html_renderer.initialize()
