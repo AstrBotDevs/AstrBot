@@ -8,12 +8,71 @@ from sqlalchemy.exc import IntegrityError, InvalidRequestError
 
 from astrbot.core.config_bindings import BINDING_KEY
 from astrbot.core.conversation_mgr import ConversationManager
+from astrbot.core.db.conversation_context import ContextUnavailableError, EventBatch
 from astrbot.core.db.migration.migra_token_usage import migrate_token_usage
 from astrbot.core.db.models import ConversationEvent
 from astrbot.core.db.sqlite import SQLiteDatabase
+from astrbot.core.db.uow import UnitOfWork
 from astrbot.core.utils.shared_preferences import SharedPreferences
 
 ORIGIN = "test:FriendMessage:42"
+
+
+@pytest.mark.asyncio
+async def test_replay_cannot_rewrite_an_event_or_its_legacy_snapshot(database):
+    store = database.conversation_store
+    conv = await store.create(umo=ORIGIN, platform_id="test")
+    cid = conv.conversation_id
+    message = {"role": "user", "content": "original"}
+    draft = {
+        "event_id": "input",
+        "type": "message.appended",
+        "payload": {"message": message},
+    }
+    snapshot = {
+        "reason": "snapshot",
+        "origin": "system",
+        "source_event_id": "input",
+        "messages": [{"id": "input", "message": message}],
+    }
+    await store.append(cid, [draft])
+    await store.append(cid, [{"type": "context.rebased", "payload": snapshot}])
+
+    async with database.write() as uow:
+        replay = await uow.conversation_events.append(cid, EventBatch([draft]))
+        assert replay.replayed
+        event, baseline = replay.events
+        event.payload = {"message": {"role": "user", "content": "changed"}}
+        baseline.payload = None
+
+    stored = await store.events(cid, after_seq=1)
+    assert [event.payload for event in stored] == [draft["payload"], snapshot]
+
+
+@pytest.mark.asyncio
+async def test_pruning_invalidates_an_already_loaded_baseline(database):
+    store = database.conversation_store
+    conv = await store.create(umo=ORIGIN, platform_id="test")
+    cid = conv.conversation_id
+    payload = {
+        "reason": "legacy_replace",
+        "origin": "plugin",
+        "messages": [{"id": "old", "message": {"role": "user", "content": "old"}}],
+    }
+    result = await store.append(cid, [{"type": "context.rebased", "payload": payload}])
+    old = result.events[0]
+
+    async with database.write_transaction() as session:
+        events = UnitOfWork(session).conversation_events
+        loaded = await session.get(ConversationEvent, (old.conversation_ref, old.seq))
+        assert loaded is not None and loaded.payload == payload
+        await events.append(cid, EventBatch([]), history=[], origin="plugin")
+
+        status = await events.get_context_availability(cid, [old.event_id])
+        assert status[old.event_id] == "pruned"
+        with pytest.raises(ContextUnavailableError):
+            await events.restore_context(conv, old.event_id)
+        assert loaded.payload is None
 
 
 @pytest.mark.asyncio

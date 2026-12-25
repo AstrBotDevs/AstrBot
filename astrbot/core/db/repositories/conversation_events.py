@@ -702,9 +702,8 @@ class ConversationEventRepository:
         # segment and use the partial indexes instead of scanning execution history.
         # Unary + removes VARCHAR affinity so JSON expression indexes can match
         # the reference value, rather than only their conversation prefix.
-        await self._session.execute(
-            text("""UPDATE conversation_events AS old INDEXED BY ix_context_plugin_live
-            SET payload=NULL
+        obsolete_sequences = text("""
+            SELECT old.seq FROM conversation_events AS old INDEXED BY ix_context_plugin_live
             WHERE old.conversation_ref=:owner AND old.type='context.rebased'
               AND json_extract(old.payload,'$.origin')='plugin' AND old.payload IS NOT NULL
               AND old.seq < (SELECT seq FROM conversation_events
@@ -736,8 +735,17 @@ class ConversationEventRepository:
                         SELECT 1 FROM conversation_events AS finished
                         WHERE finished.conversation_ref=:owner AND finished.type='request.finished'
                           AND json_extract(finished.payload,'$.request_id')=+started.event_id))
-            """),
-            {"owner": conv.id},
+            """).bindparams(owner=conv.id)
+        # Synchronize only the pruned rows. A later projection in this transaction
+        # must not restore a payload still cached on a previously loaded event.
+        await self._session.execute(
+            update(ConversationEvent)
+            .where(
+                col(ConversationEvent.conversation_ref) == conv.id,
+                col(ConversationEvent.seq).in_(obsolete_sequences),
+            )
+            .values(payload=None)
+            .execution_options(synchronize_session="fetch")
         )
 
     async def append(
@@ -853,7 +861,12 @@ class ConversationEventRepository:
                     == context_events[-1].event_id
                 ):
                     existing.append(baseline)
-            return ConversationAppendResult(existing, replayed=True)
+            # Return independent values just like a fresh append. Mutating an
+            # acknowledgement must never dirty a journal row in the caller's session.
+            return ConversationAppendResult(
+                [ConversationEvent(**event.model_dump()) for event in existing],
+                replayed=True,
+            )
         if (expected_head is not NOT_GIVEN and head_seq != expected_head) or (
             expected_leaf is not NOT_GIVEN and leaf_event_id != expected_leaf
         ):
