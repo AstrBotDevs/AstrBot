@@ -48,6 +48,20 @@ async def test_markdown_chunker_keeps_fence_with_info_string_inside_code() -> No
 
 
 @pytest.mark.asyncio
+async def test_markdown_chunker_ignores_backtick_info_strings() -> None:
+    intro = "# Intro\n```astrbot run``` starts the service."
+    config = "# Config\nEdit config.json."
+    assert await MarkdownChunker().chunk(f"{intro}\n\n{config}") == [intro, config]
+
+    example = "# Example\n```\n# code comment\n```"
+    tilde = "# Tilde\n~~~markdown `inline`\n# comment in tilde block\n~~~"
+    following = "# Final\nDone."
+    assert await MarkdownChunker().chunk(
+        f"{intro}\n\n{example}\n\n{tilde}\n\n{following}"
+    ) == [intro, example, tilde, following]
+
+
+@pytest.mark.asyncio
 async def test_recursive_chunker_overlap_stays_within_chunk_size():
     text = "\n\n".join(f"p{i}-" + "a" * 35 for i in range(6))
     chunks = await RecursiveCharacterChunker(chunk_size=50, chunk_overlap=20).chunk(
