@@ -46,7 +46,7 @@ class SubAgentService:
         self.runtimes = runtimes
         self._turn_handles: dict[str, AgentTurn] = {}
         self._workers: dict[str, asyncio.Task[None]] = {}
-        self._deliveries: dict[str, set[asyncio.Task[None]]] = {}
+        self._deliveries: dict[str, dict[int, asyncio.Task[None]]] = {}
         self._callers: dict[AgentScope, AgentCaller] = {}
         self._task_callers: dict[tuple[str, int], AgentCaller] = {}
         self.delivery = AgentResultDelivery(store, self._callers, self.runtimes)
@@ -276,14 +276,24 @@ class SubAgentService:
                 or AgentPermissions.from_event(caller.event),
                 send_to_user=caller.agent_context.send_to_user,
             )
+            previous = agent.turns[-1]
+            # Steered inputs stay pending until their receipts settle. Only a
+            # queued turn must prevent later instructions from overtaking it.
+            previous_is_queued = (
+                agent.runtime == "astrbot"
+                and previous.state == AgentState.PENDING
+                and previous.turn_id not in self._deliveries.get(agent.agent_id, {})
+            )
             agent.next_turn_id += 1
             agent.turns.append(turn)
             agent.owner = caller.owner_metadata()
             await self.store.save(agent)
             self._task_callers[(agent.agent_id, turn.turn_id)] = caller
             handle = self._turn_handles.get(agent.agent_id)
-            if handle is not None and (
-                turn.send_to_user or handle.input.event is caller.event
+            if (
+                handle is not None
+                and not previous_is_queued
+                and (turn.send_to_user or handle.input.event is caller.event)
             ):
                 receipt = handle.steer(
                     DelegatedAgentInput(
@@ -301,7 +311,7 @@ class SubAgentService:
                     task = asyncio.create_task(
                         self._confirm_follow_up(agent, turn, receipt)
                     )
-                    self._deliveries.setdefault(agent.agent_id, set()).add(task)
+                    self._deliveries.setdefault(agent.agent_id, {})[turn.turn_id] = task
             self._schedule(agent, caller)
             return {**agent.describe(), "accepted": True}
 
@@ -321,9 +331,7 @@ class SubAgentService:
                 self._task_callers.pop((agent.agent_id, turn.turn_id), None)
                 await self.store.save(agent)
         finally:
-            current = asyncio.current_task()
-            if current is not None:
-                self._deliveries[agent.agent_id].discard(current)
+            del self._deliveries[agent.agent_id][turn.turn_id]
 
     def list(self, context: SubAgentContext) -> list[dict]:
         """List sessions visible to the calling main conversation.
@@ -657,7 +665,7 @@ class SubAgentService:
                     # Keep the active turn visible until steering receipts have
                     # retired their queue entries. Waiters must never snapshot
                     # an input that is about to merge into this turn.
-                    deliveries = list(self._deliveries.get(agent.agent_id, ()))
+                    deliveries = list(self._deliveries.get(agent.agent_id, {}).values())
                     if deliveries:
                         await asyncio.gather(*deliveries, return_exceptions=False)
                     turn.state, turn.result, turn.error = outcome, result, error

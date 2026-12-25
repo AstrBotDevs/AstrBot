@@ -8,8 +8,9 @@ from typing import TYPE_CHECKING
 
 from astrbot.core import logger
 from astrbot.core.agent.events import RuntimeExecutionError, TurnPrepared
-from astrbot.core.agent.input import format_input_content
-from astrbot.core.agent.message import ContentPart, Message, TextPart
+from astrbot.core.agent.input import ImageInput, format_input_content
+from astrbot.core.agent.message import ContentPart, ImageURLPart, Message, TextPart
+from astrbot.core.agent.output import PlainOutput
 from astrbot.core.agent.runtime import (
     AgentInput,
     AgentSession,
@@ -28,6 +29,7 @@ from astrbot.core.utils.session_lock import session_lock_manager
 
 from .execution import execute_native_loop
 from .history import save_agent_history
+from .subagents.caller import DelegatedAgentInput
 
 if TYPE_CHECKING:
     from astrbot.core.agent.runners.tool_loop_agent_runner import FollowUpTicket
@@ -151,6 +153,17 @@ class NativeAgentSession(AgentSession):
                 await writer.start_turn(
                     trigger, event_id=turn_id if isinstance(turn_id, str) else None
                 )
+            requested_images = 0
+            missing_images = 0
+            if isinstance(turn.input, DelegatedAgentInput) and turn.input.sequence > 1:
+                requested_images = sum(
+                    isinstance(item, ImageInput) for item in turn.input.content
+                )
+                if requested_images:
+                    missing_images = requested_images - sum(
+                        isinstance(part, ImageURLPart)
+                        for part in runner.run_context.messages[-1].content
+                    )
             if isinstance(event, AgentWakeupEvent) and event.tool_result is not None:
                 tool_name, tool_result = event.tool_result
                 text, images = await runner.prepare_tool_result(
@@ -176,6 +189,18 @@ class NativeAgentSession(AgentSession):
                     messages.append(Message(role="user", content=parts))
             outcome = await execute_native_loop(runner, turn, config.max_steps)
             status = outcome.status
+            if requested_images and status == TurnStatus.COMPLETED:
+                modalities = runner.provider.provider_config.get("modalities")
+                if modalities and "image" not in modalities:
+                    warning = "The responding model does not support image input."
+                elif missing_images:
+                    warning = f"{missing_images} of {requested_images} follow-up images could not be loaded."
+                else:
+                    return outcome
+                notice = PlainOutput(text=f"[{warning}]\n")
+                return outcome.model_copy(
+                    update={"content": (notice, *outcome.content)}
+                )
             return outcome
         except asyncio.CancelledError:
             status = TurnStatus.CANCELLED
@@ -314,6 +339,10 @@ class NativeAgentSession(AgentSession):
         if self._runner is None:
             return None
         if input.content is not None:
+            if not self.is_main and any(
+                isinstance(item, ImageInput) for item in input.content
+            ):
+                return None
             text = format_input_content(input.content)
             temp_text = None
         else:

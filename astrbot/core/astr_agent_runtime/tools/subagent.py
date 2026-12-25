@@ -241,7 +241,7 @@ class SendAgentMessageTool(FunctionTool):
             description=(
                 "Send structured input to an existing agent by agent_id. Returns immediately. "
                 "Its agent runtime may merge input at a safe boundary or queue a new turn using the same conversation. "
-                "Native running follow-ups are currently converted to text with attachment references."
+                "Native agents queue image inputs for a new turn. Files remain text references. Check the result for image warnings."
             ),
             parameters={
                 "type": "object",
