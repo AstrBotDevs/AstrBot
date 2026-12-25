@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { RouterView, useRoute } from "vue-router";
-import { ref, onMounted, computed, defineAsyncComponent, watch } from "vue";
+import { ref, onMounted, onBeforeUnmount, computed, defineAsyncComponent, watch } from "vue";
 import VerticalSidebarVue from "./vertical-sidebar/VerticalSidebar.vue";
 import VerticalHeaderVue from "./vertical-header/VerticalHeader.vue";
 import { useCustomizerStore } from "@/stores/customizer";
@@ -8,6 +8,11 @@ import { useRouterLoadingStore } from "@/stores/routerLoading";
 import { useCommonStore } from "@/stores/common";
 import { useMobileDrawerStore } from "@/stores/mobileDrawer";
 import { statsApi } from "@/api/v1";
+import {
+  ensurePlatformLogosLoaded,
+  PLATFORM_LOGO_CHECK_INTERVAL_MS,
+  refreshPlatformLogosOnError,
+} from "@/utils/platformUtils";
 import { useDisplay } from "vuetify";
 import { useI18n } from "@/i18n/composables";
 
@@ -22,9 +27,8 @@ const mobileDrawer = useMobileDrawerStore();
 const { locale } = useI18n();
 const route = useRoute();
 const routerLoadingStore = useRouterLoadingStore();
-const isCurrentChatRoute = computed(
-  () => route.path === "/chat" || route.path.startsWith("/chat/"),
-);
+const isCurrentChatRoute = computed(() => Boolean(route.meta.chatWorkspace));
+const isOnboardingRoute = computed(() => route.meta.chatWorkspace === "onboarding");
 const isPluginViewRoute = computed(
   () => route.path.startsWith("/plugin-view/") || route.path.startsWith("/plugin-page/"),
 );
@@ -45,11 +49,14 @@ const shouldMountChat = ref(isCurrentChatRoute.value);
 
 const { smAndDown } = useDisplay();
 const showSidebar = computed(
-  () => !isCurrentChatRoute.value || (customizer.chatNavigationInSidebar && !smAndDown.value),
+  () =>
+    !isCurrentChatRoute.value ||
+    (!isOnboardingRoute.value && customizer.chatNavigationInSidebar && !smAndDown.value),
 );
 
 const hasFirstNotice = ref(false);
 const showFirstNoticeDialog = ref(false);
+let platformLogoTimer: number | undefined;
 
 watch(isCurrentChatRoute, (isChatRoute) => {
   if (isChatRoute) {
@@ -67,7 +74,7 @@ watch(
 );
 
 const maybeShowFirstNotice = async () => {
-  if (localStorage.getItem(FIRST_NOTICE_SEEN_KEY) === "1") {
+  if (isOnboardingRoute.value || localStorage.getItem(FIRST_NOTICE_SEEN_KEY) === "1") {
     return;
   }
 
@@ -97,7 +104,20 @@ const onFirstNoticeDialogUpdate = (visible: boolean) => {
   }
 };
 
+const refreshVisiblePlatformLogos = () => {
+  if (!document.hidden) {
+    void ensurePlatformLogosLoaded();
+  }
+};
+
 onMounted(() => {
+  document.addEventListener("error", refreshPlatformLogosOnError, true);
+  document.addEventListener("visibilitychange", refreshVisiblePlatformLogos);
+  refreshVisiblePlatformLogos();
+  platformLogoTimer = window.setInterval(
+    refreshVisiblePlatformLogos,
+    PLATFORM_LOGO_CHECK_INTERVAL_MS,
+  );
   setTimeout(async () => {
     try {
       const response = await statsApi.version();
@@ -112,6 +132,12 @@ onMounted(() => {
     }
     await maybeShowFirstNotice();
   }, 1000);
+});
+
+onBeforeUnmount(() => {
+  window.clearInterval(platformLogoTimer);
+  document.removeEventListener("error", refreshPlatformLogosOnError, true);
+  document.removeEventListener("visibilitychange", refreshVisiblePlatformLogos);
 });
 </script>
 
@@ -143,6 +169,7 @@ onMounted(() => {
           class="page-wrapper"
           :class="{
             'chat-mode-container': isCurrentChatRoute,
+            'onboarding-mode-container': isOnboardingRoute,
             'viewport-locked-container':
               isProviderPageRoute || isPlatformPageRoute,
             'fullscreen-container': isFullScreenRoute,
@@ -238,6 +265,11 @@ onMounted(() => {
   overflow: hidden;
   border: 0;
   border-radius: 16px;
+}
+
+:global(.page-wrapper.onboarding-mode-container) {
+  width: calc(100% - 2 * var(--astrbot-content-gap));
+  margin: 0 auto;
 }
 
 /* Let the content fill the available width on small screens. */

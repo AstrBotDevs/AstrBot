@@ -2,12 +2,13 @@ import typing as T
 from typing import override
 
 import astrbot.core.message.components as Comp
-from astrbot.core import logger, sp
+from astrbot.core import logger
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import (
     LLMResponse,
     ProviderRequest,
 )
+from astrbot.core.storage import sp
 from astrbot.core.utils.media_utils import MediaResolver
 
 from ...hooks import BaseAgentRunHooks
@@ -175,14 +176,11 @@ class DifyAgentRunner(BaseAgentRunner[TContext]):
         # 处理不同的 API 类型
         match self.api_type:
             case "chat" | "agent" | "chatflow":
-                if not prompt:
-                    prompt = "请描述这张图片。"
-
                 async for chunk in self.api_client.chat_messages(
                     inputs={
                         **payload_vars,
                     },
-                    query=prompt,
+                    query=prompt or "Please describe this image.",
                     user=session_id,
                     conversation_id=conversation_id,
                     files=files_payload,

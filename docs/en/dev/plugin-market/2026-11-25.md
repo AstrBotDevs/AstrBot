@@ -196,6 +196,8 @@ Each `PluginRecord` MUST contain:
 | `support_platforms` | string[] | Supported platform keys.                                                           |
 | `astrbot_version`   | string   | AstrBot version requirement expression.                                            |
 | `social_link`       | string   | Author or project HTTPS URL.                                                       |
+| `contributors`      | object[] | Contributors in display order. Each entry needs a non-empty string `name` and may include a public email string at `contact.email` and an HTTPS URL at `contact.homepage`. The detail page falls back to `author` if there are no valid entries. |
+| `links`            | object   | Optional HTTPS URLs at `homepage`, `issues`, `documentation`, and `community`, plus an optional `funding` object. Its keys `github`, `afdian`, `open_collective`, `buy_me_a_coffee`, `patreon`, and `ko_fi` each take one HTTPS URL. `custom` takes an ordered list of HTTPS URLs. |
 | `updated_at`        | string   | ISO 8601 timestamp.                                                                |
 | `i18n`              | object   | Localized display fields.                                                          |
 | `pinned`            | boolean  | Market recommendation flag.                                                        |

@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from astrbot.core.config.default import DB_PATH
 from astrbot.core.message.components import InteractiveView
 from astrbot.core.message.message_event_result import MessageChain
+from astrbot.core.storage import db_helper
 
 if TYPE_CHECKING:
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
@@ -31,6 +31,7 @@ class ViewSpec(BaseModel):
     ] = "plugin_page"
     title: str = Field(default="", max_length=200)
     description: str = Field(default="", max_length=500)
+    icon: str | None = None
     version: int = Field(default=1, ge=1)
     actions: list[str] = Field(default_factory=list)
 
@@ -225,7 +226,12 @@ class ViewStore:
     """Persist view snapshots and reserve callbacks across workers."""
 
     def __init__(self, path: Path | None = None):
-        self.path = path if path is not None else Path(DB_PATH)
+        self._path = path
+
+    @property
+    def path(self) -> Path:
+        """Use the host database unless a separate view store was requested."""
+        return self._path if self._path is not None else Path(db_helper.db_path)
 
     @contextmanager
     def connect(self):

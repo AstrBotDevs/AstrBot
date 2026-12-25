@@ -288,7 +288,7 @@ async def test_native_workers_inherit_main_execution_settings(
                 "model": {"request_max_retries": 2},
                 "persona": {"persona_id": "", "system_prompt": "Parent instructions"},
                 "misc": {"max_steps": 17, "tool_call_timeout": 7},
-                "compression": {"max_turns": 11, "trim_turns": 3},
+                "compression": {"keep_recent_ratio": 0.22, "fallback_max_tokens": 8192},
             },
         }
     )
@@ -314,8 +314,8 @@ async def test_native_workers_inherit_main_execution_settings(
     assert config.max_steps == 17
     assert config.request_max_retries == 2
     assert config.tool_call_timeout == 7
-    assert config.max_context_length == 11
-    assert config.dequeue_context_length == 3
+    assert config.llm_compress_keep_recent_ratio == 0.22
+    assert config.fallback_max_context_tokens == 8192
     assert env.context.provider_manager.get_provider_by_id.call_args.args == (
         ("alternate" if specialized else "model"),
     )

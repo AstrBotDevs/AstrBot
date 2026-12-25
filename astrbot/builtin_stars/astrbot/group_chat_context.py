@@ -49,7 +49,12 @@ class GroupChatContext:
     def cfg(self, event: AstrMessageEvent):
         cfg = self.context.get_config(umo=event.unified_msg_origin)
         group_context_cfg = cfg["provider_ltm_settings"]
-        image_caption_prompt = cfg["provider_settings"]["image_caption_prompt"]
+        image_caption_prompt = group_context_cfg.get("image_caption_prompt")
+        if (
+            not isinstance(image_caption_prompt, str)
+            or not image_caption_prompt.strip()
+        ):
+            image_caption_prompt = cfg["provider_settings"]["image_caption_prompt"]
         image_caption_provider_id = group_context_cfg.get("image_caption_provider_id")
         image_caption = group_context_cfg["image_caption"] and bool(
             image_caption_provider_id
@@ -92,11 +97,13 @@ class GroupChatContext:
                 raise Exception(f"没有找到 ID 为 {image_caption_provider_id} 的提供商")
         if not isinstance(provider, Provider):
             raise Exception(f"提供商类型错误({type(provider)})，无法获取图片描述")
+        # Passive group image captioning is best-effort; fail fast on errors.
         response = await provider.text_chat(
             prompt=image_caption_prompt,
             session_id=uuid.uuid4().hex,
             image_urls=[image_url],
             persist=False,
+            request_max_retries=1,
         )
         return response.completion_text
 

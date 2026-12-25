@@ -10,8 +10,6 @@ import click
 import httpx
 import yaml
 
-from astrbot.core.config.default import PLUGIN_DEFAULT_REGISTRY_URL
-
 from .version_comparator import VersionComparator
 
 
@@ -159,6 +157,8 @@ def build_plug_list(plugins_dir: Path) -> list:
                 )
 
     # Get online plugin list
+    from astrbot.core.config.default import PLUGIN_DEFAULT_REGISTRY_URL
+
     online_plugins_dict = {}
     try:
         with httpx.Client() as client:

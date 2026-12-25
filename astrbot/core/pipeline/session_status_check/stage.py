@@ -1,5 +1,3 @@
-from collections.abc import AsyncGenerator
-
 from astrbot.core import logger
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
@@ -18,7 +16,7 @@ class SessionStatusCheckStage(Stage):
     async def process(
         self,
         event: AstrMessageEvent,
-    ) -> None | AsyncGenerator[None, None]:
+    ) -> None:
         # 检查会话是否整体启用
         config = self.ctx.plugin_manager.context.get_config(
             umo=event.unified_msg_origin
