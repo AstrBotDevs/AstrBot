@@ -271,7 +271,8 @@ class ProviderAnthropic(Provider):
         ``request_key`` is the key paired with the failed attempt, not whatever
         the shared provider state points to now: a concurrent request may have
         already rotated away. Returns True when a retry with another key is
-        ready; non-credential errors and an exhausted pool re-raise instead.
+        ready; non-credential errors, an exhausted pool, and replacement
+        construction failures let the caller re-raise the original error.
         """
         status_code = self._get_error_status_code(error)
         if status_code not in (401, 403, 429):
@@ -289,7 +290,10 @@ class ProviderAnthropic(Provider):
         if not already_rotated:
             # Nobody has rotated away from the rejected key yet, so this request
             # performs the switch itself; otherwise the current key is adopted.
-            self.set_key(random.choice(available_api_keys))
+            try:
+                self.set_key(random.choice(available_api_keys))
+            except Exception:
+                return False
         logger.warning(
             "Anthropic request was rejected (status=%s); retrying with a different "
             "configured API key (%d candidate(s) left in this request pool).",
@@ -1516,10 +1520,12 @@ class ProviderAnthropic(Provider):
         while True:
             request_key = getattr(self, "chosen_api_key", "")
             request_client = self._acquire_client()
+            retry_rate_limits = len(available_api_keys) <= 1
             try:
                 models = await retry_provider_request(
                     "Anthropic",
                     lambda: request_client.models.list(),
+                    retry_rate_limits=retry_rate_limits,
                 )
                 break
             except Exception as error:

@@ -22,9 +22,9 @@ from anthropic.types import Message, MessageDeltaUsage, TextBlock, Usage
 import astrbot.core.provider.sources.anthropic_source as anthropic_source
 import astrbot.core.provider.sources.kimi_code_source as kimi_code_source
 import astrbot.core.provider.sources.minimax_token_plan_source as minimax_source
+import astrbot.core.provider.sources.request_retry as request_retry
 import astrbot.core.provider.sources.xiaomi_token_plan_source as xiaomi_source
 from astrbot.core import db_helper
-from astrbot.core.provider.entities import LLMResponse
 
 sdk_httpx = getattr(
     anthropic_base_client, "httpx", getattr(anthropic_base_client, "httpx2", None)
@@ -354,6 +354,32 @@ async def test_failed_client_rebuild_keeps_previous_key_and_client(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_rotation_preserves_request_error_when_client_rebuild_fails(monkeypatch):
+    """A replacement construction error must not mask the request failure."""
+    provider, _ = _make_provider(
+        monkeypatch,
+        lambda key: (
+            _status_error(AuthenticationError, 401) if key == "bad-key" else _message()
+        ),
+    )
+    old_client = provider.client
+
+    def failing_factory(**kwargs):
+        raise RuntimeError("construction failed")
+
+    monkeypatch.setattr(anthropic_source, "AsyncAnthropic", failing_factory)
+
+    with pytest.raises(AuthenticationError) as exc_info:
+        await provider._query(
+            {"model": "claude-test", "messages": []}, None, request_max_retries=1
+        )
+
+    assert exc_info.value.status_code == 401
+    assert provider.chosen_api_key == "bad-key"
+    assert provider.client is old_client
+
+
+@pytest.mark.asyncio
 async def test_concurrent_requests_rotate_with_their_own_failed_key(monkeypatch):
     """Two overlapping requests reject the same first key exactly once each."""
     calls = []
@@ -450,6 +476,27 @@ async def test_get_models_rotates_to_remaining_key(monkeypatch):
     assert await provider.get_models() == ["claude-a", "claude-b"]
     assert seen == ["bad-key", "good-key"]
     assert provider.chosen_api_key == "good-key"
+
+
+@pytest.mark.asyncio
+async def test_get_models_rate_limit_rotates_immediately_with_spare_key(monkeypatch):
+    """Model listing must not retry one throttled key when a spare exists."""
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+    seen = []
+
+    def models_behavior(key):
+        seen.append(key)
+        if key == "bad-key":
+            return _status_error(RateLimitError, 429)
+        return SimpleNamespace(data=[SimpleNamespace(id="claude-a")])
+
+    provider, _ = _make_provider(
+        monkeypatch, lambda key: _message(), models_behavior=models_behavior
+    )
+
+    assert await provider.get_models() == ["claude-a"]
+    assert seen == ["bad-key", "good-key"]
 
 
 @pytest.mark.asyncio
