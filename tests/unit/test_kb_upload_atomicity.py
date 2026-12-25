@@ -650,3 +650,87 @@ async def test_cleanup_failed_upload_real_vec_db_by_kb_doc_id(
     await helper._cleanup_failed_upload(doc_id=kb_doc_id, media_paths=[])
     assert await vec_db.count_documents(metadata_filter={"kb_doc_id": kb_doc_id}) == 0
     await vec_db.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("separator", "expected"),
+    [
+        (None, ["one", "two", "three"]),
+        (r"\n\n", ["one\ntwo", "three"]),
+        ("", ["one\ntwo\n\nthree"]),
+    ],
+)
+async def test_upload_chunk_separator_inheritance_and_override(
+    separator, expected, tmp_path, stub_provider_manager_module
+):
+    from astrbot.core.knowledge_base.chunking.recursive import RecursiveCharacterChunker
+
+    KBHelper = _import_kb_helper()
+    helper = KBHelper.__new__(KBHelper)
+    helper.kb = KnowledgeBase(
+        kb_name="Docs", embedding_provider_id="emb", chunk_separator=r"\n"
+    )
+    helper.chunker = RecursiveCharacterChunker()
+    helper.kb_medias_dir = tmp_path / "medias"
+    helper.vec_db = AsyncMock()
+    helper.vec_db.insert_batch.side_effect = RuntimeError("stop after chunking")
+    with (
+        patch.object(helper, "_ensure_vec_db", new=AsyncMock()),
+        patch.object(helper, "_cleanup_failed_upload", new=AsyncMock()),
+        pytest.raises(KnowledgeBaseUploadError) as exc,
+    ):
+        await helper.upload_document(
+            "notes.txt", b"one\r\ntwo\r\n\r\nthree", "txt", chunk_separator=separator
+        )
+    assert exc.value.stage == "storage"
+    assert helper.vec_db.insert_batch.await_args.kwargs["contents"] == expected
+
+
+@pytest.mark.asyncio
+async def test_url_overlap_never_crosses_literal_separator(
+    stub_provider_manager_module,
+):
+    from astrbot.core.knowledge_base.chunking.recursive import RecursiveCharacterChunker
+
+    KBHelper = _import_kb_helper()
+    helper = KBHelper.__new__(KBHelper)
+    helper.chunker = RecursiveCharacterChunker()
+    chunks = await helper._clean_and_rechunk_content(
+        content=".*abcdef.*.*XYZ.*",
+        url="https://example.com",
+        chunk_separator=".*",
+        chunk_size=4,
+        chunk_overlap=2,
+    )
+    assert chunks == ["abcd", "cdef", "XYZ"]
+
+
+@pytest.mark.asyncio
+async def test_legacy_kb_separator_migration_preserves_rows(tmp_path):
+    from sqlalchemy import text
+
+    from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
+
+    db = KBSQLiteDatabase(str(tmp_path / "kb.db"))
+    try:
+        async with db.engine.begin() as conn:
+            await conn.execute(text("CREATE TABLE knowledge_bases (kb_name TEXT)"))
+            await conn.execute(text("INSERT INTO knowledge_bases VALUES ('legacy')"))
+        await db.initialize()
+        async with db.engine.begin() as conn:
+            assert (
+                await conn.execute(
+                    text("SELECT kb_name, chunk_separator FROM knowledge_bases")
+                )
+            ).one() == ("legacy", None)
+            await conn.execute(
+                text("UPDATE knowledge_bases SET chunk_separator = '---'")
+            )
+        await db.initialize()
+        async with db.engine.connect() as conn:
+            assert (
+                await conn.execute(text("SELECT chunk_separator FROM knowledge_bases"))
+            ).scalar_one() == "---"
+    finally:
+        await db.engine.dispose()

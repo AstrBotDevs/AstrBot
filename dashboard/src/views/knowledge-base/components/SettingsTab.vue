@@ -27,6 +27,17 @@
                 density="comfortable"
               />
             </v-col>
+            <v-col cols="12">
+              <v-text-field
+                v-model="formData.chunk_separator"
+                :label="t('chunkSeparator')"
+                :hint="t('chunkSeparatorHint')"
+                persistent-hint
+                clearable
+                variant="outlined"
+                density="comfortable"
+              />
+            </v-col>
           </v-row>
 
           <!-- 检索设置 -->
@@ -196,6 +207,7 @@ const showSnackbar = (text: string, color: string = 'success') => {
 const formData = ref({
   chunk_size: 512,
   chunk_overlap: 50,
+  chunk_separator: '',
   top_k_dense: 50,
   top_k_sparse: 50,
   embedding_provider_id: '',
@@ -208,6 +220,7 @@ watch(() => props.kb, (kb) => {
     formData.value = {
       chunk_size: kb.chunk_size || 512,
       chunk_overlap: kb.chunk_overlap || 50,
+      chunk_separator: kb.chunk_separator ?? '',
       top_k_dense: kb.top_k_dense || 50,
       top_k_sparse: kb.top_k_sparse || 50,
       // top_m_final: kb.top_m_final || 5,
@@ -273,6 +286,7 @@ const saveSettings = async () => {
     const response = await knowledgeApi.update(props.kb.kb_id, {
       chunk_size: formData.value.chunk_size,
       chunk_overlap: formData.value.chunk_overlap,
+      chunk_separator: formData.value.chunk_separator ?? '',
       top_k_dense: formData.value.top_k_dense,
       top_k_sparse: formData.value.top_k_sparse,
       // top_m_final: formData.value.top_m_final,

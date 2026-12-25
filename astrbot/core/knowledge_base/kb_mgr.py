@@ -96,6 +96,7 @@ class KnowledgeBaseManager:
         top_k_dense: int | None = None,
         top_k_sparse: int | None = None,
         top_m_final: int | None = None,
+        chunk_separator: str | None = None,
     ) -> KBHelper:
         """创建新的知识库实例"""
         if embedding_provider_id is None:
@@ -112,6 +113,7 @@ class KnowledgeBaseManager:
             embedding_provider_id=embedding_provider_id,
             rerank_provider_id=rerank_provider_id,
             chunk_size=chunk_size if chunk_size is not None else 512,
+            chunk_separator=chunk_separator or None,
             chunk_overlap=chunk_overlap if chunk_overlap is not None else 50,
             top_k_dense=top_k_dense if top_k_dense is not None else 50,
             top_k_sparse=top_k_sparse if top_k_sparse is not None else 50,
@@ -197,6 +199,7 @@ class KnowledgeBaseManager:
         top_k_dense: int | None = None,
         top_k_sparse: int | None = None,
         top_m_final: int | None = None,
+        chunk_separator: str | None = None,
     ) -> KBHelper | None:
         """更新知识库实例"""
         kb_helper = await self.get_kb(kb_id)
@@ -212,6 +215,7 @@ class KnowledgeBaseManager:
             "rerank_provider_id": kb.rerank_provider_id,
             "chunk_size": kb.chunk_size,
             "chunk_overlap": kb.chunk_overlap,
+            "chunk_separator": kb.chunk_separator,
             "top_k_dense": kb.top_k_dense,
             "top_k_sparse": kb.top_k_sparse,
             "top_m_final": kb.top_m_final,
@@ -231,6 +235,8 @@ class KnowledgeBaseManager:
             kb.chunk_size = chunk_size
         if chunk_overlap is not None:
             kb.chunk_overlap = chunk_overlap
+        if chunk_separator is not None:
+            kb.chunk_separator = chunk_separator or None
         if top_k_dense is not None:
             kb.top_k_dense = top_k_dense
         if top_k_sparse is not None:
@@ -258,6 +264,7 @@ class KnowledgeBaseManager:
             kb.rerank_provider_id = previous_state["rerank_provider_id"]
             kb.chunk_size = previous_state["chunk_size"]
             kb.chunk_overlap = previous_state["chunk_overlap"]
+            kb.chunk_separator = previous_state["chunk_separator"]
             kb.top_k_dense = previous_state["top_k_dense"]
             kb.top_k_sparse = previous_state["top_k_sparse"]
             kb.top_m_final = previous_state["top_m_final"]
@@ -387,6 +394,7 @@ class KnowledgeBaseManager:
         tasks_limit: int = 3,
         max_retries: int = 3,
         progress_callback=None,
+        chunk_separator: str | None = None,
     ) -> KBDocument:
         """从 URL 上传文档到指定的知识库
 
@@ -395,6 +403,7 @@ class KnowledgeBaseManager:
             url: 要提取内容的网页 URL
             chunk_size: 文本块大小
             chunk_overlap: 文本块重叠大小
+            chunk_separator: Override the KB separator; an empty string disables it.
             batch_size: 批处理大小
             tasks_limit: 并发任务限制
             max_retries: 最大重试次数
@@ -415,6 +424,7 @@ class KnowledgeBaseManager:
             url=url,
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
+            chunk_separator=chunk_separator,
             batch_size=batch_size,
             tasks_limit=tasks_limit,
             max_retries=max_retries,

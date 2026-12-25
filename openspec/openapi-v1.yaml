@@ -6874,6 +6874,9 @@ components:
     KnowledgeBaseRequest:
       type: object
       properties:
+        chunk_separator:
+          type: string
+          description: 'Strict boundary (e.g. \n or \n\n). Empty uses automatic chunking; omit to inherit on upload.'
         kb_name:
           type: string
         description:
@@ -6911,6 +6914,9 @@ components:
       type: object
       required: [file]
       properties:
+        chunk_separator:
+          type: string
+          description: 'Strict boundary (e.g. \n or \n\n). Empty uses automatic chunking; omit to inherit on upload.'
         file:
           type: string
           format: binary
@@ -6931,6 +6937,9 @@ components:
       type: object
       required: [url]
       properties:
+        chunk_separator:
+          type: string
+          description: 'Strict boundary (e.g. \n or \n\n). Empty uses automatic chunking; omit to inherit on upload.'
         url:
           type: string
           format: uri

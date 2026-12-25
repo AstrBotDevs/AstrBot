@@ -81,6 +81,12 @@ class KBSQLiteDatabase:
             # 创建所有知识库相关表
             await conn.run_sync(BaseKBModel.metadata.create_all)
 
+            columns = await conn.execute(text("PRAGMA table_info(knowledge_bases)"))
+            if not any(column.name == "chunk_separator" for column in columns):
+                await conn.execute(
+                    text("ALTER TABLE knowledge_bases ADD COLUMN chunk_separator TEXT")
+                )
+
             # 配置 SQLite 性能优化参数
             await conn.execute(text("PRAGMA journal_mode=WAL"))
             await conn.execute(text("PRAGMA optimize"))

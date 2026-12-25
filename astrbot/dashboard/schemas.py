@@ -269,6 +269,7 @@ class KnowledgeBaseRequest(OpenModel):
     rerank_provider_id: str | None = None
     chunk_size: int | None = None
     chunk_overlap: int | None = None
+    chunk_separator: str | None = None
     top_k_dense: int | None = None
     top_k_sparse: int | None = None
     top_m_final: int | None = None
@@ -291,6 +292,7 @@ class KnowledgeBaseRequest(OpenModel):
                 "rerank_provider_id",
                 "chunk_size",
                 "chunk_overlap",
+                "chunk_separator",
                 "top_k_dense",
                 "top_k_sparse",
                 "top_m_final",
@@ -319,6 +321,7 @@ class KnowledgeBaseUrlImportRequest(OpenModel):
     urls: list[str] | None = None
     chunk_size: int | None = None
     chunk_overlap: int | None = None
+    chunk_separator: str | None = None
     batch_size: int | None = None
     tasks_limit: int | None = None
     max_retries: int | None = None
