@@ -575,7 +575,14 @@ class SubAgentService:
                     if steps is None or steps == turn.completed_steps:
                         continue
                     turn.completed_steps = steps
-                    await self.store.save(agent)
+                    try:
+                        await self.store.save(agent)
+                    except Exception:
+                        logger.warning(
+                            "Unable to persist progress for agent %s",
+                            agent.agent_id,
+                            exc_info=True,
+                        )
 
             progress = asyncio.create_task(observe_progress())
             try:
