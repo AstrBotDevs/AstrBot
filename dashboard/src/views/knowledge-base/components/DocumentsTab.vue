@@ -305,7 +305,7 @@ const uploadSettings = ref({
 const initUploadSettings = () => {
   uploadSettings.value = {
     chunk_size: props.kb?.chunk_size || null,
-    chunk_overlap: props.kb?.chunk_overlap || null,
+    chunk_overlap: props.kb?.chunk_overlap ?? null,
     batch_size: 32,
     tasks_limit: 3,
     max_retries: 3,
@@ -441,7 +441,7 @@ const uploadFiles = async () => {
     if (uploadSettings.value.chunk_size) {
       formData.append('chunk_size', uploadSettings.value.chunk_size.toString())
     }
-    if (uploadSettings.value.chunk_overlap) {
+    if (typeof uploadSettings.value.chunk_overlap === 'number') {
       formData.append('chunk_overlap', uploadSettings.value.chunk_overlap.toString())
     }
     formData.append('batch_size', uploadSettings.value.batch_size.toString())
@@ -514,7 +514,7 @@ const uploadFromUrl = async () => {
     if (uploadSettings.value.chunk_size) {
       payload.chunk_size = uploadSettings.value.chunk_size
     }
-    if (uploadSettings.value.chunk_overlap) {
+    if (typeof uploadSettings.value.chunk_overlap === 'number') {
       payload.chunk_overlap = uploadSettings.value.chunk_overlap
     }
     if (uploadSettings.value.enable_cleaning) {

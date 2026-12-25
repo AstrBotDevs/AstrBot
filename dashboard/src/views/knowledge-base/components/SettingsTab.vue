@@ -207,7 +207,7 @@ watch(() => props.kb, (kb) => {
   if (kb) {
     formData.value = {
       chunk_size: kb.chunk_size || 512,
-      chunk_overlap: kb.chunk_overlap || 50,
+      chunk_overlap: kb.chunk_overlap ?? 50,
       top_k_dense: kb.top_k_dense || 50,
       top_k_sparse: kb.top_k_sparse || 50,
       // top_m_final: kb.top_m_final || 5,
