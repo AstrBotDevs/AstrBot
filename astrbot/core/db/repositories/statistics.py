@@ -8,12 +8,6 @@ from sqlmodel import col, desc, func
 
 from astrbot.core.db.chat_usage import chat_usage
 from astrbot.core.db.models import ChatRequestStat, PlatformStat, ProviderStat
-from astrbot.core.db.models import (
-    Platform as DeprecatedPlatformStat,
-)
-from astrbot.core.db.models import (
-    Stats as DeprecatedStats,
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,24 +260,6 @@ class StatisticsRepository:
         await self._session.flush()
         return record
 
-    async def base_stats(self, offset_sec: int = 86400) -> DeprecatedStats:
-        """Get base statistics within the specified offset in seconds."""
-        now = datetime.now()
-        start_time = now - timedelta(seconds=offset_sec)
-        result = await self._session.execute(
-            select(PlatformStat).where(col(PlatformStat.timestamp) >= start_time),
-        )
-        deprecated_stats = DeprecatedStats()
-        for data in result.scalars():
-            deprecated_stats.platform.append(
-                DeprecatedPlatformStat(
-                    name=data.platform_id,
-                    count=data.count,
-                    timestamp=int(data.timestamp.timestamp()),
-                ),
-            )
-        return deprecated_stats
-
     async def total_message_count(self) -> int:
         """Get the total message count from platform statistics."""
         result = await self._session.execute(
@@ -291,24 +267,3 @@ class StatisticsRepository:
         )
         total_count = result.scalar_one_or_none()
         return total_count if total_count is not None else 0
-
-    async def grouped_base_stats(self, offset_sec: int = 86400) -> DeprecatedStats:
-        """Return historical message counts grouped by platform ID."""
-        now = datetime.now()
-        start_time = now - timedelta(seconds=offset_sec)
-        result = await self._session.execute(
-            select(col(PlatformStat.platform_id), func.sum(col(PlatformStat.count)))
-            .where(col(PlatformStat.timestamp) >= start_time)
-            .group_by(col(PlatformStat.platform_id)),
-        )
-        grouped_stats = result.all()
-        deprecated_stats = DeprecatedStats()
-        for platform_id, count in grouped_stats:
-            deprecated_stats.platform.append(
-                DeprecatedPlatformStat(
-                    name=platform_id,
-                    count=count,
-                    timestamp=int(start_time.timestamp()),
-                ),
-            )
-        return deprecated_stats

@@ -1,10 +1,7 @@
 """Compatibility for callers of the original flat database API."""
 
-import asyncio
-from collections.abc import Coroutine
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from typing import Any, Unpack
+from typing import Unpack
 
 from deprecated import deprecated
 
@@ -27,7 +24,6 @@ from .models import (
     Preference,
     ProviderStat,
     SessionProjectRelation,
-    Stats,
     UmoAlias,
     UmoSender,
     WebChatThread,
@@ -43,40 +39,6 @@ class BaseDatabase(SQLAlchemyDatabase):
     Application services depend on Database and compose operations in a unit
     of work. Each legacy call opens its own scope as before.
     """
-
-    def _run_sync[TResult](self, op: Coroutine[Any, Any, TResult]) -> TResult:
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            return executor.submit(asyncio.run, op).result()
-
-    @deprecated(version="4.0.0", reason="Use get_platform_stats instead")
-    def get_base_stats(self, offset_sec: int = 86400) -> Stats:
-        """Get base statistics within the specified offset in seconds."""
-
-        async def read() -> Stats:
-            async with self.read() as uow:
-                return await uow.statistics.base_stats(offset_sec)
-
-        return self._run_sync(read())
-
-    @deprecated(version="4.0.0", reason="Use get_platform_stats instead")
-    def get_total_message_count(self) -> int:
-        """Get the total message count from platform statistics."""
-
-        async def read() -> int:
-            async with self.read() as uow:
-                return await uow.statistics.total_message_count()
-
-        return self._run_sync(read())
-
-    @deprecated(version="4.0.0", reason="Use get_platform_stats instead")
-    def get_grouped_base_stats(self, offset_sec: int = 86400) -> Stats:
-        """Return message totals per platform in the legacy statistics format."""
-
-        async def read() -> Stats:
-            async with self.read() as uow:
-                return await uow.statistics.grouped_base_stats(offset_sec)
-
-        return self._run_sync(read())
 
     async def insert_platform_stats(
         self,
