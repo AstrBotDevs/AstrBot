@@ -4,8 +4,8 @@ import asyncio
 from copy import deepcopy
 from typing import Any
 
-from astrbot.core import sp
 from astrbot.core.config_bindings import BINDING_KEY
+from astrbot.core.storage import sp
 
 OVERRIDE_KEY = "config_overrides"
 PROVIDER_PATHS = {

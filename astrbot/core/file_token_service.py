@@ -1,6 +1,7 @@
 import asyncio
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -105,3 +106,29 @@ class FileTokenService:
             if not Path(file_path).exists():
                 raise FileNotFoundError(f"File does not exist: {file_path}")
             return file_path
+
+
+# Message components and dashboard routes must share the same token table.
+_default_service = FileTokenService()
+register_file = _default_service.register_file
+check_token_expired = _default_service.check_token_expired
+handle_file = _default_service.handle_file
+
+# Plugin-created message components have no Context. Read the current public
+# address only when they need to turn a local file into a download URL.
+_callback_base: Callable[[], str] | None = None
+
+
+def set_callback_base_provider(provider: Callable[[], str] | None) -> None:
+    """Bind the host's public address resolver for media downloads.
+
+    Args:
+        provider: Reads the current callback URL, or None when the host stops.
+    """
+    global _callback_base
+    _callback_base = provider
+
+
+def get_callback_api_base() -> str:
+    """Return the public address, or an empty string for standalone components."""
+    return _callback_base() if _callback_base is not None else ""

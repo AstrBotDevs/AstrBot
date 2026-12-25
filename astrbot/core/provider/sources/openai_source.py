@@ -34,9 +34,14 @@ from astrbot.core.agent.message import (
     TextPart,
 )
 from astrbot.core.agent.tool import ToolSet
-from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.message.message_event_result import MessageChain
-from astrbot.core.provider.entities import LLMResponse, TokenUsage, ToolCallsResult
+from astrbot.core.provider.entities import (
+    LLMResponse,
+    TokenUsage,
+    ToolCallsResult,
+    parse_tool_call_arguments,
+)
 from astrbot.core.utils.media_utils import (
     describe_media_ref,
     resolve_media_ref_to_base64_data,
@@ -737,6 +742,17 @@ class ProviderOpenAIOfficial(Provider):
 
         self.reasoning_key = "reasoning_content"
 
+    def _get_replay_endpoint(self) -> str:
+        """Return the effective OpenAI-compatible endpoint URL for replay origin scoping."""
+        client = getattr(self, "client", None)
+        base_url = getattr(client, "base_url", None) if client is not None else None
+        if base_url:
+            return str(base_url)
+        return str(
+            (getattr(self, "provider_config", None) or {}).get("api_base")
+            or "https://api.openai.com/v1"
+        )
+
     def _ollama_disable_thinking_enabled(self) -> bool:
         value = self.provider_config.get("ollama_disable_thinking", False)
         if isinstance(value, str):
@@ -782,6 +798,8 @@ class ProviderOpenAIOfficial(Provider):
     def _apply_provider_specific_request_overrides(
         self,
         extra_body: dict[str, Any],
+        *,
+        model: str | None = None,
     ) -> None:
         self._unwrap_nested_extra_body(extra_body)
 
@@ -925,7 +943,11 @@ class ProviderOpenAIOfficial(Provider):
         removed_tool_messages = 0
         for msg_index, msg in enumerate([*cleaned, removed_assistant]):
             role = msg.get("role") if isinstance(msg, dict) else None
-            if role != "tool" and pending_tool_call_ids:
+            if (
+                role != "tool"
+                and pending_tool_call_ids
+                and pending_assistant is not None
+            ):
                 # An assistant tool call requires a corresponding tool result.
                 # Remove unanswered calls before the next message or end of input,
                 # and mark their original IDs unresolved so a delayed result cannot
@@ -1036,7 +1058,10 @@ class ProviderOpenAIOfficial(Provider):
         custom_extra_body = self.provider_config.get("custom_extra_body", {})
         if isinstance(custom_extra_body, dict):
             extra_body.update(custom_extra_body)
-        self._apply_provider_specific_request_overrides(extra_body)
+        self._apply_provider_specific_request_overrides(
+            extra_body,
+            model=payloads.get("model"),
+        )
 
         self._sanitize_assistant_messages(payloads)
 
@@ -1061,8 +1086,15 @@ class ProviderOpenAIOfficial(Provider):
 
         logger.debug(f"completion: {completion}")
 
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
         llm_response = await self._parse_openai_completion(
-            completion, tools, omitted_tool_names
+            completion,
+            tools,
+            replay_origin=replay_origin,
+            omitted_tool_names=omitted_tool_names,
         )
 
         return llm_response
@@ -1088,12 +1120,6 @@ class ProviderOpenAIOfficial(Provider):
 
         # 不在默认参数中的参数放在 extra_body 中
         extra_body = {}
-
-        # 读取并合并 custom_extra_body 配置
-        custom_extra_body = self.provider_config.get("custom_extra_body", {})
-        if isinstance(custom_extra_body, dict):
-            extra_body.update(custom_extra_body)
-
         to_del = []
         for key in payloads:
             if key not in self.default_params:
@@ -1101,7 +1127,15 @@ class ProviderOpenAIOfficial(Provider):
                 to_del.append(key)
         for key in to_del:
             del payloads[key]
-        self._apply_provider_specific_request_overrides(extra_body)
+
+        # 读取并合并 custom_extra_body 配置
+        custom_extra_body = self.provider_config.get("custom_extra_body", {})
+        if isinstance(custom_extra_body, dict):
+            extra_body.update(custom_extra_body)
+        self._apply_provider_specific_request_overrides(
+            extra_body,
+            model=payloads.get("model"),
+        )
 
         self._sanitize_assistant_messages(payloads)
 
@@ -1241,15 +1275,29 @@ class ProviderOpenAIOfficial(Provider):
         try:
             final_completion = state.get_final_completion()
         except (LengthFinishReasonError, ContentFilterFinishReasonError):
-            # SDK refuses parsed output for cut-off finish reasons, but the snapshot
-            # holds the accumulated reply; drop incomplete tool calls.
             final_completion = state.current_completion_snapshot
-            tools = None
         except Exception as e:
             logger.error("get_final_completion error: " + str(e))
             return
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
+        if (
+            tools is not None
+            and final_completion.choices
+            and final_completion.choices[0].message.tool_calls
+            and final_completion.choices[0].finish_reason is None
+        ):
+            raise ToolCallArgumentError(
+                "OpenAI stream ended without finish_reason while emitting tool "
+                "calls; tool execution was skipped."
+            )
         yield await self._parse_openai_completion(
-            final_completion, tools, omitted_tool_names
+            final_completion,
+            tools,
+            replay_origin=replay_origin,
+            omitted_tool_names=omitted_tool_names,
         )
 
     def _extract_reasoning_content(
@@ -1391,6 +1439,8 @@ class ProviderOpenAIOfficial(Provider):
         self,
         completion: ChatCompletion,
         tools: ToolSet | None,
+        *,
+        replay_origin: str | None = None,
         omitted_tool_names: set[str] | None = None,
     ) -> LLMResponse:
         """Parse OpenAI ChatCompletion into LLMResponse"""
@@ -1439,20 +1489,27 @@ class ProviderOpenAIOfficial(Provider):
         if reasoning_content is not None:
             llm_response.reasoning_content = reasoning_content
 
+        llm_response.finish_reason = choice.finish_reason
+
+        # Content filter takes precedence over tool-call argument validation.
+        if choice.finish_reason == "content_filter":
+            raise Exception(
+                "API 返回的 completion 由于内容安全过滤被拒绝(非 AstrBot)。",
+            )
+
         # parse tool calls if any
         if choice.message.tool_calls and tools is not None:
             args_ls = []
             func_name_ls = []
             tool_call_ids = []
             tool_call_extra_content_dict = {}
+            tool_call_errors: dict[str, str] = {}
+            seen_call_ids: set[str] = set()
+            has_ambiguous_ids = False
             for tool_call in choice.message.tool_calls:
                 if isinstance(tool_call, str):
                     # workaround for #1359
                     tool_call = json.loads(tool_call)
-                if tools is None:
-                    # 工具集未提供
-                    # Should be unreachable
-                    raise Exception("工具集未提供")
 
                 if tool_call.type == "function":
                     if (
@@ -1465,17 +1522,18 @@ class ProviderOpenAIOfficial(Provider):
                         )
                         continue
                     # workaround for #1454
-                    if isinstance(tool_call.function.arguments, str):
-                        try:
-                            args = json.loads(tool_call.function.arguments)
-                        except json.JSONDecodeError as e:
-                            logger.error(f"解析参数失败: {e}")
-                            args = {}
+                    args, arg_err = parse_tool_call_arguments(
+                        tool_call.function.arguments
+                    )
+                    raw_id = tool_call.id
+                    stripped_id = raw_id.strip() if isinstance(raw_id, str) else ""
+                    if not stripped_id or stripped_id in seen_call_ids:
+                        has_ambiguous_ids = True
                     else:
-                        args = tool_call.function.arguments
-                    # Some API may return None for tools with no parameters
-                    if args is None:
-                        args = {}
+                        seen_call_ids.add(stripped_id)
+                    if arg_err is not None:
+                        error_key = raw_id if isinstance(raw_id, str) else ""
+                        tool_call_errors[error_key] = arg_err
                     args_ls.append(args)
                     func_name_ls.append(tool_call.function.name)
                     tool_call_ids.append(tool_call.id)
@@ -1483,7 +1541,24 @@ class ProviderOpenAIOfficial(Provider):
                     # Preserve extra tool-call metadata such as thought signatures.
                     extra_content = getattr(tool_call, "extra_content", None)
                     if extra_content is not None:
+                        if isinstance(extra_content, dict) and isinstance(
+                            extra_content.get("google"), dict
+                        ):
+                            origin = replay_origin or self.get_replay_origin()
+                            extra_content = {
+                                **extra_content,
+                                "google": {
+                                    **extra_content["google"],
+                                    "replay_origin": origin,
+                                },
+                            }
                         tool_call_extra_content_dict[tool_call.id] = extra_content
+
+            if (tool_call_errors or llm_response.is_truncated) and has_ambiguous_ids:
+                raise ToolCallArgumentError(
+                    "OpenAI returned truncated or invalid tool calls with empty or "
+                    "duplicate tool call IDs; tool execution was skipped."
+                )
 
             if func_name_ls or not omitted_tool_names:
                 llm_response.role = "tool"
@@ -1491,11 +1566,7 @@ class ProviderOpenAIOfficial(Provider):
             llm_response.tools_call_name = func_name_ls
             llm_response.tools_call_ids = tool_call_ids
             llm_response.tools_call_extra_content = tool_call_extra_content_dict
-        # specially handle finish reason
-        if choice.finish_reason == "content_filter":
-            raise Exception(
-                "API 返回的 completion 由于内容安全过滤被拒绝(非 AstrBot)。",
-            )
+            llm_response.tools_call_errors = tool_call_errors
         has_text_output = bool((llm_response.completion_text or "").strip())
         has_reasoning_output = bool((llm_response.reasoning_content or "").strip())
         if (
@@ -1572,8 +1643,26 @@ class ProviderOpenAIOfficial(Provider):
 
     def _finally_convert_payload(self, payloads: dict) -> None:
         """Finally convert the payload. Such as think part conversion, tool inject."""
-        model = payloads.get("model", "").lower()
+        raw_custom_extra_body = (getattr(self, "provider_config", None) or {}).get(
+            "custom_extra_body"
+        )
+        extra_body = (
+            dict(raw_custom_extra_body)
+            if isinstance(raw_custom_extra_body, dict)
+            else None
+        )
+        if extra_body is not None:
+            self._unwrap_nested_extra_body(extra_body)
+        effective_model = self._resolve_replay_model(
+            payloads.get("model"),
+            extra_body=extra_body,
+        )
+        model = effective_model.lower()
         is_gemini = "gemini" in model
+        replay_origin = self.get_replay_origin(
+            model=effective_model,
+            extra_body=extra_body,
+        )
         _deepseek_v4_markers = ("deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v4")
         is_deepseek_v4_reasoning = (
             any(marker in model for marker in _deepseek_v4_markers)
@@ -1592,6 +1681,46 @@ class ProviderOpenAIOfficial(Provider):
         }
         is_mimo_reasoning = model in mimo_reasoning_models
         for message in payloads.get("messages", []):
+            if message.get("role") == "assistant" and isinstance(
+                message.get("tool_calls"), list
+            ):
+                new_tool_calls: list | None = None
+                for tc_idx, tc in enumerate(message["tool_calls"]):
+                    if not isinstance(tc, dict):
+                        continue
+                    extra_content = tc.get("extra_content")
+                    if (
+                        not isinstance(extra_content, dict)
+                        or "google" not in extra_content
+                    ):
+                        continue
+                    if new_tool_calls is None:
+                        new_tool_calls = list(message["tool_calls"])
+                    google_extra = extra_content.get("google")
+                    new_extra = {
+                        k: v for k, v in extra_content.items() if k != "google"
+                    }
+                    if (
+                        is_gemini
+                        and isinstance(google_extra, dict)
+                        and google_extra.get("replay_origin") == replay_origin
+                    ):
+                        clean_google = {
+                            k: v
+                            for k, v in google_extra.items()
+                            if k not in {"replay_origin", "server_parts"}
+                        }
+                        if clean_google:
+                            new_extra["google"] = clean_google
+                    new_tc = dict(tc)
+                    if new_extra:
+                        new_tc["extra_content"] = new_extra
+                    else:
+                        new_tc.pop("extra_content", None)
+                    new_tool_calls[tc_idx] = new_tc
+                if new_tool_calls is not None:
+                    message["tool_calls"] = new_tool_calls
+
             if message.get("role") == "assistant" and isinstance(
                 message.get("content"), list
             ):
@@ -1653,6 +1782,8 @@ class ProviderOpenAIOfficial(Provider):
         image_fallback_used: bool = False,
     ) -> tuple:
         """处理API错误并尝试恢复"""
+        if isinstance(e, (ToolCallArgumentError, EmptyModelOutputError)):
+            raise e
         # An overflow message can mention tool support or token counts containing "429".
         if "context length" in str(e).lower():
             raise e

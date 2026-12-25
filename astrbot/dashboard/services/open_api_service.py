@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -413,7 +412,8 @@ class OpenApiService:
             )
             return
 
-        message_id = str(post_data.get("message_id") or uuid4())
+        client_message_id = str(post_data.get("message_id") or uuid4())
+        queue_request_id = str(uuid4())
         selected_provider = post_data.get("selected_provider")
         selected_model = post_data.get("selected_model")
         flags = resolve_webchat_request_flags(post_data)
@@ -434,6 +434,8 @@ class OpenApiService:
                 The saved history record, or None if there was no output.
             """
             nonlocal refs
+            if webchat_queue_mgr.is_back_queue_deleted(back_queue):
+                return None
             if not (message_accumulator.has_content() or refs or agent_stats):
                 return None
             parts = message_accumulator.build_message_parts(final=final)
@@ -455,7 +457,9 @@ class OpenApiService:
             message_accumulator.record = record
             return record
 
-        back_queue = webchat_queue_mgr.get_or_create_back_queue(message_id, session_id)
+        back_queue = webchat_queue_mgr.get_or_create_back_queue(
+            queue_request_id, session_id
+        )
         try:
             chat_queue = webchat_queue_mgr.get_or_create_queue(session_id)
             await chat_queue.put(
@@ -467,7 +471,7 @@ class OpenApiService:
                         "selected_provider": selected_provider,
                         "selected_model": selected_model,
                         "flags": flags,
-                        "message_id": message_id,
+                        "message_id": queue_request_id,
                         "_api_key_allow_admin_role": allow_admin_username,
                     },
                 )
@@ -485,22 +489,23 @@ class OpenApiService:
                     "type": "session_id",
                     "data": None,
                     "session_id": session_id,
-                    "message_id": message_id,
+                    "message_id": client_message_id,
                 }
             )
 
             while True:
-                try:
-                    result = await asyncio.wait_for(back_queue.get(), timeout=1)
-                except TimeoutError:
+                ok, result = await webchat_queue_mgr.get_back_queue(back_queue)
+                if not ok:
+                    break
+
+                if not result or not isinstance(result, dict):
                     continue
 
-                if not result:
-                    continue
-
-                if "message_id" in result and result["message_id"] != message_id:
+                if "message_id" in result and result["message_id"] != queue_request_id:
                     logger.warning("openapi ws stream message_id mismatch")
                     continue
+                if "message_id" in result:
+                    result = {**result, "message_id": client_message_id}
 
                 result_text = result.get("data", "")
                 msg_type = result.get("type")
@@ -575,10 +580,19 @@ class OpenApiService:
             except Exception as exc:
                 logger.exception(f"Failed to finalize Open API WS history: {exc}")
             finally:
-                webchat_queue_mgr.remove_back_queue(message_id)
+                webchat_queue_mgr.remove_back_queue(queue_request_id)
         if stream_error is not None:
             await send_error(
                 f"Failed to process message: {stream_error}", "PROCESSING_ERROR"
+            )
+        if not finalized:
+            await send_json(
+                {
+                    "type": "end",
+                    "data": "",
+                    "streaming": False,
+                    "message_id": client_message_id,
+                }
             )
 
     async def get_chat_sessions(

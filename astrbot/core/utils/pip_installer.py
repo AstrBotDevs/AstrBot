@@ -17,6 +17,7 @@ import threading
 from collections import deque
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
+from typing import NotRequired, TypedDict
 from urllib.parse import urlparse
 
 from astrbot.core.utils.astrbot_path import get_astrbot_site_packages_path
@@ -55,6 +56,14 @@ _SENSITIVE_PIP_VALUE_KEYS = frozenset(
 _MAX_PIP_OUTPUT_LINES = 200
 _MAX_PIP_LINE_BYTES = 128 * 1024
 _DEFAULT_INSTALL_TIMEOUT_SECONDS = 600
+
+
+class _SubprocessKwargs(TypedDict):
+    stdout: int
+    stderr: int
+    env: dict[str, str] | None
+    creationflags: NotRequired[int]
+    start_new_session: NotRequired[bool]
 
 
 class DependencyConflictError(Exception):
@@ -191,7 +200,7 @@ async def _run_subprocess_streaming(
     Returns:
         Tuple of the process exit code and the bounded tail of decoded output lines.
     """
-    subprocess_kwargs: dict[str, object] = {
+    subprocess_kwargs: _SubprocessKwargs = {
         "stdout": asyncio.subprocess.PIPE,
         "stderr": asyncio.subprocess.STDOUT,
         "env": dict(env) if env is not None else None,

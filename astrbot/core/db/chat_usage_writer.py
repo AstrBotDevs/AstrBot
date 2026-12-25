@@ -58,7 +58,7 @@ class ChatUsageWriter:
                 for _ in range(min(BATCH_SIZE, self._queue.qsize()))
             ]
             try:
-                async with self._db.get_db() as session, session.begin():
+                async with self._db.write_transaction() as session:
                     await session.execute(
                         insert(ChatRequestStat.__table__),
                         [record.model_dump(exclude={"id"}) for record in batch],
