@@ -118,11 +118,17 @@ class SubAgentService:
             raise ValueError("Subagent tools require an explicit parent agent session")
         if active_event_registry.get_background_stop_signal(context.event).is_set():
             raise ValueError("Cannot use subagents after the session was stopped")
-        previous = self._callers.get(context.subagent_scope)
+        scope = AgentScope.from_event(
+            context.subagent_scope.umo,
+            context.subagent_scope.conversation_id,
+            context.event,
+            context.permissions,
+        )
+        previous = self._callers.get(scope)
         caller = AgentCaller(
             context.context,
             context.event,
-            context.subagent_scope,
+            scope,
             context.delegable_tools,
             context,
             limits=previous.limits if previous is not None else {},

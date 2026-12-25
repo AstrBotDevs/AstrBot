@@ -1,12 +1,22 @@
 import asyncio
+import copy
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from astrbot.core.agent.runtime import AgentSessionRef, InputReceipt, TurnResult
+from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.agent.runtime import (
+    AgentPermissions,
+    AgentRole,
+    AgentSessionRef,
+    InputReceipt,
+    TurnResult,
+)
+from astrbot.core.agent.tool import ToolSet
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
+from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.main_agent import subagent
 from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.astr_agent_runtime.subagents.store import AgentState, SubAgentStore
@@ -451,3 +461,154 @@ async def test_idle_result_runs_through_pipeline_once_and_commits_to_parent(
         await asyncio.gather(
             dispatcher, *list(bus._pending_tasks), return_exceptions=True
         )
+
+
+async def _enter_group_member(env, sender: str, role: AgentRole):
+    event = copy.copy(env.event)
+    event.message_obj = copy.deepcopy(env.event.message_obj)
+    event.message_obj.sender.user_id = sender
+    event.role = role.value
+    wrapper = ContextWrapper(
+        context=AstrAgentContext(
+            context=env.context,
+            event=event,
+            permissions=AgentPermissions(role),
+            plugin_tools=env.root.plugin_tools,
+            plugin_skills=[],
+            agent_session=env.root.agent_session,
+            _runtime=env.native,
+        )
+    )
+    await subagent.begin_main_agent(
+        wrapper, conversation_id=env.conversation.cid, tools=ToolSet()
+    )
+    return wrapper
+
+
+def _allow_group_admins(env, *senders: str) -> None:
+    original = env.context.get_config
+
+    def get_config(**kwargs):
+        profile = original(**kwargs)
+        profile["admins_id"] = list(senders)
+        return profile
+
+    env.context.get_config = get_config
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("environment", ["test:GroupMessage:room"], indirect=True)
+async def test_group_subagent_result_steers_with_origin_caller_when_admin_speaks(
+    environment,
+):
+    env = environment
+    env.event.role = "member"
+    env.root.permissions = AgentPermissions(AgentRole.MEMBER)
+    env.memory.release = asyncio.Event()
+    agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "Member result"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.memory.started.get(), 1)
+    admin = await _enter_group_member(env, "bob", AgentRole.ADMIN)
+
+    parent = await env.native.open_session(
+        env.scope.umo, session_id=env.scope.conversation_id
+    )
+    receipt = InputReceipt()
+    submitted = asyncio.Event()
+    captured = []
+
+    def steer(input):
+        captured.append(input)
+        submitted.set()
+        return receipt
+
+    async def settled():
+        parent.active_turn = None
+        return TurnResult()
+
+    parent.active_turn = SimpleNamespace(
+        steer=steer,
+        result=settled,
+        input=SimpleNamespace(event=admin.context.event),
+    )
+    env.memory.release.set()
+    await asyncio.wait_for(submitted.wait(), 2)
+    assert captured[0].event.get_sender_id() == "alice"
+    assert captured[0].permissions.role == AgentRole.MEMBER
+    receipt.resolve(True)
+    await asyncio.gather(*list(env.service.delivery._notifications.values()))
+    assert env.store.get(agent["agent_id"], env.scope).current.delivery == "committed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("environment", ["test:GroupMessage:room"], indirect=True)
+async def test_group_subagent_wakeup_keeps_origin_sender_and_role_when_admin_speaks(
+    environment,
+):
+    env = environment
+    _allow_group_admins(env, "alice", "bob")
+    env.event.role = "member"
+    env.root.permissions = AgentPermissions(AgentRole.MEMBER)
+    env.memory.release = asyncio.Event()
+    agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "Member result"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.memory.started.get(), 1)
+    await _enter_group_member(env, "bob", AgentRole.ADMIN)
+
+    env.memory.release.set()
+    await asyncio.wait_for(env.service._workers[agent["agent_id"]], 2)
+    await asyncio.gather(*list(env.service.delivery._notifications.values()))
+    event = env.context.get_event_queue().get_nowait()
+    assert event.get_sender_id() == "alice"
+    assert event.role == "member"
+    assert "Member result" in event.message_str
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("environment", ["test:GroupMessage:room"], indirect=True)
+async def test_restart_keeps_group_subagent_identities_and_results_separate(
+    environment,
+):
+    env = environment
+    _allow_group_admins(env, "alice", "bob")
+    env.event.role = "admin"
+    env.root.permissions = AgentPermissions(AgentRole.ADMIN)
+    admin_agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "Admin result"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.service._workers[admin_agent["agent_id"]], 2)
+    await asyncio.gather(*list(env.service.delivery._notifications.values()))
+    while not env.context.get_event_queue().empty():
+        env.context.get_event_queue().get_nowait()
+
+    member = await _enter_group_member(env, "bob", AgentRole.MEMBER)
+    member_agent = await env.service.spawn(
+        member.context, [{"type": "plain", "text": "Member result"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.service._workers[member_agent["agent_id"]], 2)
+    await env.service.close()
+    while not env.context.get_event_queue().empty():
+        env.context.get_event_queue().get_nowait()
+
+    restarted = SubAgentService(SubAgentStore(env.db), {"memory": env.memory})
+    native = AstrAgentRuntime(
+        env.context, agent_configs=env.agent_configs, subagents=restarted
+    )
+    restarted.runtimes["astrbot"] = native
+    env.root.runtime = native
+    await restarted.start(env.context)
+    await asyncio.gather(*list(restarted.delivery._notifications.values()))
+    events = []
+    while not env.context.get_event_queue().empty():
+        events.append(env.context.get_event_queue().get_nowait())
+    assert len(events) == 2
+    by_sender = {event.get_sender_id(): event for event in events}
+    assert set(by_sender) == {"alice", "bob"}
+    assert by_sender["alice"].role == "admin"
+    assert by_sender["bob"].role == "member"
+    assert "Admin result" in by_sender["alice"].message_str
+    assert "Member result" not in by_sender["alice"].message_str
+    assert "Member result" in by_sender["bob"].message_str
+    assert "Admin result" not in by_sender["bob"].message_str

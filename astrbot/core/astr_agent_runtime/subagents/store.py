@@ -15,6 +15,7 @@ from .messages import format_agent_messages
 
 if TYPE_CHECKING:
     from astrbot.core.db import BaseDatabase
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,35 @@ class AgentScope:
 
     umo: str
     conversation_id: str
+    sender_id: str = ""
+    is_admin: bool = False
+
+    @classmethod
+    def from_event(
+        cls,
+        umo: str,
+        conversation_id: str,
+        event: AstrMessageEvent,
+        permissions: AgentPermissions | None = None,
+    ) -> AgentScope:
+        """Capture the initiating sender and effective role as the ownership boundary.
+
+        Args:
+            umo: Main conversation message source.
+            conversation_id: Main conversation ID.
+            event: Input that initiated the delegated work.
+            permissions: Captured authorization, or the event's effective role.
+
+        Returns:
+            A scope isolating this initiator and role.
+        """
+        resolved = permissions or AgentPermissions.from_event(event)
+        return cls(
+            umo=umo,
+            conversation_id=conversation_id,
+            sender_id=str(event.get_sender_id()),
+            is_admin=resolved.is_admin,
+        )
 
 
 class AgentState(str, Enum):
@@ -143,13 +173,17 @@ class SubAgentStore:
         for row in await self.db.get_preferences(scope="subagent_session"):
             try:
                 data = row.value
-                scope = AgentScope(
-                    data["scope"]["umo"], data["scope"]["conversation_id"]
-                )
+                scope_data = data["scope"]
                 owner = dict(data["owner"])
                 if "sender_id" not in owner:
                     # Older records stored the wakeup sender in the ownership scope.
-                    owner["sender_id"] = data["scope"]["sender_id"]
+                    owner["sender_id"] = scope_data["sender_id"]
+                scope = AgentScope(
+                    scope_data["umo"],
+                    scope_data["conversation_id"],
+                    str(scope_data.get("sender_id", owner["sender_id"])),
+                    bool(scope_data.get("is_admin", owner.get("was_admin", False))),
+                )
                 if row.scope_id != scope.umo or row.key != data["agent_id"]:
                     raise ValueError(
                         "Agent session storage key does not match its owner"

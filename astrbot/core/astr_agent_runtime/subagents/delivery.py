@@ -217,7 +217,7 @@ class AgentResultDelivery:
                         continue
                     await active.result()
                     continue
-                event = self._wakeup_event(scope, parent, prompt)
+                event = self._wakeup_event(scope, parent, prompt, records[0][0].owner)
                 await context.get_event_queue().put(event)
                 queued = True
                 return
@@ -232,6 +232,7 @@ class AgentResultDelivery:
         scope: AgentScope,
         parent: AgentSessionRef,
         prompt: str,
+        owner: dict,
     ) -> AgentWakeupEvent:
         """Preserve the caller's transport and authorization for a targeted parent turn.
 
@@ -239,6 +240,7 @@ class AgentResultDelivery:
             scope: Original message source and caller ownership.
             parent: Exact runtime conversation receiving the queued turn.
             prompt: Complete result input, including durable receipt markers.
+            owner: Snapshot of the initiating sender for this delivery batch.
 
         Returns:
             An ordinary pipeline event with an explicit parent session.
@@ -256,7 +258,6 @@ class AgentResultDelivery:
             raise ValueError(
                 f"Platform adapter {session.platform_id!r} not found for agent wakeup"
             )
-        agent = self.store.list(scope)[0]
         event = AgentWakeupEvent(
             context=context,
             session=session,
@@ -268,12 +269,17 @@ class AgentResultDelivery:
         )
         event.set_extra(
             "_subagent_wakeup",
-            [scope.umo, scope.conversation_id],
+            [
+                scope.umo,
+                scope.conversation_id,
+                scope.sender_id,
+                scope.is_admin,
+            ],
         )
-        event.message_obj.sender.user_id = agent.owner["sender_id"]
-        event.message_obj.sender.nickname = agent.owner.get("sender_name")
+        event.message_obj.sender.user_id = scope.sender_id
+        event.message_obj.sender.nickname = owner.get("sender_name")
         event.plugins_name = copy.copy(
-            caller.event.plugins_name if caller else agent.owner.get("plugins_name")
+            caller.event.plugins_name if caller else owner.get("plugins_name")
         )
         if caller:
             event.set_extra(
@@ -286,16 +292,16 @@ class AgentResultDelivery:
             )
             event.message_obj.sender = copy.copy(caller.event.message_obj.sender)
             event.message_obj.group = copy.copy(caller.event.message_obj.group)
-        elif agent.owner.get("group_id"):
+        elif owner.get("group_id"):
             from astrbot.core.platform.astrbot_message import Group
 
-            event.message_obj.group = Group(group_id=agent.owner["group_id"])
+            event.message_obj.group = Group(group_id=owner["group_id"])
         config = context.get_config(umo=scope.umo)
         if (
             caller.event.role == "admin"
             and caller.event.get_extra("_api_key_allow_admin_role") is not False
             if caller
-            else agent.owner.get("was_admin")
+            else owner.get("was_admin")
         ) and event.get_sender_id() in [
             str(item) for item in config.get("admins_id", [])
         ]:
