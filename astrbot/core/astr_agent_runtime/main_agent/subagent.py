@@ -7,6 +7,7 @@ from html import escape
 from typing import TYPE_CHECKING
 
 from astrbot import logger
+from astrbot.core.agent.runtime import AgentPermissions
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.astr_agent_runtime.subagents.caller import AgentCaller
 from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
@@ -92,6 +93,10 @@ async def apply_subagents(
             wakeup[2],
             wakeup[3],
         )
+        if wakeup[3] != AgentPermissions.from_event(event).is_admin:
+            # Never let a turn run with different permissions than its encoded scope.
+            event.stop_event()
+            return False
         if not await service.delivery.consume_wakeup(
             scope, parent, json.dumps(req.contexts, ensure_ascii=False)
         ):

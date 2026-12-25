@@ -12,7 +12,11 @@ from astrbot.core.agent.runtime import AgentPermissions, AgentRole
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.main_agent import subagent
-from astrbot.core.astr_agent_runtime.subagents.store import AgentState
+from astrbot.core.astr_agent_runtime.subagents.store import (
+    AgentScope,
+    AgentState,
+    SubAgentStore,
+)
 from astrbot.core.astr_agent_runtime.tools.subagent import (
     CancelAgentTool,
     ListAgentsTool,
@@ -99,6 +103,40 @@ async def test_same_agent_inputs_are_serial_and_wait_timeout_does_not_cancel(
         "Second",
     ]
     assert len(env.store.get(agent["agent_id"], env.scope).turns) == 2
+
+
+@pytest.mark.asyncio
+async def test_legacy_load_keeps_neutral_scope_instead_of_last_sender(environment):
+    """Finding 4: mutable legacy owner metadata must not reassign ownership."""
+    env = environment
+    agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "Legacy"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.service._workers[agent["agent_id"]], 2)
+    row = await env.db.get_preference(
+        "subagent_session", env.scope.umo, agent["agent_id"]
+    )
+    data = dict(row.value)
+    # Simulate a pre-upgrade record: scope has no sender/role, and the mutable
+    # owner metadata was overwritten by a follow-up from another sender.
+    data["scope"] = {
+        "umo": env.scope.umo,
+        "conversation_id": env.scope.conversation_id,
+    }
+    data["owner"] = {
+        **data["owner"],
+        "sender_id": "mallory",
+        "was_admin": True,
+    }
+    await env.db.insert_preference_or_update(
+        "subagent_session", env.scope.umo, agent["agent_id"], data
+    )
+    store = SubAgentStore(env.db)
+    await store.load()
+    restored = store.agents[agent["agent_id"]]
+    assert restored.scope == AgentScope(env.scope.umo, env.scope.conversation_id)
+    assert restored.scope.sender_id == ""
+    assert restored.scope.is_admin is False
 
 
 @pytest.mark.asyncio
@@ -212,15 +250,15 @@ async def test_group_members_isolate_agents_and_keep_queued_callers(environment)
         carol.context, [{"type": "plain", "text": "Carol"}], runtime="memory"
     )
     await asyncio.wait_for(env.memory.started.get(), 1)
-    assert [
-        item["agent_id"] for item in env.service.list(bob.context)
-    ] == [bob_agent["agent_id"]]
-    assert [
-        item["agent_id"] for item in env.service.list(carol.context)
-    ] == [carol_agent["agent_id"]]
-    assert [
-        item["agent_id"] for item in env.service.list(env.root)
-    ] == [agent["agent_id"]]
+    assert [item["agent_id"] for item in env.service.list(bob.context)] == [
+        bob_agent["agent_id"]
+    ]
+    assert [item["agent_id"] for item in env.service.list(carol.context)] == [
+        carol_agent["agent_id"]
+    ]
+    assert [item["agent_id"] for item in env.service.list(env.root)] == [
+        agent["agent_id"]
+    ]
 
     # A later read must not replace the caller of already queued input.
     env.service.list(env.root)

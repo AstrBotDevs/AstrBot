@@ -178,12 +178,24 @@ class SubAgentStore:
                 if "sender_id" not in owner:
                     # Older records stored the wakeup sender in the ownership scope.
                     owner["sender_id"] = scope_data["sender_id"]
-                scope = AgentScope(
-                    scope_data["umo"],
-                    scope_data["conversation_id"],
-                    str(scope_data.get("sender_id", owner["sender_id"])),
-                    bool(scope_data.get("is_admin", owner.get("was_admin", False))),
-                )
+                if "sender_id" in scope_data:
+                    # Upgraded records captured the immutable initiating identity.
+                    scope = AgentScope(
+                        scope_data["umo"],
+                        scope_data["conversation_id"],
+                        str(scope_data["sender_id"]),
+                        bool(scope_data.get("is_admin", False)),
+                    )
+                else:
+                    # Pre-upgrade records kept mutable delivery-owner metadata:
+                    # any follow-up sender overwrote owner.sender_id/was_admin, so
+                    # the original initiator cannot be recovered. Preserve the
+                    # legacy conversation-level boundary with a neutral scope that
+                    # matches nothing new instead of trusting the last sender.
+                    scope = AgentScope(
+                        scope_data["umo"],
+                        scope_data["conversation_id"],
+                    )
                 if row.scope_id != scope.umo or row.key != data["agent_id"]:
                     raise ValueError(
                         "Agent session storage key does not match its owner"

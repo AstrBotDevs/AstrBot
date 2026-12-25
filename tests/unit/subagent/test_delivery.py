@@ -19,7 +19,11 @@ from astrbot.core.astr_agent_runtime import AstrAgentRuntime
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.main_agent import subagent
 from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
-from astrbot.core.astr_agent_runtime.subagents.store import AgentState, SubAgentStore
+from astrbot.core.astr_agent_runtime.subagents.store import (
+    AgentScope,
+    AgentState,
+    SubAgentStore,
+)
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.utils.active_event_registry import active_event_registry
 
@@ -514,31 +518,29 @@ async def test_group_subagent_result_steers_with_origin_caller_when_admin_speaks
     parent = await env.native.open_session(
         env.scope.umo, session_id=env.scope.conversation_id
     )
-    receipt = InputReceipt()
-    submitted = asyncio.Event()
-    captured = []
-
-    def steer(input):
-        captured.append(input)
-        submitted.set()
-        return receipt
+    release = asyncio.Event()
 
     async def settled():
+        await release.wait()
         parent.active_turn = None
         return TurnResult()
 
     parent.active_turn = SimpleNamespace(
-        steer=steer,
+        steer=MagicMock(side_effect=AssertionError("Steered into another sender")),
         result=settled,
         input=SimpleNamespace(event=admin.context.event),
     )
     env.memory.release.set()
-    await asyncio.wait_for(submitted.wait(), 2)
-    assert captured[0].event.get_sender_id() == "alice"
-    assert captured[0].permissions.role == AgentRole.MEMBER
-    receipt.resolve(True)
+    await asyncio.wait_for(env.service._workers[agent["agent_id"]], 2)
+    release.set()
     await asyncio.gather(*list(env.service.delivery._notifications.values()))
-    assert env.store.get(agent["agent_id"], env.scope).current.delivery == "committed"
+    # The admin's turn belongs to another sender, so the result waits on a
+    # wakeup for its owner instead of steering into the admin's turn.
+    event = env.context.get_event_queue().get_nowait()
+    assert event.get_sender_id() == "alice"
+    assert event.role == "member"
+    assert "Member result" in event.message_str
+    assert env.store.get(agent["agent_id"], env.scope).current.delivery == "pending"
 
 
 @pytest.mark.asyncio
@@ -612,3 +614,116 @@ async def test_restart_keeps_group_subagent_identities_and_results_separate(
     assert "Member result" not in by_sender["alice"].message_str
     assert "Member result" in by_sender["bob"].message_str
     assert "Admin result" not in by_sender["bob"].message_str
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("environment", ["test:GroupMessage:room"], indirect=True)
+async def test_same_role_result_waits_for_owner_instead_of_steering_other_sender(
+    environment,
+):
+    """Finding 1: a result must not enter another sender's active turn."""
+    env = environment
+    env.event.role = "member"
+    env.root.permissions = AgentPermissions(AgentRole.MEMBER)
+    env.memory.release = asyncio.Event()
+    agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "Alice result"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.memory.started.get(), 1)
+    other = await _enter_group_member(env, "bob", AgentRole.MEMBER)
+
+    parent = await env.native.open_session(
+        env.scope.umo, session_id=env.scope.conversation_id
+    )
+    release = asyncio.Event()
+
+    async def settled():
+        await release.wait()
+        parent.active_turn = None
+        return TurnResult()
+
+    parent.active_turn = SimpleNamespace(
+        steer=MagicMock(side_effect=AssertionError("Steered into another sender")),
+        result=settled,
+        input=SimpleNamespace(event=other.context.event),
+    )
+    env.memory.release.set()
+    await asyncio.wait_for(env.service._workers[agent["agent_id"]], 2)
+    release.set()
+    await asyncio.gather(*list(env.service.delivery._notifications.values()))
+    event = env.context.get_event_queue().get_nowait()
+    assert event.get_sender_id() == "alice"
+    assert "Alice result" in event.message_str
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("environment", ["test:GroupMessage:room"], indirect=True)
+async def test_wakeup_rejects_role_mismatch_before_consuming(environment):
+    """Finding 2: a wakeup whose role flag differs from the event's role is rejected."""
+    env = environment
+    env.event.role = "admin"
+    env.root.permissions = AgentPermissions(AgentRole.ADMIN)
+    agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "Admin result"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.service._workers[agent["agent_id"]], 2)
+    await asyncio.gather(*list(env.service.delivery._notifications.values()))
+    wakeup = env.context.get_event_queue().get_nowait()
+    assert wakeup.get_extra("_subagent_wakeup")[3] is True
+    assert wakeup.role == "admin"
+
+    # A downgraded member-role turn must not consume an admin-scope wakeup.
+    wakeup.role = "member"
+    wakeup.set_extra("_api_key_allow_admin_role", None)
+    request = ProviderRequest(conversation=env.conversation)
+    assert not await subagent.apply_subagents(
+        request, env.context, wakeup, runtime=env.native
+    )
+    admin_scope = AgentScope(env.scope.umo, env.scope.conversation_id, "alice", True)
+    assert env.store.get(agent["agent_id"], admin_scope).current.delivery == "pending"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("environment", ["test:GroupMessage:room"], indirect=True)
+async def test_wakeup_restores_api_key_admin_role_without_admins_id(environment):
+    """Finding 3: API-key admin authorization survives wakeup without admins_id."""
+    env = environment
+    env.event.role = "admin"
+    env.event.set_extra("_api_key_allow_admin_role", True)
+    env.root.permissions = AgentPermissions(AgentRole.ADMIN)
+    env.memory.release = asyncio.Event()
+    agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "API-key admin result"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.memory.started.get(), 1)
+    await _enter_group_member(env, "bob", AgentRole.MEMBER)
+    env.memory.release.set()
+    await asyncio.wait_for(env.service._workers[agent["agent_id"]], 2)
+    await asyncio.gather(*list(env.service.delivery._notifications.values()))
+    event = env.context.get_event_queue().get_nowait()
+    assert event.get_sender_id() == "alice"
+    assert event.role == "admin"
+    assert "API-key admin result" in event.message_str
+
+
+@pytest.mark.asyncio
+async def test_caller_records_are_pruned_and_cleared_on_shutdown(environment):
+    """Finding 5: caller entries do not accumulate per sender/role scope."""
+    env = environment
+    env.event.role = "member"
+    env.root.permissions = AgentPermissions(AgentRole.MEMBER)
+    agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "Prune me"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.service._workers[agent["agent_id"]], 2)
+    await asyncio.gather(*list(env.service.delivery._notifications.values()))
+    assert env.scope in env.service._callers
+    # A scope with no agents, deliveries, or executions is pruned on next use.
+    other = await _enter_group_member(env, "bob", AgentRole.MEMBER)
+    assert other.context.subagent_scope in env.service._callers
+    env.service._prune_callers()
+    assert other.context.subagent_scope not in env.service._callers
+    assert env.scope in env.service._callers
+    await env.service.close()
+    assert not env.service._callers
+    assert not env.service._task_callers

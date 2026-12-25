@@ -133,8 +133,32 @@ class SubAgentService:
             context,
             limits=previous.limits if previous is not None else {},
         )
+        self._prune_callers()
         self._callers[caller.scope] = caller
         return caller
+
+    def _prune_callers(self) -> None:
+        """Drop caller records that no agent, delivery, or execution still needs.
+
+        Each distinct sender/role scope keeps its event and context alive while
+        stored; without pruning, group membership churn grows memory forever.
+        """
+        if self._closing:
+            return
+        for scope in list(self._callers):
+            if self._scope_in_use(scope):
+                continue
+            self._callers.pop(scope, None)
+
+    def _scope_in_use(self, scope: AgentScope) -> bool:
+        """Whether any stored agent, delivery task, or active execution needs this scope."""
+        if any(agent.scope == scope for agent in self.store.agents.values()):
+            return True
+        if any(key[0] == scope for key in self.delivery._notifications):
+            return True
+        if any(caller.scope == scope for caller in self._task_callers.values()):
+            return True
+        return False
 
     async def spawn(
         self,
@@ -690,6 +714,7 @@ class SubAgentService:
                 await self.store.save(agent)
             elif any(item.state == AgentState.PENDING for item in agent.turns):
                 self._schedule(agent, self._callers.get(agent.scope, caller))
+            self._prune_callers()
 
     async def close(self) -> None:
         """Stop active executions, flush records, then close agent runtime resources."""
@@ -710,3 +735,5 @@ class SubAgentService:
             await self.store.save(agent)
         for runtime in self.runtimes.values():
             await runtime.close()
+        self._callers.clear()
+        self._task_callers.clear()

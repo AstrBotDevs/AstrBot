@@ -22,6 +22,7 @@ from astrbot.core.utils.active_event_registry import active_event_registry
 from .store import AgentScope, DeliveryStage
 
 if TYPE_CHECKING:
+    from astrbot.core.agent.runtime import AgentTurn
     from astrbot.core.star.context import Context
 
     from .caller import AgentCaller
@@ -195,7 +196,7 @@ class AgentResultDelivery:
                     + json.dumps(batch, ensure_ascii=False)
                     + "\n</system_reminder>"
                 )
-                if active is not None:
+                if active is not None and self._owns_active_turn(scope, active):
                     receipt = (
                         active.steer(
                             AgentInput(
@@ -217,6 +218,10 @@ class AgentResultDelivery:
                         continue
                     await active.result()
                     continue
+                if active is not None:
+                    # Another initiator owns this turn; results wait on their own wakeup.
+                    await active.result()
+                    continue
                 event = self._wakeup_event(scope, parent, prompt, records[0][0].owner)
                 await context.get_event_queue().put(event)
                 queued = True
@@ -226,6 +231,27 @@ class AgentResultDelivery:
         finally:
             if not queued:
                 self._notifications.pop((scope, parent), None)
+
+    def _owns_active_turn(self, scope: AgentScope, active: AgentTurn) -> bool:
+        """Whether the active turn was initiated by this scope's sender and role.
+
+        A shared parent session can host turns from different group senders with
+        compatible permissions; steering must never enter another sender's turn.
+
+        Args:
+            scope: Ownership of the results being delivered.
+            active: Turn currently running on the parent session.
+
+        Returns:
+            True only when the turn's initiating sender and role match the scope.
+        """
+        permissions = getattr(
+            active.input, "permissions", None
+        ) or AgentPermissions.from_event(active.input.event)
+        return (
+            str(active.input.event.get_sender_id()) == scope.sender_id
+            and permissions.is_admin == scope.is_admin
+        )
 
     def _wakeup_event(
         self,
@@ -296,15 +322,19 @@ class AgentResultDelivery:
             from astrbot.core.platform.astrbot_message import Group
 
             event.message_obj.group = Group(group_id=owner["group_id"])
-        config = context.get_config(umo=scope.umo)
-        if (
-            caller.event.role == "admin"
-            and caller.event.get_extra("_api_key_allow_admin_role") is not False
+        # Restore the captured effective role; AgentPermissions.from_event honors
+        # the API-key admin restriction, so admins_id is not required for a match.
+        permissions = (
+            caller.agent_context.permissions
+            or AgentPermissions.from_event(caller.event)
             if caller
-            else owner.get("was_admin")
-        ) and event.get_sender_id() in [
-            str(item) for item in config.get("admins_id", [])
-        ]:
+            else None
+        )
+        if (
+            permissions.is_admin
+            if permissions is not None
+            else bool(owner.get("was_admin"))
+        ):
             event.role = "admin"
         return event
 
