@@ -1,4 +1,4 @@
-![AstrBot – 在任意聊天工具中，打造你想要的 AI Agent。](docs/public/images/astrbot-banner-zh-TW.webp)
+![AstrBot – 在聊天工具中打造你想要的 AI Agent。](docs/public/images/astrbot-banner-zh-TW.webp)
 
 <div align="center">
 
