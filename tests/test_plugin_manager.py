@@ -3482,6 +3482,16 @@ async def test_uninstall_plugin_handles_disabled_plugin_with_plugin_id(
 
 
 @pytest.mark.asyncio
+async def test_uninstall_failed_plugin_rejects_nested_path(plugin_manager_pm):
+    pm = plugin_manager_pm
+    name = "other_plugin/nested"
+    pm.failed_plugin_dict[name] = {"error": "Import failed"}
+    with pytest.raises(ValueError):
+        await pm.uninstall_failed_plugin(name)
+    assert name in pm.failed_plugin_dict
+
+
+@pytest.mark.asyncio
 async def test_uninstall_failed_plugin_passes_plugin_id_from_record(
     plugin_manager_pm: PluginManager, monkeypatch
 ):

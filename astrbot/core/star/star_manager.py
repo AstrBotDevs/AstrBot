@@ -2379,12 +2379,19 @@ class PluginManager:
                     format_plugin_error("reserved_plugin_cannot_uninstall"),
                 )
 
-            self._cleanup_plugin_state(dir_name)
+            # Only remove a direct child. Do not resolve a final symlink to its target.
+            plugin_root = Path(self.plugin_store_path).absolute()
+            plugin_path = os.path.abspath(plugin_root / dir_name)
+            if (
+                not plugin_path.startswith(f"{plugin_root}{os.sep}")
+                or Path(plugin_path).name != dir_name
+            ):
+                raise ValueError("Invalid plugin directory name")
 
-            plugin_path = Path(self.plugin_store_path) / dir_name
+            self._cleanup_plugin_state(dir_name)
             try:
-                plugin_path.lstat()
-                remove_dir(str(plugin_path))
+                Path(plugin_path).lstat()
+                remove_dir(plugin_path)
             except FileNotFoundError:
                 logger.debug(
                     "The plugin directory does not exist, indicating a partial "
