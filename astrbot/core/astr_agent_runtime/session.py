@@ -215,7 +215,7 @@ class NativeAgentSession(AgentSession):
 
         Args:
             history: Canonical messages produced by the shared history policy.
-            token_usage: Latest context token usage, or None when unknown.
+            token_usage: Latest context token usage, or zero when unknown.
         """
         await self.runtime.context.conversation_manager.update_conversation(
             self.umo, self.id, history=history, token_usage=token_usage
@@ -284,7 +284,8 @@ class NativeAgentSession(AgentSession):
             runner._resolve_unconsumed_follow_ups()
             for ticket, receipt in self._steering:
                 if not receipt.done():
-                    receipt.resolve(saved and ticket.consumed)
+                    # The event writer flushes each steer before it is marked consumed.
+                    receipt.resolve(ticket.consumed and (saved or writer is not None))
             self._steering.clear()
             if self.is_main:
                 if self.runtime._active_main.get(self.umo) is turn:

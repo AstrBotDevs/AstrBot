@@ -1,6 +1,8 @@
 """Misskey 平台适配器通用工具函数"""
 
+import re
 from typing import Any
+from urllib.parse import urlsplit
 
 from deprecated import deprecated
 
@@ -31,50 +33,6 @@ class FileIDExtractor:
                 continue
 
         return None
-
-
-class MessagePayloadBuilder:
-    """构建不同类型消息负载的帮助类（无状态）。"""
-
-    @staticmethod
-    def build_chat_payload(
-        user_id: str,
-        text: str | None,
-        file_id: str | None = None,
-    ) -> dict[str, Any]:
-        payload = {"toUserId": user_id}
-        if text:
-            payload["text"] = text
-        if file_id:
-            payload["fileId"] = file_id
-        return payload
-
-    @staticmethod
-    def build_room_payload(
-        room_id: str,
-        text: str | None,
-        file_id: str | None = None,
-    ) -> dict[str, Any]:
-        payload = {"toRoomId": room_id}
-        if text:
-            payload["text"] = text
-        if file_id:
-            payload["fileId"] = file_id
-        return payload
-
-    @staticmethod
-    def build_note_payload(
-        text: str | None,
-        file_ids: list[str] | None = None,
-        **kwargs,
-    ) -> dict[str, Any]:
-        payload: dict[str, Any] = {}
-        if text:
-            payload["text"] = text
-        if file_ids:
-            payload["fileIds"] = file_ids
-        payload |= kwargs
-        return payload
 
 
 def serialize_message_chain(chain: list[Any]) -> tuple[str, bool]:
@@ -408,29 +366,137 @@ def create_base_message(
     return message
 
 
+_MFM_MENTION_TOKEN = re.compile(
+    r"@(?P<username>[A-Za-z0-9_.-]+)(?:@(?P<host>[A-Za-z0-9_.-]+))?",
+)
+_MFM_PROTECTED_TOKEN = re.compile(
+    r"```.*?```"
+    r"|`[^`\n]*`"
+    r"|<plain>.*?</plain>"
+    r"|!?\[[^\]\n]+\]\([^)\n]*\)"
+    r"|https?://[A-Za-z0-9_/:%#@$&?!~=+.,-]+",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _get_instance_host(instance_url: str) -> str:
+    value = instance_url.strip()
+    if not value:
+        return ""
+    if "://" not in value:
+        value = f"https://{value}"
+    return (urlsplit(value).hostname or "").rstrip(".").casefold()
+
+
+def find_bot_mention_spans(
+    raw_text: str,
+    bot_username: str,
+    instance_url: str = "",
+) -> list[tuple[int, int]]:
+    """Find valid MFM account mentions that address the local bot.
+
+    MFM usernames and hosts may contain dots and hyphens. Trailing dots and
+    hyphens are left as plain text, and links or code spans take precedence
+    over mentions. A host-qualified mention only targets the bot when its host
+    matches ``instance_url``; mentions with another host are remote accounts.
+
+    Args:
+        raw_text: Note or chat message text in MFM.
+        bot_username: Local username of the bot (compared case-insensitively).
+        instance_url: Base URL of the bot's Misskey instance.
+
+    Returns:
+        Start and end offsets of matching mentions in ``raw_text``.
+    """
+    if not raw_text or not bot_username:
+        return []
+
+    bot_name = bot_username.casefold()
+    local_host = _get_instance_host(instance_url)
+    protected = [
+        (token.start(), token.end())
+        for token in _MFM_PROTECTED_TOKEN.finditer(raw_text)
+    ]
+    spans = []
+
+    for match in _MFM_MENTION_TOKEN.finditer(raw_text):
+        start = match.start()
+        if (
+            start > 0
+            and raw_text[start - 1].isascii()
+            and raw_text[start - 1].isalnum()
+        ):
+            continue
+        if any(start < end and start >= begin for begin, end in protected):
+            continue
+
+        username = match.group("username")
+        raw_host = match.group("host")
+        if raw_host is not None:
+            host = raw_host.rstrip(".-")
+            if (
+                not host
+                or host[0] in ".-"
+                or username[0] in ".-"
+                or username[-1] in ".-"
+            ):
+                continue
+            token_end = start + 1 + len(username) + 1 + len(host)
+            if (
+                username.casefold() == bot_name
+                and local_host
+                and host.casefold() == local_host
+            ):
+                spans.append((start, token_end))
+        else:
+            username = username.rstrip(".-")
+            if not username or username[0] in ".-":
+                continue
+            if username.casefold() == bot_name:
+                spans.append((start, start + 1 + len(username)))
+
+    return spans
+
+
 def process_at_mention(
     message: AstrBotMessage,
     raw_text: str,
     bot_username: str,
     bot_self_id: str,
+    instance_url: str = "",
 ) -> tuple[list[str], str]:
-    """处理@提及逻辑，返回消息部分列表和处理后的文本"""
+    """Convert valid MFM mentions of the bot into At message segments."""
     message_parts = []
 
     if not raw_text:
         return message_parts, ""
 
-    if bot_username and raw_text.startswith(f"@{bot_username}"):
-        at_mention = f"@{bot_username}"
+    matches = find_bot_mention_spans(raw_text, bot_username, instance_url)
+
+    if not matches:
+        message.message.append(Comp.Plain(raw_text))
+        message_parts.append(raw_text)
+        return message_parts, raw_text
+
+    text_start = 0
+    text_fragments = []
+    for start, end in matches:
+        text_fragment = raw_text[text_start:start]
+        if text_fragment:
+            message.message.append(Comp.Plain(text_fragment))
+            text_fragments.append(text_fragment)
         message.message.append(Comp.At(qq=bot_self_id))
-        remaining_text = raw_text[len(at_mention) :].strip()
-        if remaining_text:
-            message.message.append(Comp.Plain(remaining_text))
-            message_parts.append(remaining_text)
-        return message_parts, remaining_text
-    message.message.append(Comp.Plain(raw_text))
-    message_parts.append(raw_text)
-    return message_parts, raw_text
+        text_start = end
+
+    trailing_text = raw_text[text_start:]
+    if trailing_text:
+        message.message.append(Comp.Plain(trailing_text))
+        text_fragments.append(trailing_text)
+
+    processed_text = "".join(text_fragments)
+    if processed_text.strip():
+        message_parts.append(processed_text)
+    return message_parts, processed_text
 
 
 def cache_user_info(

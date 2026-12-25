@@ -184,11 +184,13 @@ class WakingCheckStage(Stage):
         handlers_parsed_params = {}  # 注册了指令的 handler
 
         # 将 plugins_name 设置到 event 中
-        disabled_plugins = effective_config.get("disabled_plugins", [])
+        disabled_plugins = set(effective_config.get("disabled_plugins") or ())
         enabled_plugins_name = effective_config.get("plugin_set", ["*"])
         if disabled_plugins:
             from astrbot.core.star.star import star_registry
 
+            allowed = set(enabled_plugins_name)
+            allow_all = "*" in allowed
             enabled_plugins_name = [
                 plugin.name
                 for plugin in star_registry
@@ -197,10 +199,7 @@ class WakingCheckStage(Stage):
                     plugin.reserved
                     or (
                         plugin.name not in disabled_plugins
-                        and (
-                            "*" in enabled_plugins_name
-                            or plugin.name in enabled_plugins_name
-                        )
+                        and (allow_all or plugin.name in allowed)
                     )
                 )
             ]
@@ -209,7 +208,7 @@ class WakingCheckStage(Stage):
             event.plugins_name = None
         else:
             event.plugins_name = enabled_plugins_name
-        logger.debug(f"enabled_plugins_name: {enabled_plugins_name}")
+        logger.debug("enabled_plugins_name: %s", enabled_plugins_name)
 
         for handler in star_handlers_registry.get_handlers_by_event_type(
             EventType.AdapterMessageEvent,

@@ -7,10 +7,11 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from deprecated import deprecated
 
-from astrbot.core import astrbot_config, logger, sp
+from astrbot.core import logger
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 from astrbot.core.db import BaseDatabase
 from astrbot.core.session_overrides import PROVIDER_PATHS, update_overrides
+from astrbot.core.storage import sp
 from astrbot.core.utils.error_redaction import safe_error
 
 from .entities import ProviderType
@@ -894,8 +895,9 @@ class ProviderManager:
                 await self.load_provider(provider_config)
 
             # 和配置文件保持同步
-            self.providers_config = astrbot_config["provider"]
-            self.provider_sources_config = astrbot_config.get("provider_sources", [])
+            config = self.acm.default_conf
+            self.providers_config = config["provider"]
+            self.provider_sources_config = config.get("provider_sources", [])
             config_ids = [provider["id"] for provider in self.providers_config]
             logger.info(f"providers in user's config: {config_ids}")
             for key in list(self.inst_map.keys()):
@@ -1065,7 +1067,7 @@ class ProviderManager:
                 raise
             config.save_config()
             # sync in-memory config for API queries (e.g., embedding provider list)
-            self.providers_config = astrbot_config["provider"]
+            self.providers_config = config["provider"]
 
     async def terminate(self) -> None:
         if self._mcp_init_task and not self._mcp_init_task.done():

@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import contextlib
 import json
 import sys
 from types import SimpleNamespace
@@ -12,7 +13,31 @@ from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.subagents.caller import DelegatedAgentInput
 from astrbot.core.astr_agent_runtime.subagents.store import AgentState
 from astrbot.core.message.components import Image
-from astrbot.core.provider.entities import LLMResponse
+from astrbot.core.provider.entities import LLMResponse, TokenUsage
+
+
+async def _wait_all(service, context, agent_id: str) -> dict:
+    while (worker := service._workers.get(agent_id)) is not None:
+        await worker
+    result = await service.wait(context, [agent_id], 0, "all")
+    assert not result["timed_out"], f"subagent {agent_id} did not finish: {result}"
+    return result
+
+
+async def _wait_for_event(event: asyncio.Event, worker: asyncio.Task | None) -> None:
+    if event.is_set():
+        return
+    if worker is None or worker.done():
+        raise AssertionError("subagent worker exited before reaching checkpoint")
+    event_task = asyncio.create_task(event.wait())
+    done, _ = await asyncio.wait(
+        {event_task, worker}, return_when=asyncio.FIRST_COMPLETED
+    )
+    if event_task not in done:
+        event_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await event_task
+        raise AssertionError("subagent worker exited before reaching checkpoint")
 
 
 @pytest.mark.asyncio
@@ -21,11 +46,11 @@ async def test_native_followup_preserves_internal_turn_boundaries_after_restore(
 ):
     """Reloading delegated history must not promote an internal notice to a turn."""
     env = environment
-    selected = await env.save_agent("worker", config={"compression": {"max_turns": 2}})
+    selected = await env.save_agent("worker")
     agent = await env.service.spawn(
         env.root, [{"type": "plain", "text": "Initial"}], config_id=selected.config_id
     )
-    await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    await _wait_all(env.service, env.root, agent["agent_id"])
     record = env.store.get(agent["agent_id"], env.scope)
     session = await env.native.open_session(
         env.scope.umo,
@@ -43,7 +68,7 @@ async def test_native_followup_preserves_internal_turn_boundaries_after_restore(
     await env.service.send(
         env.root, record.agent_id, [{"type": "plain", "text": "Continue"}]
     )
-    result = await env.service.wait(env.root, [record.agent_id], 2000, "all")
+    result = await _wait_all(env.service, env.root, record.agent_id)
     assert result["agents"][0]["state"] == "completed"
     restored = await env.native.open_session(
         env.scope.umo,
@@ -56,6 +81,22 @@ async def test_native_followup_preserves_internal_turn_boundaries_after_restore(
 
 
 @pytest.mark.asyncio
+async def test_native_followup_counts_new_input_beyond_reported_usage(environment):
+    env = environment
+    env.provider.provider_config["max_context_tokens"] = 10_000
+    env.provider.text_chat.return_value.usage = TokenUsage(input_other=8_200)
+    agent = await env.service.spawn(env.root, [{"type": "plain", "text": "Initial"}])
+    agent_id = agent["agent_id"]
+    await _wait_all(env.service, env.root, agent_id)
+
+    await env.service.send(env.root, agent_id, [{"type": "plain", "text": "Continue"}])
+    await _wait_all(env.service, env.root, agent_id)
+    contexts = env.provider.text_chat.await_args.kwargs["contexts"]
+    assert "Our previous history conversation summary" in str(contexts)
+    assert contexts[-1]["content"] == "Continue"
+
+
+@pytest.mark.asyncio
 async def test_native_subagent_journal_is_scoped_to_umo(environment):
     """Allow delegated restores within the UMO and keep them out of main listings."""
     env = environment
@@ -64,7 +105,7 @@ async def test_native_subagent_journal_is_scoped_to_umo(environment):
     agent = await env.service.spawn(
         env.root, [{"type": "plain", "text": "Private input"}]
     )
-    result = await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    result = await _wait_all(env.service, env.root, agent["agent_id"])
     assert result["agents"][0]["state"] == "completed"
     cid = agent["conversation_id"]
 
@@ -101,12 +142,14 @@ async def test_native_subagent_journal_is_scoped_to_umo(environment):
             "test:FriendMessage:bob", session_id=cid, options=options, input=request
         )
     profile = env.context.get_config()
-    profile["agent"]["config"]["persona"] = {"system_prompt": "Updated parent instructions"}
+    profile["agent"]["config"]["persona"] = {
+        "system_prompt": "Updated parent instructions"
+    }
     env.context.get_config = lambda **kwargs: profile
     await env.service.send(
         env.root, agent["agent_id"], [{"type": "plain", "text": "After reopening"}]
     )
-    result = await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    result = await _wait_all(env.service, env.root, agent["agent_id"])
     assert result["agents"][0]["state"] == "completed"
     contexts = str(env.provider.text_chat.call_args.kwargs["contexts"])
     assert "Private input" in contexts
@@ -167,7 +210,7 @@ async def test_native_explicit_images_and_files_are_ordered_and_private(
     result = await env.service.spawn(env.root, messages)
     agent = env.store.get(result["agent_id"], env.scope)
     messages[0]["text"] = "Changed"
-    await env.service.wait(env.root, [agent.agent_id], 2000, "all")
+    await _wait_all(env.service, env.root, agent.agent_id)
     history = await (
         await env.native.open_session(
             env.scope.umo,
@@ -187,7 +230,7 @@ async def test_native_explicit_images_and_files_are_ordered_and_private(
     other = await env.service.spawn(
         env.root, [{"type": "plain", "text": "Independent"}]
     )
-    await env.service.wait(env.root, [other["agent_id"]], 2000, "all")
+    await _wait_all(env.service, env.root, other["agent_id"])
     other_record = env.store.get(other["agent_id"], env.scope)
     assert other_record.conversation_id != agent.conversation_id
     assert "Analyze" not in str(
@@ -227,7 +270,7 @@ async def test_native_running_followup_is_text_and_does_not_create_another_promp
         LLMResponse(role="assistant", completion_text="Done"),
     ]
     agent = await env.service.spawn(env.root, [{"type": "plain", "text": "Initial"}])
-    await asyncio.wait_for(started.wait(), 2)
+    await _wait_for_event(started, env.service._workers.get(agent["agent_id"]))
     await env.service.send(
         env.root,
         agent["agent_id"],
@@ -237,7 +280,7 @@ async def test_native_running_followup_is_text_and_does_not_create_another_promp
     assert len(record.turns) == 2
     task = env.service._workers[record.agent_id]
     release.set()
-    await asyncio.wait_for(task, 3)
+    await task
     assert len(record.turns) == 1
     assert record.current.state == AgentState.COMPLETED
     assert env.provider.text_chat.await_count == 2
@@ -277,7 +320,7 @@ async def test_native_queued_image_keeps_its_label_and_precedes_later_text(
 
     env.provider.text_chat.side_effect = respond
     agent = await env.service.spawn(env.root, [{"type": "image", "url": images[0]}])
-    await asyncio.wait_for(started.wait(), 2)
+    await _wait_for_event(started, env.service._workers.get(agent["agent_id"]))
     await env.service.send(
         env.root,
         agent["agent_id"],
@@ -291,7 +334,7 @@ async def test_native_queued_image_keeps_its_label_and_precedes_later_text(
     )
     task = env.service._workers[agent["agent_id"]]
     release.set()
-    await asyncio.wait_for(task, 3)
+    await task
     assert len(calls) == 3
     prompts = [m["content"] for m in calls[1]["contexts"] if m["role"] == "user"]
     assert len(prompts) == 2
@@ -316,7 +359,7 @@ async def test_native_missing_followup_image_preserves_text_and_warns(
     )
     agent = await env.service.spawn(env.root, [{"type": "plain", "text": "Initial"}])
     agent_id = agent["agent_id"]
-    await env.service.wait(env.root, [agent_id], 2000, "all")
+    await _wait_all(env.service, env.root, agent_id)
     await env.service.send(
         env.root,
         agent_id,
@@ -325,7 +368,7 @@ async def test_native_missing_followup_image_preserves_text_and_warns(
             {"type": "plain", "text": "Compare"},
         ],
     )
-    await env.service.wait(env.root, [agent_id], 2000, "all")
+    await _wait_all(env.service, env.root, agent_id)
     result = await env.service.result(env.root, agent_id)
     assert result["state"] == "completed"
     assert "1 of 1 follow-up images could not be loaded" in result["result"]
@@ -358,7 +401,7 @@ async def test_native_cancel_keeps_only_complete_steps_and_resumes_without_repla
         LLMResponse(role="assistant", completion_text="Resumed"),
     ]
     agent = await env.service.spawn(env.root, [{"type": "plain", "text": "Initial"}])
-    await asyncio.wait_for(started.wait(), 2)
+    await _wait_for_event(started, env.service._workers.get(agent["agent_id"]))
     await env.service.cancel(env.root, agent["agent_id"])
     record = env.store.get(agent["agent_id"], env.scope)
     assert "in-flight" not in str(
@@ -373,7 +416,7 @@ async def test_native_cancel_keeps_only_complete_steps_and_resumes_without_repla
     await env.service.send(
         env.root, record.agent_id, [{"type": "plain", "text": "Continue"}]
     )
-    result = await env.service.wait(env.root, [record.agent_id], 2000, "all")
+    result = await _wait_all(env.service, env.root, record.agent_id)
     assert result["agents"][0]["result"] == "Resumed"
     assert "in-flight" not in str(
         env.provider.text_chat.call_args_list[-1].kwargs["contexts"]
@@ -410,14 +453,16 @@ async def test_native_tool_selection_preserves_guards_and_scope_restrictions(
     agent = await env.native.spawn_agent(
         env.root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
     )
-    await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    await _wait_all(env.service, env.root, agent["agent_id"])
     tools = create_runner.call_args.args[2].func_tool
     assert tools.names() == ["allowed"]
     assert isinstance(tools.get_tool("allowed"), _PermissionGuardedTool)
 
 
 @pytest.mark.asyncio
-async def test_skills_like_delegation_keeps_parent_runtime_tool(environment, monkeypatch):
+async def test_skills_like_delegation_keeps_parent_runtime_tool(
+    environment, monkeypatch
+):
     from astrbot.core.astr_agent_runtime import delegated_session
     from astrbot.core.astr_agent_runtime.execution import create_native_runner
     from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
@@ -454,7 +499,7 @@ async def test_skills_like_delegation_keeps_parent_runtime_tool(environment, mon
     agent = await env.native.spawn_agent(
         root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
     )
-    await env.service.wait(root, [agent["agent_id"]], 2000, "all")
+    await _wait_all(env.service, root, agent["agent_id"])
 
     worker_tools = create_worker_runner.call_args.args[2].func_tool
     assert worker_tools.get_tool(shell.name) is shell
@@ -478,7 +523,7 @@ async def test_expert_and_parent_tools_cannot_expand_core_plugin_contributions(
     agent = await env.native.spawn_agent(
         env.root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
     )
-    await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    await _wait_all(env.service, env.root, agent["agent_id"])
     assert create_runner.call_args.args[2].func_tool is None
 
 
@@ -487,9 +532,7 @@ async def test_expert_tool_declared_outside_parent_toolset_still_resolves(
     environment, monkeypatch
 ):
     env = environment
-    painter = FunctionTool(
-        name="generate_selfie", description="Selfie", parameters={}
-    )
+    painter = FunctionTool(name="generate_selfie", description="Selfie", parameters={})
     env.manager.func_list.append(painter)
     env.context.persona_manager.get_persona_v3_by_id.return_value = {
         "prompt": "Painter instructions",
@@ -506,7 +549,7 @@ async def test_expert_tool_declared_outside_parent_toolset_still_resolves(
     agent = await env.native.spawn_agent(
         env.root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
     )
-    await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    await _wait_all(env.service, env.root, agent["agent_id"])
     worker_tools = create_runner.call_args.args[2].func_tool
     assert worker_tools is not None
     assert painter.name in worker_tools.names()
@@ -519,9 +562,7 @@ async def test_expert_tool_disabled_after_parent_snapshot_is_not_exposed(
     env = environment
     # The parent-side snapshot is still active; the same-named tool in the
     # registry is disabled now.
-    snapshot = FunctionTool(
-        name="generate_selfie", description="Selfie", parameters={}
-    )
+    snapshot = FunctionTool(name="generate_selfie", description="Selfie", parameters={})
     disabled = FunctionTool(
         name="generate_selfie", description="Selfie", parameters={}, active=False
     )
@@ -540,7 +581,7 @@ async def test_expert_tool_disabled_after_parent_snapshot_is_not_exposed(
     agent = await env.native.spawn_agent(
         env.root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
     )
-    await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    await _wait_all(env.service, env.root, agent["agent_id"])
     assert create_runner.call_args.args[2].func_tool is None
 
 
@@ -582,7 +623,104 @@ async def test_expert_same_name_variant_keeps_parent_selected_tool(
     agent = await env.native.spawn_agent(
         env.root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
     )
-    await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    await _wait_all(env.service, env.root, agent["agent_id"])
     worker_tools = create_runner.call_args.args[2].func_tool
     assert worker_tools is not None
     assert worker_tools.get_tool("generate_image") is parent_tool
+
+
+@pytest.mark.asyncio
+async def test_main_agent_hooks_skip_subagent_and_keep_main_agent_hooks(monkeypatch):
+    """Subagent turns skip plugin hooks while clearing their own result; main-agent hooks still fire."""
+    from astrbot.core.agent.run_context import ContextWrapper
+    from astrbot.core.agent.runtime import AgentSessionRef
+    from astrbot.core.astr_agent_runtime.context import AstrAgentContext
+    from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
+    from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.star.context import Context
+    from astrbot.core.star.star_handler import EventType
+
+    ctx = MagicMock(spec=Context)
+    tool = FunctionTool(name="t", description="", parameters={})
+    req = SimpleNamespace(conversation=SimpleNamespace(cid="c1"), func_tool=None)
+    mock_call = AsyncMock()
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.hooks.call_event_hook", mock_call
+    )
+
+    sub_event = MagicMock(spec=AstrMessageEvent)
+    sub_ctx = SubAgentContext(
+        context=ctx,
+        event=sub_event,
+        agent_session=AgentSessionRef("astrbot", "child-1"),
+        is_subagent=True,
+    )
+    sub_run = ContextWrapper(context=sub_ctx)
+    sub_hooks = MainAgentHooks(req)
+    await sub_hooks.on_agent_begin(sub_run)
+    await sub_hooks.on_llm_response(sub_run, SimpleNamespace(reasoning_content="think"))
+    await sub_hooks.on_agent_done(sub_run, SimpleNamespace())
+    await sub_hooks.on_tool_start(sub_run, tool, {})
+    await sub_hooks.on_tool_end(sub_run, tool, {}, None)
+    assert mock_call.await_count == 0
+    sub_event.set_extra.assert_not_called()
+    sub_event.clear_result.assert_called_once()
+
+    main_event = MagicMock(spec=AstrMessageEvent)
+    main_ctx = AstrAgentContext(
+        context=ctx,
+        event=main_event,
+        agent_session=AgentSessionRef("astrbot", "main-1"),
+    )
+    main_run = ContextWrapper(context=main_ctx)
+    main_hooks = MainAgentHooks(req)
+    await main_hooks.on_agent_begin(main_run)
+    await main_hooks.on_llm_response(
+        main_run, SimpleNamespace(reasoning_content="think")
+    )
+    await main_hooks.on_agent_done(main_run, SimpleNamespace())
+    await main_hooks.on_tool_start(main_run, tool, {})
+    await main_hooks.on_tool_end(main_run, tool, {}, None)
+    fired = [call.args[1] for call in mock_call.await_args_list]
+    assert fired == [
+        EventType.OnAgentBeginEvent,
+        EventType.OnLLMResponseEvent,
+        EventType.OnAgentDoneEvent,
+        EventType.OnUsingLLMToolEvent,
+        EventType.OnLLMToolRespondEvent,
+    ]
+    main_event.set_extra.assert_called_once_with("_llm_reasoning_content", "think")
+    main_event.clear_result.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_delegated_subagent_isolates_event_result_from_parent(
+    environment, monkeypatch
+):
+    """Delegated workers get a shallow-copied event so clearing tool results cannot touch the parent."""
+    from astrbot.core.astr_agent_runtime import delegated_session
+    from astrbot.core.message.message_event_result import MessageEventResult
+
+    env = environment
+    parent_result = MessageEventResult().message("parent-result")
+    env.root.event.set_result(parent_result)
+
+    captured_events = []
+    orig_create = delegated_session.create_native_runner
+
+    async def spy_create(*args, **kwargs):
+        captured_events.append(args[4].event)
+        return await orig_create(*args, **kwargs)
+
+    monkeypatch.setattr(delegated_session, "create_native_runner", spy_create)
+    selected = await env.save_agent("worker")
+    agent = await env.native.spawn_agent(
+        env.root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
+    )
+    await _wait_all(env.service, env.root, agent["agent_id"])
+
+    assert len(captured_events) == 1
+    assert captured_events[0] is not env.root.event
+    assert captured_events[0].get_result() is None
+    assert env.root.event.get_result() is parent_result

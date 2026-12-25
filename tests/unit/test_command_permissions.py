@@ -139,7 +139,7 @@ async def test_plugin_load_restores_only_explicit_permission(
     saved["alter_cmd"] = {"permission_probe": {"probe": config}}
     manager = star_manager.PluginManager.__new__(star_manager.PluginManager)
     manager.plugin_store_path = str(tmp_path)
-    manager.conf_schema_fname = "_conf_schema.json"
+    manager.conf_schema_fname = "config.schema.json"
     manager.logo_fname = "logo.png"
     manager.failed_plugin_dict = {}
     monkeypatch.setattr(
