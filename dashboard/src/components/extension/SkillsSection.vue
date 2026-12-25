@@ -789,10 +789,11 @@
     </v-dialog>
 
     <v-dialog
-      v-model="editorDialog.show"
+      :model-value="editorDialog.show"
       max-width="1180px"
       :fullscreen="$vuetify.display.mdAndDown"
       :persistent="editorDialog.saving"
+      @update:model-value="!$event && closeSkillEditor()"
     >
       <v-card class="skill-editor-dialog">
         <v-card-title
@@ -1835,11 +1836,12 @@ export default {
       }
       editorDialog.saving = true;
       editorDialog.error = "";
+      const { filePath, content } = editorDialog;
       try {
         const res = await skillApi.updateFile(
           editorDialog.skillName,
-          editorDialog.filePath,
-          editorDialog.content,
+          filePath,
+          content,
           editorDialog.resourceKey,
         );
         if (res?.data?.status !== "ok") {
@@ -1848,8 +1850,13 @@ export default {
           showMessage(editorDialog.error, "error");
           return;
         }
-        editorDialog.fileDirty = false;
-        showMessage(tm("skills.editorSaveSuccess"), "success");
+        if (
+          editorDialog.filePath === filePath &&
+          editorDialog.content === content
+        ) {
+          editorDialog.fileDirty = false;
+          showMessage(tm("skills.editorSaveSuccess"), "success");
+        }
         await fetchSkills();
       } catch (_err) {
         editorDialog.error = tm("skills.editorSaveFailed");
