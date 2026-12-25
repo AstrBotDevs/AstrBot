@@ -341,26 +341,24 @@ class PluginManager:
                 logger.warning(
                     "Cannot inspect plugin directory candidate %s: %r", directory, exc
                 )
+                msg = f"Plugin discovery failed while checking directory {directory}: {type(exc).__name__}: {exc}"
                 modules.append(
-                    {"pname": name, "inspection_error": exc, "error_path": directory}
+                    {"pname": name, "error": exc, "error_msg": msg, "known_only": True}
                 )
                 continue
             # Only a missing entry permits falling back to the legacy name.
             for entry in ("main", name):
                 entry_path = directory / f"{entry}.py"
                 try:
-                    entry_path.stat()
+                    entry_stat = entry_path.stat()
                 except FileNotFoundError:
                     continue
                 except OSError as exc:
-                    modules.append(
-                        {
-                            "pname": name,
-                            "discovery_error": exc,
-                            "error_path": entry_path,
-                        }
-                    )
+                    msg = f"Plugin discovery failed while checking entry {entry_path}: {type(exc).__name__}: {exc}"
+                    modules.append({"pname": name, "error": exc, "error_msg": msg})
                     break
+                if not stat.S_ISREG(entry_stat.st_mode):
+                    continue
                 modules.append(
                     {
                         "pname": name,
@@ -401,8 +399,8 @@ class PluginManager:
         module_path: str | None,
         dir_name: str | None,
         is_disabled: Callable[[str, str], bool],
-    ) -> tuple[list[_PluginLoadCandidate], bool]:
-        """Record discovery failures and order loadable plugins by their manifests.
+    ) -> list[_PluginLoadCandidate]:
+        """Read manifests before importing plugins and order their initialization.
 
         Args:
             modules: Discovered plugin entry points.
@@ -411,43 +409,18 @@ class PluginManager:
             is_disabled: Current plugin activation check.
 
         Returns:
-            Ordered load candidates and whether discovery failed for any target.
+            Ordered load candidates, followed by candidates blocked by cycles.
         """
         candidates: dict[str, _PluginLoadCandidate] = {}
         by_id: dict[str, list[str]] = {}
         order = TopologicalSorter[str]()
-        has_discovery_error = False
         for module in modules:
             name = module["pname"]
-            if dir_name and dir_name != name:
-                continue
+            entry = module["module"]
             reserved = module.get("reserved", False)
             namespace = "astrbot.builtin_stars" if reserved else "data.plugins"
-            if error := module.get("discovery_error"):
-                # The entry name may be unknown. Match either valid import path
-                # without letting unrelated failures break a targeted reload.
-                if module_path and module_path not in (
-                    f"{namespace}.{name}.main",
-                    f"{namespace}.{name}.{name}",
-                ):
-                    continue
-                kind = "directory" if "inspection_error" in module else "entry"
-                message = (
-                    f"Plugin discovery failed while checking {kind} {module['error_path']}: "
-                    f"{type(error).__name__}: {error}"
-                )
-                logger.error(message)
-                self.failed_plugin_dict[name] = _PluginDiscoveryFailure(
-                    name=name,
-                    reserved=reserved,
-                    error=message,
-                    traceback="".join(traceback.format_exception(error)),
-                )
-                has_discovery_error = True
-                continue
-            entry = module["module"]
             path = f"{namespace}.{name}.{entry}"
-            if module_path and module_path != path:
+            if (module_path and module_path != path) or (dir_name and dir_name != name):
                 continue
             directory = (
                 Path(self.reserved_plugin_path if reserved else self.plugin_store_path)
@@ -494,7 +467,7 @@ class PluginManager:
                 f"Plugin blocked by a dependency cycle among: {blocked_ids}"
             )
             ordered.append(candidate)
-        return ordered, has_discovery_error
+        return ordered
 
     @staticmethod
     def _check_plugin_dependencies(plugin: StarMetadata) -> None:
@@ -755,13 +728,7 @@ class PluginManager:
                     sorted(recovery_state.install_plan.version_mismatch_names),
                 )
 
-            if reserved:
-                # The user plugin store may contain an unrelated namesake.
-                await self._ensure_plugin_requirements(
-                    str(Path(requirements_path).parent), root_dir_name
-                )
-            else:
-                await self._check_plugin_dept_update(target_plugin=root_dir_name)
+            await self._check_plugin_dept_update(target_plugin=root_dir_name)
             async with self.pip_installer.install_import_guard():
                 return __import__(path, fromlist=[module_str])
 
@@ -1403,7 +1370,7 @@ class PluginManager:
                 return False, "插件不存在于失败列表中"
 
             record = self.failed_plugin_dict[dir_name]
-            reserved = isinstance(record, dict) and record.get("reserved", False)
+            reserved = isinstance(record, dict) and bool(record.get("reserved", False))
             self._cleanup_plugin_state(dir_name, reserved)
 
             root = self.reserved_plugin_path if reserved else self.plugin_store_path
@@ -1610,9 +1577,11 @@ class PluginManager:
             return path in inactivated_plugins
 
         plugin_modules = []
-        scan_errors = {}
+        scan_errors: dict[bool, str] = {}
+        discovery_errors: list[tuple[str, bool, str, Exception]] = []
+        full_load = not specified_module_path and not specified_dir_name
         for module in self._get_plugin_modules():
-            reserved = module.get("reserved", False)
+            reserved = bool(module.get("reserved", False))
             if (
                 specified_dir_name
                 and specified_reserved is not None
@@ -1622,18 +1591,34 @@ class PluginManager:
             if "scan_error" in module:
                 scan_errors[reserved] = module["scan_error"]
                 continue
-            if "inspection_error" in module:
-                # Only a previous discovery failure in this root establishes
-                # that the inaccessible path was a plugin directory.
-                record = self.failed_plugin_dict.get(module["pname"])
+            if "error" not in module:
+                plugin_modules.append(module)
+                continue
+            name = module["pname"]
+            if specified_dir_name and specified_dir_name != name:
+                continue
+            namespace = "astrbot.builtin_stars" if reserved else "data.plugins"
+            if specified_module_path and specified_module_path not in (
+                f"{namespace}.{name}.main",
+                f"{namespace}.{name}.{name}",
+            ):
+                continue
+            if module.get("known_only"):
+                # Only a known failure in this root establishes that the path was a plugin.
+                record = self.failed_plugin_dict.get(name)
                 if (
-                    not isinstance(record, _PluginDiscoveryFailure)
-                    or record["reserved"] != reserved
+                    not isinstance(record, dict)
+                    or bool(record.get("reserved", False)) != reserved
+                    or (
+                        not isinstance(record, _PluginDiscoveryFailure)
+                        and specified_dir_name != name
+                    )
                 ):
                     continue
-                module["discovery_error"] = module["inspection_error"]
-            plugin_modules.append(module)
-        full_load = not specified_module_path and not specified_dir_name
+            discovery_errors.append(
+                (name, reserved, module["error_msg"], module["error"])
+            )
+
         if full_load:
             # Only a completed scan can invalidate a root's discovery failures.
             for name, record in list(self.failed_plugin_dict.items()):
@@ -1644,15 +1629,28 @@ class PluginManager:
                     del self.failed_plugin_dict[name]
         elif scan_errors:
             # A failure in the other root must not block a targeted reload.
-            if specified_module_path:
-                reserved = specified_module_path.startswith("astrbot.builtin_stars.")
-            else:
-                record = self.failed_plugin_dict.get(specified_dir_name)
-                reserved = isinstance(record, dict) and record.get("reserved", False)
-            if reserved in scan_errors:
-                return False, scan_errors[reserved]
+            record = self.failed_plugin_dict.get(specified_dir_name)
+            target_reserved = (
+                specified_module_path.startswith("astrbot.builtin_stars.")
+                if specified_module_path
+                else specified_reserved
+                if specified_reserved is not None
+                else isinstance(record, dict) and bool(record.get("reserved", False))
+            )
+            if target_reserved in scan_errors:
+                return False, scan_errors[target_reserved]
 
-        candidates, has_load_error = self._plan_plugin_loads(
+        has_load_error = bool(discovery_errors)
+        for name, reserved, message, error in discovery_errors:
+            logger.error(message)
+            self.failed_plugin_dict[name] = _PluginDiscoveryFailure(
+                name=name,
+                reserved=reserved,
+                error=message,
+                traceback="".join(traceback.format_exception(error)),
+            )
+
+        candidates = self._plan_plugin_loads(
             plugin_modules,
             specified_module_path,
             specified_dir_name,
@@ -2072,7 +2070,12 @@ class PluginManager:
                     star_map[path] = deferred_snapshot
                     star_registry.append(deferred_snapshot)
 
-        if full_load and (recovered_plugins is not None or recovered_switches):
+        if (
+            full_load
+            and not scan_errors
+            and not discovery_errors
+            and (recovered_plugins is not None or recovered_switches)
+        ):
             await sp.global_put("inactivated_plugins", sorted(inactivated_plugins))
         if full_load or activated_deferred_plugin:
             inactivated_llm_tools = (
@@ -2378,7 +2381,25 @@ class PluginManager:
 
             self._cleanup_plugin_state(dir_name)
 
-            plugin_path = os.path.join(self.plugin_store_path, dir_name)
+            plugin_path = Path(self.plugin_store_path) / dir_name
+            try:
+                plugin_path.lstat()
+                remove_dir(str(plugin_path))
+            except FileNotFoundError:
+                logger.debug(
+                    "The plugin directory does not exist, indicating a partial "
+                    "uninstall. Continuing to clean the failed-plugin record and "
+                    "optional artifacts: %s",
+                    plugin_path,
+                )
+            except Exception as e:
+                raise Exception(
+                    format_plugin_error(
+                        "failed_plugin_dir_remove_error",
+                        error=f"{e!s}",
+                    ),
+                )
+
             plugin_label = dir_name
             plugin_id = None
             if isinstance(failed_info, dict):
@@ -2388,43 +2409,6 @@ class PluginManager:
                     or dir_name
                 )
                 plugin_id = failed_info.get("plugin_id")
-            if (
-                delete_data
-                and not plugin_id
-                and isinstance(failed_info, _PluginDiscoveryFailure)
-            ):
-                # Discovery may have failed before metadata was readable. Resolve
-                # the KV identity before removal, never from the directory name.
-                try:
-                    metadata = self._load_plugin_metadata(plugin_path)
-                    if metadata and not any(
-                        star.plugin_id == metadata.plugin_id
-                        for star in self.context.get_all_stars()
-                    ):
-                        plugin_id = metadata.plugin_id
-                except Exception as exc:
-                    logger.warning(
-                        "Cannot identify failed plugin %s for KV cleanup: %s",
-                        dir_name,
-                        exc,
-                    )
-            if os.path.exists(plugin_path):
-                try:
-                    remove_dir(plugin_path)
-                except Exception as e:
-                    raise Exception(
-                        format_plugin_error(
-                            "failed_plugin_dir_remove_error",
-                            error=f"{e!s}",
-                        ),
-                    )
-            else:
-                logger.debug(
-                    "The plugin directory does not exist, indicating a partial "
-                    "uninstall. Continuing to clean the failed-plugin record and "
-                    "optional artifacts: %s",
-                    plugin_path,
-                )
 
             await self._cleanup_plugin_optional_artifacts(
                 root_dir_name=dir_name,

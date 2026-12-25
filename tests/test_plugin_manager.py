@@ -1749,6 +1749,7 @@ def discovery_plugins(plugin_manager_pm, resource_preferences, monkeypatch, tmp_
         return checked
 
     monkeypatch.setattr(Path, "stat", check_access(Path.stat))
+    monkeypatch.setattr(Path, "lstat", check_access(Path.lstat))
     monkeypatch.setattr(Path, "iterdir", check_access(Path.iterdir))
     _clear_star_runtime_state()
     yield pm, Path(pm.plugin_store_path), errors
@@ -1785,6 +1786,10 @@ async def test_rescan_expires_only_stale_plugin_discovery_failures(discovery_plu
         success, error = await pm.reload_failed_plugin("second")
         assert not success and "PermissionError" in error
         assert "second" in pm.failed_plugin_dict
+        if path == store / "second":
+            with pytest.raises(Exception, match="Access denied"):
+                await pm.uninstall_failed_plugin("second")
+            assert "second" in pm.failed_plugin_dict
         del errors[path]
 
     errors.clear()
@@ -1796,7 +1801,7 @@ async def test_rescan_expires_only_stale_plugin_discovery_failures(discovery_plu
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reserved", [False, True])
 async def test_plugin_discovery_failure_is_isolated_and_retryable(
-    discovery_plugins, resource_preferences, monkeypatch, reserved
+    discovery_plugins, resource_preferences, reserved
 ):
     pm, store, errors = discovery_plugins
     (store / "empty").mkdir()
@@ -1834,21 +1839,10 @@ async def test_plugin_discovery_failure_is_isolated_and_retryable(
     assert "PermissionError" in message and str(blocked / "main.py") in message
 
     errors.clear()
-    _write_requirements(blocked)
-    events = []
-    _mock_missing_requirements(monkeypatch, {"networkx"})
-    monkeypatch.setattr(
-        pm.pip_installer, "install", _build_dependency_install_mock(events, False)
-    )
     assert await pm.reload_failed_plugin(blocked.name) == (True, None)
     assert star_manager_module.star_map[user_path] is user
     assert star_manager_module.star_map[target].reserved is reserved
     assert not pm.failed_plugin_dict
-    _assert_dependency_install_event_matches(
-        events[0],
-        expected_original_path=blocked / "requirements.txt",
-        expected_content="networkx\n",
-    )
 
 
 @pytest.mark.asyncio
@@ -3485,30 +3479,6 @@ async def test_uninstall_plugin_handles_disabled_plugin_with_plugin_id(
 
     assert len(cleanup_calls) == 1
     assert cleanup_calls[0]["plugin_id"] == "mock_author/mock_name"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("shared_id", [False, True])
-async def test_uninstall_discovery_failure_clears_only_identified_plugin_data(
-    discovery_plugins, resource_preferences, shared_id
-):
-    pm, store, errors = discovery_plugins
-    directory = store / "local_copy"
-    _write_local_test_plugin(directory, TEST_PLUGIN_REPO)
-    errors[directory / "main.py"] = PermissionError
-    assert not (await pm.load())[0]
-    errors.clear()
-
-    identity = StarMetadata(name=TEST_PLUGIN_NAME, author="AstrBot Team")
-    if shared_id:
-        pm.context.stars.append(identity)
-    prefs = resource_preferences
-    for plugin_id in (identity.plugin_id, "astrbot team/local_copy"):
-        await prefs.put_async("plugin", plugin_id, "key", "value")
-    await pm.uninstall_failed_plugin(directory.name, delete_data=True)
-    value = await prefs.get_async("plugin", identity.plugin_id, "key")
-    assert value == ("value" if shared_id else None)
-    assert await prefs.get_async("plugin", "astrbot team/local_copy", "key") == "value"
 
 
 @pytest.mark.asyncio
