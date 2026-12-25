@@ -644,3 +644,40 @@ async def test_member_cannot_send_to_other_session_when_sandbox_admin_off():
     assert result.startswith("error: Permission denied.")
     ctx.context.context.send_message.assert_not_awaited()
     assert "Message sent" in await tool.call(ctx, messages=msg, session="oc_xxx")
+
+
+@pytest.mark.asyncio
+async def test_send_message_file_url_requires_http_url():
+    tool = SendMessageToUserTool()
+    ctx = _make_context(role="member", runtime="none")
+
+    for invalid_url in (
+        "data/cmd_config.json",
+        "file:///etc/passwd",
+        "http:///etc/passwd",
+        "https:\n//example.com/a.pdf",
+        "http://bad host/a.pdf",
+        "https://example.com:abc/a.pdf",
+        "https://[::1]:65536/a.pdf",
+    ):
+        result = await tool.call(ctx, messages=[{"type": "file", "url": invalid_url}])
+        assert "not a valid url" in result
+    ctx.context.context.send_message.assert_not_awaited()
+
+    for raw_url, expected_url, expected_name in (
+        (
+            "HTTPS://example.com/files/report%201.pdf",
+            "https://example.com/files/report%201.pdf",
+            "report 1.pdf",
+        ),
+        (
+            "https://[2001:db8::1]:8443/dir%5Cdoc.txt",
+            "https://[2001:db8::1]:8443/dir%5Cdoc.txt",
+            "doc.txt",
+        ),
+    ):
+        ok = await tool.call(ctx, messages=[{"type": "file", "url": raw_url}])
+        assert "Message sent to session" in ok
+        sent_file = ctx.context.context.send_message.await_args.args[1].chain[0]
+        assert sent_file.url == expected_url
+        assert sent_file.name == expected_name

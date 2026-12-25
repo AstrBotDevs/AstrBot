@@ -17,6 +17,29 @@ from astrbot.core.star.star_handler import (
 )
 
 
+def test_agent_hooks_preserve_registration_order_for_equal_priorities(monkeypatch):
+    """Priority ties must keep their original order after filtering plugins."""
+    registry = StarHandlerRegistry()
+    for name, priority in zip("abcde", (0, 4, -1, 4, 0), strict=True):
+        monkeypatch.setitem(star_map, name, StarMetadata(name=name))
+        registry.append(
+            StarHandlerMetadata(
+                event_type=EventType.OnAgentDoneEvent,
+                handler_full_name=name,
+                handler_name="cleanup",
+                handler_module_path=name,
+                handler=AsyncMock(),
+                event_filters=[],
+                extras_configs={"priority": priority} if priority else {},
+            )
+        )
+    assert [h.handler_full_name for h in registry] == ["b", "d", "a", "e", "c"]
+    hooks = registry.get_handlers_by_event_type(
+        EventType.OnAgentDoneEvent, plugins_name=["e", "d", "b"]
+    )
+    assert [h.handler_full_name for h in hooks] == ["b", "d", "e"]
+
+
 @pytest.mark.asyncio
 async def test_done_notifies_all_cleanup_handlers_on_stopped_event(monkeypatch):
     """A session stop must not short-circuit the remaining completion handlers."""

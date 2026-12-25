@@ -32,6 +32,7 @@ from enum import Enum
 from pathlib import Path, PurePosixPath
 from threading import Lock
 from typing import Any, Literal, TypeAlias
+from urllib.parse import unquote, urlsplit
 
 from deprecated import deprecated
 
@@ -56,7 +57,7 @@ else:
         StrictStr,
     )
 
-from astrbot.core import astrbot_config, file_token_service, logger
+from astrbot.core import file_token_service, logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.io import download_file
 from astrbot.core.utils.media_utils import MediaResolver, file_uri_to_path, is_file_uri
@@ -460,7 +461,7 @@ class Record(BaseMessageComponent):
             Exception: 如果未配置 callback_api_base
 
         """
-        callback_host = astrbot_config.get("callback_api_base")
+        callback_host = file_token_service.get_callback_api_base()
 
         if not callback_host:
             raise Exception("未配置 callback_api_base，文件服务不可用")
@@ -563,7 +564,7 @@ class Video(BaseMessageComponent):
             Exception: 如果未配置 callback_api_base
 
         """
-        callback_host = astrbot_config.get("callback_api_base")
+        callback_host = file_token_service.get_callback_api_base()
 
         if not callback_host:
             raise Exception("未配置 callback_api_base，文件服务不可用")
@@ -581,7 +582,7 @@ class Video(BaseMessageComponent):
         url_or_path = self.file
         if url_or_path.startswith("http"):
             payload_file = url_or_path
-        elif callback_host := astrbot_config.get("callback_api_base"):
+        elif callback_host := file_token_service.get_callback_api_base():
             callback_host = str(callback_host).removesuffix("/")
             token = await file_token_service.register_file(url_or_path)
             payload_file = f"{callback_host}/api/file/{token}"
@@ -762,7 +763,7 @@ class Image(BaseMessageComponent):
             Exception: 如果未配置 callback_api_base
 
         """
-        callback_host = astrbot_config.get("callback_api_base")
+        callback_host = file_token_service.get_callback_api_base()
 
         if not callback_host:
             raise Exception("未配置 callback_api_base，文件服务不可用")
@@ -948,7 +949,9 @@ def _sanitize_file_component_name(name: str | None) -> str:
         return "file"
 
     normalized = str(name).replace("\\", "/")
-    basename = PurePosixPath(normalized).name.replace("\x00", "").strip()
+    basename = "".join(
+        c for c in PurePosixPath(normalized).name if ord(c) >= 0x20 and ord(c) != 0x7F
+    ).strip()
     for char in ':*?"<>|':
         basename = basename.replace(char, "_")
     if basename in {"", ".", ".."}:
@@ -967,6 +970,42 @@ class File(BaseMessageComponent):
     def __init__(self, name: str, file: str = "", url: str = "") -> None:
         """文件消息段。"""
         super().__init__(name=name, file_=file, url=url)
+
+    @staticmethod
+    def fromURL(url: str, name: str = "") -> "File":
+        """Construct a File component from an HTTP(S) URL.
+
+        Args:
+            url: Remote HTTP or HTTPS URL.
+            name: Optional filename; inferred from the URL path when omitted.
+
+        Returns:
+            A File component with a normalized HTTP(S) URL and display name.
+
+        Raises:
+            ValueError: If ``url`` is not a valid HTTP(S) URL with a hostname.
+        """
+        if not isinstance(url, str):
+            raise ValueError("not a valid url: expected an HTTP or HTTPS URL")
+        normalized_url = url.strip()
+        if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in normalized_url):
+            raise ValueError(
+                "not a valid url: file url must not contain whitespace or control characters"
+            )
+        try:
+            parsed = urlsplit(normalized_url)
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError(f"not a valid url: {exc}") from exc
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError(
+                "not a valid url: file url must be an http:// or https:// URL "
+                "with a valid hostname (use path for local or sandbox files)"
+            )
+        if not normalized_url.startswith(f"{parsed.scheme}://"):
+            normalized_url = f"{parsed.scheme}:{normalized_url.partition(':')[2]}"
+        resolved_name = name or _sanitize_file_component_name(unquote(parsed.path))
+        return File(name=resolved_name, url=normalized_url)
 
     @property
     def file(self) -> str:
@@ -1077,7 +1116,7 @@ class File(BaseMessageComponent):
             Exception: 如果未配置 callback_api_base
 
         """
-        callback_host = astrbot_config.get("callback_api_base")
+        callback_host = file_token_service.get_callback_api_base()
 
         if not callback_host:
             raise Exception("未配置 callback_api_base，文件服务不可用")
@@ -1095,7 +1134,7 @@ class File(BaseMessageComponent):
         url_or_path = await self.get_file(allow_return_url=True)
         if url_or_path.startswith("http"):
             payload_file = url_or_path
-        elif callback_host := astrbot_config.get("callback_api_base"):
+        elif callback_host := file_token_service.get_callback_api_base():
             callback_host = str(callback_host).removesuffix("/")
             token = await file_token_service.register_file(url_or_path)
             payload_file = f"{callback_host}/api/file/{token}"

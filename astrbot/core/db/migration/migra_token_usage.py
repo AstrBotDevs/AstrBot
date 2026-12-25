@@ -8,8 +8,9 @@ Changes:
 
 from sqlalchemy import text
 
-from astrbot.api import logger, sp
+from astrbot.api import logger
 from astrbot.core.db import BaseDatabase
+from astrbot.core.storage import sp
 
 
 async def migrate_token_usage(db_helper: BaseDatabase) -> None:

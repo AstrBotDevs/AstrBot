@@ -82,12 +82,17 @@ def _can_edit_admin_ids(auth: AuthContext) -> bool:
     )
 
 
+def _can_edit_dashboard_config(auth: AuthContext) -> bool:
+    """Return whether an authenticated caller may modify dashboard settings."""
+    return auth.via != "api_key"
+
+
 @router.get("/config-profiles/schema")
 async def get_config_profile_schema(
-    _auth: AuthContext = Depends(require_config_scope),
+    auth: AuthContext = Depends(require_config_scope),
     service: ConfigProfileService = Depends(get_service),
 ):
-    return ok(service.get_profile_schema())
+    return ok(service.get_profile_schema(redact_totp_secrets=auth.via == "api_key"))
 
 
 @router.get("/config-profiles")
@@ -120,10 +125,15 @@ async def create_config_profile(
 @router.get("/config-profiles/{config_id}")
 async def get_config_profile(
     config_id: str,
-    _auth: AuthContext = Depends(require_config_scope),
+    auth: AuthContext = Depends(require_config_scope),
     service: ConfigProfileService = Depends(get_service),
 ):
-    return ok(service.get_profile(config_id))
+    return ok(
+        service.get_profile(
+            config_id,
+            redact_totp_secrets=auth.via == "api_key",
+        )
+    )
 
 
 @router.put(
@@ -142,6 +152,7 @@ async def update_config_profile(
         _model_dict(payload),
         two_factor_code=request.headers.get("X-2FA-Code"),
         allow_admin_id_change=_can_edit_admin_ids(auth),
+        allow_dashboard_edit=_can_edit_dashboard_config(auth),
     )
     return ok(message=message or "保存成功")
 
@@ -169,26 +180,26 @@ async def delete_config_profile(
 
 @router.get("/system-config/schema")
 async def get_system_config_schema(
-    _auth: AuthContext = Depends(require_config_scope),
+    auth: AuthContext = Depends(require_config_scope),
     service: ConfigProfileService = Depends(get_service),
 ):
-    return ok(service.get_system_schema())
+    return ok(service.get_system_schema(redact_totp_secrets=auth.via == "api_key"))
 
 
 @router.get("/system-config")
 async def get_system_config(
-    _auth: AuthContext = Depends(require_config_scope),
+    auth: AuthContext = Depends(require_config_scope),
     service: ConfigProfileService = Depends(get_service),
 ):
-    return ok(service.get_system_config())
+    return ok(service.get_system_config(redact_totp_secrets=auth.via == "api_key"))
 
 
 @router.get("/system-config/runtime")
 async def get_system_config_runtime(
-    _auth: AuthContext = Depends(require_config_scope),
+    auth: AuthContext = Depends(require_config_scope),
     service: ConfigDisplayService = Depends(get_display_service),
 ):
-    return ok(await service.get_configs())
+    return ok(await service.get_configs(redact_totp_secrets=auth.via == "api_key"))
 
 
 @router.put(
@@ -206,6 +217,7 @@ async def update_system_config(
         _model_dict(payload),
         two_factor_code=request.headers.get("X-2FA-Code"),
         allow_admin_id_change=_can_edit_admin_ids(auth),
+        allow_dashboard_edit=_can_edit_dashboard_config(auth),
     )
     return ok(message=message or "保存成功")
 
@@ -251,10 +263,10 @@ async def delete_config_route(
 
 @legacy_router.get("/default")
 async def get_dashboard_alias_default_config(
-    _auth: AuthContext = Depends(require_config_scope),
+    auth: AuthContext = Depends(require_config_scope),
     service: ConfigProfileService = Depends(get_service),
 ):
-    return ok(service.get_profile_schema())
+    return ok(service.get_profile_schema(redact_totp_secrets=auth.via == "api_key"))
 
 
 @legacy_router.get("/abconfs")
@@ -289,15 +301,16 @@ async def create_dashboard_alias_config_profile(
 async def get_dashboard_alias_config_profile(
     id: str | None = Query(default=None),
     system_config: str = Query(default="0"),
-    _auth: AuthContext = Depends(require_config_scope),
+    auth: AuthContext = Depends(require_config_scope),
     service: ConfigProfileService = Depends(get_service),
 ):
+    redact_totp = auth.via == "api_key"
     if system_config.lower() == "1":
-        return ok(service.get_system_schema())
+        return ok(service.get_system_schema(redact_totp_secrets=redact_totp))
     if not id:
         return _alias_error("缺少配置文件 ID")
     try:
-        return ok(service.get_profile(id))
+        return ok(service.get_profile(id, redact_totp_secrets=redact_totp))
     except ValueError as exc:
         return _alias_error(str(exc))
 
@@ -355,6 +368,7 @@ async def update_dashboard_alias_astrbot_config(
             config,
             two_factor_code=request.headers.get("X-2FA-Code"),
             allow_admin_id_change=_can_edit_admin_ids(auth),
+            allow_dashboard_edit=_can_edit_dashboard_config(auth),
         )
         return ok(message=message or "保存成功~")
     except ValueError as exc:
@@ -364,11 +378,16 @@ async def update_dashboard_alias_astrbot_config(
 @legacy_router.get("/get")
 async def get_dashboard_alias_configs(
     request: Request,
-    _auth: AuthContext = Depends(require_config_scope),
+    auth: AuthContext = Depends(require_config_scope),
     service: ConfigDisplayService = Depends(get_display_service),
 ):
     try:
-        return ok(await service.get_configs_from_dashboard_args(request.query_params))
+        return ok(
+            await service.get_configs_from_dashboard_args(
+                request.query_params,
+                redact_totp_secrets=auth.via == "api_key",
+            )
+        )
     except ValueError as exc:
         return _alias_error(str(exc))
 

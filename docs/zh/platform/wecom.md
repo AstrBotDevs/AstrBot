@@ -114,6 +114,8 @@ AstrBot 支持接入企业微信应用和微信客服。
 
 将你的 公网 IP 地址填写到此处，点击确定。
 
+![image](https://files.astrbot.app/docs/source/images/wecom/image-12.png)
+
 
 适配器加载完成后，回到 API 接收页面，点击下面的保存，看是否能够保存成功。如果出现 `openapi 请求回调地址不通过` 说明配置有问题，请检查四个配置项是否填写正确。
 
