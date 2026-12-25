@@ -92,11 +92,21 @@ const currentEditingLanguage = ref('json')
 const currentEditingTheme = ref('vs-light')
 let currentEditingKeyIterable = null
 
+const BLOCKED_SELECTOR_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
+
 function getValueBySelector(obj, selector) {
   const keys = selector.split('.')
   let current = obj
+
   for (const key of keys) {
-    if (current && typeof current === 'object' && key in current) {
+    if (BLOCKED_SELECTOR_KEYS.has(key)) {
+      return undefined
+    }
+    if (
+      current &&
+      typeof current === 'object' &&
+      Object.prototype.hasOwnProperty.call(current, key)
+    ) {
       current = current[key]
     } else {
       return undefined
@@ -107,19 +117,31 @@ function getValueBySelector(obj, selector) {
 
 function setValueBySelector(obj, selector, value) {
   const keys = selector.split('.')
+  if (!obj || typeof obj !== 'object' || keys.some(key => BLOCKED_SELECTOR_KEYS.has(key))) {
+    return
+  }
   let current = obj
 
-  // 创建嵌套对象路径
+  // Create missing own paths without traversing inherited objects.
   for (let i = 0; i < keys.length - 1; i++) {
     const key = keys[i]
-    if (!current[key] || typeof current[key] !== 'object') {
+    if (!Object.prototype.hasOwnProperty.call(current, key)) {
+      if (key in current) {
+        return
+      }
+      current[key] = {}
+    } else if (!current[key] || typeof current[key] !== 'object') {
       current[key] = {}
     }
     current = current[key]
   }
 
-  // 设置最终值
-  current[keys[keys.length - 1]] = value
+  // Avoid invoking an inherited setter on the final key.
+  const lastKey = keys[keys.length - 1]
+  if (!Object.prototype.hasOwnProperty.call(current, lastKey) && lastKey in current) {
+    return
+  }
+  current[lastKey] = value
 }
 
 // 创建一个计算属性来处理 JSON selector 的获取和设置
