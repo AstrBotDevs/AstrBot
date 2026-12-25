@@ -662,6 +662,8 @@ Maximum number of persisted group messages. Default is `700`; older messages are
 
 #### `provider_ltm_settings.active_reply`
 
+Messages that mention another group member or bot skip the random reply check. With `group_icl_enable` enabled, their content still enters the group context. Direct mentions of this bot and wake commands work as usual.
+
 - `enable`: Whether to enable active replies. Default is `false`.
 - `method`: Method for active replies. Option is `possibility_reply`.
 - `possibility_reply`: Probability of an active reply. Default is `0.1`. Only applicable when `method` is `possibility_reply`.

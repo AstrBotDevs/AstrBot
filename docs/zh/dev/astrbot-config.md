@@ -662,6 +662,8 @@ TTS 触发概率。默认为 `1.0`（始终触发），可设为 `0.0` 到 `1.0`
 
 #### `provider_ltm_settings.active_reply`
 
+群消息中 @ 其他成员或机器人时，AstrBot 会跳过概率回复。若已开启 `group_icl_enable`，消息内容仍会保留在群聊上下文中。直接 @ 本机器人和使用唤醒指令的行为不变。
+
 - `enable`: 是否启用主动回复。默认为 `false`。
 - `method`: 主动回复的方法。可选值为 `possibility_reply`。
 - `possibility_reply`: 主动回复的概率。默认为 `0.1`。仅在 `method` 为 `possibility_reply` 时适用。
