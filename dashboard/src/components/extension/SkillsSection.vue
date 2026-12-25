@@ -1837,6 +1837,7 @@ export default {
       editorDialog.saving = true;
       editorDialog.error = "";
       const { filePath, content } = editorDialog;
+      let saveError;
       try {
         const res = await skillApi.updateFile(
           editorDialog.skillName,
@@ -1844,26 +1845,29 @@ export default {
           content,
           editorDialog.resourceKey,
         );
-        if (res?.data?.status !== "ok") {
-          editorDialog.error =
-            res?.data?.message || tm("skills.editorSaveFailed");
-          showMessage(editorDialog.error, "error");
+        if (res?.data?.status === "ok") {
+          if (
+            editorDialog.filePath === filePath &&
+            editorDialog.content === content
+          ) {
+            editorDialog.fileDirty = false;
+            showMessage(tm("skills.editorSaveSuccess"), "success");
+          }
+          await fetchSkills();
           return;
         }
-        if (
-          editorDialog.filePath === filePath &&
-          editorDialog.content === content
-        ) {
-          editorDialog.fileDirty = false;
-          showMessage(tm("skills.editorSaveSuccess"), "success");
-        }
-        await fetchSkills();
+        saveError = res?.data?.message || tm("skills.editorSaveFailed");
       } catch (_err) {
-        editorDialog.error = tm("skills.editorSaveFailed");
-        showMessage(tm("skills.editorSaveFailed"), "error");
+        saveError = tm("skills.editorSaveFailed");
       } finally {
         editorDialog.saving = false;
       }
+      if (editorDialog.filePath === filePath && !editorDialog.loadingFile) {
+        editorDialog.error = saveError;
+      } else {
+        saveError = `${filePath}: ${saveError}`;
+      }
+      showMessage(saveError, "error");
     };
 
     const fetchNeoCandidates = async () => {
