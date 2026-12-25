@@ -18,11 +18,9 @@ from astrbot.core.db.models import (
     PlatformSession,
     Preference,
 )
-from astrbot.core.sentinels import NOT_GIVEN
 
 from .conversation_events import (
     ConversationEventRepository,
-    conversation_revision_columns,
     main_conversation_filter,
 )
 
@@ -407,17 +405,13 @@ class ConversationRepository:
         token_usage: int | None = None,
     ) -> ConversationRead | None:
         """Update a conversation's history."""
-        row = (
-            await self._session.execute(
-                select(ConversationV3.id, conversation_revision_columns()[1]).where(
-                    ConversationV3.conversation_id == cid,
-                    main_conversation_filter(),
-                )
+        row_id = await self._session.scalar(
+            select(ConversationV3.id).where(
+                ConversationV3.conversation_id == cid, main_conversation_filter()
             )
-        ).one_or_none()
-        if row is None:
+        )
+        if row_id is None:
             return None
-        _, leaf_event_id = row
         changes: dict[str, str] = {}
         if title is not None:
             changes["title"] = title
@@ -429,12 +423,7 @@ class ConversationRepository:
             if token_usage is not None:
                 payload["token_usage"] = token_usage
             drafts.append({"type": "conversation.updated", "payload": payload})
-        await self._events.append(
-            cid,
-            EventBatch(drafts),
-            history=content,
-            expected_leaf=leaf_event_id if content else NOT_GIVEN,
-        )
+        await self._events.append(cid, EventBatch(drafts), history=content)
         return await self.get(cid)
 
     async def delete(self, cid: str, *, owner: str | None = None) -> None:
