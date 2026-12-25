@@ -98,7 +98,28 @@ class KnowledgeBaseManager:
         top_m_final: int | None = None,
         chunk_separator: str | None = None,
     ) -> KBHelper:
-        """创建新的知识库实例"""
+        """Create a knowledge base and initialize its vector store.
+
+        Args:
+            kb_name: Display name of the knowledge base.
+            description: Description shown in the dashboard.
+            emoji: Icon shown next to the name.
+            embedding_provider_id: Provider used to index documents.
+            rerank_provider_id: Optional provider for reranking search results.
+            chunk_size: Character budget per chunk.
+            chunk_overlap: Characters shared within a segment.
+            top_k_dense: Dense retrieval candidate count.
+            top_k_sparse: Sparse retrieval candidate count.
+            top_m_final: Number of results retained after ranking.
+            chunk_separator: Literal boundary for new imports. Empty or None
+                selects automatic chunking.
+
+        Returns:
+            The initialized knowledge base helper.
+
+        Raises:
+            ValueError: The embedding provider is missing or the name is taken.
+        """
         if embedding_provider_id is None:
             raise ValueError("创建知识库时必须提供embedding_provider_id")
         # 预先检查名称是否已存在，避免依赖异常字符串匹配
@@ -201,26 +222,34 @@ class KnowledgeBaseManager:
         top_m_final: int | None = None,
         chunk_separator: str | None = None,
     ) -> KBHelper | None:
-        """更新知识库实例"""
+        """Publish settings only after they have been persisted.
+
+        Args:
+            kb_id: Identifier of the knowledge base to update.
+            kb_name: Display name of the knowledge base.
+            description: Description shown in the dashboard.
+            emoji: Icon shown next to the name.
+            embedding_provider_id: Provider used to index documents.
+            rerank_provider_id: Optional provider for reranking search results.
+            chunk_size: Character budget per chunk.
+            chunk_overlap: Characters shared within a segment.
+            top_k_dense: Dense retrieval candidate count.
+            top_k_sparse: Sparse retrieval candidate count.
+            top_m_final: Number of results retained after ranking.
+            chunk_separator: Literal boundary for new imports. None preserves
+                the current setting; an empty string restores automatic chunking.
+
+        Returns:
+            The active helper, or None if the knowledge base no longer exists.
+        """
         kb_helper = await self.get_kb(kb_id)
         if not kb_helper:
             return None
 
-        kb = kb_helper.kb
-        previous_state = {
-            "kb_name": kb.kb_name,
-            "description": kb.description,
-            "emoji": kb.emoji,
-            "embedding_provider_id": kb.embedding_provider_id,
-            "rerank_provider_id": kb.rerank_provider_id,
-            "chunk_size": kb.chunk_size,
-            "chunk_overlap": kb.chunk_overlap,
-            "chunk_separator": kb.chunk_separator,
-            "top_k_dense": kb.top_k_dense,
-            "top_k_sparse": kb.top_k_sparse,
-            "top_m_final": kb.top_m_final,
-        }
-        previous_init_error = kb_helper.init_error
+        # Load a separate ORM instance so uploads cannot see pending edits.
+        kb = await self.kb_db.get_kb_by_id(kb_id)
+        if kb is None:
+            return None
 
         if kb_name is not None:
             kb.kb_name = kb_name
@@ -244,46 +273,42 @@ class KnowledgeBaseManager:
         if top_m_final is not None:
             kb.top_m_final = top_m_final
 
-        # Build a new helper first. Keep current vec_db alive until new init succeeds.
-        new_helper = KBHelper(
-            kb_db=self.kb_db,
-            kb=kb,
-            provider_manager=self.provider_manager,
-            kb_root_dir=FILES_PATH,
-            chunker=CHUNKER,
+        # Chunking and retrieval settings do not change vector store resources.
+        replace_helper = (
+            kb_helper.init_error is not None
+            or kb.embedding_provider_id != kb_helper.kb.embedding_provider_id
+            or (kb.rerank_provider_id or None)
+            != (kb_helper.kb.rerank_provider_id or None)
         )
+        if replace_helper:
+            new_helper = KBHelper(
+                kb_db=self.kb_db,
+                kb=kb,
+                provider_manager=self.provider_manager,
+                kb_root_dir=FILES_PATH,
+                chunker=CHUNKER,
+            )
+            try:
+                await new_helper.initialize()
+            except Exception:
+                logger.exception(f"Failed to reinitialize knowledge base {kb_id}")
+                return kb_helper
 
         try:
-            await new_helper.initialize()
-        except Exception as e:
-            # Roll back in-memory settings and keep current helper available.
-            kb.kb_name = previous_state["kb_name"]
-            kb.description = previous_state["description"]
-            kb.emoji = previous_state["emoji"]
-            kb.embedding_provider_id = previous_state["embedding_provider_id"]
-            kb.rerank_provider_id = previous_state["rerank_provider_id"]
-            kb.chunk_size = previous_state["chunk_size"]
-            kb.chunk_overlap = previous_state["chunk_overlap"]
-            kb.chunk_separator = previous_state["chunk_separator"]
-            kb.top_k_dense = previous_state["top_k_dense"]
-            kb.top_k_sparse = previous_state["top_k_sparse"]
-            kb.top_m_final = previous_state["top_m_final"]
-            kb_helper.init_error = previous_init_error
-            logger.error(
-                f"知识库 {kb.kb_name}({kb.kb_id}) 重新初始化失败，继续使用旧实例: {e}",
-                exc_info=True,
-            )
+            async with self.kb_db.get_db() as session:
+                session.add(kb)
+                await session.commit()
+        except BaseException:
+            if replace_helper:
+                await new_helper.terminate()
+            raise
+
+        if not replace_helper:
+            kb_helper.kb = kb
             return kb_helper
 
-        async with self.kb_db.get_db() as session:
-            session.add(kb)
-            await session.commit()
-            await session.refresh(kb)
-
-        old_helper = kb_helper
         self.kb_insts[kb_id] = new_helper
-        await old_helper.terminate()
-        new_helper.init_error = None
+        await kb_helper.terminate()
         return new_helper
 
     async def retrieve(

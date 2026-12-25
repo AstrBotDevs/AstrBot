@@ -353,6 +353,8 @@ class KBHelper:
                 - current: Current progress
                 - total: Total units
         """
+        if chunk_separator is None and pre_chunked_text is None:
+            chunk_separator = self.kb.chunk_separator
         await self._ensure_vec_db()
         doc_id = str(uuid.uuid4())
         media_paths: list[Path] = []
@@ -463,9 +465,7 @@ class KBHelper:
                         text_content,
                         chunk_size,
                         chunk_overlap,
-                        self.kb.chunk_separator
-                        if chunk_separator is None
-                        else chunk_separator,
+                        chunk_separator,
                     )
                     chunks_text = _compact_chunks(chunks_text)
                 except KnowledgeBaseUploadError:
@@ -865,6 +865,8 @@ class KBHelper:
             ValueError: 如果 URL 为空或无法提取内容
             IOError: 如果网络请求失败
         """
+        if chunk_separator is None:
+            chunk_separator = self.kb.chunk_separator
         # 获取 Tavily API 密钥
         config = self.prov_mgr.acm.default_conf
         tavily_keys = config.get("provider_settings", {}).get(
@@ -898,9 +900,7 @@ class KBHelper:
             progress_callback=progress_callback,
             enable_cleaning=enable_cleaning,
             cleaning_provider_id=cleaning_provider_id,
-            chunk_separator=self.kb.chunk_separator
-            if chunk_separator is None
-            else chunk_separator,
+            chunk_separator=chunk_separator,
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
         )

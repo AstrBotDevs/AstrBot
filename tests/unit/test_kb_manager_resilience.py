@@ -104,6 +104,9 @@ async def test_update_kb_preserves_old_instance_when_reinit_fails(
     # Create KBHelper using __new__ to avoid __init__ side effects
     old_helper = KBHelper.__new__(KBHelper)
     old_helper.kb = mock_knowledge_base
+    mock_kb_db.get_kb_by_id.return_value = type(mock_knowledge_base)(
+        **mock_knowledge_base.model_dump()
+    )
     old_helper.prov_mgr = mock_provider_manager
     old_helper.kb_db = mock_kb_db
     old_helper.kb_root_dir = "/tmp/test_kb"
@@ -121,15 +124,25 @@ async def test_update_kb_preserves_old_instance_when_reinit_fails(
 
     # Mock KBHelper creation to simulate initialization failure
     with patch.object(KBHelper, "initialize", new_callable=AsyncMock) as mock_init:
-        # First call (for new_helper) should fail
-        mock_init.side_effect = Exception("Embedding provider unavailable")
+
+        observed = []
+
+        async def fail_init():
+            observed.append(old_helper.kb.chunk_separator)
+            raise RuntimeError("Embedding provider unavailable")
+
+        mock_init.side_effect = fail_init
 
         # Execute update_kb with a different embedding provider
         result = await kb_mgr.update_kb(
             kb_id=mock_knowledge_base.kb_id,
             kb_name="updated_kb",
             embedding_provider_id="new-embedding-provider",
+            chunk_separator="---",
         )
+        mock_init.assert_awaited_once()
+        assert observed == [None]
+        assert old_helper.kb.chunk_separator is None
 
         # Verify: the old helper should be returned, not a new one
         assert result is not None
@@ -167,6 +180,9 @@ async def test_update_kb_switches_instance_only_after_new_reinit_success(
 
     old_helper = KBHelper.__new__(KBHelper)
     old_helper.kb = mock_knowledge_base
+    mock_kb_db.get_kb_by_id.return_value = type(mock_knowledge_base)(
+        **mock_knowledge_base.model_dump()
+    )
     old_helper.prov_mgr = mock_provider_manager
     old_helper.kb_db = mock_kb_db
     old_helper.kb_root_dir = "/tmp/test_kb"
@@ -434,3 +450,46 @@ async def test_rerank_failures_do_not_log_credentials(helper, failure, caplog):
     assert "private-token" not in caplog.text
     assert "private-suffix" not in caplog.text
     assert "Traceback" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_separator_updates_keep_active_store_and_publish_only_after_commit(
+    tmp_path, stub_provider_manager_module, mock_knowledge_base, mock_provider_manager
+):
+    from sqlalchemy.exc import IntegrityError
+
+    from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
+    from astrbot.core.knowledge_base.kb_helper import KBHelper
+    from astrbot.core.knowledge_base.kb_mgr import KnowledgeBaseManager
+    from astrbot.core.knowledge_base.models import KnowledgeBase
+
+    db = KBSQLiteDatabase(str(tmp_path / "kb.db"))
+    try:
+        await db.initialize()
+        async with db.get_db() as session:
+            session.add(mock_knowledge_base)
+            session.add(KnowledgeBase(kb_name="taken"))
+            await session.commit()
+
+        helper = KBHelper(
+            db, mock_knowledge_base, mock_provider_manager, str(tmp_path), MagicMock()
+        )
+        store = helper.vec_db = AsyncMock()
+        manager = KnowledgeBaseManager(mock_provider_manager)
+        manager.kb_db = db
+        key = mock_knowledge_base.kb_id
+        manager.kb_insts[key] = helper
+
+        with pytest.raises(IntegrityError):
+            await manager.update_kb(key, "taken", chunk_separator="rejected")
+        assert helper.kb.chunk_separator is None
+        assert await manager.update_kb(key, "test_kb", chunk_separator="---") is helper
+        assert (await db.get_kb_by_id(key)).chunk_separator == "---"
+        assert helper.kb.chunk_separator == "---"
+        assert mock_knowledge_base.chunk_separator is None
+        await manager.update_kb(key, "test_kb", chunk_separator="")
+        assert (await db.get_kb_by_id(key)).chunk_separator is None
+        assert helper.vec_db is store
+        store.close.assert_not_awaited()
+    finally:
+        await db.engine.dispose()

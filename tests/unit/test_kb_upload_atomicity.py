@@ -14,6 +14,7 @@ import issues in the astrbot core module chain (same pattern as
 test_kb_manager_resilience.py).
 """
 
+import asyncio
 import sys
 import types
 from contextlib import asynccontextmanager
@@ -713,11 +714,12 @@ async def test_legacy_kb_separator_migration_preserves_rows(tmp_path):
     from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
 
     db = KBSQLiteDatabase(str(tmp_path / "kb.db"))
+    other = KBSQLiteDatabase(db.db_path)
     try:
         async with db.engine.begin() as conn:
             await conn.execute(text("CREATE TABLE knowledge_bases (kb_name TEXT)"))
             await conn.execute(text("INSERT INTO knowledge_bases VALUES ('legacy')"))
-        await db.initialize()
+        await asyncio.gather(db.initialize(), other.initialize())
         async with db.engine.begin() as conn:
             assert (
                 await conn.execute(
@@ -734,3 +736,4 @@ async def test_legacy_kb_separator_migration_preserves_rows(tmp_path):
             ).scalar_one() == "---"
     finally:
         await db.engine.dispose()
+        await other.engine.dispose()

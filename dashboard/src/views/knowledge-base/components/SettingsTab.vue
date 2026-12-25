@@ -283,10 +283,11 @@ const saveSettings = async () => {
 
   saving.value = true
   try {
+    const separator = formData.value.chunk_separator ?? ''
     const response = await knowledgeApi.update(props.kb.kb_id, {
       chunk_size: formData.value.chunk_size,
       chunk_overlap: formData.value.chunk_overlap,
-      chunk_separator: formData.value.chunk_separator ?? '',
+      ...(separator !== (props.kb.chunk_separator ?? '') && { chunk_separator: separator }),
       top_k_dense: formData.value.top_k_dense,
       top_k_sparse: formData.value.top_k_sparse,
       // top_m_final: formData.value.top_m_final,
