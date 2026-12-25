@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, desc, func, or_, select, update
 
@@ -64,7 +65,7 @@ class MessageHistoryRepository:
                 .scalar_subquery()
             )
             query = (
-                select(ConversationEvent.event_id)
+                select(ConversationEvent.event_id, ConversationEvent.conversation_ref)
                 .where(
                     ConversationEvent.conversation_ref == turn_conversation,
                     event_seq
@@ -93,26 +94,24 @@ class MessageHistoryRepository:
                 .order_by(event_seq.asc() if role == "user" else event_seq.desc())
                 .limit(1)
             )
-            new_history.context_event_id = (
-                await self._session.execute(query)
-            ).scalar_one_or_none()
-            if new_history.context_event_id:
+            match = (await self._session.execute(query)).one_or_none()
+            if match is not None:
+                event_id, conversation_ref = match
                 # Older databases may have an automatic snapshot for this position.
+                # SQLite matches the partial index only with literal JSON paths
+                # and predicates identical to those in the migration.
                 snapshot_id = await self._session.scalar(
-                    select(ConversationEvent.event_id)
-                    .where(
-                        ConversationEvent.conversation_ref == turn_conversation,
-                        event_type == "context.rebased",
-                        event_payload["reason"].as_string() == "snapshot",
-                        event_payload["origin"].as_string() == "system",
-                        event_payload["source_event_id"].as_string()
-                        == new_history.context_event_id,
-                    )
-                    .order_by(event_seq.desc())
-                    .limit(1)
+                    text("""SELECT event_id
+                        FROM conversation_events INDEXED BY ix_context_snapshot_source
+                        WHERE conversation_ref = :conversation_ref
+                          AND type = 'context.rebased'
+                          AND json_extract(payload, '$.reason') = 'snapshot'
+                          AND json_extract(payload, '$.origin') = 'system'
+                          AND json_extract(payload, '$.source_event_id') = :source
+                        ORDER BY seq DESC LIMIT 1"""),
+                    {"conversation_ref": conversation_ref, "source": event_id},
                 )
-                if snapshot_id:
-                    new_history.context_event_id = snapshot_id
+                new_history.context_event_id = snapshot_id or event_id
         self._session.add(new_history)
         await self._session.flush()
         if max_messages is not None:
