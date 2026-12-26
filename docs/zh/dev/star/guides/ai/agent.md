@@ -4,6 +4,8 @@
 
 ## 调用现有会话的 Agent {#run-session-agent}
 
+由 `run_turn()`、定时任务、后台任务和子代理结果回传产生的程序化 turn 属于内部唤醒（wakeup），不会激活 `AdapterMessageEvent` 插件处理器或指令处理器（`@filter.event_message_type` / `@filter.command`）。需要感知这些 turn 时，请使用 Agent hooks，例如 `OnWaitingLLMRequestEvent`、`OnLLMRequestEvent` 或 `OnAgentBeginEvent`，并参考[向 hooks 传递 metadata](#向-hooks-传递-metadata)。
+
 通过 `self.context.agent.run_turn()` 向会话提交程序触发的输入。使用内置 runtime 时，会沿用该会话的人格、历史、工具、skills 和 Agent hooks，无需自行构造消息事件或 runner。
 
 ```py

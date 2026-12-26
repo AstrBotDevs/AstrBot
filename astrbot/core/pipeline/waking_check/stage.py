@@ -8,6 +8,7 @@ from astrbot.core.message.components import (
     UIInteraction,
 )
 from astrbot.core.message.message_event_result import MessageChain, MessageEventResult
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.button_interaction import (
     BUTTON_ACTION_EXPIRED_MESSAGE,
@@ -210,10 +211,17 @@ class WakingCheckStage(Stage):
             event.plugins_name = enabled_plugins_name
         logger.debug("enabled_plugins_name: %s", enabled_plugins_name)
 
-        for handler in star_handlers_registry.get_handlers_by_event_type(
-            EventType.AdapterMessageEvent,
-            plugins_name=event.plugins_name,
-        ):
+        # Internal wakeups (subagent deliveries, background tasks) are runtime turns, not
+        # inbound user messages: keep them out of ordinary message-event plugin handlers.
+        adapter_handlers = (
+            []
+            if isinstance(event, AgentWakeupEvent)
+            else star_handlers_registry.get_handlers_by_event_type(
+                EventType.AdapterMessageEvent,
+                plugins_name=event.plugins_name,
+            )
+        )
+        for handler in adapter_handlers:
             plugin = star_map.get(handler.handler_module_path)
             ui_interaction = event.get_ui_interaction()
             if isinstance(ui_interaction, UIInteraction) and (
