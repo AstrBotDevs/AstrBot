@@ -2009,6 +2009,10 @@
         "description": "Maximum concurrency",
         "hint": "Maximum number of simultaneous decision requests for this provider; default 4."
       },
+      "probability_sum_tolerance": {
+        "description": "Probability sum tolerance",
+        "hint": "Optional maximum tolerance for the sum of probabilities to deviate from 1.0, in the range (0, 0.1]. Validation stays strict by default; set this only for providers that return probabilities not normalized to 1.0. Raw probabilities are not rewritten."
+      },
       "proxy": {
         "description": "Proxy address",
         "hint": "HTTP/HTTPS proxy URL, e.g. http://127.0.0.1:7890. Applies only to this provider's API requests and does not affect Docker internal networking."

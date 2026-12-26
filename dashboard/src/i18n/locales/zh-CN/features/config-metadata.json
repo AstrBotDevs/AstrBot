@@ -2033,6 +2033,10 @@
         "description": "最大并发数",
         "hint": "该提供商同时进行的决策请求上限；默认 4。"
       },
+      "probability_sum_tolerance": {
+        "description": "概率总和容差",
+        "hint": "可选。允许 probabilities 之和偏离 1.0 的最大容差，取值范围 (0, 0.1]；默认保持严格校验，仅当服务商返回的 probabilities 未严格归一化时按需填写，原始概率不会被改写。"
+      },
       "proxy": {
         "description": "代理地址",
         "hint": "HTTP/HTTPS 代理地址，格式如 http://127.0.0.1:7890。仅对该提供商的 API 请求生效，不影响 Docker 内网通信。"
