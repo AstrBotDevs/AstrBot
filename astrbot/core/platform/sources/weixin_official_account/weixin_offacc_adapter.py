@@ -138,10 +138,14 @@ class WeixinOfficialAccountServer:
             logger.error("解密失败，签名异常，请检查配置。")
             raise
         else:
-            msg = parse_message(xml)
+            try:
+                msg = parse_message(xml)
+            except Exception:
+                logger.exception("解析失败。回调消息 XML 无法解析，已忽略。")
+                return "success"
             if not msg:
                 logger.error("解析失败。msg为None。")
-                raise
+                return "success"
             logger.info(f"解析成功: {msg}")
 
             if not self.callback:
