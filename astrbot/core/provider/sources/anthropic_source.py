@@ -13,7 +13,13 @@ from anthropic.types.usage import Usage
 
 from astrbot import logger
 from astrbot.api.provider import Provider
-from astrbot.core.agent.message import AudioURLPart, ContentPart, ImageURLPart, TextPart
+from astrbot.core.agent.message import (
+    AudioURLPart,
+    ContentPart,
+    ImageURLPart,
+    TextPart,
+    ThinkPart,
+)
 from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.provider.entities import (
     LLMResponse,
@@ -228,8 +234,6 @@ class ProviderAnthropic(Provider):
                 system_parts.append(message["content"] or "<empty system prompt>")
             elif message["role"] == "assistant":
                 blocks = []
-                reasoning_content = ""
-                thinking_signature = ""
                 if isinstance(message["content"], str) and message["content"].strip():
                     blocks.append({"type": "text", "text": message["content"]})
                 elif isinstance(message["content"], list):
@@ -239,22 +243,15 @@ class ProviderAnthropic(Provider):
                                 continue
                             raw_sig = part.get("encrypted")
                             if isinstance(raw_sig, str) and raw_sig:
-                                # only pick the last matching signed think part for now
-                                reasoning_content = str(part.get("think") or "")
-                                thinking_signature = raw_sig
+                                blocks.append(
+                                    {
+                                        "type": "thinking",
+                                        "thinking": str(part.get("think") or ""),
+                                        "signature": raw_sig,
+                                    }
+                                )
                         else:
                             blocks.append(part)
-
-                if thinking_signature:
-                    blocks.insert(
-                        0,
-                        {
-                            "type": "thinking",
-                            "thinking": reasoning_content,
-                            "signature": thinking_signature,
-                        },
-                    )
-
                 if "tool_calls" in message and isinstance(message["tool_calls"], list):
                     for tool_call in message["tool_calls"]:
                         blocks.append(  # noqa: PERF401
@@ -700,6 +697,7 @@ class ProviderAnthropic(Provider):
         text_parts: list[str] = []
         seen_call_ids: set[str] = set()
         has_ambiguous_ids = False
+        reasoning_parts: list[ThinkPart] = []
         for content_block in completion.content:
             if content_block.type == "text":
                 # Responses with web search/citations carry several text blocks;
@@ -708,10 +706,13 @@ class ProviderAnthropic(Provider):
 
             if content_block.type == "thinking":
                 # Preserve exact signed text without stripping whitespace.
-                llm_response.reasoning_content = str(content_block.thinking)
-                llm_response.reasoning_signature = content_block.signature
-                llm_response.replay_origin = (
-                    replay_origin if content_block.signature else None
+                signature = content_block.signature or None
+                reasoning_parts.append(
+                    ThinkPart(
+                        think=str(content_block.thinking),
+                        encrypted=signature,
+                        replay_origin=replay_origin if signature else None,
+                    )
                 )
 
             if content_block.type == "tool_use":
@@ -739,6 +740,19 @@ class ProviderAnthropic(Provider):
 
         if text_parts:
             llm_response.completion_text = "".join(text_parts).strip()
+
+        if reasoning_parts:
+            llm_response.reasoning_parts = reasoning_parts
+            llm_response.reasoning_content = "".join(
+                part.think for part in reasoning_parts
+            )
+            signed_parts = [part for part in reasoning_parts if part.encrypted]
+            llm_response.reasoning_signature = (
+                signed_parts[-1].encrypted if signed_parts else None
+            )
+            llm_response.replay_origin = (
+                replay_origin if llm_response.reasoning_signature else None
+            )
 
         llm_response.id = completion.id
         llm_response.usage = self._extract_usage(completion.usage)
@@ -805,8 +819,8 @@ class ProviderAnthropic(Provider):
                 merged[key if key else ("_", builtins.id(tool))] = tool
             payloads["tools"] = list(merged.values())
             extra_body = {k: v for k, v in extra_body.items() if k != "tools"}
-        reasoning_content = ""
-        reasoning_signature = ""
+        thinking_buffer: dict[int, dict[str, str]] = {}
+        completed_thinking_blocks: list[dict[str, str]] = []
         stop_reason: str | None = None
         saw_message_stop = False
 
@@ -852,6 +866,15 @@ class ProviderAnthropic(Provider):
                             usage=usage,
                             id=id,
                         )
+                    elif event.content_block.type == "thinking":
+                        thinking_buffer[event.index] = {
+                            "thinking": str(
+                                getattr(event.content_block, "thinking", "") or ""
+                            ),
+                            "signature": str(
+                                getattr(event.content_block, "signature", "") or ""
+                            ),
+                        }
                     elif event.content_block.type == "tool_use":
                         tool_use_buffer[event.index] = {
                             "id": event.content_block.id,
@@ -875,6 +898,10 @@ class ProviderAnthropic(Provider):
                     elif event.delta.type == "thinking_delta":
                         # 思考增量
                         reasoning = event.delta.thinking
+                        block = thinking_buffer.setdefault(
+                            event.index, {"thinking": "", "signature": ""}
+                        )
+                        block["thinking"] += reasoning
                         if reasoning:
                             yield LLMResponse(
                                 role="assistant",
@@ -882,14 +909,12 @@ class ProviderAnthropic(Provider):
                                 is_chunk=True,
                                 usage=usage,
                                 id=id,
-                                reasoning_signature=reasoning_signature or None,
-                                replay_origin=replay_origin
-                                if reasoning_signature
-                                else None,
                             )
-                            reasoning_content += reasoning
                     elif event.delta.type == "signature_delta":
-                        reasoning_signature = event.delta.signature
+                        block = thinking_buffer.setdefault(
+                            event.index, {"thinking": "", "signature": ""}
+                        )
+                        block["signature"] += event.delta.signature
                     elif event.delta.type == "input_json_delta":
                         if event.index in tool_use_buffer:
                             tool_use_buffer[event.index]["input_json"] += (
@@ -897,6 +922,10 @@ class ProviderAnthropic(Provider):
                             )
 
                 elif event.type == "content_block_stop":
+                    if event.index in thinking_buffer:
+                        completed_thinking_blocks.append(
+                            thinking_buffer.pop(event.index)
+                        )
                     if event.index in tool_use_buffer:
                         completed_tool_blocks.append(tool_use_buffer.pop(event.index))
 
@@ -909,6 +938,22 @@ class ProviderAnthropic(Provider):
 
                 elif event.type == "message_stop":
                     saw_message_stop = True
+
+        for idx in sorted(thinking_buffer):
+            completed_thinking_blocks.append(thinking_buffer[idx])
+        thinking_buffer.clear()
+
+        reasoning_parts = [
+            ThinkPart(
+                think=block["thinking"],
+                encrypted=block["signature"] or None,
+                replay_origin=replay_origin if block["signature"] else None,
+            )
+            for block in completed_thinking_blocks
+        ]
+        reasoning_content = "".join(part.think for part in reasoning_parts)
+        signed_parts = [part for part in reasoning_parts if part.encrypted]
+        reasoning_signature = signed_parts[-1].encrypted if signed_parts else None
 
         if stop_reason == "max_tokens" and tool_use_buffer:
             for idx in sorted(tool_use_buffer):
@@ -981,8 +1026,9 @@ class ProviderAnthropic(Provider):
             usage=usage,
             id=id,
             reasoning_content=reasoning_content,
-            reasoning_signature=reasoning_signature or None,
+            reasoning_signature=reasoning_signature,
             replay_origin=replay_origin if reasoning_signature else None,
+            reasoning_parts=reasoning_parts,
             tools_call_errors=tool_call_errors,
             finish_reason="length" if stop_reason == "max_tokens" else stop_reason,
         )

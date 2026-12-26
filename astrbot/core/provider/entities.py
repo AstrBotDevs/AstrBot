@@ -502,6 +502,8 @@ class LLMResponse:
     """The signature of the reasoning content, if any."""
     replay_origin: str | None = None
     """Opaque origin fingerprint scoping provider replay state."""
+    reasoning_parts: list[ThinkPart] = field(default_factory=list)
+    """Ordered reasoning parts with their original signatures, if any."""
 
     raw_completion: (
         ChatCompletion | Response | GenerateContentResponse | AnthropicMessage | None
@@ -543,6 +545,7 @@ class LLMResponse:
         replay_origin: str | None = None,
         tools_call_errors: dict[str, str] | None = None,
         finish_reason: str | None = None,
+        reasoning_parts: list[ThinkPart] | None = None,
     ) -> None:
         """初始化 LLMResponse
 
@@ -553,6 +556,7 @@ class LLMResponse:
             tools_call_args (List[Dict[str, any]], optional): 工具调用参数. Defaults to None.
             tools_call_name (List[str], optional): 工具调用名称. Defaults to None.
             raw_completion (ChatCompletion, optional): 原始响应, OpenAI 格式. Defaults to None.
+            reasoning_parts: Ordered reasoning parts with their original signatures.
 
         """
         if tools_call_args is None:
@@ -578,6 +582,7 @@ class LLMResponse:
         self.reasoning_content = reasoning_content
         self.reasoning_signature = reasoning_signature
         self.replay_origin = replay_origin
+        self.reasoning_parts = reasoning_parts or []
         self.raw_completion = raw_completion
         self.is_chunk = is_chunk
 
