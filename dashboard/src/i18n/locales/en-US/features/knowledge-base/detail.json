@@ -113,6 +113,7 @@
     "retrieval": "Retrieval Settings",
     "chunkSize": "Chunk Size",
     "chunkOverlap": "Chunk Overlap",
+    "maxHeadingDepth": "Maximum Markdown Heading Depth",
     "topKDense": "Dense Retrieval Count",
     "topKSparse": "Sparse Retrieval Count",
     "topMFinal": "Final Result Count",

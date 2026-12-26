@@ -113,6 +113,7 @@
     "retrieval": "検索設定",
     "chunkSize": "チャンクサイズ",
     "chunkOverlap": "チャンクのオーバーラップ",
+    "maxHeadingDepth": "Markdown 見出しの最大深度",
     "topKDense": "密ベクトル検索件数",
     "topKSparse": "疎ベクトル検索件数",
     "topMFinal": "最終結果件数",

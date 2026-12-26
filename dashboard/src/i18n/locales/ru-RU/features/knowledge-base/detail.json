@@ -113,6 +113,7 @@
         "retrieval": "Поиск",
         "chunkSize": "Размер чанка",
         "chunkOverlap": "Перекрытие",
+        "maxHeadingDepth": "Максимальный уровень заголовка Markdown",
         "topKDense": "Вернуть (Dense)",
         "topKSparse": "Вернуть (Sparse)",
         "topMFinal": "Итоговый результат",

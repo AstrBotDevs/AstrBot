@@ -398,6 +398,7 @@ class KnowledgeBaseService:
             rerank_provider_id=rerank_provider_id,
             chunk_size=payload.get("chunk_size"),
             chunk_overlap=payload.get("chunk_overlap"),
+            max_heading_depth=payload.get("max_heading_depth", 4),
             top_k_dense=payload.get("top_k_dense"),
             top_k_sparse=payload.get("top_k_sparse"),
             top_m_final=payload.get("top_m_final"),
@@ -429,6 +430,7 @@ class KnowledgeBaseService:
             "rerank_provider_id",
             "chunk_size",
             "chunk_overlap",
+            "max_heading_depth",
             "top_k_dense",
             "top_k_sparse",
             "top_m_final",
@@ -443,6 +445,9 @@ class KnowledgeBaseService:
         current = current_kb.kb
         update_data = {key: getattr(current, key, None) for key in update_keys}
         update_data.update(provided_updates)
+        # Do not capture a stale depth for unrelated updates queued concurrently.
+        if "max_heading_depth" not in provided_updates:
+            update_data["max_heading_depth"] = None
 
         kb_helper = await self.get_kb_manager().update_kb(
             kb_id=kb_id,

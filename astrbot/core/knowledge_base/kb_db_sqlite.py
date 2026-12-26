@@ -1,8 +1,11 @@
+import asyncio
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, event, func, select, text, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlmodel import col, desc
 
@@ -77,12 +80,45 @@ class KBSQLiteDatabase:
 
     async def initialize(self) -> None:
         """初始化数据库,创建表并配置 SQLite 参数"""
-        async with self.engine.begin() as conn:
+        async with self.engine.connect() as conn:
+            # WAL conversion must precede the schema transaction. SQLite can
+            # report BUSY immediately when another connection is converting
+            # the same database; retry only lock contention, with a time limit.
+            deadline = asyncio.get_running_loop().time() + 5
+            while True:
+                try:
+                    await conn.execute(text("PRAGMA journal_mode=WAL"))
+                    await conn.commit()
+                    break
+                except OperationalError as exc:
+                    await conn.rollback()
+                    code = getattr(exc.orig, "sqlite_errorcode", 0) & 0xFF
+                    if (
+                        code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+                        or asyncio.get_running_loop().time() >= deadline
+                    ):
+                        raise
+                    await asyncio.sleep(0.05)
+
+            # Serialize both schema creation and the column check across processes.
+            # SQLite only acquires its writer lock eagerly with BEGIN IMMEDIATE.
+            await conn.execute(text("BEGIN IMMEDIATE"))
             # 创建所有知识库相关表
             await conn.run_sync(BaseKBModel.metadata.create_all)
 
+            # create_all does not add columns to existing tables.
+            columns = await conn.execute(text("PRAGMA table_info(knowledge_bases)"))
+            if "max_heading_depth" not in columns.scalars(1).all():
+                await conn.execute(
+                    text(
+                        "ALTER TABLE knowledge_bases "
+                        "ADD COLUMN max_heading_depth INTEGER NOT NULL DEFAULT 4"
+                    )
+                )
+
+            await conn.commit()
+
             # 配置 SQLite 性能优化参数
-            await conn.execute(text("PRAGMA journal_mode=WAL"))
             await conn.execute(text("PRAGMA optimize"))
             await conn.commit()
 
