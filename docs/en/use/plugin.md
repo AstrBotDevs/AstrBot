@@ -67,7 +67,7 @@ For local SDK plugins, select **Show permission IDs** to inspect the capability 
 The dialog groups SDK permissions under **Special permissions** and **Basic permissions**. The list is read-only. Select **Back** to change the source or **Install** to proceed.
 
 - **Special permissions** list actions that can affect other plugins. For example, you can install a plugin that requires `plugin.reload` even when the host allows no reload targets. Installation leaves the list of allowed targets unchanged.
-- **Basic permissions** include plugin storage, attachment transfers, and reply language lookup (`session.locale`) by default. A plugin can declare additional basic permissions. For example, `persona.read` lets it read each persona’s system prompt and see which persona a session uses.
+- **Basic permissions** include plugin storage, attachment transfers, and reply language lookup (`session.locale`) by default. A plugin can declare additional basic permissions. For example, `persona.read` lets it read each persona’s system prompt and see which persona a session uses. With `llm.modify`, a plugin can edit model requests, responses and tool results, and add or remove its own system instructions.
 
 AstrBot waits for confirmation before installing dependencies or starting the plugin. Going back, cancelling, or leaving the decision unanswered for ten minutes discards the staged package.
 

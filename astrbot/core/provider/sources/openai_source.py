@@ -568,6 +568,34 @@ class ProviderOpenAIOfficial(Provider):
 
         self.reasoning_key = "reasoning_content"
 
+    def supports_system_prompt_updates(self, model: str | None = None) -> bool:
+        """Check the effective Chat Completions or Responses route.
+
+        Args:
+            model: Model override for the current attempt, if any.
+
+        Returns:
+            Whether the selected endpoint and model support in-history updates.
+        """
+        # DeepSeek documents this per model at https://api-docs.deepseek.com/api/list-models/.
+        # Compatible gateways may rewrite or discard later system messages.
+        if (
+            str(self.client.base_url).rstrip("/")
+            not in {
+                "https://api.deepseek.com",
+                "https://api.deepseek.com/v1",
+            }
+            or "api_version" in self.provider_config
+        ):
+            return False
+        effective_model = model or self.get_model()
+        extra = self.provider_config.get("custom_extra_body")
+        if isinstance(extra, dict):
+            if extra.keys() & {"extra_body", "messages", "input", "instructions"}:
+                return False
+            effective_model = extra.get("model", effective_model)
+        return effective_model == "deepseek-flash"
+
     def _ollama_disable_thinking_enabled(self) -> bool:
         value = self.provider_config.get("ollama_disable_thinking", False)
         if isinstance(value, str):

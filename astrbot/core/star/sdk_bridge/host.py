@@ -75,7 +75,7 @@ class PluginHost:
             bindings: Registration services bound to this installation.
         """
         self.plugin_services = ServiceCallService(self)
-        self.llm_requests = LLMRequestService(self.context, self.assets)
+        self.llm_requests = LLMRequestService(self)
         services: tuple[HostService, ...] = (
             self.plugin_services,
             self.llm_requests,

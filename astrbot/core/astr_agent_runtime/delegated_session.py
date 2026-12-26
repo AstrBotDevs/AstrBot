@@ -237,6 +237,7 @@ class DelegatedAgentSession(NativeAgentSession):
                 }
             ],
             history=history,
+            system_sections=self._runner.req.system_sections if self._runner else None,
             origin="system",
             link_display=False,
         )
@@ -385,11 +386,23 @@ class DelegatedAgentSession(NativeAgentSession):
             raise ValueError(
                 f"Agent provider is unavailable: {conversation.provider_id}"
             )
-        instructions = ProviderRequest(
-            system_prompt=f"<persona_instructions>\n{conversation.instructions}\n</persona_instructions>\n"
+        req = ProviderRequest(
+            contexts=dump_messages(prior_history, include_temporary=True),
+            func_tool=tools if tools.tools else None,
+            conversation=Conversation(
+                platform_id=caller.event.get_platform_id(),
+                user_id=self.umo,
+                cid=self.id,
+                history="[]",
+                token_usage=conversation.token_usage,
+            ),
+        )
+        req._set_core_section(
+            "persona",
+            f"<persona_instructions>\n{conversation.instructions}\n</persona_instructions>\n",
         )
         await apply_skills(
-            instructions,
+            req,
             config.get("provider_settings", {}),
             caller.context,
             caller.event,
@@ -397,7 +410,7 @@ class DelegatedAgentSession(NativeAgentSession):
             plugin_skills=request.plugin_skills,
         )
         if build_config.llm_safety_mode:
-            apply_safety_instructions(build_config, instructions)
+            apply_safety_instructions(build_config, req)
         worker_event = copy.copy(caller.event)
         worker_event.clear_result()
         context = SubAgentContext(
@@ -414,18 +427,6 @@ class DelegatedAgentSession(NativeAgentSession):
             _output_turn=caller.agent_context._output_turn
             if not request.send_to_user
             else None,
-        )
-        req = ProviderRequest(
-            system_prompt=instructions.system_prompt,
-            contexts=dump_messages(prior_history, include_temporary=True),
-            func_tool=tools if tools.tools else None,
-            conversation=Conversation(
-                platform_id=caller.event.get_platform_id(),
-                user_id=self.umo,
-                cid=self.id,
-                history="[]",
-                token_usage=conversation.token_usage,
-            ),
         )
         runner = await create_native_runner(
             caller.context, provider, req, build_config, context

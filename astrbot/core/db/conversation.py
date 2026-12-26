@@ -6,7 +6,7 @@ import uuid
 from collections import Counter, defaultdict, deque
 from collections.abc import Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 
 from sqlalchemy import insert, literal
@@ -14,6 +14,12 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import col, delete, func, select, text, update
 
+from astrbot.core.agent.prompt import PromptSection
+from astrbot.core.agent.prompt_history import (
+    PROMPT_TYPES,
+    PromptHistory,
+    decode_sections,
+)
 from astrbot.core.db.po import (
     ConversationEvent,
     ConversationRead,
@@ -27,12 +33,16 @@ from astrbot.core.sentinels import NOT_GIVEN
 from astrbot.core.utils.event_id import new_event_id
 
 CONTEXT_TYPES = {"message.appended", "context.rebased"}
-EVENT_TYPES = CONTEXT_TYPES | {
-    "conversation.created",
-    "conversation.updated",
-    "turn.started",
-    "turn.finished",
-}
+EVENT_TYPES = (
+    CONTEXT_TYPES
+    | PROMPT_TYPES
+    | {
+        "conversation.created",
+        "conversation.updated",
+        "turn.started",
+        "turn.finished",
+    }
+)
 REBASE_REASONS = {"compaction", "reset", "legacy_replace", "migration", "snapshot"}
 EVENT_INSERT_BATCH_ROWS = 100
 EVENT_INSERT_BATCH_BYTES = 4 * 1024 * 1024
@@ -287,6 +297,18 @@ class ConversationSnapshot:
     entries: list[dict] = field(default_factory=list)
     replay_count: int = 0
     context_seq: int = 0
+    prompt: PromptHistory = field(default_factory=PromptHistory, repr=False)
+
+    def branch_payload(self) -> dict:
+        """Copy a historical branch without carrying references to its former parent.
+
+        Returns:
+            Independent messages and any named instructions at the selected leaf.
+        """
+        payload = {"messages": self.entries}
+        if self.prompt.sections:
+            payload["prompt_sections"] = [asdict(s) for s in self.prompt.sections]
+        return payload
 
     @property
     def messages(self) -> list[dict]:
@@ -437,16 +459,18 @@ class ConversationStore:
                     payload={
                         "reason": "snapshot" if inherited is not None else "migration",
                         "origin": "user" if inherited is not None else "system",
-                        "messages": inherited.entries
-                        if inherited is not None
-                        else [
-                            {"id": new_event_id(), "message": m}
-                            for m in deepcopy(content or [])
-                        ],
                         **(
-                            {"source_event_id": source_event_id}
-                            if source_event_id
-                            else {}
+                            {
+                                **inherited.branch_payload(),
+                                "source_event_id": source_event_id,
+                            }
+                            if inherited is not None
+                            else {
+                                "messages": [
+                                    {"id": new_event_id(), "message": m}
+                                    for m in deepcopy(content or [])
+                                ]
+                            }
                         ),
                     },
                 )
@@ -476,7 +500,12 @@ class ConversationStore:
         """
         conv = ConversationV3(**conv.model_dump())
         if revision is not None and (
-            leaf is None or (leaf is NOT_GIVEN and revision.leaf_event_id is None)
+            leaf is None
+            or (
+                leaf is NOT_GIVEN
+                and revision.leaf_event_id is None
+                and revision.head_seq <= 1
+            )
         ):
             return ConversationSnapshot(
                 conv, ConversationRevision(revision.head_seq, None)
@@ -530,12 +559,15 @@ class ConversationStore:
         snapshot = ConversationSnapshot(
             conv, ConversationRevision(position.head_seq, position.event_id)
         )
-        if position.event_id is None and (leaf is NOT_GIVEN or leaf is None):
+        if leaf is None:
             return snapshot
-        if position.conversation_ref != conv.id or position.type not in CONTEXT_TYPES:
+        if position.event_id is None and leaf is NOT_GIVEN:
+            if position.head_seq <= 1:
+                return snapshot
+        elif position.conversation_ref != conv.id or position.type not in CONTEXT_TYPES:
             raise ValueError("Missing or inaccessible context leaf")
         target, baseline = position, position[-1]
-        snapshot.context_seq = target.seq
+        snapshot.context_seq = target.seq or 0
         baseline_seq = 0
         if baseline is not None:
             if baseline.payload is None:
@@ -543,20 +575,47 @@ class ConversationStore:
             if baseline.version != 1:
                 raise ValueError("Unsupported context event version")
             snapshot.entries = persistent_entries(baseline.payload["messages"])
+            if "prompt_sections" in baseline.payload:
+                snapshot.prompt = snapshot.prompt.apply(
+                    "system_prompt.snapshot",
+                    {"sections": baseline.payload["prompt_sections"]},
+                )
             baseline_seq = baseline.seq
             snapshot.replay_count = 1
+        # Prompt events follow input admission, before the model replies. An
+        # explicit fork stops at the requested leaf, never at the current head.
+        through = position.head_seq if leaf is NOT_GIVEN else target.seq
+        latest_prompt = (
+            select(func.max(ConversationEvent.seq))
+            .where(
+                ConversationEvent.conversation_ref == conv.id,
+                ConversationEvent.type == "system_prompt.snapshot",
+                ConversationEvent.seq <= through,
+            )
+            .correlate(None)
+            .scalar_subquery()
+        )
         query = (
             select(ConversationEvent)
             .where(
                 ConversationEvent.conversation_ref == conv.id,
                 ConversationEvent.seq > baseline_seq,
-                ConversationEvent.seq <= target.seq,
-                col(ConversationEvent.type).in_(CONTEXT_TYPES),
+                ConversationEvent.seq <= through,
+                (ConversationEvent.type == "message.appended")
+                | (
+                    col(ConversationEvent.type).in_(PROMPT_TYPES)
+                    & (ConversationEvent.seq >= func.coalesce(latest_prompt, 0))
+                ),
             )
             .order_by(ConversationEvent.seq)
         )
         stream = await session.stream_scalars(query)
         async for event in stream:
+            if event.type in PROMPT_TYPES:
+                if event.version != 1 or event.payload is None:
+                    raise ValueError("Invalid system prompt event")
+                snapshot.prompt = snapshot.prompt.apply(event.type, event.payload)
+                continue
             if (
                 event.type != "message.appended"
                 or event.version != 1
@@ -889,7 +948,15 @@ class ConversationStore:
             raise ValueError(
                 "Use a complete rebase to continue from historical context"
             )
-        if kind == "message.appended":
+        if kind in PROMPT_TYPES:
+            sections = decode_sections(payload)
+            if kind == "system_prompt.updated":
+                offset = payload.get("offset")
+                if not sections or type(offset) is not int or offset <= 0:
+                    raise ValueError(
+                        "A prompt update requires an input boundary and sections"
+                    )
+        elif kind == "message.appended":
             message = payload.get("message")
             if not isinstance(message, dict) or not isinstance(
                 message.get("role"), str
@@ -915,6 +982,10 @@ class ConversationStore:
                 if usage.get("cached_input_tokens", 0) > usage.get("input_tokens", 0):
                     raise ValueError("Cached input tokens are a subset of input tokens")
         elif kind == "context.rebased":
+            if "prompt_sections" in payload:
+                raise ValueError(
+                    "Only a branch snapshot can inherit system instructions"
+                )
             if payload.get("origin", "unknown") not in {
                 "user",
                 "plugin",
@@ -1054,6 +1125,7 @@ class ConversationStore:
         expected_head=NOT_GIVEN,
         expected_leaf=NOT_GIVEN,
         history=None,
+        system_sections: tuple[PromptSection, ...] | None = None,
         reason="legacy_replace",
         origin="unknown",
         link_display: bool = True,
@@ -1066,6 +1138,8 @@ class ConversationStore:
             expected_head: Optional optimistic concurrency revision.
             expected_leaf: Optional expected linear context position.
             history: Optional complete legacy working history to reconcile.
+            system_sections: Named instructions for a native session that commits
+                its complete history at the end of a turn.
             reason: Reason for a non-append history change.
             origin: Host-attributed source of a legacy context replacement.
             link_display: Maintain display links in the transaction. Hosts without
@@ -1196,6 +1270,19 @@ class ConversationStore:
                 _, history_drafts = reconcile_history(
                     snapshot.entries, history, reason=reason, origin=origin
                 )
+                if system_sections is not None:
+                    # Delegated turns commit once and send a full prompt. A rebase
+                    # supersedes prior instructions, so snapshot after that event.
+                    prompt = snapshot.prompt
+                    if (
+                        history_drafts
+                        and history_drafts[0]["type"] == "context.rebased"
+                    ):
+                        drafts.append(history_drafts.pop(0))
+                        prompt = PromptHistory()
+                    if change := prompt.change(system_sections, offset=0):
+                        kind, payload = change
+                        drafts.append({"type": kind, "payload": payload})
                 drafts.extend(history_drafts)
             committed = []
             # Validate against earlier batch events without flushing each row.
@@ -1427,7 +1514,7 @@ class ConversationStore:
                         "reason": "snapshot",
                         "origin": "user",
                         "source_event_id": source,
-                        "messages": saved.entries,
+                        **saved.branch_payload(),
                     },
                 )
                 session.add(baseline)
@@ -1517,7 +1604,7 @@ class ConversationStore:
                         "reason": "snapshot",
                         "origin": "user",
                         "source_event_id": source_id,
-                        "messages": saved.entries,
+                        **saved.branch_payload(),
                     },
                 )
                 session.add(baseline)

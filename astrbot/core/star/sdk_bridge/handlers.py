@@ -97,7 +97,6 @@ def _make_hook_stub(host: PluginHost, handler_id: str, stage: str) -> Any:
             ):
                 result = await client.invoke_hook(handler_id, source, stage, payload)
             if writes := result.get("writes"):
-                host.authorize("llm.modify")
                 with host.assets.call_scope(event):
                     await host.llm_requests.apply(request, writes)
             return
