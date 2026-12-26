@@ -1,9 +1,11 @@
+import asyncio
 import csv
 import io
 import json
 import os
 import shlex
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 
 from pydantic import Field
@@ -69,6 +71,12 @@ def _can_send_local_file(
     if _is_path_within(local_path, allowed_roots):
         return True
     return is_local_runtime(context) and not _is_restricted_local_env(context)
+
+
+class _PlainDelivery:
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.delivered = False
 
 
 @dataclass
@@ -344,29 +352,61 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                 return f"error: failed to build messages[{idx}] component: {exc}"
 
         message_chain = MessageChain(chain=components)
-        try:
-            send_to_user = prepare_tool_output(
-                context.context, message_chain, target_umo=str(target_session)
-            )
-        except (RuntimeError, ValueError) as exc:
-            return f"error: cannot submit message output: {exc}"
-        if not send_to_user:
-            return (
-                f"Message prepared for session {target_session} and handed to the "
-                "caller for delivery. It has not been sent. Do not submit it again."
-            )
-        try:
-            sent = await context.context.context.send_message(
-                target_session,
-                message_chain,
-            )
-        except Exception as exc:
-            return f"error: failed to send message to session {target_session}: {exc}"
-        if not sent:
-            return f"error: failed to find platform for session {target_session}."
-        if str(target_session) == current_session:
+        is_current_session = str(target_session) == current_session
+        is_plain_only = bool(message_chain.chain) and all(
+            comp.type == Comp.ComponentType.Plain for comp in message_chain.chain
+        )
+        sent_plain_text = message_chain.get_plain_text().strip()
+        delivery = None
+        if is_current_session and is_plain_only and sent_plain_text:
+            event = context.context.event
+            turn = context.context._output_turn
+            turn_id = getattr(turn, "id", None) if turn and not turn.done else None
+            key = f"_plain_deliveries:{turn_id}:{current_session}"
+            deliveries = event.get_extra(key)
+            if not isinstance(deliveries, dict):
+                deliveries = {}
+                event.set_extra(key, deliveries)
+            delivery = deliveries.setdefault(sent_plain_text, _PlainDelivery())
+
+        # Serialize only matching calls, so a failed or cancelled send can be retried.
+        async with delivery.lock if delivery else nullcontext():
+            if delivery and delivery.delivered:
+                if not context.context.send_to_user:
+                    return "Duplicate plain text already handed to the caller this turn. Do not submit it again."
+                return (
+                    f"Duplicate plain text message already sent to session {target_session} "
+                    "in this turn; skipped sending. Do not call send_message_to_user again "
+                    "with the same text, and end your turn without repeating it."
+                )
+            try:
+                send_to_user = prepare_tool_output(
+                    context.context, message_chain, target_umo=str(target_session)
+                )
+            except (RuntimeError, ValueError) as exc:
+                return f"error: cannot submit message output: {exc}"
+            if not send_to_user:
+                if delivery:
+                    delivery.delivered = True
+                return (
+                    f"Message prepared for session {target_session} and handed to the "
+                    "caller for delivery. It has not been sent. Do not submit it again."
+                )
+            try:
+                sent = await context.context.context.send_message(
+                    target_session, message_chain
+                )
+            except Exception as exc:
+                return (
+                    f"error: failed to send message to session {target_session}: {exc}"
+                )
+            if not sent:
+                return f"error: failed to find platform for session {target_session}."
+            if delivery:
+                delivery.delivered = True
+
+        if is_current_session:
             context.context.event._has_send_oper = True
-            sent_plain_text = message_chain.get_plain_text().strip()
             if sent_plain_text:
                 sent_plain_texts = context.context.event.get_extra(
                     "_send_message_to_user_current_session_plain_texts",

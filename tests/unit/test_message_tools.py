@@ -1,14 +1,19 @@
 """Tests for send_message_to_user session handling."""
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from astrbot.core.agent.runtime import AgentInput, AgentPermissions, AgentTurn
 from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
 from astrbot.core.message.message_event_result import MessageEventResult
 from astrbot.core.pipeline.respond.stage import RespondStage
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.astrbot_message import AstrBotMessage
+from astrbot.core.platform.message_type import MessageType
+from astrbot.core.platform.platform_metadata import PlatformMetadata
 
 
 def _make_context(
@@ -228,6 +233,65 @@ async def test_send_message_other_session_does_not_record_current_text():
         )
         is None
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("send_to_user", [False, True])
+async def test_plain_delivery_is_once_per_output_turn(send_to_user):
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    event = AstrMessageEvent(
+        "", message, PlatformMetadata("local", "", "local"), "chat"
+    )
+    session = SimpleNamespace(runtime_name="local", id="chat")
+    agent_input = AgentInput(event, AgentPermissions(), send_to_user=send_to_user)
+    deliveries = asyncio.Queue()
+
+    async def deliver(target, chain):
+        await asyncio.sleep(0)
+        await deliveries.put((str(target), chain.get_plain_text()))
+        return True
+
+    context = SimpleNamespace(
+        event=event,
+        context=SimpleNamespace(send_message=deliver),
+        send_to_user=send_to_user,
+    )
+    ctx = SimpleNamespace(context=context)
+    tool = SendMessageToUserTool()
+    messages = [{"type": "plain", "text": "hello"}]
+    for _ in range(2):
+        turn = AgentTurn(session, agent_input)
+        context._output_turn = turn
+        await asyncio.gather(
+            tool.call(ctx, messages=messages), tool.call(ctx, messages=messages)
+        )
+        assert len(turn._events) == 1
+        assert turn._events[0].payload.content[0].text == "hello"
+        if send_to_user:
+            assert deliveries.get_nowait() == (event.unified_msg_origin, "hello")
+        assert deliveries.empty()
+
+
+@pytest.mark.asyncio
+async def test_send_message_skips_duplicate_plain_text_in_same_turn():
+    """Repeated identical plain-text sends to the current session are skipped."""
+    tool = SendMessageToUserTool()
+    ctx = _make_context(current_session="feishu:GroupMessage:oc_xxx")
+
+    first = await tool.call(ctx, messages=[{"type": "plain", "text": "hello"}])
+    second = await tool.call(ctx, messages=[{"type": "plain", "text": " hello "}])
+    different = await tool.call(ctx, messages=[{"type": "plain", "text": "world"}])
+
+    assert "Message sent to session" in first
+    assert "Duplicate plain text message already sent" in second
+    assert "Message sent to session" in different
+    assert ctx.context.context.send_message.await_count == 2
+    sent_texts = [
+        call.args[1].get_plain_text().strip()
+        for call in ctx.context.context.send_message.await_args_list
+    ]
+    assert sent_texts == ["hello", "world"]
 
 
 @pytest.mark.asyncio
