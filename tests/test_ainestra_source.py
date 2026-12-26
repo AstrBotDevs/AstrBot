@@ -58,13 +58,14 @@ async def test_chat_defaults_and_claude_prompt_cache_control():
     default_claude = await _make_provider(transport, api_base="   ")
     opt_out_claude = await _make_provider(
         transport,
+        key=" sk-scalar-key ",
         custom_extra_body={"cache_control": None},
     )
     non_claude = await _make_provider(
         transport,
         model="gpt-6.3-astra",
         api_base="https://api.ainestracloud.com/openai/v1",
-        custom_headers={"X-Title": "Custom Bot"},
+        custom_headers={"x-title": "Custom Bot"},
     )
     try:
         resp = await default_claude.text_chat(prompt="hi")
@@ -84,13 +85,14 @@ async def test_chat_defaults_and_claude_prompt_cache_control():
     assert captured_requests[0].headers["x-title"] == "AstrBot"
     assert captured_bodies[0].get("cache_control") == {"type": "ephemeral"}
 
+    assert captured_requests[1].headers["authorization"] == "Bearer sk-scalar-key"
     assert "cache_control" not in captured_bodies[1]
 
     assert (
         str(captured_requests[2].url)
         == "https://api.ainestracloud.com/openai/v1/chat/completions"
     )
-    assert captured_requests[2].headers["x-title"] == "Custom Bot"
+    assert captured_requests[2].headers.get_list("x-title") == ["Custom Bot"]
     assert "cache_control" not in captured_bodies[2]
 
 
@@ -118,8 +120,8 @@ async def test_get_models_retries_and_filters_non_chat_entries(monkeypatch):
                         "id": "responses-only-model",
                         "support_apis": ["/v1/responses"],
                     },
-                    {"id": "kling-v3-pro", "type": "video"},
-                    {"id": "gpt-image-2.6-sunburst", "type": "image"},
+                    {"id": "kling-v3-pro", "type": "video_generation"},
+                    {"id": "gpt-image-2.6-sunburst", "type": "image_generation"},
                     {"id": "text-embedding-3-large", "type": "embedding"},
                 ],
             },

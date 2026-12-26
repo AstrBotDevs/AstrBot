@@ -7,47 +7,17 @@ from .openai_source import ProviderOpenAIOfficial
 from .request_retry import retry_provider_request
 
 AINESTRA_DEFAULT_API_BASE = "https://api.ainestracloud.com/v1"
-_NON_CHAT_MODEL_TYPES = frozenset(
+_CHAT_COMPATIBLE_MODEL_TYPES = frozenset(
     {
-        "3d",
-        "audio",
-        "embedding",
-        "embeddings",
-        "image",
-        "images",
-        "moderation",
-        "music",
-        "rerank",
-        "speech",
-        "stt",
-        "transcription",
-        "tts",
-        "video",
+        "chat",
+        "chat_completion",
+        "chat_completions",
+        "language",
+        "llm",
+        "model",
+        "text",
     }
 )
-
-
-def _is_chat_compatible_model(model: Any) -> bool:
-    """Return whether a ``/v1/models`` entry can be called via Chat Completions."""
-    model_extra = getattr(model, "model_extra", None)
-    extra = model_extra if isinstance(model_extra, dict) else {}
-
-    support_apis = getattr(model, "support_apis", None)
-    if support_apis is None:
-        support_apis = extra.get("support_apis")
-    if isinstance(support_apis, list) and "/v1/chat/completions" not in support_apis:
-        return False
-
-    model_type = getattr(model, "type", None)
-    if model_type is None:
-        model_type = extra.get("type")
-    if (
-        isinstance(model_type, str)
-        and model_type.strip().lower() in _NON_CHAT_MODEL_TYPES
-    ):
-        return False
-
-    return True
 
 
 @register_provider_adapter(
@@ -70,14 +40,18 @@ class ProviderAinestra(ProviderOpenAIOfficial):
         ).strip() or AINESTRA_DEFAULT_API_BASE
 
         raw_keys = merged_config.get("key")
-        if isinstance(raw_keys, list):
+        if isinstance(raw_keys, str):
+            stripped_key = raw_keys.strip()
+            merged_config["key"] = [stripped_key] if stripped_key else []
+        elif isinstance(raw_keys, list):
             merged_config["key"] = [
                 k.strip() for k in raw_keys if isinstance(k, str) and k.strip()
             ]
 
         raw_headers = merged_config.get("custom_headers")
         custom_headers = dict(raw_headers) if isinstance(raw_headers, dict) else {}
-        custom_headers.setdefault("X-Title", "AstrBot")
+        if not any(k.lower() == "x-title" for k in custom_headers):
+            custom_headers["X-Title"] = "AstrBot"
         merged_config["custom_headers"] = custom_headers
 
         super().__init__(merged_config, provider_settings)
@@ -133,6 +107,29 @@ class ProviderAinestra(ProviderOpenAIOfficial):
             model_id = getattr(model, "id", None)
             if not isinstance(model_id, str) or not model_id.strip():
                 continue
-            if _is_chat_compatible_model(model):
-                model_ids.add(model_id.strip())
+
+            model_extra = getattr(model, "model_extra", None)
+            extra = model_extra if isinstance(model_extra, dict) else {}
+
+            support_apis = getattr(model, "support_apis", None)
+            if support_apis is None:
+                support_apis = extra.get("support_apis")
+            if (
+                isinstance(support_apis, list)
+                and "/v1/chat/completions" not in support_apis
+            ):
+                continue
+
+            model_type = getattr(model, "type", None)
+            if model_type is None:
+                model_type = extra.get("type")
+            if isinstance(model_type, str):
+                normalized_type = model_type.strip().lower().replace("-", "_")
+                if (
+                    normalized_type
+                    and normalized_type not in _CHAT_COMPATIBLE_MODEL_TYPES
+                ):
+                    continue
+
+            model_ids.add(model_id.strip())
         return sorted(model_ids)
