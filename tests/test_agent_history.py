@@ -24,6 +24,23 @@ def test_load_messages_rejects_non_message_roles(role):
         load_messages([{"role": role, "content": "invalid"}])
 
 
+def test_dump_messages_preserves_tool_and_subclass_fields_and_detaches_parts():
+    class TaggedMessage(Message):
+        tag: str
+
+    part = TextPart(text="original")
+    messages = [
+        Message(role="user", content=[part]),
+        Message(role="assistant", content="", tool_calls=[]),
+        Message(role="tool", content="ok", tool_call_id="call"),
+        TaggedMessage(role="user", content="tagged", tag="custom"),
+    ]
+    dumped = dump_messages(messages)
+    assert dumped == [message.model_dump() for message in messages]
+    dumped[0]["content"][0]["text"] = "edited"
+    assert part.text == "original"
+
+
 def test_working_messages_round_trip_preserves_temporary_markers():
     history = [
         {"role": "user", "content": "transient", "_no_save": True},
