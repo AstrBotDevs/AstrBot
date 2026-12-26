@@ -606,8 +606,16 @@ class ProviderAnthropic(Provider):
         if not isinstance(system_blocks, list) or not system_blocks:
             return
 
+        first_block = system_blocks[0]
+        if isinstance(first_block, dict) and "cache_control" not in first_block:
+            first_block["cache_control"] = dict(cls._PROMPT_CACHE_CONTROL)
+
         last_block = system_blocks[-1]
-        if isinstance(last_block, dict) and "cache_control" not in last_block:
+        if (
+            last_block is not first_block
+            and isinstance(last_block, dict)
+            and "cache_control" not in last_block
+        ):
             last_block["cache_control"] = dict(cls._PROMPT_CACHE_CONTROL)
 
     async def _query(

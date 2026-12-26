@@ -73,6 +73,21 @@ async def test_anthropic_request_sends_single_api_key_header(
         )
 
 
+def test_prompt_cache_breakpoints_preserve_base_with_dynamic_tail():
+    payloads = {
+        "system": [
+            {"type": "text", "text": "Stable persona and behavior rules"},
+            {"type": "text", "text": "Current datetime: 2026-12-26 12:00"},
+        ]
+    }
+
+    ProviderAnthropic._apply_explicit_prompt_cache_breakpoints(payloads)
+
+    expected_cache_control = {"type": "ephemeral"}
+    assert payloads["system"][0]["cache_control"] == expected_cache_control
+    assert payloads["system"][-1]["cache_control"] == expected_cache_control
+
+
 def test_anthropic_extract_usage_counts_cache_creation_input():
     provider = _provider()
 
