@@ -275,11 +275,19 @@ class ResultDecorateStage(Stage):
                                 split_response = self._split_text_by_words(comp.text)
                             else:  # regex 模式
                                 try:
-                                    split_response = re.findall(
-                                        self.regex,
-                                        comp.text,
-                                        re.DOTALL | re.MULTILINE,
+                                    pattern = re.compile(
+                                        self.regex, re.DOTALL | re.MULTILINE
                                     )
+                                    # Preserve single-group extraction. With multiple
+                                    # groups findall returns tuples, not reply text.
+                                    if pattern.groups > 1:
+                                        split_response = [
+                                            match[0]
+                                            for match in pattern.finditer(comp.text)
+                                            if match[0]
+                                        ]
+                                    else:
+                                        split_response = pattern.findall(comp.text)
                                 except re.error:
                                     logger.error(
                                         "Invalid segmented-reply regular expression; "
