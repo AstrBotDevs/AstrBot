@@ -8,7 +8,7 @@ from collections.abc import AsyncGenerator, Mapping
 from typing import Any, Literal, TypeAlias, Union
 from urllib.parse import urlsplit, urlunsplit
 
-from astrbot.core.agent.message import ContentPart, Message
+from astrbot.core.agent.message import ContentPart, Message, dump_messages
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.provider.entities import (
     DecisionAnswer,
@@ -344,7 +344,11 @@ class Provider(AbstractProvider):
         dicts: list[dict] = []
         for message in messages:
             if isinstance(message, Message):
-                dicts.append(message.model_dump())
+                # Keep _no_save markers (providers strip them before sending
+                # upstream) but omit the internal turn-boundary marker.
+                dumped = dump_messages([message], include_temporary=True)[0]
+                dumped.pop("_turn_continuation", None)
+                dicts.append(dumped)
             elif "_turn_continuation" in message:
                 dicts.append(
                     {k: v for k, v in message.items() if k != "_turn_continuation"}
@@ -353,6 +357,28 @@ class Provider(AbstractProvider):
                 dicts.append(message)
 
         return dicts
+
+    @staticmethod
+    def _strip_no_save_markers(messages: list[dict]) -> list[dict]:
+        """Return messages with top-level and nested ``_no_save`` markers removed."""
+        cleaned: list[dict] = []
+        for message in messages:
+            if not isinstance(message, dict):
+                cleaned.append(message)
+                continue
+            msg = {k: v for k, v in message.items() if k != "_no_save"}
+            content = msg.get("content")
+            if isinstance(content, list) and any(
+                isinstance(part, dict) and "_no_save" in part for part in content
+            ):
+                msg["content"] = [
+                    {k: v for k, v in part.items() if k != "_no_save"}
+                    if isinstance(part, dict) and "_no_save" in part
+                    else part
+                    for part in content
+                ]
+            cleaned.append(msg)
+        return cleaned
 
     async def test(self, timeout: float = 45.0) -> None:
         # Health checks must fail fast on a single attempt rather than silently

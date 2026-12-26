@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from astrbot import logger
-from astrbot.core.agent.message import Message
+from astrbot.core.agent.message import Message, dump_messages
 
 
 @dataclass(slots=True)
@@ -27,9 +27,15 @@ class ContextSanitizeStats:
 
 def _message_to_dict(message: dict[str, Any] | Message) -> dict[str, Any] | None:
     if isinstance(message, Message):
-        return dict(message.model_dump())
+        # Preserve _no_save markers so providers can tell temporary content
+        # apart from persisted history, matching the dict-context path.
+        dumped = dump_messages([message], include_temporary=True)[0]
+        dumped.pop("_turn_continuation", None)
+        return dumped
     if isinstance(message, dict):
-        return dict(message)
+        dumped = dict(message)
+        dumped.pop("_turn_continuation", None)
+        return dumped
     return None
 
 
@@ -76,6 +82,8 @@ def sanitize_contexts_by_modalities(
                     "role": "user",
                     "content": _tool_result_placeholder(msg.get("content")),
                 }
+                if msg.get("_no_save"):
+                    fixed_msg["_no_save"] = True
                 msg = fixed_msg
             if role == "assistant" and "tool_calls" in msg:
                 stats.removed_tool_calls += 1
@@ -93,7 +101,13 @@ def sanitize_contexts_by_modalities(
                         if not supports_image and part_type in {"image_url", "image"}:
                             removed_any_multimodal = True
                             stats.fixed_image_blocks += 1
-                            filtered_parts.append({"type": "text", "text": "[Image]"})
+                            placeholder: dict[str, Any] = {
+                                "type": "text",
+                                "text": "[Image]",
+                            }
+                            if part.get("_no_save"):
+                                placeholder["_no_save"] = True
+                            filtered_parts.append(placeholder)
                             continue
                         if not supports_audio and part_type in {
                             "audio_url",
@@ -101,7 +115,10 @@ def sanitize_contexts_by_modalities(
                         }:
                             removed_any_multimodal = True
                             stats.fixed_audio_blocks += 1
-                            filtered_parts.append({"type": "text", "text": "[Audio]"})
+                            placeholder = {"type": "text", "text": "[Audio]"}
+                            if part.get("_no_save"):
+                                placeholder["_no_save"] = True
+                            filtered_parts.append(placeholder)
                             continue
                     filtered_parts.append(part)
                 if removed_any_multimodal:
