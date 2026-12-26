@@ -6,6 +6,8 @@ import time
 import uuid
 from collections.abc import Awaitable
 from typing import Any, cast
+from urllib.parse import urlsplit
+from weakref import WeakValueDictionary
 
 from aiocqhttp import CQHttp, Event
 from aiocqhttp.exceptions import ActionFailed
@@ -77,6 +79,9 @@ class AiocqhttpAdapter(Platform):
                 "ws_reverse_token",
             ),  # 以防旧版本配置不存在
         )
+        self._message_locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = (
+            WeakValueDictionary()
+        )
 
         @self.bot.on_request()
         async def request(event: Event) -> None:
@@ -101,27 +106,33 @@ class AiocqhttpAdapter(Platform):
 
         @self.bot.on_message("group")
         async def group(event: Event) -> None:
-            try:
-                abm = await self.convert_message(event)
-                if abm:
-                    await self.handle_msg(abm)
-            except Exception as e:
-                logger.exception(f"Handle group message failed: {e}")
-                return
+            await self._handle_message_event(event)
 
         @self.bot.on_message("private")
         async def private(event: Event) -> None:
-            try:
-                abm = await self.convert_message(event)
-                if abm:
-                    await self.handle_msg(abm)
-            except Exception as e:
-                logger.exception(f"Handle private message failed: {e}")
-                return
+            await self._handle_message_event(event)
 
         @self.bot.on_websocket_connection
         def on_websocket_connection(_) -> None:
             logger.info("aiocqhttp(OneBot v11) 适配器已连接。")
+
+    async def _handle_message_event(self, event: Event) -> None:
+        if event["message_type"] == "group":
+            conversation_key = ("group", str(event["group_id"]))
+        else:
+            conversation_key = ("private", str(event["user_id"]))
+        lock = self._message_locks.get(conversation_key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._message_locks[conversation_key] = lock
+        try:
+            async with lock:
+                abm = await self.convert_message(event)
+                if abm:
+                    await self.handle_msg(abm)
+        except Exception as e:
+            logger.exception(f"Handle message failed: {e}")
+            return
 
     async def send_by_session(
         self,
@@ -270,7 +281,28 @@ class AiocqhttpAdapter(Platform):
 
             elif t == "file":
                 for m in m_group:
-                    if m["data"].get("url") and m["data"].get("url").startswith("http"):
+                    raw_url = m["data"].get("url")
+                    direct_url = ""
+                    if isinstance(raw_url, str):
+                        normalized_url = raw_url.strip()
+                        if not any(
+                            char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F
+                            for char in normalized_url
+                        ):
+                            try:
+                                parsed_url = urlsplit(normalized_url)
+                                hostname = parsed_url.hostname
+                                _ = parsed_url.port
+                            except ValueError:
+                                pass
+                            else:
+                                if (
+                                    parsed_url.scheme in {"http", "https"}
+                                    and hostname
+                                    and hostname != "undefined"
+                                ):
+                                    direct_url = parsed_url.geturl()
+                    if direct_url:
                         # Lagrange
                         logger.info("guessing lagrange")
                         # 检查多个可能的文件名字段
@@ -280,9 +312,17 @@ class AiocqhttpAdapter(Platform):
                             or m["data"].get("file", "")
                             or "file"
                         )
-                        abm.message.append(File(name=file_name, url=m["data"]["url"]))
+                        abm.message.append(File(name=file_name, url=direct_url))
                     else:
                         try:
+                            # NapCat may include a placeholder URL such as
+                            # "http://undefined:undefined...". Fall back to its
+                            # file API instead of handing that URL to aiohttp.
+                            if raw_url:
+                                logger.warning(
+                                    "aiocqhttp: invalid file URL in message segment; "
+                                    "falling back to the NapCat file URL API"
+                                )
                             # Napcat
                             ret = None
                             if abm.type == MessageType.GROUP_MESSAGE:
@@ -314,7 +354,7 @@ class AiocqhttpAdapter(Platform):
 
                         except ActionFailed as e:
                             logger.error(f"获取文件失败: {e}，此消息段将被忽略。")
-                        except BaseException as e:
+                        except Exception as e:
                             logger.error(f"获取文件失败: {e}，此消息段将被忽略。")
 
             elif t == "reply":
