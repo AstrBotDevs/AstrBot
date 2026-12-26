@@ -150,6 +150,8 @@ class AudioURLPart(ContentPart):
 
     type: str = "audio_url"
     audio_url: AudioURL
+    _turn_only: bool = PrivateAttr(default=False)
+    """Keep this attachment available to live requests, but out of history."""
 
 
 class ToolCall(BaseModel):
@@ -308,12 +310,19 @@ def dump_messages(
         if include_temporary and message._no_save:
             message_data["_no_save"] = True
         if isinstance(message.content, list):
-            message_data["content"] = [
-                part.model_dump_for_context()
-                if include_temporary
-                else part.model_dump()
-                for part in message.content
-                if include_temporary or not getattr(part, "_no_save", False)
-            ]
+            parts = []
+            for part in message.content:
+                if not include_temporary and getattr(part, "_no_save", False):
+                    continue
+                data = (
+                    part.model_dump_for_context()
+                    if include_temporary
+                    else part.model_dump()
+                )
+                if isinstance(part, AudioURLPart) and part._turn_only:
+                    data.pop("audio_url")
+                    data.update(type="text", text="[Audio]")
+                parts.append(data)
+            message_data["content"] = parts
         dumped.append(message_data)
     return dumped

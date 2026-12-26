@@ -30,6 +30,7 @@ from tenacity import (
 from astrbot import logger
 from astrbot.core.agent.event_stream import AgentEventStream
 from astrbot.core.agent.message import (
+    AudioURLPart,
     ImageURLPart,
     TextPart,
     ThinkPart,
@@ -370,6 +371,26 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
         # append existing messages in the run context
         messages = load_messages(request.contexts or [])
+        if request.conversation is not None:
+            # Older sessions saved the full WAV. Leave pending inputs after the
+            # last reply alone: a plugin may have queued them for this turn.
+            answered = False
+            for message in reversed(messages):
+                if message.role == "assistant":
+                    answered = True
+                if (
+                    not answered
+                    or message.role != "user"
+                    or not isinstance(message.content, list)
+                ):
+                    continue
+                for index, part in enumerate(message.content):
+                    if (
+                        isinstance(part, AudioURLPart)
+                        and not part._no_save
+                        and part.audio_url.url.startswith("data:audio/")
+                    ):
+                        message.content[index] = TextPart(text="[Audio]")
         if request.system_prompt:
             messages.insert(
                 0,
@@ -384,7 +405,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             or request.extra_user_content_parts
         ):
             m = await self._assemble_request_context_for_provider(request)
-            messages.append(Message.model_validate(m))
+            current = Message.model_validate(m)
+            # Keep the live parts for retries and tool calls. Only the history
+            # serializer should replace the audio assembled for this request.
+            if request.audio_urls and isinstance(current.content, list):
+                for part in current.content:
+                    if isinstance(part, AudioURLPart) and part.audio_url.url.startswith(
+                        "data:audio/"
+                    ):
+                        part._turn_only = True
+            messages.append(current)
         self.run_context.messages = messages
 
         self.stats = AgentStats()

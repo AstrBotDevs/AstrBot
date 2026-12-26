@@ -17,7 +17,13 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from astrbot.core.agent.agent import Agent
 from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.hooks import BaseAgentRunHooks
-from astrbot.core.agent.message import ImageURLPart, Message, TextPart, ThinkPart
+from astrbot.core.agent.message import (
+    ImageURLPart,
+    Message,
+    TextPart,
+    ThinkPart,
+    dump_messages,
+)
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.tool import FunctionTool, ToolSet
@@ -527,6 +533,47 @@ def provider_request(tool_set):
 def runner():
     """创建ToolLoopAgentRunner实例"""
     return ToolLoopAgentRunner()
+
+
+@pytest.mark.asyncio
+async def test_inline_voice_is_available_to_the_runner_but_not_replayed(
+    runner, mock_provider, mock_hooks, mock_tool_executor
+):
+    wav = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 16
+    url = "data:audio/wav;base64," + base64.b64encode(wav).decode()
+    inline = {"type": "audio_url", "audio_url": {"url": url}}
+    remote = {"type": "audio_url", "audio_url": {"url": "https://example.org/a.wav"}}
+    request = ProviderRequest(
+        prompt="Transcribe this",
+        audio_urls=[url],
+        conversation=SimpleNamespace(cid="test", token_usage=0),
+        contexts=[
+            {"role": "user", "content": [inline, remote]},
+            {"role": "assistant", "content": "Earlier answer"},
+            {"role": "user", "content": [inline]},
+        ],
+    )
+    await runner.reset(
+        provider=mock_provider,
+        request=request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+    )
+
+    previous, _, pending, current = runner.run_context.messages
+    assert pending.content[0].audio_url.url == url
+    placeholder = {"type": "text", "text": "[Audio]"}
+    assert previous.content[0].model_dump() == placeholder
+    assert previous.content[1].audio_url.url == remote["audio_url"]["url"]
+    # Both the initial event snapshot and the final save must omit the bytes.
+    for include_temporary in (True, False):
+        [saved] = dump_messages([current], include_temporary=include_temporary)
+        assert saved["content"] == [
+            {"type": "text", "text": request.prompt},
+            placeholder,
+        ]
+    assert current.content[-1].audio_url.url == url
 
 
 @pytest.mark.asyncio
