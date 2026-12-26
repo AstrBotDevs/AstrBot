@@ -17,6 +17,8 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 
 _INTEGER_RE = re.compile(r"^[+-]?(?:0|[1-9]\d*)$")
 _FLOAT_RE = re.compile(r"^[+-]?(?:(?:\d+\.\d*)|(?:\d*\.\d+)|(?:\d+))(?:[eE][+-]?\d+)?$")
+# Excel numbers keep 15 significant digits; longer integers lose their last digits.
+_MAX_INTEGER_DIGITS = 15
 
 
 def _decode_source(path: Path) -> str:
@@ -58,6 +60,8 @@ def _parse_scalar(value: str) -> str | int | float | bool | date | datetime | No
         return stripped.upper() == "TRUE"
     if _INTEGER_RE.fullmatch(stripped):
         unsigned = stripped.lstrip("+-")
+        if len(unsigned) > _MAX_INTEGER_DIGITS:
+            return stripped
         if len(unsigned) == 1 or not unsigned.startswith("0"):
             return int(stripped)
     if _FLOAT_RE.fullmatch(stripped) and any(char in stripped for char in ".eE"):
