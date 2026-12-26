@@ -214,6 +214,18 @@ class ManagedBotWebSocket(BotWebSocket):
     def __init__(self, session, connection: Any, client: botClient):
         super().__init__(session, connection)
         self._client = client
+        # botpy drops the shard ID before dispatching READY and RESUMED.
+        # Keep the shared parser table intact for the other sockets.
+        self._parser = {
+            **self._parser,
+            "ready": self._session_established,
+            "resumed": self._session_established,
+        }
+
+    def _session_established(self, payload: dict) -> None:
+        shard = self._session["shards"]["shard_id"]
+        self._client._disconnected_shards.discard(shard)
+        self._connection.parser[payload["t"].lower()](payload)
 
     async def on_closed(self, close_status_code, close_msg):
         if self._client.is_shutting_down:
@@ -233,6 +245,7 @@ class botClient(Client):
         super().__init__(*args, **kwargs)
         self.shutdown_event = asyncio.Event()
         self._active_websockets: set[ManagedBotWebSocket] = set()
+        self._disconnected_shards: set[int] = set()
 
     def set_platform(self, platform: QQOfficialPlatformAdapter) -> None:
         self.platform = platform
@@ -262,9 +275,13 @@ class botClient(Client):
         )
         self._connection.state.robot = Robot(user)
 
+    async def on_resumed(self) -> None:
+        """A resumed session receives RESUMED instead of another READY."""
+        await self.on_ready()
+
     async def on_ready(self) -> None:
-        """Clear the login error once the gateway accepts the session."""
-        if not self.is_shutting_down:
+        """Clear connection errors when all disconnected shards have recovered."""
+        if not self.is_shutting_down and not self._disconnected_shards:
             self.platform.clear_errors()
 
     # 收到群消息
@@ -344,6 +361,14 @@ class botClient(Client):
                 await websocket.on_error(e)
         finally:
             self._active_websockets.discard(websocket)
+
+        # botpy owns the reconnect queue. Keep a single error during an outage.
+        if not self.is_shutting_down:
+            self._disconnected_shards.add(session["shards"]["shard_id"])
+            if not self.platform.last_error:
+                self.platform.record_error(
+                    "QQ Official WebSocket disconnected. Reconnecting."
+                )
 
     async def shutdown(self) -> None:
         if self.is_shutting_down:
