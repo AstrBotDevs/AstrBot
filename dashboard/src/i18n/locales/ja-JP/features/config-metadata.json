@@ -1904,6 +1904,10 @@
           "hint": "有害な行為を推奨、助長、または促進する情報"
         }
       },
+      "gm_media_resolution": {
+        "description": "メディア解像度",
+        "hint": "マルチモーダル入力（画像、動画、PDFなどのドキュメント）の解像度とトークン使用量を制御します。AUTOはモデルの既定値を使用します。参照 https://ai.google.dev/gemini-api/docs/media-resolution"
+      },
       "anth_thinking_config": {
         "description": "思考設定",
         "type": {

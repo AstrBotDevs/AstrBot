@@ -12,6 +12,7 @@ from astrbot.core.agent.message import Message
 class ContextSanitizeStats:
     fixed_image_blocks: int = 0
     fixed_audio_blocks: int = 0
+    fixed_file_blocks: int = 0
     fixed_tool_messages: int = 0
     removed_tool_calls: int = 0
 
@@ -20,6 +21,7 @@ class ContextSanitizeStats:
         return bool(
             self.fixed_image_blocks
             or self.fixed_audio_blocks
+            or self.fixed_file_blocks
             or self.fixed_tool_messages
             or self.removed_tool_calls
         )
@@ -36,21 +38,22 @@ def _message_to_dict(message: dict[str, Any] | Message) -> dict[str, Any] | None
 def sanitize_contexts_by_modalities(
     contexts: Sequence[dict[str, Any] | Message],
     modalities: list[str] | None,
+    *,
+    supports_file: bool = False,
 ) -> tuple[list[dict[str, Any]], ContextSanitizeStats]:
     if not contexts:
         return [], ContextSanitizeStats()
-    if not modalities or not isinstance(modalities, list):
-        copied_contexts = []
-        for msg in contexts:
-            copied_msg = _message_to_dict(msg)
-            if copied_msg:
-                copied_contexts.append(copied_msg)
-        return copied_contexts, ContextSanitizeStats()
-
-    supports_image = "image" in modalities
-    supports_audio = "audio" in modalities
-    supports_tool_use = "tool_use" in modalities
-    if supports_image and supports_audio and supports_tool_use:
+    if isinstance(modalities, list) and modalities:
+        has_modalities = True
+        supports_image = "image" in modalities
+        supports_audio = "audio" in modalities
+        supports_tool_use = "tool_use" in modalities
+    else:
+        has_modalities = False
+        supports_image = True
+        supports_audio = True
+        supports_tool_use = True
+    if supports_image and supports_audio and supports_tool_use and supports_file:
         copied_contexts = []
         for msg in contexts:
             copied_msg = _message_to_dict(msg)
@@ -82,7 +85,7 @@ def sanitize_contexts_by_modalities(
                 msg.pop("tool_calls", None)
                 msg.pop("tool_call_id", None)
 
-        if not supports_image or not supports_audio:
+        if not supports_image or not supports_audio or not supports_file:
             content = msg.get("content")
             if isinstance(content, list):
                 filtered_parts: list[Any] = []
@@ -103,11 +106,16 @@ def sanitize_contexts_by_modalities(
                             stats.fixed_audio_blocks += 1
                             filtered_parts.append({"type": "text", "text": "[Audio]"})
                             continue
+                        if not supports_file and part_type == "file_url":
+                            removed_any_multimodal = True
+                            stats.fixed_file_blocks += 1
+                            filtered_parts.append({"type": "text", "text": "[File]"})
+                            continue
                     filtered_parts.append(part)
                 if removed_any_multimodal:
                     msg["content"] = filtered_parts
 
-        if role == "assistant":
+        if has_modalities and role == "assistant":
             content = msg.get("content")
             has_tool_calls = bool(msg.get("tool_calls"))
             if not has_tool_calls:
@@ -135,6 +143,8 @@ def _tool_result_placeholder(content: Any) -> str:
                     text_parts.append("[Image]")
                 elif part_type in {"audio_url", "input_audio"}:
                     text_parts.append("[Audio]")
+                elif part_type == "file_url":
+                    text_parts.append("[File]")
         content_text = "\n".join(part for part in text_parts if part).strip()
     else:
         content_text = ""
@@ -148,10 +158,11 @@ def log_context_sanitize_stats(stats: ContextSanitizeStats) -> None:
         return
     logger.debug(
         "context modality fix applied: "
-        "fixed_image_blocks=%s, fixed_audio_blocks=%s, "
+        "fixed_image_blocks=%s, fixed_audio_blocks=%s, fixed_file_blocks=%s, "
         "fixed_tool_messages=%s, removed_tool_calls=%s",
         stats.fixed_image_blocks,
         stats.fixed_audio_blocks,
+        stats.fixed_file_blocks,
         stats.fixed_tool_messages,
         stats.removed_tool_calls,
     )
