@@ -140,6 +140,7 @@ On the **Installed** page, you can:
 | Action | When to use it |
 | --- | --- |
 | Update | Click **Update to** followed by the target version at the bottom of the card, then click **Confirm Update**. The dialog shows the target version's changelog when the marketplace provides one. To update all eligible plugins together, choose **Update All Plugins**. The confirmation button shows progress while the update runs. Back up configuration and data for important plugins. |
+| Ignore update reminders | To keep the current version, choose “Ignore update reminders” from the plugin card's ⋯ menu. The dashboard hides the update badge and the update or reinstall action. “Update all plugins” skips this plugin. To update it later, choose “Restore update reminders” from the same menu. |
 | Reload | Load the existing code again, for example after fixing dependencies or editing code. Reloading does not download a new version. |
 | Open / Close plugin | Use the switch at the top right of the card to activate or stop the plugin. Close it when you temporarily do not need it, keeping its files for later use. |
 | Handlers | Inspect the commands, tools, and other handlers registered by the plugin. |

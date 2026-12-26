@@ -7,11 +7,14 @@ import os
 import re
 import ssl
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections import Counter
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 import aiohttp
 import certifi
@@ -50,6 +53,9 @@ PLUGIN_CLONE_TIMEOUT_MESSAGE = (
     "克隆仓库超时，请检查网络连接，并确认该仓库无需登录凭据即可访问。"
 )
 PLUGIN_INSTALL_SOURCES_KEY = "plugin_install_sources"
+PLUGIN_UPDATE_REMINDER_SCOPE = "plugin"
+PLUGIN_UPDATE_REMINDER_KEY = "update_reminder_ignored"
+PLUGIN_UPDATE_IGNORED_MESSAGE = "该插件已忽略更新提醒，请先恢复更新提醒。"
 PLUGIN_DEFAULT_REGISTRY_NAME = "Default"
 PLUGIN_UPDATE_DISABLED_MESSAGE = "该插件不是通过插件市场安装，无法检测或执行更新。"
 PLUGIN_UPDATE_SOURCE_REQUIRED_MESSAGE = "请先选择插件安装源后再更新。"
@@ -109,6 +115,9 @@ class PluginService:
         }
         self._logo_cache: dict[str, str] = {}
         self._create_source_lock = asyncio.Lock()
+        self._plugin_update_locks: WeakValueDictionary[str, asyncio.Lock] = (
+            WeakValueDictionary()
+        )
 
     @staticmethod
     def _payload(data: object) -> dict[str, Any]:
@@ -184,6 +193,13 @@ class PluginService:
             for dir_name, record in self.plugin_manager.failed_plugin_dict.items()
         ]
         failed_info = getattr(self.plugin_manager, "failed_plugin_info", None)
+        ignored_reminders = {
+            record.scope_id
+            for record in await sp.db_helper.get_preferences(
+                PLUGIN_UPDATE_REMINDER_SCOPE, None, PLUGIN_UPDATE_REMINDER_KEY
+            )
+            if record.value.get("val") is True
+        }
 
         async def process_plugin(plugin: StarMetadata):
             logo_url = await self.resolve_plugin_logo_url(plugin, logo_token_resolver)
@@ -213,6 +229,8 @@ class PluginService:
                     "failed": False,
                     "pages": [page["name"] for page in pages],
                     "views": pages,
+                    "update_reminder_ignored": not plugin.reserved
+                    and plugin.root_dir_name in ignored_reminders,
                 }
             )
         for plugin, record in failed_plugins:
@@ -241,6 +259,8 @@ class PluginService:
                     else str(record),
                     "pages": [],
                     "views": [],
+                    "update_reminder_ignored": not plugin.reserved
+                    and plugin.root_dir_name in ignored_reminders,
                 }
             )
         return payload, failed_info
@@ -1945,6 +1965,68 @@ class PluginService:
                 f"{PLUGIN_VERSION_UNSUPPORTED_MESSAGE} {exc}"
             ) from exc
 
+    async def set_update_reminder(self, plugin_id: str, *, ignored: bool) -> None:
+        """Save the update reminder setting for an installed plugin.
+
+        Args:
+            plugin_id: Registered plugin name or failed installation directory.
+            ignored: Whether to hide update reminders and skip batch updates.
+
+        Raises:
+            PluginServiceError: If the plugin cannot be identified or configured.
+        """
+        self._ensure_not_demo()
+        plugin, failed_dir = self.resolve_installed_plugin(plugin_id)
+        if not plugin or not plugin.root_dir_name or plugin.reserved:
+            raise PluginServiceError("该插件无法设置更新提醒。")
+        directory = plugin.root_dir_name
+        failed_record = (
+            self.plugin_manager.failed_plugin_dict.get(failed_dir)
+            if failed_dir
+            else None
+        )
+        async with self._plugin_update_lock(directory):
+            current, current_failed_dir = self.resolve_installed_plugin(plugin_id)
+            if failed_dir:
+                same_installation = (
+                    current_failed_dir == failed_dir
+                    and self.plugin_manager.failed_plugin_dict.get(failed_dir)
+                    is failed_record
+                )
+            else:
+                same_installation = current is plugin
+            if not same_installation:
+                raise PluginServiceError("插件安装已变更，请刷新后重试。")
+            await self._write_update_reminder(directory, ignored=ignored)
+
+    def _plugin_update_lock(self, directory: str) -> asyncio.Lock:
+        if (lock := self._plugin_update_locks.get(directory)) is None:
+            lock = asyncio.Lock()
+            self._plugin_update_locks[directory] = lock
+        return lock
+
+    @staticmethod
+    async def _is_update_reminder_ignored(directory: str) -> bool:
+        record = await sp.db_helper.get_preference(
+            PLUGIN_UPDATE_REMINDER_SCOPE, directory, PLUGIN_UPDATE_REMINDER_KEY
+        )
+        return record is not None and record.value.get("val") is True
+
+    @staticmethod
+    async def _write_update_reminder(directory: str, *, ignored: bool) -> None:
+        # Use the committed preference for both display and update decisions.
+        if ignored:
+            await sp.db_helper.insert_preference_or_update(
+                PLUGIN_UPDATE_REMINDER_SCOPE,
+                directory,
+                PLUGIN_UPDATE_REMINDER_KEY,
+                {"val": True},
+            )
+        else:
+            await sp.db_helper.remove_preference(
+                PLUGIN_UPDATE_REMINDER_SCOPE, directory, PLUGIN_UPDATE_REMINDER_KEY
+            )
+
     async def uninstall_plugin(self, data: object) -> tuple[None, str]:
         self._ensure_not_demo()
         payload = data if isinstance(data, dict) else {}
@@ -1954,12 +2036,12 @@ class PluginService:
         logger.info(f"Uninstalling plugin {plugin_name}")
         plugin = self.find_plugin_by_name(plugin_name)
         root_dir_name = plugin.root_dir_name if plugin else None
-        await self.plugin_manager.uninstall_plugin(
-            plugin_name,
-            delete_config=delete_config,
-            delete_data=delete_data,
-        )
-        await self.remove_plugin_install_source(root_dir_name)
+        async with self._plugin_update_lock(root_dir_name or plugin_name):
+            async with self._clear_reminder_on_uninstall(plugin):
+                await self.plugin_manager.uninstall_plugin(
+                    plugin_name, delete_config=delete_config, delete_data=delete_data
+                )
+            await self.remove_plugin_install_source(root_dir_name)
         await self.sync_skills_after_plugin_change()
         logger.info(f"Uninstalled plugin {plugin_name} successfully.")
         return None, "卸载成功"
@@ -1974,11 +2056,12 @@ class PluginService:
             raise PluginServiceError("缺少失败插件目录名")
 
         logger.info(f"Uninstalling failed plugin {dir_name}")
-        await self.plugin_manager.uninstall_failed_plugin(
-            dir_name,
-            delete_config=delete_config,
-            delete_data=delete_data,
-        )
+        async with self._plugin_update_lock(dir_name):
+            plugin = self.get_failed_plugin_metadata(dir_name)
+            async with self._clear_reminder_on_uninstall(plugin):
+                await self.plugin_manager.uninstall_failed_plugin(
+                    dir_name, delete_config=delete_config, delete_data=delete_data
+                )
         await self.sync_skills_after_plugin_change()
         logger.info(f"Uninstalled failed plugin {dir_name} successfully.")
         return None, "卸载成功"
@@ -1988,21 +2071,60 @@ class PluginService:
         payload = data if isinstance(data, dict) else {}
         plugin_name = payload["name"]
         proxy: str | None = payload.get("proxy", None)
-        update_info = await self.resolve_market_update_info(plugin_name)
-        download_url = str(update_info.get("download_url") or "").strip()
-        repo_url = str(update_info.get("repo") or "").strip()
-        logger.info(f"Updating plugin {plugin_name}")
-        await self.plugin_manager.update_plugin(
-            update_info["name"],
-            proxy or "",
-            download_url=download_url,
-            repo_url=repo_url,
-            failed_dir_name=update_info["failed_dir_name"],
-        )
-        await self.refresh_plugin_install_source_after_update(plugin_name, update_info)
+        if not await self._apply_plugin_update(plugin_name, proxy or ""):
+            raise PluginServiceError(PLUGIN_UPDATE_IGNORED_MESSAGE)
         await self.sync_skills_after_plugin_change()
         logger.info(f"Updated plugin {plugin_name} successfully.")
         return None, "更新成功。"
+
+    @asynccontextmanager
+    async def _clear_reminder_on_uninstall(
+        self, plugin: StarMetadata | None
+    ) -> AsyncIterator[None]:
+        directory = plugin.root_dir_name if plugin and not plugin.reserved else None
+        if not directory or not await self._is_update_reminder_ignored(directory):
+            yield
+            return
+
+        await self._write_update_reminder(directory, ignored=False)
+        try:
+            yield
+        except (Exception, asyncio.CancelledError):
+            try:
+                store = Path(self.plugin_manager.plugin_store_path)
+                if any(
+                    entry.name == directory
+                    and not entry.is_symlink()
+                    and not entry.is_junction()
+                    and entry.is_dir()
+                    for entry in store.iterdir()
+                ):
+                    await self._write_update_reminder(directory, ignored=True)
+            except Exception:
+                logger.exception("Failed to restore update reminder for %s", directory)
+            raise
+
+    async def _apply_plugin_update(self, plugin_id: str, proxy: str) -> bool:
+        plugin, _ = self.resolve_installed_plugin(plugin_id)
+        if plugin and plugin.reserved:
+            raise PluginServiceError("该插件是 AstrBot 保留插件，无法更新。")
+        directory = plugin.root_dir_name if plugin else None
+        async with self._plugin_update_lock(directory or plugin_id):
+            if directory and await self._is_update_reminder_ignored(directory):
+                return False
+            update_info = await self.resolve_market_update_info(plugin_id)
+            logger.info("Updating plugin %s", plugin_id)
+            await self.plugin_manager.update_plugin(
+                update_info["name"],
+                proxy,
+                download_url=str(update_info.get("download_url") or "").strip(),
+                repo_url=str(update_info.get("repo") or "").strip(),
+                failed_dir_name=update_info["failed_dir_name"],
+            )
+            await self.refresh_plugin_install_source_after_update(
+                plugin_id, update_info
+            )
+            return True
 
     async def update_all_plugins(self, data: object) -> tuple[dict, str]:
         self._ensure_not_demo()
@@ -2019,21 +2141,12 @@ class PluginService:
         async def _update_one(name: str):
             async with sem:
                 try:
-                    logger.info(f"Updating plugin {name} as part of a batch update.")
-                    update_info = await self.resolve_market_update_info(name)
-                    download_url = str(update_info.get("download_url") or "").strip()
-                    repo_url = str(update_info.get("repo") or "").strip()
-                    await self.plugin_manager.update_plugin(
-                        update_info["name"],
-                        proxy,
-                        download_url=download_url,
-                        repo_url=repo_url,
-                        failed_dir_name=update_info["failed_dir_name"],
-                    )
-                    await self.refresh_plugin_install_source_after_update(
-                        name,
-                        update_info,
-                    )
+                    if not await self._apply_plugin_update(name, proxy):
+                        return {
+                            "name": name,
+                            "status": "skipped",
+                            "message": PLUGIN_UPDATE_IGNORED_MESSAGE,
+                        }
                     return {"name": name, "status": "ok", "message": "更新成功"}
                 except (PluginServiceError, PluginDependencyError) as exc:
                     logger.error(
@@ -2079,14 +2192,19 @@ class PluginService:
             else:
                 results.append(result)
 
-        failed = [result for result in results if result["status"] == "error"]
-        if len(failed) < len(results):
+        counts = Counter(result["status"] for result in results)
+        if counts["ok"]:
             await self.sync_skills_after_plugin_change()
-        message = (
-            "批量更新完成，全部成功。"
-            if not failed
-            else f"批量更新完成，其中 {len(failed)}/{len(results)} 个插件失败。"
-        )
+        failed, skipped = counts["error"], counts["skipped"]
+        attempted = len(results) - skipped
+        if skipped:
+            message = f"批量更新结束，跳过 {skipped} 个已忽略更新提醒的插件。"
+            if failed:
+                message += f"实际尝试更新的插件中有 {failed}/{attempted} 个失败。"
+        elif failed:
+            message = f"批量更新完成，其中 {failed}/{attempted} 个插件失败。"
+        else:
+            message = "批量更新完成，全部成功。"
 
         return {"results": results}, message
 

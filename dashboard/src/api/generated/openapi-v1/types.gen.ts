@@ -617,6 +617,11 @@ export type PluginSourceRequest = {
     url: string;
 };
 
+export type PluginUpdateReminderRequest = {
+    plugin_id: string;
+    ignored: boolean;
+};
+
 export type PluginUpdateRequest = {
     reinstall?: boolean;
 };
@@ -2298,6 +2303,14 @@ export type SetPluginEnabledData = {
 export type SetPluginEnabledResponse = (SuccessEnvelope);
 
 export type SetPluginEnabledError = unknown;
+
+export type SetPluginUpdateReminderData = {
+    body: PluginUpdateReminderRequest;
+};
+
+export type SetPluginUpdateReminderResponse = (SuccessEnvelope);
+
+export type SetPluginUpdateReminderError = unknown;
 
 export type UpdatePluginData = {
     body?: PluginUpdateRequest;
