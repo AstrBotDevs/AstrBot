@@ -43,6 +43,7 @@ class AgentCaller:
                 self.agent_context.permissions
                 or AgentPermissions.from_event(self.event)
             ).is_admin,
+            "can_be_mentioned": bool(self.event.can_be_mentioned()),
         }
 
 

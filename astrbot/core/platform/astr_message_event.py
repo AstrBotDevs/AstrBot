@@ -346,6 +346,15 @@ class AstrMessageEvent(abc.ABC):
             return nickname
         return str(nickname)
 
+    def can_be_mentioned(self) -> bool:
+        """Whether replies to this event may @-mention its sender.
+
+        Returns:
+            True if the sender can be mentioned. Events with synthetic senders
+            can override this method to opt out.
+        """
+        return True
+
     def set_extra(self, key, value) -> None:
         """设置额外的信息。"""
         self._extras[key] = value
