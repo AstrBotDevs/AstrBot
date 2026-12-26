@@ -1,9 +1,9 @@
-import httpx
-
-from astrbot import logger
 from astrbot.core.provider.sources.anthropic_source import ProviderAnthropic
 
 from ..register import register_provider_adapter
+
+MINIMAX_TOKEN_PLAN_API_BASE = "https://api.minimax.cn/anthropic"
+MINIMAX_TOKEN_PLAN_DEFAULT_MODEL = "MiniMax-M4"
 
 
 @register_provider_adapter(
@@ -13,49 +13,40 @@ from ..register import register_provider_adapter
 class ProviderMiniMaxTokenPlan(ProviderAnthropic):
     """MiniMax Token Plan provider.
 
-    The model list is fetched dynamically from the MiniMax API's /v1/models
-    endpoint, so newly released models are automatically discovered without
-    a code change. The default model is MiniMax-M3, the current flagship.
+    Uses the Anthropic-compatible MiniMax endpoint and inherits dynamic model
+    discovery from ``ProviderAnthropic.get_models()``. The default model is
+    ``MiniMax-M4``.
     """
 
     def __init__(
         self,
-        provider_config,
-        provider_settings,
+        provider_config: dict,
+        provider_settings: dict,
     ) -> None:
-        # Keep api_base fixed; Token Plan users do not need to configure it.
-        provider_config["api_base"] = "https://api.minimaxi.com/anthropic"
-        # MiniMax Token Plan requires the Authorization: Bearer <token> header.
-        key = provider_config.get("key", "")
-        actual_key = key[0] if isinstance(key, list) else key
-        provider_config.setdefault("custom_headers", {})["Authorization"] = (
-            f"Bearer {actual_key}"
+        """Initialize the MiniMax Token Plan provider.
+
+        Args:
+            provider_config: Provider configuration mapping.
+            provider_settings: Global provider settings mapping.
+        """
+        merged_provider_config = dict(provider_config)
+        if not str(merged_provider_config.get("api_base") or "").strip():
+            merged_provider_config["api_base"] = MINIMAX_TOKEN_PLAN_API_BASE
+
+        # MiniMax Token Plan accepts the Authorization: Bearer <token> header.
+        keys = merged_provider_config.get("key")
+        actual_key = (
+            (keys[0] if keys else "") if isinstance(keys, list) else (keys or "")
         )
+        if actual_key:
+            custom_headers = dict(merged_provider_config.get("custom_headers") or {})
+            custom_headers["Authorization"] = f"Bearer {actual_key}"
+            merged_provider_config["custom_headers"] = custom_headers
+
+        if not str(merged_provider_config.get("model") or "").strip():
+            merged_provider_config["model"] = MINIMAX_TOKEN_PLAN_DEFAULT_MODEL
 
         super().__init__(
-            provider_config,
+            merged_provider_config,
             provider_settings,
         )
-
-        configured_model = provider_config.get("model", "MiniMax-M3")
-        self.set_model(configured_model)
-
-    async def get_models(self) -> list[str]:
-        """Dynamically fetch available models from the MiniMax API."""
-        key = self.chosen_api_key
-        if not key:
-            logger.warning("No API key configured for MiniMax Token Plan.")
-            return []
-        try:
-            async with httpx.AsyncClient(headers=self.request_headers) as client:
-                resp = await client.get(
-                    "https://api.minimaxi.com/v1/models",
-                    headers={"Authorization": f"Bearer {key}"},
-                    timeout=10,
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                return [m["id"] for m in data.get("data", [])]
-        except Exception as e:
-            logger.error(f"Failed to fetch MiniMax model list: {e}")
-            return []
