@@ -23,7 +23,7 @@
               <div class="provider-source-select-value">
                 <v-avatar size="22" rounded="lg" class="provider-source-avatar">
                   <v-img
-                    v-if="item.raw.source?.provider"
+                    v-if="resolveSourceIcon(item.raw.source)"
                     :src="resolveSourceIcon(item.raw.source)"
                     :class="{ 'provider-icon--monochrome': isMonochromeSourceIcon(item.raw.source) }"
                     alt="provider logo"
@@ -43,7 +43,7 @@
                 <template #prepend>
                   <v-avatar size="24" rounded="lg" class="provider-source-avatar me-2">
                     <v-img
-                      v-if="item.raw.source?.provider"
+                      v-if="resolveSourceIcon(item.raw.source)"
                       :src="resolveSourceIcon(item.raw.source)"
                       :class="{ 'provider-icon--monochrome': isMonochromeSourceIcon(item.raw.source) }"
                       alt="provider logo"
@@ -100,7 +100,7 @@
       >
         <v-avatar size="28" rounded="lg" class="provider-source-item__avatar provider-source-avatar">
           <v-img
-            v-if="source?.provider"
+            v-if="resolveSourceIcon(source)"
             :src="resolveSourceIcon(source)"
             :class="{ 'provider-icon--monochrome': isMonochromeSourceIcon(source) }"
             alt="provider logo"
