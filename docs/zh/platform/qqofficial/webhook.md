@@ -112,6 +112,7 @@ Webhook 模式还需要在 QQ 开放平台的回调配置中勾选群事件 `GRO
 - appid: QQ 官方机器人中获取的 appid。
 - secret: QQ 官方机器人中获取的 secret。
 - 统一 Webhook 模式 (unified_webhook_mode): 保持开启。
+- HTTP 请求超时(qqofficial_request_timeout_ms): QQ 机器人接口的超时时间（毫秒），默认 20000。小文件与 URL 媒体上传由 QQ 服务端回源，网络较慢时可适当调大。
 
 点击 `保存`。
 
