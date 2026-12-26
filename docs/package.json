@@ -5,10 +5,10 @@
     "docs:preview": "vitepress preview"
   },
   "devDependencies": {
-    "vitepress": "^1.6.4",
+    "vitepress": "^2.0.0-alpha.21",
     "vitepress-plugin-llms": "^1.15.0"
   },
   "dependencies": {
-    "vue": "^3.5.17"
+    "vue": "^3.5.46"
   }
 }
