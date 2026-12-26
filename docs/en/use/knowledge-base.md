@@ -122,7 +122,9 @@ Documents do not become permanent model memory. The relevant knowledge base must
 | Standard retrieval (default) | Retrieves using the current message and appends relevant passages to the model request | Does not require knowledge base tool calling |
 | `Agentic Knowledge Base Retrieval` | Exposes retrieval as a tool; the model decides when and how to query it | The model and its API must support tool calling |
 
-Keep the default mode if you want retrieval before each answer. With Agentic retrieval enabled, the model may answer without querying the knowledge base. For testing, explicitly ask it to query first.
+In standard mode, AstrBot automatically searches the knowledge base before replying to user messages. It skips automatic retrieval for scheduled tasks.
+
+With Agentic retrieval enabled, the model can still query the knowledge base during a scheduled task. The model decides whether to search. For testing, explicitly ask it to query the knowledge base first.
 
 ### Adjust result counts
 

@@ -40,6 +40,7 @@ from astrbot.core.message.components import File, Image, Plain, Record, Reply, V
 from astrbot.core.pipeline.process_stage.method.agent_sub_stages import (
     webchat as webchat_build,
 )
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider import Provider
@@ -555,6 +556,22 @@ class TestApplyKb:
         assert dump_messages([message]) == [
             {"role": "user", "content": [{"type": "text", "text": "test question"}]}
         ]
+
+    @pytest.mark.asyncio
+    async def test_apply_kb_skips_automatic_retrieval_for_cron(self, mock_context):
+        event = MagicMock(spec=AgentWakeupEvent, source="cron")
+        req = ProviderRequest(prompt="Summarize the recent conversation")
+        config = ama.MainAgentBuildConfig(tool_call_timeout=60, kb_agentic_mode=False)
+
+        with patch.object(
+            knowledge_base_build, "retrieve_knowledge_base", return_value="KB result"
+        ) as retrieve:
+            await knowledge_base_build.apply_knowledge_base(
+                event, req, mock_context, config
+            )
+
+        retrieve.assert_not_awaited()
+        assert not req.extra_user_content_parts
 
     @pytest.mark.asyncio
     async def test_apply_kb_with_agentic_mode(self, mock_event, mock_context):
@@ -3750,7 +3767,6 @@ async def test_wakeup_collects_current_conversation_without_an_explicit_request(
         platform_name: Target adapter type with its normal prefix behavior.
         prompt: Input with or without the configured provider prefix.
     """
-    from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
     from astrbot.core.platform.message_session import MessageSession
 
     history = [{"role": "user", "content": "Existing context"}]
