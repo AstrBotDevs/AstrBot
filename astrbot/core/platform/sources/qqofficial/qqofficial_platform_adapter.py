@@ -44,6 +44,7 @@ from astrbot.api.platform import (
 from astrbot.core.message.components import BaseMessageComponent
 from astrbot.core.platform.astr_message_event import MessageSesion
 from astrbot.core.platform.button_interaction import decode_button_callback
+from astrbot.core.platform.platform import PlatformError
 from astrbot.core.utils.media_utils import MediaResolver
 
 from ...register import register_platform_adapter
@@ -214,6 +215,9 @@ class ManagedBotWebSocket(BotWebSocket):
     def __init__(self, session, connection: Any, client: botClient):
         super().__init__(session, connection)
         self._client = client
+        self.shard_id = session.get("shards", {}).get("shard_id", 0)
+        self.generation = client._shard_generations.get(self.shard_id, 0) + 1
+        client._shard_generations[self.shard_id] = self.generation
         # botpy drops the shard ID before dispatching READY and RESUMED.
         # Keep the shared parser table intact for the other sockets.
         self._parser = {
@@ -223,8 +227,9 @@ class ManagedBotWebSocket(BotWebSocket):
         }
 
     def _session_established(self, payload: dict) -> None:
-        shard = self._session["shards"]["shard_id"]
-        self._client._disconnected_shards.discard(shard)
+        if self._client._shard_generations[self.shard_id] != self.generation:
+            return
+        self._client._disconnected_shards.discard(self.shard_id)
         self._connection.parser[payload["t"].lower()](payload)
 
     async def on_closed(self, close_status_code, close_msg):
@@ -246,6 +251,7 @@ class botClient(Client):
         self.shutdown_event = asyncio.Event()
         self._active_websockets: set[ManagedBotWebSocket] = set()
         self._disconnected_shards: set[int] = set()
+        self._shard_generations: dict[int, int] = {}
 
     def set_platform(self, platform: QQOfficialPlatformAdapter) -> None:
         self.platform = platform
@@ -282,7 +288,7 @@ class botClient(Client):
     async def on_ready(self) -> None:
         """Clear connection errors when all disconnected shards have recovered."""
         if not self.is_shutting_down and not self._disconnected_shards:
-            self.platform.clear_errors()
+            self.platform._clear_connection_errors()
 
     # 收到群消息
     async def on_group_at_message_create(
@@ -363,12 +369,14 @@ class botClient(Client):
             self._active_websockets.discard(websocket)
 
         # botpy owns the reconnect queue. Keep a single error during an outage.
-        if not self.is_shutting_down:
-            self._disconnected_shards.add(session["shards"]["shard_id"])
-            if not self.platform.last_error:
-                self.platform.record_error(
-                    "QQ Official WebSocket disconnected. Reconnecting."
-                )
+        if (
+            not self.is_shutting_down
+            and self._shard_generations[websocket.shard_id] == websocket.generation
+        ):
+            self._disconnected_shards.add(websocket.shard_id)
+            self.platform._report_connection_error(
+                "gateway", "QQ Official WebSocket disconnected. Reconnecting."
+            )
 
     async def shutdown(self) -> None:
         if self.is_shutting_down:
@@ -415,6 +423,7 @@ class QQOfficialPlatformAdapter(Platform):
             timeout=20,
         )
 
+        self._connection_errors: dict[str, PlatformError] = {}
         self.client.set_platform(self)
 
         _ensure_group_message_create_parser()
@@ -1217,6 +1226,24 @@ class QQOfficialPlatformAdapter(Platform):
             abm.self_id = "qq_official"
         return abm
 
+    def _report_connection_error(self, source: str, message: str) -> None:
+        previous = self._connection_errors.get(source)
+        if any(error is previous for error in self.errors):
+            return
+        self.record_error(message)
+        self._connection_errors[source] = self.errors[-1]
+
+    def _clear_connection_errors(self) -> None:
+        # A gateway handshake says nothing about unrelated platform failures.
+        self.errors[:] = [
+            error
+            for error in self.errors
+            if not any(error is owned for owned in self._connection_errors.values())
+        ]
+        self._connection_errors.clear()
+        if not self.errors:
+            self.clear_errors()
+
     async def run(self) -> None:
         """Retry network failures before botpy's WebSocket reconnect loop starts."""
         while not self.client.is_shutting_down:
@@ -1229,8 +1256,7 @@ class QQOfficialPlatformAdapter(Platform):
                 if self.client.is_shutting_down:
                     return
                 error = str(exc) or type(exc).__name__
-                if not self.last_error:
-                    self.record_error(error)
+                self._report_connection_error("login", error)
                 logger.warning(
                     "[QQOfficial] Login failed: %s. Retrying in %s seconds.",
                     error,

@@ -263,7 +263,10 @@ async def test_segmented_response_records_failure_and_continues(
     stage.interval_method, stage.interval = "random", [0, 0]
     event.set_result(MessageEventResult(chain=[Plain("first"), Plain("second")]))
     await stage.process(event)
-    assert event.send.await_count == 2
+    assert [c.args[0].get_plain_text() for c in event.send.await_args_list] == [
+        "first",
+        "second",
+    ]
     event.trace.record.assert_called_once_with(
         "response_failed", kind="response", status="error", error="TimeoutError"
     )
@@ -888,3 +891,30 @@ class TestDefensiveGetattr:
         astr_message_event.message_obj = DummyMessage()
         message_type = astr_message_event.get_message_type()
         assert isinstance(message_type, MessageType)
+
+
+@pytest.mark.asyncio
+async def test_failed_delivery_discards_early_success(astr_message_event, monkeypatch):
+    """A base send followed by an adapter exception must not claim delivery."""
+    event = astr_message_event
+    event.trace = MagicMock()
+    monkeypatch.setattr(
+        "astrbot.core.platform.astr_message_event.Metric.upload", AsyncMock()
+    )
+    send = event.send
+
+    async def fail_after_base(chain):
+        await send(chain)
+        raise TimeoutError("private content")
+
+    event.send = fail_after_base
+    event.set_result(MessageEventResult().message("reply"))
+    stage = RespondStage()
+    stage.config, stage.platform_settings = {"provider_settings": {}}, {}
+    stage.enable_seg = False
+    await stage.process(event)
+    event.trace.record.assert_called_once_with(
+        "response_failed", kind="response", status="error", error="TimeoutError"
+    )
+    await send(MessageChain().message("independent"))
+    assert event.trace.record.call_args.args == ("response_sent",)

@@ -43,6 +43,11 @@ from .streaming import iter_stream_messages
 streaming_response_event: ContextVar["AstrMessageEvent | None"] = ContextVar(
     "streaming_response_event", default=None
 )
+# Non-streaming adapters may call the base send before transport I/O.
+# Scope provisional trace fields to one event and its sending task.
+pending_response_trace: ContextVar[
+    tuple["AstrMessageEvent", asyncio.Task | None, list[dict[str, Any]]] | None
+] = ContextVar("pending_response_trace", default=None)
 current_message_event: ContextVar["AstrMessageEvent | None"] = ContextVar(
     "current_message_event", default=None
 )
@@ -663,14 +668,18 @@ class AstrMessageEvent(abc.ABC):
             and message.chain
             and streaming_response_event.get() is not self
         ):
-            self.trace.record(
-                "response_sent",
-                kind="response",
-                message=self._outline_chain(message.chain),
-                component_types=[str(component.type) for component in message.chain],
-                component_count=len(message.chain),
-                message_type=message.type,
-            )
+            fields = {
+                "kind": "response",
+                "message": self._outline_chain(message.chain),
+                "component_types": [str(component.type) for component in message.chain],
+                "component_count": len(message.chain),
+                "message_type": message.type,
+            }
+            pending = pending_response_trace.get()
+            if pending and pending[0] is self and pending[1] is asyncio.current_task():
+                pending[2].append(fields)
+            else:
+                self.trace.record("response_sent", **fields)
         # Leverage BLAKE2 hash function to generate a non-reversible hash of the sender ID for privacy.
         hash_obj = hashlib.blake2b(self.get_sender_id().encode("utf-8"), digest_size=16)
         sid = str(uuid.UUID(bytes=hash_obj.digest()))
