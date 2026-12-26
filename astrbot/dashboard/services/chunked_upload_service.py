@@ -112,7 +112,7 @@ class ChunkedUploadService:
             chunk_dir=chunk_dir,
             meta=meta or {},
             created_at=now,
-            last_activity=now,
+            last_activity=time.monotonic(),
         )
         self.sessions[upload_id] = session
         logger.info(
@@ -136,7 +136,7 @@ class ChunkedUploadService:
         if (
             session is None
             or (owner is not None and session.owner != owner)
-            or time.time() - session.last_activity > self.expire_seconds
+            or time.monotonic() - session.last_activity > self.expire_seconds
         ):
             raise ChunkedUploadError("Upload session not found or expired")
         return session
@@ -195,7 +195,7 @@ class ChunkedUploadService:
             temp_path.unlink(missing_ok=True)
             raise
         session.received_chunks.add(chunk_index)
-        session.last_activity = time.time()
+        session.last_activity = time.monotonic()
 
         logger.debug(
             f"Chunk received: id={upload_id}, "
@@ -218,7 +218,7 @@ class ChunkedUploadService:
             ChunkedUploadError: Session unknown, expired or owned by someone else.
         """
         session = self.get_session(upload_id, owner=owner)
-        remaining = self.expire_seconds - (time.time() - session.last_activity)
+        remaining = self.expire_seconds - (time.monotonic() - session.last_activity)
         return {
             "received_chunks": sorted(session.received_chunks),
             "total_chunks": session.total_chunks,
@@ -311,7 +311,7 @@ class ChunkedUploadService:
         while True:
             try:
                 await asyncio.sleep(CLEANUP_INTERVAL_SECONDS)
-                now = time.time()
+                now = time.monotonic()
                 expired = [
                     upload_id
                     for upload_id, session in self.sessions.items()
