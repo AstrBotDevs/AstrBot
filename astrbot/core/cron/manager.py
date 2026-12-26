@@ -275,12 +275,12 @@ class CronJobManager:
 
             # Clear the other mode's fields only on a schedule edit. An
             # interval must be explicitly cleared before switching modes.
-            if (
-                schedule_changed
-                and current_job.job_type == "active_agent"
-                and interval is None
-            ):
-                if kwargs.get("run_once", current_job.run_once):
+            # Legacy payload.run_at must not leak into an interval schedule.
+            if schedule_changed and current_job.job_type == "active_agent":
+                if interval is not None:
+                    if not patch.get("run_at"):
+                        patch["run_at"] = None
+                elif kwargs.get("run_once", current_job.run_once):
                     kwargs["cron_expression"] = None
                 elif current_job.run_once or "run_at" in patch:
                     patch["run_at"] = None

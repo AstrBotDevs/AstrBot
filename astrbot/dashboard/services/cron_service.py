@@ -101,9 +101,10 @@ class CronService:
                 "note": note,
                 "persona_id": persona_id,
                 "provider_id": provider_id,
-                "run_at": run_at,
                 "origin": "api",
             }
+            if run_once:
+                job_payload["run_at"] = run_at
 
             job = await cron_mgr.add_active_job(
                 name=name,
