@@ -393,6 +393,8 @@ class LogManager:
     _plugin_logger_names: set[str] = set()
     _plugin_level_overrides: dict[str, str] | None = None
     _log_broker: "LogBroker | None" = None
+    _configured_level: int | None = None
+    _log_level_lock = threading.RLock()
     _NOISY_LOGGER_LEVELS: dict[str, int] = {
         "aiosqlite": logging.WARNING,
         "filelock": logging.WARNING,
@@ -459,9 +461,30 @@ class LogManager:
             handler = _LoguruInterceptHandler()
             setattr(handler, cls._LOGGER_HANDLER_FLAG, True)
             root_logger.addHandler(handler)
-        root_logger.setLevel(logging.DEBUG)
-        for name, level in cls._NOISY_LOGGER_LEVELS.items():
-            logging.getLogger(name).setLevel(level)
+        with cls._log_level_lock:
+            cls._apply_log_level(cls._configured_level)
+
+    @classmethod
+    def _apply_log_level(cls, configured_level: int | None) -> None:
+        """Apply the configured level to the root and noisy loggers.
+
+        Before configuration, keep root open for the bridge to receive records
+        while suppressing noisy loggers. Afterwards, re-apply the configured
+        level so later ``GetLogger`` calls cannot reset it.
+
+        Args:
+            configured_level: The active configured level, or None before
+                ``configure_logger`` has applied one.
+        """
+        root_level = logging.DEBUG if configured_level is None else configured_level
+        logging.getLogger().setLevel(root_level)
+        for name, quiet_level in cls._NOISY_LOGGER_LEVELS.items():
+            noisy_level = (
+                configured_level
+                if configured_level is not None and configured_level <= logging.DEBUG
+                else quiet_level
+            )
+            logging.getLogger(name).setLevel(noisy_level)
 
     @classmethod
     def _ensure_logger_enricher_filter(cls, logger: logging.Logger) -> None:
@@ -743,10 +766,9 @@ class LogManager:
             except Exception:
                 pass
 
-            root_logger = logging.getLogger()
-            root_logger.setLevel(logger.level)
-            for name, level in cls._NOISY_LOGGER_LEVELS.items():
-                logging.getLogger(name).setLevel(level)
+            with cls._log_level_lock:
+                cls._configured_level = logger.level
+                cls._apply_log_level(cls._configured_level)
 
             # Plugin loggers without an explicit override follow the global level.
             plugin_level = logger.level

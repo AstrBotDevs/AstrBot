@@ -309,6 +309,11 @@ def test_invalid_capacity_is_rejected(capacity):
 @pytest.mark.parametrize("tty", [True, False])
 def test_log_level_reconfiguration_reuses_console_writer(monkeypatch, tty):
     """Cover both console sink registration paths without spawning new writers."""
+    loggers = [
+        logging.getLogger(),
+        *(logging.getLogger(name) for name in LogManager._NOISY_LOGGER_LEVELS),
+    ]
+    previous_levels = {logger: logger.level for logger in loggers}
     fake_loguru = MagicMock()
     fake_loguru.add.return_value = 7
     stream = io.StringIO()
@@ -321,6 +326,7 @@ def test_log_level_reconfiguration_reuses_console_writer(monkeypatch, tty):
     monkeypatch.setattr(LogManager, "_file_sink_id", None)
     monkeypatch.setattr(LogManager, "_plugin_logger_names", set())
     monkeypatch.setattr(LogManager, "_plugin_level_overrides", {})
+    monkeypatch.setattr(LogManager, "_configured_level", None, raising=False)
     try:
         LogManager._setup_loguru()
         writer = LogManager._console_output
@@ -338,6 +344,8 @@ def test_log_level_reconfiguration_reuses_console_writer(monkeypatch, tty):
     finally:
         if LogManager._console_output is not None:
             LogManager._console_output.close()
+        for logger, level in previous_levels.items():
+            logger.setLevel(level)
 
 
 def test_unconfigured_console_has_no_status(monkeypatch):
