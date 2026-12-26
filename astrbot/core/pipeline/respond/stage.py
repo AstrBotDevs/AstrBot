@@ -46,6 +46,12 @@ def _resolve_log_base(value: float | str | None) -> float:
 
 @register_stage
 class RespondStage(Stage):
+    @staticmethod
+    def _record_send_failure(event: AstrMessageEvent, exc: Exception) -> None:
+        event.trace.record(
+            "response_failed", kind="response", status="error", error=type(exc).__name__
+        )
+
     # 组件类型到其非空判断函数的映射
     _component_validators = {
         Comp.Plain: lambda comp: bool(
@@ -378,6 +384,7 @@ class RespondStage(Stage):
                             header_comps.clear()
                         sent_any = True
                     except Exception as e:
+                        self._record_send_failure(event, e)
                         logger.error(
                             "Failed to send the message chain: "
                             f"chain = {MessageChain([comp])}, error = {e}",
@@ -405,6 +412,7 @@ class RespondStage(Stage):
                         await event.send(chain)
                         sent_any = True
                     except Exception as e:
+                        self._record_send_failure(event, e)
                         logger.error(
                             f"Failed to send the message chain: chain = {chain}, "
                             f"error = {e}",
@@ -416,6 +424,7 @@ class RespondStage(Stage):
                         await event.send(chain)
                         sent_any = True
                     except Exception as e:
+                        self._record_send_failure(event, e)
                         logger.error(
                             f"Failed to send the message chain: chain = {chain}, "
                             f"error = {e}",

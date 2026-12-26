@@ -248,6 +248,30 @@ async def test_response_trace_omits_sending_owner(
 
 
 @pytest.mark.asyncio
+async def test_segmented_response_records_failure_and_continues(
+    astr_message_event, monkeypatch
+):
+    """A failed segment remains visible while later segments can be sent."""
+    event = astr_message_event
+    event.trace = MagicMock()
+    event.send = AsyncMock(side_effect=[TimeoutError("private content"), None])
+    hook = AsyncMock(return_value=False)
+    monkeypatch.setattr("astrbot.core.pipeline.respond.stage.call_event_hook", hook)
+    stage = RespondStage()
+    stage.config, stage.platform_settings = {"provider_settings": {}}, {}
+    stage.enable_seg, stage.only_llm_result = True, False
+    stage.interval_method, stage.interval = "random", [0, 0]
+    event.set_result(MessageEventResult(chain=[Plain("first"), Plain("second")]))
+    await stage.process(event)
+    assert event.send.await_count == 2
+    event.trace.record.assert_called_once_with(
+        "response_failed", kind="response", status="error", error="TimeoutError"
+    )
+    hook.assert_awaited_once()
+    assert event.get_result() is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["success", "missing", "failure"])
 async def test_public_context_send_records_only_successful_delivery(
     astr_message_event, outcome
