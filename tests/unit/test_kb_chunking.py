@@ -56,3 +56,26 @@ async def test_recursive_chunker_overlap_stays_within_chunk_size():
 
     assert len(chunks) > 1
     assert all(len(c) <= 50 for c in chunks)
+
+
+@pytest.mark.asyncio
+async def test_heading_context_does_not_exceed_markdown_chunk_size():
+    heading = (
+        "Production release checklist for dependency reviews, rollback approvals "
+        "and post deployment verification before handoff"
+    )
+    text = (
+        f"# {heading}\n\n"
+        "## Verification\n\n"
+        "Read the release notes before deploying. Confirm the package lock matches the build. "
+        "Record the approval and attach the verification report."
+    )
+    chunks = await MarkdownChunker(chunk_size=128, chunk_overlap=0).chunk(text)
+    assert chunks and max(map(len, chunks)) <= 128, [len(chunk) for chunk in chunks]
+    assert heading in chunks[0]
+
+    joined = "\n".join(chunks)
+    assert "## Verification" in joined
+    assert "Read the release notes before deploying." in joined
+    assert "Confirm the package lock matches the build." in joined
+    assert "Record the approval and attach the verification report." in joined
