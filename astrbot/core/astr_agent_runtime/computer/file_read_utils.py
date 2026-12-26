@@ -186,29 +186,20 @@ def detect_text_encoding(sample: bytes) -> str | None:
         elif odd_zero_ratio < 0.8 and even_zero_ratio < 0.8:
             return None
         elif even_zero_ratio > odd_zero_ratio:
-            encodings = ("utf-16-be", "utf-32-be")
+            encodings = ("utf-16-be", "utf-16-le", "utf-32-be")
         else:
-            encodings = ("utf-16-le", "utf-32-le")
+            encodings = ("utf-16-le", "utf-16-be", "utf-32-le")
 
     for encoding in encodings:
+        # Buffer incomplete trailing characters without discarding invalid bytes
+        # from a different encoding (for example, GB18030 after an ASCII prefix).
+        decoder = codecs.getincrementaldecoder(encoding)()
         try:
-            decoded = sample.decode(encoding)
-        except UnicodeDecodeError as exc:
-            # Probe samples can end in the middle of a multibyte sequence.
-            # When the decode failure only happens at the sample tail, trim a few
-            # bytes and retry so UTF-8 text is not misclassified as binary.
-            if exc.start >= len(sample) - 4:
-                decoded = ""
-                for trim_bytes in range(1, min(4, len(sample)) + 1):
-                    try:
-                        decoded = sample[:-trim_bytes].decode(encoding)
-                        break
-                    except UnicodeDecodeError:
-                        continue
-                if not decoded:
-                    continue
-            else:
-                continue
+            decoded = decoder.decode(sample, final=False)
+        except UnicodeDecodeError:
+            continue
+        if not decoded and decoder.getstate()[0]:
+            continue
         if _looks_like_text(decoded):
             return encoding
 

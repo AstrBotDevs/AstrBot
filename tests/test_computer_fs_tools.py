@@ -830,6 +830,8 @@ def test_detect_text_encoding_allows_utf8_probe_cut_mid_character():
     sample = '{"results": ["中文内容"]}'.encode()[:-1]
 
     assert file_read_utils.detect_text_encoding(sample) in {"utf-8", "utf-8-sig"}
+    partial = b"a" * 510 + "中".encode()[:2]
+    assert file_read_utils.detect_text_encoding(partial) in {"utf-8", "utf-8-sig"}
 
 
 @pytest.mark.parametrize(
@@ -843,6 +845,9 @@ def test_detect_text_encoding_allows_utf8_probe_cut_mid_character():
         ("utf-32", "Hello world"),
         ("utf-32-le", "中文"),
         ("utf-32-be", "中文"),
+        ("utf-16-le", "Ā"),
+        ("utf-16-be", "Ā"),
+        ("gb18030", "A中文"),
     ],
 )
 def test_detected_unicode_encoding_reads_text_stream(
