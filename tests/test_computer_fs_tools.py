@@ -6,6 +6,7 @@ import io
 import os
 import sys
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -829,6 +830,35 @@ def test_detect_text_encoding_allows_utf8_probe_cut_mid_character():
     sample = '{"results": ["中文内容"]}'.encode()[:-1]
 
     assert file_read_utils.detect_text_encoding(sample) in {"utf-8", "utf-8-sig"}
+
+
+@pytest.mark.parametrize(
+    ("encoding", "text"),
+    [
+        ("utf-16-le", "Hello world"),
+        ("utf-16-be", "Hello world"),
+        ("utf-32-le", "Hello world"),
+        ("utf-32-be", "Hello world"),
+        ("utf-16", "Hello world"),
+        ("utf-32", "Hello world"),
+        ("utf-32-le", "中文"),
+        ("utf-32-be", "中文"),
+    ],
+)
+def test_detected_unicode_encoding_reads_text_stream(
+    tmp_path: Path, encoding: str, text: str
+) -> None:
+    path = tmp_path / "sample.txt"
+    path.write_bytes(text.encode(encoding))
+
+    detected = file_read_utils.detect_text_encoding(path.read_bytes())
+    assert detected is not None
+    assert (
+        file_read_utils.read_local_text_range_sync(
+            str(path), encoding=detected, offset=None, limit=None
+        )
+        == text
+    )
 
 
 @pytest.mark.asyncio

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import codecs
 import hashlib
 import io
 import json
@@ -36,19 +37,10 @@ _TEXT_ENCODINGS = (
     "utf-8-sig",
     "utf-8",
     "gb18030",
-    "utf-16",
     "utf-16-le",
     "utf-16-be",
-    "utf-32",
     "utf-32-le",
     "utf-32-be",
-)
-_UTF_BOMS = (
-    b"\xef\xbb\xbf",
-    b"\xff\xfe",
-    b"\xfe\xff",
-    b"\xff\xfe\x00\x00",
-    b"\x00\x00\xfe\xff",
 )
 _ZIP_MAGIC_PREFIXES = (
     b"PK\x03\x04",
@@ -173,15 +165,32 @@ def detect_text_encoding(sample: bytes) -> str | None:
     if not sample:
         return "utf-8"
 
-    if b"\x00" in sample and not sample.startswith(_UTF_BOMS):
+    # Unlike bytes.decode(), UTF-16 and UTF-32 streams require a BOM to
+    # determine byte order. Check UTF-32 first because the LE BOMs overlap.
+    encodings: tuple[str, ...] = _TEXT_ENCODINGS
+    if sample.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        encodings = ("utf-32",)
+    elif sample.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        encodings = ("utf-16",)
+    elif b"\x00" in sample and not sample.startswith(codecs.BOM_UTF8):
         odd_bytes = sample[1::2]
         even_bytes = sample[0::2]
         odd_zero_ratio = odd_bytes.count(0) / max(len(odd_bytes), 1)
         even_zero_ratio = even_bytes.count(0) / max(len(even_bytes), 1)
-        if odd_zero_ratio < 0.8 and even_zero_ratio < 0.8:
+        # BMP text in UTF-32 can have equally many NULs at both parities.
+        # Check the high half of each code unit before the UTF-16 heuristic.
+        if len(sample) >= 4 and not any(sample[2::4]) and not any(sample[3::4]):
+            encodings = ("utf-32-le",)
+        elif len(sample) >= 4 and not any(sample[::4]) and not any(sample[1::4]):
+            encodings = ("utf-32-be",)
+        elif odd_zero_ratio < 0.8 and even_zero_ratio < 0.8:
             return None
+        elif even_zero_ratio > odd_zero_ratio:
+            encodings = ("utf-16-be", "utf-32-be")
+        else:
+            encodings = ("utf-16-le", "utf-32-le")
 
-    for encoding in _TEXT_ENCODINGS:
+    for encoding in encodings:
         try:
             decoded = sample.decode(encoding)
         except UnicodeDecodeError as exc:
