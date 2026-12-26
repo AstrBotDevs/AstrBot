@@ -25,6 +25,7 @@
       "openai": "OpenAI API と互換性のあるすべてのモデルプロバイダーにも対応しています。",
       "kimi_code": "Kimi Code の会話モデルを設定します。",
       "opencode_go": "OpenCode Go サブスクリプション専用接続。モデル一覧は Go API から動的に取得し、テキストリクエストには OpenAI Chat Completions API を使用します。",
+      "commandcode": "Command Code の Chat Completions 対応モデルに接続します。会話ごとに固有のセッション ID を自動送信します。",
       "vllm_rerank": "Jina AI、Cohere、PPIO などのプロバイダーにも対応しています。",
       "default": ""
     },
