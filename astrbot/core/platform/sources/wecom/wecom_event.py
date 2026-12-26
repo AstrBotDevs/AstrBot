@@ -45,26 +45,33 @@ class WecomPlatformEvent(AstrMessageEvent):
         pass
 
     async def split_plain(self, plain: str) -> list[str]:
-        """将长文本分割成多个小文本, 每个小文本长度不超过 2048 字符
+        """Split text into chunks of at most 2048 UTF-8 bytes each.
+
+        WeCom customer-service and application text content is limited to
+        2048 bytes, so the limit is measured in bytes, not characters.
 
         Args:
-            plain (str): 要分割的长文本
-        Returns:
-            list[str]: 分割后的文本列表
+            plain: The text to split.
 
+        Returns:
+            The chunks, in order.
         """
-        if len(plain) <= 2048:
+        if len(plain.encode("utf-8")) <= 2048:
             return [plain]
         result = []
         start = 0
         while start < len(plain):
-            # 剩下的字符串长度<2048时结束
-            if start + 2048 >= len(plain):
+            # Take the longest prefix that fits in 2048 UTF-8 bytes; "ignore"
+            # drops a character cut in half at the end.
+            window = plain[start : start + 2048].encode("utf-8")[:2048]
+            end = start + len(window.decode("utf-8", errors="ignore"))
+
+            # The remaining text fits in one message; stop here.
+            if end >= len(plain):
                 result.append(plain[start:])
                 break
 
             # 向前搜索分割标点符号
-            end = min(start + 2048, len(plain))
             cut_position = end
             for i in range(end, start, -1):
                 if i < len(plain) and plain[i - 1] in [
