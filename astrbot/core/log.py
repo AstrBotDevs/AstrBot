@@ -386,6 +386,11 @@ class LogManager:
     _LOGGER_HANDLER_FLAG = "_astrbot_loguru_handler"
     _ENRICH_FILTER_FLAG = "_astrbot_enrich_filter"
 
+    _CONSOLE_FORMAT = (
+        "<green>[{time:YYYY-MM-DD HH:mm:ss.SSS}]</green> {extra[plugin_tag]} "
+        "<level>[{extra[short_levelname]}]</level>{extra[astrbot_version_tag]} "
+        "[{extra[source_file]}:{extra[source_line]}]: <level>{message}</level>"
+    )
     _configured = False
     _console_sink_id: int | None = None
     _console_output: BoundedConsoleSink | None = None
@@ -428,11 +433,7 @@ class LogManager:
             level="DEBUG",
             colorize=cls._console_output.isatty(),
             filter=lambda record: not record["extra"].get("is_trace", False),
-            format=(
-                "<green>[{time:YYYY-MM-DD HH:mm:ss.SSS}]</green> {extra[plugin_tag]} "
-                "<level>[{extra[short_levelname]}]</level>{extra[astrbot_version_tag]} "
-                "[{extra[source_file]}:{extra[source_line]}]: <level>{message}</level>"
-            ),
+            format=cls._CONSOLE_FORMAT,
         )
         cls._configured = True
 
@@ -732,11 +733,7 @@ class LogManager:
                         filter=lambda record: (
                             not record["extra"].get("is_trace", False)
                         ),
-                        format=(
-                            "<green>[{time:HH:mm:ss.SSS}]</green> {extra[plugin_tag]} "
-                            "<level>[{extra[short_levelname]}]</level>{extra[astrbot_version_tag]} "
-                            "[{extra[source_file]}:{extra[source_line]}]: <level>{message}</level>"
-                        ),
+                        format=cls._CONSOLE_FORMAT,
                     )
                     cls._remove_sink(cls._console_sink_id)
                     cls._console_sink_id = new_sink_id
