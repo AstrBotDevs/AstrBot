@@ -57,6 +57,49 @@ from .chat_request import chat_request
 from .request_retry import retry_provider_request
 
 
+def _without_schema_examples(schema: Any) -> Any:
+    """Remove examples annotations without editing property names or literal values."""
+    if isinstance(schema, list):
+        return [_without_schema_examples(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+
+    result = schema.copy()
+    result.pop("examples", None)
+    for key, value in schema.items():
+        if key in {
+            "properties",
+            "patternProperties",
+            "$defs",
+            "definitions",
+            "dependentSchemas",
+            "dependencies",
+        } and isinstance(value, dict):
+            result[key] = {
+                name: _without_schema_examples(child) for name, child in value.items()
+            }
+        elif key in {
+            "items",
+            "prefixItems",
+            "additionalItems",
+            "additionalProperties",
+            "unevaluatedItems",
+            "unevaluatedProperties",
+            "contains",
+            "propertyNames",
+            "allOf",
+            "anyOf",
+            "oneOf",
+            "not",
+            "if",
+            "then",
+            "else",
+            "contentSchema",
+        }:
+            result[key] = _without_schema_examples(value)
+    return result
+
+
 @register_provider_adapter(
     "openai_chat_completion",
     "OpenAI API Chat Completion 提供商适配器",
@@ -239,6 +282,28 @@ class ProviderOpenAIOfficial(Provider):
 
         active_payloads = payloads
         active_extra_body = extra_body
+        # The SDK merges extra_body over the top-level request.
+        target_in_extra = isinstance(extra_body.get("tools"), list)
+        source_tools = (extra_body if target_in_extra else payloads).get("tools")
+        if (
+            isinstance(source_tools, list)
+            and isinstance(model_name, str)
+            and "gemini" in model_name.lower()
+        ):
+            # ToolSet shares parameter schemas across requests and providers.
+            source_tools = source_tools.copy()
+            for index, tool in enumerate(source_tools):
+                fn = tool.get("function") if isinstance(tool, dict) else None
+                if isinstance(fn, dict) and isinstance(fn.get("parameters"), dict):
+                    params = _without_schema_examples(fn["parameters"])
+                    source_tools[index] = {
+                        **tool,
+                        "function": {**fn, "parameters": params},
+                    }
+            if target_in_extra:
+                active_extra_body = {**extra_body, "tools": source_tools}
+            else:
+                active_payloads = {**payloads, "tools": source_tools}
 
         def _create_request():
             request_kwargs: dict[str, Any] = {
@@ -303,14 +368,6 @@ class ProviderOpenAIOfficial(Provider):
                 ):
                     raise
 
-                # OpenAI SDK merges extra_body over top-level payloads, so prefer
-                # extra_body["tools"] when custom_extra_body supplies tools.
-                target_in_extra = isinstance(active_extra_body.get("tools"), list)
-                source_tools = (
-                    active_extra_body["tools"]
-                    if target_in_extra
-                    else active_payloads.get("tools")
-                )
                 if not isinstance(source_tools, list) or not source_tools:
                     raise
                 fallback_tools: list[Any] = []
