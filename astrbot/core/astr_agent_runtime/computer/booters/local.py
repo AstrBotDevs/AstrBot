@@ -41,8 +41,12 @@ from astrbot.core.utils.astrbot_path import (
 from astrbot.core.utils.runtime_env import resolve_windows_shell
 
 from ..olayer import FileSystemComponent, PythonComponent, ShellComponent
+from ..search_output import (
+    MAX_SEARCH_LINE_COLUMNS,
+    MAX_SEARCH_MATCHES_PER_FILE,
+    bounded_join,
+)
 from .base import ComputerBooter
-from .shipyard_search_file_util import _truncate_long_lines
 
 _BLOCKED_COMMAND_PATTERNS = [
     " rm -rf ",
@@ -68,21 +72,76 @@ from python_ripgrep import search
 
 after_context = int(sys.argv[5]) if sys.argv[5] else None
 before_context = int(sys.argv[6]) if sys.argv[6] else None
+max_count = int(sys.argv[7]) if sys.argv[7] else None
 results = search(
     patterns=[sys.argv[2]],
     paths=[sys.argv[3]] if sys.argv[3] else None,
     globs=[sys.argv[4]] if sys.argv[4] else None,
     after_context=after_context,
     before_context=before_context,
+    max_count=max_count,
     line_number=True,
 )
-sys.stdout.write("".join(results))
+for index, chunk in enumerate(results):
+    if index and (after_context or before_context):
+        print("--")
+    sys.stdout.write(chunk)
 """
 
 
 def _is_safe_command(command: str) -> bool:
     cmd = f" {command.strip().lower()} "
     return not any(pat in cmd for pat in _BLOCKED_COMMAND_PATTERNS)
+
+
+def _search_with_rg(
+    command: list[str], result_limit: int, has_context: bool
+) -> dict[str, Any]:
+    # Drain stderr separately so diagnostic output cannot block stdout. The
+    # timeout also covers reads that block before rg finds its first match.
+    with (
+        tempfile.TemporaryFile() as errors,
+        subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors) as proc,
+    ):
+        assert proc.stdout is not None
+        timed_out = threading.Event()
+
+        def expire() -> None:
+            timed_out.set()
+            proc.kill()
+
+        timer = threading.Timer(30, expire)
+        timer.start()
+        try:
+            content, truncated = bounded_join(
+                (
+                    _decode_bytes_with_fallback(line, preferred_encoding="utf-8")
+                    for line in proc.stdout
+                ),
+                max_groups=result_limit,
+                has_context=has_context,
+            )
+            if truncated:
+                return {"success": True, "content": content, "truncated": True}
+            code = proc.wait()
+            if timed_out.is_set():
+                raise subprocess.TimeoutExpired(command, 30)
+            if code in (0, 1):
+                return {"success": True, "content": content}
+            errors.seek(0)
+            error = _decode_bytes_with_fallback(
+                errors.read(8192), preferred_encoding="utf-8"
+            )
+            return {
+                "success": False,
+                "content": "",
+                "error": error.strip() or f"ripgrep exited with code {code}",
+                "exit_code": code,
+            }
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
 
 
 def _decode_bytes_with_fallback(
@@ -1171,23 +1230,54 @@ class LocalFileSystemComponent(FileSystemComponent):
         before_context: int | None = None,
         sandboxed: bool = False,
         sandbox_root: str | None = None,
+        result_limit: int | None = None,
     ) -> dict[str, Any]:
         def _run() -> dict[str, Any]:
-            if not sandboxed and sys.version_info < (3, 14):
-                results = search(
-                    patterns=[pattern],
-                    paths=[path] if path else None,
-                    globs=[glob] if glob else None,
-                    after_context=after_context,
-                    before_context=before_context,
-                    line_number=True,
-                )
-                return {
-                    "success": True,
-                    "content": _truncate_long_lines("".join(results)),
+            has_context = bool(after_context or before_context)
+            # The Python binding materializes all matching files. Prefer streaming
+            # rg for limited local searches, without changing the sandbox runtime.
+            use_cli = sys.version_info >= (3, 14) or (
+                result_limit is not None and not sandboxed
+            )
+            rg_path = shutil.which("rg") if use_cli else None
+            use_binding = sys.version_info < (3, 14) and not rg_path
+            # A per-file match cap may split a single contiguous context group,
+            # so keep it high for context searches while still bounding work in
+            # the Python binding fallback.
+            max_count = (
+                result_limit + 1
+                if result_limit is not None and not has_context
+                else max(result_limit + 1, MAX_SEARCH_MATCHES_PER_FILE)
+                if result_limit is not None
+                else None
+            )
+            if not sandboxed and use_binding:
+                search_kwargs: dict[str, Any] = {
+                    "patterns": [pattern],
+                    "paths": [path] if path else None,
+                    "globs": [glob] if glob else None,
+                    "after_context": after_context,
+                    "before_context": before_context,
+                    "line_number": True,
                 }
+                if max_count is not None:
+                    search_kwargs["max_count"] = max_count
+                results = search(**search_kwargs)
+                content, truncated = bounded_join(
+                    results,
+                    max_groups=result_limit or 0,
+                    has_context=has_context,
+                    chunks_are_files=has_context,
+                )
+                payload: dict[str, Any] = {
+                    "success": True,
+                    "content": content,
+                }
+                if truncated:
+                    payload["truncated"] = True
+                return payload
 
-            if sandboxed and sys.version_info < (3, 14):
+            if use_binding:
                 site_packages = str(
                     Path(python_ripgrep.__file__).resolve().parent.parent
                 )
@@ -1203,9 +1293,9 @@ class LocalFileSystemComponent(FileSystemComponent):
                     glob or "",
                     "" if after_context is None else str(after_context),
                     "" if before_context is None else str(before_context),
+                    "" if max_count is None else str(max_count),
                 ]
             else:
-                rg_path = shutil.which("rg")
                 if not rg_path:
                     return {
                         "success": False,
@@ -1221,6 +1311,11 @@ class LocalFileSystemComponent(FileSystemComponent):
                     str(Path(rg_path).resolve()) if sandboxed else rg_path,
                     "--color=never",
                     "-n",
+                    # Clip over-long lines inside ripgrep so a single huge line
+                    # never has to be materialised before truncation.
+                    "--max-columns",
+                    str(MAX_SEARCH_LINE_COLUMNS),
+                    "--max-columns-preview",
                     "-e",
                     pattern,
                 ]
@@ -1230,6 +1325,8 @@ class LocalFileSystemComponent(FileSystemComponent):
                     command.extend(["-A", str(after_context)])
                 if before_context is not None:
                     command.extend(["-B", str(before_context)])
+                if max_count is not None:
+                    command.extend(["-m", str(max_count)])
                 command.extend(["--", path or "."])
             sandbox_workspace: Path | None = None
             if sandboxed:
@@ -1251,13 +1348,22 @@ class LocalFileSystemComponent(FileSystemComponent):
                             workspace_writable=False,
                         ),
                         timeout=30,
+                        **(
+                            {"output_limit": _LOCAL_SANDBOX_MAX_OUTPUT_BYTES}
+                            if result_limit is not None
+                            else {}
+                        ),
                     )
+                    if result.stdout_limited:
+                        return {
+                            "success": False,
+                            "content": "",
+                            "error": "Search output exceeded the sandbox limit. Narrow the search.",
+                        }
+                elif result_limit is not None:
+                    return _search_with_rg(command, result_limit, has_context)
                 else:
-                    result = subprocess.run(
-                        command,
-                        capture_output=True,
-                        timeout=30,
-                    )
+                    result = subprocess.run(command, capture_output=True, timeout=30)
             except (SandboxTimeoutError, subprocess.TimeoutExpired):
                 return {
                     "success": False,
@@ -1271,14 +1377,20 @@ class LocalFileSystemComponent(FileSystemComponent):
                     "error": f"Unable to start ripgrep: {exc}",
                 }
 
-            stdout = _decode_bytes_with_fallback(
-                result.stdout, preferred_encoding="utf-8"
-            )
             if result.returncode == 0:
-                return {
-                    "success": True,
-                    "content": _truncate_long_lines(stdout),
-                }
+                content, truncated = bounded_join(
+                    (
+                        _decode_bytes_with_fallback(
+                            result.stdout, preferred_encoding="utf-8"
+                        ),
+                    ),
+                    max_groups=result_limit or 0,
+                    has_context=has_context,
+                )
+                payload = {"success": True, "content": content}
+                if truncated:
+                    payload["truncated"] = True
+                return payload
             if result.returncode == 1:
                 return {"success": True, "content": ""}
 

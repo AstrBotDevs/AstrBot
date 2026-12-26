@@ -50,6 +50,7 @@ from astrbot.core.astr_agent_runtime.computer.file_read_utils import (
 from astrbot.core.astr_agent_runtime.computer.local_file_security import (
     open_file_in_allowed_roots,
 )
+from astrbot.core.astr_agent_runtime.computer.search_output import SearchOutput
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.output import prepare_tool_output
 from astrbot.core.message.components import File, Image
@@ -741,47 +742,6 @@ class GrepTool(FunctionTool):
         resolved_before = context if before_context is None else before_context
         return resolved_after, resolved_before
 
-    def _split_output_groups(self, output: str, *, has_context: bool) -> list[str]:
-        if not output.strip():
-            return []
-
-        if not has_context:
-            return [f"{line}\n" for line in output.splitlines() if line.strip()]
-
-        groups: list[str] = []
-        current: list[str] = []
-
-        for line in output.splitlines(keepends=True):
-            if line.strip() == "--":
-                if current:
-                    groups.append("".join(current))
-                    current = []
-                continue
-            if not line.strip():
-                continue
-            current.append(line)
-
-        if current:
-            groups.append("".join(current))
-        return groups
-
-    def _apply_result_limit(
-        self,
-        output: str,
-        *,
-        result_limit: int,
-        has_context: bool,
-    ) -> str:
-        if result_limit < 1:
-            raise ValueError("`result_limit` must be greater than or equal to 1.")
-
-        groups = self._split_output_groups(output, has_context=has_context)
-        if len(groups) <= result_limit:
-            return output if output.strip() else "No matches found."
-
-        limited_output = "".join(groups[:result_limit]).rstrip()
-        return f"{limited_output}\n\n[Truncated to first {result_limit} result groups.]"
-
     def _normalize_search_paths(
         self,
         path: str | None,
@@ -882,13 +842,18 @@ class GrepTool(FunctionTool):
                 kwargs.get("-B"),
                 kwargs.get("-C"),
             )
-            has_context = (after_context or 0) > 0 or (before_context or 0) > 0
+            if result_limit < 1:
+                raise ValueError("`result_limit` must be greater than or equal to 1.")
+            output = SearchOutput(
+                result_limit, has_context=bool(after_context or before_context)
+            )
             sb = await get_booter(
                 context.context.context,
                 context.context.event.unified_msg_origin,
             )
-            contents: list[str] = []
             for search_path in search_paths:
+                # At the exact limit, probe later roots for an actual omitted match.
+                remaining_limit = max(result_limit - output.groups, 1)
                 sandboxed = (
                     restricted
                     and computer_util.get_process_sandbox_status()["status"]
@@ -918,6 +883,7 @@ class GrepTool(FunctionTool):
                         glob=glob,
                         after_context=after_context,
                         before_context=before_context,
+                        result_limit=remaining_limit,
                         sandboxed=True,
                         sandbox_root=sandbox_root,
                     )
@@ -928,6 +894,7 @@ class GrepTool(FunctionTool):
                         glob=glob,
                         after_context=after_context,
                         before_context=before_context,
+                        result_limit=remaining_limit,
                     )
                 if not result.get("success", False):
                     error_detail = str(result.get("error", "") or "").strip()
@@ -936,15 +903,13 @@ class GrepTool(FunctionTool):
                         "Error searching files: "
                         f"{error_detail or 'unknown filesystem search error'}"
                     )
-                content = str(result.get("content", "") or "")
-                if content:
-                    contents.append(content)
-
-            return self._apply_result_limit(
-                "".join(contents),
-                result_limit=result_limit,
-                has_context=has_context,
-            )
+                content = str(result.get("content") or "")
+                if not output.append(content, new_file=True) or result.get("truncated"):
+                    return (
+                        f"{output.text().rstrip()}\n\n"
+                        f"[Truncated to first {result_limit} result groups.]"
+                    )
+            return output.text() or "No matches found."
         except PermissionError as exc:
             return f"Error: {exc}"
         except Exception as exc:
