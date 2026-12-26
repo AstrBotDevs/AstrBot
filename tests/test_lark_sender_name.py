@@ -1,3 +1,4 @@
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -99,6 +100,38 @@ async def test_lark_sender_uses_contact_display_name_and_cache(chat_type):
     request = adapter.lark_api.contact.v3.user.aget.await_args.args[0]
     assert request.user_id == "ou_sender"
     assert request.user_id_type == "open_id"
+
+
+@pytest.mark.asyncio
+async def test_sender_name_cache_ignores_a_wall_clock_jump(monkeypatch):
+    module = sys.modules[LarkPlatformAdapter.__module__]
+    elapsed = [100.0]
+    wall_clock_offset = [0.0]
+    monkeypatch.setattr(
+        module,
+        "time",
+        SimpleNamespace(
+            monotonic=lambda: elapsed[0],
+            time=lambda: elapsed[0] + wall_clock_offset[0],
+        ),
+    )
+    adapter = _adapter(
+        SimpleNamespace(
+            success=lambda: True,
+            data=SimpleNamespace(user=SimpleNamespace(name="Alice Zhang")),
+        ),
+    )
+
+    await adapter.convert_msg(_message_event("message-1"))
+    wall_clock_offset[0] = 10**6  # the system clock jumps an hour ahead
+    await adapter.convert_msg(_message_event("message-2"))
+
+    adapter.lark_api.contact.v3.user.aget.assert_awaited_once()
+    assert adapter.handle_msg.await_args.args[0].sender.nickname == "Alice Zhang"
+
+    elapsed[0] += module.USER_NAME_CACHE_TTL_SECONDS + 1
+    await adapter.convert_msg(_message_event("message-3"))
+    assert adapter.lark_api.contact.v3.user.aget.await_count == 2
 
 
 @pytest.mark.asyncio
