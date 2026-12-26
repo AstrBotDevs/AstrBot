@@ -482,6 +482,10 @@ class ProviderManager:
                 from .sources.openrouter_source import (
                     ProviderOpenRouter as ProviderOpenRouter,
                 )
+            case "ainestra_chat_completion":
+                from .sources.ainestra_source import (
+                    ProviderAinestra as ProviderAinestra,
+                )
             case "ssycloud_chat_completion":
                 from .sources.ssycloud_source import (
                     ProviderSSYCloud as ProviderSSYCloud,

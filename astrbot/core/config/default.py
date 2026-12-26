@@ -1558,6 +1558,18 @@ CONFIG_METADATA_2 = {
                         "proxy": "",
                         "custom_headers": {},
                     },
+                    "Ainestra Cloud": {
+                        "id": "ainestra",
+                        "provider": "ainestra",
+                        "type": "ainestra_chat_completion",
+                        "provider_type": "chat_completion",
+                        "enable": True,
+                        "key": [],
+                        "timeout": 120,
+                        "api_base": "https://api.ainestracloud.com/v1",
+                        "proxy": "",
+                        "custom_headers": {"X-Title": "AstrBot"},
+                    },
                     "SSYCloud(胜算云)": {
                         "id": "ssycloud",
                         "provider": "ssycloud",

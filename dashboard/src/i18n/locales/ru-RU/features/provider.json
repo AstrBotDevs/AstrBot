@@ -25,6 +25,7 @@
             "openai": "Поддерживаются все провайдеры, совместимые с OpenAI API.",
             "kimi_code": "Специальная интеграция Kimi CodingPlan / Kimi Code с отдельной совместимой адаптацией Anthropic API.",
             "opencode_go": "Интеграция подписки OpenCode Go. Список моделей загружается из Go API динамически, текстовые запросы отправляются через OpenAI Chat Completions API.",
+            "ainestra": "Единый мультимодельный шлюз Ainestra Cloud через OpenAI Chat Completions API (Claude, GPT, Gemini, DeepSeek и др.) с динамической загрузкой списка моделей и кэшированием промптов Claude по умолчанию.",
             "vllm_rerank": "Также поддерживает Jina AI, Cohere, PPIO и другие.",
             "default": "Преобразование речи в текст"
         },

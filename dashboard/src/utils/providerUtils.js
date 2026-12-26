@@ -1,3 +1,4 @@
+import ainestraIcon from '@/assets/images/provider_logos/ainestra.svg?no-inline';
 import mirarouterIcon from '@/assets/images/provider_logos/mirarouter.svg?no-inline';
 
 /**
@@ -46,6 +47,7 @@ export function getProviderIcon(type) {
     'groq': 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/groq.svg',
     'aihubmix': 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/aihubmix-color.svg',
     'openrouter': 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/openrouter.svg',
+    'ainestra': ainestraIcon,
     'typesafe': 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/typesafeai.svg',
     'vercel': 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/vercel.svg',
     'ssycloud': 'https://admin.shengsuanyun.com/assets/logo-BoujJhP-.png',
@@ -117,6 +119,8 @@ export function getProviderDescription(template, name, tm) {
     return tm('providers.description.kimi_code');
   } else if (template.type === 'opencode_go_chat_completion') {
     return tm('providers.description.opencode_go');
+  } else if (template.type === 'ainestra_chat_completion') {
+    return tm('providers.description.ainestra');
   } else if (name === 'vLLM Rerank') {
     return tm('providers.description.vllm_rerank', { type: template.type });
   }

@@ -25,6 +25,7 @@
       "openai": "OpenAI API と互換性のあるすべてのモデルプロバイダーにも対応しています。",
       "kimi_code": "Kimi Code の会話モデルを設定します。",
       "opencode_go": "OpenCode Go サブスクリプション専用接続。モデル一覧は Go API から動的に取得し、テキストリクエストには OpenAI Chat Completions API を使用します。",
+      "ainestra": "Ainestra Cloud 統合マルチモデルゲートウェイ。OpenAI Chat Completions API 経由で Claude・GPT・Gemini・DeepSeek 等に接続し、動的モデル取得と Claude 向け既定プロンプトキャッシュに対応します。",
       "vllm_rerank": "Jina AI、Cohere、PPIO などのプロバイダーにも対応しています。",
       "default": ""
     },

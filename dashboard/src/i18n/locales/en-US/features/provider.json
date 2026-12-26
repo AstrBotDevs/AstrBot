@@ -25,6 +25,7 @@
       "openai": "Supports all OpenAI API-style providers.",
       "kimi_code": "Dedicated Kimi CodingPlan / Kimi Code integration using a custom Anthropic API adapter.",
       "opencode_go": "OpenCode Go subscription integration. Models are fetched dynamically from the Go API, and text requests use the OpenAI Chat Completions endpoint.",
+      "ainestra": "Unified multi-model gateway supporting Claude, GPT, Gemini, DeepSeek, and more via OpenAI Chat Completions with dynamic model discovery and default Anthropic prompt caching.",
       "vllm_rerank": "Also supports Jina AI, Cohere, PPIO and other providers.",
       "default": ""
     },
