@@ -369,6 +369,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("previous_response_id", None)
         payloads.pop("conversation", None)
         payloads["store"] = False
+        extra_body = self._drop_custom_stream(extra_body, streaming=False)
 
         replay_origin = self.get_replay_origin(
             model=payloads.get("model"),
@@ -452,6 +453,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("previous_response_id", None)
         payloads.pop("conversation", None)
         payloads["store"] = False
+        extra_body = self._drop_custom_stream(extra_body, streaming=True)
 
         replay_origin = self.get_replay_origin(
             model=payloads.get("model"),

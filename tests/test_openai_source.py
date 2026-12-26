@@ -2864,6 +2864,73 @@ async def test_unwrap_nested_extra_body_handles_multi_level_and_non_dict():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_custom_extra_body_stream_cannot_override_call_mode(streaming):
+    import json
+
+    captured: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        captured.append(body)
+        if body.get("stream"):
+            chunk = {
+                "id": "chatcmpl-stream",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": "gpt-4o-mini",
+                "choices": [
+                    {"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}
+                ],
+            }
+            sse = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=sse,
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-test",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "gpt-4o-mini",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    raw_custom = {"stream": not streaming, "custom_flag": True}
+    provider = _make_provider({"custom_extra_body": raw_custom})
+    provider.client._client._mounts.clear()
+    provider.client._client._transport = httpx.MockTransport(handler)
+    try:
+        payloads = {
+            "model": "gpt-4o-mini",
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+        if streaming:
+            chunks = [chunk async for chunk in provider._query_stream(payloads, None)]
+            assert chunks[-1].completion_text == "ok"
+        else:
+            response = await provider._query(payloads, None)
+            assert response.completion_text == "ok"
+
+        assert len(captured) == 1
+        assert captured[0]["stream"] is streaming
+        assert captured[0]["custom_flag"] is True
+        assert provider.provider_config["custom_extra_body"] == raw_custom
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
 async def test_openai_stamps_and_filters_google_extra_content_without_mutation():
     from types import SimpleNamespace
 

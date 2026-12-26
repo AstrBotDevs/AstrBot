@@ -460,6 +460,64 @@ async def test_prepare_payload_sanitizes_legacy_tool_call_history():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_custom_extra_body_stream_cannot_override_call_mode(
+    streaming, monkeypatch
+):
+    raw_custom = {"stream": not streaming, "custom_flag": True}
+    provider = _make_provider({"custom_extra_body": raw_custom})
+    captured: dict = {}
+    final_response = _make_response(
+        [
+            {
+                "type": "message",
+                "id": "msg_1",
+                "status": "completed",
+                "role": "assistant",
+                "content": [
+                    {"type": "output_text", "text": "hello", "annotations": []},
+                ],
+            }
+        ]
+    )
+
+    if streaming:
+
+        async def fake_stream():
+            yield SimpleNamespace(
+                type="response.created",
+                response=SimpleNamespace(id="resp_1"),
+            )
+            yield SimpleNamespace(type="response.completed", response=final_response)
+
+        async def fake_create(**kwargs):
+            captured.update(kwargs)
+            return fake_stream()
+
+        monkeypatch.setattr(provider.client.responses, "create", fake_create)
+        results = [
+            result
+            async for result in provider._query_stream(
+                {"model": "gpt-test", "input": "hi"}, tools=None
+            )
+        ]
+        assert results[-1].completion_text == "hello"
+    else:
+
+        async def fake_create(**kwargs):
+            captured.update(kwargs)
+            return final_response
+
+        monkeypatch.setattr(provider.client.responses, "create", fake_create)
+        result = await provider._query({"model": "gpt-test", "input": "hi"}, tools=None)
+        assert result.completion_text == "hello"
+
+    assert captured["stream"] is streaming
+    assert captured["extra_body"] == {"custom_flag": True}
+    assert provider.provider_config["custom_extra_body"] == raw_custom
+
+
+@pytest.mark.asyncio
 async def test_responses_skips_untagged_cross_origin_non_reasoning_and_retry(
     monkeypatch,
 ):
