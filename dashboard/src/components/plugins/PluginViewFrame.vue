@@ -1,6 +1,7 @@
 <script setup>
 import axios from "axios";
 import { computed, inject, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
+import { useRouter } from "vue-router";
 import { useTheme } from "vuetify";
 import { pluginApi } from "@/api/v1";
 import { fetchWithAuth } from "@/api/http";
@@ -26,6 +27,7 @@ const {
   pluginViewTitle,
 } = usePluginI18n();
 const theme = useTheme();
+const router = useRouter();
 
 const loading = ref(true);
 const errorMessage = ref("");
@@ -542,6 +544,26 @@ const handleBridgeRequest = async (message) => {
   }
 };
 
+// A standalone page opens another view of its own plugin through the router.
+// The destination rebuilds the frame, so the request is fire-and-forget.
+const navigateToPage = (pageName) => {
+  if (props.target !== "plugin_page") {
+    return;
+  }
+  const name = typeof pageName === "string" ? pageName.trim() : "";
+  if (!name || name.includes("/") || name.includes("\\")) {
+    return;
+  }
+  router
+    .push({
+      name: "PluginView",
+      params: { pluginName: pluginName.value, pageName: name },
+    })
+    .catch((error) => {
+      console.warn("Plugin view navigation failed:", error);
+    });
+};
+
 const handleWindowMessage = (event) => {
   const iframeWindow = getIframeWindow();
   if (!iframeWindow || event.source !== iframeWindow) {
@@ -562,6 +584,11 @@ const handleWindowMessage = (event) => {
 
   if (message.kind === "ready") {
     sendIframeContext();
+    return;
+  }
+
+  if (message.kind === "navigate") {
+    navigateToPage(message.pageName);
     return;
   }
 

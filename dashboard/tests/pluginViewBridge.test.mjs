@@ -320,3 +320,31 @@ test("with-launcher views use actions only when opened with a message snapshot",
     assert.equal((await result).sessionId, "session-one");
   }
 });
+
+test("standalone pages navigate to another view of the same plugin", async () => {
+  const env = setupBridge("plugin_page");
+  assert.throws(() => env.bridge.navigate("settings"), {
+    code: "BRIDGE_NOT_READY",
+  });
+  env.deliver({ kind: "context", context: env.context });
+  await env.bridge.ready();
+  env.bridge.navigate(" settings ");
+  const message = env.sent.at(-1);
+  assert.equal(message.kind, "navigate");
+  assert.equal(message.pageName, "settings");
+  // The SDK runs in its own realm, so match the message instead of the class.
+  const invalidName = { message: "Page name must be a view directory name." };
+  for (const name of ["   ", 42, "a/b", "a\\b", ".", ".."]) {
+    assert.throws(() => env.bridge.navigate(name), invalidName);
+  }
+  assert.equal(env.sent.at(-1), message);
+});
+
+test("chat views do not navigate pages", async () => {
+  const env = setupBridge("chat_message");
+  env.deliver({ kind: "context", context: env.context });
+  await env.bridge.ready();
+  assert.throws(() => env.bridge.navigate("settings"), {
+    code: "UNSUPPORTED_CAPABILITY",
+  });
+});
