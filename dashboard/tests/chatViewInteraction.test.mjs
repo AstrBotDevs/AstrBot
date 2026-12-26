@@ -169,6 +169,122 @@ test("message list uses the specific streaming message even when another request
   assert.equal(context.isMessageStreaming(reply, 1), true);
 });
 
+test("work-detail sidebar keeps one selected message and closes the active one", () => {
+  const source = readFileSync(
+    new URL("../src/components/chat/ChatMessageList.vue", import.meta.url),
+    "utf8",
+  );
+  const script = source
+    .split('<script setup lang="ts">')[1]
+    .split("</script>")[0];
+  const ast = ts.createSourceFile(
+    "component.ts",
+    script,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const names = new Set([
+    "workDetailsMessageId",
+    "setSelectedWorkDetails",
+    "closeSelectedWorkDetails",
+    "toggleWorkDetails",
+    "closeWorkDetails",
+  ]);
+  const declarations = ast.statements.filter(
+    (node) =>
+      ts.isFunctionDeclaration(node) && names.has(node.name?.text || ""),
+  );
+  const events = [];
+  let openerFocusRestored = false;
+  let closeControlFocused = false;
+  const opener = {
+    isConnected: true,
+    focus() {
+      openerFocusRestored = true;
+    },
+  };
+  const context = vm.createContext({
+    selectedWorkDetailsId: ref(null),
+    selectedWorkDetailsOpener: ref(null),
+    workDetailsSidebar: ref({
+      querySelector: () => ({
+        focus() {
+          closeControlFocused = true;
+        },
+      }),
+    }),
+    nextTick: (callback) => callback(),
+    emit: (...event) => events.push(event),
+  });
+  vm.runInContext(
+    ts.transpile(declarations.map((node) => node.getText(ast)).join("\n")),
+    context,
+  );
+
+  assert.equal(context.workDetailsMessageId({ id: 12 }, 0), "12");
+  assert.equal(
+    context.workDetailsMessageId({ created_at: "2026-12-18" }, 3),
+    "3-2026-12-18",
+  );
+  context.toggleWorkDetails("first", { currentTarget: opener });
+  assert.equal(closeControlFocused, true);
+  context.toggleWorkDetails("second", { currentTarget: opener });
+  assert.equal(context.selectedWorkDetailsId.value, "second");
+  context.closeWorkDetails("first");
+  assert.equal(context.selectedWorkDetailsId.value, "second");
+  context.closeWorkDetails("second");
+  assert.equal(context.selectedWorkDetailsId.value, null);
+  assert.equal(openerFocusRestored, true);
+  assert.equal(
+    JSON.stringify(events),
+    JSON.stringify([
+      ["workDetailsOpen", true],
+      ["workDetailsOpen", true],
+      ["workDetailsOpen", false],
+    ]),
+  );
+});
+
+test("work-detail toggle selects a sidebar item and expands the inline item", () => {
+  const source = readFileSync(
+    new URL(
+      "../src/components/chat/message_list_comps/MessageWork.vue",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const script = source
+    .split('<script setup lang="ts">')[1]
+    .split("</script>")[0];
+  const ast = ts.createSourceFile(
+    "work.ts",
+    script,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const toggle = ast.statements.find(
+    (node) =>
+      ts.isFunctionDeclaration(node) && node.name?.text === "toggleDetails",
+  );
+  const events = [];
+  const context = vm.createContext({
+    layout: ref("sidebar"),
+    expanded: ref(false),
+    visited: ref(false),
+    emit: (event) => events.push(event),
+  });
+  vm.runInContext(ts.transpile(toggle.getText(ast)), context);
+
+  context.toggleDetails({ currentTarget: {} });
+  assert.equal(context.visited.value, true);
+  assert.equal(context.expanded.value, false);
+  assert.deepEqual(events, ["toggleDetails"]);
+  context.layout.value = "inline";
+  context.toggleDetails({ currentTarget: {} });
+  assert.equal(context.expanded.value, true);
+  assert.equal(events.length, 1);
+});
+
 test("thread view callbacks keep the original message idle and do not scroll for an acknowledgement", () => {
   const source = readFileSync(
     new URL("../src/components/chat/ThreadPanel.vue", import.meta.url),

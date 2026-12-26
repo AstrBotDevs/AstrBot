@@ -115,7 +115,7 @@ ChatUI supports these common workflows:
 - Create, rename, and delete conversations, and switch previous conversations from the sidebar; you can also rename the current conversation in place by double-clicking its title in the middle of the header (or focusing the title and pressing Enter or F2).
 - Select the config profile, model provider, and model on the chat page; if per-session model separation is enabled, you can also pick a model just for the current conversation. The model settings page groups models by Conversation, Speech to Text, and Text to Speech.
 - Send text, images, files, and voice input (either transcribe voice into an editable draft or send a voice message directly); uploaded attachments show previews and detect common file types automatically.
-- Expand the inline run bar on a message to view model thinking, tool calls, and intermediate replies, along with knowledge-base or web-search sources, per-message token and latency stats, and helpful error cards.
+- View model thinking, tool-call status, intermediate replies, knowledge-base or web-search references, per-message token and latency statistics, and error cards. In the inline layout, expand the run bar on a message. Under **Settings → Chat → Tool details**, you can instead choose the right sidebar. With the sidebar selected, click a message's run-details row to open it; close the panel to return to the conversation. Inline remains the default.
 - Copy or regenerate existing replies, including regenerating with another model.
 - Edit a user message and continue generation from that point, or start a thread from a specific excerpt.
 - Switch between streaming/normal response modes and SSE/WebSocket transport modes.
@@ -319,4 +319,4 @@ The workbench remembers open tabs, the active tab, visibility, and width. Closed
 
 ![Compact workbench entries (sample files, Chinese interface)](images/chat-workbench-entry.jpg)
 
-ChatUI uses one `astrbot.chat.preferences` localStorage record, containing global and per-session preferences for each account. Model selections, configuration, speech recognition, expanded projects, drafts, and workbench layouts share this record. Existing scattered keys migrate automatically and are removed only after a successful write. Preferences apply to the current browser.
+ChatUI uses one `astrbot.chat.preferences` localStorage record, containing global and per-session preferences for each account. Model selections, configuration, speech recognition, tool-detail layout, expanded projects, drafts, and workbench layouts share this record. Existing scattered keys migrate automatically and are removed only after a successful write. Preferences apply to the current browser.

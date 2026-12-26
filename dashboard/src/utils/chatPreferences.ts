@@ -1,5 +1,11 @@
 export const CHAT_PREFERENCES_KEY = "astrbot.chat.preferences";
 
+export type WorkDetailsLayout = "inline" | "sidebar";
+
+export function resolveWorkDetailsLayout(value: unknown): WorkDetailsLayout {
+  return value === "sidebar" ? "sidebar" : "inline";
+}
+
 export interface WorkbenchLayout {
   tabs: Array<{
     id: string;
@@ -25,6 +31,7 @@ export interface ChatPreferences {
     sessionsExpanded?: boolean;
     navigationInSidebar?: boolean;
     sidebarWidth?: number;
+    workDetailsLayout?: WorkDetailsLayout;
     draft?: string;
     workbench?: WorkbenchLayout;
   };
