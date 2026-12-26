@@ -1018,13 +1018,15 @@ class FunctionToolManager:
         return True
 
     def activate_llm_tool(self, name: str, star_map: dict) -> bool:
+        from astrbot.core.star.star_handler import plugin_for_handler_module
+
         func_tool = self.get_func(name)
         if func_tool is not None:
-            if func_tool.handler_module_path in star_map:
-                if not star_map[func_tool.handler_module_path].activated:
-                    raise ValueError(
-                        f"此函数调用工具所属的插件 {star_map[func_tool.handler_module_path].name} 已被禁用，请先在管理面板启用再激活此工具。",
-                    )
+            plugin = plugin_for_handler_module(func_tool.handler_module_path, star_map)
+            if plugin is not None and not plugin.activated:
+                raise ValueError(
+                    f"此函数调用工具所属的插件 {plugin.name} 已被禁用，请先在管理面板启用再激活此工具。",
+                )
 
             func_tool.active = True
 
@@ -1044,10 +1046,12 @@ class FunctionToolManager:
         self, name: str, star_map: dict, *, tool=None
     ) -> bool:
         """Enable a tool whose owning plugin is active."""
+        from astrbot.core.star.star_handler import plugin_for_handler_module
+
         tool = tool if tool is not None else self.get_func(name)
         if tool is None:
             return False
-        owner = star_map.get(tool.handler_module_path)
+        owner = plugin_for_handler_module(tool.handler_module_path, star_map)
         if owner is not None and not owner.activated:
             raise ValueError("Enable the owning plugin before enabling this tool.")
         await update_setting(tool_ref(tool), enabled=True)

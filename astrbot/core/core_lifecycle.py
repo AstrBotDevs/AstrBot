@@ -43,7 +43,12 @@ from astrbot.core.platform_message_history_mgr import PlatformMessageHistoryMana
 from astrbot.core.process_restart import restart_process
 from astrbot.core.provider.manager import ProviderManager
 from astrbot.core.star.context import Context
-from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
+from astrbot.core.star.star_handler import (
+    EventType,
+    plugin_for_handler_module,
+    star_handlers_registry,
+    star_map,
+)
 from astrbot.core.star.star_manager import PluginManager
 from astrbot.core.storage import sp
 from astrbot.core.umop_config_router import UmopConfigRouter
@@ -407,12 +412,15 @@ class AstrBotCoreLifecycle:
         )
         for handler in handlers:
             try:
-                plugin = star_map[handler.handler_module_path]
+                plugin = plugin_for_handler_module(
+                    handler.handler_module_path, star_map
+                )
+                plugin_name = plugin.name if plugin else handler.handler_module_path
                 logger.info(
-                    f"hook(on_astrbot_loaded) -> {plugin.name} - {handler.handler_name}",
+                    f"hook(on_astrbot_loaded) -> {plugin_name} - {handler.handler_name}",
                 )
                 with (
-                    plugin_scope(plugin.plugin_id),
+                    plugin_scope(plugin.plugin_id if plugin else None),
                     self.star_context.service._lifecycle(),
                 ):
                     await handler.handler()

@@ -13,7 +13,12 @@ from astrbot.core.star.filter.permission import (
     PermissionTypeFilter,
 )
 from astrbot.core.star.star import star_map
-from astrbot.core.star.star_handler import StarHandlerMetadata, star_handlers_registry
+from astrbot.core.star.star_handler import (
+    StarHandlerMetadata,
+    plugin_for_handler_module,
+    plugin_package_root,
+    star_handlers_registry,
+)
 from astrbot.core.storage import db_helper, sp
 
 
@@ -155,7 +160,7 @@ async def update_command_permission(
         )
 
     handler = descriptor.handler
-    found_plugin = star_map.get(handler.handler_module_path)
+    found_plugin = plugin_for_handler_module(handler.handler_module_path, star_map)
     if not found_plugin:
         raise ValueError("未找到指令所属插件")
 
@@ -252,7 +257,7 @@ async def list_command_conflicts() -> list[dict[str, Any]]:
 
 
 def _is_plugin_activated(desc: CommandDescriptor) -> bool:
-    plugin_meta = star_map.get(desc.module_path)
+    plugin_meta = plugin_for_handler_module(desc.module_path, star_map)
     return bool(plugin_meta.activated) if plugin_meta else True
 
 
@@ -263,7 +268,14 @@ def _collect_descriptors(
     descriptors: list[CommandDescriptor] = []
     for handler in star_handlers_registry:
         if module_path is not None and handler.handler_module_path != module_path:
-            continue
+            plugin_meta = plugin_for_handler_module(
+                handler.handler_module_path, star_map
+            )
+            if plugin_meta is None or module_path not in {
+                getattr(plugin_meta, "module_path", None),
+                plugin_package_root(plugin_meta),
+            }:
+                continue
         try:
             desc = _build_descriptor(handler)
             if not desc:
@@ -285,7 +297,7 @@ def _build_descriptor(handler: StarHandlerMetadata) -> CommandDescriptor | None:
     if filter_ref is None:
         return None
 
-    plugin_meta = star_map.get(handler.handler_module_path)
+    plugin_meta = plugin_for_handler_module(handler.handler_module_path, star_map)
     plugin_name = (
         plugin_meta.name if plugin_meta else None
     ) or handler.handler_module_path

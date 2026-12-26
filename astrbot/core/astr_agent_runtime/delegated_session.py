@@ -38,6 +38,7 @@ from astrbot.core.db.po import Conversation
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.resource_settings import PersonaSelection, resolve_tools, tool_ref
 from astrbot.core.star.star import star_map
+from astrbot.core.star.star_handler import plugin_for_handler_module
 
 if TYPE_CHECKING:
     from .runtime import AstrAgentRuntime
@@ -359,7 +360,7 @@ class DelegatedAgentSession(NativeAgentSession):
             if live_tool is not None and not getattr(live_tool, "active", True):
                 continue
             metadata = (
-                star_map.get(tool.handler_module_path)
+                plugin_for_handler_module(tool.handler_module_path, star_map)
                 if tool.handler_module_path
                 else None
             )

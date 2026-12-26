@@ -14,7 +14,11 @@ from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.filter.regex import RegexFilter
 from astrbot.core.star.star import star_map
-from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
+from astrbot.core.star.star_handler import (
+    EventType,
+    StarHandlerMetadata,
+    plugin_for_handler_module,
+)
 from astrbot.core.utils.plugin_scope import plugin_scope
 
 from ...context import PipelineContext, call_event_hook, call_handler
@@ -44,7 +48,7 @@ class StarRequestSubStage(Stage):
             if event.is_stopped():
                 break
             params = handlers_parsed_params.get(handler.handler_full_name, {})
-            md = star_map.get(handler.handler_module_path)
+            md = plugin_for_handler_module(handler.handler_module_path, star_map)
             if not md:
                 logger.warning(
                     f"Cannot find plugin for given handler module path: {handler.handler_module_path}",

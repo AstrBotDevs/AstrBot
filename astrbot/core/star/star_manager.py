@@ -63,7 +63,12 @@ from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES, PermissionTypeFilter
 from .service_contract import discover_service_names
 from .star import PluginContributor, PluginFunding, star_map, star_registry
-from .star_handler import EventType, star_handlers_registry
+from .star_handler import (
+    EventType,
+    plugin_for_handler_module,
+    plugin_package_root,
+    star_handlers_registry,
+)
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
 
 try:
@@ -1805,6 +1810,7 @@ class PluginManager:
                     related_handlers = (
                         star_handlers_registry.get_handlers_by_module_name(
                             metadata.module_path,
+                            plugin_package=plugin_package_root(metadata),
                         )
                     )
                     for handler in related_handlers:
@@ -1964,6 +1970,7 @@ class PluginManager:
                 full_names = []
                 for handler in star_handlers_registry.get_handlers_by_module_name(
                     metadata.module_path,
+                    plugin_package=plugin_package_root(metadata),
                 ):
                     full_names.append(handler.handler_full_name)
 
@@ -2025,7 +2032,9 @@ class PluginManager:
                     EventType.OnPluginLoadedEvent,
                 )
                 for handler in handlers:
-                    handler_plugin = star_map.get(handler.handler_module_path)
+                    handler_plugin = plugin_for_handler_module(
+                        handler.handler_module_path, star_map
+                    )
                     handler_plugin_name = (
                         handler_plugin.name if handler_plugin else None
                     ) or handler.handler_module_path
@@ -2087,7 +2096,9 @@ class PluginManager:
         inactive_tool_names = set(inactivated_llm_tools)
         for func_tool in llm_tools.func_list:
             for concrete_tool in self._iter_concrete_llm_tools(func_tool):
-                owner = star_map.get(concrete_tool.handler_module_path)
+                owner = plugin_for_handler_module(
+                    concrete_tool.handler_module_path, star_map
+                )
                 scoped = settings.get(tool_ref(concrete_tool).key, {})
                 if owner is not None and not owner.activated:
                     concrete_tool.active = False
@@ -2443,8 +2454,10 @@ class PluginManager:
                 plugin = p
                 del star_registry[i]
                 break
+        plugin_root = plugin_package_root(plugin) if plugin else None
         for handler in star_handlers_registry.get_handlers_by_module_name(
             plugin_module_path,
+            plugin_package=plugin_root,
         ):
             logger.info(
                 f"Removed handler {handler.handler_name} from plugin {plugin_name} "
@@ -2454,8 +2467,15 @@ class PluginManager:
 
         for k in [
             k
-            for k in star_handlers_registry.star_handlers_map
-            if k.startswith(plugin_module_path)
+            for k, handler in star_handlers_registry.star_handlers_map.items()
+            if handler.handler_module_path == plugin_module_path
+            or (
+                plugin_root
+                and (
+                    handler.handler_module_path == plugin_root
+                    or handler.handler_module_path.startswith(plugin_root + ".")
+                )
+            )
         ]:
             del star_handlers_registry.star_handlers_map[k]
 
@@ -2465,7 +2485,13 @@ class PluginManager:
             mp = func_tool.handler_module_path
             if (
                 mp
-                and mp.startswith(plugin_module_path)
+                and (
+                    mp.startswith(plugin_module_path)
+                    or (
+                        plugin_root
+                        and (mp == plugin_root or mp.startswith(plugin_root + "."))
+                    )
+                )
                 and not mp.endswith(("astrbot.builtin_stars", "data.plugins"))
             ):
                 to_remove.append(func_tool)
@@ -2613,11 +2639,17 @@ class PluginManager:
         )
         for handler in handlers:
             try:
+                handler_plugin = plugin_for_handler_module(
+                    handler.handler_module_path, star_map
+                )
+                handler_plugin_name = (
+                    handler_plugin.name if handler_plugin else None
+                ) or handler.handler_module_path
                 logger.info(
-                    f"hook(on_plugin_unloaded) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
+                    f"hook(on_plugin_unloaded) -> {handler_plugin_name} - {handler.handler_name}",
                 )
                 with (
-                    plugin_scope(star_map[handler.handler_module_path].plugin_id),
+                    plugin_scope(handler_plugin.plugin_id if handler_plugin else None),
                     self.context.service._lifecycle(),
                 ):
                     await handler.handler(star_metadata)
