@@ -37,6 +37,14 @@ def test_agent_runner_defaults_are_isolated_and_normalized(runner_type: str):
         assert "persona_id" not in second
 
 
+def test_overflowing_retry_count_uses_local_default() -> None:
+    runner = json.loads(
+        '{"runner_type":"local","config":{"model":{"request_max_retries":1e400}}}'
+    )
+    normalized = normalize_agent_runner(runner)
+    assert normalized["config"]["model"]["request_max_retries"] == 5
+
+
 def test_switching_runner_type_discards_previous_runner_fields():
     normalized = normalize_agent_runner(
         {
