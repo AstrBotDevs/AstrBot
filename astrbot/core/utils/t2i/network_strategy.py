@@ -55,11 +55,16 @@ def get_shiki_runtime() -> str:
 
 
 class NetworkRenderStrategy(RenderStrategy):
-    def __init__(self, base_url: str | None = None) -> None:
+    def __init__(
+        self,
+        base_url: str | None = None,
+        t2i_strategy: str | None = "remote",
+    ) -> None:
         super().__init__()
         self.BASE_RENDER_URL = (
             self._clean_url(base_url) if base_url else ASTRBOT_T2I_DEFAULT_ENDPOINT
         )
+        self.t2i_strategy = t2i_strategy
         self.endpoints = [self.BASE_RENDER_URL]
         self.template_manager = TemplateManager()
         self._session: aiohttp.ClientSession | None = None
@@ -103,7 +108,10 @@ class NetworkRenderStrategy(RenderStrategy):
 
     async def initialize(self) -> None:
         self._closing = False
-        if self.BASE_RENDER_URL == ASTRBOT_T2I_DEFAULT_ENDPOINT:
+        if (
+            str(self.t2i_strategy).strip().lower() == "remote"
+            and self.BASE_RENDER_URL == ASTRBOT_T2I_DEFAULT_ENDPOINT
+        ):
             self._endpoints_task = asyncio.create_task(self.get_official_endpoints())
 
     async def get_template(self, name: str = "base") -> str:

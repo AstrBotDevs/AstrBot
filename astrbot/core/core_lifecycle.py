@@ -253,7 +253,10 @@ class AstrBotCoreLifecycle:
             self.cron_manager,
             agent_runtimes=self.agent_runtimes,
         )
-        self.html_renderer = HtmlRenderer(self.astrbot_config.get("t2i_endpoint"))
+        self.html_renderer = HtmlRenderer(
+            self.astrbot_config.get("t2i_endpoint"),
+            t2i_strategy=self.astrbot_config.get("t2i_strategy", "remote"),
+        )
         try:
             await self.html_renderer.initialize()
             self.star_context.html_renderer = self.html_renderer
