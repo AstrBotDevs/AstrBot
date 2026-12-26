@@ -22,9 +22,10 @@ from astrbot.core.dashboard_assets import (
 from astrbot.core.desktop_runtime import is_desktop_managed_backend
 from astrbot.core.repository import GitHubRepository
 from astrbot.core.utils.archive import (
+    path_lock,
     replace_dir_with_rollback,
+    safe_extract_zip,
     staging_dir,
-    verify_zip_archive,
 )
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_data_path,
@@ -297,7 +298,7 @@ class AstrBotUpdater(_RepoZipUpdater):
             def verify_packages() -> None:
                 for zip_path in (dashboard_zip_path, core_zip_path):
                     with zipfile.ZipFile(zip_path, "r") as archive:
-                        verify_zip_archive(archive)
+                        safe_extract_zip(archive, None)
 
             await asyncio.to_thread(verify_packages)
             await emit_progress(
@@ -352,11 +353,14 @@ class AstrBotUpdater(_RepoZipUpdater):
 
         if _should_use_bundled_dist(data_dist_path, VERSION):
             try:
-                with staging_dir(
-                    data_dist_path.parent,
-                    ".dashboard-stage-",
-                    backup_name="previous-dist",
-                ) as (staging_root, backup_dist):
+                with (
+                    path_lock(data_dist_path.parent),
+                    staging_dir(
+                        data_dist_path.parent,
+                        ".dashboard-stage-",
+                        backup_name="previous-dist",
+                    ) as (staging_root, backup_dist),
+                ):
                     staged_dist = staging_root / "dist"
                     shutil.copytree(bundled_dist, staged_dist)
                     with replace_dir_with_rollback(
@@ -508,4 +512,4 @@ class AstrBotUpdater(_RepoZipUpdater):
         """
 
         logger.info("AstrBot Core update package downloaded; extracting the archive.")
-        self._extract_archive(str(zip_path), self._main_path)
+        self._extract_archive(str(zip_path), self._main_path, require_core_layout=True)
