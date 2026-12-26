@@ -2351,6 +2351,7 @@ async def test_unloaded_kb_export_cleanup_and_sp_cache_invalidation(
         cfg = tmp_path / "cmd_config.json"
         cfg.write_text("{}", encoding="utf-8")
         kb_mgr = MagicMock(kb_db=kb_db, kb_insts={}, load_kbs=AsyncMock())
+        kb_mgr.prepare_storage_removal.return_value.__aenter__.return_value = set()
         zp = await AstrBotExporter(db, kb_mgr, str(cfg)).export_all(str(tmp_path / "out"))
 
         with zipfile.ZipFile(zp, "r") as zf:

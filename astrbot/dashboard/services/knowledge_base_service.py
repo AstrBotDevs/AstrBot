@@ -11,6 +11,7 @@ import aiofiles
 
 from astrbot.core import logger
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
+from astrbot.core.knowledge_base.models import KnowledgeBase, validate_dense_weight
 from astrbot.core.provider.provider import EmbeddingProvider, RerankProvider
 from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
 from astrbot.dashboard.schemas import KnowledgeBaseRequest
@@ -316,6 +317,23 @@ class KnowledgeBaseService:
             logger.error(traceback.format_exc())
             self.set_task_result(task_id, "failed", error=str(exc))
 
+    @staticmethod
+    def _kb_response(kb: KnowledgeBase) -> dict[str, Any]:
+        """Expose the effective fallback without modifying a legacy override."""
+        try:
+            validate_dense_weight(kb.dense_weight)
+        except ValueError:
+            logger.warning(
+                "Invalid stored dense_weight for KB %s, using inheritance", kb.kb_id
+            )
+            # Exclude the raw value even from serializer diagnostics.
+            return {
+                **kb.model_dump(exclude={"dense_weight"}),
+                "dense_weight": None,
+                "dense_weight_invalid": True,
+            }
+        return kb.model_dump()
+
     async def list_kbs(self, *, page: int, page_size: int) -> dict[str, Any]:
         kb_manager = self.get_kb_manager()
         kbs = await kb_manager.list_kbs()
@@ -330,7 +348,7 @@ class KnowledgeBaseService:
 
         kb_list = []
         for kb in paged_kbs:
-            kb_dict = kb.model_dump()
+            kb_dict = self._kb_response(kb)
             kb_helper = await kb_manager.get_kb(kb.kb_id)
             if kb_helper and kb_helper.init_error:
                 kb_dict["init_error"] = kb_helper.init_error
@@ -401,8 +419,9 @@ class KnowledgeBaseService:
             top_k_dense=payload.get("top_k_dense"),
             top_k_sparse=payload.get("top_k_sparse"),
             top_m_final=payload.get("top_m_final"),
+            dense_weight=payload.get("dense_weight"),
         )
-        return kb_helper.kb.model_dump(), "创建知识库成功"
+        return self._kb_response(kb_helper.kb), "创建知识库成功"
 
     async def get_kb(self, kb_id: str | None) -> dict[str, Any]:
         if not kb_id:
@@ -410,7 +429,7 @@ class KnowledgeBaseService:
         kb_helper = await self.get_kb_manager().get_kb(kb_id)
         if not kb_helper:
             raise KnowledgeBaseServiceError("知识库不存在")
-        return kb_helper.kb.model_dump()
+        return self._kb_response(kb_helper.kb)
 
     async def get_kb_from_dashboard_query(self, kb_id: str | None) -> dict[str, Any]:
         return await self.get_kb(kb_id)
@@ -432,25 +451,37 @@ class KnowledgeBaseService:
             "top_k_dense",
             "top_k_sparse",
             "top_m_final",
+            "dense_weight",
         ]
         provided_updates = {key: payload[key] for key in update_keys if key in payload}
         if not provided_updates:
             raise KnowledgeBaseServiceError("至少需要提供一个更新字段")
 
-        current_kb = await self.get_kb_manager().get_kb(kb_id)
-        if not current_kb:
-            raise KnowledgeBaseServiceError("知识库不存在")
-        current = current_kb.kb
-        update_data = {key: getattr(current, key, None) for key in update_keys}
-        update_data.update(provided_updates)
+        manager = self.get_kb_manager()
+        if (
+            payload.keys() == {"kb_id", "dense_weight"}
+            and await manager.get_kb(kb_id) is None
+        ):
+            kb = await manager.update_unloaded_weight(kb_id, payload["dense_weight"])
+            if kb is None:
+                raise KnowledgeBaseServiceError("知识库不存在")
+            return self._kb_response(kb), "更新知识库成功"
 
-        kb_helper = await self.get_kb_manager().update_kb(
-            kb_id=kb_id,
-            **update_data,
-        )
-        if not kb_helper:
+        helper = await manager.update_kb(kb_id=kb_id, **provided_updates)
+        if helper is None:
             raise KnowledgeBaseServiceError("知识库不存在")
-        return kb_helper.kb.model_dump(), "更新知识库成功"
+        # Metadata updates reuse the helper. A failed provider switch keeps
+        # the previous bindings, so check the requested bindings directly.
+        kb = helper.kb
+        if (
+            provided_updates.get("embedding_provider_id") is not None
+            and kb.embedding_provider_id != provided_updates["embedding_provider_id"]
+        ) or (
+            "rerank_provider_id" in provided_updates
+            and kb.rerank_provider_id != provided_updates["rerank_provider_id"]
+        ):
+            raise KnowledgeBaseServiceError("知识库重新初始化失败，已保留原配置")
+        return self._kb_response(kb), "更新知识库成功"
 
     async def delete_kb(self, data: object) -> tuple[None, str]:
         payload = self._payload(data)

@@ -14,6 +14,7 @@ import os
 import shutil
 import zipfile
 from collections.abc import Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,6 +26,7 @@ from astrbot.core import logger
 from astrbot.core.config.default import VERSION
 from astrbot.core.db import BaseDatabase
 from astrbot.core.db.po import Attachment
+from astrbot.core.knowledge_base.models import validate_dense_weight
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_data_path,
     get_astrbot_knowledge_base_path,
@@ -337,6 +339,10 @@ class AstrBotImporter:
                             )
 
                     namelist = set(zf.namelist())
+                    if "databases/kb_metadata.json" in namelist:
+                        self._validate_kb_metadata(
+                            json.loads(zf.read("databases/kb_metadata.json"))
+                        )
                     kb_stats = statistics.get("kb_metadata")
                     raw_has_kb = manifest.get("has_knowledge_bases")
                     raw_has_cfg = manifest.get("has_config")
@@ -474,7 +480,8 @@ class AstrBotImporter:
         logger.info(f"开始从 {zip_path} 导入备份")
 
         try:
-            with zipfile.ZipFile(zip_path, "r") as zf:
+            async with AsyncExitStack() as resources, AsyncExitStack() as stores:
+                zf = resources.enter_context(zipfile.ZipFile(zip_path, "r"))
                 # 1. 读取并验证 manifest
                 if progress_callback:
                     await progress_callback("validate", 0, 100, "正在验证备份文件...")
@@ -520,10 +527,7 @@ class AstrBotImporter:
                         raise ValueError(
                             "manifest.json tables.main_db must be a list of strings"
                         )
-                    if (
-                        self.kb_manager
-                        and "databases/kb_metadata.json" in zf.namelist()
-                    ):
+                    if "databases/kb_metadata.json" in zf.namelist():
                         kb_meta_data = json.loads(zf.read("databases/kb_metadata.json"))
                         self._validate_kb_metadata(kb_meta_data)
                 except (ValueError, json.JSONDecodeError) as e:
@@ -556,6 +560,20 @@ class AstrBotImporter:
                             raise ValueError(
                                 f"main_db.json is missing manifest-declared tables: {missing}"
                             )
+                    if (
+                        mode == "replace"
+                        and self.kb_manager
+                        and kb_meta_data is not None
+                    ):
+                        try:
+                            verify_on_abort = await stores.enter_async_context(
+                                self.kb_manager.prepare_storage_removal()
+                            )
+                        except Exception as exc:
+                            result.add_error(
+                                f"Restore stopped before replacing data: {exc}"
+                            )
+                            return result
                     imported = await self._import_main_database(
                         main_data,
                         clear_existing=(mode == "replace"),
@@ -580,12 +598,15 @@ class AstrBotImporter:
 
                     try:
                         if mode == "replace":
-                            await self._clear_kb_data()
+                            await self._clear_kb_data(verify_on_abort)
 
                         await self._import_knowledge_bases(zf, kb_meta_data, result)
                     except Exception as e:
                         result.add_error(f"导入知识库失败: {e}")
 
+                    # Release KB locks before restoring unrelated files. The ZIP
+                    # remains open on the outer stack.
+                    await stores.aclose()
                     if progress_callback:
                         await progress_callback("kb", 100, 100, "知识库导入完成")
 
@@ -732,13 +753,13 @@ class AstrBotImporter:
                 raise ValueError(f"Checksum mismatch for {archive_path}")
 
     def _validate_kb_metadata(self, kb_meta_data: Any) -> None:
-        """Validate KB metadata structure and all referenced ``kb_id`` values.
+        """Validate KB metadata, weights, and referenced IDs before any mutation.
 
         Args:
             kb_meta_data: Parsed ``databases/kb_metadata.json`` payload.
 
         Raises:
-            ValueError: If the payload structure is invalid or any ``kb_id``
+            ValueError: If the payload or an override is invalid, or a KB ID
                 cannot be safely resolved as a direct child of ``kb_root_dir``.
         """
         if not isinstance(kb_meta_data, dict) or "knowledge_bases" not in kb_meta_data:
@@ -767,6 +788,12 @@ class AstrBotImporter:
                         raise ValueError(
                             f"Duplicate kb_id in knowledge_bases: {kb_id!r}"
                         )
+                    try:
+                        validate_dense_weight(row.get("dense_weight"))
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"Invalid weight for KB {kb_id!r}: {exc}"
+                        ) from exc
                     seen_kb_ids.add(kb_id)
                 elif kb_id is not None and resolve_safe_kb_dir(kb_root, kb_id) is None:
                     raise ValueError(
@@ -795,7 +822,7 @@ class AstrBotImporter:
             async with owned_session.begin():
                 await _delete_tables(owned_session)
 
-    async def _clear_kb_data(self) -> None:
+    async def _clear_kb_data(self, verify_on_abort: set[str]) -> None:
         """Clear KB metadata and remove active and stale KB storage directories.
 
         Preserves ``kb.db`` (and SQLite sidecars) as well as unrelated
@@ -821,15 +848,17 @@ class AstrBotImporter:
                     await session.execute(delete(model_class))
                     logger.debug(f"已清空知识库表 {table_name}")
 
-        # Terminate and delete loaded KB instances first so file handles close.
-        for kb_id in list(self.kb_manager.kb_insts.keys()):
-            kb_helper = self.kb_manager.kb_insts[kb_id]
-            await kb_helper.terminate()
+                # Only a commit with an uncertain outcome needs a fresh read.
+                verify_on_abort.update(self.kb_manager.kb_insts)
+
+        # Old helpers have no metadata after this commit, even if removing
+        # a directory fails. They must stay retired.
+        loaded = list(self.kb_manager.kb_insts)
+        self.kb_manager.kb_insts.clear()
+        for kb_id in loaded:
             target_dir = resolve_safe_kb_dir(kb_root, kb_id)
             if target_dir is not None and target_dir.exists():
                 shutil.rmtree(target_dir)
-
-        self.kb_manager.kb_insts.clear()
 
         # Remove remaining stale/unloaded KB directories without touching
         # kb.db sidecars or unrelated user folders under kb_root_dir.
@@ -1138,6 +1167,9 @@ class AstrBotImporter:
 
                     count = 0
                     for row in rows:
+                        # Keep direct metadata imports subject to the same rule.
+                        if table_name == "knowledge_bases":
+                            validate_dense_weight(row.get("dense_weight"))
                         try:
                             row = self._convert_datetime_fields(row, model_class)
                             obj = model_class(**row)

@@ -2275,6 +2275,7 @@ export const getKnowledgeBase = <ThrowOnError extends boolean = false>(options: 
 
 /**
  * Update a knowledge base
+ * Send at least one setting. Omitted fields keep their current values. A null embedding_provider_id keeps the current embedding provider ID and can be sent on its own to refresh the binding. Creation requires a non-null embedding provider ID. A null rerank_provider_id clears the reranker. A null dense_weight restores inheritance.
  */
 export const updateKnowledgeBase = <ThrowOnError extends boolean = false>(options: OptionsLegacyParser<UpdateKnowledgeBaseData, ThrowOnError>) => {
     return (options?.client ?? client).put<UpdateKnowledgeBaseResponse, UpdateKnowledgeBaseError, ThrowOnError>({
