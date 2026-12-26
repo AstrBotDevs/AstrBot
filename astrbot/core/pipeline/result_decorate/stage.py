@@ -282,9 +282,9 @@ class ResultDecorateStage(Stage):
                                     # groups findall returns tuples, not reply text.
                                     if pattern.groups > 1:
                                         split_response = [
-                                            match[0]
+                                            match.group(0)
                                             for match in pattern.finditer(comp.text)
-                                            if match[0]
+                                            if match.end() > match.start()
                                         ]
                                     else:
                                         split_response = pattern.findall(comp.text)

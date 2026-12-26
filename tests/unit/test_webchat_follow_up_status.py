@@ -163,11 +163,12 @@ async def test_segmented_reply_with_multiple_capture_groups(
 ):
     config = segmented_reply_context.astrbot_config
     settings = config["platform_settings"]["segmented_reply"]
-    settings["regex"] = r"([^。！？]+)([。！？]|$)"
+    # The optional list marker belongs to the match but neither capture.
+    settings["regex"] = r"(?:\d+、)?([^。！？]+)([。！？]|$)"
     event = _event("regex-groups")
     event.set_result(
         MessageEventResult()
-        .message("收到。你呢？还有一条")
+        .message("1、收到。2、你呢？还有一条")
         .set_result_content_type(ResultContentType.LLM_RESULT)
     )
     decorate = ResultDecorateStage()
@@ -178,7 +179,7 @@ async def test_segmented_reply_with_multiple_capture_groups(
 
     result = event.get_result()
     assert result is not None
-    assert result.chain == [Plain("收到"), Plain("你呢？"), Plain("还有一条")]
+    assert result.chain == [Plain("1、收到"), Plain("2、你呢？"), Plain("还有一条")]
 
 
 @pytest.mark.asyncio
