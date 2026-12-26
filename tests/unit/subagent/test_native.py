@@ -631,6 +631,60 @@ async def test_expert_same_name_variant_keeps_parent_selected_tool(
 
 
 @pytest.mark.asyncio
+async def test_spawn_agent_resolves_unique_name_and_enforces_profile_rules(
+    environment,
+):
+    """Name fallback resolves unique selectable configs, rejects outsiders/ambiguity, and reports disabled."""
+    env = environment
+    worker = await env.save_agent("worker")
+    helper = await env.save_agent("helper")
+
+    # 1) Unique name (case-insensitive) resolves and spawns the configured worker
+    spawned = await env.native.spawn_agent(
+        env.root, [{"type": "plain", "text": "Run by name"}], config_id="WORKER"
+    )
+    await env.service.wait(env.root, [spawned["agent_id"]], 2000, "all")
+    record = env.store.get(spawned["agent_id"], env.scope)
+    assert record is not None
+    assert record.options["config_id"] == worker.config_id
+
+    # 2) Unselected config outside profile allowlist stays rejected by name
+    outsider = await env.save_agent("outsider")
+    env.config["config_ids"].remove(outsider.config_id)
+    with pytest.raises(ValueError) as outsider_exc:
+        await env.native.spawn_agent(
+            env.root, [{"type": "plain", "text": "Outsider"}], config_id="outsider"
+        )
+    outsider_msg = str(outsider_exc.value)
+    assert "not selected by this profile" in outsider_msg
+    assert f"worker={worker.config_id}" in outsider_msg
+    assert f"helper={helper.config_id}" in outsider_msg
+    assert outsider.config_id not in outsider_msg
+
+    # 3) Selected-but-disabled config passed by name reports disabled (matching exact ID behavior)
+    disabled_agent = await env.save_agent("paused")
+    disabled_agent.enabled = False
+    await env.agent_configs.save(disabled_agent)
+    with pytest.raises(ValueError) as disabled_exc:
+        await env.native.spawn_agent(
+            env.root, [{"type": "plain", "text": "Disabled"}], config_id="paused"
+        )
+    assert "disabled" in str(disabled_exc.value).lower()
+    assert disabled_agent.config_id in str(disabled_exc.value)
+
+    # 4) Duplicate selectable names raise ambiguity error instead of silently picking the first
+    dup_worker = await env.save_agent("Worker")
+    with pytest.raises(ValueError) as dup_exc:
+        await env.native.spawn_agent(
+            env.root, [{"type": "plain", "text": "Ambiguous"}], config_id="worker"
+        )
+    dup_msg = str(dup_exc.value)
+    assert "Ambiguous" in dup_msg
+    assert worker.config_id in dup_msg
+    assert dup_worker.config_id in dup_msg
+
+
+@pytest.mark.asyncio
 async def test_main_agent_hooks_skip_subagent_and_keep_main_agent_hooks(monkeypatch):
     """Subagent turns skip plugin hooks while clearing their own result; main-agent hooks still fire."""
     from astrbot.core.agent.run_context import ContextWrapper

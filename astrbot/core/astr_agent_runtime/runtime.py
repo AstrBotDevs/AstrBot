@@ -105,11 +105,63 @@ class AstrAgentRuntime(AgentRuntime):
         selected_runtime = "astrbot"
         selected_config = self.normalize_config({}, delegated=True)
         if config_id is not None:
-            if config_id not in policy.get("config_ids", []):
-                raise ValueError(
-                    f"Agent configuration is not selected by this profile: {config_id}"
-                )
-            agent_config = await self.agent_configs.get(config_id)
+            selected_ids = list(policy.get("config_ids", []))
+            if config_id not in selected_ids:
+                selected_configs = []
+                for candidate in selected_ids:
+                    try:
+                        cfg = await self.agent_configs.get(candidate)
+                    except ValueError as exc:
+                        if str(exc).startswith("Agent configuration not found:"):
+                            continue
+                        raise
+                    selected_configs.append(cfg)
+                selectable = [
+                    cfg
+                    for cfg in selected_configs
+                    if cfg.enabled and cfg.runtime in self.subagents.runtimes
+                ]
+                target_name = config_id.strip().lower()
+                matches = [
+                    cfg
+                    for cfg in selectable
+                    if cfg.name and cfg.name.strip().lower() == target_name
+                ]
+                if len(matches) == 1:
+                    agent_config = matches[0]
+                    config_id = agent_config.config_id
+                elif len(matches) > 1:
+                    ambiguous = ", ".join(
+                        f"{cfg.name}={cfg.config_id}" for cfg in matches
+                    )
+                    raise ValueError(
+                        f"Ambiguous agent configuration name: {config_id}. "
+                        f"Matching selectable config ids (name=id): {ambiguous}. "
+                        "Pass one of the exact config_id values above."
+                    )
+                else:
+                    disabled_matches = [
+                        cfg
+                        for cfg in selected_configs
+                        if not cfg.enabled
+                        and cfg.name
+                        and cfg.name.strip().lower() == target_name
+                    ]
+                    if len(disabled_matches) == 1:
+                        agent_config = disabled_matches[0]
+                        config_id = agent_config.config_id
+                    else:
+                        hints = ", ".join(
+                            f"{cfg.name}={cfg.config_id}" for cfg in selectable
+                        )
+                        raise ValueError(
+                            "Agent configuration is not selected by this profile: "
+                            f"{config_id}. Selectable config ids (name=id): "
+                            f"{hints or '(none)'}. "
+                            "Pass one of the exact config_id values above or a unique agent name."
+                        )
+            else:
+                agent_config = await self.agent_configs.get(config_id)
             if not agent_config.enabled:
                 raise ValueError(f"Agent configuration is disabled: {config_id}")
             selected_runtime, selected_config = (
