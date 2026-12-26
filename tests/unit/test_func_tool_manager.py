@@ -918,11 +918,12 @@ async def test_mcp_shutdown_cleanup_runs_in_lifecycle_task(monkeypatch):
 async def test_mcp_namespace_collision_and_inactive_state(monkeypatch):
     manager = FunctionToolManager()
 
-    async def fake_list_tools(self):
-        self.tools = [SimpleNamespace(name="search", description="", inputSchema={})]
+    async def fake_connect(self, config, name):
+        tool = SimpleNamespace(name="search", description="", inputSchema={})
+        self.session = AsyncMock()
+        self.session.list_tools.return_value = SimpleNamespace(tools=[tool])
 
-    monkeypatch.setattr(ftm.MCPClient, "connect_to_server", AsyncMock())
-    monkeypatch.setattr(ftm.MCPClient, "list_tools_and_save", fake_list_tools)
+    monkeypatch.setattr(ftm.MCPClient, "connect_to_server", fake_connect)
     monkeypatch.setattr(ftm.MCPClient, "cleanup", AsyncMock())
     server = "知识库"
     namespace = ftm.MCPTool.server_namespace(server)
@@ -939,6 +940,82 @@ async def test_mcp_namespace_collision_and_inactive_state(monkeypatch):
             await manager.enable_mcp_server(namespace, config, timeout=5)
     finally:
         await manager.disable_mcp_server(server, timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_mcp_catalog_tracks_notifications_and_reconnects(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    import anyio
+    import mcp
+    from mcp.server import Server
+    from mcp.shared.memory import create_client_server_memory_streams
+
+    server = Server("demo")
+    names = ["search"]
+    session = None
+    fail_next_list = False
+
+    @server.list_tools()
+    async def list_tools():
+        nonlocal session, fail_next_list
+        session = server.request_context.session
+        if fail_next_list:
+            fail_next_list = False
+            raise RuntimeError("Catalog temporarily unavailable")
+        return [mcp.Tool(name=name, inputSchema={"type": "object"}) for name in names]
+
+    @asynccontextmanager
+    async def transport(*args, **kwargs):
+        async with create_client_server_memory_streams() as (client, peer):
+            async with anyio.create_task_group() as group:
+                group.start_soon(
+                    server.run, *peer, server.create_initialization_options()
+                )
+                yield client
+                group.cancel_scope.cancel()
+
+    monkeypatch.setattr(mcp, "stdio_client", transport)
+    monkeypatch.setattr(
+        ftm, "legacy_setting", AsyncMock(return_value=["mcp__demo__search"])
+    )
+    monkeypatch.setattr(ftm, "global_settings", AsyncMock(return_value={}))
+    manager = FunctionToolManager()
+    await manager.enable_mcp_server("demo", {"command": "python"}, timeout=5)
+    try:
+        client = manager.mcp_client_dict["demo"]
+        search = manager.get_func("mcp__demo__search")
+        names.append("fetch")
+        # A transient error must not require a second notification.
+        fail_next_list = True
+        await session.send_tool_list_changed()
+        async with asyncio.timeout(3):
+            while not manager.get_func("mcp__demo__fetch"):
+                await asyncio.sleep(0.01)
+        assert [tool.name for tool in client.tools] == names
+        assert manager.get_func("mcp__demo__search") is search
+        assert not search.active
+
+        names[:] = ["other", "other"]
+        with pytest.raises(ftm.MCPInitError, match="duplicate tool name"):
+            await client.list_tools_and_save()
+        assert [tool.name for tool in client.tools] == ["search", "fetch"]
+        assert manager.get_func("mcp__demo__fetch") is not None
+        assert manager.get_func("mcp__demo__other") is None
+
+        # A dashboard toggle can outlive a tool's removal and reappearance.
+        fetch = manager.get_func("mcp__demo__fetch")
+        names.clear()
+        await client._reconnect()
+        assert client.tools == []
+        assert manager.func_list == []
+        names.append("fetch")
+        await client.list_tools_and_save()
+        monkeypatch.setattr(ftm, "update_setting", AsyncMock())
+        await manager.deactivate_llm_tool_async(fetch.name, tool=fetch)
+        assert not manager.get_func(fetch.name).active
+    finally:
+        await manager.disable_mcp_server("demo", timeout=5)
 
 
 @pytest.mark.asyncio
@@ -987,17 +1064,15 @@ async def test_mcp_registration_error_surfaces_instead_of_timeout(monkeypatch):
     manager.func_list.append(previous_tool)
 
     async def fake_connect(self, config, name):
-        pass
-
-    async def fake_list_tools(self):
         # Tool names must be strings to be sanitized for the LLM API.
-        self.tools = [SimpleNamespace(name=123, description="", inputSchema={})]
+        tool = SimpleNamespace(name=123, description="", inputSchema={})
+        self.session = AsyncMock()
+        self.session.list_tools.return_value = SimpleNamespace(tools=[tool])
 
     async def fake_cleanup(self):
         cleanup_calls.append(self)
 
     monkeypatch.setattr(ftm.MCPClient, "connect_to_server", fake_connect)
-    monkeypatch.setattr(ftm.MCPClient, "list_tools_and_save", fake_list_tools)
     monkeypatch.setattr(ftm.MCPClient, "cleanup", fake_cleanup)
 
     start = asyncio.get_running_loop().time()
