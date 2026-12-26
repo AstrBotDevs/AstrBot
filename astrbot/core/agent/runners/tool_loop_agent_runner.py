@@ -805,6 +805,37 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             async for response in responses:
                 yield response
 
+    def _fallback_context_tokens(
+        self, modalities: list[str] | None, trusted_token_usage: int
+    ) -> int:
+        """Estimate the context as the fallback will receive it.
+
+        Args:
+            modalities: Input types supported by the candidate provider.
+            trusted_token_usage: Reported prefix usage plus estimated new input.
+
+        Returns:
+            The larger of the projected estimate and the adjusted usage report.
+        """
+        messages = self.run_context.messages
+        count = self.request_context_manager.token_counter.count_tokens
+        if modalities:
+            projected, stats = sanitize_contexts_by_modalities(messages, modalities)
+            if stats.changed:
+                prefix = self._usage_prefix_length
+                if (
+                    trusted_token_usage
+                    and prefix is not None
+                    and prefix < len(messages)
+                ):
+                    # Keep the measured prefix. Projection can drop entire messages,
+                    # so slice the original history before converting the new input.
+                    tail = messages[prefix:]
+                    converted, _ = sanitize_contexts_by_modalities(tail, modalities)
+                    trusted_token_usage += count(load_messages(converted)) - count(tail)
+                messages = load_messages(projected)
+        return max(count(messages), trusted_token_usage)
+
     async def _iter_llm_responses_with_fallback(
         self,
         *,
@@ -829,7 +860,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         total_candidates = len(candidates)
         primary_failure: tuple[str, LLMResponse | Exception] | None = None
         skipped_for_context: list[tuple[str, int, int]] = []
-        context_tokens: int | None = None
+        tokens_by_modalities: dict[frozenset[str], int] = {}
         succeeded = False
 
         async def wait_before_retry(delay: float) -> None:
@@ -861,13 +892,13 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         else self._fallback_context_limits.get(candidate_id, 0)
                     )
                     if candidate_limit > 0:
-                        if context_tokens is None:
-                            fresh_tokens = (
-                                self.request_context_manager.token_counter.count_tokens(
-                                    self.run_context.messages
-                                )
+                        modalities = candidate.provider_config.get("modalities")
+                        key = frozenset(modalities or ())
+                        if key not in tokens_by_modalities:
+                            tokens_by_modalities[key] = self._fallback_context_tokens(
+                                modalities, trusted_token_usage
                             )
-                            context_tokens = max(fresh_tokens, trusted_token_usage)
+                        context_tokens = tokens_by_modalities[key]
                         if context_tokens > candidate_limit:
                             skipped_for_context.append(
                                 (candidate_label, context_tokens, candidate_limit)
