@@ -372,14 +372,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         # append existing messages in the run context
         messages = load_messages(request.contexts or [])
         if request.conversation is not None:
-            # Older sessions saved the full WAV. Leave pending inputs after the
-            # last reply alone: a plugin may have queued them for this turn.
-            answered = False
+            # Even a tool call means the model already received the old WAV.
+            # A plugin may have queued new inputs after the last assistant step.
+            consumed = False
             for message in reversed(messages):
                 if message.role == "assistant":
-                    answered = True
+                    consumed = True
                 if (
-                    not answered
+                    not consumed
                     or message.role != "user"
                     or not isinstance(message.content, list)
                 ):
@@ -408,7 +408,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             current = Message.model_validate(m)
             # Keep the live parts for retries and tool calls. Only the history
             # serializer should replace the audio assembled for this request.
-            if request.audio_urls and isinstance(current.content, list):
+            if isinstance(current.content, list):
                 for part in current.content:
                     if isinstance(part, AudioURLPart) and part.audio_url.url.startswith(
                         "data:audio/"

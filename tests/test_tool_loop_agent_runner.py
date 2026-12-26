@@ -18,6 +18,7 @@ from astrbot.core.agent.agent import Agent
 from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.message import (
+    AudioURLPart,
     ImageURLPart,
     Message,
     TextPart,
@@ -536,8 +537,9 @@ def runner():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["audio_urls", "extra_user_content_parts"])
 async def test_inline_voice_is_available_to_the_runner_but_not_replayed(
-    runner, mock_provider, mock_hooks, mock_tool_executor
+    runner, mock_provider, mock_hooks, mock_tool_executor, source
 ):
     wav = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 16
     url = "data:audio/wav;base64," + base64.b64encode(wav).decode()
@@ -545,7 +547,12 @@ async def test_inline_voice_is_available_to_the_runner_but_not_replayed(
     remote = {"type": "audio_url", "audio_url": {"url": "https://example.org/a.wav"}}
     request = ProviderRequest(
         prompt="Transcribe this",
-        audio_urls=[url],
+        audio_urls=[url] if source == "audio_urls" else [],
+        extra_user_content_parts=(
+            [AudioURLPart.model_validate(inline)]
+            if source == "extra_user_content_parts"
+            else []
+        ),
         conversation=SimpleNamespace(cid="test", token_usage=0),
         contexts=[
             {"role": "user", "content": [inline, remote]},
