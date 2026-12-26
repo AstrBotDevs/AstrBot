@@ -623,7 +623,8 @@ class DecisionProvider(AbstractProvider):
         await self.ask(
             {
                 "test": DecisionBooleanQuestion(
-                    "Is this provider available?", criteria={"true": "", "false": ""}
+                    "Is this provider available?",
+                    criteria={"true": "Yes", "false": "No"},
                 )
             },
             {},

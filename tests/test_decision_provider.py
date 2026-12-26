@@ -111,7 +111,10 @@ async def test_system_one_decisions_share_one_request_and_parse_all_heads():
 async def test_system_one_connection_test_accepts_endpoint_requiring_noul_criteria():
     def handler(request: httpx.Request) -> httpx.Response:
         question = json.loads(request.content)["questions"]["test"]
-        if set(question.get("criteria", {})) != {"true", "false"}:
+        criteria = question.get("criteria", {})
+        if set(criteria) != {"true", "false"} or any(
+            not description.strip() for description in criteria.values()
+        ):
             return httpx.Response(400, json={"error": "Missing boolean criteria"})
         return httpx.Response(
             200, json={"answers": {"test": {"type": "noul", "noul": 0.9}}}
