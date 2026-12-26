@@ -43,13 +43,16 @@ async def apply_workspace_instructions(
     req: ProviderRequest,
     plugin_context: Context,
 ) -> None:
-    """Append the current workspace's EXTRA_PROMPT.md instructions when present.
+    """Append private workspace EXTRA_PROMPT.md instructions when present.
 
     Args:
         event: Event identifying the workspace's session.
         req: Request receiving the workspace instructions.
         plugin_context: Workspace resolution services.
     """
+    if event.get_group_id():
+        return
+
     workspace_root = await resolve_workspace_path(
         event.unified_msg_origin,
         plugin_context,

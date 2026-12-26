@@ -110,13 +110,13 @@ AstrBot discovers Skills from these locations. Workspace Skills are available to
 | Local Skills | WebUI uploads or `data/skills/<skill_name>/SKILL.md` | Skills page |
 | Plugin-provided Skills | A plugin's `skills/` directory | Managed by the plugin; also subject to the current config profile's plugin selection |
 | Sandbox presets | Skills discovered inside the sandbox | Managed by the sandbox; start at least one sandbox session to populate discovery |
-| Workspace Skills | `skills/<skill_name>/SKILL.md` inside the current session workspace | Discovered per request in Local runtime; not shown in the global Skills list |
+| Workspace Skills | `skills/<skill_name>/SKILL.md` inside the current session workspace | Discovered per private request in Local runtime; not shown in the global Skills list |
 
 A workspace path is usually `data/workspaces/<normalized_umo>/skills/<skill_name>/SKILL.md`. UMO identifies the session, and its directory name is normalized. Workspace Skills are not written to the global configuration or automatically synchronized to third-party sandboxes yet.
 
 For configurable Skills with duplicate names, the default request-time priority is **Workspace > Local > Plugin**. A workspace override applies only to the current request.
 
-A persona's Skill list filters local and plugin Skills. Workspace Skills are discovered per request in the local runtime and are excluded when the persona selects no Skills. Sandbox presets are provided automatically to sessions using that sandbox. Synchronized local Skills still follow the persona selection and use their sandbox paths during sandbox requests.
+A persona's Skill list filters local and plugin Skills. Workspace Skills are discovered per private request in the local runtime and are excluded when the persona selects no Skills. Shared group sessions use the selected local and plugin Skills without loading workspace Skills or workspace EXTRA_PROMPT.md. Sandbox presets are provided automatically to sessions using that sandbox. Synchronized local Skills still follow the persona selection and use their sandbox paths during sandbox requests.
 
 ### Shipyard Neo Skills
 

@@ -216,7 +216,7 @@ async def apply_skills(
     except Exception:
         logger.exception("Failed to list skills while preparing LLM request.")
     workspace_skills: list[SkillInfo] = []
-    if runtime == "local" and skill_manager:
+    if runtime == "local" and skill_manager and not event.get_group_id():
         workspace_root = await resolve_workspace_path(
             event.unified_msg_origin,
             plugin_context,
