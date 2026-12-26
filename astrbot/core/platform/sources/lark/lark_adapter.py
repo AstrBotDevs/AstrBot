@@ -531,7 +531,7 @@ class LarkPlatformAdapter(Platform):
 
     def _clean_expired_events(self) -> None:
         """清理超过 30 分钟的事件记录"""
-        current_time = time.time()
+        current_time = time.monotonic()
         expired_keys = [
             event_id
             for event_id, timestamp in self.event_id_timestamps.items()
@@ -552,7 +552,7 @@ class LarkPlatformAdapter(Platform):
         self._clean_expired_events()
         if event_id in self.event_id_timestamps:
             return True
-        self.event_id_timestamps[event_id] = time.time()
+        self.event_id_timestamps[event_id] = time.monotonic()
         return False
 
     async def send_by_session(
