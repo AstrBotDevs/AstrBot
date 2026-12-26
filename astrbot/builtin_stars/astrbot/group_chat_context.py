@@ -55,7 +55,9 @@ class GroupChatContext:
             or not image_caption_prompt.strip()
         ):
             image_caption_prompt = cfg["provider_settings"]["image_caption_prompt"]
-        image_caption_provider_id = group_context_cfg.get("image_caption_provider_id")
+        image_caption_provider_id = group_context_cfg.get(
+            "image_caption_provider_id"
+        ) or cfg["provider_settings"].get("default_image_caption_provider_id")
         image_caption = group_context_cfg["image_caption"] and bool(
             image_caption_provider_id
         )

@@ -58,21 +58,26 @@ def make_event(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("group_prompt", "expected_caption"),
+    ("group_prompt", "group_id", "expected_id", "expected_caption"),
     [
-        ("  \n", "A blue star on a white background"),
-        (True, "A blue star on a white background"),
-        ("brief\ncaption", "A blue star"),
+        ("  \n", "vision", "vision", "A blue star on a white background"),
+        (True, "vision", "vision", "A blue star on a white background"),
+        ("brief\ncaption", "vision", "vision", "A blue star"),
+        ("brief\ncaption", "", "default-vision", "A blue star"),
+        ("brief\ncaption", None, "default-vision", "A blue star"),
     ],
 )
 async def test_group_image_caption_prompt(
-    group_prompt: str | bool, expected_caption: str
+    group_prompt: str | bool,
+    group_id: str | None,
+    expected_id: str,
+    expected_caption: str,
 ) -> None:
     settings = {
         **DEFAULT_CONFIG["provider_ltm_settings"],
         "group_icl_enable": True,
         "image_caption": True,
-        "image_caption_provider_id": "vision",
+        "image_caption_provider_id": group_id,
         "image_caption_prompt": group_prompt,
     }
     async def caption_image(prompt: str, **kwargs: object) -> LLMResponse:
@@ -85,10 +90,13 @@ async def test_group_image_caption_prompt(
     provider = MagicMock(spec=Provider, text_chat=caption_image)
     config = {
         "provider_ltm_settings": settings,
-        "provider_settings": {"image_caption_prompt": "detailed"},
+        "provider_settings": {
+            "image_caption_prompt": "detailed",
+            "default_image_caption_provider_id": "default-vision",
+        },
     }
     context = SimpleNamespace(
-        get_provider_by_id=lambda provider_id: provider,
+        get_provider_by_id={expected_id: provider}.__getitem__,
         get_config=lambda *, umo: config,
     )
     event = make_event()
@@ -101,6 +109,25 @@ async def test_group_image_caption_prompt(
 
     (record,) = group_chat.raw_records[event.unified_msg_origin]
     assert f"[Image: {expected_caption}]" in record
+
+
+@pytest.mark.parametrize(("enabled", "default_id"), [(True, ""), (False, "vision")])
+def test_group_image_caption_stays_disabled(enabled: bool, default_id: str) -> None:
+    config = {
+        "provider_ltm_settings": {
+            **DEFAULT_CONFIG["provider_ltm_settings"],
+            "image_caption": enabled,
+            "image_caption_provider_id": "",
+        },
+        "provider_settings": {
+            "image_caption_prompt": "detailed",
+            "default_image_caption_provider_id": default_id,
+        },
+    }
+    context = SimpleNamespace(get_config=lambda *, umo: config)
+    group_chat = GroupChatContext(MagicMock(), context)
+
+    assert group_chat.cfg(make_event())["image_caption"] is False
 
 
 @pytest.mark.asyncio
