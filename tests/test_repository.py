@@ -85,3 +85,39 @@ def test_github_repository_rejects_other_hosts(url: str) -> None:
 def test_repository_parser_rejects_unsafe_or_non_repository_urls(url: str) -> None:
     with pytest.raises(ValueError):
         parse_repository_url(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/owner/x%2F..%2F..%2F.git",
+        "https://github.com/owner/x%5C..%5C..%5C.git",
+        "https://github.com/owner%2F..%2F../plugin.git",
+        "https://example.com/owner/x%2F..%2F..%2F.git",
+        "https://example.com/owner/x%5C..%5C..%5C.git",
+    ],
+)
+def test_repository_parser_rejects_encoded_path_separators(url: str) -> None:
+    with pytest.raises(ValueError):
+        parse_repository_url(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/owner/..git",
+        "https://example.com/owner/...git",
+        "ssh://git@example.com/owner/...git",
+        "git@example.com:owner/...git",
+    ],
+)
+def test_repository_parser_rejects_dot_name_after_git_suffix(url: str) -> None:
+    with pytest.raises(ValueError):
+        parse_repository_url(url)
+
+
+def test_repository_parser_accepts_nested_namespace() -> None:
+    repository = parse_repository_url("https://gitlab.com/group/nested/plugin.git")
+    assert repository.owner == "group/nested"
+    assert repository.name == "plugin"
+    assert repository.transport == "git"
