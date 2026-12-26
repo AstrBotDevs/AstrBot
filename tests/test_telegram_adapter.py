@@ -1111,7 +1111,11 @@ async def test_telegram_callback_data_uses_compact_token_without_data_loss():
 
 
 @pytest.mark.asyncio
-async def test_telegram_button_only_message_uses_fallback_text():
+@pytest.mark.parametrize(
+    ("fallback", "expected"),
+    [("Try again?", "Try again?"), (" \n ", "Choose an option:")],
+)
+async def test_telegram_button_only_message_uses_fallback_text(fallback, expected):
     TelegramPlatformEvent = _load_telegram_platform_event()
     client = MockTelegramBuilder.create_bot()
     inline_button = MagicMock(
@@ -1128,7 +1132,7 @@ async def test_telegram_button_only_message_uses_fallback_text():
                         action=Comp.Button.CallbackAction(),
                     )
                 ],
-                fallback_text="Try again?",
+                fallback_text=fallback,
             )
         ]
     )
@@ -1143,7 +1147,7 @@ async def test_telegram_button_only_message_uses_fallback_text():
         await TelegramPlatformEvent.send_with_client(client, message, "123456")
 
     client.send_message.assert_awaited_once()
-    assert client.send_message.await_args.kwargs["text"] == "Try again?"
+    assert client.send_message.await_args.kwargs["text"] == expected
     assert "reply_markup" in client.send_message.await_args.kwargs
 
 
@@ -1324,6 +1328,46 @@ async def test_telegram_group_stream_retries_edits_and_flood_control(monkeypatch
     assert edits[2].kwargs["text"] == "`tail`"
     assert all(call.kwargs["parse_mode"] == "MarkdownV2" for call in edits)
     sleep.assert_any_await(2)
+
+
+@pytest.mark.asyncio
+async def test_telegram_preserves_mention_on_whitespace_only_text():
+    message = MessageChain([Comp.At(qq="123", name="alice"), Comp.Plain("  ")])
+    client = SimpleNamespace(send_chat_action=AsyncMock(), send_message=AsyncMock())
+
+    await RealTelegramPlatformEvent.send_with_client(client, message, "123456")
+
+    client.send_message.assert_awaited_once()
+    assert client.send_message.await_args.kwargs["text"].strip() == "@alice"
+
+
+@pytest.mark.asyncio
+async def test_telegram_skips_blank_chunks_and_keeps_buttons_on_last_text():
+    limit = RealTelegramPlatformEvent.MAX_MESSAGE_LENGTH
+    body = "A" * (limit + 10)
+    message = MessageChain(
+        [
+            Comp.Plain("\n\n" + body),
+            Comp.Plain("  "),
+            Comp.ActionRow(
+                buttons=[
+                    Comp.Button(
+                        id="docs",
+                        label="Docs",
+                        action=Comp.Button.UrlAction(url="https://example.com/docs"),
+                    )
+                ]
+            ),
+        ]
+    )
+    client = SimpleNamespace(send_chat_action=AsyncMock(), send_message=AsyncMock())
+
+    await RealTelegramPlatformEvent.send_with_client(client, message, "123456")
+
+    sent = [call.kwargs for call in client.send_message.await_args_list]
+    assert [part["text"] for part in sent] == [body[:limit], body[limit:]]
+    assert "reply_markup" not in sent[0]
+    assert sent[1]["reply_markup"].inline_keyboard[0][0].text == "Docs"
 
 
 @pytest.mark.asyncio
