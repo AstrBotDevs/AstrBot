@@ -3,6 +3,7 @@
 提供统一的 Telegram 相关模块 mock 设置，避免在测试文件中重复定义。
 """
 
+import asyncio
 import sys
 from unittest.mock import AsyncMock, MagicMock
 
@@ -141,6 +142,7 @@ class MockTelegramBuilder:
 
         app = MagicMock()
         app.bot = MockTelegramBuilder.create_bot()
+        app.update_queue = asyncio.Queue()
         app.initialize = AsyncMock()
         app.start = AsyncMock()
         app.stop = AsyncMock()
