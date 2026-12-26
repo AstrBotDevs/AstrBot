@@ -36,6 +36,7 @@ class AgentCaller:
         """
         return {
             "sender_id": str(self.event.get_sender_id()),
+            "self_id": str(self.event.get_self_id() or ""),
             "sender_name": self.event.message_obj.sender.nickname,
             "group_id": self.event.get_group_id(),
             "plugins_name": copy.copy(self.event.plugins_name),
