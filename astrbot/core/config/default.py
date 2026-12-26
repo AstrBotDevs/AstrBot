@@ -100,6 +100,12 @@ DEFAULT_CONFIG = {
             "count": 30,
             "strategy": "stall",  # stall, discard
         },
+        "bot_loop_guard": {
+            "enable": False,
+            "time": 120,
+            "count": 8,
+            "cooldown": 300,
+        },
         "reply_prefix": "",
         "forward_threshold": 1500,
         "enable_id_white_list": True,
@@ -1164,6 +1170,15 @@ CONFIG_METADATA_2 = {
                                 "type": "string",
                                 "options": ["stall", "discard"],
                             },
+                        },
+                    },
+                    "bot_loop_guard": {
+                        "type": "object",
+                        "items": {
+                            "enable": {"type": "bool"},
+                            "time": {"type": "int"},
+                            "count": {"type": "int"},
+                            "cooldown": {"type": "int"},
                         },
                     },
                     "no_permission_reply": {
@@ -4635,6 +4650,26 @@ CONFIG_METADATA_3 = {
                         "description": "速率限制策略",
                         "type": "string",
                         "options": ["stall", "discard"],
+                    },
+                    "platform_settings.bot_loop_guard.enable": {
+                        "description": "启用机器人循环回复保护",
+                        "type": "bool",
+                        "hint": "防止群聊中两个机器人无限互相回复。对同一发送者的回复过于频繁时，暂时忽略该发送者在此会话中的消息。管理员不受影响。",
+                    },
+                    "platform_settings.bot_loop_guard.time": {
+                        "description": "循环检测时间窗口(秒)",
+                        "type": "int",
+                        "condition": {"platform_settings.bot_loop_guard.enable": True},
+                    },
+                    "platform_settings.bot_loop_guard.count": {
+                        "description": "窗口内对同一发送者的最大回复次数",
+                        "type": "int",
+                        "condition": {"platform_settings.bot_loop_guard.enable": True},
+                    },
+                    "platform_settings.bot_loop_guard.cooldown": {
+                        "description": "触发后忽略该发送者的时长(秒)",
+                        "type": "int",
+                        "condition": {"platform_settings.bot_loop_guard.enable": True},
                     },
                 },
             },
