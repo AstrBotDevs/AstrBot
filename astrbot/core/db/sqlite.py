@@ -841,7 +841,7 @@ class SQLiteDatabase(BaseDatabase):
             created_at=created_at,
             updated_at=updated_at,
         )
-        async with self.get_db() as session:
+        async with self.get_db(consistent_read=True) as session:
             return await self.conversation_store.read_result(session, conv)
 
     async def update_conversation(
