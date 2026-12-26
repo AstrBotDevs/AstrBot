@@ -56,6 +56,21 @@ from ..register import register_provider_adapter
 from .chat_request import chat_request
 from .request_retry import retry_provider_request
 
+_RESERVED_REASONING_KEYS = frozenset(
+    {
+        "role",
+        "content",
+        "tool_calls",
+        "function_call",
+        "refusal",
+        "audio",
+        "name",
+        "tool_call_id",
+        "annotations",
+        "parsed",
+    }
+)
+
 
 @register_provider_adapter(
     "openai_chat_completion",
@@ -67,6 +82,8 @@ class ProviderOpenAIOfficial(Provider):
         "should be non-empty for object type",
         "must be non-empty for object type",
     )
+    _default_reasoning_key: str = "reasoning_content"
+    reasoning_key: str = "reasoning_content"
 
     @classmethod
     def _truncate_error_text_candidate(cls, text: str) -> str:
@@ -571,7 +588,33 @@ class ProviderOpenAIOfficial(Provider):
         model = provider_config.get("model", "unknown")
         self.set_model(model)
 
-        self.reasoning_key = "reasoning_content"
+        self.reasoning_key = self._resolve_reasoning_key(provider_config)
+
+    def _resolve_reasoning_key(self, provider_config: dict) -> str:
+        """Resolve the configured reasoning field name, falling back to the adapter default."""
+        raw_reasoning_key = provider_config.get("reasoning_key")
+        if raw_reasoning_key is None:
+            return self._default_reasoning_key
+        if not isinstance(raw_reasoning_key, str):
+            logger.warning(
+                "Invalid reasoning_key %r for provider %s; falling back to %r.",
+                raw_reasoning_key,
+                provider_config.get("id", "unknown"),
+                self._default_reasoning_key,
+            )
+            return self._default_reasoning_key
+        candidate = raw_reasoning_key.strip()
+        if not candidate:
+            return self._default_reasoning_key
+        if candidate in _RESERVED_REASONING_KEYS or candidate.startswith("_"):
+            logger.warning(
+                "Reserved or private reasoning_key %r for provider %s; falling back to %r.",
+                candidate,
+                provider_config.get("id", "unknown"),
+                self._default_reasoning_key,
+            )
+            return self._default_reasoning_key
+        return candidate
 
     def _get_replay_endpoint(self) -> str:
         """Return the effective OpenAI-compatible endpoint URL for replay origin scoping."""
@@ -660,11 +703,15 @@ class ProviderOpenAIOfficial(Provider):
             raise Exception(f"获取模型列表失败：{e}")
 
     @staticmethod
-    def _sanitize_assistant_messages(payloads: dict) -> None:
+    def _sanitize_assistant_messages(
+        payloads: dict,
+        reasoning_key: str = "reasoning_content",
+    ) -> None:
         """Normalize assistant messages and pair tool calls with their results.
 
         Args:
             payloads: Request payload to update in place before sending.
+            reasoning_key: Field name carrying replayed reasoning content.
         """
         messages = payloads.get("messages")
         if not isinstance(messages, list):
@@ -672,6 +719,9 @@ class ProviderOpenAIOfficial(Provider):
 
         def _is_empty(content: Any) -> bool:
             return content is None or content == "" or content == []
+
+        def _has_reasoning(message: dict[str, Any]) -> bool:
+            return bool(message.get(reasoning_key) or message.get("reasoning_content"))
 
         # Reserve every existing tool-call ID and tool-message ID upfront so
         # generated replacement IDs can never collide with an orphan or later
@@ -706,7 +756,6 @@ class ProviderOpenAIOfficial(Provider):
 
             content = msg.get("content")
             tool_calls = msg.get("tool_calls")
-            reasoning_content = msg.get("reasoning_content")
 
             if tool_calls:
                 if not isinstance(tool_calls, list):
@@ -744,7 +793,7 @@ class ProviderOpenAIOfficial(Provider):
                         msg.pop("tool_calls", None)
 
             if _is_empty(content) and not tool_calls:
-                if not reasoning_content:
+                if not _has_reasoning(msg):
                     # Drop assistant messages without content, tool_calls, or reasoning.
                     logger.debug(
                         f"Filtered empty assistant message at index {idx} (no content, tool_calls, or reasoning_content)"
@@ -793,7 +842,7 @@ class ProviderOpenAIOfficial(Provider):
                 if not pending_assistant["tool_calls"]:
                     pending_assistant.pop("tool_calls")
                     if _is_empty(pending_assistant.get("content")):
-                        if pending_assistant.get("reasoning_content"):
+                        if _has_reasoning(pending_assistant):
                             pending_assistant["content"] = ""
                         elif final and final[-1] is pending_assistant:
                             final.pop()
@@ -894,7 +943,10 @@ class ProviderOpenAIOfficial(Provider):
             model=payloads.get("model"),
         )
 
-        self._sanitize_assistant_messages(payloads)
+        self._sanitize_assistant_messages(
+            payloads,
+            reasoning_key=self.reasoning_key,
+        )
 
         async with self._open_chat_request(
             payloads,
@@ -967,7 +1019,10 @@ class ProviderOpenAIOfficial(Provider):
             model=payloads.get("model"),
         )
 
-        self._sanitize_assistant_messages(payloads)
+        self._sanitize_assistant_messages(
+            payloads,
+            reasoning_key=self.reasoning_key,
+        )
 
         llm_response = LLMResponse("assistant", is_chunk=True)
 
@@ -1136,12 +1191,20 @@ class ProviderOpenAIOfficial(Provider):
         """Extract reasoning content from OpenAI ChatCompletion if available."""
 
         def _get_reasoning_attr(obj: Any) -> str | None:
+            model_extra = getattr(obj, "model_extra", None)
+            if isinstance(model_extra, dict) and self.reasoning_key in model_extra:
+                attr = model_extra[self.reasoning_key]
+                return "" if attr is None else str(attr)
             fields_set = getattr(obj, "model_fields_set", None)
             if isinstance(fields_set, set) and self.reasoning_key in fields_set:
                 attr = getattr(obj, self.reasoning_key, "")
+                if callable(attr):
+                    return None
                 return "" if attr is None else str(attr)
             attr = getattr(obj, self.reasoning_key, None)
-            return None if attr is None else str(attr)
+            if attr is None or callable(attr):
+                return None
+            return str(attr)
 
         if not completion.choices:
             return None
@@ -1555,25 +1618,25 @@ class ProviderOpenAIOfficial(Provider):
                 # When all parts were think blocks, fall back to None.
                 message["content"] = new_content or None
                 if reasoning_content_present:
-                    message["reasoning_content"] = reasoning_content
+                    message[self.reasoning_key] = reasoning_content
 
             if (
                 message.get("role") == "assistant"
                 and is_deepseek_v4_reasoning
-                and "reasoning_content" not in message
+                and self.reasoning_key not in message
             ):
                 # DeepSeek v4 reasoning models require the field on assistant
                 # history messages, even when the reasoning content is empty.
-                message["reasoning_content"] = ""
+                message[self.reasoning_key] = ""
 
             if (
                 message.get("role") == "assistant"
                 and is_mimo_reasoning
-                and "reasoning_content" not in message
+                and self.reasoning_key not in message
             ):
                 # MiMo 推理模型要求 assistant 历史消息回传 reasoning_content，
                 # 缺失时 API 返回 400。参见 MiMo 官方文档。
-                message["reasoning_content"] = ""
+                message[self.reasoning_key] = ""
 
             # Gemini 的 function_response 要求 google.protobuf.Struct（即 JSON 对象），
             # 纯文本会触发 400 Invalid argument，需要包一层 JSON。

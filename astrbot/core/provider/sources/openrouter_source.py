@@ -10,6 +10,9 @@ from .openai_source import ProviderOpenAIOfficial
     "openrouter_chat_completion", "OpenRouter Chat Completion Provider Adapter"
 )
 class ProviderOpenRouter(ProviderOpenAIOfficial):
+    _default_reasoning_key: str = "reasoning"
+    reasoning_key: str = "reasoning"
+
     def __init__(
         self,
         provider_config: dict,
@@ -24,7 +27,6 @@ class ProviderOpenRouter(ProviderOpenAIOfficial):
         self.client._custom_headers["X-OpenRouter-Categories"] = (
             "general-chat,personal-agent"  # type: ignore
         )
-        self.reasoning_key = "reasoning"
 
     def _apply_provider_specific_request_overrides(
         self,
