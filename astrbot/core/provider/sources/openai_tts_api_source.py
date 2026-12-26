@@ -39,7 +39,7 @@ class ProviderOpenAITTSAPI(TTSProvider):
         self.client = AsyncOpenAI(
             default_headers=self.request_headers,
             api_key=self.chosen_api_key,
-            base_url=provider_config.get("api_base"),
+            base_url=provider_config.get("api_base") or None,
             timeout=timeout,
             http_client=http_client,
         )
