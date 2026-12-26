@@ -7,6 +7,7 @@ from anthropic import _base_client as anthropic_base_client
 from anthropic.types import Message, MessageDeltaUsage, TextBlock, ThinkingBlock, Usage
 
 from astrbot.core.agent.tool import FunctionTool, ToolSet
+from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.provider.entities import TokenUsage
 from astrbot.core.provider.sources.anthropic_source import ProviderAnthropic
 
@@ -429,6 +430,30 @@ def _make_sse_anthropic_provider(monkeypatch, body: bytes) -> ProviderAnthropic:
     )
 
 
+def _streaming_provider(monkeypatch, events: list[dict]) -> ProviderAnthropic:
+    stream_events = [
+        {
+            "type": "message_start",
+            "message": {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-test",
+                "content": [],
+                "stop_reason": None,
+                "stop_sequence": None,
+                "usage": {"input_tokens": 10, "output_tokens": 1},
+            },
+        },
+        *events,
+    ]
+    body = "".join(
+        f"event: {event['type']}\ndata: {json.dumps(event)}\n\n"
+        for event in stream_events
+    ).encode()
+    return _make_sse_anthropic_provider(monkeypatch, body)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("chunks", "start_input", "expected_args"),
@@ -483,6 +508,47 @@ async def test_anthropic_stream_keeps_tool_call_with_empty_input(
         assert response.tools_call_name == ["get_time"]
         assert response.tools_call_args == [expected_args]
         assert response.tools_call_ids == ["toolu_01"]
+
+
+@pytest.mark.asyncio
+async def test_stream_eof_before_output_remains_retryable(monkeypatch):
+    provider = _streaming_provider(monkeypatch, [])
+    try:
+        with pytest.raises(EmptyModelOutputError, match="message_stop"):
+            await anext(provider.text_chat_stream(prompt="Hello"))
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_stream_eof_after_text_block_does_not_finalize_partial_reply(monkeypatch):
+    events = [
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "text", "text": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "text_delta", "text": "First part"},
+        },
+        {"type": "content_block_stop", "index": 0},
+    ]
+    provider = _streaming_provider(monkeypatch, events)
+    try:
+        *chunks, final = [
+            response
+            async for response in provider.text_chat_stream(prompt="Tell me a story")
+        ]
+    finally:
+        await provider.terminate()
+
+    assert all(chunk.is_chunk for chunk in chunks)
+    assert "".join(chunk.completion_text for chunk in chunks) == "First part"
+    assert not final.is_chunk
+    assert final.role == "err"
+    assert "message_stop" in final.completion_text
 
 
 @pytest.mark.asyncio
