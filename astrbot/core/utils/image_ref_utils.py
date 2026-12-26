@@ -51,8 +51,9 @@ def is_supported_image_ref(
     if not image_ref:
         return False
 
-    lowered = image_ref.lower()
-    if lowered.startswith(("http://", "https://", "base64://")):
+    # Scheme prefixes are ASCII and at most 9 characters; avoid copying and
+    # lowercasing large payloads.
+    if image_ref[:9].lower().startswith(("http://", "https://", "base64://")):
         return True
 
     file_path = (
