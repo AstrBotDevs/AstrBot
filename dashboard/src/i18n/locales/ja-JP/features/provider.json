@@ -37,6 +37,14 @@
       "apiBase": "OpenAI API のベース URL（既定は https://api.openai.com/v1）。/decisions で終わらない場合は自動で追加されます。",
       "model": "OpenAI Decisions は現在 gpt-6-luna に対応しています。"
     },
+    "openaiTtsHints": {
+      "apiBase": "OpenAI 互換 Speech API（/v1/audio/speech）のベース URL。互換ゲートウェイ向けです。OpenAI 公式 API では OpenAI Realtime TTS(API) を使用してください。",
+      "model": "Speech モデル ID（例: tts-1）。OpenAI は 2027-01-06 に tts-1、tts-1-hd、gpt-4o-mini-tts を終了します。OpenAI 公式 API では OpenAI Realtime TTS(API)（gpt-realtime-2.1-mini）を使用してください。"
+    },
+    "openaiRealtimeTtsHints": {
+      "apiBase": "OpenAI API のベース URL（既定は https://api.openai.com/v1。リモートホストは https:// または wss:// が必須で、http://・ws:// はループバックのみ許可）。/realtime で終わらない場合は自動で追加されます。",
+      "model": "OpenAI Realtime のモデル ID。既定値は gpt-realtime-2.1-mini です。"
+    },
     "deepseekTtsHints": {
       "apiBase": "DeepSeek TTS API のベース URL（既定は https://api.deepseek.com/v1）。/tools/tts は自動で追加されるため、/v1 を重複して追加しないでください。"
     },

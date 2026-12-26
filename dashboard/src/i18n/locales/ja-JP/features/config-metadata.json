@@ -2007,6 +2007,10 @@
         "description": "voice",
         "hint": "OpenAI TTS のボイスです。OpenAI のデフォルト対応値: 'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'"
       },
+      "openai-realtime-tts-voice": {
+        "description": "ボイス",
+        "hint": "OpenAI Realtime TTS のボイスです。組み込みボイス: 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar'。"
+      },
       "stepfun-tts-voice": {
         "description": "ボイス ID"
       },

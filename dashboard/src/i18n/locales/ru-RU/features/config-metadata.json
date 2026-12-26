@@ -2007,6 +2007,10 @@
                 "description": "API Base URL",
                 "hint": "Голоса OpenAI TTS: alloy, echo и др."
             },
+            "openai-realtime-tts-voice": {
+                "description": "Голос",
+                "hint": "Голос OpenAI Realtime TTS. Встроенные голоса: 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar'."
+            },
             "stepfun-tts-voice": {
                 "description": "ID голоса"
             },

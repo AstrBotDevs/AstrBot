@@ -1903,6 +1903,10 @@
         "description": "voice",
         "hint": "OpenAI TTS voice. OpenAI defaults: 'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'."
       },
+      "openai-realtime-tts-voice": {
+        "description": "Voice",
+        "hint": "OpenAI Realtime TTS voice. Built-in voices: 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar'."
+      },
       "stepfun-tts-voice": {
         "description": "Voice ID"
       },

@@ -290,6 +290,7 @@ const siteConfig = defineConfig({
                   { text: "302.AI", link: "/302ai" },
                   { text: "DeepSeek TTS", link: "/deepseek-tts" },
                   { text: "DeepSeek STT", link: "/deepseek-stt" },
+                  { text: "OpenAI Realtime TTS", link: "/openai-realtime-tts" },
                   { text: "Ollama", link: "/provider-ollama" },
                   { text: "LMStudio", link: "/provider-lmstudio" },
                 ]
@@ -598,6 +599,7 @@ const siteConfig = defineConfig({
                   { text: "302.AI", link: "/302ai" },
                   { text: "DeepSeek TTS", link: "/deepseek-tts" },
                   { text: "DeepSeek STT", link: "/deepseek-stt" },
+                  { text: "OpenAI Realtime TTS", link: "/openai-realtime-tts" },
                   { text: "Ollama", link: "/provider-ollama" },
                   { text: "LMStudio", link: "/provider-lmstudio" },
                 ],

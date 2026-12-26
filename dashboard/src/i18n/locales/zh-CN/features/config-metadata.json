@@ -1927,6 +1927,10 @@
         "description": "voice",
         "hint": "OpenAI TTS 的声音。OpenAI 默认支持：'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'"
       },
+      "openai-realtime-tts-voice": {
+        "description": "音色",
+        "hint": "OpenAI Realtime TTS 音色。内置支持：'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar'。"
+      },
       "stepfun-tts-voice": {
         "description": "音色 ID"
       },

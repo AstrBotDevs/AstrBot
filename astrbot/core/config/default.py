@@ -1780,6 +1780,20 @@ CONFIG_METADATA_2 = {
                         "stt_model": "iic/SenseVoiceSmall",
                         "is_emotion": False,
                     },
+                    "OpenAI Realtime TTS(API)": {
+                        "id": "openai_realtime_tts",
+                        "type": "openai_realtime_tts_api",
+                        "provider": "openai",
+                        "provider_type": "text_to_speech",
+                        "enable": False,
+                        "api_key": "",
+                        "api_base": "https://api.openai.com/v1",
+                        "model": "gpt-realtime-2.1-mini",
+                        "openai-realtime-tts-voice": "alloy",
+                        "timeout": "20",
+                        "proxy": "",
+                        "custom_headers": {},
+                    },
                     "OpenAI TTS(API)": {
                         "id": "openai_tts",
                         "type": "openai_tts_api",
@@ -3003,6 +3017,11 @@ CONFIG_METADATA_2 = {
                         "description": "voice",
                         "type": "string",
                         "hint": "OpenAI TTS 的声音。OpenAI 默认支持：'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'",
+                    },
+                    "openai-realtime-tts-voice": {
+                        "description": "音色",
+                        "type": "string",
+                        "hint": "OpenAI Realtime TTS 音色。内置支持：'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar'。",
                     },
                     "stepfun-tts-voice": {
                         "description": "音色 ID",

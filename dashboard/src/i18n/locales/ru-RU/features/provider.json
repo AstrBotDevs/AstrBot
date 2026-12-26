@@ -37,6 +37,14 @@
             "apiBase": "Базовый URL OpenAI API, по умолчанию https://api.openai.com/v1. Если URL не оканчивается на /decisions, этот путь добавляется автоматически.",
             "model": "OpenAI Decisions сейчас поддерживает gpt-6-luna."
         },
+        "openaiTtsHints": {
+            "apiBase": "Базовый URL совместимого с OpenAI Speech API (/v1/audio/speech). Используйте его для совместимых шлюзов; для официального API OpenAI используйте OpenAI Realtime TTS(API).",
+            "model": "ID модели Speech (например, tts-1). OpenAI отключает tts-1, tts-1-hd и gpt-4o-mini-tts 2027-01-06; для официального API OpenAI используйте OpenAI Realtime TTS(API) с gpt-realtime-2.1-mini."
+        },
+        "openaiRealtimeTtsHints": {
+            "apiBase": "Базовый URL OpenAI API, по умолчанию https://api.openai.com/v1 (для удалённых хостов требуются https:// или wss://; http:// и ws:// разрешены только для loopback-адресов). Если URL не оканчивается на /realtime, этот путь добавляется автоматически.",
+            "model": "ID модели OpenAI Realtime. По умолчанию используется gpt-realtime-2.1-mini."
+        },
         "deepseekTtsHints": {
             "apiBase": "Базовый URL DeepSeek TTS API, по умолчанию https://api.deepseek.com/v1. Путь /tools/tts добавляется автоматически; не добавляйте ещё один /v1."
         },

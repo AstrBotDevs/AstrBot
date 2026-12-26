@@ -530,6 +530,10 @@ class ProviderManager:
                 from .sources.openai_tts_api_source import (
                     ProviderOpenAITTSAPI as ProviderOpenAITTSAPI,
                 )
+            case "openai_realtime_tts_api":
+                from .sources.openai_realtime_tts_api_source import (
+                    ProviderOpenAIRealtimeTTSAPI as ProviderOpenAIRealtimeTTSAPI,
+                )
             case "stepfun_tts_api":
                 from .sources.stepfun_tts_api_source import (
                     ProviderStepFunTTSAPI as ProviderStepFunTTSAPI,
@@ -1079,6 +1083,8 @@ class ProviderManager:
 
         for provider_inst in [
             *self.provider_insts,
+            *self.stt_provider_insts,
+            *self.tts_provider_insts,
             *self.embedding_provider_insts,
             *self.rerank_provider_insts,
             *self.decision_provider_insts,
