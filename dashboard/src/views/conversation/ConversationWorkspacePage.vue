@@ -2069,7 +2069,7 @@ function changePage(nextPage: number) {
     inset: 0;
     position: fixed;
     touch-action: none;
-    z-index: 2990;
+    z-index: 2340;
   }
 
   .filter-panel {
@@ -2089,7 +2089,7 @@ function changePage(nextPage: number) {
       transform 0.22s ease,
       visibility 0s linear 0.22s;
     visibility: hidden;
-    z-index: 3000;
+    z-index: 2350;
   }
 
   .filter-panel--mobile-open {
