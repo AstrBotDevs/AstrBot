@@ -60,7 +60,11 @@ else:
 from astrbot.core import file_token_service, logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.io import download_file
-from astrbot.core.utils.media_utils import MediaResolver, file_uri_to_path, is_file_uri
+from astrbot.core.utils.media_utils import (
+    MediaResolver,
+    file_uri_to_path,
+    is_file_uri,
+)
 
 
 class ComponentType(str, Enum):
@@ -1093,6 +1097,16 @@ class File(BaseMessageComponent):
         """下载文件"""
         if not self.url:
             raise ValueError("Download failed: No URL provided in File component.")
+        from astrbot.core.platform.astr_message_event import current_message_event
+
+        event = current_message_event.get()
+        if event is not None and event._media.get(self.url) is not None:
+            self.file_ = await MediaResolver(
+                self.url,
+                media_type="file",
+                default_suffix=Path(_sanitize_file_component_name(self.name)).suffix,
+            ).to_path()
+            return
         download_dir = Path(get_astrbot_temp_path())
         download_dir.mkdir(parents=True, exist_ok=True)
         if self.name:

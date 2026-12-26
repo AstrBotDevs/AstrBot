@@ -148,9 +148,11 @@ async def collect_initial_request(
                         )
                         continue
                     req.audio_urls.append(audio_path)
+                    attachment_paths.append(audio_path)
                     media.append_audio_attachment(req, audio_path)
                 elif isinstance(comp, File):
                     file_path = await comp.get_file()
+                    attachment_paths.append(file_path)
                     file_name = comp.name or Path(file_path).name
                     req.extra_user_content_parts.append(
                         TextPart(
@@ -158,7 +160,8 @@ async def collect_initial_request(
                         )
                     )
                 elif isinstance(comp, Video):
-                    await media.append_video_attachment(req, comp)
+                    if path := await media.append_video_attachment(req, comp):
+                        attachment_paths.append(path)
             # quoted message attachments
             reply_comps = [
                 comp for comp in event.message_obj.message if isinstance(comp, Reply)
@@ -215,9 +218,11 @@ async def collect_initial_request(
                                 )
                                 continue
                             req.audio_urls.append(audio_path)
+                            attachment_paths.append(audio_path)
                             media.append_quoted_audio_attachment(req, audio_path)
                         elif isinstance(reply_comp, File):
                             file_path = await reply_comp.get_file()
+                            attachment_paths.append(file_path)
                             file_name = reply_comp.name or Path(file_path).name
                             req.extra_user_content_parts.append(
                                 TextPart(
@@ -228,9 +233,10 @@ async def collect_initial_request(
                                 )
                             )
                         elif isinstance(reply_comp, Video):
-                            await media.append_video_attachment(
+                            if path := await media.append_video_attachment(
                                 req, reply_comp, quoted=True
-                            )
+                            ):
+                                attachment_paths.append(path)
 
                 # Fallback quoted image extraction for reply-id-only payloads, or when
                 # embedded reply chain only contains placeholders (e.g. [Forward Message], [Image]).

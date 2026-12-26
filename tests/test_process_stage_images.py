@@ -36,7 +36,7 @@ from astrbot.core.astr_agent_runtime.main_agent import providers as providers_bu
 from astrbot.core.astr_agent_runtime.main_agent import request as request_build
 from astrbot.core.astr_agent_runtime.tools.subagent import SUBAGENT_TOOL_NAMES
 from astrbot.core.config.default import DEFAULT_CONFIG
-from astrbot.core.message.components import Image, Plain, Record, Reply
+from astrbot.core.message.components import File, Image, Plain, Record, Reply, Video
 from astrbot.core.message.mention_render import follow_up_text
 from astrbot.core.pipeline import context_utils
 from astrbot.core.pipeline.preprocess_stage import stage as preprocess
@@ -302,6 +302,69 @@ async def process_event(harness, event, *, preprocess_first=False, stage=None):
                 pass
     assert not event.send.await_count, event.send.await_args_list
     return stage
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("native", "agent"), [(False, True), (True, True), (True, False)])
+async def test_deferred_media_is_shared_by_agent_and_native_handlers(
+    harness, tmp_path, monkeypatch, native, agent
+):
+    original = source_image(tmp_path, "PNG").read_bytes()
+    url = "https://example.org/photo"
+    downloads = []
+
+    async def fetch(source, path):
+        downloads.append(source)
+        Path(path).write_bytes(original)
+
+    monkeypatch.setattr(media, "download_file", fetch)
+    image = Image.fromURL(url)
+    quoted = Image.fromURL(url)
+    event = make_event([image, Reply(id="quote", chain=[quoted])])
+    first = preprocess.PreProcessStage()
+    await first.initialize(harness.ctx)
+
+    async def in_process(event):
+        assert image.path == image.file == image.url == quoted.file
+        assert Path(image.path).read_bytes() == original
+
+    with event_context(event):
+        await first.process(event)
+        assert downloads == []
+        if native:
+            async for _ in context_utils.call_handler(event, in_process):
+                pass
+            assert downloads == [url]
+        if agent:
+            await process_event(harness, event)
+            assert len(harness.captured) == 1
+        assert downloads == [url]
+        path = Path(await image.convert_to_file_path())
+        assert path == Path(await quoted.convert_to_file_path())
+    if agent:
+        assert path.read_bytes() == original
+    else:
+        assert not path.exists()
+
+
+@pytest.mark.asyncio
+async def test_agent_adopts_deferred_file_and_quoted_video(harness, monkeypatch):
+    async def fetch(url, path):
+        Path(path).write_bytes(url.encode())
+
+    monkeypatch.setattr(media, "download_file", fetch)
+    file = File(name="doc.txt", url="https://example.org/doc.txt")
+    video = Video.fromURL("https://example.org/clip.mp4")
+    event = make_event([file, Reply(id="quote", chain=[video])])
+    with event_context(event):
+        await process_event(harness, event, preprocess_first=True)
+        files = [Path(await file.get_file()), Path(await video.convert_to_file_path())]
+        descriptions = [
+            part.text for part in harness.captured[0].req.extra_user_content_parts
+            if isinstance(part, TextPart)
+        ]
+        assert all(any(str(path) in text for text in descriptions) for path in files)
+    assert [path.read_text() for path in files] == [file.url, video.file]
 
 
 @pytest.mark.asyncio

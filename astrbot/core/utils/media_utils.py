@@ -838,10 +838,12 @@ class EventMedia:
 class EventMediaStore:
     """Index inbound media by source and resolved path within one event."""
 
-    __slots__ = ("_sources",)
+    __slots__ = ("_sources", "pending_localization")
 
     def __init__(self) -> None:
         self._sources: dict[str, EventMedia] = {}
+        # Only events with deferred local paths need a preparation lock.
+        self.pending_localization: asyncio.Lock | None = None
 
     def register(self, source: str) -> EventMedia:
         """Register an input without accessing its contents.
@@ -884,6 +886,7 @@ class EventMediaStore:
     def clear(self) -> None:
         """Expire all entries, including aliases held by in-flight readers."""
         self._sources.clear()
+        self.pending_localization = None
 
 
 class MediaResolver:
