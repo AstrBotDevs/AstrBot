@@ -1,3 +1,9 @@
+import json
+
+import httpx
+import pytest
+from openai import AsyncOpenAI
+
 from astrbot.core.provider.sources.openai_embedding_source import (
     OpenAIEmbeddingProvider,
     _normalize_api_base,
@@ -137,3 +143,73 @@ def test_openai_embedding_dimensions_are_local_when_mode_is_never():
 
     assert provider.get_dim() == 1024
     assert provider._embedding_kwargs() == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response_indices", "valid", "mode"),
+    [
+        ([0, 1], True, "direct"),
+        ([1, 0], True, "direct"),
+        ([0, 0], False, "direct"),
+        ([0, 2], False, "direct"),
+        ([1], False, "direct"),
+        ([0, 0], False, "batch"),
+        ([1, 0], True, "transient"),
+    ],
+)
+async def test_openai_batch_embeddings_match_input_indices(
+    response_indices, valid, mode
+):
+    vectors = {0: [1.0, 0.0], 1: [0.0, 1.0], 2: [0.5, 0.5]}
+    requests = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal requests
+        requests += 1
+        assert json.loads(request.content)["input"] == ["first", "second"]
+        if mode == "transient" and requests == 1:
+            return httpx.Response(503, json={"error": {"message": "unavailable"}})
+        return httpx.Response(
+            200,
+            json={
+                "object": "list",
+                "model": "test-embedding",
+                "usage": {"prompt_tokens": 2, "total_tokens": 2},
+                "data": [
+                    {"object": "embedding", "index": index, "embedding": vectors[index]}
+                    for index in response_indices
+                ],
+            },
+        )
+
+    provider = OpenAIEmbeddingProvider(
+        {
+            "embedding_api_base": "https://example.test/v1",
+            "embedding_api_key": "test-key",
+            "embedding_model": "test-embedding",
+        },
+        {},
+    )
+    await provider.terminate()
+    provider.client = AsyncOpenAI(
+        api_key="test-key",
+        base_url="https://example.test/v1",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+        max_retries=0,
+    )
+    try:
+        get_embeddings = (
+            provider.get_embeddings
+            if mode == "direct"
+            else provider.get_embeddings_batch
+        )
+        if valid:
+            assert await get_embeddings(["first", "second"]) == [vectors[0], vectors[1]]
+        else:
+            error_type = ValueError if mode == "direct" else Exception
+            with pytest.raises(error_type, match="embedding indices"):
+                await get_embeddings(["first", "second"])
+        assert requests == (2 if mode == "transient" else 1)
+    finally:
+        await provider.terminate()
