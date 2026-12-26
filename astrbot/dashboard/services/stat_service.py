@@ -24,7 +24,10 @@ from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
     get_process_sandbox_status,
 )
 from astrbot.core.config import VERSION
-from astrbot.core.config.astrbot_config import AstrBotConfig
+from astrbot.core.config.astrbot_config import (
+    AstrBotConfig,
+    sync_external_dashboard_auth_async,
+)
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.dashboard_assets import (
     get_dashboard_version,
@@ -146,6 +149,7 @@ class StatService:
                 "password_upgrade_required": False,
                 "runtime": self.runtime,
             }
+        await sync_external_dashboard_auth_async(self.config)
         storage_upgraded = await is_password_storage_upgraded(
             self.db_helper,
             self.config,

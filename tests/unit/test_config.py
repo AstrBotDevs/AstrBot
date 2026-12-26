@@ -1415,3 +1415,476 @@ class TestDictTypeConfigIntegrity:
         config = AstrBotConfig(config_path=temp_config_path, schema=schema)
 
         assert config["user_map"] == {}
+
+
+class TestExternalDashboardAuthPreservation:
+    """Tests preserving external CLI dashboard auth updates across saves and sync."""
+
+    @staticmethod
+    def _init_cli_config(tmp_path, monkeypatch):
+        (tmp_path / ".astrbot").touch()
+        data_dir = tmp_path / "data"
+        data_dir.mkdir()
+        config_path = data_dir / "cmd_config.json"
+        monkeypatch.delenv("ASTRBOT_ROOT", raising=False)
+        monkeypatch.chdir(tmp_path)
+        config = AstrBotConfig(
+            config_path=str(config_path),
+            default_config=copy.deepcopy(DEFAULT_CONFIG),
+        )
+        return config, config_path
+
+    @staticmethod
+    def _run_cli_password(new_password: str, username: str | None = None):
+        from click.testing import CliRunner
+
+        from astrbot.cli.commands.cmd_password import password
+
+        args = ["--username", username] if username is not None else []
+        result = CliRunner().invoke(
+            password,
+            args,
+            input=f"{new_password}\n{new_password}\n",
+        )
+        assert result.exit_code == 0, result.output
+
+    def test_save_config_preserves_external_cli_dashboard_password_and_username(
+        self, tmp_path, monkeypatch
+    ):
+        config, config_path = self._init_cli_config(tmp_path, monkeypatch)
+
+        self._run_cli_password("CliChangedPass123", username="cli_admin")
+
+        config["log_level"] = "DEBUG"
+        config.save_config()
+
+        persisted = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        assert persisted["log_level"] == "DEBUG"
+        for dashboard in (persisted["dashboard"], config["dashboard"]):
+            assert dashboard["username"] == "cli_admin"
+            assert verify_dashboard_password(
+                dashboard["pbkdf2_password"], "CliChangedPass123"
+            )
+            assert verify_dashboard_password(dashboard["password"], "CliChangedPass123")
+            assert dashboard["password_storage_upgraded"] is True
+            assert dashboard["password_change_required"] is False
+
+    @pytest.mark.asyncio
+    async def test_save_config_async_preserves_late_external_cli_password_change(
+        self, tmp_path, monkeypatch
+    ):
+        config, config_path = self._init_cli_config(tmp_path, monkeypatch)
+        main_thread = threading.current_thread()
+        fsync_started = threading.Event()
+        release_fsync = threading.Event()
+        blocked_once = False
+        blocked_lock = threading.Lock()
+        original_fsync = os.fsync
+
+        def blocking_fsync(fd):
+            nonlocal blocked_once
+            should_block = False
+            if threading.current_thread() is not main_thread:
+                with blocked_lock:
+                    if not blocked_once:
+                        blocked_once = True
+                        should_block = True
+            if should_block:
+                fsync_started.set()
+                assert release_fsync.wait(timeout=5)
+            original_fsync(fd)
+
+        monkeypatch.setattr(os, "fsync", blocking_fsync)
+        config["log_level"] = "WARNING"
+
+        save_task = asyncio.create_task(config.save_config_async())
+        assert await asyncio.to_thread(fsync_started.wait, 5)
+        self._run_cli_password("CliLatePass1234")
+        release_fsync.set()
+        assert await save_task is True
+
+        persisted = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        assert persisted["log_level"] == "WARNING"
+        for dashboard in (persisted["dashboard"], config["dashboard"]):
+            assert verify_dashboard_password(
+                dashboard["pbkdf2_password"], "CliLatePass1234"
+            )
+            assert verify_dashboard_password(dashboard["password"], "CliLatePass1234")
+            assert dashboard["password_storage_upgraded"] is True
+            assert dashboard["password_change_required"] is False
+
+    def test_save_config_keeps_explicit_in_memory_dashboard_password_change(
+        self, tmp_path, monkeypatch
+    ):
+        config, config_path = self._init_cli_config(tmp_path, monkeypatch)
+
+        new_password = "WebUiChangedPass123"
+        config["dashboard"]["username"] = "webui_admin"
+        config["dashboard"]["pbkdf2_password"] = hash_dashboard_password(new_password)
+        config["dashboard"]["password"] = hash_md5_dashboard_password(new_password)
+        config["dashboard"]["password_storage_upgraded"] = True
+        config["dashboard"]["password_change_required"] = False
+        config.save_config()
+
+        persisted = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        assert persisted["dashboard"]["username"] == "webui_admin"
+        assert verify_dashboard_password(
+            persisted["dashboard"]["pbkdf2_password"], new_password
+        )
+        assert verify_dashboard_password(
+            persisted["dashboard"]["password"], new_password
+        )
+        assert persisted["dashboard"]["password_change_required"] is False
+
+    def test_save_config_merges_in_memory_username_with_external_password_change(
+        self, tmp_path, monkeypatch
+    ):
+        config, config_path = self._init_cli_config(tmp_path, monkeypatch)
+
+        self._run_cli_password("CliMergedPass123")
+        config["dashboard"]["username"] = "webui_user"
+        config.save_config()
+
+        persisted = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        for dashboard in (persisted["dashboard"], config["dashboard"]):
+            assert dashboard["username"] == "webui_user"
+            assert verify_dashboard_password(
+                dashboard["pbkdf2_password"], "CliMergedPass123"
+            )
+            assert verify_dashboard_password(dashboard["password"], "CliMergedPass123")
+
+    def test_save_config_tolerates_corrupted_disk_json_without_leaking_secrets(
+        self, tmp_path, monkeypatch
+    ):
+        from astrbot.core.config import astrbot_config
+
+        config, config_path = self._init_cli_config(tmp_path, monkeypatch)
+        old_pbkdf2 = config["dashboard"]["pbkdf2_password"]
+        old_md5 = config["dashboard"]["password"]
+        config_path.write_text("{", encoding="utf-8-sig")
+
+        warnings: list[str] = []
+
+        def capture_warning(message, *args):
+            warnings.append(message % args if args else message)
+
+        monkeypatch.setattr(astrbot_config.logger, "warning", capture_warning)
+        config["log_level"] = "ERROR"
+        config.save_config()
+
+        persisted = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        assert persisted["log_level"] == "ERROR"
+        assert warnings
+        assert all(old_pbkdf2 not in msg for msg in warnings if old_pbkdf2)
+        assert all(old_md5 not in msg for msg in warnings if old_md5)
+
+    def test_sync_external_dashboard_auth_changes_adopts_cli_and_keeps_unsaved_memory_edits(
+        self, tmp_path, monkeypatch
+    ):
+        config, _ = self._init_cli_config(tmp_path, monkeypatch)
+        assert getattr(config, "_generated_dashboard_password_change_required") is True
+
+        self._run_cli_password("CliSyncedPass123", username="cli_synced_user")
+        assert config.sync_external_dashboard_auth_changes() is True
+        assert config["dashboard"]["username"] == "cli_synced_user"
+        assert verify_dashboard_password(
+            config["dashboard"]["pbkdf2_password"], "CliSyncedPass123"
+        )
+        assert verify_dashboard_password(
+            config["dashboard"]["password"], "CliSyncedPass123"
+        )
+        assert config["dashboard"]["password_change_required"] is False
+        assert getattr(config, "_generated_dashboard_password_change_required") is False
+
+        config["dashboard"]["username"] = "unsaved_local"
+        self._run_cli_password("CliSecondSyncedPass123")
+        assert config.sync_external_dashboard_auth_changes() is True
+        assert config["dashboard"]["username"] == "unsaved_local"
+        assert verify_dashboard_password(
+            config["dashboard"]["pbkdf2_password"], "CliSecondSyncedPass123"
+        )
+        assert verify_dashboard_password(
+            config["dashboard"]["password"], "CliSecondSyncedPass123"
+        )
+
+    def test_sync_external_dashboard_auth_changes_does_not_apply_stale_disk_read(
+        self, tmp_path, monkeypatch
+    ):
+        config, config_path = self._init_cli_config(tmp_path, monkeypatch)
+
+        read_started = threading.Event()
+        release_read = threading.Event()
+        original_read = AstrBotConfig._read_disk_dashboard_auth
+        blocked_once = False
+        blocked_lock = threading.Lock()
+
+        def blocking_read(cfg, target_path=None):
+            nonlocal blocked_once
+            should_block = False
+            if cfg is config:
+                with blocked_lock:
+                    if not blocked_once:
+                        blocked_once = True
+                        should_block = True
+            if should_block:
+                read_started.set()
+                assert release_read.wait(timeout=5)
+            return original_read(cfg, target_path)
+
+        monkeypatch.setattr(AstrBotConfig, "_read_disk_dashboard_auth", blocking_read)
+
+        sync_result: list[bool] = []
+        sync_thread = threading.Thread(
+            target=lambda: sync_result.append(
+                config.sync_external_dashboard_auth_changes()
+            )
+        )
+        sync_thread.start()
+        assert read_started.wait(timeout=5)
+
+        save_finished = threading.Event()
+
+        def run_save():
+            new_password = "NewerRuntimePass123"
+            config["dashboard"]["username"] = "runtime_admin"
+            config["dashboard"]["pbkdf2_password"] = hash_dashboard_password(
+                new_password
+            )
+            config["dashboard"]["password"] = hash_md5_dashboard_password(new_password)
+            config["dashboard"]["password_storage_upgraded"] = True
+            config["dashboard"]["password_change_required"] = False
+            config.save_config()
+            save_finished.set()
+
+        save_thread = threading.Thread(target=run_save)
+        save_thread.start()
+        assert not save_finished.wait(timeout=0.1)
+
+        release_read.set()
+        sync_thread.join(timeout=5)
+        save_thread.join(timeout=5)
+        assert not sync_thread.is_alive()
+        assert not save_thread.is_alive()
+        assert sync_result == [False]
+
+        persisted = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        for dashboard in (config["dashboard"], persisted["dashboard"]):
+            assert dashboard["username"] == "runtime_admin"
+            assert verify_dashboard_password(
+                dashboard["pbkdf2_password"], "NewerRuntimePass123"
+            )
+            assert verify_dashboard_password(
+                dashboard["password"], "NewerRuntimePass123"
+            )
+
+        assert config.sync_external_dashboard_auth_changes() is False
+        assert config["dashboard"]["username"] == "runtime_admin"
+        assert verify_dashboard_password(
+            config["dashboard"]["pbkdf2_password"], "NewerRuntimePass123"
+        )
+        assert verify_dashboard_password(
+            config["dashboard"]["password"], "NewerRuntimePass123"
+        )
+
+    def test_save_config_preserves_newer_cli_password_on_write_write_conflict(
+        self, tmp_path, monkeypatch
+    ):
+        from astrbot.core.config import astrbot_config
+
+        config, config_path = self._init_cli_config(tmp_path, monkeypatch)
+        webui_password = "WebUiEarlierPass123"
+        cli_password = "CliNewerPass1234"
+        webui_pbkdf2 = hash_dashboard_password(webui_password)
+        webui_md5 = hash_md5_dashboard_password(webui_password)
+        config["dashboard"]["pbkdf2_password"] = webui_pbkdf2
+        config["dashboard"]["password"] = webui_md5
+
+        self._run_cli_password(cli_password)
+        cli_disk = json.loads(config_path.read_text(encoding="utf-8-sig"))["dashboard"]
+
+        warnings: list[str] = []
+
+        def capture_warning(message, *args):
+            warnings.append(message % args if args else message)
+
+        monkeypatch.setattr(astrbot_config.logger, "warning", capture_warning)
+        config.save_config()
+
+        persisted = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        for dashboard in (persisted["dashboard"], config["dashboard"]):
+            assert verify_dashboard_password(
+                dashboard["pbkdf2_password"], cli_password
+            )
+            assert verify_dashboard_password(dashboard["password"], cli_password)
+        assert warnings
+        for secret in (
+            webui_password,
+            cli_password,
+            webui_pbkdf2,
+            webui_md5,
+            cli_disk["pbkdf2_password"],
+            cli_disk["password"],
+        ):
+            assert all(secret not in msg for msg in warnings if secret)
+
+    @pytest.mark.asyncio
+    async def test_sync_external_dashboard_auth_changes_async_keeps_event_loop_responsive(
+        self, tmp_path, monkeypatch
+    ):
+        config, _ = self._init_cli_config(tmp_path, monkeypatch)
+        self._run_cli_password("CliAsyncSyncPass123")
+
+        read_started = threading.Event()
+        release_read = threading.Event()
+        original_read = AstrBotConfig._read_disk_dashboard_auth
+
+        def blocking_read(cfg, target_path=None):
+            if cfg is config:
+                read_started.set()
+                assert release_read.wait(timeout=5)
+            return original_read(cfg, target_path)
+
+        monkeypatch.setattr(AstrBotConfig, "_read_disk_dashboard_auth", blocking_read)
+
+        sync_task = asyncio.create_task(
+            config.sync_external_dashboard_auth_changes_async()
+        )
+        assert await asyncio.to_thread(read_started.wait, 5)
+        await asyncio.sleep(0)
+        assert not sync_task.done()
+
+        release_read.set()
+        assert await sync_task is True
+        assert verify_dashboard_password(
+            config["dashboard"]["pbkdf2_password"], "CliAsyncSyncPass123"
+        )
+
+    def test_save_config_tolerates_deeply_nested_disk_json(self, tmp_path, monkeypatch):
+        from astrbot.core.config import astrbot_config
+
+        config, config_path = self._init_cli_config(tmp_path, monkeypatch)
+        deeply_nested = "[" * 10000 + "]" * 10000
+        with pytest.raises(RecursionError):
+            json.loads(deeply_nested)
+        config_path.write_text(deeply_nested, encoding="utf-8-sig")
+
+        warnings: list[str] = []
+
+        def capture_warning(message, *args):
+            warnings.append(message % args if args else message)
+
+        monkeypatch.setattr(astrbot_config.logger, "warning", capture_warning)
+        config["log_level"] = "DEBUG"
+        config.save_config()
+
+        persisted = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        assert persisted["log_level"] == "DEBUG"
+        assert any("RecursionError" in msg for msg in warnings)
+
+    def test_runtime_save_and_cli_password_serialize_on_config_file_lock(
+        self, tmp_path, monkeypatch
+    ):
+        from astrbot.cli.commands import cmd_conf
+
+        config, config_path = self._init_cli_config(tmp_path, monkeypatch)
+        monkeypatch.setattr(cmd_conf.click, "echo", lambda *_a, **_k: None)
+
+        replace_entered = threading.Event()
+        release_replace = threading.Event()
+        cli_read_entered = threading.Event()
+        original_replace = os.replace
+        original_read = cmd_conf._read_config_file
+        blocked_once = False
+        blocked_lock = threading.Lock()
+
+        def blocking_replace(source, destination):
+            nonlocal blocked_once
+            should_block = False
+            with blocked_lock:
+                if not blocked_once:
+                    blocked_once = True
+                    should_block = True
+            if should_block:
+                replace_entered.set()
+                assert release_replace.wait(timeout=5)
+            original_replace(source, destination)
+
+        def signaling_cli_read(target_path):
+            cli_read_entered.set()
+            return original_read(target_path)
+
+        monkeypatch.setattr(os, "replace", blocking_replace)
+        monkeypatch.setattr(cmd_conf, "_read_config_file", signaling_cli_read)
+
+        errors: list[BaseException] = []
+
+        def run_runtime_save():
+            try:
+                config["log_level"] = "WARNING"
+                config.save_config()
+            except BaseException as exc:
+                errors.append(exc)
+
+        def run_cli_password_update():
+            try:
+                cmd_conf.set_config.callback(
+                    "dashboard.password", "CliDuringReplace123"
+                )
+            except BaseException as exc:
+                errors.append(exc)
+
+        runtime_thread = threading.Thread(target=run_runtime_save)
+        cli_thread = threading.Thread(target=run_cli_password_update)
+        runtime_thread.start()
+        assert replace_entered.wait(timeout=5), f"worker errors: {errors}"
+
+        cli_thread.start()
+        assert not cli_read_entered.wait(timeout=0.1)
+
+        release_replace.set()
+        runtime_thread.join(timeout=5)
+        cli_thread.join(timeout=5)
+        assert not runtime_thread.is_alive()
+        assert not cli_thread.is_alive()
+        assert not errors
+
+        persisted = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        assert persisted["log_level"] == "WARNING"
+        assert verify_dashboard_password(
+            persisted["dashboard"]["pbkdf2_password"], "CliDuringReplace123"
+        )
+        assert verify_dashboard_password(
+            persisted["dashboard"]["password"], "CliDuringReplace123"
+        )
+
+    def test_replace_config_file_retries_transient_windows_permission_error(
+        self, tmp_path, monkeypatch
+    ):
+        from astrbot.core.config import astrbot_config
+        from astrbot.core.config.astrbot_config import replace_config_file
+
+        src = tmp_path / "src.json"
+        dst = tmp_path / "dst.json"
+        src.write_text('{"updated": true}', encoding="utf-8")
+        dst.write_text('{"updated": false}', encoding="utf-8")
+
+        original_replace = os.replace
+        calls = 0
+
+        def flaky_replace(source, destination):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                err = PermissionError("Access is denied")
+                err.winerror = 5
+                raise err
+            original_replace(source, destination)
+
+        monkeypatch.setattr(astrbot_config.os, "name", "nt")
+        monkeypatch.setattr(astrbot_config.time, "sleep", lambda _delay: None)
+        monkeypatch.setattr(os, "replace", flaky_replace)
+
+        replace_config_file(src, dst)
+
+        assert calls == 2
+        assert dst.read_text(encoding="utf-8") == '{"updated": true}'
