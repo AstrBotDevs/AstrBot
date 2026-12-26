@@ -283,29 +283,56 @@ class AiocqhttpAdapter(Platform):
                         abm.message.append(File(name=file_name, url=m["data"]["url"]))
                     else:
                         try:
-                            # Napcat
+                            file_data = m["data"]
+                            # NapCat uses "file_id", go-cqhttp uses "path", and some
+                            # other OneBot v11 implementations use "id".
+                            file_id = (
+                                file_data.get("file_id")
+                                or file_data.get("path")
+                                or file_data.get("id")
+                            )
+                            if not file_id:
+                                logger.error(
+                                    f"Failed to get file: missing file identifier in segment data: {file_data}"
+                                )
+                                continue
                             ret = None
                             if abm.type == MessageType.GROUP_MESSAGE:
+                                params = {
+                                    "file_id": file_id,
+                                    "group_id": event.group_id,
+                                    **routing_params,
+                                }
+                                # go-cqhttp requires busid for group files and sends
+                                # it as a string in the segment, so normalize it to int.
+                                busid = file_data.get("busid")
+                                if busid not in (None, ""):
+                                    try:
+                                        busid = int(busid)
+                                    except (TypeError, ValueError):
+                                        pass
+                                    params["busid"] = busid
                                 ret = await self.bot.call_action(
                                     action="get_group_file_url",
-                                    file_id=m["data"]["file_id"],
-                                    group_id=event.group_id,
-                                    **routing_params,
+                                    **params,
                                 )
                             elif abm.type == MessageType.FRIEND_MESSAGE:
                                 ret = await self.bot.call_action(
                                     action="get_private_file_url",
-                                    file_id=m["data"]["file_id"],
+                                    file_id=file_id,
                                     **routing_params,
                                 )
                             if ret and "url" in ret:
                                 file_url = ret["url"]  # https
-                                # 优先从 API 返回值获取文件名，其次从原始消息数据获取
+                                # Prefer the API response name, then the segment
+                                # fields (go-cqhttp provides the name in "name").
                                 file_name = (
                                     ret.get("file_name", "")
                                     or ret.get("name", "")
-                                    or m["data"].get("file", "")
-                                    or m["data"].get("file_name", "")
+                                    or file_data.get("name", "")
+                                    or file_data.get("file", "")
+                                    or file_data.get("file_name", "")
+                                    or "file"
                                 )
                                 a = File(name=file_name, url=file_url)
                                 abm.message.append(a)

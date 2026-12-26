@@ -67,6 +67,50 @@ async def test_each_file_segment_resolves_its_own_id(message_type, leading_text)
     ]
 
 
+@pytest.mark.asyncio
+async def test_go_cqhttp_group_file_segment_uses_path_and_busid():
+    event = Event.from_payload(
+        {
+            "post_type": "message",
+            "message_type": "group",
+            "self_id": 123,
+            "user_id": 456,
+            "group_id": 789,
+            "sender": {"user_id": 456, "nickname": "Tester"},
+            "message_id": 1,
+            "message": [
+                {
+                    "type": "file",
+                    "data": {
+                        "path": "/file-uuid",
+                        "name": "resume.pdf",
+                        "size": "191860",
+                        "busid": "102",
+                    },
+                }
+            ],
+        }
+    )
+    adapter = AiocqhttpAdapter.__new__(AiocqhttpAdapter)
+    adapter.bot = SimpleNamespace(
+        call_action=AsyncMock(return_value={"url": "https://example.com/resume.pdf"})
+    )
+
+    result = await adapter._convert_handle_message_event(event)
+
+    adapter.bot.call_action.assert_awaited_once_with(
+        action="get_group_file_url",
+        file_id="/file-uuid",
+        group_id=789,
+        self_id=123,
+        busid=102,
+    )
+    files = [part for part in result.message if isinstance(part, File)]
+    assert [(part.name, part.url) for part in files] == [
+        ("resume.pdf", "https://example.com/resume.pdf")
+    ]
+
+
 def test_wsr_reconnect_old_disconnect_does_not_evict_new_api_client(monkeypatch):
     import asyncio
 
