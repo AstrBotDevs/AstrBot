@@ -67,30 +67,12 @@ def test_responses_provider_templates_are_independent_and_stateless():
     assert "xai_native_search" not in templates["xAI"]
 
 
-@pytest.mark.asyncio
-async def test_in_history_system_updates_follow_actual_route_and_model():
-    provider = _make_provider(
-        {"api_base": "https://api.deepseek.com/v1", "model": "deepseek-v4-pro"}
-    )
-    try:
-        assert not provider.supports_system_prompt_updates()
-        assert provider.supports_system_prompt_updates("deepseek-flash")
-        provider.provider_config["custom_extra_body"] = {"model": "deepseek-v4-pro"}
-        assert not provider.supports_system_prompt_updates("deepseek-flash")
-        provider.provider_config["custom_extra_body"] = {"model": "deepseek-flash"}
-        assert provider.supports_system_prompt_updates()
-        provider.client.base_url = "https://api.deepseek.com.example.org/v1"
-        assert not provider.supports_system_prompt_updates()
-    finally:
-        await provider.terminate()
-
-
 @pytest.mark.parametrize(
     ("adapter", "field"),
     [(ProviderOpenAIOfficial, "messages"), (ProviderOpenAIResponses, "input")],
 )
 @pytest.mark.asyncio
-async def test_deepseek_system_update_keeps_its_role_and_position(adapter, field):
+async def test_explicit_system_messages_keep_their_role_and_position(adapter, field):
     captured = []
 
     def capture(request):
@@ -115,7 +97,6 @@ async def test_deepseek_system_update_keeps_its_role_and_position(adapter, field
         {"role": "user", "content": "next"},
     ]
     try:
-        assert provider.supports_system_prompt_updates()
         with pytest.raises(BadRequestError, match="payload captured"):
             await provider.text_chat(contexts=messages)
         with pytest.raises(BadRequestError, match="payload captured"):

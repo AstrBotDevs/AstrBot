@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, replace
+from itertools import groupby
+from operator import itemgetter
 
-from astrbot.core.agent.message import Message
+from astrbot.core.agent.message import Message, TextPart
 from astrbot.core.agent.prompt import PromptSection, UpdateStrategy, render_sections
 
 PROMPT_TYPES = {"system_prompt.snapshot", "system_prompt.updated"}
@@ -111,13 +114,17 @@ class PromptHistory:
             notices.append(
                 f"{action} the instructions for {label} in full.\n{section.text}"
             )
-        update = (offset, "\n\n".join(notices))
+        # Keep literal closing tags in a section from ending the reminder early.
+        notice = re.sub(
+            r"(?i)</system-reminder\s*>", r"<\\/system-reminder>", "\n\n".join(notices)
+        )
+        update = (offset, notice)
         return PromptHistory(
             tuple(current.values()), self.head, (*self.updates, update)
         )
 
     def project(self, messages: list[Message]) -> list[Message]:
-        """Build a provider-only copy when historical anchors are still valid.
+        """Prefix section updates to their original user inputs for the model call.
 
         Args:
             messages: Full current prompt and working history after hooks.
@@ -126,36 +133,41 @@ class PromptHistory:
             Updated provider input, or the original full prompt for temporary
             overrides, missing anchors or an interrupted tool exchange.
         """
-        if (
-            not messages
-            or messages[0].role != "system"
-            or messages[0].content != render_sections(self.sections)
-        ):
+        if not messages or messages[0].role != "system":
             return messages
-
         if not self.updates and messages[0].content == self.head:
             return messages
+        if messages[0].content != render_sections(self.sections):
+            return messages
 
-        # Persona examples are transient. The stored offsets count durable
-        # messages only and always point to a boundary before a user input.
-        result = [Message(role="system", content=self.head)]
+        # Only the provider sees these edits. Keep the runner's messages intact
+        # for retries, hooks, compaction and storage.
+        result = messages.copy()
+        result[0] = messages[0].model_copy(update={"content": self.head})
         index = 1
         seen = 0
-        for offset, notice in self.updates:
+        for offset, updates in groupby(self.updates, key=itemgetter(0)):
+            # Transient persona examples do not count toward durable offsets.
             while index < len(messages) and (seen < offset or messages[index]._no_save):
-                message = messages[index]
-                result.append(message)
-                if not message._no_save:
+                if not messages[index]._no_save:
                     seen += 1
                 index += 1
             if (
                 index >= len(messages)
                 or messages[index].role != "user"
-                or result[-1].tool_calls
+                or messages[index]._turn_continuation
+                or messages[index - 1].tool_calls
             ):
                 return messages
-            result.append(Message(role="system", content=notice))
-        result.extend(messages[index:])
+            user = messages[index]
+            notice = "\n\n".join(text for _, text in updates)
+            prefix = f"<system-reminder>\n{notice}\n</system-reminder>\n\n"
+            content = user.content
+            if isinstance(content, list):
+                content = [TextPart(text=prefix), *content]
+            else:
+                content = prefix + (content or "")
+            result[index] = user.model_copy(update={"content": content})
         return result
 
 

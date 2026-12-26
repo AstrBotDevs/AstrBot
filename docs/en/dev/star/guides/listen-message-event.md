@@ -305,6 +305,8 @@ Read `req.system_prompt` to see the current text, including edits from earlier h
 
 Core saves a snapshot of named instructions on first use. Each request collects fresh declarations from active plugins and withdraws any sections they omit. A persona change or withdrawal rebuilds the full system prompt. Keep secrets and temporary private data out of named sections.
 
+When a plugin updates a section, the native agent can keep the original prompt prefix and put the change in a `<system-reminder>` at the start of that turn’s user message. The reminder has user-role priority. Only the model request includes the reminder. The stored user message stays unchanged. After context compaction, Core rebuilds the full prompt from the current sections.
+
 > [!WARNING]
 > **Dynamic context**
 >

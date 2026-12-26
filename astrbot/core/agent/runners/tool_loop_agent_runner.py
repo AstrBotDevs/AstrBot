@@ -619,11 +619,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             and not self._steering_signal.is_set()
         ):
             await writer.record_prompt(self.req.system_sections, request_id)
-            if (
-                writer.prompt.sections
-                and contexts is self.run_context.messages
-                and self.provider.supports_system_prompt_updates(payload.get("model"))
-            ):
+            if writer.prompt.sections and contexts is self.run_context.messages:
                 projected = writer.prompt.project(self.run_context.messages)
                 limit = self.request_context_manager_config.max_context_tokens
                 if self.provider is not self._primary_provider:
