@@ -20,7 +20,7 @@ from astrbot.core.star.filter.permission import PermissionTypeFilter
 from astrbot.core.star.filter.ui_action import UIActionFilter
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
-from astrbot.core.utils.session_waiter import FILTERS, USER_SESSIONS
+from astrbot.core.utils.session_waiter import FILTERS, SessionWaiter
 
 from ..context import PipelineContext
 from ..stage import Stage, register_stage
@@ -316,8 +316,7 @@ class WakingCheckStage(Stage):
         # Admit follow-up input without invoking callbacks before access checks.
         if not is_wake and event.get_ui_interaction() is None:
             for session_filter in tuple(FILTERS):
-                session = USER_SESSIONS.get(session_filter.filter(event))
-                if session and not session.session_controller.future.done():
+                if SessionWaiter.get_active(session_filter.filter(event)) is not None:
                     is_wake = True
                     event.is_wake = True
                     break

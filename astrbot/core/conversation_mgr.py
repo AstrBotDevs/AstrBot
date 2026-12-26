@@ -303,6 +303,45 @@ class ConversationManager:
             conversation_id (str): 对话 ID, 是 uuid 格式的字符串
 
         """
+        async with self._selection_locks.acquire_lock(unified_msg_origin):
+            return await self._create_and_select(
+                unified_msg_origin,
+                platform_id,
+                content=content,
+                title=title,
+                persona_id=persona_id,
+            )
+
+    async def get_or_create_current_conversation_id(
+        self, unified_msg_origin: str, platform_id: str | None = None
+    ) -> str:
+        """在同一消息来源的锁内复查当前选择，仅在记录缺失时创建。
+
+        Args:
+            unified_msg_origin: 当前消息来源。
+            platform_id: 新建对话时使用的平台标识。
+
+        Returns:
+            当前有效对话的编号。
+        """
+        async with self._selection_locks.acquire_lock(unified_msg_origin):
+            current = await self._load_selection(unified_msg_origin)
+            if current and await self.db.conversation_store.has_records(
+                umo=unified_msg_origin, cid=current
+            ):
+                return current
+            return await self._create_and_select(unified_msg_origin, platform_id)
+
+    async def _create_and_select(
+        self,
+        unified_msg_origin: str,
+        platform_id: str | None,
+        *,
+        content: list[dict] | None = None,
+        title: str | None = None,
+        persona_id: str | None = None,
+    ) -> str:
+        """调用方须持有当前消息来源的选择锁。"""
         if not platform_id:
             # 如果没有提供 platform_id，则从 unified_msg_origin 中解析
             parts = unified_msg_origin.split(":")
@@ -310,19 +349,17 @@ class ConversationManager:
                 platform_id = parts[0]
         if not platform_id:
             platform_id = "unknown"
-        async with self._selection_locks.acquire_lock(unified_msg_origin):
-            conv = await self.db.create_conversation(
-                user_id=unified_msg_origin,
-                platform_id=platform_id,
-                content=content,
-                title=title,
-                persona_id=persona_id,
-            )
-            self.session_conversations[unified_msg_origin] = conv.conversation_id
-            await sp.session_put(
-                unified_msg_origin, "sel_conv_id", conv.conversation_id
-            )
-            return conv.conversation_id
+        conv = await self.db.create_conversation(
+            user_id=unified_msg_origin,
+            platform_id=platform_id,
+            content=content,
+            title=title,
+            persona_id=persona_id,
+        )
+        cid = conv.conversation_id
+        self.session_conversations[unified_msg_origin] = cid
+        await sp.session_put(unified_msg_origin, "sel_conv_id", cid)
+        return cid
 
     async def switch_conversation(
         self, unified_msg_origin: str, conversation_id: str

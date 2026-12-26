@@ -316,15 +316,16 @@ async def _get_session_conv(
     conv_mgr = plugin_context.conversation_manager
     umo = event.unified_msg_origin
     cid = await conv_mgr.get_curr_conversation_id(umo)
-    if not cid:
-        cid = await conv_mgr.new_conversation(umo, event.get_platform_id())
-    conversation = await conv_mgr.db.get_conversation_by_id(cid)
-    if not conversation:
-        cid = await conv_mgr.new_conversation(umo, event.get_platform_id())
+    for _ in range(2):
+        if not cid:
+            cid = await conv_mgr.get_or_create_current_conversation_id(
+                umo, event.get_platform_id()
+            )
         conversation = await conv_mgr.db.get_conversation_by_id(cid)
-    if not conversation:
-        raise RuntimeError("无法创建新的对话。")
-    return conversation
+        if conversation is not None:
+            return conversation
+        cid = None
+    raise RuntimeError("无法创建新的对话。")
 
 
 async def prepare_request(

@@ -298,6 +298,20 @@ async def database(temp_db, _initialized_sqlite_image: bytes):
     return temp_db
 
 
+@pytest_asyncio.fixture
+async def conversation_manager(database, monkeypatch):
+    """将对话记录和当前选择存入同一个临时数据库。"""
+    from astrbot.core.conversation_mgr import ConversationManager
+    from astrbot.core.utils.shared_preferences import SharedPreferences
+
+    prefs = SharedPreferences(database)
+    monkeypatch.setattr("astrbot.core.conversation_mgr.sp", prefs)
+    try:
+        yield ConversationManager(database)
+    finally:
+        await prefs.close()
+
+
 # ============================================================
 # Context Fixtures
 # ============================================================

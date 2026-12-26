@@ -41,6 +41,43 @@ async def _wait_for_event(event: asyncio.Event, worker: asyncio.Task | None) -> 
 
 
 @pytest.mark.asyncio
+async def test_runtime_waits_for_independent_first_creations(
+    environment, conversation_manager, monkeypatch
+):
+    runtime = environment.native
+    monkeypatch.setattr(
+        environment.context, "conversation_manager", conversation_manager
+    )
+    create = environment.db.create_conversation
+    entered = asyncio.Barrier(3)
+    finish = asyncio.Event()
+    closing = asyncio.Event()
+
+    async def hold_create(**kwargs):
+        await entered.wait()
+        await finish.wait()
+        return await create(**kwargs)
+
+    async def open_during_close(umo):
+        with pytest.raises(ValueError, match="closed"):
+            await runtime.open_session(umo)
+
+    async def shutdown():
+        closing.set()
+        await runtime.close()
+
+    monkeypatch.setattr(environment.db, "create_conversation", hold_create)
+    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+        for user in ("alice", "bob"):
+            group.create_task(open_during_close(f"test:FriendMessage:{user}"))
+        await entered.wait()
+        stop = group.create_task(shutdown())
+        await closing.wait()
+        assert not stop.done()
+        finish.set()
+
+
+@pytest.mark.asyncio
 async def test_native_followup_preserves_internal_turn_boundaries_after_restore(
     environment,
 ):

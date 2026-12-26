@@ -86,6 +86,11 @@ class Main(star.Star):
             if not (is_empty_mention or is_wake_prefix_only):
                 return
 
+            active = SessionWaiter.get_active(event.unified_msg_origin)
+            if active and isinstance(active.session_filter, DefaultSessionFilter):
+                event.stop_event()
+                return
+
             messages_i18n = MESSAGES["zh-CN"]
 
             provider_wake_prefix = cfg.get("provider_settings", {}).get(
@@ -147,20 +152,17 @@ class Main(star.Star):
                                 group_context_recorded = True
                             except Exception as e:
                                 logger.error(f"group chat context: {e}")
-                        curr_cid = await self.context.conversation_manager.get_curr_conversation_id(
-                            event.unified_msg_origin,
-                        )
+                        manager = self.context.conversation_manager
+                        umo = event.unified_msg_origin
+                        curr_cid = await manager.get_curr_conversation_id(umo)
                         conversation = None
-
                         if curr_cid:
-                            conversation = await self.context.conversation_manager.get_conversation(
-                                event.unified_msg_origin,
-                                curr_cid,
-                            )
-                        else:
-                            curr_cid = await self.context.conversation_manager.new_conversation(
-                                event.unified_msg_origin,
-                                platform_id=event.get_platform_id(),
+                            conversation = await manager.get_conversation(umo, curr_cid)
+                        if conversation is None:
+                            curr_cid = (
+                                await manager.get_or_create_current_conversation_id(
+                                    umo, platform_id=event.get_platform_id()
+                                )
                             )
 
                         request = event.request_llm(
