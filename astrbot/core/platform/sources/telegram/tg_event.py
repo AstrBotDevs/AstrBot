@@ -342,13 +342,6 @@ class TelegramPlatformEvent(AstrMessageEvent):
             reply_markup = await asyncio.to_thread(
                 cls._build_inline_keyboard, action_rows
             )
-        renderable = [
-            component
-            for component in message.chain
-            if isinstance(component, (Image, File, Record, Video))
-            or (isinstance(component, Plain) and component.text.strip())
-        ]
-
         has_reply = False
         reply_message_id = None
         at_user_id = None
@@ -359,7 +352,19 @@ class TelegramPlatformEvent(AstrMessageEvent):
             if isinstance(i, At):
                 at_user_id = i.name
 
-        at_flag = False
+        # A mention can make an otherwise blank text component visible.
+        renderable = []
+        for component in message.chain:
+            if isinstance(component, Plain):
+                if at_user_id:
+                    component = Plain(f"@{at_user_id} {component.text}")
+                    at_user_id = None
+                if not component.text.strip():
+                    continue
+            elif not isinstance(component, (Image, File, Record, Video)):
+                continue
+            renderable.append(component)
+
         message_thread_id = None
         if "#" in user_name:
             # it's a supergroup chat with message_thread_id
@@ -381,9 +386,6 @@ class TelegramPlatformEvent(AstrMessageEvent):
                 payload["reply_markup"] = reply_markup
 
             if isinstance(i, Plain):
-                if at_user_id and not at_flag:
-                    i.text = f"@{at_user_id} {i.text}"
-                    at_flag = True
                 await cls._send_text_chunks(client, i.text, payload)
             elif isinstance(i, Image):
                 image_path = await i.convert_to_file_path()
@@ -419,7 +421,11 @@ class TelegramPlatformEvent(AstrMessageEvent):
 
         if action_rows and not renderable:
             fallback_text = next(
-                (row.fallback_text for row in action_rows if row.fallback_text),
+                (
+                    row.fallback_text
+                    for row in action_rows
+                    if row.fallback_text and row.fallback_text.strip()
+                ),
                 "Choose an option:",
             )
             payload = {"chat_id": user_name}
