@@ -3,7 +3,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from astrbot.core.db import BaseDatabase
+from astrbot.core.db import Database, UnitOfWork
+from astrbot.core.db.models import ChatUIProject, PlatformSession
 from astrbot.core.utils.datetime_utils import to_utc_isoformat
 from astrbot.core.workspace import (
     API_KEY_USERNAME_PREFIX,
@@ -24,7 +25,7 @@ class ChatUIProjectServiceError(Exception):
 
 
 class ChatUIProjectService:
-    def __init__(self, db: BaseDatabase) -> None:
+    def __init__(self, db: Database) -> None:
         self.db = db
 
     async def create_project(self, username: str, data: object) -> dict:
@@ -49,25 +50,28 @@ class ChatUIProjectService:
         if not title:
             raise ChatUIProjectServiceError("Missing key: title")
 
-        project = await self.db.create_chatui_project(
-            creator=username,
-            title=title,
-            emoji=emoji,
-            description=description,
-            workspace_type=workspace_type,
-            workspace_path=workspace_path,
-        )
+        async with self.db.write() as uow:
+            project = await uow.projects.create(
+                creator=username,
+                title=title,
+                emoji=emoji,
+                description=description,
+                workspace_type=workspace_type,
+                workspace_path=workspace_path,
+            )
         return self._serialize_project(project)
 
     async def list_projects(self, username: str) -> list[dict]:
-        projects = await self.db.get_chatui_projects_by_creator(creator=username)
+        async with self.db.read() as uow:
+            projects = await uow.projects.list_by_creator(creator=username)
         return [self._serialize_project(project) for project in projects]
 
     async def get_project(self, username: str, project_id: str | None) -> dict:
         if not project_id:
             raise ChatUIProjectServiceError("Missing key: project_id")
 
-        project = await self._get_owned_project(username, project_id)
+        async with self.db.read() as uow:
+            project = await self._get_owned_project(uow, username, project_id)
         return self._serialize_project(project)
 
     async def get_project_from_query(
@@ -83,7 +87,8 @@ class ChatUIProjectService:
         if not project_id:
             raise ChatUIProjectServiceError("Missing key: project_id")
 
-        project = await self._get_owned_project(username, project_id)
+        async with self.db.read() as uow:
+            project = await self._get_owned_project(uow, username, project_id)
         workspace_type = None
         workspace_path = None
         if username.startswith(API_KEY_USERNAME_PREFIX):
@@ -107,21 +112,30 @@ class ChatUIProjectService:
                 fallback_type=project.workspace_type,
                 fallback_path=project.workspace_path,
             )
-        await self.db.update_chatui_project(
-            project_id=project_id,
-            title=payload.get("title"),
-            emoji=payload.get("emoji"),
-            description=payload.get("description"),
-            workspace_type=workspace_type,
-            workspace_path=workspace_path,
-        )
+        async with self.db.write() as uow:
+            # File-system validation above must not hold the database writer.
+            current = await self._get_owned_project(uow, username, project_id)
+            if (current.workspace_type, current.workspace_path) != (
+                project.workspace_type,
+                project.workspace_path,
+            ):
+                raise ChatUIProjectServiceError("Workspace changed. Please retry.")
+            await uow.projects.update(
+                project_id=project_id,
+                title=payload.get("title"),
+                emoji=payload.get("emoji"),
+                description=payload.get("description"),
+                workspace_type=workspace_type,
+                workspace_path=workspace_path,
+            )
 
     async def delete_project(self, username: str, project_id: str | None) -> None:
         if not project_id:
             raise ChatUIProjectServiceError("Missing key: project_id")
 
-        await self._get_owned_project(username, project_id)
-        await self.db.delete_chatui_project(project_id)
+        async with self.db.write() as uow:
+            await self._get_owned_project(uow, username, project_id)
+            await uow.projects.delete(project_id)
 
     async def delete_project_from_query(
         self,
@@ -140,9 +154,10 @@ class ChatUIProjectService:
         if not project_id:
             raise ChatUIProjectServiceError("Missing key: project_id")
 
-        await self._get_owned_project(username, project_id)
-        await self._get_owned_session(username, session_id)
-        await self.db.add_session_to_project(session_id, project_id)
+        async with self.db.write() as uow:
+            await self._get_owned_project(uow, username, project_id)
+            await self._get_owned_session(uow, username, session_id)
+            await uow.projects.add_session(session_id, project_id)
 
     async def remove_session_from_project(self, username: str, data: object) -> None:
         payload = self._as_payload(data)
@@ -151,8 +166,9 @@ class ChatUIProjectService:
         if not session_id:
             raise ChatUIProjectServiceError("Missing key: session_id")
 
-        await self._get_owned_session(username, session_id)
-        await self.db.remove_session_from_project(session_id)
+        async with self.db.write() as uow:
+            await self._get_owned_session(uow, username, session_id)
+            await uow.projects.remove_session(session_id)
 
     async def get_project_sessions(
         self,
@@ -162,8 +178,9 @@ class ChatUIProjectService:
         if not project_id:
             raise ChatUIProjectServiceError("Missing key: project_id")
 
-        await self._get_owned_project(username, project_id)
-        sessions = await self.db.get_project_sessions(project_id)
+        async with self.db.read(consistent_read=True) as uow:
+            await self._get_owned_project(uow, username, project_id)
+            sessions = await uow.projects.list_sessions(project_id)
         return [self._serialize_session(session) for session in sessions]
 
     async def get_project_sessions_from_query(
@@ -195,32 +212,8 @@ class ChatUIProjectService:
         Raises:
             ChatUIProjectServiceError: If the path is invalid or unreadable.
         """
-        project = await self._get_owned_project(username, project_id)
-        workspace_session_id = "default"
-        if (
-            session_id
-            and normalize_project_workspace_type(project.workspace_type)
-            == WORKSPACE_TYPE_SESSION
-        ):
-            session = await self._get_owned_session(username, session_id)
-            session_project = await self.db.get_project_by_session(session_id, username)
-            if not session_project or session_project.project_id != project_id:
-                raise ChatUIProjectServiceError(
-                    "Session does not belong to this project"
-                )
-            workspace_session_id = session.session_id
-        fallback_umo = (
-            f"webchat:FriendMessage:webchat!{project.creator}!{workspace_session_id}"
-        )
-        try:
-            resolved_workspace_root = resolve_project_workspace_root(
-                project,
-                fallback_umo=fallback_umo,
-            )
-        except ValueError as exc:
-            raise ChatUIProjectServiceError(str(exc)) from exc
-        workspace_root_path = os.path.normcase(
-            os.path.realpath(resolved_workspace_root)
+        workspace_root_path = await self._workspace_root(
+            username, project_id, session_id
         )
         workspace_root = Path(workspace_root_path)
         raw_path = str(relative_path or "").strip()
@@ -353,32 +346,8 @@ class ChatUIProjectService:
         Raises:
             ChatUIProjectServiceError: If the file path is invalid or missing.
         """
-        project = await self._get_owned_project(username, project_id)
-        workspace_session_id = "default"
-        if (
-            session_id
-            and normalize_project_workspace_type(project.workspace_type)
-            == WORKSPACE_TYPE_SESSION
-        ):
-            session = await self._get_owned_session(username, session_id)
-            session_project = await self.db.get_project_by_session(session_id, username)
-            if not session_project or session_project.project_id != project_id:
-                raise ChatUIProjectServiceError(
-                    "Session does not belong to this project"
-                )
-            workspace_session_id = session.session_id
-        fallback_umo = (
-            f"webchat:FriendMessage:webchat!{project.creator}!{workspace_session_id}"
-        )
-        try:
-            resolved_workspace_root = resolve_project_workspace_root(
-                project,
-                fallback_umo=fallback_umo,
-            )
-        except ValueError as exc:
-            raise ChatUIProjectServiceError(str(exc)) from exc
-        workspace_root_path = os.path.normcase(
-            os.path.realpath(resolved_workspace_root)
+        workspace_root_path = await self._workspace_root(
+            username, project_id, session_id
         )
         raw_path = str(relative_path or "").strip()
         normalized_path = Path(raw_path.replace("\\", "/"))
@@ -418,16 +387,53 @@ class ChatUIProjectService:
 
         return Path(workspace_root_path), target_file
 
-    async def _get_owned_project(self, username: str, project_id: str):
-        project = await self.db.get_chatui_project_by_id(project_id)
+    async def _workspace_root(
+        self, username: str, project_id: str, session_id: str | None
+    ) -> str:
+        """Resolve the workspace after verifying ownership and membership in one snapshot."""
+        async with self.db.read(consistent_read=True) as uow:
+            project = await self._get_owned_project(uow, username, project_id)
+            workspace_session_id = "default"
+            if (
+                session_id
+                and normalize_project_workspace_type(project.workspace_type)
+                == WORKSPACE_TYPE_SESSION
+            ):
+                session = await self._get_owned_session(uow, username, session_id)
+                session_project = await uow.projects.get_by_session(
+                    session_id, username
+                )
+                if not session_project or session_project.project_id != project_id:
+                    raise ChatUIProjectServiceError(
+                        "Session does not belong to this project"
+                    )
+                workspace_session_id = session.session_id
+
+        fallback_umo = (
+            f"webchat:FriendMessage:webchat!{project.creator}!{workspace_session_id}"
+        )
+        try:
+            root = resolve_project_workspace_root(project, fallback_umo=fallback_umo)
+        except ValueError as exc:
+            raise ChatUIProjectServiceError(str(exc)) from exc
+        return os.path.normcase(os.path.realpath(root))
+
+    @staticmethod
+    async def _get_owned_project(
+        uow: UnitOfWork, username: str, project_id: str
+    ) -> ChatUIProject:
+        project = await uow.projects.get(project_id)
         if not project:
             raise ChatUIProjectServiceError(f"Project {project_id} not found")
         if project.creator != username:
             raise ChatUIProjectServiceError("Permission denied")
         return project
 
-    async def _get_owned_session(self, username: str, session_id: str):
-        session = await self.db.get_platform_session_by_id(session_id)
+    @staticmethod
+    async def _get_owned_session(
+        uow: UnitOfWork, username: str, session_id: str
+    ) -> PlatformSession:
+        session = await uow.platform_sessions.get(session_id)
         if not session:
             raise ChatUIProjectServiceError(f"Session {session_id} not found")
         if session.creator != username:

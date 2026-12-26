@@ -13,18 +13,20 @@ import json
 import os
 import shutil
 import zipfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col
 
 from astrbot.core import logger
 from astrbot.core.config.default import VERSION
-from astrbot.core.db import BaseDatabase
-from astrbot.core.db.po import Attachment
+from astrbot.core.db.database import SQLAlchemyDatabase
+from astrbot.core.knowledge_base.models import KnowledgeBase
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_data_path,
     get_astrbot_knowledge_base_path,
@@ -245,7 +247,7 @@ class AstrBotImporter:
 
     def __init__(
         self,
-        main_db: BaseDatabase,
+        main_db: SQLAlchemyDatabase,
         kb_manager: "KnowledgeBaseManager | None" = None,
         config_path: str = CMD_CONFIG_FILE_PATH,
         kb_root_dir: str | None = None,
@@ -452,7 +454,8 @@ class AstrBotImporter:
         self,
         zip_path: str,
         mode: str = "replace",  # "replace" 清空后导入
-        progress_callback: Any | None = None,
+        progress_callback: Callable[[str, int, int, str], Awaitable[None]]
+        | None = None,
         on_main_db_imported: Callable[[], None] | None = None,
     ) -> ImportResult:
         """从 ZIP 文件导入所有数据
@@ -759,7 +762,10 @@ class AstrBotImporter:
                     )
                 kb_id = row.get("kb_id")
                 if table_name == "knowledge_bases":
-                    if resolve_safe_kb_dir(kb_root, kb_id) is None:
+                    if (
+                        not isinstance(kb_id, str)
+                        or resolve_safe_kb_dir(kb_root, kb_id) is None
+                    ):
                         raise ValueError(
                             f"Invalid or unsafe kb_id in knowledge_bases: {kb_id!r}"
                         )
@@ -773,10 +779,10 @@ class AstrBotImporter:
                         f"Unsafe kb_id in KB table {table_name}: {kb_id!r}"
                     )
 
-    async def _clear_main_db(self, session: Any | None = None) -> None:
+    async def _clear_main_db(self, session: AsyncSession | None = None) -> None:
         """清空主数据库所有表"""
 
-        async def _delete_tables(active_session: Any) -> None:
+        async def _delete_tables(active_session: AsyncSession) -> None:
             # Replace restores also invalidate device trust on the target instance.
             for table_name, model_class in reversed(
                 (MAIN_DB_MODELS | EXCLUDED_MAIN_DB_MODELS).items()
@@ -791,9 +797,8 @@ class AstrBotImporter:
             await _delete_tables(session)
             return
 
-        async with self.main_db.get_db() as owned_session:
-            async with owned_session.begin():
-                await _delete_tables(owned_session)
+        async with self.main_db.write_transaction() as owned_session:
+            await _delete_tables(owned_session)
 
     async def _clear_kb_data(self) -> None:
         """Clear KB metadata and remove active and stale KB storage directories.
@@ -810,10 +815,9 @@ class AstrBotImporter:
 
         # Capture existing KB IDs from kb.db before clearing metadata so
         # unloaded/failed KBs are also cleaned up on disk.
-        kb_model = KB_METADATA_MODELS["knowledge_bases"]
         async with self.kb_manager.kb_db.get_db() as session:
             async with session.begin():
-                result = await session.execute(select(kb_model.kb_id))
+                result = await session.execute(select(col(KnowledgeBase.kb_id)))
                 for kb_id in result.scalars().all():
                     if isinstance(kb_id, str):
                         known_kb_ids.add(kb_id)
@@ -870,8 +874,6 @@ class AstrBotImporter:
                 )
 
         imported: dict[str, int] = {}
-
-        from sqlalchemy import text
 
         from astrbot.core.db.migration.migra_conversation_events import (
             linearize_legacy_events,
@@ -940,69 +942,66 @@ class AstrBotImporter:
             ):
                 raise ValueError("Invalid current conversation context in backup")
 
-        async with self.main_db.get_db() as session:
-            async with session.begin():
-                await session.execute(text("BEGIN IMMEDIATE"))
-                await session.execute(text("PRAGMA defer_foreign_keys=ON"))
-                if clear_existing:
-                    await self._clear_main_db(session=session)
-                if "conversations" in data:
-                    connection = await session.connection()
-                    await connection.run_sync(
-                        lambda conn: ConversationV2.__table__.create(
-                            conn, checkfirst=True
+        async with self.main_db.write_transaction() as session:
+            await session.execute(text("PRAGMA defer_foreign_keys=ON"))
+            if clear_existing:
+                await self._clear_main_db(session=session)
+            if "conversations" in data:
+                connection = await session.connection()
+                await connection.run_sync(
+                    lambda conn: ConversationV2.__table__.create(conn, checkfirst=True)
+                )
+            for table_name, rows in data.items():
+                model_class = (
+                    ConversationV2
+                    if table_name == "conversations"
+                    else MAIN_DB_MODELS.get(table_name)
+                )
+                if not model_class:
+                    logger.warning("Skipping unknown backup table %s", table_name)
+                    continue
+                normalized_rows = self._preprocess_main_table_rows(table_name, rows)
+
+                count = 0
+                for row in normalized_rows:
+                    try:
+                        row = dict(row)
+                        if (
+                            table_name == "platform_message_history"
+                            and "llm_checkpoint_id" in row
+                        ):
+                            row["turn_id"] = row.pop("llm_checkpoint_id")
+                        if (
+                            table_name == "webchat_threads"
+                            and "base_checkpoint_id" in row
+                        ):
+                            row["base_event_id"] = row.pop("base_checkpoint_id")
+                        row = self._convert_datetime_fields(row, model_class)
+                        obj = model_class(**row)
+                        session.add(obj)
+                        count += 1
+                    except Exception as e:
+                        if clear_existing or table_name in {
+                            "conversations",
+                            "conversations_v3",
+                            "conversation_events",
+                            "platform_message_history",
+                            "webchat_threads",
+                        }:
+                            raise ValueError(
+                                f"Invalid backup row in {table_name}: {e}"
+                            ) from e
+                        logger.warning(
+                            "Failed to import row into %s: %s", table_name, e
                         )
-                    )
-                for table_name, rows in data.items():
-                    model_class = (
-                        ConversationV2
-                        if table_name == "conversations"
-                        else MAIN_DB_MODELS.get(table_name)
-                    )
-                    if not model_class:
-                        logger.warning(f"未知的表: {table_name}")
-                        continue
-                    normalized_rows = self._preprocess_main_table_rows(table_name, rows)
 
-                    count = 0
-                    for row in normalized_rows:
-                        try:
-                            row = dict(row)
-                            if (
-                                table_name == "platform_message_history"
-                                and "llm_checkpoint_id" in row
-                            ):
-                                row["turn_id"] = row.pop("llm_checkpoint_id")
-                            if (
-                                table_name == "webchat_threads"
-                                and "base_checkpoint_id" in row
-                            ):
-                                row["base_event_id"] = row.pop("base_checkpoint_id")
-                            # 转换 datetime 字符串为 datetime 对象
-                            row = self._convert_datetime_fields(row, model_class)
-                            obj = model_class(**row)
-                            session.add(obj)
-                            count += 1
-                        except Exception as e:
-                            if clear_existing or table_name in {
-                                "conversations",
-                                "conversations_v3",
-                                "conversation_events",
-                                "platform_message_history",
-                                "webchat_threads",
-                            }:
-                                raise ValueError(
-                                    f"Invalid backup row in {table_name}: {e}"
-                                ) from e
-                            logger.warning(f"导入记录到 {table_name} 失败: {e}")
-
-                    imported[table_name] = count
-                    logger.debug(f"导入表 {table_name}: {count} 条记录")
-                await session.flush()
-                if "conversations" in data:
-                    await migrate_conversations(
-                        self.main_db.conversation_store, session=session
-                    )
+                imported[table_name] = count
+                logger.debug("Imported %d rows into %s", count, table_name)
+            await session.flush()
+            if "conversations" in data:
+                await migrate_conversations(
+                    self.main_db.conversation_store, session=session
+                )
 
         return imported
 
@@ -1285,13 +1284,10 @@ class AstrBotImporter:
                     with zf.open(name) as src, open(target_path, "wb") as dst:
                         dst.write(src.read())
                     if original_path != str(target_path):
-                        async with self.main_db.get_db() as session:
-                            async with session.begin():
-                                await session.execute(
-                                    update(Attachment)
-                                    .where(Attachment.attachment_id == attachment_id)
-                                    .values(path=str(target_path))
-                                )
+                        async with self.main_db.write() as uow:
+                            await uow.attachments.update_path(
+                                attachment_id, str(target_path)
+                            )
                     count += 1
                 except Exception as e:
                     result.add_error(f"Failed to restore attachment {name}: {e}")

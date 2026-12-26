@@ -1,5 +1,5 @@
 from astrbot.core.config.astrbot_config import AstrBotConfig
-from astrbot.core.db import BaseDatabase
+from astrbot.core.db import Database
 from astrbot.core.utils.auth_password import (
     hash_dashboard_password,
     hash_md5_dashboard_password,
@@ -37,7 +37,7 @@ def _has_usable_pbkdf2_password(config: AstrBotConfig) -> bool:
 
 
 async def is_password_storage_upgraded(
-    db: BaseDatabase,
+    db: Database,
     config: AstrBotConfig,
 ) -> bool:
     config_upgraded = _has_usable_pbkdf2_password(config)
@@ -47,7 +47,7 @@ async def is_password_storage_upgraded(
 
 
 async def set_password_storage_upgraded(
-    db: BaseDatabase,
+    db: Database,
     config: AstrBotConfig,
     upgraded: bool,
 ) -> None:
@@ -55,7 +55,7 @@ async def set_password_storage_upgraded(
 
 
 async def is_password_change_required(
-    db: BaseDatabase,
+    db: Database,
     config: AstrBotConfig,
 ) -> bool:
     stored = config["dashboard"].get(PASSWORD_CHANGE_REQUIRED_KEY, None)
@@ -72,7 +72,7 @@ async def is_password_change_required(
 
 
 async def set_password_change_required(
-    db: BaseDatabase,
+    db: Database,
     config: AstrBotConfig,
     required: bool,
 ) -> None:

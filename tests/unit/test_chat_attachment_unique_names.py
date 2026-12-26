@@ -1,5 +1,4 @@
 from io import BytesIO
-from types import SimpleNamespace
 
 import pytest
 from PIL import Image as PILImage
@@ -29,34 +28,16 @@ class FakeUploadFile:
             output.write(self.data)
 
 
-class FakeDatabase:
-    def __init__(self):
-        self.attachments = {}
-
-    async def insert_attachment(self, path, type, mime_type):
-        attachment_id = f"attachment-{len(self.attachments) + 1}"
-        attachment = SimpleNamespace(attachment_id=attachment_id, path=path)
-        self.attachments[attachment_id] = attachment
-        return attachment
-
-    async def get_attachments(self, attachment_ids):
-        return [self.attachments[i] for i in attachment_ids]
-
-    async def delete_attachments(self, attachment_ids):
-        for attachment_id in attachment_ids:
-            self.attachments.pop(attachment_id)
-
-
-def make_service(tmp_path):
+def make_service(tmp_path, database):
     service = ChatService.__new__(ChatService)
-    service.db = FakeDatabase()
+    service.db = database
     service.attachments_dir = str(tmp_path)
     return service
 
 
 @pytest.mark.asyncio
-async def test_same_name_uploads_do_not_overwrite_each_other(tmp_path):
-    service = make_service(tmp_path)
+async def test_same_name_uploads_do_not_overwrite_each_other(tmp_path, database):
+    service = make_service(tmp_path, database)
     red, blue = _png((255, 0, 0)), _png((0, 0, 255))
 
     first = await service.save_uploaded_file(FakeUploadFile("image.png", red))
@@ -69,8 +50,8 @@ async def test_same_name_uploads_do_not_overwrite_each_other(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_deleting_an_attachment_keeps_same_name_files(tmp_path):
-    service = make_service(tmp_path)
+async def test_deleting_an_attachment_keeps_same_name_files(tmp_path, database):
+    service = make_service(tmp_path, database)
     first = await service.save_uploaded_file(
         FakeUploadFile("image.png", _png((1, 2, 3)))
     )
@@ -82,6 +63,8 @@ async def test_deleting_an_attachment_keeps_same_name_files(tmp_path):
 
     assert (tmp_path / first["stored_filename"]).exists()
     assert not (tmp_path / second["stored_filename"]).exists()
+    assert await database.get_attachment_by_id(first["attachment_id"]) is not None
+    assert await database.get_attachment_by_id(second["attachment_id"]) is None
 
 
 def test_unique_attachment_filename_keeps_original_name():

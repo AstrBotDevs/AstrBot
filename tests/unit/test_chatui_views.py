@@ -23,8 +23,8 @@ from astrbot.core.message.interactive_ui import ViewActionRequest, ViewError, Vi
 from astrbot.core.pipeline.context_utils import call_handler
 from astrbot.core.pipeline.process_stage.stage import ProcessStage
 from astrbot.core.pipeline.waking_check.stage import WakingCheckStage
-from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
@@ -111,9 +111,21 @@ async def test_workbench_tool_result_emits_persistent_target_and_title(
     views, target, history_platform_id, monkeypatch, database
 ):
     store, _, plugin, _ = views
-    adapter = webchat_adapter.WebChatAdapter({"id": "webchat"}, {}, asyncio.Queue())
+    adapter = webchat_adapter.WebChatAdapter(
+        {"id": "webchat"}, {}, asyncio.Queue(), db=database
+    )
     username = "alice!ops" if history_platform_id == "webchat_thread" else "alice"
-    session_id = "session-1" if history_platform_id == "webchat_thread" else "session!1"
+    if history_platform_id == "webchat_thread":
+        thread = await database.create_webchat_thread(
+            creator=username,
+            parent_session_id="parent",
+            parent_message_id=1,
+            base_event_id="event-1",
+            selected_text="selection",
+        )
+        session_id = thread.thread_id
+    else:
+        session_id = "session!1"
     message = await adapter.convert_message(
         (
             username,
@@ -150,17 +162,6 @@ async def test_workbench_tool_result_emits_persistent_target_and_title(
         await database.create_platform_session(
             creator=username, platform_id="webchat", session_id=session_id
         )
-    monkeypatch.setattr(
-        database,
-        "get_webchat_thread_by_id",
-        AsyncMock(
-            side_effect=lambda cid: (
-                SimpleNamespace(creator=username)
-                if history_platform_id == "webchat_thread" and cid == session_id
-                else None
-            )
-        ),
-    )
     await adapter.send_by_session(event.session, chain)
     message_id = store.get(part["id"])["message_id"]
     history = await database.get_platform_message_history_by_id(int(message_id))
@@ -176,7 +177,9 @@ async def test_reusing_view_preserves_source_and_uses_text_in_other_sessions(
     views, database, monkeypatch
 ):
     store, event, _, _ = views
-    adapter = webchat_adapter.WebChatAdapter({"id": "webchat"}, {}, asyncio.Queue())
+    adapter = webchat_adapter.WebChatAdapter(
+        {"id": "webchat"}, {}, asyncio.Queue(), db=database
+    )
     await core_views.emit_view(
         event, __name__, event.view_result(name="results", data={}, text="Results")
     )
@@ -284,7 +287,6 @@ def views(tmp_path, monkeypatch, database):
     monkeypatch.setitem(star_map, __name__, plugin)
     store = ViewStore(Path(database.db_path))
     monkeypatch.setattr(core_views, "view_store", store)
-    monkeypatch.setattr(webchat_adapter, "db_helper", database)
     monkeypatch.setattr(webchat_adapter, "view_store", store)
     monkeypatch.setattr(chat_routes, "view_store", store)
     monkeypatch.setattr("astrbot.core.pipeline.process_stage.stage.view_store", store)
@@ -297,7 +299,9 @@ def views(tmp_path, monkeypatch, database):
     message.message_str = "show"
     message.raw_message = ("alice", "session-1", {})
     message.session_id = "webchat!alice!session-1"
-    adapter = webchat_adapter.WebChatAdapter({"id": "webchat"}, {}, asyncio.Queue())
+    adapter = webchat_adapter.WebChatAdapter(
+        {"id": "webchat"}, {}, asyncio.Queue(), db=database
+    )
     event = adapter.create_event(message)
     event.send = AsyncMock()
     record = store.create(
@@ -691,32 +695,26 @@ def test_disabled_version_and_escaping_resources_rejected(views, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_routes_check_owner_source_and_declared_actions(views):
+async def test_routes_check_owner_source_and_declared_actions(views, database):
     store, _, plugin, record = views
+    await database.create_platform_session(creator="alice", session_id="session-1")
+    history = await database.insert_platform_message_history(
+        "webchat",
+        "session-1",
+        {"type": "bot", "message": [{"type": "view", "id": record["id"]}]},
+    )
     store.bind_message(
         record["id"],
-        "42",
+        str(history.id),
         platform_id="webchat",
         session_id="session-1",
         history_platform_id="webchat",
-    )
-    history = SimpleNamespace(
-        is_active=True,
-        platform_id="webchat",
-        user_id="session-1",
-        content={"message": [{"type": "view", "id": record["id"]}]},
-    )
-    session = SimpleNamespace(
-        creator="alice", session_id="session-1", platform_id="webchat", is_group=False
     )
     context = SimpleNamespace(
         get_config=lambda **_: {"plugin_set": ["*"]}, get_all_stars=lambda: [plugin]
     )
     service = object.__new__(ChatService)
-    service.db = SimpleNamespace(
-        get_platform_session_by_id=AsyncMock(return_value=session),
-        get_platform_message_history_by_id=AsyncMock(return_value=history),
-    )
+    service.db = database
     service.core_lifecycle = SimpleNamespace(
         plugin_manager=SimpleNamespace(context=context)
     )
@@ -789,7 +787,9 @@ async def test_routes_check_owner_source_and_declared_actions(views):
             "error"
         ] is None
         assert service.build_chat_stream.await_count == 1
-        history.is_active = False
+        async with database.write_transaction() as session:
+            history.is_active = False
+            session.add(history)
         assert (await client.get(url)).status_code == 404
 
         for code, message in (

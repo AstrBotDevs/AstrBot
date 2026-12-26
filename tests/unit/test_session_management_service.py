@@ -3,7 +3,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from astrbot.core import sp
 from astrbot.core.db.po import ConversationV3, UmoAlias, UmoSender
 from astrbot.dashboard.services.session_management_service import (
     SessionManagementService,
@@ -11,10 +10,11 @@ from astrbot.dashboard.services.session_management_service import (
 
 
 @pytest.mark.asyncio
-async def test_get_groups_preserves_legacy_preference_scope(monkeypatch):
+async def test_get_groups_preserves_legacy_preference_scope():
+    lifecycle = MagicMock()
     get_async = AsyncMock(return_value=None)
-    monkeypatch.setattr(sp, "get_async", get_async)
-    service = SessionManagementService(MagicMock(), MagicMock())
+    lifecycle.astrbot_config_mgr.sp.get_async = get_async
+    service = SessionManagementService(lifecycle, MagicMock())
 
     assert await service.get_groups() == {}
     get_async.assert_awaited_once_with(
@@ -26,10 +26,11 @@ async def test_get_groups_preserves_legacy_preference_scope(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_save_groups_preserves_legacy_preference_scope(monkeypatch):
+async def test_save_groups_preserves_legacy_preference_scope():
+    lifecycle = MagicMock()
     put_async = AsyncMock()
-    monkeypatch.setattr(sp, "put_async", put_async)
-    service = SessionManagementService(MagicMock(), MagicMock())
+    lifecycle.astrbot_config_mgr.sp.put_async = put_async
+    service = SessionManagementService(lifecycle, MagicMock())
     groups = {"group-id": {"name": "Group", "umos": []}}
 
     await service.save_groups(groups)

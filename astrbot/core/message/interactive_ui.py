@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from astrbot.core.message.components import InteractiveView
 from astrbot.core.message.message_event_result import MessageChain
-from astrbot.core.storage import db_helper
+from astrbot.core.utils.astrbot_path import get_astrbot_db_path
 
 if TYPE_CHECKING:
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
@@ -191,6 +191,8 @@ async def emit_view(event: AstrMessageEvent, module: str, result: ViewResult) ->
         module: Plugin module owning the handler.
         result: Named card creation result.
     """
+    if result.name is None:
+        raise ViewError("VIEW_UNAVAILABLE", "A new view requires a name.")
     _, spec = resolve_view_spec(module, result.name)
     if not event.platform_meta.support_ui_interaction:
         return
@@ -231,7 +233,7 @@ class ViewStore:
     @property
     def path(self) -> Path:
         """Use the host database unless a separate view store was requested."""
-        return self._path if self._path is not None else Path(db_helper.db_path)
+        return self._path if self._path is not None else Path(get_astrbot_db_path())
 
     @contextmanager
     def connect(self):

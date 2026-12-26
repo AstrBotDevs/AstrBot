@@ -121,7 +121,7 @@ def create_dashboard_asgi_app(
         backups=BackupService(db, core_lifecycle),
         chat=chat_service,
         chat_projects=ChatUIProjectService(db),
-        commands=CommandService(core_lifecycle.astrbot_config, core_lifecycle),
+        commands=CommandService(core_lifecycle.astrbot_config, db, core_lifecycle),
         conversations=ConversationService(db, core_lifecycle),
         cron=CronService(core_lifecycle),
         files=FileService(),

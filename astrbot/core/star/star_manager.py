@@ -39,7 +39,7 @@ from astrbot.core.resource_settings import (
     tool_ref,
     write_legacy_setting,
 )
-from astrbot.core.storage import db_helper, sp
+from astrbot.core.storage import sp
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_config_path,
     get_astrbot_path,
@@ -2002,7 +2002,7 @@ class PluginManager:
                 if deferred_snapshot is not None:
                     # Do not dispatch a newly registered command with its default settings.
                     metadata.activated = False
-                    await sync_command_configs(path)
+                    await sync_command_configs(self.context.get_db(), path)
                     metadata.activated = True
 
                 # 执行 initialize() 方法
@@ -2100,7 +2100,7 @@ class PluginManager:
         for handler in logging.root.handlers[:]:
             logging.root.removeHandler(handler)
         try:
-            await sync_command_configs()
+            await sync_command_configs(self.context.get_db())
         except Exception as e:
             logger.error(f"Failed to synchronize command configuration: {e!s}")
             logger.error(traceback.format_exc())
@@ -2142,12 +2142,13 @@ class PluginManager:
 
             try:
                 prefix = f"data.plugins.{root_dir_name}"
-                handlers = [
-                    cfg.handler_full_name
-                    for cfg in await db_helper.get_command_configs()
-                    if self._is_plugin_module_path(cfg.module_path, prefix)
-                ]
-                await db_helper.delete_command_configs(handlers)
+                async with self.context.get_db().write() as uow:
+                    handlers = [
+                        cfg.handler_full_name
+                        for cfg in await uow.commands.list_configs()
+                        if self._is_plugin_module_path(cfg.module_path, prefix)
+                    ]
+                    await uow.commands.delete_configs(handlers)
             except Exception as e:
                 logger.warning(
                     f"Failed to delete command settings for plugin {plugin_label}: {e!s}"

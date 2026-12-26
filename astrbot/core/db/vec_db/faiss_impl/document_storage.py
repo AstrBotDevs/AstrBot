@@ -1,15 +1,23 @@
 import json
-import os
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import ClassVar
 
-from sqlalchemy import Column, DateTime, Text, bindparam
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import Column, ColumnElement, DateTime, Text, bindparam, literal
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlmodel import Field, MetaData, SQLModel, col, func, select, text
 
 from astrbot.core import logger
+from astrbot.core.db.models.base import TableNameMixin
 from astrbot.core.knowledge_base.retrieval.tokenizer import (
     build_fts5_or_query,
     load_stopwords,
@@ -24,10 +32,10 @@ class BaseDocModel(SQLModel, table=False):
     metadata = MetaData()
 
 
-class Document(BaseDocModel, table=True):
+class Document(TableNameMixin, BaseDocModel, table=True):
     """SQLModel for documents table."""
 
-    __tablename__ = "documents"  # type: ignore
+    table_name: ClassVar[str] = "documents"
 
     id: int | None = Field(
         default=None,
@@ -41,17 +49,30 @@ class Document(BaseDocModel, table=True):
     created_at: datetime | None = Field(default=None, sa_type=DateTime)
     updated_at: datetime | None = Field(default=None, sa_type=DateTime)
 
+    @property
+    def row_id(self) -> int:
+        """Return the SQLite row ID required to keep the FTS index in sync."""
+        if self.id is None:
+            raise RuntimeError("Document has no row ID. Flush the session first.")
+        return self.id
+
+
+def _metadata_conditions(filters: Mapping[str, object]) -> list[ColumnElement[bool]]:
+    # Bind the JSON path too. A null filter must keep SQL equality semantics
+    # so a delete never matches every document that lacks the key.
+    return [
+        func.json_extract(col(Document.metadata_), f"$.{key}") == literal(value)
+        for key, value in filters.items()
+    ]
+
 
 class DocumentStorage:
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
         self.DATABASE_URL = f"sqlite+aiosqlite:///{db_path}"
         self.engine: AsyncEngine | None = None
-        self.async_session_maker: sessionmaker | None = None
-        self.sqlite_init_path = os.path.join(
-            os.path.dirname(__file__),
-            "sqlite_init.sql",
-        )
+        self.async_session_maker: async_sessionmaker[AsyncSession] | None = None
+        self.sqlite_init_path = str(Path(__file__).with_name("sqlite_init.sql"))
         self.fts5_available = False
         self._fts_contentless_delete = False
         self._fts_index_ready = False
@@ -60,7 +81,9 @@ class DocumentStorage:
     async def initialize(self) -> None:
         """Initialize the SQLite database and create the documents table if it doesn't exist."""
         await self.connect()
-        async with self.engine.begin() as conn:  # type: ignore
+        if self.engine is None:
+            raise RuntimeError("Document storage is not connected")
+        async with self.engine.begin() as conn:
             # Create tables using SQLModel
             await conn.run_sync(BaseDocModel.metadata.create_all)
 
@@ -89,8 +112,9 @@ class DocumentStorage:
                         "CREATE INDEX IF NOT EXISTS idx_documents_user_id ON documents(user_id)",
                     ),
                 )
-            except BaseException:
-                pass
+            except OperationalError as exc:
+                # Older databases can already have the generated columns.
+                logger.debug("Skipping optional document metadata indexes: %s", exc)
 
             await conn.execute(
                 text(
@@ -99,9 +123,8 @@ class DocumentStorage:
             )
 
             await self._initialize_fts5(conn)
-            await conn.commit()
 
-    async def _initialize_fts5(self, executor) -> None:
+    async def _initialize_fts5(self, executor: AsyncConnection | AsyncSession) -> None:
         try:
             await self._create_fts5_table(executor, if_not_exists=True)
 
@@ -134,7 +157,9 @@ class DocumentStorage:
                 f"falling back to in-memory BM25 sparse retrieval: {e}",
             )
 
-    async def _create_fts5_table(self, executor, if_not_exists: bool) -> None:
+    async def _create_fts5_table(
+        self, executor: AsyncConnection | AsyncSession, if_not_exists: bool
+    ) -> None:
         create_clause = (
             "CREATE VIRTUAL TABLE IF NOT EXISTS"
             if if_not_exists
@@ -168,7 +193,9 @@ class DocumentStorage:
                 ),
             )
 
-    async def _inspect_fts5_table(self, executor) -> tuple[bool, bool]:
+    async def _inspect_fts5_table(
+        self, executor: AsyncConnection | AsyncSession
+    ) -> tuple[bool, bool]:
         schema_result = await executor.execute(
             text(
                 """
@@ -205,16 +232,17 @@ class DocumentStorage:
                 echo=False,
                 future=True,
             )
-            self.async_session_maker = sessionmaker(
-                self.engine,  # type: ignore
-                class_=AsyncSession,
+            self.async_session_maker = async_sessionmaker(
+                self.engine,
                 expire_on_commit=False,
-            )  # type: ignore
+            )
 
     @asynccontextmanager
-    async def get_session(self):
+    async def get_session(self) -> AsyncIterator[AsyncSession]:
         """Context manager for database sessions."""
-        async with self.async_session_maker() as session:  # type: ignore
+        if self.async_session_maker is None:
+            raise RuntimeError("Document storage is not connected")
+        async with self.async_session_maker() as session:
             yield session
 
     @property
@@ -255,12 +283,7 @@ class DocumentStorage:
             return []
 
         async with self.get_session() as session:
-            query = select(Document)
-
-            for key, val in metadata_filters.items():
-                query = query.where(
-                    text(f"json_extract(metadata, '$.{key}') = :filter_{key}"),
-                ).params(**{f"filter_{key}": val})
+            query = select(Document).where(*_metadata_conditions(metadata_filters))
 
             if ids is not None and len(ids) > 0:
                 valid_ids = [int(i) for i in ids if i != -1]
@@ -298,8 +321,6 @@ class DocumentStorage:
             int: The integer ID of the inserted document.
 
         """
-        assert self.engine is not None, "Database connection is not initialized."
-
         async with self.get_session() as session, session.begin():
             document = Document(
                 id=integer_id,
@@ -310,10 +331,9 @@ class DocumentStorage:
                 updated_at=datetime.now(),
             )
             session.add(document)
-            await session.flush()  # Flush to get the ID
-            if document.id is not None:
-                await self._insert_fts_row(session, int(document.id), text)
-            return document.id  # type: ignore
+            await session.flush()
+            await self._insert_fts_rows_batch(session, [document])
+            return document.row_id
 
     async def insert_documents_batch(
         self,
@@ -332,12 +352,8 @@ class DocumentStorage:
             list[int]: List of integer IDs of the inserted documents.
 
         """
-        assert self.engine is not None, "Database connection is not initialized."
-
         async with self.get_session() as session, session.begin():
-            import json
-
-            documents = []
+            documents: list[Document] = []
             for doc_id, doc_text, metadata in zip(doc_ids, texts, metadatas):
                 document = Document(
                     doc_id=doc_id,
@@ -349,9 +365,9 @@ class DocumentStorage:
                 documents.append(document)
                 session.add(document)
 
-            await session.flush()  # Flush to get all IDs
-            await self._insert_fts_rows_batch(session, documents, texts)
-            return [doc.id for doc in documents]  # type: ignore
+            await session.flush()
+            await self._insert_fts_rows_batch(session, documents)
+            return [doc.row_id for doc in documents]
 
     async def delete_document_by_doc_id(self, doc_id: str) -> None:
         """Delete a document by its doc_id.
@@ -360,19 +376,16 @@ class DocumentStorage:
             doc_id (str): The doc_id of the document to delete.
 
         """
-        assert self.engine is not None, "Database connection is not initialized."
-
         async with self.get_session() as session, session.begin():
             query = select(Document).where(col(Document.doc_id) == doc_id)
             result = await session.execute(query)
             document = result.scalar_one_or_none()
 
             if document:
-                if document.id is not None:
-                    await self._delete_fts_row(session, int(document.id), document.text)
+                await self._delete_fts_rows_batch(session, [document])
                 await session.delete(document)
 
-    async def get_document_by_doc_id(self, doc_id: str):
+    async def get_document_by_doc_id(self, doc_id: str) -> dict | None:
         """Retrieve a document by its doc_id.
 
         Args:
@@ -382,8 +395,6 @@ class DocumentStorage:
             dict: The document data or None if not found.
 
         """
-        assert self.engine is not None, "Database connection is not initialized."
-
         async with self.get_session() as session:
             query = select(Document).where(col(Document.doc_id) == doc_id)
             result = await session.execute(query)
@@ -407,12 +418,7 @@ class DocumentStorage:
             return
 
         async with self.get_session() as session, session.begin():
-            query = select(Document)
-
-            for key, val in metadata_filters.items():
-                query = query.where(
-                    text(f"json_extract(metadata, '$.{key}') = :filter_{key}"),
-                ).params(**{f"filter_{key}": val})
+            query = select(Document).where(*_metadata_conditions(metadata_filters))
 
             result = await session.execute(query)
             documents = result.scalars().all()
@@ -439,10 +445,7 @@ class DocumentStorage:
             query = select(func.count(col(Document.id)))
 
             if metadata_filters:
-                for key, val in metadata_filters.items():
-                    query = query.where(
-                        text(f"json_extract(metadata, '$.{key}') = :filter_{key}"),
-                    ).params(**{f"filter_{key}": val})
+                query = query.where(*_metadata_conditions(metadata_filters))
 
             result = await session.execute(query)
             count = result.scalar_one_or_none()
@@ -454,8 +457,6 @@ class DocumentStorage:
             return False
         if self._fts_index_ready:
             return True
-
-        assert self.engine is not None, "Database connection is not initialized."
 
         async with self.get_session() as session:
             doc_count = await self._count_documents_in_session(session)
@@ -476,8 +477,6 @@ class DocumentStorage:
         if not self.fts5_available:
             return
 
-        assert self.engine is not None, "Database connection is not initialized."
-
         async with self.get_session() as session, session.begin():
             await session.execute(text(f"DROP TABLE IF EXISTS {FTS_TABLE_NAME}"))
             await self._initialize_fts5(session)
@@ -497,12 +496,8 @@ class DocumentStorage:
                 if not documents:
                     break
 
-                await self._insert_fts_rows_batch(
-                    session,
-                    documents,
-                    [doc.text for doc in documents],
-                )
-                last_id = int(documents[-1].id or last_id)
+                await self._insert_fts_rows_batch(session, documents)
+                last_id = documents[-1].row_id
 
         self._fts_index_ready = True
 
@@ -581,42 +576,20 @@ class DocumentStorage:
         count = result.scalar_one_or_none()
         return int(count or 0)
 
-    async def _insert_fts_row(
-        self,
-        session: AsyncSession,
-        rowid: int,
-        content: str,
-    ) -> None:
-        if not self.fts5_available:
-            return
-
-        search_text = to_fts5_search_text(content, self.stopwords)
-        await session.execute(
-            text(
-                f"""
-                INSERT INTO {FTS_TABLE_NAME}(rowid, search_text)
-                VALUES (:rowid, :search_text)
-                """,
-            ),
-            {"rowid": rowid, "search_text": search_text},
-        )
-
     async def _insert_fts_rows_batch(
         self,
         session: AsyncSession,
-        documents: list[Document],
-        contents: list[str],
+        documents: Sequence[Document],
     ) -> None:
         if not self.fts5_available:
             return
 
         fts_params = [
             {
-                "rowid": int(doc.id),
-                "search_text": to_fts5_search_text(content, self.stopwords),
+                "rowid": doc.row_id,
+                "search_text": to_fts5_search_text(doc.text, self.stopwords),
             }
-            for doc, content in zip(documents, contents)
-            if doc.id is not None
+            for doc in documents
         ]
         if not fts_params:
             return
@@ -629,68 +602,33 @@ class DocumentStorage:
                 """,
             ),
             fts_params,
-        )
-
-    async def _delete_fts_row(
-        self,
-        session: AsyncSession,
-        rowid: int,
-        content: str,
-    ) -> None:
-        if not self.fts5_available:
-            return
-
-        if self._fts_contentless_delete:
-            await session.execute(
-                text(f"DELETE FROM {FTS_TABLE_NAME} WHERE rowid = :rowid"),
-                {"rowid": rowid},
-            )
-            return
-
-        if not await self._fts_row_exists(session, rowid):
-            return
-
-        search_text = to_fts5_search_text(content, self.stopwords)
-        await session.execute(
-            text(
-                f"""
-                INSERT INTO {FTS_TABLE_NAME}({FTS_TABLE_NAME}, rowid, search_text)
-                VALUES ('delete', :rowid, :search_text)
-                """,
-            ),
-            {"rowid": rowid, "search_text": search_text},
         )
 
     async def _delete_fts_rows_batch(
         self,
         session: AsyncSession,
-        documents: list[Document],
+        documents: Sequence[Document],
     ) -> None:
-        if not self.fts5_available:
-            return
-
-        docs_with_ids = [doc for doc in documents if doc.id is not None]
-        if not docs_with_ids:
+        if not self.fts5_available or not documents:
             return
 
         if self._fts_contentless_delete:
             await session.execute(
                 text(f"DELETE FROM {FTS_TABLE_NAME} WHERE rowid = :rowid"),
-                [{"rowid": int(doc.id)} for doc in docs_with_ids if doc.id is not None],
+                [{"rowid": doc.row_id} for doc in documents],
             )
             return
 
         existing_rowids = await self._existing_fts_rowids(
-            session,
-            [int(doc.id) for doc in docs_with_ids if doc.id is not None],
+            session, [doc.row_id for doc in documents]
         )
         fts_params = [
             {
-                "rowid": int(doc.id),
+                "rowid": doc.row_id,
                 "search_text": to_fts5_search_text(doc.text, self.stopwords),
             }
-            for doc in docs_with_ids
-            if doc.id is not None and int(doc.id) in existing_rowids
+            for doc in documents
+            if doc.row_id in existing_rowids
         ]
         if not fts_params:
             return
@@ -704,13 +642,6 @@ class DocumentStorage:
             ),
             fts_params,
         )
-
-    async def _fts_row_exists(self, session: AsyncSession, rowid: int) -> bool:
-        result = await session.execute(
-            text(f"SELECT 1 FROM {FTS_TABLE_NAME} WHERE rowid = :rowid LIMIT 1"),
-            {"rowid": rowid},
-        )
-        return result.scalar_one_or_none() is not None
 
     async def _existing_fts_rowids(
         self,
@@ -735,8 +666,6 @@ class DocumentStorage:
             list: A list of user IDs.
 
         """
-        assert self.engine is not None, "Database connection is not initialized."
-
         async with self.get_session() as session:
             query = text(
                 "SELECT DISTINCT user_id FROM documents WHERE user_id IS NOT NULL",

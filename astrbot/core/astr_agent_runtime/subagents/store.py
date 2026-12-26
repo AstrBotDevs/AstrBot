@@ -10,11 +10,12 @@ from typing import TYPE_CHECKING
 
 from astrbot import logger
 from astrbot.core.agent.runtime import AgentPermissions, AgentRole, AgentSessionRef
+from astrbot.core.db.conversation import ConversationStore
 
 from .messages import format_agent_messages
 
 if TYPE_CHECKING:
-    from astrbot.core.db import BaseDatabase
+    from astrbot.core.db import Database
 
 
 @dataclass(frozen=True)
@@ -133,14 +134,17 @@ class AgentRecord:
 class SubAgentStore:
     """Persist sessions without holding event objects, tasks, runtimes, or private histories."""
 
-    def __init__(self, db: BaseDatabase) -> None:
+    def __init__(self, db: Database) -> None:
         self.db = db
+        self.conversations = ConversationStore(db)
         self.agents: dict[str, AgentRecord] = {}
         self._write_lock = asyncio.Lock()
 
     async def load(self) -> None:
         """Load session records without starting or replaying any agent execution."""
-        for row in await self.db.get_preferences(scope="subagent_session"):
+        async with self.db.read() as uow:
+            records = await uow.preferences.list_entries(scope="subagent_session")
+        for row in records:
             try:
                 data = row.value
                 scope = AgentScope(
@@ -189,6 +193,26 @@ class SubAgentStore:
             except (KeyError, TypeError, ValueError):
                 logger.exception("Unable to load agent session %s", row.key)
 
+    async def register(self, agent: AgentRecord, *, platform_id: str) -> None:
+        """Publish a new registration and its private history in one transaction.
+
+        Args:
+            agent: New session and its first accepted input.
+            platform_id: Origin platform for a native conversation.
+        """
+        async with self._write_lock:
+            async with self.db.write() as uow:
+                await uow.preferences.set(
+                    "subagent_session", agent.scope.umo, agent.agent_id, asdict(agent)
+                )
+                if agent.runtime == "astrbot":
+                    await uow.conversation_events.create(
+                        cid=agent.conversation_id,
+                        umo=agent.scope.umo,
+                        platform_id=platform_id,
+                    )
+            self.agents[agent.agent_id] = agent
+
     async def save(self, agent: AgentRecord) -> None:
         """Serialize the latest state while holding the write lock.
 
@@ -196,20 +220,26 @@ class SubAgentStore:
             agent: Session to insert or update.
         """
         async with self._write_lock:
-            await self.db.insert_preference_or_update(
-                "subagent_session", agent.scope.umo, agent.agent_id, asdict(agent)
-            )
+            async with self.db.write() as uow:
+                await uow.preferences.set(
+                    "subagent_session", agent.scope.umo, agent.agent_id, asdict(agent)
+                )
 
     async def remove(self, agent: AgentRecord) -> None:
-        """Remove a delegated session registration from memory and storage.
+        """Remove a delegated session and its private native history together.
 
         Args:
             agent: Session to remove from memory and persistent storage.
         """
         async with self._write_lock:
-            await self.db.remove_preference(
-                "subagent_session", agent.scope.umo, agent.agent_id
-            )
+            async with self.db.write() as uow:
+                if agent.runtime == "astrbot":
+                    await uow.conversation_events.delete(
+                        cid=agent.conversation_id, umo=agent.scope.umo
+                    )
+                await uow.preferences.remove(
+                    "subagent_session", agent.scope.umo, agent.agent_id
+                )
             self.agents.pop(agent.agent_id, None)
 
     def get(self, agent_id: str, scope: AgentScope) -> AgentRecord:

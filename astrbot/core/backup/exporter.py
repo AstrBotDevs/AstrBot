@@ -12,6 +12,7 @@ import shutil
 import tempfile
 import threading
 import zipfile
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from astrbot.core import logger
 from astrbot.core.config.default import VERSION
-from astrbot.core.db import BaseDatabase
+from astrbot.core.db.database import SQLAlchemyDatabase
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_backups_path,
     get_astrbot_data_path,
@@ -107,7 +108,7 @@ class AstrBotExporter:
 
     def __init__(
         self,
-        main_db: BaseDatabase,
+        main_db: SQLAlchemyDatabase,
         kb_manager: "KnowledgeBaseManager | None" = None,
         config_path: str = CMD_CONFIG_FILE_PATH,
     ) -> None:
@@ -119,7 +120,8 @@ class AstrBotExporter:
     async def export_all(
         self,
         output_dir: str | None = None,
-        progress_callback: Any | None = None,
+        progress_callback: Callable[[str, int, int, str], Awaitable[None]]
+        | None = None,
     ) -> str:
         """导出所有数据到 ZIP 文件
 
@@ -148,9 +150,7 @@ class AstrBotExporter:
             and raw_db_path != ":memory:"
             and not raw_db_path.startswith("file::memory:")
         ):
-            if getattr(self.main_db, "inited", True) is False and hasattr(
-                self.main_db, "initialize"
-            ):
+            if not self.main_db.inited:
                 await self.main_db.initialize()
             candidate = Path(raw_db_path)
             if candidate.is_file():
@@ -305,7 +305,7 @@ class AstrBotExporter:
                     progress_queue,
                     cancel_event,
                 )
-                if progress_queue is not None:
+                if progress_callback is not None and progress_queue is not None:
                     worker_fut.add_done_callback(
                         lambda _fut: progress_queue.put_nowait(None)
                     )
@@ -854,19 +854,16 @@ class AstrBotExporter:
             dir_stats = {}
         resolved_checksums = self._checksums if checksums is None else checksums
         if exported_kb_media_dirs is not None:
-            kb_ids = list(exported_kb_media_dirs.keys())
             kb_media_lookup = exported_kb_media_dirs
         else:
             kb_insts = self.kb_manager.kb_insts if self.kb_manager else {}
-            kb_ids = list(dict.fromkeys([*kb_insts.keys(), *(exported_kb_dirs or {})]))
             kb_media_lookup = {
-                kb_id: (
-                    Path(kb_insts[kb_id].kb_medias_dir)
-                    if kb_id in kb_insts
-                    else exported_kb_dirs[kb_id] / "medias" / kb_id  # type: ignore[index]
-                )
-                for kb_id in kb_ids
+                kb_id: Path(instance.kb_medias_dir)
+                for kb_id, instance in kb_insts.items()
             }
+            for kb_id, directory in (exported_kb_dirs or {}).items():
+                kb_media_lookup.setdefault(kb_id, directory / "medias" / kb_id)
+        kb_ids = list(kb_media_lookup)
         kb_document_tables = dict.fromkeys(kb_ids, "documents")
 
         # 收集附件文件列表

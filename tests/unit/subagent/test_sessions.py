@@ -257,12 +257,18 @@ async def test_failure_is_queryable_and_does_not_prevent_later_input(environment
 
 
 @pytest.mark.asyncio
-async def test_rejects_nested_delegation_and_failed_initial_persistence(environment):
+async def test_rejects_nested_delegation_and_failed_initial_persistence(
+    environment, monkeypatch
+):
     env = environment
     worker = replace(env.root, is_subagent=True)
     with pytest.raises(ValueError, match="cannot create"):
         await env.service.spawn(worker, [{"type": "plain", "text": "Nested"}])
-    env.db.insert_preference_or_update = AsyncMock(side_effect=OSError("Disk full"))
+    from astrbot.core.db.repositories.preferences import PreferenceRepository
+
+    monkeypatch.setattr(
+        PreferenceRepository, "set", AsyncMock(side_effect=OSError("Disk full"))
+    )
     with pytest.raises(OSError):
         await env.service.spawn(
             env.root, [{"type": "plain", "text": "Task"}], runtime="memory"

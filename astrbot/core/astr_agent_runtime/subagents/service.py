@@ -72,16 +72,12 @@ class SubAgentService:
                 agent.scope.umo, agent.scope.conversation_id
             )
             if conversation is None:
-                if agent.runtime == "astrbot":
-                    await context._db.conversation_store.delete(
-                        cid=agent.conversation_id, umo=agent.scope.umo
-                    )
                 await self.store.remove(agent)
                 continue
             if conversation.user_id != agent.scope.umo:
                 raise ValueError("Agent session belongs to another main conversation")
             if agent.runtime == "astrbot":
-                metadata = await context._db.conversation_store.get_metadata(
+                metadata = await self.store.conversations.get_metadata(
                     agent.conversation_id
                 )
                 if metadata is None or metadata.umo != agent.scope.umo:
@@ -216,35 +212,22 @@ class SubAgentService:
                 ],
                 next_turn_id=2,
             )
-            registered = False
             try:
                 if self._closing:
                     raise ValueError(
                         "Cannot open an agent while AstrBot is shutting down"
                     )
-                await self.store.save(agent)
-                registered = True
-                if runtime == "astrbot":
-                    # Publish the mapping first so main listings never see the child.
-                    await caller.context._db.conversation_store.create(
-                        cid=conversation_id,
-                        umo=caller.scope.umo,
-                        platform_id=caller.event.get_platform_id(),
-                    )
+                await self.store.register(
+                    agent, platform_id=caller.event.get_platform_id()
+                )
             except BaseException:
                 try:
                     await session.close()
-                    if registered:
-                        await caller.context._db.conversation_store.delete(
-                            cid=conversation_id, umo=caller.scope.umo
-                        )
-                        await self.store.remove(agent)
                 except Exception:
                     logger.exception(
                         "Unable to clean up an unregistered agent conversation"
                     )
                 raise
-            self.store.agents[agent.agent_id] = agent
             self._task_callers[(agent.agent_id, 1)] = caller
             self._schedule(agent, caller)
             return agent.describe()

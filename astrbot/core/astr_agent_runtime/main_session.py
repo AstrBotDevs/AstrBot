@@ -73,7 +73,7 @@ class MainAgentSession(NativeAgentSession):
         event = input.event
         context = self.runtime.context
         manager = context.conversation_manager
-        loaded = await manager.db.conversation_store.read_for_execution(self.id)
+        loaded = await manager.event_store.read_for_execution(self.id)
         if loaded is None:
             raise ValueError("The bound agent conversation no longer exists")
         conversation, snapshot = loaded

@@ -187,7 +187,7 @@ def _setup_conversation_for_build(conv_mgr, cid: str = "conv-id") -> MagicMock:
     conv_mgr.get_curr_conversation_id = AsyncMock(return_value=None)
     conv_mgr.new_conversation = AsyncMock(return_value=cid)
     conversation = _new_mock_conversation(cid=cid)
-    conv_mgr.db.get_conversation_by_id = AsyncMock(return_value=conversation)
+    conv_mgr.get_conversation_record = AsyncMock(return_value=conversation)
     return conversation
 
 
@@ -463,7 +463,7 @@ class TestGetSessionConv:
         """Test getting existing conversation."""
         conv_mgr = mock_context.conversation_manager
         conv_mgr.get_curr_conversation_id = AsyncMock(return_value="existing-conv-id")
-        conv_mgr.db.get_conversation_by_id = AsyncMock(return_value=mock_conversation)
+        conv_mgr.get_conversation_record = AsyncMock(return_value=mock_conversation)
 
         result = await request_build._get_session_conv(mock_event, mock_context)
 
@@ -471,7 +471,7 @@ class TestGetSessionConv:
         conv_mgr.get_curr_conversation_id.assert_called_once_with(
             mock_event.unified_msg_origin
         )
-        conv_mgr.db.get_conversation_by_id.assert_called_once_with(
+        conv_mgr.get_conversation_record.assert_called_once_with(
             "existing-conv-id"
         )
 
@@ -485,7 +485,7 @@ class TestGetSessionConv:
         mock_conversation.cid = "new-conv-id"
         mock_conversation.persona_id = None
         mock_conversation.history = "[]"
-        conv_mgr.db.get_conversation_by_id = AsyncMock(return_value=mock_conversation)
+        conv_mgr.get_conversation_record = AsyncMock(return_value=mock_conversation)
 
         result = await request_build._get_session_conv(mock_event, mock_context)
 
@@ -499,19 +499,19 @@ class TestGetSessionConv:
         """Test retrying conversation creation after failure."""
         conv_mgr = mock_context.conversation_manager
         conv_mgr.get_curr_conversation_id = AsyncMock(return_value="conv-id")
-        conv_mgr.db.get_conversation_by_id = AsyncMock(return_value=None)
+        conv_mgr.get_conversation_record = AsyncMock(return_value=None)
         conv_mgr.new_conversation = AsyncMock(return_value="retry-conv-id")
         mock_conversation = MagicMock(spec=Conversation)
         mock_conversation.cid = "retry-conv-id"
         mock_conversation.persona_id = None
         mock_conversation.history = "[]"
-        conv_mgr.db.get_conversation_by_id.side_effect = [None, mock_conversation]
+        conv_mgr.get_conversation_record.side_effect = [None, mock_conversation]
 
         result = await request_build._get_session_conv(mock_event, mock_context)
 
         assert result == mock_conversation
         assert conv_mgr.new_conversation.call_count == 1
-        assert conv_mgr.db.get_conversation_by_id.call_count == 2
+        assert conv_mgr.get_conversation_record.call_count == 2
 
     @pytest.mark.asyncio
     async def test_get_session_conv_failure(self, mock_event, mock_context):
@@ -519,7 +519,7 @@ class TestGetSessionConv:
         conv_mgr = mock_context.conversation_manager
         conv_mgr.get_curr_conversation_id = AsyncMock(return_value=None)
         conv_mgr.new_conversation = AsyncMock(return_value="new-conv-id")
-        conv_mgr.db.get_conversation_by_id = AsyncMock(return_value=None)
+        conv_mgr.get_conversation_record = AsyncMock(return_value=None)
 
         with pytest.raises(RuntimeError, match="无法创建新的对话。"):
             await request_build._get_session_conv(mock_event, mock_context)
@@ -1157,11 +1157,10 @@ class TestEnsurePersonaAndSkills:
 
     @pytest.mark.asyncio
     async def test_webchat_implicit_default_regression_with_real_persona_manager(
-        self, mock_event, mock_context
+        self, mock_event, mock_context, database
     ):
         """A seeded system default must not swallow the WebChat ChatUI prompt."""
         from astrbot.core import persona_mgr as pm
-        from astrbot.core.db.po import Persona
 
         conf = {
             "agent": {
@@ -1174,24 +1173,13 @@ class TestEnsurePersonaAndSkills:
         acm.default_conf = conf
         acm.get_conf.return_value = conf
 
-        db = MagicMock()
-        db.get_personas = AsyncMock(
-            return_value=[
-                Persona(
-                    persona_id="default",
-                    system_prompt="EDITED DEFAULT",
-                    begin_dialogs=[],
-                    tools=None,
-                    skills=None,
-                    custom_error_message=None,
-                    folder_id=None,
-                    sort_order=0,
-                )
-            ]
+        await database.insert_persona(
+            persona_id="default", system_prompt="EDITED DEFAULT"
         )
-        db.insert_persona = AsyncMock()
-        manager = pm.PersonaManager(db_helper=db, acm=acm)
+        manager = pm.PersonaManager(db_helper=database, acm=acm)
         await manager.initialize()
+        selected = manager.get_persona_v3_by_id("default")
+        assert selected is not None and selected["prompt"] == "EDITED DEFAULT"
         mock_context.persona_manager = manager
 
         mock_event.get_platform_name.return_value = "webchat"
@@ -2902,261 +2890,108 @@ class TestBuildMainAgent:
 
 
 class TestHandleWebchat:
-    """Tests for _handle_webchat function."""
+    """Exercise the title task against an isolated host database."""
 
     @pytest.mark.asyncio
-    async def test_handle_webchat_generates_title(self, mock_event):
-        """Test generating title for webchat session without display name."""
+    @pytest.mark.parametrize(
+        ("response", "expected"),
+        [
+            ("Machine Learning Introduction", "Machine Learning Introduction"),
+            ("  Python Programming Guide  ", "Python Programming Guide"),
+            ("<None>", None),
+            ("   ", None),
+            (None, None),
+        ],
+    )
+    async def test_handle_webchat_title(self, mock_event, database, response, expected):
         mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="What is machine learning?")
-        prov = MagicMock(spec=Provider)
-        llm_response = MagicMock()
-        llm_response.completion_text = "Machine Learning Introduction"
-        prov.text_chat = AsyncMock(return_value=llm_response)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            mock_db.update_platform_session = AsyncMock()
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        mock_db.get_platform_session_by_id.assert_called_once_with(
-            "webchat-session-123"
+        session = await database.create_platform_session(
+            creator="alice", session_id="webchat-session-123"
         )
-        mock_db.update_platform_session.assert_called_once_with(
-            session_id="webchat-session-123",
-            display_name="Machine Learning Introduction",
+        prov = MagicMock(spec=Provider)
+        prov.text_chat = AsyncMock(return_value=MagicMock(completion_text=response))
+
+        await webchat_build.generate_conversation_title(
+            mock_event, "What is machine learning?", prov, database
         )
 
+        prov.text_chat.assert_awaited_once()
+        saved = await database.get_platform_session_by_id(session.session_id)
+        assert saved.display_name == expected
+        if expected is None:
+            assert saved.updated_at == session.updated_at
+
     @pytest.mark.asyncio
-    async def test_handle_webchat_no_user_prompt(self, mock_event):
-        """Test that title generation is skipped when no user prompt."""
+    @pytest.mark.parametrize(
+        ("prompt", "existing", "missing"),
+        [
+            (None, None, False),
+            ("", None, False),
+            ("AI?", "Existing Title", False),
+            ("AI?", None, True),
+        ],
+    )
+    async def test_handle_webchat_skips_title(
+        self, mock_event, database, prompt, existing, missing
+    ):
         mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt=None)
-        prov = MagicMock(spec=Provider)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
+        if not missing:
+            await database.create_platform_session(
+                creator="alice", session_id="webchat-session-123", display_name=existing
             )
-
+        prov = MagicMock(spec=Provider)
+        await webchat_build.generate_conversation_title(
+            mock_event, prompt, prov, database
+        )
         prov.text_chat.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_handle_webchat_empty_user_prompt(self, mock_event):
-        """Test that title generation is skipped when user prompt is empty."""
+    @pytest.mark.parametrize("fails", [True, False])
+    async def test_handle_webchat_handles_provider_failure(
+        self, mock_event, database, fails
+    ):
         mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="")
+        session = await database.create_platform_session(
+            creator="alice", session_id="webchat-session-123"
+        )
         prov = MagicMock(spec=Provider)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        prov.text_chat.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_session_already_has_display_name(self, mock_event):
-        """Test that title generation is skipped when session already has display name."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="What is AI?")
-        prov = MagicMock(spec=Provider)
-
-        mock_session = MagicMock()
-        mock_session.display_name = "Existing Title"
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        prov.text_chat.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_no_session_found(self, mock_event):
-        """Test that title generation is skipped when session is not found."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="What is AI?")
-        prov = MagicMock(spec=Provider)
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=None)
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        prov.text_chat.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_llm_returns_none_title(self, mock_event):
-        """Test that title is not updated when LLM returns <None>."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="hi")
-        prov = MagicMock(spec=Provider)
-        llm_response = MagicMock()
-        llm_response.completion_text = "<None>"
-        prov.text_chat = AsyncMock(return_value=llm_response)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            mock_db.update_platform_session = AsyncMock()
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        mock_db.update_platform_session.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_llm_returns_empty_title(self, mock_event):
-        """Test that title is not updated when LLM returns empty string."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="hello")
-        prov = MagicMock(spec=Provider)
-        llm_response = MagicMock()
-        llm_response.completion_text = "   "
-        prov.text_chat = AsyncMock(return_value=llm_response)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            mock_db.update_platform_session = AsyncMock()
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        mock_db.update_platform_session.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_llm_returns_none_response(self, mock_event):
-        """Test handling when LLM returns None response."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="test question")
-        prov = MagicMock(spec=Provider)
-        prov.text_chat = AsyncMock(return_value=None)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            mock_db.update_platform_session = AsyncMock()
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        mock_db.update_platform_session.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_llm_returns_no_completion_text(self, mock_event):
-        """Test handling when LLM response has no completion_text."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="test question")
-        prov = MagicMock(spec=Provider)
-        llm_response = MagicMock()
-        llm_response.completion_text = None
-        prov.text_chat = AsyncMock(return_value=llm_response)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            mock_db.update_platform_session = AsyncMock()
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        mock_db.update_platform_session.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_strips_title_whitespace(self, mock_event):
-        """Test that generated title has whitespace stripped."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="What is Python?")
-        prov = MagicMock(spec=Provider)
-        llm_response = MagicMock()
-        llm_response.completion_text = "  Python Programming Guide  "
-        prov.text_chat = AsyncMock(return_value=llm_response)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            mock_db.update_platform_session = AsyncMock()
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        mock_db.update_platform_session.assert_called_once_with(
-            session_id="webchat-session-123",
-            display_name="Python Programming Guide",
+        prov.text_chat = AsyncMock(
+            side_effect=RuntimeError("provider failed") if fails else None,
+            return_value=None,
         )
 
-    @pytest.mark.asyncio
-    async def test_handle_webchat_provider_exception_is_handled(self, mock_event):
-        """Test that provider exception during title generation is handled."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="What is Python?")
-        prov = MagicMock(spec=Provider)
-        prov.text_chat = AsyncMock(side_effect=RuntimeError("provider failed"))
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with (
-            patch("astrbot.core.storage.db_helper") as mock_db,
-            patch(
-                "astrbot.core.pipeline.process_stage.method.agent_sub_stages.webchat.logger"
-            ) as mock_logger,
-        ):
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            mock_db.update_platform_session = AsyncMock()
-
+        with patch.object(webchat_build, "logger") as mock_logger:
             await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
+                mock_event, "What is Python?", prov, database
             )
+        if fails:
+            mock_logger.exception.assert_called_once()
+        saved = await database.get_platform_session_by_id(session.session_id)
+        assert saved.display_name is None
+        assert saved.updated_at == session.updated_at
 
-        mock_logger.exception.assert_called_once()
-        mock_db.update_platform_session.assert_not_called()
+    @pytest.mark.asyncio
+    async def test_generated_title_preserves_concurrent_rename(
+        self, mock_event, database
+    ):
+        mock_event.session_id = "platform!webchat-session-123"
+        session = await database.create_platform_session(
+            creator="alice", session_id="webchat-session-123"
+        )
+
+        async def rename_during_generation(**kwargs):
+            await database.update_platform_session(
+                session.session_id, display_name="Mine"
+            )
+            return MagicMock(completion_text="Generated")
+
+        prov = MagicMock(spec=Provider)
+        prov.text_chat = rename_during_generation
+        await webchat_build.generate_conversation_title(
+            mock_event, "Hello", prov, database
+        )
+        saved = await database.get_platform_session_by_id(session.session_id)
+        assert saved.display_name == "Mine"
 
 
 class TestApplyLlmSafetyMode:
@@ -3757,7 +3592,7 @@ async def test_wakeup_collects_current_conversation_without_an_explicit_request(
     conversation = SimpleNamespace(cid="conversation", history=json.dumps(history), content=history)
     manager = SimpleNamespace(
         get_curr_conversation_id=AsyncMock(return_value="conversation"),
-        db=SimpleNamespace(get_conversation_by_id=AsyncMock(return_value=conversation)),
+        get_conversation_record=AsyncMock(return_value=conversation),
         to_legacy_conversation=lambda record: record,
     )
     context = SimpleNamespace(conversation_manager=manager)
@@ -3784,4 +3619,4 @@ async def test_wakeup_collects_current_conversation_without_an_explicit_request(
     assert request.contexts == history
     assert request.session_id == event.unified_msg_origin
     manager.get_curr_conversation_id.assert_awaited_once_with(event.unified_msg_origin)
-    manager.db.get_conversation_by_id.assert_awaited_once_with("conversation")
+    manager.get_conversation_record.assert_awaited_once_with("conversation")

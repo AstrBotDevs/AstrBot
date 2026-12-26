@@ -1,6 +1,5 @@
 import asyncio
 import json
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -8,31 +7,30 @@ import pytest
 from starlette.websockets import WebSocketDisconnect
 
 from astrbot.core.platform.sources.webchat.webchat_queue_mgr import webchat_queue_mgr
+from astrbot.core.platform_message_history_mgr import PlatformMessageHistoryManager
 from astrbot.dashboard.services.chat_service import ChatService, ChatServiceError
 from astrbot.dashboard.services.live_chat_service import LiveChatService
 
 
-def _service() -> LiveChatService:
+@pytest.fixture
+def service(database, monkeypatch, tmp_path) -> LiveChatService:
+    monkeypatch.setattr(
+        "astrbot.dashboard.services.chat_service.get_astrbot_data_path",
+        lambda: str(tmp_path),
+    )
     core_lifecycle = SimpleNamespace(
         astrbot_config={"dashboard": {"jwt_secret": "test-secret"}},
         plugin_manager=SimpleNamespace(),
         conversation_manager=Mock(),
         umop_config_router=Mock(),
-        platform_message_history_manager=SimpleNamespace(),
+        platform_message_history_manager=PlatformMessageHistoryManager(database),
     )
-    db = SimpleNamespace(
-        get_platform_session_by_id=AsyncMock(
-            return_value=SimpleNamespace(creator="alice")
-        ),
-        get_attachment_by_id=AsyncMock(),
-    )
-    chat_service = ChatService(db, core_lifecycle)
-    return LiveChatService(db, core_lifecycle, chat_service)
+    chat_service = ChatService(database, core_lifecycle)
+    return LiveChatService(database, core_lifecycle, chat_service)
 
 
 @pytest.mark.asyncio
-async def test_run_websocket_session_closes_when_token_is_missing():
-    service = _service()
+async def test_run_websocket_session_closes_when_token_is_missing(service):
     closed: list[tuple[int, str]] = []
 
     async def close(code: int, reason: str) -> None:
@@ -57,8 +55,9 @@ async def test_run_websocket_session_closes_when_token_is_missing():
 
 
 @pytest.mark.asyncio
-async def test_run_websocket_session_routes_messages_and_cleans_session(monkeypatch):
-    service = _service()
+async def test_run_websocket_session_routes_messages_and_cleans_session(
+    service, monkeypatch
+):
     messages = iter(
         [
             {"ct": "chat", "t": "bind", "session_id": "chat-session"},
@@ -107,9 +106,9 @@ async def test_run_websocket_session_routes_messages_and_cleans_session(monkeypa
 
 @pytest.mark.asyncio
 async def test_run_websocket_session_handles_disconnect_without_error_log(
+    service,
     monkeypatch,
 ):
-    service = _service()
     messages = iter([{"ct": "chat", "t": "bind", "session_id": "chat-session"}])
     routed: list[dict] = []
 
@@ -159,9 +158,9 @@ async def test_run_websocket_session_handles_disconnect_without_error_log(
 
 @pytest.mark.asyncio
 async def test_run_websocket_session_multiplexes_chat_requests_by_default(
+    service,
     monkeypatch,
 ):
-    service = _service()
     started = asyncio.Event()
     started_requests: list[str] = []
     messages = iter(
@@ -217,8 +216,7 @@ async def test_run_websocket_session_multiplexes_chat_requests_by_default(
 
 
 @pytest.mark.asyncio
-async def test_handle_chat_interrupt_without_message_id_targets_all_requests():
-    service = _service()
+async def test_handle_chat_interrupt_without_message_id_targets_all_requests(service):
     session = service.create_session("alice")
     sent: list[dict] = []
     tasks = {
@@ -251,15 +249,11 @@ async def test_handle_chat_interrupt_without_message_id_targets_all_requests():
 
 
 @pytest.mark.asyncio
-async def test_handle_chat_message_scopes_events_to_request_by_default():
-    service = _service()
+async def test_handle_chat_message_scopes_events_to_request_by_default(service):
     session = service.create_session("alice")
     session_id = "multiplexed-chat-session"
     message_id = "request-1"
     sent: list[dict] = []
-    service.platform_history_mgr.insert = AsyncMock(
-        return_value=SimpleNamespace(id=1, created_at=datetime.now(UTC))
-    )
     service.build_chat_message_parts = AsyncMock(
         return_value=[{"type": "plain", "text": "hello"}]
     )
@@ -312,24 +306,12 @@ async def test_handle_chat_message_scopes_events_to_request_by_default():
 @pytest.mark.parametrize("resume_before_completion", [True, False])
 @pytest.mark.parametrize("disconnect_on_send", [True, False])
 async def test_websocket_refresh_preserves_run_and_final_history(
-    monkeypatch, resume_before_completion, disconnect_on_send
+    service, monkeypatch, resume_before_completion, disconnect_on_send
 ):
-    service = _service()
     chat = service.chat_service
     session_id = "refresh-during-tool"
     tool_seen = asyncio.Event()
     sent = []
-    records = []
-
-    async def insert(**record):
-        records.append(record)
-        return SimpleNamespace(id=len(records), created_at=datetime.now(UTC))
-
-    async def update(message_id, *, content):
-        records[message_id - 1]["content"] = content
-
-    service.platform_history_mgr.insert = insert
-    service.platform_history_mgr.update = update
     monkeypatch.setattr(service, "authenticate_token", lambda _token: "alice")
     request_sent = False
 
@@ -412,7 +394,12 @@ async def test_websocket_refresh_preserves_run_and_final_history(
             resumed = await chat.build_chat_run_stream("alice", run.run_id)
             snapshot = json.loads((await anext(resumed)).removeprefix("data: "))
             assert snapshot["type"] == "run_snapshot"
-            assert snapshot["data"]["turn_id"] == records[0]["turn_id"]
+            async with chat.db.read() as uow:
+                records = await uow.message_history.list_messages("webchat", session_id)
+            (user_record,) = [
+                record for record in records if record.sender_id == "alice"
+            ]
+            assert snapshot["data"]["turn_id"] == user_record.turn_id
 
         for payload in [
             {
@@ -441,8 +428,12 @@ async def test_websocket_refresh_preserves_run_and_final_history(
         else:
             with pytest.raises(ChatServiceError):
                 await chat.build_chat_run_stream("alice", run.run_id)
-        (bot_record,) = [record for record in records if record["sender_id"] == "bot"]
-        bot_parts = bot_record["content"]["message"]
+        async with chat.db.read() as uow:
+            records = await uow.message_history.list_messages("webchat", session_id)
+        assert [record.sender_id for record in records] == ["bot", "alice"]
+        bot_record, user_record = records
+        assert bot_record.turn_id == user_record.turn_id
+        bot_parts = bot_record.content["message"]
         assert {"type": "plain", "text": "Final answer after refresh"} in bot_parts
         tool = next(part for part in bot_parts if part["type"] == "tool_call")
         assert tool["tool_calls"][0]["result"] == "tool finished"

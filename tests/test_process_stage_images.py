@@ -191,7 +191,7 @@ def harness(tmp_path, monkeypatch):
     context.conversation_manager.get_conversation = AsyncMock(
         side_effect=get_conversation, return_value=conversation
     )
-    context.conversation_manager.db.get_conversation_by_id = AsyncMock(
+    context.conversation_manager.get_conversation_record = AsyncMock(
         side_effect=lambda cid: SimpleNamespace(
             **{
                 **vars(conversation),
@@ -205,14 +205,14 @@ def harness(tmp_path, monkeypatch):
     )
 
     async def read_metadata(cid):
-        record = await context.conversation_manager.db.get_conversation_by_id(cid)
+        record = await context.conversation_manager.get_conversation_record(cid)
         record.umo = record.user_id
         return record
 
     async def read_execution(cid):
         return await read_metadata(cid), None
 
-    context.conversation_manager.db.conversation_store = SimpleNamespace(
+    context.conversation_manager.event_store = SimpleNamespace(
         get_metadata=AsyncMock(side_effect=read_metadata),
         read_for_execution=AsyncMock(side_effect=read_execution),
     )

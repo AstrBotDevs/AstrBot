@@ -18,8 +18,7 @@ from astrbot.core import logger
 from astrbot.core.backup.exporter import AstrBotExporter
 from astrbot.core.backup.importer import AstrBotImporter
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
-from astrbot.core.db import BaseDatabase
-from astrbot.core.storage import sp
+from astrbot.core.db.database import SQLAlchemyDatabase
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_backups_path,
     get_astrbot_data_path,
@@ -68,7 +67,7 @@ def generate_unique_filename(original_filename: str) -> str:
 class BackupService:
     def __init__(
         self,
-        db: BaseDatabase,
+        db: SQLAlchemyDatabase,
         core_lifecycle: AstrBotCoreLifecycle,
     ) -> None:
         self.db = db
@@ -221,7 +220,7 @@ class BackupService:
                 continue
             except Exception as exc:
                 logger.debug(f"Failed to read backup manifest: {exc}")
-                manifest = None
+                continue
 
             if manifest is None:
                 logger.debug(f"跳过无效备份文件: {filename}")
@@ -261,8 +260,8 @@ class BackupService:
     async def background_export_task(self, task_id: str) -> None:
         try:
             self._update_progress(task_id, status="processing", message="正在初始化...")
-            if sp.db_helper is self.db:
-                await sp.flush()
+            preferences = self.core_lifecycle.preferences
+            await preferences.flush()
             kb_manager = getattr(self.core_lifecycle, "kb_manager", None)
             exporter = AstrBotExporter(
                 main_db=self.db,
@@ -499,8 +498,8 @@ class BackupService:
     async def background_import_task(self, task_id: str, zip_path: str) -> None:
         try:
             self._update_progress(task_id, status="processing", message="正在初始化...")
-            if sp.db_helper is self.db:
-                await sp.flush()
+            preferences = self.core_lifecycle.preferences
+            await preferences.flush()
             kb_manager = getattr(self.core_lifecycle, "kb_manager", None)
             importer = AstrBotImporter(
                 main_db=self.db,
@@ -511,9 +510,7 @@ class BackupService:
                 zip_path=zip_path,
                 mode="replace",
                 progress_callback=self._make_progress_callback(task_id),
-                on_main_db_imported=(
-                    sp.invalidate_cache if sp.db_helper is self.db else None
-                ),
+                on_main_db_imported=preferences.invalidate_cache,
             )
 
             if result.success:

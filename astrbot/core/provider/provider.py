@@ -4,8 +4,8 @@ import hashlib
 import inspect
 import json
 import os
-from collections.abc import AsyncGenerator, Mapping
-from typing import Any, Literal, TypeAlias, Union
+from collections.abc import AsyncGenerator, Callable, Mapping
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias, Union
 from urllib.parse import urlsplit, urlunsplit
 
 from astrbot.core.agent.message import ContentPart, Message
@@ -23,6 +23,9 @@ from astrbot.core.provider.entities import (
 from astrbot.core.provider.headers import build_provider_headers
 from astrbot.core.provider.register import provider_cls_map
 from astrbot.core.utils.astrbot_path import get_astrbot_path
+
+if TYPE_CHECKING:
+    from astrbot.core.db.models import ChatRequestStat
 
 Providers: TypeAlias = Union[
     "Provider",
@@ -192,6 +195,9 @@ class AbstractProvider(abc.ABC):
 
 class Provider(AbstractProvider):
     """Chat Provider"""
+
+    record_usage: Callable[["ChatRequestStat"], None] | None = None
+    """Report a completed attempt to the host that owns this provider."""
 
     def __init__(
         self,

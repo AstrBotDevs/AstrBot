@@ -223,7 +223,7 @@ class AstrAgentRuntime(AgentRuntime):
         if select_current:
             session_id = await manager.get_curr_conversation_id(umo)
         if conversation is None and session_id is not None:
-            conversation = await manager.db.conversation_store.get_metadata(session_id)
+            conversation = await manager.event_store.get_metadata(session_id)
         if conversation is None and select_current:
             # Only first creation needs serialization; recheck after acquiring the
             # lock so concurrent first messages cannot create competing sessions.
@@ -232,7 +232,7 @@ class AstrAgentRuntime(AgentRuntime):
                     raise ValueError("AstrBot agent runtime is closed")
                 session_id = await manager.get_curr_conversation_id(umo)
                 conversation = (
-                    await manager.db.conversation_store.get_metadata(session_id)
+                    await manager.event_store.get_metadata(session_id)
                     if session_id is not None
                     else None
                 )
@@ -241,9 +241,7 @@ class AstrAgentRuntime(AgentRuntime):
                         umo,
                         platform_id=input.event.get_platform_id() if input else None,
                     )
-                    conversation = await manager.db.conversation_store.get_metadata(
-                        session_id
-                    )
+                    conversation = await manager.event_store.get_metadata(session_id)
         if (
             session_id is None
             or conversation is None

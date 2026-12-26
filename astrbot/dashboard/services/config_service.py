@@ -26,7 +26,7 @@ from astrbot.core.config.default import (
 )
 from astrbot.core.config.i18n_utils import ConfigMetadataI18n
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
-from astrbot.core.db import BaseDatabase
+from astrbot.core.db import Database
 from astrbot.core.platform.register import platform_cls_map, platform_registry
 from astrbot.core.provider.register import provider_registry
 from astrbot.core.star.star import star_registry
@@ -661,7 +661,7 @@ class ConfigProfileService:
     def __init__(
         self,
         core_lifecycle: AstrBotCoreLifecycle,
-        db: BaseDatabase | None = None,
+        db: Database | None = None,
         *,
         runtime: dict,
     ) -> None:

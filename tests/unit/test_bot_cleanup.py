@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from sqlmodel import select
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import select, text
 
 from astrbot.core.conversation_mgr import ConversationManager
 from astrbot.core.cron.manager import CronJobManager
@@ -45,7 +46,6 @@ async def test_cleanup_is_selective_and_matches_exact_platform(
 ):
     """Keep case variants, wildcard-like IDs, shared resources and other bots."""
     preferences = SharedPreferences(temp_db)
-    monkeypatch.setattr(bot_cleanup_service, "sp", preferences)
     trace_store = SimpleNamespace(
         clear_history=lambda **kwargs: trace_calls.append(kwargs)
     )
@@ -55,6 +55,7 @@ async def test_cleanup_is_selective_and_matches_exact_platform(
     ids = [bot_id, "BOT_%", "bot_ab", "bot_%-other"]
     core = SimpleNamespace(
         db=temp_db,
+        preferences=preferences,
         cron_manager=CronJobManager(temp_db),
         conversation_manager=ConversationManager(temp_db),
         umop_config_router=UmopConfigRouter(preferences),
@@ -98,7 +99,9 @@ async def test_cleanup_is_selective_and_matches_exact_platform(
                 ]
             )
             await preferences.session_put(
-                umo, "config_binding", {"profile_id": None, "overrides": {"provider_settings.enable": False}}
+                umo,
+                "config_binding",
+                {"profile_id": None, "overrides": {"provider_settings.enable": False}},
             )
             await preferences.session_put(umo, "session_variables", {"name": platform})
             await preferences.session_put(umo, "sel_conv_id", platform)
@@ -147,7 +150,12 @@ async def test_cleanup_is_selective_and_matches_exact_platform(
             rules_removed = selected and "custom_rules" in targets
             prefs_removed = selected and "preferences" in targets
             assert await preferences.session_get(umo, "config_binding") == (
-                None if rules_removed else {"profile_id": None, "overrides": {"provider_settings.enable": False}}
+                None
+                if rules_removed
+                else {
+                    "profile_id": None,
+                    "overrides": {"provider_settings.enable": False},
+                }
             )
             assert await preferences.session_get(umo, "session_variables") == (
                 None if prefs_removed else {"name": platform}
@@ -185,6 +193,40 @@ async def test_cleanup_is_selective_and_matches_exact_platform(
         assert reloaded_router.umop_to_conf_id == expected_routes
         assert await preferences.global_get("umop_config_routing") is None
         assert trace_calls == ([{"platform_id": bot_id}] if "traces" in targets else [])
+    finally:
+        await preferences.close()
+
+
+@pytest.mark.asyncio
+async def test_failed_cleanup_keeps_selected_conversation_and_its_history(temp_db):
+    """Keep durable selections and live caches if the history delete fails."""
+    preferences = SharedPreferences(temp_db)
+    manager = ConversationManager(temp_db, preferences=preferences)
+    notify = Mock()
+    manager.on_platform_conversations_deleted = notify
+    core = Mock(db=temp_db, preferences=preferences, conversation_manager=manager)
+    umo = "test:GroupMessage:room"
+    try:
+        cid = await manager.new_conversation(umo)
+        await preferences.session_put(umo, "sel_conv_id", cid)
+        async with temp_db.write_transaction() as session:
+            await session.execute(
+                text("""
+                CREATE TRIGGER reject_cleanup BEFORE DELETE ON conversations_v3
+                BEGIN
+                    SELECT RAISE(ABORT, 'blocked cleanup');
+                END
+            """)
+            )
+        with pytest.raises(IntegrityError, match="blocked cleanup"):
+            await delete_bot_data(core, "test", {"conversations"})
+
+        assert manager.session_conversations[umo] == cid
+        assert await preferences.session_get(umo, "sel_conv_id") == cid
+        assert await ConversationManager(temp_db).get_curr_conversation_id(umo) == cid
+        assert await temp_db.get_conversation_by_id(cid) is not None
+        assert await temp_db.conversation_store.events(cid)
+        notify.assert_not_called()
     finally:
         await preferences.close()
 

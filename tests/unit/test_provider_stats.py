@@ -6,12 +6,12 @@ import httpx
 import pytest
 from openai.types.chat.chat_completion import ChatCompletion
 from sqlalchemy import event
-from sqlmodel import select
+from sqlmodel import col, select
 
 from astrbot.core.db import chat_usage_writer
 from astrbot.core.db.po import ChatRequestStat
 from astrbot.core.pipeline.process_stage.method import star_request
-from astrbot.core.provider.sources import chat_request, request_retry
+from astrbot.core.provider.sources import request_retry
 from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import EventType
@@ -22,11 +22,11 @@ from astrbot.dashboard.services.stat_service import StatService
 async def test_direct_plugin_chat_counts_each_attempt_and_keeps_historical_tokens(
     temp_db,
     monkeypatch,
+    astrbot_config,
 ):
-    monkeypatch.setattr(chat_request, "db_helper", temp_db)
     monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
     monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
-    service = StatService(temp_db, MagicMock(), {}, demo_mode=False)
+    service = StatService(temp_db, MagicMock(), astrbot_config, demo_mode=False)
     assert (await service.get_provider_token_stats(1))["range_cache_hit_rate"] is None
     with pytest.warns(DeprecationWarning, match="insert_provider_stat"):
         await temp_db.insert_provider_stat(
@@ -38,6 +38,7 @@ async def test_direct_plugin_chat_counts_each_attempt_and_keeps_historical_token
         {"id": "test-provider", "key": ["test-key"], "model": "default-model"},
         {},
     )
+    provider.record_usage = temp_db.chat_usage_writer.enqueue
     completion = ChatCompletion.model_validate(
         {
             "id": "completion",
@@ -96,7 +97,7 @@ async def test_direct_plugin_chat_counts_each_attempt_and_keeps_historical_token
         rows = (
             (
                 await session.execute(
-                    select(ChatRequestStat).order_by(ChatRequestStat.id)
+                    select(ChatRequestStat).order_by(col(ChatRequestStat.id))
                 )
             )
             .scalars()
@@ -153,6 +154,6 @@ async def test_usage_queue_batches_writes_and_drains_on_close(temp_db, monkeypat
     assert batch_sizes == [2, 1]
     async with temp_db.get_db() as session:
         result = await session.execute(
-            select(ChatRequestStat.token_output).order_by(ChatRequestStat.id)
+            select(ChatRequestStat.token_output).order_by(col(ChatRequestStat.id))
         )
         assert result.scalars().all() == [0, 1, 2]

@@ -224,10 +224,15 @@ async def run_chat_view_action(
             "_api_key_allow_admin_role": auth.via != "api_key"
             or "chat:admin" in auth.scopes,
         }
-        if record["history_platform_id"] == "webchat_thread":
-            thread = await service.db.get_webchat_thread_by_id(record["session_id"])
-            post_data["_thread_selected_text"] = thread.selected_text
         try:
+            if record["history_platform_id"] == "webchat_thread":
+                async with service.db.read() as uow:
+                    thread = await uow.webchat_threads.get(record["session_id"])
+                if thread is None or thread.creator != auth.username:
+                    raise ViewError(
+                        "VIEW_UNAVAILABLE", "The source thread is unavailable."
+                    )
+                post_data["_thread_selected_text"] = thread.selected_text
             stream = await service.build_chat_stream(
                 auth.username,
                 post_data,
@@ -251,7 +256,7 @@ async def run_chat_view_action(
             headers={"Cache-Control": "no-cache"},
         )
     except ViewError as exc:
-        response = {
+        response: dict[str, object] = {
             "code": exc.code,
             "message": VIEW_ERROR_MESSAGES.get(
                 exc.code, "The view request could not be completed."

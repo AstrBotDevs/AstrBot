@@ -27,20 +27,13 @@ class _StubChunk:
 
 
 @pytest.fixture
-def service(monkeypatch, tmp_path):
+def service(monkeypatch, tmp_path, database):
     monkeypatch.setattr(
         "astrbot.dashboard.services.chat_service.get_astrbot_data_path",
         lambda: str(tmp_path),
     )
-    db = SimpleNamespace(inserted=None)
-
-    async def insert_attachment(path, type, mime_type):
-        db.inserted = {"path": path, "type": type, "mime_type": mime_type}
-        return SimpleNamespace(attachment_id="att-1", path=path)
-
-    db.insert_attachment = insert_attachment
     svc = ChatService(
-        db,
+        database,
         SimpleNamespace(
             conversation_manager=None,
             platform_message_history_manager=None,
@@ -105,10 +98,11 @@ class TestChatChunkedUpload:
 
         result = await service.upload_complete({"upload_id": upload_id}, owner="alice")
 
-        assert result["attachment_id"] == "att-1"
+        attachment = await service.db.get_attachment_by_id(result["attachment_id"])
+        assert attachment.attachment_id == result["attachment_id"]
         assert result["type"] == "file"
-        assert service.db.inserted["mime_type"] == "text/plain"
-        merged = Path(service.db.inserted["path"])
+        assert attachment.mime_type == "text/plain"
+        merged = Path(attachment.path)
         assert merged.read_bytes() == part0 + part1
         # Session, chunk dir and the temp merge file are all gone.
         assert not service.chunked_uploads.sessions

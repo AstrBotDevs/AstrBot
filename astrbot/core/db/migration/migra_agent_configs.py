@@ -13,10 +13,10 @@ from astrbot.core.config.agent import normalize_agent
 
 if TYPE_CHECKING:
     from astrbot.core.config.astrbot_config import AstrBotConfig
-    from astrbot.core.db import BaseDatabase
+    from astrbot.core.db import Database
 
 
-async def migrate_agent_configs(db: BaseDatabase, configs: list[AstrBotConfig]) -> None:
+async def migrate_agent_configs(db: Database, configs: list[AstrBotConfig]) -> None:
     """Import staged legacy agents after all configuration profiles are migrated.
 
     Args:

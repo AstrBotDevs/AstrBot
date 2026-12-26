@@ -345,7 +345,6 @@ class TestAstrBotCoreLifecycleInitialize:
 
         # Mock all the dependencies
         mock_db.initialize = AsyncMock()
-        mock_db.get_preferences = AsyncMock(return_value=[])
         mock_html_renderer = MagicMock()
         mock_html_renderer.initialize = AsyncMock()
 
@@ -354,6 +353,9 @@ class TestAstrBotCoreLifecycleInitialize:
 
         mock_astrbot_config_mgr = MagicMock()
         mock_astrbot_config_mgr.initialize = AsyncMock()
+        mock_astrbot_config_mgr.sp = AsyncMock()
+        mock_astrbot_config_mgr.sp.global_get.return_value = False
+        mock_astrbot_config_mgr.sp.range_get_async.return_value = []
         mock_astrbot_config_mgr.default_conf = {}
         mock_astrbot_config_mgr.confs = {}
 
@@ -489,7 +491,6 @@ class TestAstrBotCoreLifecycleInitialize:
         """Test that initialize handles migration failures gracefully."""
 
         mock_db.initialize = AsyncMock()
-        mock_db.get_preferences = AsyncMock(return_value=[])
 
         mock_html_renderer = MagicMock()
         mock_html_renderer.initialize = AsyncMock()
@@ -499,6 +500,9 @@ class TestAstrBotCoreLifecycleInitialize:
 
         mock_astrbot_config_mgr = MagicMock()
         mock_astrbot_config_mgr.initialize = AsyncMock()
+        mock_astrbot_config_mgr.sp = AsyncMock()
+        mock_astrbot_config_mgr.sp.global_get.return_value = False
+        mock_astrbot_config_mgr.sp.range_get_async.return_value = []
         mock_astrbot_config_mgr.default_conf = {}
         mock_astrbot_config_mgr.confs = {}
 
@@ -817,10 +821,10 @@ class TestAstrBotCoreLifecycleRestart:
     """Tests for AstrBotCoreLifecycle.restart method."""
 
     @pytest_asyncio.fixture
-    async def platforms(self, monkeypatch):
+    async def platforms(self, monkeypatch, database):
         config = {"id": "bot", "type": "test", "enable": True}
         settings = {"platform": [config], "platform_settings": {}}
-        manager = PlatformManager(settings, asyncio.Queue())
+        manager = PlatformManager(settings, asyncio.Queue(), db=database)
 
         def adapter(config, *_):
             return SimpleNamespace(

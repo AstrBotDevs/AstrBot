@@ -2367,11 +2367,11 @@ async def test_unloaded_kb_export_cleanup_and_sp_cache_invalidation(
         notes.mkdir()
         test_sp.put("theme", "dark", scope="global", scope_id="global")
 
-        svc = BackupService(db=db, core_lifecycle=MagicMock(kb_manager=kb_mgr, astrbot_config={}))
+        lifecycle = MagicMock(kb_manager=kb_mgr, astrbot_config={}, preferences=test_sp)
+        svc = BackupService(db=db, core_lifecycle=lifecycle)
         svc.data_dir, svc.backup_dir = str(tmp_path), str(tmp_path / "out")
         svc._init_task("t1", "import", "pending")
-        with patch("astrbot.dashboard.services.backup_service.sp", test_sp):
-            await svc.background_import_task("t1", zp)
+        await svc.background_import_task("t1", zp)
 
         assert svc.backup_tasks["t1"]["status"] == "completed"
         assert notes.exists() and (kb_root / "kb.db").exists()

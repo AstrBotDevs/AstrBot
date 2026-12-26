@@ -4,10 +4,12 @@ import mimetypes
 import shutil
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from astrbot.core.db.po import Attachment
+from astrbot.core.db import Database
+from astrbot.core.db.models import Attachment
 from astrbot.core.message import interactive_ui
 from astrbot.core.message.components import (
     ActionRow,
@@ -39,6 +41,23 @@ ReplyHistoryGetter = Callable[
 ]
 
 
+@dataclass(frozen=True, slots=True)
+class WebChatAttachments:
+    """Open short metadata transactions between WebChat file operations."""
+
+    db: Database
+
+    async def get(self, attachment_id: str) -> Attachment | None:
+        """Look up a file by the public ID in a message part."""
+        async with self.db.read() as uow:
+            return await uow.attachments.get(attachment_id)
+
+    async def create(self, path: str, type: str, mime_type: str) -> Attachment:
+        """Register a file after it has been written to disk."""
+        async with self.db.write() as uow:
+            return await uow.attachments.create(path, type, mime_type)
+
+
 def resolve_view(
     module: str, name: str, version: int | None = None, *, target: str | None = None
 ):
@@ -57,6 +76,8 @@ def resolve_view(
         ViewError: If the view or its HTML entry is unavailable.
     """
     plugin, spec = resolve_view_spec(module, name, version, target=target)
+    if plugin.module is None or not plugin.module.__file__:
+        raise ViewError("VIEW_UNAVAILABLE", "The view's module is unavailable.")
     root = Path(plugin.module.__file__).resolve().parent
     entry = (root / spec.entry).resolve()
     if spec.target == "plugin_page" and not entry.is_file():

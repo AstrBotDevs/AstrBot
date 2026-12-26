@@ -9,8 +9,9 @@ from astrbot.core.agent.conversation_events import (
     ConversationEventWriter,
     ConversationPersistenceError,
 )
-from astrbot.core.db import conversation as conversation_db
+from astrbot.core.db import conversation_context
 from astrbot.core.db.conversation import ConversationConflictError
+from astrbot.core.db.repositories import conversation_events as conversation_db
 
 
 @pytest.mark.asyncio
@@ -24,7 +25,9 @@ async def test_continuous_append_updates_context_without_full_replay(
     expected = initial + [{"role": "assistant", "content": str(i)} for i in range(32)]
     with monkeypatch.context() as patch:
         patch.setattr(
-            store, "project", AsyncMock(side_effect=AssertionError("Full replay"))
+            conversation_db.ConversationEventRepository,
+            "project",
+            AsyncMock(side_effect=AssertionError("Full replay")),
         )
         for index in range(32):
             message = {"role": "assistant", "content": str(index)}
@@ -41,14 +44,14 @@ async def test_continuous_append_updates_context_without_full_replay(
 @pytest.mark.asyncio
 async def test_unchanged_prefix_with_a_temporary_append(database):
     store = database.conversation_store
-    history = [{"role": "user", "content": "first"}]
+    history: list[dict[str, str | bool]] = [{"role": "user", "content": "first"}]
     conv = await store.create(umo="owner", platform_id="p", content=history)
     writer = ConversationEventWriter(store, await store.read(conv.conversation_id))
 
     with patch.object(
-        conversation_db,
+        conversation_context,
         "persistent_messages",
-        wraps=conversation_db.persistent_messages,
+        wraps=conversation_context.persistent_messages,
     ) as project:
         writer.stage_history(history)
         history.append({"role": "user", "content": "temporary", "_no_save": True})
@@ -165,9 +168,14 @@ async def test_lost_ack_retry_updates_context_even_after_execution_head_advances
         baseline_id = result.events[0].event_id
     await writer.append("plugin.test.observed", {})
     execution_head = writer.head_seq
-    project = AsyncMock(wraps=store.project)
+    repository = conversation_db.ConversationEventRepository
+    project = AsyncMock(wraps=repository.project)
+
+    async def track_projection(self, *args, **kwargs):
+        return await project(self, *args, **kwargs)
+
     with monkeypatch.context() as patch:
-        patch.setattr(store, "project", project)
+        patch.setattr(repository, "project", track_projection)
         await writer.append_message(message, event_id="reply")
         assert project.await_count == (0 if legacy_snapshot else 1)
         await writer.append_message(message, event_id="reply")
@@ -245,7 +253,7 @@ async def test_lifecycle_batch_validates_unflushed_references_atomically(
     ]
     if duplicate_finish:
         drafts.append({**drafts[2], "event_id": "duplicate"})
-        with pytest.raises(conversation_db.ConversationConflictError):
+        with pytest.raises(ConversationConflictError):
             await store.append(conv.conversation_id, drafts)
         assert [record.type for record in await store.events(conv.conversation_id)] == [
             "conversation.created"

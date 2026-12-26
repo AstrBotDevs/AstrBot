@@ -27,6 +27,7 @@ from astrbot.core.astr_agent_runtime.main_agent import subagent
 from astrbot.core.astr_agent_runtime.subagents.messages import format_agent_messages
 from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.astr_agent_runtime.subagents.store import SubAgentStore
+from astrbot.core.db.conversation import ConversationStore
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.platform_metadata import PlatformMetadata
@@ -152,12 +153,13 @@ async def environment(database, request):
         record = await read_history(cid)
         return (record, None) if record is not None else None
 
-    context.conversation_manager.db = SimpleNamespace(
-        get_conversation_by_id=AsyncMock(side_effect=read_history),
-        conversation_store=SimpleNamespace(
-            get_metadata=AsyncMock(side_effect=read_history),
-            read_for_execution=AsyncMock(side_effect=read_execution),
-        ),
+    context.conversation_manager.get_conversation_record = AsyncMock(
+        side_effect=read_history
+    )
+    context.conversation_manager.event_store = MagicMock(
+        spec=ConversationStore,
+        get_metadata=AsyncMock(side_effect=read_history),
+        read_for_execution=AsyncMock(side_effect=read_execution),
     )
     context.conversation_manager.to_legacy_conversation = lambda record: record
     context.platform_manager.platform_insts = [

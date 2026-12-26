@@ -714,6 +714,7 @@ async def test_provider_manager_uses_selected_decision_provider():
         "provider_settings": {},
     }
     acm = MagicMock()
+    acm.sp.put_async = AsyncMock()
     acm.confs = {"default": config}
     acm.get_conf.return_value = config
     persona_manager = MagicMock()

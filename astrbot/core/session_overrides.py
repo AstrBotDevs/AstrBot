@@ -1,11 +1,16 @@
 """Shared session overrides used by commands, configuration and the dashboard."""
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from copy import deepcopy
 from typing import Any
 
 from astrbot.core.config_bindings import BINDING_KEY
+from astrbot.core.db import Database, UnitOfWork
+from astrbot.core.db.repositories.preferences import PreferenceRepository
 from astrbot.core.storage import sp
+from astrbot.core.utils.shared_preferences import SharedPreferences
 
 OVERRIDE_KEY = "config_overrides"
 PROVIDER_PATHS = {
@@ -54,16 +59,20 @@ def apply_overrides(config: dict, overrides: dict) -> dict:
     return result
 
 
-async def get_overrides(umo: str) -> dict:
+async def get_overrides(
+    umo: str, *, preferences: SharedPreferences | None = None
+) -> dict:
     """Read the explicit fields of a session binding.
 
     Args:
         umo: Exact unified message origin.
+        preferences: Store belonging to the current host.
 
     Returns:
         The session's explicit field values.
     """
-    binding = await sp.session_get(umo, BINDING_KEY, {}) or {}
+    store = preferences if preferences is not None else sp
+    binding = await store.session_get(umo, BINDING_KEY, {}) or {}
     return binding.get("overrides", {})
 
 
@@ -74,6 +83,7 @@ async def update_overrides(
     profile_id: str | None = None,
     update_profile: bool = False,
     clear_overrides: bool = False,
+    preferences: SharedPreferences | None = None,
 ) -> dict:
     """Atomically patch explicit overrides, using None to restore inheritance.
 
@@ -83,12 +93,71 @@ async def update_overrides(
         profile_id: Explicit base profile, or None to follow routing.
         update_profile: Whether to also update the base profile selection.
         clear_overrides: Whether to remove all existing overrides before patching.
+        preferences: Store belonging to the current host.
 
     Returns:
         The persisted overrides after applying the patch.
 
     Raises:
         ValueError: If a path, value type, or retrieval count is invalid.
+    """
+    store = preferences if preferences is not None else sp
+    async with override_transaction(umo, store.db_helper, store) as uow:
+        return await patch_overrides(
+            uow.preferences,
+            umo,
+            changes,
+            profile_id=profile_id,
+            update_profile=update_profile,
+            clear_overrides=clear_overrides,
+        )
+
+
+@asynccontextmanager
+async def override_transaction(
+    umo: str, db: Database, preferences: SharedPreferences | None
+) -> AsyncIterator[UnitOfWork]:
+    """Synchronize legacy writes before updating a binding and related records.
+
+    Args:
+        umo: Session whose binding will be modified.
+        db: Database shared by the binding and its related records.
+        preferences: Overlay used by this host, if the session has one.
+
+    Yields:
+        A write scope that commits only after every related change succeeds.
+    """
+    async with _locks[hash(umo) % len(_locks)]:
+        if preferences is not None:
+            await preferences.release_key("umo", umo, BINDING_KEY)
+        async with db.write() as uow:
+            yield uow
+
+
+async def patch_overrides(
+    repository: PreferenceRepository,
+    umo: str,
+    changes: dict[str, Any],
+    *,
+    profile_id: str | None = None,
+    update_profile: bool = False,
+    clear_overrides: bool = False,
+) -> dict:
+    """Patch a session binding inside an existing override transaction.
+
+    Args:
+        repository: Preferences in the active unit of work.
+        umo: Session identifier.
+        changes: Field replacements. None restores inheritance.
+        profile_id: Optional base profile.
+        update_profile: Replace the base profile along with the overrides.
+        clear_overrides: Discard existing overrides before applying changes.
+
+    Returns:
+        The fields explicitly overridden after applying the patch.
+
+    Raises:
+        ValueError: A field or value is unsupported.
     """
     for path, value in changes.items():
         expected = OVERRIDE_TYPES.get(path)
@@ -102,20 +171,20 @@ async def update_overrides(
             raise ValueError(f"Expected a list of strings for {path}")
         if path == "kb_final_top_k" and not 1 <= value <= 1000:
             raise ValueError("Retrieval count must be between 1 and 1000")
-    async with _locks[hash(umo) % len(_locks)]:
-        binding = await sp.session_get(umo, BINDING_KEY, {}) or {}
-        binding.setdefault("profile_id", None)
-        if update_profile:
-            binding["profile_id"] = profile_id
-        overrides = {} if clear_overrides else deepcopy(binding.get("overrides", {}))
-        for path, value in changes.items():
-            if value is None:
-                overrides.pop(path, None)
-            else:
-                overrides[path] = deepcopy(value)
-        binding["overrides"] = overrides
-        if overrides or binding["profile_id"] is not None:
-            await sp.session_put(umo, BINDING_KEY, binding)
+    entry = await repository.get("umo", umo, BINDING_KEY)
+    binding = dict(entry.value.get("val") or {}) if entry else {}
+    binding.setdefault("profile_id", None)
+    if update_profile:
+        binding["profile_id"] = profile_id
+    overrides = {} if clear_overrides else deepcopy(binding.get("overrides", {}))
+    for path, value in changes.items():
+        if value is None:
+            overrides.pop(path, None)
         else:
-            await sp.session_remove(umo, BINDING_KEY)
-        return overrides
+            overrides[path] = deepcopy(value)
+    binding["overrides"] = overrides
+    if overrides or binding["profile_id"] is not None:
+        await repository.set("umo", umo, BINDING_KEY, {"val": binding})
+    else:
+        await repository.remove("umo", umo, BINDING_KEY)
+    return overrides

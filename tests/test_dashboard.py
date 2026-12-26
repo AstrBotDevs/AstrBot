@@ -2602,8 +2602,9 @@ async def test_batch_delete_sessions_uses_batch_lookup(
     core_lifecycle_td: AstrBotCoreLifecycle,
     monkeypatch,
 ):
+    from astrbot.core.db.repositories.platform_sessions import PlatformSessionRepository
+
     test_client = app.test_client()
-    db = core_lifecycle_td.db
 
     create_session_response = await test_client.get(
         "/api/chat/new_session", headers=authenticated_header
@@ -2612,22 +2613,21 @@ async def test_batch_delete_sessions_uses_batch_lookup(
     create_session_data = await create_session_response.get_json()
     session_id = create_session_data["data"]["session_id"]
 
-    original_batch_lookup = db.get_platform_sessions_by_ids
+    original_batch_lookup = PlatformSessionRepository.get_many
     called = {"batch_lookup_count": 0}
 
-    async def _wrapped_batch_lookup(session_ids: list[str]):
+    async def _wrapped_batch_lookup(self, session_ids: list[str]):
         called["batch_lookup_count"] += 1
-        return await original_batch_lookup(session_ids)
+        return await original_batch_lookup(self, session_ids)
 
-    # 不应单个查询
-    async def _should_not_call_single_lookup(session_id: str):
+    async def _should_not_call_single_lookup(self, session_id: str):
         raise AssertionError(
             f"single-session lookup should not be called: {session_id}"
         )
 
-    monkeypatch.setattr(db, "get_platform_sessions_by_ids", _wrapped_batch_lookup)
+    monkeypatch.setattr(PlatformSessionRepository, "get_many", _wrapped_batch_lookup)
     monkeypatch.setattr(
-        db, "get_platform_session_by_id", _should_not_call_single_lookup
+        PlatformSessionRepository, "get", _should_not_call_single_lookup
     )
 
     response = await test_client.post(

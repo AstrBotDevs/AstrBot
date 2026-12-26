@@ -15,10 +15,9 @@ from time import monotonic
 from typing import TYPE_CHECKING
 
 from astrbot.core.config.runtime import current_message_config
-from astrbot.core.db.po import ChatRequestStat
+from astrbot.core.db.models import ChatRequestStat
 from astrbot.core.platform.astr_message_event import current_message_event
 from astrbot.core.provider.entities import TokenUsage
-from astrbot.core.storage import db_helper
 from astrbot.core.utils.plugin_scope import current_plugin_id
 
 from .request_retry import retry_provider_request_context
@@ -119,7 +118,8 @@ async def chat_request[T](
                 duration=monotonic() - request.started,
                 time_to_first_token=request.time_to_first_token,
             )
-            db_helper.chat_usage_writer.enqueue(record)
+            if provider.record_usage is not None:
+                provider.record_usage(record)
 
     async with retry_provider_request_context(
         label, attempt, max_attempts=max_attempts

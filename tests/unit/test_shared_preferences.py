@@ -4,6 +4,7 @@ import time
 import pytest
 import pytest_asyncio
 
+from astrbot.core.db.repositories.preferences import PreferenceRepository
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.star.base import Star
 from astrbot.core.utils import plugin_kv_store
@@ -192,13 +193,13 @@ async def test_initialize_does_not_load_all_preferences(tmp_path, monkeypatch):
     database = SQLiteDatabase(str(tmp_path / "preload.db"))
     await database.initialize()
 
-    def fail_on_unfiltered_load(scope=None, scope_id=None, key=None):
+    def fail_on_unfiltered_load(self, scope=None, scope_id=None, key=None):
         if scope is None and scope_id is None and key is None:
             raise AssertionError("initialize() must not load all preferences")
-        return original_get_preferences(scope, scope_id, key)
+        return original_get_preferences(self, scope, scope_id, key)
 
-    original_get_preferences = database.get_preferences
-    monkeypatch.setattr(database, "get_preferences", fail_on_unfiltered_load)
+    original_get_preferences = PreferenceRepository.list_entries
+    monkeypatch.setattr(PreferenceRepository, "list_entries", fail_on_unfiltered_load)
 
     store = SharedPreferences(database, tmp_path / "preferences.json")
     try:

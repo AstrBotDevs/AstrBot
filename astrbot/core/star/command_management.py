@@ -5,7 +5,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from astrbot.core import logger
-from astrbot.core.db.po import CommandConfig
+from astrbot.core.db import Database
+from astrbot.core.db.models import CommandConfig
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.filter.permission import (
@@ -14,7 +15,7 @@ from astrbot.core.star.filter.permission import (
 )
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import StarHandlerMetadata, star_handlers_registry
-from astrbot.core.storage import db_helper, sp
+from astrbot.core.storage import sp
 
 
 @dataclass
@@ -48,50 +49,58 @@ class CommandDescriptor:
     sub_commands: list[CommandDescriptor] = field(default_factory=list)
 
 
-async def sync_command_configs(module_path: str | None = None) -> None:
+async def sync_command_configs(db: Database, module_path: str | None = None) -> None:
     """Apply saved settings to registered commands.
 
     Args:
+        db: Host application database.
         module_path: Restrict restoration to this plugin during activation.
     """
-    config_records = await db_helper.get_command_configs()
+    async with db.read() as uow:
+        config_records = await uow.commands.list_configs()
     descriptors = _collect_descriptors(
         include_sub_commands=True, module_path=module_path
     )
     _bind_configs_to_descriptors(descriptors, config_records)
 
 
-async def toggle_command(handler_full_name: str, enabled: bool) -> CommandDescriptor:
+async def toggle_command(
+    db: Database, handler_full_name: str, enabled: bool
+) -> CommandDescriptor:
     descriptor = _build_descriptor_by_full_name(handler_full_name)
     if not descriptor:
         raise ValueError("指定的处理函数不存在或不是指令。")
 
-    existing_cfg = await db_helper.get_command_config(handler_full_name)
-    config = await db_helper.upsert_command_config(
-        handler_full_name=handler_full_name,
-        plugin_name=descriptor.plugin_name or "",
-        module_path=descriptor.module_path,
-        original_command=descriptor.original_command or descriptor.handler_name,
-        resolved_command=(
-            existing_cfg.resolved_command
+    async with db.write() as uow:
+        existing_cfg = await uow.commands.get_config(handler_full_name)
+        config = await uow.commands.upsert_config(
+            handler_full_name=handler_full_name,
+            plugin_name=descriptor.plugin_name or "",
+            module_path=descriptor.module_path,
+            original_command=descriptor.original_command or descriptor.handler_name,
+            resolved_command=(
+                existing_cfg.resolved_command
+                if existing_cfg
+                else descriptor.current_fragment
+            ),
+            enabled=enabled,
+            keep_original_alias=False,
+            conflict_key=existing_cfg.conflict_key
+            if existing_cfg and existing_cfg.conflict_key
+            else descriptor.original_command,
+            resolution_strategy=existing_cfg.resolution_strategy
             if existing_cfg
-            else descriptor.current_fragment
-        ),
-        enabled=enabled,
-        keep_original_alias=False,
-        conflict_key=existing_cfg.conflict_key
-        if existing_cfg and existing_cfg.conflict_key
-        else descriptor.original_command,
-        resolution_strategy=existing_cfg.resolution_strategy if existing_cfg else None,
-        note=existing_cfg.note if existing_cfg else None,
-        extra_data=existing_cfg.extra_data if existing_cfg else None,
-        auto_managed=False,
-    )
+            else None,
+            note=existing_cfg.note if existing_cfg else None,
+            extra_data=existing_cfg.extra_data if existing_cfg else None,
+            auto_managed=False,
+        )
     _bind_descriptor_with_config(descriptor, config)
     return descriptor
 
 
 async def rename_command(
+    db: Database,
     handler_full_name: str,
     new_fragment: str,
     aliases: list[str] | None = None,
@@ -104,12 +113,11 @@ async def rename_command(
     if not new_fragment:
         raise ValueError("指令名不能为空。")
 
-    # 校验主指令名
+    # Check the entire command path, including its parent group.
     candidate_full = _compose_command(descriptor.parent_signature, new_fragment)
     if _is_command_in_use(handler_full_name, candidate_full):
         raise ValueError(f"指令名 '{candidate_full}' 已被其他指令占用。")
 
-    # 校验别名
     if aliases:
         for alias in aliases:
             alias = alias.strip()
@@ -119,24 +127,25 @@ async def rename_command(
             if _is_command_in_use(handler_full_name, alias_full):
                 raise ValueError(f"别名 '{alias_full}' 已被其他指令占用。")
 
-    existing_cfg = await db_helper.get_command_config(handler_full_name)
-    merged_extra = dict(existing_cfg.extra_data or {}) if existing_cfg else {}
-    merged_extra["resolved_aliases"] = aliases or []
+    async with db.write() as uow:
+        existing_cfg = await uow.commands.get_config(handler_full_name)
+        merged_extra = dict(existing_cfg.extra_data or {}) if existing_cfg else {}
+        merged_extra["resolved_aliases"] = aliases or []
 
-    config = await db_helper.upsert_command_config(
-        handler_full_name=handler_full_name,
-        plugin_name=descriptor.plugin_name or "",
-        module_path=descriptor.module_path,
-        original_command=descriptor.original_command or descriptor.handler_name,
-        resolved_command=new_fragment,
-        enabled=True if descriptor.enabled else False,
-        keep_original_alias=False,
-        conflict_key=descriptor.original_command,
-        resolution_strategy="manual_rename",
-        note=None,
-        extra_data=merged_extra,
-        auto_managed=False,
-    )
+        config = await uow.commands.upsert_config(
+            handler_full_name=handler_full_name,
+            plugin_name=descriptor.plugin_name or "",
+            module_path=descriptor.module_path,
+            original_command=descriptor.original_command or descriptor.handler_name,
+            resolved_command=new_fragment,
+            enabled=descriptor.enabled,
+            keep_original_alias=False,
+            conflict_key=descriptor.original_command,
+            resolution_strategy="manual_rename",
+            note=None,
+            extra_data=merged_extra,
+            auto_managed=False,
+        )
     _bind_descriptor_with_config(descriptor, config)
     return descriptor
 
@@ -186,9 +195,10 @@ async def update_command_permission(
     return _build_descriptor(handler) or descriptor
 
 
-async def list_commands() -> list[dict[str, Any]]:
+async def list_commands(db: Database) -> list[dict[str, Any]]:
     descriptors = _collect_descriptors(include_sub_commands=True)
-    config_records = await db_helper.get_command_configs()
+    async with db.read() as uow:
+        config_records = await uow.commands.list_configs()
     _bind_configs_to_descriptors(descriptors, config_records)
 
     conflict_groups = _group_conflicts(descriptors)
@@ -196,7 +206,7 @@ async def list_commands() -> list[dict[str, Any]]:
         d.handler_full_name for group in conflict_groups.values() for d in group
     }
 
-    # 分类，设置冲突标志，将子指令挂载到父指令组
+    # Attach each subcommand to its parent and flag conflicts.
     group_map: dict[str, CommandDescriptor] = {}
     sub_commands: list[CommandDescriptor] = []
     root_commands: list[CommandDescriptor] = []
@@ -216,7 +226,6 @@ async def list_commands() -> list[dict[str, Any]]:
         else:
             root_commands.append(sub)
 
-    # 指令组 + 普通指令，按 effective_command 字母排序
     all_commands = list(group_map.values()) + root_commands
     all_commands.sort(key=lambda d: (d.effective_command or "").lower())
 
@@ -224,10 +233,11 @@ async def list_commands() -> list[dict[str, Any]]:
     return result
 
 
-async def list_command_conflicts() -> list[dict[str, Any]]:
-    """列出所有冲突的指令组。"""
+async def list_command_conflicts(db: Database) -> list[dict[str, Any]]:
+    """List conflicts between active commands in this host."""
     descriptors = _collect_descriptors(include_sub_commands=False)
-    config_records = await db_helper.get_command_configs()
+    async with db.read() as uow:
+        config_records = await uow.commands.list_configs()
     _bind_configs_to_descriptors(descriptors, config_records)
 
     conflict_groups = _group_conflicts(descriptors)

@@ -9,9 +9,8 @@ from deprecated import deprecated
 
 from astrbot.core import logger
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
-from astrbot.core.db import BaseDatabase
+from astrbot.core.db.chat_usage_writer import ChatUsageWriter
 from astrbot.core.session_overrides import PROVIDER_PATHS, update_overrides
-from astrbot.core.storage import sp
 from astrbot.core.utils.error_redaction import safe_error
 
 from .entities import ProviderType
@@ -35,11 +34,18 @@ class HasInitialize(Protocol):
     async def initialize(self) -> None: ...
 
 
+class HasChatUsageWriter(Protocol):
+    """Only the provider statistics queue is needed from the host database."""
+
+    @property
+    def chat_usage_writer(self) -> ChatUsageWriter: ...
+
+
 class ProviderManager:
     def __init__(
         self,
         acm: AstrBotConfigManager,
-        db_helper: BaseDatabase,
+        db_helper: HasChatUsageWriter | None,
         persona_mgr: "PersonaManager",
     ) -> None:
         self.reload_lock = asyncio.Lock()
@@ -183,7 +189,7 @@ class ProviderManager:
             path = PROVIDER_PATHS.get(provider_type.value)
             if path is None:
                 raise ValueError(f"Unsupported session provider type: {provider_type}")
-            await update_overrides(umo, {path: provider_id})
+            await update_overrides(umo, {path: provider_id}, preferences=self.acm.sp)
             self._notify_provider_changed(provider_id, provider_type, umo)
             return
         # 不启用提供商会话隔离模式的情况
@@ -194,7 +200,7 @@ class ProviderManager:
             TTSProvider,
         ):
             self.curr_tts_provider_inst = prov
-            await sp.put_async(
+            await self.acm.sp.put_async(
                 key="curr_provider_tts",
                 value=provider_id,
                 scope="global",
@@ -206,7 +212,7 @@ class ProviderManager:
             STTProvider,
         ):
             self.curr_stt_provider_inst = prov
-            await sp.put_async(
+            await self.acm.sp.put_async(
                 key="curr_provider_stt",
                 value=provider_id,
                 scope="global",
@@ -218,7 +224,7 @@ class ProviderManager:
             Provider,
         ):
             self.curr_provider_inst = prov
-            await sp.put_async(
+            await self.acm.sp.put_async(
                 key="curr_provider",
                 value=provider_id,
                 scope="global",
@@ -230,7 +236,7 @@ class ProviderManager:
             DecisionProvider,
         ):
             self.curr_decision_provider_inst = prov
-            await sp.put_async(
+            await self.acm.sp.put_async(
                 key="curr_provider_decision",
                 value=provider_id,
                 scope="global",
@@ -269,7 +275,7 @@ class ProviderManager:
                 if agent_runner.get("runtime") == "astrbot"
                 else None
             )
-            provider = self.inst_map.get(provider_id)
+            provider = self.inst_map.get(provider_id) if provider_id else None
             if not provider:
                 provider = self.provider_insts[0] if self.provider_insts else None
         elif provider_type == ProviderType.SPEECH_TO_TEXT:
@@ -353,25 +359,25 @@ class ProviderManager:
                 logger.error(traceback.format_exc())
                 logger.error(e)
 
-        selected_provider_id = await sp.get_async(
+        selected_provider_id = await self.acm.sp.get_async(
             key="curr_provider",
             default=self.default_chat_provider_id,
             scope="global",
             scope_id="global",
         )
-        selected_stt_provider_id = await sp.get_async(
+        selected_stt_provider_id = await self.acm.sp.get_async(
             key="curr_provider_stt",
             default=self.provider_stt_settings.get("provider_id"),
             scope="global",
             scope_id="global",
         )
-        selected_tts_provider_id = await sp.get_async(
+        selected_tts_provider_id = await self.acm.sp.get_async(
             key="curr_provider_tts",
             default=self.provider_tts_settings.get("provider_id"),
             scope="global",
             scope_id="global",
         )
-        selected_decision_provider_id = await sp.get_async(
+        selected_decision_provider_id = await self.acm.sp.get_async(
             key="curr_provider_decision",
             default=None,
             scope="global",
@@ -829,6 +835,8 @@ class ProviderManager:
                         self.provider_settings,
                     )
 
+                    if self.db_helper is not None:
+                        inst.record_usage = self.db_helper.chat_usage_writer.enqueue
                     if isinstance(inst, HasInitialize):
                         await inst.initialize()
 

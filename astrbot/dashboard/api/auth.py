@@ -144,7 +144,8 @@ async def _require_api_key_scope(
         raise ApiError("Insufficient API key scope", status_code=403)
 
     key_hash = ApiKeyService.hash_key(raw_key)
-    api_key = await request.app.state.db.get_active_api_key_by_hash(key_hash)
+    async with request.app.state.db.read() as uow:
+        api_key = await uow.api_keys.get_active_by_hash(key_hash)
     if not api_key:
         raise ApiError("Invalid API key", status_code=401)
     scopes = (
@@ -161,7 +162,8 @@ async def _require_api_key_scope(
         )
     ):
         raise ApiError("Insufficient API key scope", status_code=403)
-    await request.app.state.db.touch_api_key(api_key.key_id)
+    async with request.app.state.db.write() as uow:
+        await uow.api_keys.touch(api_key.key_id)
     return AuthContext(
         username=f"{API_KEY_USERNAME_PREFIX}{api_key.key_id}",
         scopes=scopes,

@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from astrbot.core.db import BaseDatabase
+from astrbot.core.db import Database
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.utils.astrbot_path import get_astrbot_workspaces_path
 
@@ -190,28 +190,26 @@ def parse_webchat_umo(umo: str) -> tuple[str, str] | None:
 
 async def resolve_workspace_root_for_umo(
     umo: str,
-    db: BaseDatabase | None = None,
+    db: Database | None = None,
 ) -> Path:
     """Resolve the workspace root for a UMO.
 
     Args:
         umo: Unified message origin.
-        db: Optional database instance. Falls back to the global database helper.
+        db: Host database used to look up a project workspace.
 
     Returns:
         Workspace root used as cwd.
     """
     parsed = parse_webchat_umo(umo)
-    if not parsed:
+    if not parsed or db is None:
         return default_workspace_root(umo)
 
     creator, session_id = parsed
-    if db is None:
-        from astrbot.core.storage import db_helper
-
-        db = db_helper
-
-    project = await db.get_project_by_session(session_id=session_id, creator=creator)
+    async with db.read() as uow:
+        project = await uow.projects.get_by_session(
+            session_id=session_id, creator=creator
+        )
     if not project:
         return default_workspace_root(umo)
     return resolve_project_workspace_root(project, fallback_umo=umo)
