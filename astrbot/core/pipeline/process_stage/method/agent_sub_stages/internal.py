@@ -7,9 +7,10 @@ from functools import partial
 
 from astrbot import logger
 from astrbot.core.agent.input import PlainInput
-from astrbot.core.agent.runtime import AgentInput, AgentPermissions, TurnStatus
+from astrbot.core.agent.runtime import DeliveryMode, TurnStatus
 from astrbot.core.agent_input import (
     admit_agent_input,
+    matches_provider_wake_prefix,
     prepare_agent_input,
 )
 from astrbot.core.agent_output import present_turn
@@ -35,13 +36,19 @@ from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.plugin_scope import plugin_scope
 
 from ....context import PipelineContext
-from ...follow_up import (
-    finalize_follow_up_capture,
-    prepare_follow_up_capture,
-    try_capture_follow_up,
-)
 
 _MAX_PENDING_QUEUE_TURNS = 32
+
+
+def _record_steer_capture(event: AstrMessageEvent, steered) -> None:
+    """Attach the consumed steering target metadata onto a captured event."""
+    follow_up = {"target_run_id": steered.id}
+    if event.get_platform_name() == "webchat":
+        target_event = steered.input.event
+        # The WebChat request and agent runtime use different IDs.
+        follow_up["target_run_id"] = str(target_event.message_obj.message_id)
+        follow_up["_target_turn_id"] = target_event.get_extra("turn_id")
+    event.set_extra("_follow_up_captured", follow_up)
 
 
 class InternalAgentSubStage(Stage):
@@ -74,8 +81,7 @@ class InternalAgentSubStage(Stage):
         Yields:
             Pipeline progress after setting a result for platform delivery.
         """
-        capture = None
-        consumed = activated = typing = False
+        typing = False
         turn = None
         is_wakeup = isinstance(event, AgentWakeupEvent)
         emit_output = not (is_wakeup and event.source in ("cron", "background_task"))
@@ -107,43 +113,33 @@ class InternalAgentSubStage(Stage):
             )
             if not has_input and event.get_extra("provider_request") is None:
                 return
-            # Wakeups queue their own turns, including when they use the selected session.
-            active = (
-                runtime.active_turn(event.unified_msg_origin)
-                if not is_wakeup and follow_up_mode != "queue"
-                else None
+            # Wakeups and queue mode always open independent turns.
+            delivery_mode = (
+                DeliveryMode.QUEUE
+                if is_wakeup
+                or follow_up_mode == "queue"
+                or event.get_extra("agent_stop_requested")
+                else DeliveryMode.STEER
             )
-            if active is not None:
-                selected = await runtime.open_session(
-                    event.unified_msg_origin,
-                    input=AgentInput(event, AgentPermissions.from_event(event)),
-                )
-                active = selected.active_turn
-            capture = try_capture_follow_up(event, active)
-            if capture is not None:
-                consumed, activated = await prepare_follow_up_capture(capture)
-                if consumed:
-                    follow_up = {"target_run_id": capture.target_run_id}
-                    if active is not None and event.get_platform_name() == "webchat":
-                        target = active.input.event
-                        # The WebChat request and agent runtime use different IDs.
-                        follow_up["target_run_id"] = str(target.message_obj.message_id)
-                        follow_up["_target_turn_id"] = target.get_extra("turn_id")
-                    event.set_extra("_follow_up_captured", follow_up)
-                    return
-            if not is_wakeup:
-                try:
-                    typing = True
-                    await event.send_typing()
-                except Exception:
-                    logger.warning("send_typing failed", exc_info=True)
+            steer_without_prefix = event.get_extra(
+                "provider_request"
+            ) is None and not matches_provider_wake_prefix(event, provider_wake_prefix)
+            active = runtime.active_turn(event.unified_msg_origin)
+            if steer_without_prefix and (
+                delivery_mode != DeliveryMode.STEER
+                or active is None
+                or not active.can_steer_event(event)
+            ):
+                return
             streaming = self.streaming_response
             if event.get_extra("enable_streaming") is not None:
                 streaming = bool(event.get_extra("enable_streaming"))
             input = await prepare_agent_input(
                 self.ctx.plugin_manager.context,
                 event,
-                provider_wake_prefix=provider_wake_prefix,
+                provider_wake_prefix=""
+                if steer_without_prefix
+                else provider_wake_prefix,
                 streaming=streaming,
                 content=[PlainInput(text=event.message_str)]
                 if target is not None
@@ -167,11 +163,21 @@ class InternalAgentSubStage(Stage):
                 else None,
             )
             session.runtime_name = runtime_name
+            if steer_without_prefix:
+                active = session.active_turn
+                if (
+                    active is not None
+                    and (receipt := active.steer(input)) is not None
+                    and await receipt
+                ):
+                    _record_steer_capture(event, active)
+                return
             request = event.get_extra("provider_request")
             with plugin_scope(getattr(request, "_plugin_id", None)):
                 try:
-                    turn = await session.run_turn(
+                    submission = await session.submit(
                         input,
+                        mode=delivery_mode,
                         admit=partial(
                             admit_agent_input, self.ctx.plugin_manager.context, input
                         ),
@@ -182,7 +188,19 @@ class InternalAgentSubStage(Stage):
                 except asyncio.QueueFull:
                     logger.debug("Skipped new Agent turn: session queue is full")
                     return
+            turn = submission.turn
             active_event_registry.register_agent_stop_callback(event, turn.request_stop)
+            if submission.steer is not None and await submission.steer.receipt:
+                _record_steer_capture(event, submission.steer.target)
+                return
+            if turn.cancellation_requested:
+                return
+            if not is_wakeup:
+                try:
+                    typing = True
+                    await event.send_typing()
+                except Exception:
+                    logger.warning("send_typing failed", exc_info=True)
             stream_to_general = (
                 self.unsupported_streaming_strategy == "turn_off"
                 and not event.platform_meta.support_streaming_message
@@ -284,20 +302,14 @@ class InternalAgentSubStage(Stage):
             else:
                 await event.send(MessageChain().message(str(error)))
         finally:
-            try:
-                if turn is not None:
-                    active_event_registry.unregister_agent_stop_callback(
-                        event, turn.request_stop
-                    )
-                    if not turn.done:
-                        await turn.cancel()
-                if typing:
-                    try:
-                        await event.stop_typing()
-                    except Exception:
-                        logger.warning("stop_typing failed", exc_info=True)
-            finally:
-                if capture is not None:
-                    await finalize_follow_up_capture(
-                        capture, activated=activated, consumed_marked=consumed
-                    )
+            if turn is not None:
+                active_event_registry.unregister_agent_stop_callback(
+                    event, turn.request_stop
+                )
+                if not turn.done:
+                    await turn.cancel()
+            if typing:
+                try:
+                    await event.stop_typing()
+                except Exception:
+                    logger.warning("stop_typing failed", exc_info=True)

@@ -196,26 +196,86 @@ async def test_close_cancels_active_and_queued_turns_without_deleting_history():
 
 
 @pytest.mark.asyncio
-async def test_steering_allows_other_senders_within_session_permissions():
+async def test_steering_enforces_reply_envelope_and_session_permissions():
     session = RecordingSession()
-    turn = await session.run_turn(make_input())
+    session.umo = "test:GroupMessage:room-1"
+    first_input = make_input(sender="alice")
+    first_input.event.unified_msg_origin = "test:GroupMessage:room-1"
+    turn = await session.run_turn(first_input)
     await session.entered.get()
-    session.steer_turn = lambda target, input: (
-        asyncio.get_running_loop().create_future()
-    )
-    assert turn.steer(make_input(role=AgentRole.ADMIN)) is None
-    other_session = make_input(sender="bob")
+    session.steer_turn = lambda target, input: InputReceipt()
+
+    def make_group_input(*, sender="alice", role=AgentRole.MEMBER, plugins=None):
+        inp = make_input(sender=sender, role=role)
+        inp.event.unified_msg_origin = "test:GroupMessage:room-1"
+        inp.event.plugins_name = plugins
+        return inp
+
+    assert turn.steer(make_group_input(role=AgentRole.ADMIN)) is None
+    other_session = make_input(sender="alice")
     other_session.event.unified_msg_origin = "test:GroupMessage:other"
     assert turn.steer(other_session) is None
-    other_plugins = make_input(sender="bob")
-    other_plugins.event.plugins_name = ["other_plugin"]
-    assert turn.steer(other_plugins) is None
-    receipt = turn.steer(make_input(sender="bob"))
+    assert turn.steer(make_group_input(plugins=["other_plugin"])) is None
+    # Different sender in a shared group must NOT hijack the active turn's envelope.
+    assert turn.steer(make_group_input(sender="bob")) is None
+    # Same sender within matching permissions may steer.
+    receipt = turn.steer(make_group_input(sender="alice"))
     assert receipt is not None
-    receipt.set_result(False)
+    receipt.resolve(False)
     session.release.set()
     await turn.result()
-    assert turn.steer(make_input()) is None
+    assert turn.steer(make_group_input(sender="alice")) is None
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_submit_preserves_fifo_order_when_steer_is_unconsumed():
+    class SteerableRecordingSession(RecordingSession):
+        def __init__(self):
+            super().__init__()
+            self.umo = "test:GroupMessage:room-1"
+            self.receipts: list[InputReceipt] = []
+            self.order: list[str] = []
+
+        def steer_turn(self, turn, input):
+            receipt = InputReceipt()
+            self.receipts.append(receipt)
+            return receipt
+
+        async def execute_turn(self, turn):
+            self.order.append(turn.input.content[0].text)
+            await self.entered.put(turn)
+            await self.release.wait()
+            for r in self.receipts:
+                if not r.done():
+                    r.resolve(False)
+            return TurnResult(content=(PlainOutput(text=turn.input.content[0].text),))
+
+    session = SteerableRecordingSession()
+
+    def group_input(text, sender):
+        inp = make_input(text, sender=sender)
+        inp.event.unified_msg_origin = "test:GroupMessage:room-1"
+        return inp
+
+    first = await session.submit(group_input("t1-alice", "alice"))
+    await session.entered.get()
+
+    # Same-sender steer offered to t1, followed by a cross-sender queued turn.
+    second = await session.submit(group_input("t2-alice-steer", "alice"))
+    third = await session.submit(group_input("t3-bob", "bob"))
+    assert second.steer is not None
+    assert third.steer is None
+    # Pending steer fallback is not double-counted while steer is still in flight.
+    assert session.pending_turn_count == 1
+
+    # Release t1 without consuming t2's steer: t2 must run strictly before t3.
+    session.release.set()
+    assert not await second.steer.receipt
+    assert (await first.turn.result()).text == "t1-alice"
+    assert (await second.turn.result()).text == "t2-alice-steer"
+    assert (await third.turn.result()).text == "t3-bob"
+    assert session.order == ["t1-alice", "t2-alice-steer", "t3-bob"]
     await session.close()
 
 

@@ -541,4 +541,8 @@ class ResultDecorateStage(Stage):
 
                 # 引用回复
                 if self.reply_with_quote:
-                    result.chain.insert(0, Reply(id=event.message_obj.message_id))
+                    quote_id = (
+                        event.get_extra("_latest_steered_message_id")
+                        or event.message_obj.message_id
+                    )
+                    result.chain.insert(0, Reply(id=quote_id))
