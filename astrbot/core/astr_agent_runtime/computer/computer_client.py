@@ -499,7 +499,7 @@ async def _sync_skills_to_sandbox(booter: ComputerBooter) -> None:
 
     temp_dir = Path(get_astrbot_temp_path())
     temp_dir.mkdir(parents=True, exist_ok=True)
-    zip_base = temp_dir / "skills_bundle"
+    zip_base = temp_dir / f"skills_bundle_{uuid.uuid4().hex}"
     zip_path = zip_base.with_suffix(".zip")
     bundle_root = temp_dir / f"skills_bundle_{uuid.uuid4().hex}"
 
