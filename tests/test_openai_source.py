@@ -2840,8 +2840,12 @@ async def test_tool_schema_examples_on_wire(
     provider = _make_provider({"custom_extra_body": extra})
     provider.client._client._mounts.clear()
     provider.client._client._transport = transport
-    try:
-        payload = {"model": model, "messages": [{"role": "user", "content": "hi"}]}
+
+    async def send(target_model):
+        payload = {
+            "model": target_model,
+            "messages": [{"role": "user", "content": "hi"}],
+        }
         if streaming:
             responses = [
                 r async for r in provider._query_stream(payload, request_tools)
@@ -2851,6 +2855,8 @@ async def test_tool_schema_examples_on_wire(
             response = await provider._query(payload, request_tools)
             assert response.completion_text == "ok"
 
+    try:
+        await send(model)
         expected = copy.deepcopy(original)
         if strip_examples:
             del expected["examples"]
@@ -2858,6 +2864,12 @@ async def test_tool_schema_examples_on_wire(
         assert len(captured) == 1
         assert captured[0]["tools"][0]["function"]["parameters"] == expected
         assert tools.tools[0].parameters == original
+
+        if strip_examples and not override:
+            # Reuse the same ToolSet when switching from Gemini to OpenAI.
+            await send("gpt-4o-mini")
+            assert [request["model"] for request in captured] == [model, "gpt-4o-mini"]
+            assert captured[1]["tools"][0]["function"]["parameters"] == original
     finally:
         await provider.terminate()
 
