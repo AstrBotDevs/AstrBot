@@ -124,7 +124,6 @@ async def test_update_kb_preserves_old_instance_when_reinit_fails(
 
     # Mock KBHelper creation to simulate initialization failure
     with patch.object(KBHelper, "initialize", new_callable=AsyncMock) as mock_init:
-
         observed = []
 
         async def fail_init():
@@ -489,6 +488,390 @@ async def test_separator_updates_keep_active_store_and_publish_only_after_commit
         assert mock_knowledge_base.chunk_separator is None
         await manager.update_kb(key, "test_kb", chunk_separator="")
         assert (await db.get_kb_by_id(key)).chunk_separator is None
+        assert helper.vec_db is store
+        store.close.assert_not_awaited()
+    finally:
+        await db.engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    (
+        "first_name",
+        "first_payload",
+        "second_name",
+        "second_payload",
+        "expected_reads",
+    ),
+    [
+        (
+            "rename",
+            {"kb_name": "second"},
+            "separator",
+            {"chunk_separator": "---"},
+            [("rename", "first", None), ("separator", "second", None)],
+        ),
+        (
+            "separator",
+            {"chunk_separator": "---"},
+            "rename",
+            {"kb_name": "second"},
+            [("separator", "first", None), ("rename", "first", "---")],
+        ),
+    ],
+)
+async def test_concurrent_rename_and_separator_update_publish_consistent_state(
+    tmp_path,
+    stub_provider_manager_module,
+    mock_provider_manager,
+    first_name,
+    first_payload,
+    second_name,
+    second_payload,
+    expected_reads,
+):
+    from astrbot.core.exceptions import KnowledgeBaseUploadError
+    from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
+    from astrbot.core.knowledge_base.kb_helper import KBHelper
+    from astrbot.core.knowledge_base.kb_mgr import CHUNKER, KnowledgeBaseManager
+    from astrbot.core.knowledge_base.models import KnowledgeBase
+    from astrbot.dashboard.services.knowledge_base_service import (
+        KnowledgeBaseService,
+    )
+
+    db = KBSQLiteDatabase(str(tmp_path / "kb.db"))
+    try:
+        await db.initialize()
+        kb = KnowledgeBase(kb_name="first", embedding_provider_id="emb")
+        async with db.get_db() as session:
+            session.add(kb)
+            await session.commit()
+
+        manager = KnowledgeBaseManager(mock_provider_manager)
+        manager.kb_db = db
+        key = kb.kb_id
+        helper = KBHelper(db, kb, mock_provider_manager, str(tmp_path), CHUNKER)
+        manager.kb_insts[key] = helper
+        service = KnowledgeBaseService(types.SimpleNamespace(kb_manager=manager))
+
+        original_read = db.get_kb_by_id
+        original_get_lock = manager._get_update_lock
+        loaded = asyncio.Event()
+        release = asyncio.Event()
+        second_at_lock = asyncio.Event()
+        reads = []
+
+        async def delayed_read(kb_id: str):
+            row = await original_read(kb_id)
+            task_name = asyncio.current_task().get_name()
+            reads.append((task_name, row.kb_name, row.chunk_separator))
+            if task_name == first_name:
+                loaded.set()
+                await release.wait()
+            return row
+
+        def tracked_get_lock(kb_id: str):
+            lock = original_get_lock(kb_id)
+            if asyncio.current_task().get_name() == second_name:
+                second_at_lock.set()
+            return lock
+
+        with (
+            patch.object(db, "get_kb_by_id", new=delayed_read),
+            patch.object(manager, "_get_update_lock", side_effect=tracked_get_lock),
+        ):
+            first_task = asyncio.create_task(
+                service.update_kb({"kb_id": key, **first_payload}),
+                name=first_name,
+            )
+            second_task = None
+            try:
+                await asyncio.wait_for(loaded.wait(), timeout=5)
+                second_task = asyncio.create_task(
+                    service.update_kb({"kb_id": key, **second_payload}),
+                    name=second_name,
+                )
+                await asyncio.wait_for(second_at_lock.wait(), timeout=5)
+                await asyncio.sleep(0)
+                assert not second_task.done()
+                assert reads == [expected_reads[0]]
+            finally:
+                release.set()
+                await first_task
+                if second_task is not None:
+                    await second_task
+
+        stored = await original_read(key)
+        live = await service.get_kb(key)
+        assert (stored.kb_name, stored.chunk_separator) == ("second", "---")
+        assert reads == expected_reads
+        assert (live["kb_name"], live["chunk_separator"]) == ("second", "---")
+        assert (helper.kb.kb_name, helper.kb.chunk_separator) == ("second", "---")
+
+        helper.vec_db = AsyncMock()
+        helper.vec_db.insert_batch.side_effect = RuntimeError("stop before storage")
+        with (
+            patch.object(helper, "_ensure_vec_db", new=AsyncMock()),
+            patch.object(helper, "_cleanup_failed_upload", new=AsyncMock()),
+            pytest.raises(KnowledgeBaseUploadError) as exc_info,
+        ):
+            await helper.upload_document("notes.txt", b"alpha---beta", "txt")
+        assert exc_info.value.stage == "storage"
+        assert helper.vec_db.insert_batch.await_args.kwargs["contents"] == [
+            "alpha",
+            "beta",
+        ]
+    finally:
+        await db.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_refresh_kb_does_not_overwrite_concurrent_separator_update(
+    tmp_path, stub_provider_manager_module, mock_provider_manager
+):
+    from sqlalchemy import text
+
+    from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
+    from astrbot.core.knowledge_base.kb_helper import KBHelper
+    from astrbot.core.knowledge_base.kb_mgr import CHUNKER, KnowledgeBaseManager
+    from astrbot.core.knowledge_base.models import KnowledgeBase
+    from astrbot.dashboard.services.knowledge_base_service import (
+        KnowledgeBaseService,
+    )
+
+    db = KBSQLiteDatabase(str(tmp_path / "kb.db"))
+    try:
+        await db.initialize()
+        kb = KnowledgeBase(kb_name="Docs", embedding_provider_id="emb")
+        async with db.get_db() as session:
+            session.add(kb)
+            await session.commit()
+
+        manager = KnowledgeBaseManager(mock_provider_manager)
+        manager.kb_db = db
+        helper = KBHelper(db, kb, mock_provider_manager, str(tmp_path), CHUNKER)
+        manager.kb_insts[kb.kb_id] = helper
+        service = KnowledgeBaseService(types.SimpleNamespace(kb_manager=manager))
+
+        original_read = db.get_kb_by_id
+        loaded = asyncio.Event()
+        release = asyncio.Event()
+
+        async def delayed_read(kb_id: str):
+            row = await original_read(kb_id)
+            if asyncio.current_task().get_name() == "refresh":
+                loaded.set()
+                await release.wait()
+            return row
+
+        with patch.object(db, "get_kb_by_id", new=delayed_read):
+            refresh_task = asyncio.create_task(helper.refresh_kb(), name="refresh")
+            try:
+                await asyncio.wait_for(loaded.wait(), timeout=5)
+                await service.update_kb({"kb_id": kb.kb_id, "chunk_separator": "---"})
+            finally:
+                release.set()
+                await refresh_task
+
+        stored = await original_read(kb.kb_id)
+        live = await service.get_kb(kb.kb_id)
+        assert stored.chunk_separator == "---"
+        assert live["chunk_separator"] == "---"
+        assert helper.kb.chunk_separator == "---"
+
+        async with db.engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE knowledge_bases SET doc_count=2, chunk_count=5 "
+                    "WHERE kb_id=:kb_id"
+                ),
+                {"kb_id": kb.kb_id},
+            )
+        await helper.refresh_kb()
+        assert (helper.kb.doc_count, helper.kb.chunk_count) == (2, 5)
+        assert helper.kb.chunk_separator == "---"
+    finally:
+        await db.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_delete_kb_waits_for_inflight_update(
+    tmp_path, stub_provider_manager_module, mock_provider_manager
+):
+    from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
+    from astrbot.core.knowledge_base.kb_helper import KBHelper
+    from astrbot.core.knowledge_base.kb_mgr import CHUNKER, KnowledgeBaseManager
+    from astrbot.core.knowledge_base.models import KnowledgeBase
+
+    db = KBSQLiteDatabase(str(tmp_path / "kb.db"))
+    try:
+        await db.initialize()
+        kb = KnowledgeBase(kb_name="first", embedding_provider_id="emb")
+        async with db.get_db() as session:
+            session.add(kb)
+            await session.commit()
+
+        manager = KnowledgeBaseManager(mock_provider_manager)
+        manager.kb_db = db
+        key = kb.kb_id
+        helper = KBHelper(db, kb, mock_provider_manager, str(tmp_path), CHUNKER)
+        store = helper.vec_db = AsyncMock()
+        manager.kb_insts[key] = helper
+
+        original_read = db.get_kb_by_id
+        original_get_lock = manager._get_update_lock
+        loaded = asyncio.Event()
+        release = asyncio.Event()
+        delete_at_lock = asyncio.Event()
+
+        async def delayed_read(kb_id: str):
+            row = await original_read(kb_id)
+            if asyncio.current_task().get_name() == "update":
+                loaded.set()
+                await release.wait()
+            return row
+
+        def tracked_get_lock(kb_id: str):
+            lock = original_get_lock(kb_id)
+            if asyncio.current_task().get_name() == "delete":
+                delete_at_lock.set()
+            return lock
+
+        with (
+            patch.object(db, "get_kb_by_id", new=delayed_read),
+            patch.object(manager, "_get_update_lock", side_effect=tracked_get_lock),
+        ):
+            update_task = asyncio.create_task(
+                manager.update_kb(key, "second"), name="update"
+            )
+            delete_task = None
+            try:
+                await asyncio.wait_for(loaded.wait(), timeout=5)
+                delete_task = asyncio.create_task(manager.delete_kb(key), name="delete")
+                await asyncio.wait_for(delete_at_lock.wait(), timeout=5)
+                await asyncio.sleep(0)
+                assert not delete_task.done()
+            finally:
+                release.set()
+                await update_task
+                if delete_task is not None:
+                    await delete_task
+
+        assert await original_read(key) is None
+        assert key not in manager.kb_insts
+        store.close.assert_awaited_once()
+    finally:
+        await db.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_update_kb_preserves_omitted_rerank_and_clears_explicit_none(
+    tmp_path, stub_provider_manager_module, mock_provider_manager
+):
+    from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
+    from astrbot.core.knowledge_base.kb_helper import KBHelper
+    from astrbot.core.knowledge_base.kb_mgr import KnowledgeBaseManager
+    from astrbot.core.knowledge_base.models import KnowledgeBase
+
+    db = KBSQLiteDatabase(str(tmp_path / "kb.db"))
+    try:
+        await db.initialize()
+        kb = KnowledgeBase(
+            kb_name="Docs",
+            embedding_provider_id="emb",
+            rerank_provider_id="rerank-1",
+        )
+        async with db.get_db() as session:
+            session.add(kb)
+            await session.commit()
+
+        helper = KBHelper(db, kb, mock_provider_manager, str(tmp_path), MagicMock())
+        store = helper.vec_db = AsyncMock()
+        manager = KnowledgeBaseManager(mock_provider_manager)
+        manager.kb_db = db
+        manager.kb_insts[kb.kb_id] = helper
+
+        await manager.update_kb(kb.kb_id, kb_name="Renamed")
+        assert (helper.kb.kb_name, helper.kb.rerank_provider_id) == (
+            "Renamed",
+            "rerank-1",
+        )
+        stored = await db.get_kb_by_id(kb.kb_id)
+        assert stored.rerank_provider_id == "rerank-1"
+
+        with (
+            patch("astrbot.core.knowledge_base.kb_mgr.FILES_PATH", str(tmp_path)),
+            patch.object(KBHelper, "initialize", new=AsyncMock()),
+        ):
+            new_helper = await manager.update_kb(kb.kb_id, rerank_provider_id=None)
+        assert new_helper is not None and new_helper is not helper
+        assert new_helper.kb.rerank_provider_id is None
+        assert (await db.get_kb_by_id(kb.kb_id)).rerank_provider_id is None
+        store.close.assert_awaited_once()
+    finally:
+        await db.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_service_partial_update_preserves_all_other_settings(
+    tmp_path, stub_provider_manager_module, mock_provider_manager
+):
+    from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
+    from astrbot.core.knowledge_base.kb_helper import KBHelper
+    from astrbot.core.knowledge_base.kb_mgr import CHUNKER, KnowledgeBaseManager
+    from astrbot.core.knowledge_base.models import KnowledgeBase
+    from astrbot.dashboard.services.knowledge_base_service import (
+        KnowledgeBaseService,
+    )
+
+    db = KBSQLiteDatabase(str(tmp_path / "kb.db"))
+    try:
+        await db.initialize()
+        kb = KnowledgeBase(
+            kb_name="Docs",
+            description="desc",
+            emoji="book",
+            embedding_provider_id="emb",
+            rerank_provider_id=None,
+            chunk_size=900,
+            chunk_overlap=80,
+            chunk_separator="---",
+            top_k_dense=20,
+            top_k_sparse=30,
+            top_m_final=7,
+        )
+        async with db.get_db() as session:
+            session.add(kb)
+            await session.commit()
+
+        manager = KnowledgeBaseManager(mock_provider_manager)
+        manager.kb_db = db
+        helper = KBHelper(db, kb, mock_provider_manager, str(tmp_path), CHUNKER)
+        store = helper.vec_db = AsyncMock()
+        manager.kb_insts[kb.kb_id] = helper
+        service = KnowledgeBaseService(types.SimpleNamespace(kb_manager=manager))
+
+        await service.update_kb({"kb_id": kb.kb_id, "chunk_size": 1024})
+
+        stored = await db.get_kb_by_id(kb.kb_id)
+        expected = {
+            "kb_name": "Docs",
+            "description": "desc",
+            "emoji": "book",
+            "embedding_provider_id": "emb",
+            "rerank_provider_id": None,
+            "chunk_overlap": 80,
+            "chunk_separator": "---",
+            "top_k_dense": 20,
+            "top_k_sparse": 30,
+            "top_m_final": 7,
+        }
+        assert stored.chunk_size == 1024
+        assert helper.kb is manager.kb_insts[kb.kb_id].kb
+        assert helper.kb.chunk_size == 1024
+        for field, value in expected.items():
+            assert getattr(stored, field) == value
+            assert getattr(helper.kb, field) == value
         assert helper.vec_db is store
         store.close.assert_not_awaited()
     finally:

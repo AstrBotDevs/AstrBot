@@ -750,10 +750,12 @@ class KBHelper:
         await self.refresh_document(doc_id)
 
     async def refresh_kb(self) -> None:
+        """Refresh document counts without replacing live settings."""
         if self.kb:
             kb = await self.kb_db.get_kb_by_id(self.kb.kb_id)
             if kb:
-                self.kb = kb
+                self.kb.doc_count = kb.doc_count
+                self.kb.chunk_count = kb.chunk_count
 
     async def refresh_document(self, doc_id: str) -> None:
         """更新文档的元数据"""

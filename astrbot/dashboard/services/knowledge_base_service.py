@@ -442,20 +442,9 @@ class KnowledgeBaseService:
         if not provided_updates:
             raise KnowledgeBaseServiceError("至少需要提供一个更新字段")
 
-        current_kb = await self.get_kb_manager().get_kb(kb_id)
-        if not current_kb:
-            raise KnowledgeBaseServiceError("知识库不存在")
-        current = current_kb.kb
-        update_data = {
-            key: getattr(current, key, None)
-            for key in update_keys
-            if key != "chunk_separator"
-        }
-        update_data.update(provided_updates)
-
         kb_helper = await self.get_kb_manager().update_kb(
             kb_id=kb_id,
-            **update_data,
+            **provided_updates,
         )
         if not kb_helper:
             raise KnowledgeBaseServiceError("知识库不存在")
