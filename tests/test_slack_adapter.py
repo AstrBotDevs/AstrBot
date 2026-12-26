@@ -7,6 +7,7 @@ from urllib.parse import urlencode
 
 import pytest
 
+from astrbot.api.event import AstrMessageEvent
 from astrbot.api.message_components import (
     ActionRow,
     Button,
@@ -21,6 +22,47 @@ from astrbot.core.platform.button_interaction import (
 from astrbot.core.platform.sources.slack.client import SlackWebhookClient
 from astrbot.core.platform.sources.slack.slack_adapter import SlackAdapter
 from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "type": "event_callback",
+            "event": {
+                "type": "message",
+                "channel": "C1",
+                "ts": "2.000002",
+                "thread_ts": "1.000001",
+            },
+        },
+        {
+            "type": "block_actions",
+            "channel": {"id": "C1"},
+            "message": {"ts": "2.000002", "thread_ts": "1.000001"},
+            "actions": [{"value": encode_button_callback("approve")}],
+        },
+    ],
+)
+async def test_slack_reply_and_retry_stay_in_thread(payload, monkeypatch):
+    monkeypatch.setattr(AstrMessageEvent, "send", AsyncMock())
+    queue = asyncio.Queue()
+    adapter = SlackAdapter(
+        {"id": "slack", "bot_token": "xoxb-test", "app_token": "xapp-test"}, {}, queue
+    )
+    client = adapter.web_client = AsyncMock()
+    client.conversations_info.return_value = {"channel": {"is_im": False}}
+    client.chat_postMessage.side_effect = [
+        RuntimeError("blocks rejected"),
+        {"ok": True},
+    ]
+
+    await adapter._handle_webhook_event(payload)
+    await queue.get_nowait().send(MessageChain([Plain("Done")]))
+
+    first, retry = client.chat_postMessage.await_args_list
+    assert first.kwargs["thread_ts"] == retry.kwargs["thread_ts"] == "1.000001"
 
 
 @pytest.mark.asyncio
