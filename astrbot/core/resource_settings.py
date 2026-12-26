@@ -169,6 +169,41 @@ def resolve_tools(selection: PersonaSelection, tools) -> list:
     return list(selected.values())
 
 
+def filter_builtin_tools_for_persona(selection: PersonaSelection, tools) -> list:
+    """Filter AstrBot builtin tools only when the persona explicitly configures them.
+
+    Args:
+        selection: Saved persona tool selection (legacy names and/or source groups).
+        tools: Candidate tools assembled for the current agent request.
+
+    Returns:
+        Filtered tool list preserving all non-builtin tools and keeping all
+        builtins when no explicit ``astrbot`` tool group is configured.
+    """
+    candidates = list(tools)
+    if not isinstance(selection, list):
+        return candidates
+
+    # An invalid explicit group must not fall back to unrestricted builtins.
+    builtin_groups = [
+        entry
+        for entry in selection
+        if isinstance(entry, dict)
+        and entry.get("kind") == "tool"
+        and entry.get("source") == "astrbot"
+    ]
+    if not builtin_groups:
+        return candidates
+
+    refs = [tool_ref(tool) for tool in candidates]
+    allowed = set(selected_members(builtin_groups, "tool", refs))
+    return [
+        tool
+        for tool, ref in zip(candidates, refs, strict=True)
+        if ref.source != "astrbot" or ref in allowed
+    ]
+
+
 SETTINGS_SCOPE = "global_resource_settings"
 LEGACY_SKILLS_KEY = "legacy_skill_switches"
 _settings_lock = asyncio.Lock()
