@@ -141,6 +141,8 @@ class TemplateManager:
                     temp_path = Path(tmp.name)
                 try:
                     shutil.copyfile(src, temp_path)
+                    # Keep the existing template's permissions; NamedTemporaryFile creates 0o600.
+                    shutil.copymode(dst, temp_path)
                     os.replace(temp_path, dst)
                 finally:
                     temp_path.unlink(missing_ok=True)
