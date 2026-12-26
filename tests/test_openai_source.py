@@ -2761,9 +2761,8 @@ async def test_query_filters_empty_list_content_assistant_message(monkeypatch):
         await provider.terminate()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("streaming", [False, True])
-async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
+@pytest.fixture
+def chat_wire(streaming):
     import json
 
     captured: list[dict] = []
@@ -2803,6 +2802,82 @@ async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
             },
         )
 
+    return captured, httpx.MockTransport(handler)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(
+    ("model", "override", "strip_examples"),
+    [
+        ("relay/Gemini-3-flash", None, True),
+        ("gpt-4o-mini", None, False),
+        ("gpt-4o-mini", "gemini-3-flash", True),
+    ],
+)
+async def test_tool_schema_examples_on_wire(
+    model, override, strip_examples, streaming, chat_wire
+):
+    parameters = {
+        "type": "object",
+        "properties": {
+            "examples": {
+                "type": "array",
+                "items": {"type": "string", "examples": ["sample"]},
+            },
+            "options": {"type": "object", "default": {"examples": ["keep"]}},
+        },
+        "required": ["examples"],
+        "examples": [{"examples": ["sample"]}],
+    }
+    tools = ToolSet(
+        [FunctionTool(name="demo", description="Demo", parameters=parameters)]
+    )
+    original = copy.deepcopy(parameters)
+    extra = {"model": override, "tools": tools.openai_schema()} if override else {}
+    request_tools = None if override else tools
+    captured, transport = chat_wire
+    provider = _make_provider({"custom_extra_body": extra})
+    provider.client._client._mounts.clear()
+    provider.client._client._transport = transport
+
+    async def send(target_model):
+        payload = {
+            "model": target_model,
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+        if streaming:
+            responses = [
+                r async for r in provider._query_stream(payload, request_tools)
+            ]
+            assert responses[-1].completion_text == "ok"
+        else:
+            response = await provider._query(payload, request_tools)
+            assert response.completion_text == "ok"
+
+    try:
+        await send(model)
+        expected = copy.deepcopy(original)
+        if strip_examples:
+            del expected["examples"]
+            del expected["properties"]["examples"]["items"]["examples"]
+        assert len(captured) == 1
+        assert captured[0]["tools"][0]["function"]["parameters"] == expected
+        assert tools.tools[0].parameters == original
+
+        if strip_examples and not override:
+            # Reuse the same ToolSet when switching from Gemini to OpenAI.
+            await send("gpt-4o-mini")
+            assert [request["model"] for request in captured] == [model, "gpt-4o-mini"]
+            assert captured[1]["tools"][0]["function"]["parameters"] == original
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming, chat_wire):
+    captured, transport = chat_wire
     raw_custom = {
         "temperature": 0.4,
         "extra_body": {
@@ -2819,7 +2894,7 @@ async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
         }
     )
     provider.client._client._mounts.clear()
-    provider.client._client._transport = httpx.MockTransport(handler)
+    provider.client._client._transport = transport
     try:
         payloads = {
             "model": "gemini-3.8-flash",
