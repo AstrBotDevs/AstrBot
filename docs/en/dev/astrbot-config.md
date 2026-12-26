@@ -662,7 +662,9 @@ Maximum number of persisted group messages. Default is `700`; older messages are
 
 #### `provider_ltm_settings.active_reply`
 
-Messages that mention another group member or bot skip the random reply check. With `group_icl_enable` enabled, their content still enters the group context. Direct mentions of this bot and wake commands work as usual.
+AstrBot skips the random reply check when a group message mentions another member or bot. Direct mentions of AstrBot and wake commands work as usual.
+
+With `group_icl_enable` enabled, AstrBot keeps these messages in the group context if they include text, an image, or a JSON card. Messages containing only mentions are excluded.
 
 - `enable`: Whether to enable active replies. Default is `false`.
 - `method`: Method for active replies. Option is `possibility_reply`.
