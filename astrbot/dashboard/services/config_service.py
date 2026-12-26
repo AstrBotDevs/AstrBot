@@ -16,7 +16,6 @@ from astrbot.core.astr_agent_runtime.computer import computer_client
 from astrbot.core.astr_agent_runtime.computer.booters.local import LocalShellComponent
 from astrbot.core.config.agent import normalize_agent
 from astrbot.core.config.astrbot_config import (
-    DASHBOARD_AUTH_KEYS,
     AstrBotConfig,
     sync_external_dashboard_auth_async,
 )
@@ -870,14 +869,6 @@ class ConfigProfileService:
             await sync_external_dashboard_auth_async(default_conf)
             for key in ("provider_sources", "provider", "platform"):
                 config[key] = default_conf.get(key, [])
-            default_dashboard = default_conf.get("dashboard")
-            submitted_dashboard = config.get("dashboard")
-            if isinstance(default_dashboard, dict) and isinstance(
-                submitted_dashboard, dict
-            ):
-                for key in DASHBOARD_AUTH_KEYS:
-                    if key in default_dashboard:
-                        submitted_dashboard[key] = default_dashboard[key]
 
         from astrbot.dashboard.services.agent_config_service import AgentConfigService
 
