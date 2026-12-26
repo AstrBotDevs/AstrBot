@@ -29,6 +29,28 @@ def _iter_message_components(event: AstrMessageEvent):
     return tuple(messages)
 
 
+def _has_follow_up_content(event: AstrMessageEvent) -> bool:
+    """Whether a follow-up carries user text, including transcribed quoted content.
+
+    Args:
+        event: Message received while the empty-mention waiter is active.
+
+    Returns:
+        True when the message itself has text, or when a quoted reply contains a
+        non-empty plain-text segment (including one produced by speech-to-text).
+    """
+    if event.message_str and event.message_str.strip():
+        return True
+    for component in _iter_message_components(event):
+        if isinstance(component, Comp.Reply) and component.chain:
+            if any(
+                isinstance(part, Plain) and part.text.strip()
+                for part in component.chain
+            ):
+                return True
+    return False
+
+
 class Main(star.Star):
     def __init__(self, context: star.Context) -> None:
         self.context = context
@@ -110,7 +132,7 @@ class Main(star.Star):
                 event: AstrMessageEvent,
             ) -> None:
                 nonlocal pending_follow_up
-                if not event.message_str or not event.message_str.strip():
+                if not _has_follow_up_content(event):
                     return
                 event.message_obj.message.insert(
                     0,
