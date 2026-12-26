@@ -6,6 +6,7 @@ from .commands import (
     AdminCommands,
     ConversationCommands,
     HelpCommand,
+    MCPTaskCommand,
     NameCommand,
     ProviderCommands,
     SandboxCommand,
@@ -21,6 +22,7 @@ class Main(star.Star):
         self.admin_c = AdminCommands(self.context)
         self.conversation_c = ConversationCommands(self.context)
         self.help_c = HelpCommand(self.context)
+        self.mcptask_c = MCPTaskCommand(self.context)
         self.name_c = NameCommand(self.context)
         self.provider_c = ProviderCommands(self.context)
         self.sandbox_c = SandboxCommand(self.context)
@@ -96,3 +98,8 @@ class Main(star.Star):
     async def sandbox(self, event: AstrMessageEvent, action: GreedyStr) -> None:
         """Inspect or reset the current session's sandbox workspace"""
         await self.sandbox_c.sandbox(event, action)
+
+    @filter.command("mcptask")
+    async def mcptask(self, event: AstrMessageEvent, args: GreedyStr) -> None:
+        """List, check, update or cancel your MCP tasks in this chat."""
+        await self.mcptask_c.mcptask(event, args)

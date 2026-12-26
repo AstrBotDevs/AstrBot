@@ -145,6 +145,23 @@ AstrBot 将工具注册为 `mcp__<server>__<tool>`，例如 `mcp__github__list_i
 
 **已连接只代表服务可达，不代表模型一定会调用工具。** 是否调用取决于模型的工具调用能力、当前人格、用户任务和工具说明。MCP 查询等外部工具不要求你开启「使用电脑能力」；只有需要 AstrBot 自己执行代码或操作文件时，才需要配置[运行环境和权限](./astrbot-agent-sandbox.md)。
 
+## 管理耗时较长的 MCP 任务 {#mcp-tasks}
+
+像平时一样让 Agent 调用工具。如果服务器创建了任务，AstrBot 会定期查询进度，你可以继续聊天。在原会话发送 `/mcptask`，找到自己的任务，用 AstrBot 显示的本地编号替换下表中的 `abc123`。
+
+| 指令 | 用途 |
+| --- | --- |
+| `/mcptask` 或 `/mcptask list` | 列出你在当前会话中发起的任务。 |
+| `/mcptask get abc123` | 查询进度、待补充的信息、结果或错误。 |
+| `/mcptask update abc123 {"req1":{"action":"accept","content":{"name":"Luca"}}}` | 补充输入。请把 `req1` 和 `name` 换成服务器要求的请求 ID 和字段名。 |
+| `/mcptask cancel abc123` | 请求服务器取消任务。取消生效前，服务器仍可能完成任务。 |
+
+只有发起人能在原会话管理任务。如果平台支持主动发消息，AstrBot 会将结果发回原会话。在群聊中，其他成员也能看到你补充的内容和任务结果，涉及敏感信息时请使用私聊。任务过期或 MCP 连接断开后，本地编号失效。重连服务器或重启 AstrBot 会停止查询进度，远端任务可能仍在运行。
+
+如果补充输入时超时，请先用 `/mcptask get abc123` 查询。只有服务器仍在请求同一项输入时才重新提交。平台未能送达通知时，也可以用 `get` 查看结果。
+
+通过 Streamable HTTP 使用 [2026-07-28 版 Tasks 扩展](https://tasks.extensions.modelcontextprotocol.io/specification/2026-07-28/tasks)时，服务器决定直接返回结果还是创建任务。AstrBot 也支持 [2025-11-25 版协议中要求以任务模式执行的工具](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks#tool-level-negotiation)。这些旧版任务不支持 `/mcptask update`。如果 SDK 或服务器缺少必需的任务能力，AstrBot 会将该工具从 Agent 候选列表中排除，并在日志中说明原因。
+
 ## 管理和同步服务器
 
 - **查看工具**：点击列表中的可用工具数量，查看该服务器当前提供的工具名称。

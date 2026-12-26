@@ -23,6 +23,8 @@ from tenacity import (
 )
 
 from astrbot import logger
+from astrbot.core.agent import mcp_tasks
+from astrbot.core.agent.mcp_task_http import ModernHTTP, discover_http
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.utils.log_pipe import LogPipe
 
@@ -109,8 +111,8 @@ def _is_mcp_reconnect_error(exc: BaseException) -> bool:
     A broken stdio pipe surfaces as ``anyio.ClosedResourceError``; a
     streamable-HTTP server may report the same condition as a generic error
     whose message mentions the terminated session; and a wedged server makes
-    the call hit its read deadline (``TimeoutError`` or an ``McpError`` whose
-    code is ``httpx.codes.REQUEST_TIMEOUT``). Anything else (business errors,
+    the call hit its read deadline (a timeout from asyncio, HTTPX or an
+    MCP error with code 408). Anything else (business errors,
     upstream 5xx) must not trigger a reconnect.
 
     Args:
@@ -122,7 +124,7 @@ def _is_mcp_reconnect_error(exc: BaseException) -> bool:
     """
     if "anyio" in globals() and isinstance(exc, anyio.ClosedResourceError):
         return True
-    if isinstance(exc, TimeoutError):
+    if isinstance(exc, (TimeoutError, httpx.ReadTimeout)):
         return True
     if McpError is not None and isinstance(exc, McpError):
         error = getattr(exc, "error", None)
@@ -315,8 +317,10 @@ def _merge_environment_variables(env: dict) -> dict:
     return merged
 
 
-async def _quick_test_mcp_connection(config: dict) -> tuple[bool, str]:
-    """Quick test MCP server connectivity"""
+async def _quick_test_mcp_connection(
+    config: dict, stack: AsyncExitStack
+) -> tuple[bool | ModernHTTP, str]:
+    """Discover a modern server or probe the legacy SDK transport."""
     import aiohttp
 
     cfg = _prepare_config(config.copy())
@@ -324,6 +328,11 @@ async def _quick_test_mcp_connection(config: dict) -> tuple[bool, str]:
     url = cfg["url"]
     headers = cfg.get("headers", {})
     timeout = cfg.get("timeout", 10)
+
+    if cfg.get("transport") == "streamable_http":
+        modern = await discover_http(stack, cfg)
+        if modern is not None:
+            return modern, ""
 
     try:
         if "transport" in cfg:
@@ -450,7 +459,8 @@ def _normalize_mcp_input_schema(schema: dict[str, Any]) -> dict[str, Any]:
 
 class MCPClient:
     def __init__(self) -> None:
-        self.session: mcp.ClientSession | None = None
+        self.session: mcp.ClientSession | ModernHTTP | None = None
+        self.tasks = mcp_tasks.TaskRegistry()
 
         # Each connection runs in its own task so that anyio cancel scopes
         # are always exited from the task that entered them, preventing
@@ -567,6 +577,10 @@ class MCPClient:
                 'supported release is installed (pip install "mcp>=1.8.0,<2").'
             )
 
+        # Never carry handles across connections, even for the same server name.
+        if self.tasks.closed or self.session is not None or self.tasks.entries:
+            await self.tasks.close()
+            self.tasks = mcp_tasks.TaskRegistry()
         self._mcp_server_config = mcp_server_config
         self._server_name = name
 
@@ -634,8 +648,11 @@ class MCPClient:
             configured_transport = cfg.get("transport") or cfg.get("type")
             transport_type = configured_transport or "streamable_http"
             success, error_msg = await _quick_test_mcp_connection(
-                {**cfg, "transport": transport_type}
+                {**cfg, "transport": transport_type}, self.exit_stack
             )
+            if isinstance(success, ModernHTTP):
+                self.session = success
+                return
             # An endpoint that rejects Streamable HTTP's POST may serve legacy
             # SSE via GET instead. Authentication and network errors propagate.
             if (
@@ -655,7 +672,7 @@ class MCPClient:
             ):
                 transport_type = "sse"
                 success, sse_error = await _quick_test_mcp_connection(
-                    {**cfg, "transport": transport_type}
+                    {**cfg, "transport": transport_type}, self.exit_stack
                 )
                 if not success:
                     error_msg = f"Streamable HTTP: {error_msg}. SSE: {sse_error}"
@@ -894,7 +911,8 @@ class MCPClient:
                 raise ValueError("MCP session is not available for MCP function tools.")
 
             try:
-                return await self.session.call_tool(
+                return await mcp_tasks.call_tool(
+                    self,
                     name=tool_name,
                     arguments=arguments,
                     read_timeout_seconds=read_timeout_seconds,
@@ -924,6 +942,7 @@ class MCPClient:
             self._cancel_connection_task(self._connection_task)
             self._connection_task = None
 
+        await self.tasks.close()
         if self._old_connection_tasks:
             pending = [t for t in self._old_connection_tasks if not t.done()]
             if pending:
@@ -936,6 +955,23 @@ class MCPClient:
 
 class MCPTool(FunctionTool, Generic[TContext]):
     """A function tool that calls an MCP service."""
+
+    @property
+    def unavailable_reason(self) -> str | None:
+        """Why the current connection cannot run this tool, if applicable."""
+        _, reason = mcp_tasks.legacy_task_support(
+            self.mcp_tool, getattr(self.mcp_client, "session", None)
+        )
+        return reason
+
+    @property
+    def active(self) -> bool:
+        """Require both the configured switch and current session capabilities."""
+        return self._enabled and self.unavailable_reason is None
+
+    @active.setter
+    def active(self, enabled: bool) -> None:
+        self._enabled = enabled
 
     @staticmethod
     def server_namespace(server_name: str) -> str:
@@ -983,8 +1019,12 @@ class MCPTool(FunctionTool, Generic[TContext]):
         )
         self.mcp_tool = mcp_tool
         self.mcp_client = mcp_client
+        self._enabled = True
+        if reason := self.unavailable_reason:
+            logger.warning("MCP tool %s unavailable: %s", self.name, reason)
         self.mcp_server_name = mcp_server_name
 
+    @mcp_tasks.bind_caller
     async def call(
         self, context: ContextWrapper[TContext], **kwargs
     ) -> mcp.types.CallToolResult:
