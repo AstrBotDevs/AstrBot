@@ -3,6 +3,7 @@
 提供统一的 Telegram 相关模块 mock 设置，避免在测试文件中重复定义。
 """
 
+import asyncio
 import sys
 from unittest.mock import AsyncMock, MagicMock
 
@@ -11,10 +12,6 @@ import pytest
 
 class MockTelegramNetworkError(Exception):
     """Mock telegram.error.NetworkError used in tests."""
-
-
-class MockTelegramTimedOut(MockTelegramNetworkError):
-    """Mock telegram.error.TimedOut used in tests."""
 
 
 class MockTelegramForbidden(Exception):
@@ -49,7 +46,6 @@ def create_mock_telegram_modules():
     mock_telegram.error.Forbidden = MockTelegramForbidden
     mock_telegram.error.InvalidToken = MockTelegramInvalidToken
     mock_telegram.error.NetworkError = MockTelegramNetworkError
-    mock_telegram.error.TimedOut = MockTelegramTimedOut
     mock_telegram.ReactionTypeCustomEmoji = MagicMock
     mock_telegram.ReactionTypeEmoji = MagicMock
 
@@ -146,6 +142,7 @@ class MockTelegramBuilder:
 
         app = MagicMock()
         app.bot = MockTelegramBuilder.create_bot()
+        app.update_queue = asyncio.Queue()
         app.initialize = AsyncMock()
         app.start = AsyncMock()
         app.stop = AsyncMock()
