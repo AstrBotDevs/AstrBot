@@ -4,8 +4,9 @@ import json
 import logging
 import random
 import re
+import sys
 from collections.abc import AsyncGenerator
-from contextlib import AsyncExitStack, aclosing
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from typing import Literal, cast
 
 import httpx
@@ -30,7 +31,7 @@ from astrbot.core.utils.network_utils import is_connection_error, log_connection
 
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
-from .chat_request import chat_request
+from .chat_request import ChatAttempt, chat_request
 from .gemini_api_common import gemini_api_version
 from .request_retry import retry_provider_request
 
@@ -59,6 +60,7 @@ _SERVER_SIDE_PART_ATTRS = (
     "executable_code",
     "code_execution_result",
 )
+_MAX_PRIMED_CHUNKS = 1024
 
 _THOUGHT_SIGNATURE_BYPASS = b"skip_thought_signature_validator"
 
@@ -1059,6 +1061,12 @@ class ProviderGoogleGenAI(Provider):
         finished = False
         # Buffer server-side tool parts until a custom tool call is emitted.
         pending_server_side_parts: list[dict] = []
+        stream_created = False
+        current_attempt: ChatAttempt | None = None
+
+        def remember_attempt(attempt: ChatAttempt) -> None:
+            nonlocal current_attempt
+            current_attempt = attempt
 
         async with AsyncExitStack() as request_stack:
             while True:
@@ -1071,23 +1079,137 @@ class ProviderGoogleGenAI(Provider):
                         conversation_id=conversation_id,
                         streaming=True,
                     )
+
+                    @asynccontextmanager
+                    async def open_stream():
+                        nonlocal stream_created
+                        stream_created = False
+                        stream = await client.models.generate_content_stream(
+                            model=model,
+                            contents=cast(types.ContentListUnion, conversation),
+                            config=config,
+                        )
+                        stream_created = True
+                        primed_chunks: list[types.GenerateContentResponse] = []
+                        closed = False
+                        stream_end = object()
+
+                        async def close_stream():
+                            nonlocal closed
+                            if closed:
+                                return
+                            closed = True
+                            aclose = getattr(stream, "aclose", None)
+                            if aclose is not None:
+                                await aclose()
+
+                        try:
+                            while True:
+                                chunk = await anext(stream, stream_end)
+                                if chunk is stream_end:
+                                    break
+                                primed_chunks.append(chunk)
+                                if (
+                                    chunk.usage_metadata is not None
+                                    and current_attempt is not None
+                                ):
+                                    current_attempt.usage = self._extract_usage(
+                                        chunk.usage_metadata
+                                    )
+                                if len(primed_chunks) >= _MAX_PRIMED_CHUNKS:
+                                    break
+                                if not chunk.candidates:
+                                    continue
+                                candidate = chunk.candidates[0]
+                                # Terminal finishes close the retry window even
+                                # when the candidate has no content.
+                                if candidate.finish_reason:
+                                    break
+                                if not candidate.content:
+                                    continue
+                                parts = candidate.content.parts or []
+                                has_visible_progress = any(
+                                    getattr(part, "function_call", None)
+                                    or (
+                                        getattr(part, "text", None)
+                                        and not getattr(part, "thought", False)
+                                    )
+                                    or getattr(part, "inline_data", None)
+                                    or any(
+                                        getattr(part, attr, None)
+                                        for attr in _SERVER_SIDE_PART_ATTRS
+                                    )
+                                    for part in parts
+                                )
+                                # Empty candidate/metadata frames remain
+                                # retryable. Usable output closes the retry window
+                                # before later errors can propagate.
+                                if has_visible_progress or (
+                                    self._extract_reasoning_content(candidate)
+                                ):
+                                    break
+
+                            async def replay_stream():
+                                for chunk in primed_chunks:
+                                    yield chunk
+                                async for chunk in stream:
+                                    yield chunk
+
+                            replay = replay_stream()
+                            try:
+                                yield replay
+                            finally:
+                                active_error = sys.exception()
+                                try:
+                                    await replay.aclose()
+                                except asyncio.CancelledError:
+                                    if active_error is None or isinstance(
+                                        active_error, GeneratorExit
+                                    ):
+                                        raise
+                                    logger.debug(
+                                        "Ignoring cancellation while closing Gemini stream replay",
+                                        exc_info=True,
+                                    )
+                                except Exception:
+                                    logger.debug(
+                                        "Failed to close Gemini stream replay",
+                                        exc_info=True,
+                                    )
+                        finally:
+                            active_error = sys.exception()
+                            try:
+                                await close_stream()
+                            except asyncio.CancelledError:
+                                if active_error is None or isinstance(
+                                    active_error, GeneratorExit
+                                ):
+                                    raise
+                                logger.debug(
+                                    "Ignoring cancellation while closing Gemini stream",
+                                    exc_info=True,
+                                )
+                            except Exception:
+                                logger.debug(
+                                    "Failed to close Gemini stream", exc_info=True
+                                )
+
                     result, request = await request_stack.enter_async_context(
                         chat_request(
                             self,
                             "Gemini",
                             model,
-                            lambda: client.models.generate_content_stream(
-                                model=model,
-                                contents=cast(types.ContentListUnion, conversation),
-                                config=config,
-                            ),
+                            open_stream,
                             conversation_id=conversation_id,
                             max_attempts=request_max_retries,
                             streaming=True,
+                            on_attempt_created=remember_attempt,
                         )
                     )
                     break
                 except APIError as e:
+                    if stream_created:
+                        raise
                     if e.message is None:
                         e.message = ""
                     if "Developer instruction is not enabled" in e.message:
