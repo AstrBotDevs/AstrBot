@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import typing as T
 import uuid
 from collections.abc import Sequence
@@ -63,6 +64,20 @@ BACKGROUND_TASK_RESULT_WOKE_USER_PROMPT = (
     "{background_task_result}"
     "\n</system_reminder>"
 )
+
+_DSML_INVOKE_RE = re.compile(
+    r"<[｜|]{1,2}DSML[｜|]{1,2}\s*invoke\b",
+    re.IGNORECASE,
+)
+_DSML_CLOSE_RE = re.compile(
+    r"</[｜|]{1,2}DSML[｜|]{1,2}",
+    re.IGNORECASE,
+)
+
+
+def _is_unparsed_dsml_envelope(text: str) -> bool:
+    """Return True when text contains a serialized DSML tool-call envelope."""
+    return bool(_DSML_INVOKE_RE.search(text) or _DSML_CLOSE_RE.search(text))
 
 
 class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
@@ -412,8 +427,24 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                 _output_turn=getattr(run_context.context, "_output_turn", None),
             ),
         )
+        completion_text = llm_resp.completion_text or ""
+        if _is_unparsed_dsml_envelope(completion_text):
+            yield mcp.types.CallToolResult(
+                content=[
+                    mcp.types.TextContent(
+                        type="text",
+                        text=(
+                            "Subagent returned an unparsed tool-call envelope "
+                            "instead of a final answer. Retry the handoff or use "
+                            "a provider with function-calling support."
+                        ),
+                    )
+                ],
+                isError=True,
+            )
+            return
         yield mcp.types.CallToolResult(
-            content=[mcp.types.TextContent(type="text", text=llm_resp.completion_text)]
+            content=[mcp.types.TextContent(type="text", text=completion_text)]
         )
 
     @classmethod
