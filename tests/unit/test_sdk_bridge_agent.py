@@ -1,14 +1,23 @@
+import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from astrbot_plugin.agents import PlainInput
+from astrbot_plugin.agents import FileInput, PlainInput
 from astrbot_plugin.errors import InvalidRequest, NotFound, RateLimited
 
 from astrbot.core.agent.runtime import Principal, PrincipalType
+from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
+from astrbot.core.astr_agent_runtime.session import Metric
+from astrbot.core.conversation_mgr import ConversationManager
+from astrbot.core.platform.astr_message_event import current_message_event
 from astrbot.core.provider.entities import LLMResponse, ProviderMeta, ProviderType
 from astrbot.core.provider.provider import Provider
+from astrbot.core.provider.register import llm_tools
 from astrbot.core.star.sdk_bridge.services import agent_session
+from astrbot.core.star.sdk_bridge.services.assets import AssetStore
+from astrbot.core.star.sdk_bridge.services.tools import ToolRegisterService
 from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
 
 
@@ -25,6 +34,7 @@ async def test_follow_up_can_replace_its_completed_parent_at_capacity(monkeypatc
         None,
         {},
         Principal(PrincipalType.PLUGIN, "test/agent"),
+        tools=None,
     )
     payload = {"input_message": [PlainInput("hello")]}
     payload["run_id"] = await service.handle("run_turn", payload)
@@ -37,8 +47,14 @@ async def test_follow_up_can_replace_its_completed_parent_at_capacity(monkeypatc
         await service.handle("run_turn", payload)
 
 
-@pytest.mark.asyncio
-async def test_bridge_agent_end_to_end(tmp_path, mock_context, mock_provider):
+@pytest.fixture
+def native_runtime(mock_context, mock_provider, temp_db, monkeypatch):
+    """Exercise the real Core session and journal with an offline chat provider."""
+    monkeypatch.setattr(Metric, "upload", AsyncMock())
+    mock_context.get_config()["provider_settings"]["streaming_response"] = False
+    mock_context.conversation_manager = ConversationManager(temp_db)
+    runtime = AstrAgentRuntime(mock_context, agent_configs=None, subagents=None)
+    mock_context.agent.register_runtime("astrbot", runtime)
     mock_provider.mock_add_spec(Provider)
     mock_context.provider_manager.get_provider_by_id = AsyncMock(
         return_value=mock_provider
@@ -49,6 +65,14 @@ async def test_bridge_agent_end_to_end(tmp_path, mock_context, mock_provider):
         type="fake",
         provider_type=ProviderType.CHAT_COMPLETION,
     )
+    return runtime
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("persistent", [False, True])
+async def test_bridge_agent_end_to_end(
+    tmp_path, mock_context, mock_provider, temp_db, persistent, native_runtime
+):
     mock_provider.text_chat.side_effect = [
         LLMResponse(
             role="assistant",
@@ -58,40 +82,124 @@ async def test_bridge_agent_end_to_end(tmp_path, mock_context, mock_provider):
             tools_call_ids=["call-1"],
         ),
         LLMResponse(role="assistant", completion_text="final answer"),
+        LLMResponse(role="assistant", completion_text="second answer"),
     ]
     root = tmp_path / "agent_bridge_e2e"
     write_sdk_plugin(
         root,
-        """
+        f"PERSISTENT = {persistent!r}\n"
+        + """
 from astrbot_plugin import MessageEvent, Star, on
-from astrbot_plugin.llm import AgentRequest
+from astrbot_plugin.agents import PlainInput
 
 class TestPlugin(Star):
-    @on.tool(name="get_weather", description="Get weather for a city")
-    async def get_weather(self, city: str) -> str:
-        return f"sunny in {city}"
-
     @on.command("research")
     async def research(self, event: MessageEvent):
-        response = await self.context.llm.run_agent(
-            AgentRequest(input="weather?", tools=("get_weather",)),
+        async def get_weather(city: str) -> str:
+            return f"sunny in {city}"
+
+        agent = await self.context.agent.create(
+            provider_id="test-provider" if PERSISTENT else None, system_prompt="Weather only",
+            tools=[get_weather], persistent=PERSISTENT,
         )
-        yield event.plain_result(response.text)
+        async with agent:
+            run = await agent.run_turn(input_message=[PlainInput("weather?")])
+            result = await run.result()
+            assert result.text == "final answer", result.error
+            session = await run.get_session()
+            assert agent.conversation_id == (session.id if PERSISTENT else None)
+            following = await run.follow_up(input_message=[PlainInput("and tomorrow?")])
+            assert (await following.result()).text == "second answer"
+            assert (await following.get_session()).id == session.id
+            assert [event.type async for event in run.events()][-1] == "turn.finished"
+        yield event.plain_result(session.id)
 """,
-        capabilities=[
-            {"id": "llm.generate"},
-            {"id": "llm.agent"},
-            {"id": "llm.tool.register"},
-        ],
+        capabilities=[{"id": "agent.run"}],
     )
     bridge = SDKTestPlugin(root, mock_context)
     try:
         await bridge.start()
         event = core_event("research")
+        event.role = "admin"
         await bridge.invoke("research", event)
-        assert event.get_result().chain[0].text == "final answer"
-        first, second = mock_provider.text_chat.await_args_list
+        cid = event.get_result().chain[0].text
+        first, second, third = mock_provider.text_chat.await_args_list
         assert first.kwargs["func_tool"].names() == ["get_weather"]
+        if persistent:
+            mock_context.provider_manager.get_using_provider_async.assert_not_awaited()
+        else:
+            mock_context.provider_manager.get_using_provider_async.assert_awaited_once_with(
+                provider_type=ProviderType.CHAT_COMPLETION, umo=event.unified_msg_origin
+            )
+        assert "Weather only" in str(first.kwargs)
         assert "sunny in sh" in str(second.kwargs["contexts"])
+        assert "final answer" in str(third.kwargs["contexts"])
+        assert llm_tools.get_func("get_weather") is None
+        assert await temp_db.get_main_conversation_owner(cid) is None
+        assert not mock_context.conversation_manager.session_conversations
+        snapshot = await temp_db.conversation_store.read(cid)
+        if persistent:
+            assert snapshot.prompt.head == "Weather only"
+            assert snapshot.conversation.umo.endswith(bridge.plugin_id)
+            with pytest.raises(ValueError, match="Agent conversation"):
+                await native_runtime.open_session(
+                    snapshot.conversation.umo, session_id=cid
+                )
+            assert "second answer" in str(snapshot.entries)
+        else:
+            assert snapshot is None
     finally:
         await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_disconnecting_releases_independent_turn_and_borrowed_file(
+    tmp_path, mock_context, mock_provider, native_runtime
+):
+    """A queued input must survive RPC exit, but not outlive its connection."""
+    principal = Principal(PrincipalType.PLUGIN, "owner/plugin")
+    store = AssetStore(tmp_path, principal.id)
+    tool_service = ToolRegisterService("owner.plugin", lambda _: None)
+    service = agent_session.AgentSessionService(
+        mock_context, store, {}, principal, tool_service
+    )
+    asset = store.put(b"report", filename="report.txt", media_type="text/plain")
+    pending = asyncio.get_running_loop().create_future()
+
+    async def respond(**kwargs):
+        pending.set_result(current_message_event.get())
+        await asyncio.Event().wait()
+
+    mock_provider.text_chat.side_effect = respond
+    async with asyncio.timeout(10):
+        created = await service.handle("create", {})
+        with store.call_scope():
+            run_id = await service.handle(
+                "run_created_turn",
+                {
+                    "agent_id": created["agent_id"],
+                    "input_message": [FileInput(asset, "report.txt")],
+                },
+            )
+        store.release(asset.id)
+        try:
+            event = await pending
+            assert event.agent_principal == principal and not event.is_admin()
+            assert event._execution_active and event.targetless
+            assert event.message_str == "[file] report.txt"
+            borrowed = Path(event.get_messages()[0].file)
+            assert borrowed.read_bytes() == b"report"
+            with pytest.raises(InvalidRequest):
+                await service.handle(
+                    "follow_up",
+                    {
+                        "run_id": run_id,
+                        "send_to_user": True,
+                        "input_message": [PlainInput("more")],
+                    },
+                )
+        finally:
+            await service.close()
+        assert not borrowed.exists() and not event._execution_active
+        with pytest.raises(NotFound):
+            await service.handle("result", {"run_id": run_id})

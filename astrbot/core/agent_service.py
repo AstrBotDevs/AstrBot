@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import warnings
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -33,7 +33,6 @@ from astrbot.core.agent.runtime import (
 from astrbot.core.agent_input import prepare_agent_input
 from astrbot.core.agent_output import deliver_agent_turn
 from astrbot.core.log import log_context
-from astrbot.core.message import components as Comp
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import (
     AstrMessageEvent,
@@ -45,6 +44,9 @@ from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.trace import trace_execution
 
 if TYPE_CHECKING:
+    from astrbot.core.agent.runtime import AgentSession
+    from astrbot.core.agent.tool import ToolSet
+    from astrbot.core.astr_agent_runtime.plugin_session import PluginAgentSession
     from astrbot.core.star.context import Context
 
 
@@ -56,6 +58,17 @@ class AgentSessionStatus:
     state: SessionState
     pending_turn_count: int
     active_turn_id: str | None
+
+    @classmethod
+    def from_session(cls, session: AgentSession) -> AgentSessionStatus:
+        """Capture the live state of a regular or independent agent session."""
+        active_turn = session.active_turn
+        return cls(
+            ref=AgentSessionRef(session.runtime_name, session.id),
+            state=session.state,
+            pending_turn_count=session.pending_turn_count,
+            active_turn_id=active_turn.id if active_turn is not None else None,
+        )
 
     @property
     def id(self) -> str:
@@ -117,13 +130,7 @@ class AgentRun:
             The session identity, execution state, queue size, and active turn.
         """
         session = self._turn.session
-        active_turn = session.active_turn
-        return AgentSessionStatus(
-            ref=AgentSessionRef(session.runtime_name, session.id),
-            state=session.state,
-            pending_turn_count=session.pending_turn_count,
-            active_turn_id=active_turn.id if active_turn is not None else None,
-        )
+        return AgentSessionStatus.from_session(session)
 
     @property
     def done(self) -> bool:
@@ -271,6 +278,43 @@ class AgentService:
             raise TypeError("runtime must implement AgentRuntime")
         self._runtimes[name] = runtime
 
+    async def _create_plugin_session(
+        self,
+        *,
+        permissions: AgentPermissions,
+        provider_id: str | None,
+        provider_umo: str | None,
+        system_prompt: str,
+        tools: Callable[[], ToolSet | None],
+        persistent: bool,
+        max_steps: int,
+    ) -> PluginAgentSession:
+        """Open an independent native session owned by the caller's connection."""
+        from astrbot.core.astr_agent_runtime.plugin_session import PluginAgentSession
+        from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
+        from astrbot.core.db.conversation import PLUGIN_AGENT_PLATFORM
+
+        runtime = self._runtimes.get("astrbot")
+        if self._closed or not isinstance(runtime, AstrAgentRuntime):
+            raise RuntimeError("Native agent runtime unavailable")
+        session = PluginAgentSession(
+            runtime,
+            permissions=permissions,
+            provider_id=provider_id,
+            provider_umo=provider_umo,
+            system_prompt=system_prompt,
+            tools=tools,
+            persistent=persistent,
+            max_steps=max_steps,
+        )
+        if persistent:
+            await self.context.conversation_manager.db.conversation_store.create(
+                umo=session.umo,
+                platform_id=PLUGIN_AGENT_PLATFORM,
+                cid=session.id,
+            )
+        return session
+
     def _make_event(
         self,
         umo: str,
@@ -321,24 +365,7 @@ class AgentService:
                 "_api_key_allow_admin_role",
                 source_event.get_extra("_api_key_allow_admin_role"),
             )
-        event.message_obj.message = []
-        for part in content:
-            if isinstance(part, PlainInput):
-                event.message_obj.message.append(Comp.Plain(part.text))
-            elif isinstance(part, ImageInput):
-                event.message_obj.message.append(
-                    Comp.Image.fromFileSystem(part.path)
-                    if part.path is not None
-                    else Comp.Image.fromURL(part.source)
-                )
-            else:
-                event.message_obj.message.append(
-                    Comp.File(
-                        name=part.text or "attachment",
-                        file=part.path or "",
-                        url=part.url or "",
-                    )
-                )
+        event.set_input_components(content)
         enabled = self.context.get_config(umo=umo).get("plugin_set", ["*"])
         event.plugins_name = None if enabled == ["*"] else list(enabled)
         return event

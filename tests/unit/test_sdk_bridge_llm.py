@@ -3,16 +3,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from astrbot_plugin.errors import NotFound
+from astrbot_plugin.errors import InvalidRequest, NotFound
+from astrbot_plugin.tools import ToolDefinition, ToolParam
 
-from astrbot.core.agent.runtime import Principal, PrincipalType
 from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.message.components import Image
 from astrbot.core.platform.astr_message_event import event_context
 from astrbot.core.provider.entities import LLMResponse, ProviderMeta, ProviderType
 from astrbot.core.provider.register import llm_tools
 from astrbot.core.star.sdk_bridge.convert import to_sdk_event
-from astrbot.core.star.sdk_bridge.services.agent import AgentRunService
 from astrbot.core.star.sdk_bridge.services.llm import LLMGenerateService
 from astrbot.core.star.sdk_bridge.services.tools import ToolRegisterService
 from astrbot.core.utils.llm_metadata import LLM_METADATAS
@@ -25,7 +24,7 @@ def plugin_tools():
 
 
 @pytest.mark.asyncio
-async def test_llm_services_reject_foreign_tools(
+async def test_llm_and_agent_tools_are_scoped_to_the_plugin(
     monkeypatch, mock_context, mock_provider, plugin_tools
 ):
     foreign_tool = FunctionTool(
@@ -36,20 +35,31 @@ async def test_llm_services_reject_foreign_tools(
     )
     monkeypatch.setattr(llm_tools, "func_list", [foreign_tool])
     payload = {"umo": to_sdk_event(core_event()).umo, "tools": ["foreign"]}
-    for service, operation in (
-        (LLMGenerateService(mock_context, plugin_tools), "generate"),
-        (
-            AgentRunService(
-                mock_context,
-                plugin_tools,
-                Principal(PrincipalType.PLUGIN, "test/agent"),
-            ),
-            "run",
-        ),
-    ):
-        with pytest.raises(NotFound, match="active plugin tool not found"):
-            await service.handle(operation, payload)
+    with pytest.raises(NotFound, match="active plugin tool not found"):
+        await LLMGenerateService(mock_context, plugin_tools).handle("generate", payload)
+    with pytest.raises(NotFound, match="active plugin tool not found"):
+        plugin_tools.resolve_agent_tools(payload["tools"])
     mock_provider.text_chat.assert_not_awaited()
+
+    # A private callback can have the same name without sharing the global callable.
+    plugin_tools.register("public", [], "Public", lambda: None)
+    private = {
+        "definition": ToolDefinition(
+            "foreign", "Forecast", (ToolParam("city", "string"),)
+        ),
+        "handler_id": "agent:weather",
+    }
+    tools = plugin_tools.resolve_agent_tools([private, "public"])
+    assert tools.names() == ["foreign", "public"]
+    assert tools.get_tool("public") is llm_tools.get_func("public")
+    weather = tools.get_tool("foreign")
+    assert weather is not foreign_tool
+    assert weather.parameters["properties"]["city"]["type"] == "string"
+    assert llm_tools.func_list == [foreign_tool, tools.get_tool("public")]
+    with pytest.raises(InvalidRequest, match="duplicate"):
+        plugin_tools.resolve_agent_tools([private, private])
+    with pytest.raises(InvalidRequest, match="handler_id"):
+        plugin_tools.resolve_agent_tools([{**private, "handler_id": "dynamic:other"}])
 
 
 @pytest.mark.asyncio
