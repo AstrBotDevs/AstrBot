@@ -64,6 +64,7 @@
     <template v-else-if="itemMeta?._special === 'local_permission_matrix'">
       <LocalPermissionMatrix
         :model-value="modelValue"
+        :default-blocklist="itemMeta.default_shell_blocklist"
         @update:model-value="emitUpdate"
       />
     </template>

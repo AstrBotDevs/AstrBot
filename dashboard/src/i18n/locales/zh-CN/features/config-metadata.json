@@ -382,6 +382,20 @@
       "local_permissions": {
         "role": "用户身份",
         "execution": "允许执行代码",
+        "shellCommands": "Shell 命令限制",
+        "shellEdit": "编辑",
+        "shellTitle": "{role} · Shell 命令{mode}",
+        "shellFallback": "{role}的 Shell 命令限制配置无效，当前使用默认黑名单。",
+        "invalidInactiveList": "{role}未启用的 Shell {mode}格式无效，请编辑后再保存。",
+        "shellModes": {
+          "blocklist": "黑名单",
+          "allowlist": "白名单",
+          "none": "不限制"
+        },
+        "shellHints": {
+          "blocklist": "拦截包含所列内容的命令，不区分大小写。留空时不拦截。",
+          "allowlist": "仅允许完整匹配的命令，区分大小写。留空时禁止所有 Shell 命令。"
+        },
         "network": "允许执行环境联网",
         "filesystem": "文件访问范围",
         "scopes": {

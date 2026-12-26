@@ -445,6 +445,17 @@ def validate_config(
                         errors.append(
                             f"Local permission {role}.{key} must be a boolean."
                         )
+                mode = policy.get("shell_command_mode", "blocklist")
+                if mode not in ("blocklist", "allowlist", "none"):
+                    errors.append(f"Invalid local shell command mode for {role}.")
+                for key in ("shell_command_blocklist", "shell_command_allowlist"):
+                    commands = policy.get(key, [])
+                    if not isinstance(commands, list) or not all(
+                        isinstance(item, str) and item.strip() for item in commands
+                    ):
+                        errors.append(
+                            f"Local permission {role}.{key} must be a list of non-empty strings."
+                        )
                 scope = policy.get(
                     "filesystem_scope", defaults[role]["filesystem_scope"]
                 )
@@ -499,10 +510,16 @@ def _log_computer_config_changes(
 
     old_permissions = old_ps.get("computer_use_local_permissions", {})
     new_permissions = new_ps.get("computer_use_local_permissions", {})
+    defaults = get_local_permission_defaults()
     for role in ("member", "admin"):
         old_role = old_permissions.get(role, {})
         new_role = new_permissions.get(role, {})
-        for key in ("allow_execution", "allow_network", "filesystem_scope"):
+        for key in (
+            "allow_execution",
+            "allow_network",
+            "filesystem_scope",
+            "shell_command_mode",
+        ):
             old_value = old_role.get(key)
             new_value = new_role.get(key)
             if old_value != new_value:
@@ -512,6 +529,18 @@ def _log_computer_config_changes(
                     key,
                     old_value,
                     new_value,
+                )
+
+        for key in ("shell_command_blocklist", "shell_command_allowlist"):
+            old_list = old_role.get(key, defaults[role][key])
+            new_list = new_role.get(key, defaults[role][key])
+            if old_list != new_list:
+                log_info(
+                    "[Computer] Config changed: local_permissions.%s.%s %s -> %s entries",
+                    role,
+                    key,
+                    len(old_list) if isinstance(old_list, list) else "invalid",
+                    len(new_list),
                 )
 
     old_sandbox = old_ps.get("sandbox", {})
@@ -652,9 +681,10 @@ def save_config(
     if errors:
         raise ValueError(f"格式校验未通过: {errors}")
 
-    if is_core:
-        _log_computer_config_changes(dict(config), post_config)
+    previous_config = dict(config) if is_core else None
     config.save_config(post_config)
+    if previous_config is not None:
+        _log_computer_config_changes(previous_config, post_config)
 
 
 class ConfigProfileService:

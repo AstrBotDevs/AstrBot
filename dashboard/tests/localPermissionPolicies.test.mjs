@@ -8,7 +8,7 @@ import { parse } from 'vue/compiler-sfc';
 function setup(status, modelValue = {}, os = 'linux') {
   const source = readFileSync(new URL('../src/components/shared/LocalPermissionMatrix.vue', import.meta.url), 'utf8');
   const { descriptor } = parse(source);
-  const props = shallowReactive({ modelValue });
+  const props = shallowReactive({ modelValue, defaultBlocklist: ['default'] });
   let saved;
   const scope = vm.createContext({
     computed, ref,
@@ -19,7 +19,7 @@ function setup(status, modelValue = {}, os = 'linux') {
   });
   const script = descriptor.script.content.replace('export const', 'const');
   const setupScript = descriptor.scriptSetup.content.replace(/^import .*$/gm, '');
-  const component = vm.runInContext(`${script}\n${setupScript}\n;({ policy, updatePermission, runtime, executionBlockedRoles, isolationFailureReason, executionUnavailableHint, permissionLocks })`, scope);
+  const component = vm.runInContext(`${script}\n${setupScript}\n;({ policy, updatePermission, runtime, executionBlockedRoles, isolationFailureReason, executionUnavailableHint, permissionLocks, shellFilters })`, scope);
   component.runtime.value = { os, sandbox: { status, backend: os === 'windows' ? 'appcontainer' : 'bubblewrap' } };
   return {
     component,
@@ -161,4 +161,36 @@ test('Windows startup failures retain saved workspace grants and identify AppCon
   assert.deepEqual(saved().admin, configured);
   component.runtime.value.sandbox.status = 'detected';
   assert.deepEqual(policy('admin'), configured);
+});
+
+test('switching Shell filters and disabling execution preserve both roles’ lists', () => {
+  const member = { shell_command_allowlist: ['pwd'] };
+  const { component, saved } = setup('detected', {
+    member,
+    admin: { shell_command_blocklist: ['echo'], shell_command_allowlist: ['git status'] },
+  });
+  const filter = () => component.shellFilters.value.admin;
+  assert.deepEqual(component.shellFilters.value.member.entries, ['default']);
+  assert.deepEqual(filter().entries, ['echo']);
+  component.updatePermission('admin', { shell_command_mode: 'allowlist' });
+  assert.deepEqual(filter().entries, ['git status']);
+  component.updatePermission('admin', { [filter().key]: ['pwd'] });
+  component.updatePermission('admin', { shell_command_mode: 'none', allow_execution: false });
+  assert.equal(filter().disabled, true);
+  assert.deepEqual(saved().admin.shell_command_allowlist, ['pwd']);
+  assert.deepEqual(saved().admin.shell_command_blocklist, ['echo']);
+  component.updatePermission('admin', { shell_command_allowlist: ['pwd', ' '] });
+  assert.equal(filter().mode, 'none');
+  const [inactive] = filter().invalidInactiveLists;
+  assert.equal(inactive.key, 'shell_command_allowlist');
+  assert.deepEqual(inactive.entries, ['pwd']);
+  component.updatePermission('admin', { [inactive.key]: inactive.entries });
+  assert.equal(filter().invalidInactiveLists.length, 0);
+  assert.equal(saved().admin.shell_command_mode, 'none');
+  assert.deepEqual(saved().admin.shell_command_blocklist, ['echo']);
+  component.updatePermission('admin', { shell_command_mode: 'invalid' });
+  assert.equal(filter().invalid, true);
+  assert.equal(filter().mode, 'blocklist');
+  assert.deepEqual(filter().entries, ['default']);
+  assert.deepEqual(saved().member, member);
 });

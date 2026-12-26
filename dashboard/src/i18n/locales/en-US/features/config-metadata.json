@@ -366,6 +366,20 @@
       "local_permissions": {
         "role": "Role",
         "execution": "Allow code execution",
+        "shellCommands": "Shell commands",
+        "shellEdit": "Edit",
+        "shellTitle": "{role} · Shell {mode}",
+        "shellFallback": "Invalid Shell command filter for {role}. The default blocklist is in use.",
+        "invalidInactiveList": "The inactive Shell {mode} for {role} is invalid. Edit it before saving.",
+        "shellModes": {
+          "blocklist": "Blocklist",
+          "allowlist": "Allowlist",
+          "none": "Unrestricted"
+        },
+        "shellHints": {
+          "blocklist": "Block commands containing a listed pattern, ignoring case. An empty list blocks nothing.",
+          "allowlist": "Allow only exact, case-sensitive command lines. An empty list blocks all shell commands."
+        },
         "network": "Allow execution network access",
         "filesystem": "File access scope",
         "scopes": {

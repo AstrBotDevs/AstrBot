@@ -1,15 +1,19 @@
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from astrbot.api import logger
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
     get_process_sandbox_status,
 )
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-from astrbot.core.config.default import get_local_permission_defaults
+from astrbot.core.config.default import (
+    DEFAULT_SHELL_BLOCKLIST,
+    get_local_permission_defaults,
+)
 from astrbot.core.db import BaseDatabase
 from astrbot.core.utils.astrbot_path import get_astrbot_workspaces_path
 from astrbot.core.workspace import (
@@ -33,12 +37,19 @@ class LocalPermissionPolicy:
         allow_execution: Whether Shell and Python execution is allowed.
         allow_network: Whether the execution environment may use the network.
         filesystem_scope: Host or workspace access, or none to disable Local tools.
+        shell_command_mode: How to filter newly started Shell commands.
+        shell_commands: The active role's blocklist or allowlist.
         execution_disabled_reason: Isolation failure that disabled execution, if any.
     """
 
     allow_execution: bool
     allow_network: bool
     filesystem_scope: Literal["none", "workspace", "host"]
+    # List edits apply to new commands without invalidating existing sessions.
+    shell_command_mode: str = field(default="blocklist", compare=False)
+    shell_commands: tuple[str, ...] = field(
+        default=tuple(DEFAULT_SHELL_BLOCKLIST), compare=False
+    )
     execution_disabled_reason: str | None = None
 
     @property
@@ -141,10 +152,32 @@ def get_local_permission_policy(
         allow_execution
         and role_policy.get("allow_network", defaults["allow_network"]) is True
     )
+    mode = role_policy.get("shell_command_mode", "blocklist")
+    commands = []
+    filter_error = None
+    if mode in ("blocklist", "allowlist"):
+        key = f"shell_command_{mode}"
+        commands = role_policy.get(key, defaults[key])
+        if not isinstance(commands, list) or not all(
+            isinstance(item, str) and item.strip() for item in commands
+        ):
+            filter_error = f"{key}: expected a list of non-empty strings"
+    elif mode != "none":
+        filter_error = "shell_command_mode: expected blocklist, allowlist or none"
+    if filter_error:
+        logger.warning(
+            "Invalid computer_use_local_permissions.%s.%s. Using the default shell blocklist.",
+            role,
+            filter_error,
+        )
+        mode = "blocklist"
+        commands = defaults["shell_command_blocklist"]
     policy = LocalPermissionPolicy(
         allow_execution=allow_execution,
         allow_network=allow_network,
         filesystem_scope=filesystem_scope,
+        shell_command_mode=mode,
+        shell_commands=tuple(item.strip() for item in commands),
     )
     if (
         provider_settings.get("computer_use_runtime") == "local"
