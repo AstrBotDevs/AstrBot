@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
+from contextlib import AsyncExitStack, aclosing
 from copy import deepcopy
 from functools import partial
 
@@ -33,6 +34,7 @@ from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.speech_output import stream_speech
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.plugin_scope import plugin_scope
+from astrbot.core.utils.session_lock import SessionLockManager
 
 from ....context import PipelineContext
 from ...follow_up import (
@@ -42,6 +44,8 @@ from ...follow_up import (
 )
 
 _MAX_PENDING_QUEUE_TURNS = 32
+_DELIVERY_TIMEOUT = 300.0
+_delivery_locks = SessionLockManager()
 
 
 class InternalAgentSubStage(Stage):
@@ -77,6 +81,8 @@ class InternalAgentSubStage(Stage):
         capture = None
         consumed = activated = typing = False
         turn = None
+        delivery = AsyncExitStack()
+        stop_signal = None
         is_wakeup = isinstance(event, AgentWakeupEvent)
         emit_output = not (is_wakeup and event.source in ("cron", "background_task"))
         target = event.agent_session if isinstance(event, AgentWakeupEvent) else None
@@ -187,6 +193,39 @@ class InternalAgentSubStage(Stage):
                 self.unsupported_streaming_strategy == "turn_off"
                 and not event.platform_meta.support_streaming_message
             )
+            # Queue delivery in submission order, before consuming any turn events.
+            # The next turn can execute while this one is still being sent.
+            if emit_output:
+                await delivery.enter_async_context(
+                    _delivery_locks.acquire_lock(event.unified_msg_origin)
+                )
+                stop_signal = active_event_registry.get_background_stop_signal(event)
+                if stop_signal.is_set():
+                    # Do not cancel a graceful stop during history persistence.
+                    await turn.result()
+                    return
+
+                # The scheduler sends yielded replies in this same pipeline task.
+                # Start the delivery deadline only once the model and tools finish.
+                owner = asyncio.current_task()
+                loop = asyncio.get_running_loop()
+
+                def expire_delivery():
+                    logger.warning("Timed out delivering an agent reply")
+                    owner.cancel()
+
+                async def wait_for_turn():
+                    outcome = await turn.result()
+                    timer = loop.call_later(_DELIVERY_TIMEOUT, expire_delivery)
+                    delivery.callback(timer.cancel)
+                    return outcome
+
+                settled = asyncio.create_task(wait_for_turn())
+                delivery.push_async_callback(
+                    asyncio.gather, settled, return_exceptions=True
+                )
+                delivery.callback(settled.cancel)
+
             chains = present_turn(
                 turn,
                 streaming=streaming,
@@ -200,21 +239,33 @@ class InternalAgentSubStage(Stage):
             )
             live = event.get_extra("action_type") == "live"
             if live and emit_output:
-                provider = (
-                    await self.ctx.plugin_manager.context.get_using_tts_provider_async(
+                async with asyncio.timeout(_DELIVERY_TIMEOUT):
+                    provider = await self.ctx.plugin_manager.context.get_using_tts_provider_async(
                         event.unified_msg_origin
                     )
-                )
                 chains = stream_speech(chains, provider, event=event)
             if emit_output and (live or streaming and not stream_to_general):
+                if stop_signal.is_set():
+                    await settled
+                    return
+
+                async def pending_chunks():
+                    async with aclosing(chains):
+                        async for chunk in chains:
+                            if stop_signal.is_set():
+                                return
+                            yield chunk
+
                 event.set_result(
                     MessageEventResult()
                     .set_result_content_type(ResultContentType.STREAMING_RESULT)
-                    .set_async_stream(chains)
+                    .set_async_stream(pending_chunks())
                 )
                 yield
-                result = await turn.result()
-                if not live:
+                result = await settled
+                if stop_signal.is_set():
+                    event.clear_result()
+                elif not live:
                     chain = (
                         MessageChain().message(result.text)
                         if result.text
@@ -228,6 +279,8 @@ class InternalAgentSubStage(Stage):
                     )
             else:
                 async for chain in chains:
+                    if stop_signal is not None and stop_signal.is_set():
+                        break
                     if chain is None:
                         continue
                     event.set_result(
@@ -239,7 +292,7 @@ class InternalAgentSubStage(Stage):
                     )
                     yield
                     event.clear_result()
-                result = await turn.result()
+                result = await settled if emit_output else await turn.result()
             if result.status == TurnStatus.CANCELLED and not event.get_extra(
                 "agent_user_aborted"
             ):
@@ -260,30 +313,39 @@ class InternalAgentSubStage(Stage):
         except Exception as exc:
             if is_wakeup:
                 raise
+            if stop_signal is not None and stop_signal.is_set():
+                if not turn.done:
+                    await turn.result()
+                return
             logger.exception("Error occurred while processing agent request")
             error = (
                 extract_persona_custom_error_message_from_event(event)
                 or event.get_extra(LLM_ERROR_MESSAGE_EXTRA_KEY)
                 or f"Error occurred while processing agent request: {exc}"
             )
-            if event.get_platform_name() == "webchat":
-                await event.send(
-                    MessageChain(
-                        type="chatui_error",
-                        chain=[
-                            Json(
-                                {
-                                    "code": event.get_extra(LLM_ERROR_CODE_EXTRA_KEY)
-                                    or "agent_error",
-                                    "message": str(error),
-                                }
-                            )
-                        ],
+            async with asyncio.timeout(_DELIVERY_TIMEOUT):
+                if event.get_platform_name() == "webchat":
+                    await event.send(
+                        MessageChain(
+                            type="chatui_error",
+                            chain=[
+                                Json(
+                                    {
+                                        "code": event.get_extra(
+                                            LLM_ERROR_CODE_EXTRA_KEY
+                                        )
+                                        or "agent_error",
+                                        "message": str(error),
+                                    }
+                                )
+                            ],
+                        )
                     )
-                )
-            else:
-                await event.send(MessageChain().message(str(error)))
+                else:
+                    await event.send(MessageChain().message(str(error)))
         finally:
+            # Keep the original queue position through any fallback error send.
+            await delivery.aclose()
             try:
                 if turn is not None:
                     active_event_registry.unregister_agent_stop_callback(

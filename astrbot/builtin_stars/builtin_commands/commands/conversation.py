@@ -10,6 +10,7 @@ from astrbot.core.agent.runners.deerflow.constants import (
 from astrbot.core.agent.runners.deerflow.deerflow_api_client import DeerFlowAPIClient
 from astrbot.core.db.chat_usage import chat_usage
 from astrbot.core.utils.active_event_registry import active_event_registry
+from astrbot.core.utils.session_lock import session_lock_manager
 
 from ..i18n import translate
 
@@ -126,8 +127,9 @@ class ConversationCommands:
                 umo,
                 agent_runner_type,
             )
-        else:
-            if cid:
+        elif cid:
+            # An in-flight history write holds the native session lock until it commits.
+            async with session_lock_manager.acquire_lock(umo):
                 await self.context.conversation_manager.update_conversation(
                     umo,
                     cid,
