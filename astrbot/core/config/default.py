@@ -1328,6 +1328,7 @@ CONFIG_METADATA_2 = {
                         "timeout": 120,
                         "proxy": "",
                         "custom_headers": {},
+                        "reasoning_key": "",
                     },
                     "OpenAI Responses": {
                         "id": "openai-responses",
@@ -1557,6 +1558,7 @@ CONFIG_METADATA_2 = {
                         "api_base": "https://openrouter.ai/api/v1",
                         "proxy": "",
                         "custom_headers": {},
+                        "reasoning_key": "",
                     },
                     "SSYCloud(胜算云)": {
                         "id": "ssycloud",
@@ -1606,6 +1608,7 @@ CONFIG_METADATA_2 = {
                         "proxy": "",
                         "custom_headers": {},
                         "ollama_disable_thinking": False,
+                        "reasoning_key": "",
                     },
                     "LM Studio": {
                         "id": "lm_studio",
@@ -1617,6 +1620,7 @@ CONFIG_METADATA_2 = {
                         "api_base": "http://127.0.0.1:1234/v1",
                         "proxy": "",
                         "custom_headers": {},
+                        "reasoning_key": "",
                     },
                     "Gemini_OpenAI_API": {
                         "id": "google_gemini_openai",
@@ -1641,6 +1645,7 @@ CONFIG_METADATA_2 = {
                         "timeout": 120,
                         "proxy": "",
                         "custom_headers": {},
+                        "reasoning_key": "",
                     },
                     "302.AI": {
                         "id": "302ai",
@@ -2430,6 +2435,11 @@ CONFIG_METADATA_2 = {
                         "description": "关闭思考模式",
                         "type": "bool",
                         "hint": "关闭 Ollama 思考模式。",
+                    },
+                    "reasoning_key": {
+                        "description": "思考内容字段名",
+                        "type": "string",
+                        "hint": "OpenAI 兼容接口响应与历史消息中承载思考内容的字段名，留空则使用适配器默认值（OpenAI 兼容默认为 reasoning_content，OpenRouter/Groq 默认为 reasoning；Ollama 等渠道可设为 reasoning）。",
                     },
                     "custom_extra_body": {
                         "description": "自定义请求体参数",
