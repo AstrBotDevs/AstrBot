@@ -474,7 +474,7 @@ class ResultDecorateStage(Stage):
                                 new_chain.extend(block)
                                 continue
                             if not has_dual_output:
-                                result.chain = [image]
+                                result.chain = [image, *result.chain[len(block) :]]
                                 break
                             records = [c for c in block if isinstance(c, Record)]
                             rendered_records.extend(records)

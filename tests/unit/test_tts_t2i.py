@@ -48,7 +48,9 @@ def t2i_reply(tmp_path: Path) -> tuple[PipelineContext, AstrMessageEvent]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["long", "short", "leading-attachment"])
+@pytest.mark.parametrize(
+    "case", ["long", "short", "leading-attachment", "trailing-attachment"]
+)
 async def test_t2i_without_tts(t2i_reply, monkeypatch, case):
     ctx, event = t2i_reply
     url = "https://example.com/render.png"
@@ -60,7 +62,15 @@ async def test_t2i_without_tts(t2i_reply, monkeypatch, case):
     chain = [Plain("short" if case == "short" else "A" * 60)]
     if case == "leading-attachment":
         chain.insert(0, Image.fromURL("https://example.com/attachment.png"))
-    expected = [Image.fromURL(url)] if case == "long" else list(chain)
+    if case == "trailing-attachment":
+        chain.extend(
+            [Image.fromURL("https://example.com/attachment.png"), Plain("caption")]
+        )
+    expected = (
+        [Image.fromURL(url), *chain[1:]]
+        if case in {"long", "trailing-attachment"}
+        else list(chain)
+    )
     event.set_result(
         MessageEventResult(
             chain=chain, result_content_type=ResultContentType.LLM_RESULT
