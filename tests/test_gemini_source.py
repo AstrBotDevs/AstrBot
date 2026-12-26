@@ -462,6 +462,151 @@ async def test_gemini_stream_keeps_reasoning_from_tool_call_chunk(
 
 
 @pytest.mark.asyncio
+async def test_gemini_query_extracts_grounding_and_url_context_sources(
+    streaming_provider, monkeypatch
+):
+    """Non-streaming responses expose deduplicated grounding and URL context sources."""
+    candidate = types.Candidate(
+        content=types.Content(
+            role="model",
+            parts=[types.Part.from_text(text="AstrBot release summary")],
+        ),
+        finish_reason=types.FinishReason.STOP,
+        grounding_metadata=types.GroundingMetadata(
+            grounding_chunks=[
+                types.GroundingChunk(
+                    web=types.GroundingChunkWeb(
+                        uri="https://vertexaisearch.cloud.google.com/grounding-api-redirect/a",
+                        title="AstrBot Docs",
+                    )
+                ),
+                types.GroundingChunk(
+                    web=types.GroundingChunkWeb(
+                        uri="https://vertexaisearch.cloud.google.com/grounding-api-redirect/a",
+                        title="Duplicate",
+                    )
+                ),
+            ]
+        ),
+        url_context_metadata=types.UrlContextMetadata(
+            url_metadata=[
+                types.UrlMetadata(
+                    retrieved_url="https://docs.astrbot.app/guide",
+                    url_retrieval_status=types.UrlRetrievalStatus.URL_RETRIEVAL_STATUS_SUCCESS,
+                ),
+                types.UrlMetadata(
+                    retrieved_url="https://docs.astrbot.app/failed",
+                    url_retrieval_status=types.UrlRetrievalStatus.URL_RETRIEVAL_STATUS_ERROR,
+                ),
+            ]
+        ),
+    )
+    response = types.GenerateContentResponse(
+        candidates=[candidate],
+        response_id="resp-grounding",
+    )
+
+    async def generate_content(**kwargs):
+        return response
+
+    monkeypatch.setattr(
+        streaming_provider.client.models,
+        "generate_content",
+        generate_content,
+        raising=False,
+    )
+    llm_response = await streaming_provider._query(
+        payloads={
+            "messages": [{"role": "user", "content": "check AstrBot docs"}],
+            "model": "gemini-3.7-flash",
+        },
+        tools=None,
+    )
+
+    assert llm_response.web_search_sources == [
+        {
+            "index": "1",
+            "url": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/a",
+            "title": "AstrBot Docs",
+        },
+        {
+            "index": "2",
+            "url": "https://docs.astrbot.app/guide",
+            "title": "https://docs.astrbot.app/guide",
+        },
+    ]
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_collects_grounding_sources_across_chunks(
+    streaming_provider, monkeypatch
+):
+    """Streaming responses aggregate incremental grounding chunks including contentless tail chunks."""
+    first_chunk = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part.from_text(text="Part 1. ")],
+                ),
+                finish_reason=types.FinishReason.STOP,
+                grounding_metadata=types.GroundingMetadata(
+                    grounding_chunks=[
+                        types.GroundingChunk(
+                            web=types.GroundingChunkWeb(
+                                uri="https://vertexaisearch.cloud.google.com/grounding-api-redirect/1",
+                                title="Source 1",
+                            )
+                        )
+                    ]
+                ),
+            )
+        ],
+        response_id="resp-stream",
+    )
+    tail_chunk = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                content=None,
+                finish_reason=types.FinishReason.STOP,
+                grounding_metadata=types.GroundingMetadata(
+                    grounding_chunks=[
+                        types.GroundingChunk(
+                            web=types.GroundingChunkWeb(
+                                uri="https://vertexaisearch.cloud.google.com/grounding-api-redirect/2",
+                                title="Source 2",
+                            )
+                        )
+                    ]
+                ),
+            )
+        ],
+        response_id="resp-stream",
+    )
+
+    responses = await _drain_gemini_stream(
+        streaming_provider,
+        monkeypatch,
+        [first_chunk, tail_chunk],
+    )
+
+    final = responses[-1]
+    assert final.is_chunk is False
+    assert final.web_search_sources == [
+        {
+            "index": "1",
+            "url": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/1",
+            "title": "Source 1",
+        },
+        {
+            "index": "2",
+            "url": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/2",
+            "title": "Source 2",
+        },
+    ]
+
+
+@pytest.mark.asyncio
 async def test_prepare_conversation_pairs_reused_ids_and_replays_tool_parts(provider):
     origin = provider.get_replay_origin()
     messages: list[dict[str, object]] = [{"role": "user", "content": "start"}]

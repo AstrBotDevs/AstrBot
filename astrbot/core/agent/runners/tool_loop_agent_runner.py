@@ -71,6 +71,7 @@ from ..events import (
     ToolRejected,
     ToolStarted,
     TurnStatus,
+    WebSearchSources,
 )
 from ..hooks import BaseAgentRunHooks
 from ..message import (
@@ -1521,6 +1522,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         if content:
             self._message_content = tuple(content)
 
+        if llm_resp.web_search_sources:
+            yield WebSearchSources(sources=tuple(llm_resp.web_search_sources))
+
         # 如果有工具调用，还需处理工具调用
         if llm_resp.tools_call_name:
             reject_all_stage1 = self.tool_schema_mode == "skills_like" and (
@@ -1532,6 +1536,17 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 if self._is_stop_requested():
                     await self._finalize_aborted_step()
                     return
+                if requery_resp is not llm_resp and requery_resp.web_search_sources:
+                    previous_urls = {
+                        source["url"] for source in llm_resp.web_search_sources
+                    }
+                    new_sources = tuple(
+                        source
+                        for source in requery_resp.web_search_sources
+                        if source["url"] not in previous_urls
+                    )
+                    if new_sources:
+                        yield WebSearchSources(sources=new_sources)
                 if not requery_resp.tools_call_name:
                     self._consecutive_tool_arg_error_rounds = 0
                     llm_resp = requery_resp

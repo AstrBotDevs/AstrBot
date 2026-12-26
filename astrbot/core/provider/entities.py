@@ -502,6 +502,8 @@ class LLMResponse:
     """The signature of the reasoning content, if any."""
     replay_origin: str | None = None
     """Opaque origin fingerprint scoping provider replay state."""
+    web_search_sources: list[dict[str, Any]] = field(default_factory=list)
+    """Structured web search sources from native grounding tools."""
 
     raw_completion: (
         ChatCompletion | Response | GenerateContentResponse | AnthropicMessage | None
@@ -543,6 +545,7 @@ class LLMResponse:
         replay_origin: str | None = None,
         tools_call_errors: dict[str, str] | None = None,
         finish_reason: str | None = None,
+        web_search_sources: list[dict[str, Any]] | None = None,
     ) -> None:
         """初始化 LLMResponse
 
@@ -552,6 +555,7 @@ class LLMResponse:
             result_chain (MessageChain, optional): 返回的消息链. Defaults to None.
             tools_call_args (List[Dict[str, any]], optional): 工具调用参数. Defaults to None.
             tools_call_name (List[str], optional): 工具调用名称. Defaults to None.
+            web_search_sources: Native search citations with a URL, title, and index.
             raw_completion (ChatCompletion, optional): 原始响应, OpenAI 格式. Defaults to None.
 
         """
@@ -578,6 +582,7 @@ class LLMResponse:
         self.reasoning_content = reasoning_content
         self.reasoning_signature = reasoning_signature
         self.replay_origin = replay_origin
+        self.web_search_sources = web_search_sources or []
         self.raw_completion = raw_completion
         self.is_chunk = is_chunk
 
