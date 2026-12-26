@@ -105,6 +105,54 @@ async def test_output_observers_do_not_change_delivery_or_history(sdk, send_to_u
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("environment", ["test:GroupMessage:group"], indirect=True)
+async def test_group_error_reply_uses_sdk_submission_settings(sdk, monkeypatch):
+    """A profile save while opening the session only affects later turns."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    runtime = sdk.runtimes["astrbot"]
+    open_session = runtime.open_session
+
+    async def blocked_open_session(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return await open_session(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "open_session", blocked_open_session)
+    sdk.provider.text_chat.return_value = LLMResponse(
+        role="err", completion_text="Provider unavailable"
+    )
+    settings = sdk.config["platform_settings"]
+    settings["send_group_error_replies"] = False
+    umo = sdk.event.unified_msg_origin
+    submission = asyncio.create_task(
+        sdk.context.agent.run_turn(
+            umo=umo, input_message=[PlainInput(text="First turn")]
+        )
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), 3)
+        settings["send_group_error_replies"] = True
+        release.set()
+        first = await asyncio.wait_for(submission, 3)
+        assert (await asyncio.wait_for(first.result(), 3)).status == TurnStatus.FAILED
+        sdk.platform_send.assert_not_awaited()
+
+        second = await sdk.context.agent.run_turn(
+            umo=umo, input_message=[PlainInput(text="Second turn")]
+        )
+        assert (await asyncio.wait_for(second.result(), 3)).status == TurnStatus.FAILED
+        sdk.platform_send.assert_awaited_once()
+        assert (
+            sdk.platform_send.await_args.args[1].get_plain_text()
+            == "LLM 响应错误: Provider unavailable"
+        )
+    finally:
+        release.set()
+        await asyncio.gather(submission, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_follow_up_queues_and_retains_conversation_and_output_policy(sdk):
     """Bind follow-ups to their original conversation and read newly saved history."""
     entered, release = asyncio.Queue(), asyncio.Event()

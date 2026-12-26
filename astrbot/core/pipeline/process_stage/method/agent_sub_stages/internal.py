@@ -30,6 +30,7 @@ from astrbot.core.persona_error_reply import (
 from astrbot.core.pipeline.stage import Stage
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.message_type import MessageType
 from astrbot.core.speech_output import stream_speech
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.plugin_scope import plugin_scope
@@ -80,6 +81,9 @@ class InternalAgentSubStage(Stage):
         is_wakeup = isinstance(event, AgentWakeupEvent)
         emit_output = not (is_wakeup and event.source in ("cron", "background_task"))
         target = event.agent_session if isinstance(event, AgentWakeupEvent) else None
+        send_group_error_replies = self.ctx.astrbot_config.get(
+            "platform_settings", {}
+        ).get("send_group_error_replies", True)
         try:
             # The scheduler binds this event's effective UMO configuration.
             agent_config = self.ctx.astrbot_config.get("agent", {})
@@ -196,6 +200,7 @@ class InternalAgentSubStage(Stage):
                 show_tool_call_result=self.show_tool_call_result,
                 show_reasoning=show_reasoning,
                 buffer_intermediate_messages=self.buffer_intermediate_messages,
+                send_group_error_replies=send_group_error_replies,
                 context=self.ctx.plugin_manager.context,
             )
             live = event.get_extra("action_type") == "live"
@@ -261,6 +266,11 @@ class InternalAgentSubStage(Stage):
             if is_wakeup:
                 raise
             logger.exception("Error occurred while processing agent request")
+            if (
+                not send_group_error_replies
+                and event.get_message_type() == MessageType.GROUP_MESSAGE
+            ):
+                return
             error = (
                 extract_persona_custom_error_message_from_event(event)
                 or event.get_extra(LLM_ERROR_MESSAGE_EXTRA_KEY)

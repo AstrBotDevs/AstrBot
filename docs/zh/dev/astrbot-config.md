@@ -53,7 +53,8 @@ AstrBot 默认配置如下：
         "empty_mention_waiting_need_reply": true,
         "friend_message_needs_wake_prefix": false,
         "ignore_bot_self_message": false,
-        "ignore_at_all": false
+        "ignore_at_all": false,
+        "send_group_error_replies": true
     },
     "provider_sources": [],
     "provider": [],
@@ -397,6 +398,10 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 #### `platform_settings.ignore_at_all`
 
 是否忽略 @ 全体成员的消息。默认为 `false`。启用后，机器人将不会响应包含 @ 全体成员的消息。
+
+#### `platform_settings.send_group_error_replies`
+
+是否将内置 AI 的自动报错发送到群聊。默认为 `true`。设置为 `false` 后，报错只记录在日志中，不会发送到群里。私聊和 ChatUI 不受影响。
 
 ### `provider_sources`
 

@@ -53,7 +53,8 @@ The default AstrBot configuration is as follows:
         "empty_mention_waiting_need_reply": true,
         "friend_message_needs_wake_prefix": false,
         "ignore_bot_self_message": false,
-        "ignore_at_all": false
+        "ignore_at_all": false,
+        "send_group_error_replies": true
     },
     "provider_sources": [],
     "provider": [],
@@ -397,6 +398,10 @@ Whether to ignore messages sent by the bot itself. Default is `false`. When enab
 #### `platform_settings.ignore_at_all`
 
 Whether to ignore @all messages. Default is `false`. When enabled, the bot won't respond to messages containing @all.
+
+#### `platform_settings.send_group_error_replies`
+
+Whether to send automatic error replies from the built-in AI to group chats. Defaults to `true`. Set it to `false` to log the errors without sending them to the group. Private chats and ChatUI are unaffected.
 
 ### `provider_sources`
 

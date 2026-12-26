@@ -1132,6 +1132,9 @@
         "ignore_at_all": {
           "description": "是否忽略 @ 全体成员事件"
         },
+        "send_group_error_replies": {
+          "description": "在出现响应错误时是否将报错发送至群聊"
+        },
         "no_permission_reply": {
           "description": "用户权限不足时是否回复"
         }

@@ -1213,6 +1213,9 @@
                 "ignore_at_all": {
                     "description": "Игнорировать события @all"
                 },
+                "send_group_error_replies": {
+                    "description": "Отправлять ошибки ответа ИИ в групповые чаты"
+                },
                 "no_permission_reply": {
                     "description": "Ответ при отсутствии прав у пользователя"
                 }
