@@ -1584,6 +1584,15 @@
         "description": "Disable thinking mode",
         "hint": "Close Ollama thinking mode."
       },
+      "reasoning_history": {
+        "description": "Reasoning in history",
+        "labels": [
+          "Auto",
+          "Required",
+          "Strip"
+        ],
+        "hint": "Controls the reasoning_content field in past assistant messages. Auto: follow the rules for known models. Required: add an empty field when it is missing, for models that return an error asking for reasoning_content. Strip: remove the field, for channels that reject it."
+      },
       "custom_extra_body": {
         "description": "Custom request body parameters",
         "hint": "Add extra request parameters supported by the provider (sent directly as top-level SDK extra_body keys; do not wrap them inside another extra_body object). Note: OpenAI-compatible endpoints (including Gemini_OpenAI_API) do not support native Gemini safety_settings; use the native Google Gemini provider for full thinking and safety controls.",

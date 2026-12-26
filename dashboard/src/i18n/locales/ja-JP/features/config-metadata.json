@@ -1688,6 +1688,15 @@
         "description": "思考モードを無効化",
         "hint": "Ollama の思考モードを無効にします。"
       },
+      "reasoning_history": {
+        "description": "履歴の思考内容",
+        "labels": [
+          "自動",
+          "必須",
+          "送信しない"
+        ],
+        "hint": "過去の assistant メッセージの reasoning_content フィールドを制御します。自動：既知のモデルのルールに従います。必須：フィールドがない場合に空の値を追加します（reasoning_content を要求するエラーを返すモデル向け）。送信しない：フィールドを削除します（このフィールドを拒否するチャネル向け）。"
+      },
       "custom_extra_body": {
         "description": "カスタムリクエストボディパラメーター",
         "hint": "プロバイダーがサポートする追加パラメーターをリクエストに含めます。指定したキーはトップレベル（SDK の extra_body 内容）としてそのまま送信されるため、extra_body で二重に囲まないでください。なお、Gemini_OpenAI_API などの OpenAI 互換 API は Gemini ネイティブのセーフティ設定に非対応です。",

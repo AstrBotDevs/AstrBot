@@ -463,6 +463,90 @@ async def test_openai_payload_keeps_reasoning_content_in_assistant_history():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        # Unknown model or alias: a turn without reasoning gets no field.
+        ({}, [None, "why", None]),
+        ({"reasoning_history": "auto"}, [None, "why", None]),
+        ({"reasoning_history": "required"}, ["", "why", ""]),
+        ({"reasoning_history": "strip"}, [None, None, None]),
+        # The built-in rules still apply, and an explicit setting wins over them.
+        ({"model": "deepseek-v4-pro"}, ["", "why", ""]),
+        ({"model": "mimo-v2.5"}, ["", "why", ""]),
+        (
+            {"model": "deepseek-v4-pro", "reasoning_history": "strip"},
+            [None, None, None],
+        ),
+    ],
+)
+async def test_reasoning_history_controls_replayed_fallback_turns(overrides, expected):
+    """Check the request body for history written by several providers."""
+    import json
+
+    captured: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.read()))
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-test",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "relay-alias",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    contexts = [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "plain turn"},
+        {"role": "user", "content": "explain"},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "think", "think": "why"},
+                {"type": "text", "text": "because"},
+            ],
+        },
+        {"role": "user", "content": "search"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "search", "arguments": "{}"},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "result"},
+    ]
+    original_contexts = copy.deepcopy(contexts)
+    provider = _make_provider({"model": "relay-alias", **overrides})
+    provider.client._client._mounts.clear()
+    provider.client._client._transport = httpx.MockTransport(handler)
+    try:
+        payloads, _ = await provider._prepare_chat_payload(None, contexts=contexts)
+        await provider._query(payloads, None)
+    finally:
+        await provider.terminate()
+
+    history = [m for m in captured[0]["messages"] if m["role"] == "assistant"]
+    assert [m.get("reasoning_content") for m in history] == expected
+    assert "reasoning_history" not in captured[0]
+    assert contexts == original_contexts
+
+
+@pytest.mark.asyncio
 async def test_groq_payload_drops_reasoning_content_from_assistant_history():
     provider = _make_groq_provider()
     try:
