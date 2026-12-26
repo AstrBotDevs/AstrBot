@@ -175,16 +175,20 @@ class CronJobManager:
         enabled: bool = True,
         persistent: bool = False,
     ) -> CronJob:
-        job = await self.db.create_cron_job(
-            name=name,
-            job_type="basic",
-            cron_expression=cron_expression,
-            timezone=timezone,
-            payload=payload or {},
-            description=description,
-            enabled=enabled,
-            persistent=persistent,
-        )
+        job_data: dict[str, Any] = {
+            "name": name,
+            "job_type": "basic",
+            "cron_expression": cron_expression,
+            "timezone": timezone,
+            "payload": payload or {},
+            "description": description,
+            "enabled": enabled,
+            "persistent": persistent,
+        }
+        if enabled:
+            # Validate before persisting the job or registering its handler.
+            self._build_trigger(CronJob(**job_data))
+        job = await self.db.create_cron_job(**job_data)
         self._basic_handlers[job.job_id] = handler
         if enabled:
             self._schedule_job(job)
@@ -207,33 +211,25 @@ class CronJobManager:
         # If run_once with run_at, store run_at in payload for later reference.
         if run_once and run_at:
             payload = {**payload, "run_at": run_at.isoformat()}
-        interval_anchor_at = None
-        if interval_seconds is not None:
-            interval_anchor_at = datetime.now(UTC)
-            self._build_trigger(
-                CronJob(
-                    name=name,
-                    job_type="active_agent",
-                    cron_expression=cron_expression,
-                    run_once=run_once,
-                    payload=payload,
-                    interval_seconds=interval_seconds,
-                    interval_anchor_at=interval_anchor_at,
-                )
-            )
-        job = await self.db.create_cron_job(
-            name=name,
-            job_type="active_agent",
-            cron_expression=cron_expression,
-            timezone=timezone,
-            payload=payload,
-            description=description,
-            enabled=enabled,
-            persistent=persistent,
-            run_once=run_once,
-            interval_seconds=interval_seconds,
-            interval_anchor_at=interval_anchor_at,
-        )
+        job_data: dict[str, Any] = {
+            "name": name,
+            "job_type": "active_agent",
+            "cron_expression": cron_expression,
+            "timezone": timezone,
+            "payload": payload,
+            "description": description,
+            "enabled": enabled,
+            "persistent": persistent,
+            "run_once": run_once,
+            "interval_seconds": interval_seconds,
+            "interval_anchor_at": datetime.now(UTC)
+            if interval_seconds is not None
+            else None,
+        }
+        if enabled or interval_seconds is not None:
+            # Validate enabled jobs and all intervals before persisting them.
+            self._build_trigger(CronJob(**job_data))
+        job = await self.db.create_cron_job(**job_data)
         if enabled:
             self._schedule_job(job)
         return job
