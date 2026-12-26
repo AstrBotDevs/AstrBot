@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from astrbot import logger
+from astrbot.core.agent.events import UsageUpdated
 from astrbot.core.agent.input import parse_input_content
 from astrbot.core.agent.runtime import (
     AgentPermissions,
@@ -565,8 +566,28 @@ class SubAgentService:
             session.runtime_name = agent.runtime
             handle = await session.run_turn(input)
             self._turn_handles[agent.agent_id] = handle
+
+            async def observe_progress() -> None:
+                async for event in handle.events():
+                    if not isinstance(event.payload, UsageUpdated):
+                        continue
+                    steps = event.payload.metrics.steps
+                    if steps is None or steps == turn.completed_steps:
+                        continue
+                    turn.completed_steps = steps
+                    try:
+                        await self.store.save(agent)
+                    except Exception:
+                        logger.warning(
+                            "Unable to persist progress for agent %s",
+                            agent.agent_id,
+                            exc_info=True,
+                        )
+
+            progress = asyncio.create_task(observe_progress())
             try:
                 result = await handle.result()
+                await progress
                 if result.metrics.steps is not None:
                     turn.completed_steps = result.metrics.steps
                     await self.store.save(agent)
@@ -580,6 +601,8 @@ class SubAgentService:
                     )
                 return result.text
             except BaseException:
+                progress.cancel()
+                await asyncio.gather(progress, return_exceptions=True)
                 await handle.cancel()
                 raise
             finally:

@@ -199,7 +199,12 @@ async def execute_native_loop(
                     )
                 turn.emit(payload)
                 if isinstance(payload, RequestFinished):
-                    turn.emit(UsageUpdated(usage=usage, metrics=ExecutionMetrics()))
+                    turn.emit(
+                        UsageUpdated(
+                            usage=usage,
+                            metrics=ExecutionMetrics(steps=runner._step_budget_used),
+                        )
+                    )
     finally:
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
