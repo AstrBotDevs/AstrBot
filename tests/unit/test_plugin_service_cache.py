@@ -151,3 +151,12 @@ async def test_online_plugins_stale_cache_fallback_reloads_latest_cache(
     assert data == newer
     assert warning is not None
     fetch_md5.assert_awaited_once()
+
+
+def test_default_registry_source_uses_only_primary_registry(tmp_path, monkeypatch):
+    """The abandoned GitHub snapshot must not be served as a stale fallback."""
+    monkeypatch.setattr(plugin_service, "get_astrbot_data_path", lambda: str(tmp_path))
+
+    source = PluginService.build_registry_source(None)
+
+    assert source.urls == [plugin_service.PLUGIN_DEFAULT_REGISTRY_URL]

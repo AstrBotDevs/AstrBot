@@ -1225,10 +1225,7 @@ class PluginService:
         else:
             cache_file = os.path.join(data_dir, "plugins.json")
             md5_url = PLUGIN_DEFAULT_REGISTRY_URL.removesuffix(".json") + "-md5.json"
-            urls = [
-                PLUGIN_DEFAULT_REGISTRY_URL,
-                "https://github.com/AstrBotDevs/AstrBot_Plugins_Collection/raw/refs/heads/main/plugin_cache_original.json",
-            ]
+            urls = [PLUGIN_DEFAULT_REGISTRY_URL]
         return RegistrySource(urls=urls, cache_file=cache_file, md5_url=md5_url)
 
     @staticmethod
