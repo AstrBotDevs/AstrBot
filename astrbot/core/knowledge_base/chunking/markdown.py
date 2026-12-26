@@ -133,8 +133,13 @@ class MarkdownChunker(BaseChunker):
                 continue
 
             # Split oversized sections after reserving room for the heading prefix.
+            # When the prefix leaves less than a quarter of the budget for the body,
+            # split at full size, and render context only where it actually fits.
             prefix_len = self._estimate_prefix_length(heading_path)
-            effective_chunk_size = max(1, chunk_size // 4, chunk_size - prefix_len)
+            available = chunk_size - prefix_len
+            if available < max(1, chunk_size // 4):
+                available = chunk_size
+            effective_chunk_size = max(1, available)
             effective_overlap = (
                 min(
                     (chunk_overlap * effective_chunk_size) // chunk_size,
@@ -161,16 +166,22 @@ class MarkdownChunker(BaseChunker):
         return ""
 
     def _apply_heading_context(
-        self, heading_path: list[str], content: str, is_continuation: bool
+        self,
+        heading_path: list[str],
+        content: str,
+        is_continuation: bool,
+        chunk_size: int,
     ) -> str:
-        """为 chunk 内容添加标题上下文"""
+        """Render ancestor context only when the entire chunk fits."""
+        bare_content = content.strip()
         if not self.include_heading_context or not heading_path:
-            return content.strip()
+            return bare_content
 
-        title = " > ".join(heading_path)
+        prefix = self._build_context_prefix(heading_path)
         if is_continuation:
-            return f"{self.continuation_prefix} {title}\n\n{content}".strip()
-        return f"{title}\n\n{content}".strip()
+            prefix = f"{self.continuation_prefix} {prefix}"
+        candidate = (prefix + content).strip()
+        return candidate if len(candidate) <= chunk_size else bare_content
 
     def _merge_heading_only_chunks(
         self,
@@ -211,7 +222,7 @@ class MarkdownChunker(BaseChunker):
                         merged.append((pending_prefix + pending).strip())
                         merged.append(
                             self._apply_heading_context(
-                                heading_path, chunk_text, is_continuation
+                                heading_path, chunk_text, is_continuation, chunk_size
                             )
                         )
                     pending = ""
@@ -220,7 +231,7 @@ class MarkdownChunker(BaseChunker):
                 else:
                     merged.append(
                         self._apply_heading_context(
-                            heading_path, chunk_text, is_continuation
+                            heading_path, chunk_text, is_continuation, chunk_size
                         )
                     )
 
