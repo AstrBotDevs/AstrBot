@@ -9,6 +9,8 @@
  * surface knows it.
  */
 
+import type { ParseOptions } from "markstream-vue";
+
 /** Raw HTML policy shared by every renderer. */
 export const MARKDOWN_HTML_POLICY = "safe" as const;
 
@@ -533,7 +535,7 @@ function rewriteMarkdownHtmlUrls(
 }
 
 /**
- * Creates the token transformer shared by every Markdown renderer.
+ * Creates the parser hooks shared by every Markdown renderer.
  *
  * The transformer removes HTML comments before they can reach the renderer,
  * assigns GitHub-style heading anchors so table-of-contents links work, and
@@ -543,12 +545,14 @@ function rewriteMarkdownHtmlUrls(
  *   options: Surface options holding the base URL and HTTPS policy.
  *
  * Returns:
- *   A `preTransformTokens` hook for the Markdown parser.
+ *   Token and node hooks for the Markdown parser.
  */
-export function createMarkdownTokenTransformer(
+export function createMarkdownParseOptions(
   options: MarkdownRenderOptions = {},
-) {
-  return <T extends MarkdownTokenLike>(tokens: T[]): T[] => {
+): ParseOptions {
+  const preTransformTokens = <T extends MarkdownTokenLike>(
+    tokens: T[],
+  ): T[] => {
     const usedIds = collectMarkdownIds(tokens);
     const transformed: T[] = [];
 
@@ -583,6 +587,32 @@ export function createMarkdownTokenTransformer(
     }
 
     return transformed;
+  };
+
+  if (!options.baseUrl && !options.httpsOnly) return { preTransformTokens };
+
+  // Markstream parses Markdown inside HTML blocks (e.g. centered README
+  // badges) after the token hook runs. Lists and tables use fields other
+  // than `children`, so visit the parsed nodes in each block's subtree.
+  function visit(value: unknown): void {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+    } else if (value && typeof value === "object" && "type" in value) {
+      if (value.type === "link" || value.type === "image") {
+        rewriteMarkdownTokenUrl(value as MarkdownTokenLike, options);
+      }
+      Object.values(value).forEach(visit);
+    }
+  }
+
+  return {
+    preTransformTokens,
+    postTransformNodes(nodes) {
+      for (const node of nodes) {
+        if (node.type === "html_block") visit(node);
+      }
+      return nodes;
+    },
   };
 }
 
