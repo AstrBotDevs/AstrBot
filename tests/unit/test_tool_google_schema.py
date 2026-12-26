@@ -246,3 +246,268 @@ def test_google_schema_handles_anyof_union_and_nullable_or_untyped_objects():
     assert parameters["properties"]["nullable_obj"]["type"] == "object"
     assert parameters["properties"]["nullable_obj"]["nullable"] is True
     genai_types.Tool(function_declarations=schema["function_declarations"])
+
+
+def test_google_schema_inlines_local_refs_from_pydantic_mcp_tools():
+    tool_module = load_tool_module()
+    FunctionTool = tool_module.FunctionTool
+    ToolSet = tool_module.ToolSet
+
+    # Shape the MCP Python SDK / FastMCP emit for a Pydantic-model argument.
+    tool = FunctionTool(
+        name="search_orders",
+        description="Search a customer's orders.",
+        parameters={
+            "type": "object",
+            "properties": {"request": {"$ref": "#/$defs/SearchRequest"}},
+            "required": ["request"],
+            "$defs": {
+                "DateRange": {
+                    "type": "object",
+                    "properties": {"start": {"type": "string"}},
+                    "required": ["start"],
+                },
+                "SearchRequest": {
+                    "type": "object",
+                    "properties": {
+                        "customer_id": {"type": "string"},
+                        "period": {
+                            "$ref": "#/$defs/DateRange",
+                            "description": "Order dates",
+                        },
+                        "children": {
+                            "type": "array",
+                            "items": {"$ref": "#/$defs/SearchRequest"},
+                        },
+                    },
+                    "required": ["customer_id", "period"],
+                },
+            },
+        },
+    )
+
+    declaration = ToolSet([tool]).google_schema()["function_declarations"][0]
+    request = declaration["parameters"]["properties"]["request"]
+
+    assert request["type"] == "object"
+    assert request["required"] == ["customer_id", "period"]
+    assert request["properties"]["customer_id"] == {"type": "string"}
+    assert request["properties"]["period"] == {
+        "type": "object",
+        "description": "Order dates",
+        "required": ["start"],
+        "properties": {"start": {"type": "string"}},
+    }
+    # The self-reference stops instead of recursing forever.
+    assert request["properties"]["children"]["type"] == "array"
+    genai_types.Tool(function_declarations=[declaration])
+
+
+def _google_parameters(parameters: dict) -> dict:
+    tool_module = load_tool_module()
+    tool = tool_module.FunctionTool(
+        name="mcp_tool", description="An MCP tool.", parameters=parameters
+    )
+    declaration = tool_module.ToolSet([tool]).google_schema()["function_declarations"][
+        0
+    ]
+    genai_types.Tool(function_declarations=[declaration])
+    return declaration["parameters"]
+
+
+def test_google_schema_resolves_ref_pointing_inside_a_definition():
+    params = _google_parameters(
+        {
+            "type": "object",
+            "properties": {
+                "shipping": {"$ref": "#/$defs/Order/properties/address"},
+                "billing": {"$ref": "#/definitions/Order/properties/address"},
+            },
+            "$defs": {
+                "Order": {
+                    "type": "object",
+                    "properties": {
+                        "address": {
+                            "type": "object",
+                            "properties": {"city": {"type": "string"}},
+                            "required": ["city"],
+                        }
+                    },
+                }
+            },
+            "definitions": {
+                "Order": {
+                    "type": "object",
+                    "properties": {"address": {"type": "string"}},
+                }
+            },
+        }
+    )
+
+    assert params["properties"]["shipping"] == {
+        "type": "object",
+        "properties": {"city": {"type": "string"}},
+        "required": ["city"],
+    }
+    assert params["properties"]["billing"] == {"type": "string"}
+
+
+def test_google_schema_resolves_ref_to_non_defs_local_pointer():
+    params = _google_parameters(
+        {
+            "type": "object",
+            "properties": {
+                "a": {"type": "integer", "description": "first"},
+                "b": {"$ref": "#/properties/a"},
+            },
+        }
+    )
+
+    assert params["properties"]["b"] == {"type": "integer", "description": "first"}
+
+
+def test_google_schema_resolves_json_pointer_escapes_in_ref():
+    params = _google_parameters(
+        {
+            "type": "object",
+            "properties": {
+                "slash": {"$ref": "#/$defs/a~1b"},
+                "tilde": {"$ref": "#/$defs/c~0d"},
+                "nested": {"$ref": "#/$defs/a~1b/properties/x~1y"},
+            },
+            "$defs": {
+                "a/b": {
+                    "type": "object",
+                    "properties": {"x/y": {"type": "boolean"}},
+                },
+                "c~d": {"type": "integer"},
+            },
+        }
+    )
+
+    assert params["properties"]["slash"]["type"] == "object"
+    assert params["properties"]["slash"]["properties"] == {"x/y": {"type": "boolean"}}
+    assert params["properties"]["tilde"] == {"type": "integer"}
+    assert params["properties"]["nested"] == {"type": "boolean"}
+
+
+def test_google_schema_merges_ref_siblings_with_target():
+    params = _google_parameters(
+        {
+            "type": "object",
+            "properties": {
+                "item": {
+                    "$ref": "#/$defs/Base",
+                    "description": "sibling wins",
+                    "properties": {"extra": {"type": "string"}},
+                    "required": ["extra"],
+                }
+            },
+            "$defs": {
+                "Base": {
+                    "type": "object",
+                    "description": "base description",
+                    "properties": {"id": {"type": "integer"}},
+                    "required": ["id"],
+                }
+            },
+        }
+    )
+
+    item = params["properties"]["item"]
+    assert item["type"] == "object"
+    assert item["description"] == "sibling wins"
+    assert item["properties"] == {
+        "id": {"type": "integer"},
+        "extra": {"type": "string"},
+    }
+    assert sorted(item["required"]) == ["extra", "id"]
+
+
+def test_google_schema_keeps_arguments_named_defs_or_definitions():
+    params = _google_parameters(
+        {
+            "type": "object",
+            "properties": {
+                "$defs": {"type": "string", "description": "a real argument"},
+                "definitions": {"type": "array", "items": {"type": "integer"}},
+                "ref": {"$ref": "#/$defs/Name"},
+            },
+            "required": ["$defs"],
+            "$defs": {"Name": {"type": "string"}},
+            "definitions": {"Other": {"type": "integer"}},
+        }
+    )
+
+    assert params["properties"] == {
+        "$defs": {"type": "string", "description": "a real argument"},
+        "definitions": {"type": "array", "items": {"type": "integer"}},
+        "ref": {"type": "string"},
+    }
+    assert params["required"] == ["$defs"]
+    assert "$defs" not in {k for k in params if k != "properties"}
+    assert "definitions" not in {k for k in params if k != "properties"}
+
+
+def test_google_schema_keeps_defs_named_argument_without_refs():
+    params = _google_parameters(
+        {
+            "type": "object",
+            "properties": {"$defs": {"type": "string"}},
+        }
+    )
+
+    assert params["properties"] == {"$defs": {"type": "string"}}
+
+
+def test_google_schema_recursive_child_is_still_an_object():
+    params = _google_parameters(
+        {
+            "type": "object",
+            "properties": {"root": {"$ref": "#/$defs/Node"}},
+            "$defs": {
+                "Node": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "children": {
+                            "type": "array",
+                            "items": {"$ref": "#/$defs/Node"},
+                        },
+                        "parent": {"$ref": "#/$defs/Node"},
+                    },
+                }
+            },
+        }
+    )
+
+    root = params["properties"]["root"]
+    assert root["type"] == "object"
+    assert root["properties"]["name"] == {"type": "string"}
+    assert root["properties"]["children"]["type"] == "array"
+    assert root["properties"]["children"]["items"]["type"] == "object"
+    assert root["properties"]["parent"]["type"] == "object"
+
+
+def test_google_schema_without_refs_is_unchanged():
+    params = _google_parameters(
+        {
+            "type": "object",
+            "properties": {
+                "q": {"type": "string", "description": "query"},
+                "limit": {"type": "integer", "minimum": 1},
+                "tags": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["q"],
+        }
+    )
+
+    assert params == {
+        "type": "object",
+        "properties": {
+            "q": {"type": "string", "description": "query"},
+            "limit": {"type": "integer", "minimum": 1},
+            "tags": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["q"],
+    }

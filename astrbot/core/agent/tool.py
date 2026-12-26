@@ -3,6 +3,7 @@ import json
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Generic
+from urllib.parse import unquote
 
 import jsonschema
 import mcp
@@ -134,6 +135,85 @@ class FunctionTool(ToolSchema, Generic[TContext]):
         raise NotImplementedError(
             "FunctionTool.call() must be implemented by subclasses or set a handler."
         )
+
+
+def _inline_local_refs(schema: dict) -> dict:
+    """Replace local `$ref`s (`#/$defs/Model`, any `#/...` JSON Pointer) with their targets.
+
+    MCP servers built on Pydantic (the official Python SDK, FastMCP) declare
+    every model-typed argument as `{"$ref": "#/$defs/Model"}`. The Gemini
+    conversion reads node types and properties only, so an unresolved
+    reference would become a `null` parameter. Keywords next to `$ref` apply
+    together with the target: `properties` and `required` are combined, other
+    keywords (such as `description`) take the sibling's value. A reference
+    back into a definition that is already being expanded keeps only the
+    target's `type`, since Gemini declarations cannot be recursive. A
+    reference that does not resolve is dropped.
+
+    Args:
+        schema: Tool parameter schema; it is not modified.
+
+    Returns:
+        The schema with local references expanded and the root `$defs` and
+        `definitions` sections removed.
+    """
+
+    def resolve(ref: str) -> Any:
+        if ref == "#":
+            return schema
+        if not ref.startswith("#/"):
+            return None
+        target: Any = schema
+        for token in ref[2:].split("/"):
+            token = unquote(token).replace("~1", "/").replace("~0", "~")
+            if isinstance(target, dict) and token in target:
+                target = target[token]
+            elif (
+                isinstance(target, list)
+                and token.isdigit()
+                and int(token) < len(target)
+            ):
+                target = target[int(token)]
+            else:
+                return None
+        return target
+
+    def merge(target: dict, siblings: dict) -> dict:
+        merged = dict(target)
+        for key, value in siblings.items():
+            base = merged.get(key)
+            if key == "required" and isinstance(base, list) and isinstance(value, list):
+                merged[key] = base + [v for v in value if v not in base]
+            elif (
+                key == "properties"
+                and isinstance(base, dict)
+                and isinstance(value, dict)
+            ):
+                merged[key] = {**base, **value}
+            else:
+                merged[key] = value
+        return merged
+
+    def inline(node: Any, chain: tuple[str, ...]) -> Any:
+        if isinstance(node, list):
+            return [inline(item, chain) for item in node]
+        if not isinstance(node, dict):
+            return node
+        ref = node.get("$ref")
+        if isinstance(ref, str):
+            siblings = {k: v for k, v in node.items() if k != "$ref"}
+            target = resolve(ref)
+            if not isinstance(target, dict):
+                return inline(siblings, chain)
+            if ref in chain or ref == "#":
+                if "type" in target and "type" not in siblings:
+                    siblings = {"type": target["type"], **siblings}
+                return inline(siblings, chain)
+            return inline(merge(target, siblings), (*chain, ref))
+        return {key: inline(value, chain) for key, value in node.items()}
+
+    root = {k: v for k, v in schema.items() if k not in ("$defs", "definitions")}
+    return inline(root, ())
 
 
 @dataclass
@@ -460,7 +540,7 @@ class ToolSet:
             if tool.description:
                 d["description"] = tool.description
             if tool.parameters:
-                d["parameters"] = convert_schema(tool.parameters)
+                d["parameters"] = convert_schema(_inline_local_refs(tool.parameters))
             tools.append(d)
 
         declarations = {}
