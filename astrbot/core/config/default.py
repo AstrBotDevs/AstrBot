@@ -4274,9 +4274,15 @@ CONFIG_METADATA_3 = {
                         "hint": "允许 AstrBot 在合适的时机创建通用或专用子代理完成任务。",
                         "type": "bool",
                     },
+                    "agent.config.subagents.allow_generic": {
+                        "description": "允许使用通用子代理",
+                        "hint": "关闭后只能向已勾选且可用的专用 Agent 委派或追加任务。",
+                        "type": "bool",
+                        "condition": {"agent.config.subagents.enabled": True},
+                    },
                     "agent.config.subagents.config_ids": {
                         "description": "专用 Agent 配置",
-                        "hint": "配置专用子代理（可指定人格、工具集等配置）。即使不配置，AstrBot 也会在需要的时候动态生成通用子代理完成任务。",
+                        "hint": "为此配置文件选择具有独立人格、工具或模型的专用 Agent。",
                         "type": "list",
                         "_special": "select_agent_configs",
                         "items": {"type": "string"},

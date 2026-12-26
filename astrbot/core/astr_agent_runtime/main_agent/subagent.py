@@ -6,7 +6,6 @@ import json
 from html import escape
 from typing import TYPE_CHECKING
 
-from astrbot import logger
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.astr_agent_runtime.subagents.caller import AgentCaller
 from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
@@ -93,8 +92,19 @@ async def apply_subagents(
         req.func_tool.remove_tool(name)
     if not enabled or req.conversation is None or runtime is None:
         return True
+    allow_generic = config.get("allow_generic", True)
+    selection = config.get("config_ids", [])
+    agents = await runtime.available_subagents(selection)
+    if allow_generic or agents:
+        spawn = SpawnAgentTool(
+            allow_generic=allow_generic,
+            require_config_id=not allow_generic and len(selection) != 1,
+        )
+        if spawn.active:
+            req.func_tool.add_tool(spawn)
+    else:
+        req.system_prompt += "\nNo specialized agents are available for this profile.\n"
     for tool_type in (
-        SpawnAgentTool,
         ListAgentsTool,
         WaitAgentTool,
         GetAgentResultTool,
@@ -107,16 +117,7 @@ async def apply_subagents(
 
     if req.func_tool.get_tool("spawn_agent") is not None:
         configurations = []
-        for config_id in config.get("config_ids", []):
-            agent_config = await runtime.agent_configs.get(config_id)
-            if not agent_config.enabled:
-                continue
-            if agent_config.runtime not in runtime.subagents.runtimes:
-                logger.warning(
-                    f"Skipping subagent configuration {agent_config.config_id}: "
-                    f"runtime {agent_config.runtime!r} is unavailable"
-                )
-                continue
+        for agent_config in agents:
             configurations.append(
                 {
                     "config_id": agent_config.config_id,
@@ -125,11 +126,16 @@ async def apply_subagents(
                     "runtime": agent_config.runtime,
                 }
             )
+        instruction = "Choose a config_id from the catalog"
+        if allow_generic:
+            instruction += ", or omit config_id for a generic native worker"
+        elif len(selection) == 1:
+            instruction += ". Omitting config_id selects the only configured agent"
         req.system_prompt += (
             "\n<subagent_instructions>\n"
             "Delegate self-contained tasks with spawn_agent. Workers do not inherit "
-            "your chat history. Choose a config_id from the catalog, or omit config_id "
-            "for a generic native worker. Each agent configuration selects its own runtime and configuration.\n"
+            f"your chat history. {instruction}. "
+            "Each agent configuration selects its own runtime and configuration.\n"
             f"<agent_configs>\n{escape(json.dumps(configurations, ensure_ascii=False), quote=False)}\n"
             "</agent_configs>\n</subagent_instructions>\n"
         )

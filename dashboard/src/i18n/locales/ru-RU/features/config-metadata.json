@@ -10,8 +10,12 @@
           "description": "Enable Subagents",
           "hint": "Allow AstrBot to create generic or specialized subagents when appropriate to complete tasks."
         },
+        "allow_generic": {
+          "description": "Разрешить универсальных субагентов",
+          "hint": "Если отключено, новые задачи и дополнительные инструкции можно отправлять только выбранным доступным специализированным агентам."
+        },
         "config_ids": {
-          "hint": "Configure specialized subagents with their own personas, toolsets, and other settings. Even without configuring any, AstrBot dynamically creates generic subagents when needed to complete tasks.",
+          "hint": "Выберите специализированных агентов для этого профиля.",
               "description": "Specialized Agent Configurations"
         },
         "max_concurrent_agents": {

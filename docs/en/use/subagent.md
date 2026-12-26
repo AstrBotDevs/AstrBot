@@ -15,6 +15,10 @@ Open **Config → AI → Capabilities → Subagents** in the target profile and 
 3. Select a persona and chat model, or leave them empty to follow the main agent.
 4. Save, close the dialog, and select the agent under **Specialized Agent Configurations**.
 
+To delegate only to the agents you selected, turn off **Allow Generic Subagents**. This setting is on by default and applies to the current profile.
+
+If you select just one agent and it is available, omitting `config_id` selects it automatically. The response includes its ID. Selecting multiple agents makes the ID mandatory. If none are available, no new task can start. You can still inspect or cancel existing generic sessions, but you cannot send them follow-ups.
+
 ![Subagent management](images/subagent-create-en.png)
 
 ![Create Agent form](images/subagent-edit-en.png)

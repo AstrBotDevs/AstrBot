@@ -267,6 +267,29 @@ class SubAgentService:
             content = parse_input_content(messages)
             messages = [item.model_dump(exclude_none=True) for item in content]
             agent = self.store.get(agent_id, caller.scope)
+            policy = (
+                caller.context.get_config(umo=caller.scope.umo)
+                .get("agent", {})
+                .get("config", {})
+                .get("subagents", {})
+            )
+            if not policy.get("allow_generic", True):
+                from ..runtime import AstrAgentRuntime
+
+                config_id = agent.options.get("config_id")
+                if config_id is None:
+                    raise ValueError("Generic subagents are disabled for this profile")
+                native = self.runtimes.get("astrbot")
+                if not isinstance(native, AstrAgentRuntime):
+                    raise ValueError("AstrBot agent runtime is unavailable")
+                available = await native.available_subagents(
+                    policy.get("config_ids", [])
+                )
+                if not any(
+                    item.config_id == config_id and item.runtime == agent.runtime
+                    for item in available
+                ):
+                    raise ValueError(f"Agent configuration is unavailable: {config_id}")
             runtime = self.runtimes.get(agent.runtime)
             if runtime is None:
                 raise ValueError(f"Agent runtime unavailable: {agent.runtime}")

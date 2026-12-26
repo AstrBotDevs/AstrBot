@@ -33,6 +33,7 @@ def get_runtime_config_default(
         config["persona"].update(system_prompt="", tools=None, skills=None)
         config["subagents"] = {
             "enabled": False,
+            "allow_generic": True,
             "config_ids": [],
             "max_concurrent_agents": 3,
             "task_timeout": 600,
@@ -97,12 +98,15 @@ def normalize_agent(value: object, *, delegated: bool = False) -> dict[str, Any]
             raise ValueError("subagents.config_ids must be an array of nonempty IDs")
         if not isinstance(delegation.get("enabled", False), bool):
             raise ValueError("subagents.enabled must be a boolean")
+        if not isinstance(delegation.get("allow_generic", True), bool):
+            raise ValueError("subagents.allow_generic must be a boolean")
         for key, default in (("max_concurrent_agents", 3), ("task_timeout", 600)):
             limit = delegation.get(key, default)
             if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
                 raise ValueError(f"subagents.{key} must be a positive integer")
         config["subagents"] = {
             "enabled": delegation.get("enabled", False),
+            "allow_generic": delegation.get("allow_generic", True),
             "config_ids": list(dict.fromkeys(selection)),
             "max_concurrent_agents": max(
                 1, int(delegation.get("max_concurrent_agents", 3))
