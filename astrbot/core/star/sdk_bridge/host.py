@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from astrbot_plugin.errors import CapabilityDenied, NotFound
 
+from astrbot.core.agent.runtime import Principal, PrincipalType
 from astrbot.core.config.runtime import MessageConfig, current_message_config
 
 from .convert import SDK_EVENT_EXTRA_KEY
@@ -76,6 +77,7 @@ class PluginHost:
         """
         self.plugin_services = ServiceCallService(self)
         self.llm_requests = LLMRequestService(self)
+        principal = Principal(PrincipalType.PLUGIN, self.plugin_id)
         services: tuple[HostService, ...] = (
             self.plugin_services,
             self.llm_requests,
@@ -101,8 +103,8 @@ class PluginHost:
             SpeechTranscribeService(self.context, self.assets),
             SpeechSynthesizeService(self.context, self.assets),
             bindings.tools,
-            AgentRunService(self.context, bindings.tools, self.assets),
-            AgentSessionService(self.context, self.assets, self._sources),
+            AgentRunService(self.context, bindings.tools, principal, self.assets),
+            AgentSessionService(self.context, self.assets, self._sources, principal),
             DecisionModelService(self.context),
             SessionLocaleService(self.context),
             SessionWaitService(self.plugin_id, self.client, self.assets, self._sources),

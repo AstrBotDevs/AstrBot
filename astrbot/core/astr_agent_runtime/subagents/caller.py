@@ -52,3 +52,17 @@ class DelegatedAgentInput(AgentInput):
 
     caller: AgentCaller | None = None
     sequence: int = 1
+
+    @property
+    def owner_scope(self) -> AgentScope:
+        """Resolve an authorized child scope before opening or reusing a session.
+
+        Raises:
+            ValueError: The caller is missing or belongs to another principal.
+        """
+        if (
+            self.caller is None
+            or self.caller.scope.principal != self.permissions.scope_principal
+        ):
+            raise ValueError("A delegated session requires an owning caller")
+        return self.caller.scope

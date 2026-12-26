@@ -13,6 +13,8 @@ from astrbot.core.agent.runtime import (
     AgentRole,
     AgentSession,
     InputReceipt,
+    Principal,
+    PrincipalType,
     SessionState,
     TurnResult,
     TurnStatus,
@@ -137,6 +139,11 @@ async def test_steering_allows_other_senders_within_session_permissions():
     other_plugins = make_input(sender="bob")
     other_plugins.event.plugins_name = ["other_plugin"]
     assert turn.steer(other_plugins) is None
+    plugin = make_input()
+    plugin.permissions = AgentPermissions(
+        principal=Principal(PrincipalType.PLUGIN, "test/weather")
+    )
+    assert turn.steer(plugin) is None
     receipt = turn.steer(make_input(sender="bob"))
     assert receipt is not None
     receipt.set_result(False)

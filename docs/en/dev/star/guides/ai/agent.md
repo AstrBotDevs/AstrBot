@@ -110,7 +110,11 @@ For event-backed main sessions, user and assistant messages are committed increm
 
 Call `session = await run.get_session()` to read the latest session snapshot. Its `state` is `idle`, `queued`, `running`, or `closed`. It also contains `ref`, `pending_turn_count`, and `active_turn_id`. Replace reads of the former `run.session` property with this call.
 
-Core resolves permissions from `source_event` or the current active same-UMO event. Background calls without a source run as members. A source event from another UMO is rejected.
+SDK plugins always run `run_turn()` with `member` permissions. An explicit `source_event` or an automatically selected current event preserves sender and session information without granting administrator privileges. The same restriction applies to `follow_up()` and `steer()`.
+
+Core records the acting identity in `AgentPermissions.principal`. The Host identifies each SDK plugin by its plugin ID. Within a session, a plugin can manage only its own scheduled tasks and local shell sessions. Subagents also belong to a specific parent conversation. Two plugins triggered by the same message cannot manage each other's resources. The main conversation history remains shared.
+
+For in-process plugins, Core resolves permissions from `source_event` or the current active same-UMO event. Background calls without a source run as members. Both plugin types reject a source event from another UMO.
 
 A tool must not wait for another queued turn in its own session: that turn is waiting for the tool's current turn to finish. Submit and return, or use steering as appropriate.
 

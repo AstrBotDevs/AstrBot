@@ -11,18 +11,22 @@ from astrbot.core.platform.astr_message_event import event_context
 from .llm import _text_chat_kwargs
 
 if TYPE_CHECKING:
+    from astrbot.core.agent.runtime import Principal
     from astrbot.core.star.context import Context
 
     from .tools import ToolRegisterService
 
 
-def _build_event(umo: Any, sdk_event: Any, context: Context) -> Any:
+def _build_event(
+    umo: Any, sdk_event: Any, context: Context, principal: Principal
+) -> Any:
     """Build the agent event for a plugin-initiated run.
 
     Args:
         umo: Target SDK session.
         sdk_event: Optional triggering SDK event.
         context: Host context used for message delivery.
+        principal: Verified installation identity.
 
     Returns:
         A Host event scoped to the requested session.
@@ -45,6 +49,7 @@ def _build_event(umo: Any, sdk_event: Any, context: Context) -> Any:
         ),
         prompt=sdk_event.message.chain.text if sdk_event else "",
         source="plugin",
+        principal=principal,
     )
     if sdk_event is not None:
         event.message_obj.sender = MessageMember(
@@ -66,6 +71,7 @@ class AgentRunService:
         self,
         context: Context,
         tools: ToolRegisterService,
+        principal: Principal,
         store: Any = None,
     ) -> None:
         """Initialize the service.
@@ -73,10 +79,12 @@ class AgentRunService:
         Args:
             context: AstrBot star context.
             tools: Tool registrations for the calling plugin.
+            principal: Verified installation identity.
             store: Optional asset store for content part resolution.
         """
         self._context = context
         self._tools = tools
+        self._principal = principal
         self._store = store
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
@@ -88,7 +96,7 @@ class AgentRunService:
             raise InvalidRequest("agent run requires a umo")
 
         tools = self._tools.resolve(payload.get("tools"))
-        event = _build_event(umo, payload.get("event"), self._context)
+        event = _build_event(umo, payload.get("event"), self._context, self._principal)
         try:
             provider_id = payload.get(
                 "provider_id"
