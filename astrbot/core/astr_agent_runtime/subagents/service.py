@@ -39,6 +39,12 @@ if TYPE_CHECKING:
     from astrbot.core.star.context import Context
 
 
+RESTART_INTERRUPTED_ERROR = (
+    "Interrupted by restart. Completed steps were retained; "
+    "inspect the input and use send_message to continue."
+)
+
+
 class SubAgentService:
     """Expose one session API while agent runtimes own their execution details."""
 
@@ -55,6 +61,7 @@ class SubAgentService:
         self._slots = asyncio.Condition()
         self._running: dict[str, int] = {}
         self._closing = False
+        self._started = False
         self._lifecycle_lock = asyncio.Lock()
         self._cleanup_tasks: set[asyncio.Task[None]] = set()
 
@@ -64,38 +71,83 @@ class SubAgentService:
         Args:
             context: Application services with initialized platform adapters.
         """
-        self.delivery.context = context
-        await self.store.load()
-        scopes = set()
-        for agent in list(self.store.agents.values()):
-            conversation = await context.conversation_manager.get_conversation(
-                agent.scope.umo, agent.scope.conversation_id
-            )
-            if conversation is None:
-                if agent.runtime == "astrbot":
-                    await context._db.conversation_store.delete(
-                        cid=agent.conversation_id, umo=agent.scope.umo
-                    )
-                await self.store.remove(agent)
-                continue
-            if conversation.user_id != agent.scope.umo:
-                raise ValueError("Agent session belongs to another main conversation")
-            if agent.runtime == "astrbot":
-                metadata = await context._db.conversation_store.get_metadata(
-                    agent.conversation_id
+        async with self._lifecycle_lock:
+            if self._closing or self._started:
+                return
+            self.delivery.context = context
+            scopes: set[AgentScope] = set()
+            settled_agents = 0
+            settled_turns = 0
+            current_agent_id: str | None = None
+            try:
+                while pending_cleanups := [
+                    task for task in self._cleanup_tasks if not task.done()
+                ]:
+                    await asyncio.gather(*pending_cleanups, return_exceptions=True)
+                active_ids = (
+                    {aid for aid, task in self._workers.items() if not task.done()}
+                    | set(self._turn_handles)
+                    | {aid for aid, _ in self._task_callers}
+                    | {aid for aid, tasks in self._deliveries.items() if tasks}
                 )
-                if metadata is None or metadata.umo != agent.scope.umo:
-                    self.store.agents.pop(agent.agent_id)
-                    continue
-            for turn in agent.turns:
-                if not turn.finished:
-                    turn.state = AgentState.INTERRUPTED
-                    turn.error = "Interrupted by restart. Completed steps were retained; inspect the input and use send_message to continue."
-                    turn.finished_at = time()
-            await self.store.save(agent)
-            scopes.add(agent.scope)
-        for scope in scopes:
-            self.delivery.schedule(scope)
+                decode_errors = await self.store.load(skip_ids=active_ids)
+                for agent in list(self.store.agents.values()):
+                    if agent.agent_id in active_ids:
+                        continue
+                    current_agent_id = agent.agent_id
+                    conversation = await context.conversation_manager.get_conversation(
+                        agent.scope.umo, agent.scope.conversation_id
+                    )
+                    if conversation is None:
+                        if agent.runtime == "astrbot":
+                            await context._db.conversation_store.delete(
+                                cid=agent.conversation_id, umo=agent.scope.umo
+                            )
+                        await self.store.remove(agent)
+                        continue
+                    if conversation.user_id != agent.scope.umo:
+                        raise ValueError(
+                            "Agent session belongs to another main conversation"
+                        )
+                    if agent.runtime == "astrbot":
+                        metadata = await context._db.conversation_store.get_metadata(
+                            agent.conversation_id
+                        )
+                        if metadata is None or metadata.umo != agent.scope.umo:
+                            self.store.agents.pop(agent.agent_id)
+                            continue
+                    settled = self._stop_pending(
+                        agent,
+                        AgentState.INTERRUPTED,
+                        RESTART_INTERRUPTED_ERROR,
+                    )
+                    if settled:
+                        await self.store.save(agent)
+                        settled_agents += 1
+                        settled_turns += settled
+                    scopes.add(agent.scope)
+                current_agent_id = None
+                for scope in scopes:
+                    self.delivery.schedule(scope)
+                if not decode_errors:
+                    self._started = True
+            except Exception:
+                if current_agent_id is not None:
+                    logger.exception(
+                        "Failed to restore or settle subagent session %s during startup",
+                        current_agent_id,
+                    )
+                else:
+                    logger.exception(
+                        "Failed to restore persisted subagent sessions during startup"
+                    )
+                raise
+            if settled_turns:
+                logger.info(
+                    "Settled %d orphaned subagent turn(s) across %d session(s) during startup",
+                    settled_turns,
+                    settled_agents,
+                )
 
     def _caller(self, context: SubAgentContext) -> AgentCaller:
         """Resolve ownership and reject nested delegation or stopped sessions.
@@ -480,18 +532,24 @@ class SubAgentService:
 
             task.add_done_callback(completed)
 
-    def _stop_pending(self, agent: AgentRecord, state: AgentState, error: str) -> None:
+    def _stop_pending(self, agent: AgentRecord, state: AgentState, error: str) -> int:
         """Terminate accepted inputs without resetting or discarding the conversation.
 
         Args:
             agent: Session whose unfinished inputs should stop.
             state: Cancellation or interruption outcome.
             error: Explanation retained with each unprocessed input.
+
+        Returns:
+            Number of unfinished turns transitioned to ``state``.
         """
+        stopped = 0
         for turn in agent.turns:
             if not turn.finished:
                 turn.state, turn.error, turn.finished_at = state, error, time()
                 self._task_callers.pop((agent.agent_id, turn.turn_id), None)
+                stopped += 1
+        return stopped
 
     async def _flush_stopped(self, agent: AgentRecord) -> None:
         """Persist cancellation that happened before driver startup.
