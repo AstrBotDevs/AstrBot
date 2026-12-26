@@ -35,7 +35,7 @@ class ProviderDashscopeTTSAPI(TTSProvider):
     ) -> None:
         super().__init__(provider_config, provider_settings)
         self.chosen_api_key: str = provider_config.get("api_key", "")
-        self.voice: str = provider_config.get("dashscope_tts_voice", "loongstella")
+        self.voice: str = provider_config.get("dashscope_tts_voice", "longanyang")
         self.websocket_url = (
             provider_config.get("dashscope_tts_websocket_url") or ""
         ).strip() or None

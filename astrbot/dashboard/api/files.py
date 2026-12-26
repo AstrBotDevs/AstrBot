@@ -25,11 +25,11 @@ router = APIRouter(tags=["Files"])
 legacy_router = APIRouter(prefix="/api", include_in_schema=False)
 
 
-def get_service(request: Request) -> FileService:
+async def get_service(request: Request) -> FileService:
     return request.app.state.services.files
 
 
-def get_chat_service(request: Request) -> ChatService:
+async def get_chat_service(request: Request) -> ChatService:
     return request.app.state.services.chat
 
 

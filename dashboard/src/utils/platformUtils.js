@@ -1,5 +1,6 @@
 import { reactive } from 'vue';
 import { botApi, fileApi } from '@/api/v1';
+import { useModuleI18n } from '@/i18n/composables';
 // ?no-inline keeps the asset URL matchable by the dark mode CSS rules.
 import matrixIcon from '@/assets/images/platform_logos/matrix.svg?no-inline';
 import mattermostIcon from '@/assets/images/platform_logos/mattermost.svg?no-inline';
@@ -7,6 +8,10 @@ import mattermostIcon from '@/assets/images/platform_logos/mattermost.svg?no-inl
 /**
  * 平台相关工具函数
  */
+
+// Platform display names live in the extension locale bundle so the plugin card
+// shows the same wording as the platform templates in the "create bot" dialog.
+const { getRaw: getModuleValue } = useModuleI18n('features/extension');
 
 const PLATFORM_LOGO_CACHE_TTL_MS = 30 * 60 * 1000;
 export const PLATFORM_LOGO_CHECK_INTERVAL_MS = 60_000;
@@ -110,7 +115,7 @@ export function getPlatformIcon(name) {
     return new URL('@/assets/images/platform_logos/onebot.png', import.meta.url).href
   } else if (name === 'qq_official' || name === 'qq_official_webhook') {
     return new URL('@/assets/images/platform_logos/qq.png', import.meta.url).href
-  } else if (name === 'weixin_oc' || name === 'weixin_oc') {
+  } else if (name === 'weixin_oc' || name === 'weixin_official_account') {
     return new URL('@/assets/images/platform_logos/wechat.png', import.meta.url).href
   } else if (name === 'wecom' || name === 'wecom_ai_bot') {
     return new URL('@/assets/images/platform_logos/wecom.png', import.meta.url).href
@@ -193,23 +198,6 @@ export function getPlatformDescription(template, name) {
  * @returns {string}
  */
 export function getPlatformDisplayName(platformId) {
-  const displayNameMap = {
-    aiocqhttp: 'aiocqhttp (OneBot v11)',
-    qq_official: 'qq_official (QQ 官方机器人平台)',
-    weixin_official_account: 'weixin_official_account (微信公众号)',
-    wecom: 'wecom (企业微信应用)',
-    wecom_ai_bot: 'wecom_ai_bot (企业微信智能机器人)',
-    lark: 'lark (飞书)',
-    dingtalk: 'dingtalk (钉钉)',
-    telegram: 'telegram (Telegram)',
-    discord: 'discord (Discord)',
-    misskey: 'misskey (Misskey)',
-    slack: 'slack (Slack)',
-    kook: 'kook (KOOK)',
-    vocechat: 'vocechat (VoceChat)',
-    satori: 'satori (Satori)',
-    line: 'line (LINE)',
-    matrix: 'matrix (Matrix)',
-  };
-  return displayNameMap[platformId] || platformId;
+  const localized = getModuleValue(`platformTypes.${platformId}`);
+  return typeof localized === 'string' && localized ? localized : platformId;
 }

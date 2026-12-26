@@ -265,7 +265,7 @@ def _iter_requirement_lines(
         return
     visited.add(resolved_path)
 
-    with open(resolved_path, encoding="utf-8") as f:
+    with open(resolved_path, encoding="utf-8-sig") as f:
         for raw_line in f:
             line = strip_inline_requirement_comment(raw_line)
             if not line:

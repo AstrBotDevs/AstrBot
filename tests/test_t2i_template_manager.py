@@ -5,17 +5,50 @@ from pathlib import Path
 import pytest
 
 from astrbot.core.utils.t2i import template_manager
+from astrbot.core.utils.t2i.network_strategy import NetworkRenderStrategy
 
 LEGACY_TEMPLATE = "<html>\n<body>legacy default</body>\n</html>\n"
 CURRENT_TEMPLATE = "<html>\n<body>current default</body>\n</html>\n"
 CUSTOM_TEMPLATE = "<html>\n<body>customized by user</body>\n</html>\n"
 
 
+def test_shiki_runtime_is_supplied_only_when_needed_and_outside_template() -> None:
+    """Keep plain replies small and code templates cacheable."""
+    prepare = NetworkRenderStrategy._prepare_template_sync
+    base = (Path(template_manager.__file__).parent / "template/base.html").read_text(
+        encoding="utf-8"
+    )
+    plain = {"text": "Some **Markdown** with `inline code`"}
+    code = {"text": "```python\nprint(42)\n```"}
+    assert prepare("{{ text }}", code) == ("{{ text }}", code)
+    assert prepare(base, plain) == (base, plain)
+
+    template, data = prepare(base, code)
+    placeholder = (
+        '<script id="astrbot-t2i-shiki-runtime">{{ shiki_runtime | safe }}</script>'
+    )
+    assert template == base.replace("</head>", f"{placeholder}</head>")
+    runtime = data["shiki_runtime"]
+    assert runtime.isascii() and "AstrBotT2IShiki" in runtime
+    assert data["text"] == code["text"]
+
+    explicit = "<script>{{ shiki_runtime | safe }}</script>"
+    assert prepare(explicit, plain) == (explicit, {**plain, "shiki_runtime": runtime})
+
+    # Caller-provided shiki_runtime must not override the trusted bundle,
+    # and insertion inside a Jinja raw block must close/reopen the raw block.
+    raw_tmpl = "{% raw %}<head></head>{% endraw %}AstrBotT2IShiki"
+    raw_prepared, raw_data = prepare(
+        raw_tmpl, {"text": "```py\n1\n```", "shiki_runtime": "alert(1)"}
+    )
+    assert f"{{% endraw %}}{placeholder}{{% raw %}}</head>" in raw_prepared
+    assert raw_data["shiki_runtime"] == runtime
+
+
 def test_default_template_preserves_soft_breaks_and_fits_display_math() -> None:
     """Verify the default template keeps Markdown and wide-math layout safe."""
     template_path = (
-        Path(__file__).parents[1]
-        / "astrbot/core/utils/t2i/template/base.html"
+        Path(__file__).parents[1] / "astrbot/core/utils/t2i/template/base.html"
     )
     template = template_path.read_text(encoding="utf-8")
 
@@ -32,6 +65,26 @@ def test_default_template_preserves_soft_breaks_and_fits_display_math() -> None:
     assert "overflow-x: auto;" in math_rule.group("body")
     assert 'querySelectorAll(".katex-display")' in template
     assert "renderedWidth > availableWidth" in template
+
+
+@pytest.mark.parametrize(
+    "template_name",
+    ["astrbot_powershell.html", "astrbot_vitepress.html", "base.html"],
+)
+def test_default_templates_render_bold_labels_directly_before_text(
+    template_name: str,
+) -> None:
+    """Verify bundled templates tolerate bold labels followed by text without a space."""
+    template_path = (
+        Path(__file__).parents[1] / "astrbot/core/utils/t2i/template" / template_name
+    )
+    template = template_path.read_text(encoding="utf-8")
+
+    template_manager.validate_template_content(template, strict=True)
+    assert (
+        'src="https://cdn.jsdelivr.net/npm/marked@16.4.2/lib/marked.umd.js"' in template
+    )
+    assert "emStrongMask(src)" in template
 
 
 @pytest.mark.parametrize(

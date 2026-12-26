@@ -737,11 +737,8 @@ import { readChatDraft, writeChatDraft } from "@/utils/chatDraftStorage";
 import { resolveModeRoute } from "@/router/chatNavigation";
 
 const props = withDefaults(
-  defineProps<{ chatboxMode?: boolean; active?: boolean }>(),
-  {
-    chatboxMode: false,
-    active: true,
-  },
+  defineProps<{ active?: boolean }>(),
+  { active: true },
 );
 
 const route = useRoute();
@@ -760,7 +757,7 @@ watch(
 );
 onUnmounted(() => headerContext.SET_COMPONENT(null));
 const customizer = useCustomizerStore();
-const sidebarNavigation = computed(() => customizer.chatNavigationInSidebar && !props.chatboxMode);
+const sidebarNavigation = computed(() => customizer.chatNavigationInSidebar);
 const { t } = useI18n();
 const { tm } = useModuleI18n("features/chat");
 const { tm: welcomeTm } = useModuleI18n("features/welcome");
@@ -775,7 +772,7 @@ const {
   newChat,
   deleteSession,
   updateSessionTitle,
-} = useSessions(props.chatboxMode);
+} = useSessions();
 const {
   projects,
   selectedProjectId,
@@ -1447,10 +1444,6 @@ watch(activeMessages, () => {
   }
 });
 
-function basePath() {
-  return props.chatboxMode ? "/chatbox" : "/chat";
-}
-
 function closeSecondaryPanels() {
   threadSelection.visible = false;
   threadPanelOpen.value = false;
@@ -1477,7 +1470,7 @@ function handleOnboardingSessionCreated() {
 async function openProviderWorkspace(type = "chat_completion") {
   closeSecondaryPanels();
   settingsOpen.value = false;
-  await router.push({ path: `${basePath()}/models`, query: { type } });
+  await router.push({ path: "/chat/models", query: { type } });
 }
 
 function sessionTitle(session: Session) {
@@ -1541,7 +1534,7 @@ async function selectProject(projectId: string) {
   selectedProjectId.value = projectId;
   currSessionId.value = "";
   replyTarget.value = null;
-  await router.push(basePath());
+  await router.push("/chat");
   await loadProjectSessions(projectId);
   await focusChatInput();
 }
@@ -1655,7 +1648,7 @@ async function deleteSidebarSession(session: Session) {
   await deleteSession(session.session_id);
   if (wasCurrent) {
     selectedProjectId.value = null;
-    await router.push(basePath());
+    await router.push("/chat");
   }
 }
 
@@ -1727,8 +1720,8 @@ async function selectSession(sessionId: string, pushRoute = true) {
   const messagesReady = loadedSessions[sessionId]
     ? Promise.resolve()
     : loadSessionMessages(sessionId);
-  if (pushRoute && route.path !== `${basePath()}/${sessionId}`) {
-    await router.push(`${basePath()}/${sessionId}`);
+  if (pushRoute && route.path !== `/chat/${sessionId}`) {
+    await router.push(`/chat/${sessionId}`);
     if (currSessionId.value !== sessionId) return;
   }
   await messagesReady;

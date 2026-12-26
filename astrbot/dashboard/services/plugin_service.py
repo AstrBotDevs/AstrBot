@@ -16,8 +16,7 @@ from typing import Any
 import aiohttp
 import certifi
 
-from astrbot.api import sp
-from astrbot.core import DEMO_MODE, file_token_service, logger
+from astrbot.core import file_token_service, logger
 from astrbot.core.astr_agent_runtime.computer.computer_client import (
     sync_skills_to_active_sandboxes,
 )
@@ -36,9 +35,11 @@ from astrbot.core.star.filter.regex import RegexFilter
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
 from astrbot.core.star.star_manager import (
+    PluginDependencyError,
     PluginManager,
     PluginVersionUnsupportedError,
 )
+from astrbot.core.storage import sp
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_temp_path
 
 PLUGIN_UPDATE_CONCURRENCY = 3
@@ -89,9 +90,12 @@ class PluginService:
         self,
         core_lifecycle,
         plugin_manager: PluginManager,
+        *,
+        demo_mode: bool,
     ) -> None:
         self.core_lifecycle = core_lifecycle
         self.plugin_manager = plugin_manager
+        self.demo_mode = demo_mode
         self.translated_event_type = {
             EventType.AdapterMessageEvent: "平台消息下发时",
             EventType.OnLLMRequestEvent: "LLM 请求时",
@@ -110,9 +114,8 @@ class PluginService:
     def _payload(data: object) -> dict[str, Any]:
         return data if isinstance(data, dict) else {}
 
-    @staticmethod
-    def _ensure_not_demo() -> None:
-        if DEMO_MODE:
+    def _ensure_not_demo(self) -> None:
+        if self.demo_mode:
             raise PluginServiceError(
                 "You are not permitted to do this operation in demo mode"
             )
@@ -1126,46 +1129,44 @@ class PluginService:
         ssl_context = ssl.create_default_context(cafile=certifi.where())
         connector = aiohttp.TCPConnector(ssl=ssl_context)
 
-        for url in source.urls:
-            try:
-                async with (
-                    aiohttp.ClientSession(
-                        trust_env=True,
-                        connector=connector,
-                    ) as session,
-                    session.get(url) as response,
-                ):
-                    if response.status == 200:
-                        try:
-                            remote_data = await response.json()
-                        except aiohttp.ContentTypeError:
-                            remote_text = await response.text()
-                            remote_data = json.loads(remote_text)
+        async with aiohttp.ClientSession(
+            trust_env=True,
+            connector=connector,
+        ) as session:
+            for url in source.urls:
+                try:
+                    async with session.get(url) as response:
+                        if response.status == 200:
+                            try:
+                                remote_data = await response.json()
+                            except aiohttp.ContentTypeError:
+                                remote_text = await response.text()
+                                remote_data = json.loads(remote_text)
 
-                        if not remote_data or (
-                            isinstance(remote_data, dict) and len(remote_data) == 0
-                        ):
-                            logger.warning(
-                                f"Remote plugin marketplace data is empty: {url}"
+                            if not remote_data or (
+                                isinstance(remote_data, dict) and len(remote_data) == 0
+                            ):
+                                logger.warning(
+                                    f"Remote plugin marketplace data is empty: {url}"
+                                )
+                                continue
+
+                            logger.info(
+                                "Fetched remote plugin marketplace data successfully; "
+                                f"received {len(remote_data)} plugins."
                             )
-                            continue
-
-                        logger.info(
-                            "Fetched remote plugin marketplace data successfully; "
-                            f"received {len(remote_data)} plugins."
+                            current_md5 = await self.fetch_remote_md5(source.md5_url)
+                            self.save_plugin_cache(
+                                source.cache_file,
+                                remote_data,
+                                current_md5,
+                            )
+                            return remote_data, None
+                        logger.error(
+                            f"Request to {url} failed with status {response.status}."
                         )
-                        current_md5 = await self.fetch_remote_md5(source.md5_url)
-                        self.save_plugin_cache(
-                            source.cache_file,
-                            remote_data,
-                            current_md5,
-                        )
-                        return remote_data, None
-                    logger.error(
-                        f"Request to {url} failed with status {response.status}."
-                    )
-            except Exception as exc:
-                logger.error(f"Request to {url} failed: {exc}")
+                except Exception as exc:
+                    logger.error(f"Request to {url} failed: {exc}")
 
         cached_data = self.load_plugin_cache(source.cache_file)
 
@@ -2034,14 +2035,16 @@ class PluginService:
                         update_info,
                     )
                     return {"name": name, "status": "ok", "message": "更新成功"}
-                except PluginServiceError as exc:
+                except (PluginServiceError, PluginDependencyError) as exc:
                     logger.error(
                         f"/api/plugin/update-all: Failed to update plugin {name}: {exc}",
                     )
                     return {
                         "name": name,
                         "status": "error",
-                        "message": exc.public_message,
+                        "message": exc.public_message
+                        if isinstance(exc, PluginServiceError)
+                        else str(exc),
                     }
                 except Exception:
                     logger.error(

@@ -49,6 +49,17 @@ Enabling **Allow network during execution** permits network access during Shell/
 
 AstrBot provides `astrbot_file_read_tool`, `astrbot_file_write_tool`, `astrbot_file_edit_tool`, and `astrbot_grep_tool` for file reading, writing, editing, and content searching, respectively. When restricted code execution is enabled, the isolation backend also exposes the system tools, libraries, and Python runtime needed to execute code.
 
+> [!IMPORTANT]
+> **File access scope** applies only to AstrBot's built-in local file and code-execution tools. Plugin and MCP tools can access files according to the permissions of the environment where they run:
+>
+> - **Plugins:** After the per-tool permission check, AstrBot calls the plugin's `@filter.llm_tool` handler in AstrBot's Python environment.
+> - **Local MCP (stdio):** AstrBot starts the server as a child process in its local environment.
+> - **Remote MCP (Streamable HTTP or SSE):** AstrBot connects to an existing server. The tools run in that server's environment, which may be on another machine.
+>
+> Switching to a **third-party sandbox** isolates only Agent Computer Use tools. It does **not** automatically isolate plugin handlers or MCP servers.
+>
+> Under **Extensions → Handlers → Function Tools**, disable plugin and MCP tools you do not need and restrict who can use each remaining tool. These permissions control who can call a tool, not which files it can access.
+
 New installations use the same default permissions on Windows, Linux, and macOS:
 
 | Role | Execute code | Network during execution | File access |
@@ -70,7 +81,7 @@ Saving configuration succeeds even when Local isolation is unavailable, includin
 - Saved permissions are not overwritten. After restoring isolation and restarting AstrBot, tools use the saved execution policy again.
 - The permission matrix preserves saved execution checkboxes and marks unavailable execution as **Inactive**. Hover over, focus, or select the **Inactive** badge to see the cause; the permission can still be unchecked. The LLM receives the explanation in rejected Shell, Python, and shell-session tool responses; it is not added to the system prompt. Missing dependencies, unsupported platforms, and startup failures have distinct messages; startup failures include the probe diagnostic.
 
-The permission matrix hides the network column when isolation is unavailable. The former isolation setup link in the bottom-left corner of the matrix has been removed; use the operating system and Docker instructions below instead.
+When isolation is unavailable, the permission matrix keeps all columns visible while reflecting actual availability: workspace code execution is disabled and labeled **Requires isolation**, network control is locked (showing **Always on** when entire-environment execution is active), and a warning banner explains why isolation is unavailable (with an expandable **View diagnostic details** section when a startup probe error is reported); use the operating system and Docker instructions below to configure isolation, or switch to a third-party sandbox.
 
 For example, if an administrator saved workspace-only execution and bubblewrap is missing, the LLM receives this Shell tool response:
 
@@ -145,7 +156,7 @@ If startup fails:
 - **AppArmor denial**: follow your distribution's instructions to permit user namespace creation for the actual runtime. Do not disable security policies across the entire machine merely to pass the check.
 - **Container deployment**: follow [Docker users](#local-docker). Installing `bwrap` on the host does not install it inside the container.
 
-Restart AstrBot after fixing the environment. Its startup check determines whether Workspace execution and network control are available. If **Allow network during execution** appears in the permission matrix, local isolation has been enabled successfully.
+Restart AstrBot after fixing the environment. Its startup check determines whether Workspace execution and network control are available. When the warning banner disappears and Workspace code execution and **Allow execution network access** can be toggled normally, local isolation has been enabled successfully.
 
 ### Docker users {#local-docker}
 

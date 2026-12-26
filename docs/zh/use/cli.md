@@ -34,7 +34,7 @@ astrbot init
 astrbot run
 ```
 
-`astrbot init` 会在当前目录创建 AstrBot 所需的数据目录和配置文件。初始化完成后，后续启动只需要执行 `astrbot run`。
+`astrbot init` 会在当前目录创建 AstrBot 所需的数据目录和配置文件。初始化完成后，后续启动只需要执行 `astrbot run`。自动化或无人值守场景下，可以加 `-y` / `--yes` 跳过确认提示，并通过环境变量 `ASTRBOT_DASHBOARD_INITIAL_PASSWORD` 提前设置 WebUI 初始密码。
 
 ## 顶层指令
 
@@ -84,6 +84,11 @@ AstrBot 会在启动时重新生成初始密码，并在启动日志中打印。
 python main.py --reset-password
 ```
 
+也可以只为本次启动设置环境变量 `ASTRBOT_RESET_DASHBOARD_PASSWORD=1`。`astrbot run` 和 `python main.py` 都支持这种方式。通过 WebUI 重启时不会再次重置密码。
+
+> [!WARNING]
+> 如果在 Shell 或容器配置中长期保留这个变量，每次从外部启动 AstrBot 都会再次重置密码。重置后请从启动环境中移除它。
+
 ## 配置
 
 `astrbot conf` 用于查看和修改常用配置项。
@@ -125,9 +130,10 @@ astrbot password --username admin
 | 指令 | 用途 |
 | --- | --- |
 | `astrbot plug list` | 查看已安装插件。 |
-| `astrbot plug list --all` | 同时显示未安装插件。 |
+| `astrbot plug list --all` / `-a` | 同时显示未安装插件。 |
 | `astrbot plug search <QUERY>` | 搜索插件。 |
-| `astrbot plug install <NAME>` | 安装插件。 |
+| `astrbot plug install <NAME>` | 按名称从插件市场安装，或传入本地目录路径复制安装。 |
+| `astrbot plug install -e <PATH>` / `--editable <PATH>` | 以链接方式安装本地插件目录（修改代码后无需重新复制）。 |
 | `astrbot plug update [NAME]` | 更新指定插件；不传名称时更新所有可更新插件。 |
 | `astrbot plug remove <NAME>` | 删除已安装插件。 |
 | `astrbot plug new <NAME>` | 基于模板创建新插件。 |

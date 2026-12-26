@@ -91,7 +91,7 @@ def test_runtime_probe_launches_native_sandbox(monkeypatch, tmp_path):
     process_sandbox.get_process_sandbox_status.cache_clear()
     monkeypatch.setattr(process_sandbox, "get_astrbot_temp_path", lambda: str(tmp_path))
 
-    service = stat_service.StatService(MagicMock(), MagicMock(), {})
+    service = stat_service.StatService(MagicMock(), MagicMock(), {}, demo_mode=False)
 
     assert service.runtime["sandbox"]["status"] == "detected", service.runtime
     assert not list(tmp_path.iterdir())

@@ -159,25 +159,41 @@ const emit = defineEmits<{ action: [] }>();
   padding-block: 14px;
 }
 
-.widget-card__body--notice :deep(.markdown-body),
-.widget-card :deep(.widget-card__body--reopened .markdown-body) {
+.widget-card__body--notice :deep(.astrbot-markdown),
+.widget-card :deep(.widget-card__body--reopened .astrbot-markdown) {
   padding: 0;
 }
 
-.widget-card__body--notice :deep(.markdown-body > :first-child),
-.widget-card :deep(.widget-card__body--reopened .markdown-body > :first-child) {
+.widget-card__body--notice
+  :deep(.astrbot-markdown > .node-slot:first-child > .node-content > *),
+.widget-card
+  :deep(
+    .widget-card__body--reopened
+      .astrbot-markdown
+      > .node-slot:first-child
+      > .node-content
+      > *
+  ) {
   margin-top: 0;
 }
 
-.widget-card__body--notice :deep(.markdown-body > :last-child),
-.widget-card :deep(.widget-card__body--reopened .markdown-body > :last-child) {
+.widget-card__body--notice
+  :deep(.astrbot-markdown > .node-slot:last-child > .node-content > *),
+.widget-card
+  :deep(
+    .widget-card__body--reopened
+      .astrbot-markdown
+      > .node-slot:last-child
+      > .node-content
+      > *
+  ) {
   margin-bottom: 0;
 }
 
-.widget-card__body--notice :deep(.markdown-body h1),
-.widget-card__body--notice :deep(.markdown-body h2),
-.widget-card :deep(.widget-card__body--reopened .markdown-body h1),
-.widget-card :deep(.widget-card__body--reopened .markdown-body h2) {
+.widget-card__body--notice :deep(.astrbot-markdown h1),
+.widget-card__body--notice :deep(.astrbot-markdown h2),
+.widget-card :deep(.widget-card__body--reopened .astrbot-markdown h1),
+.widget-card :deep(.widget-card__body--reopened .astrbot-markdown h2) {
   font-size: 1.25rem;
   margin-top: 14px;
   margin-bottom: 10px;
@@ -185,8 +201,8 @@ const emit = defineEmits<{ action: [] }>();
   border-bottom: 0;
 }
 
-.widget-card__body--notice :deep(.markdown-body p),
-.widget-card :deep(.widget-card__body--reopened .markdown-body p) {
+.widget-card__body--notice :deep(.astrbot-markdown p),
+.widget-card :deep(.widget-card__body--reopened .astrbot-markdown p) {
   margin-bottom: 10px;
 }
 
@@ -326,12 +342,12 @@ const emit = defineEmits<{ action: [] }>();
     max-height: min(360px, 46dvh);
   }
 
-  .widget-card__body--notice :deep(.markdown-body) {
+  .widget-card__body--notice :deep(.astrbot-markdown) {
     font-size: 14px;
   }
 
-  .widget-card__body--notice :deep(.markdown-body h1),
-  .widget-card__body--notice :deep(.markdown-body h2) {
+  .widget-card__body--notice :deep(.astrbot-markdown h1),
+  .widget-card__body--notice :deep(.astrbot-markdown h2) {
     font-size: 1.125rem;
   }
 }

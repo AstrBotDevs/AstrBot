@@ -101,15 +101,17 @@ class ThinkPart(ContentPart):
     think: str
     encrypted: str | None = None
     """Encrypted thinking content, or signature."""
+    replay_origin: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    """Opaque versioned origin fingerprint scoping encrypted replay state."""
 
     def merge_in_place(self, other: Any) -> bool:
         if not isinstance(other, ThinkPart):
             return False
-        if self.encrypted:
+        if self.encrypted or other.encrypted:
+            return False
+        if self.replay_origin != other.replay_origin:
             return False
         self.think += other.think
-        if other.encrypted:
-            self.encrypted = other.encrypted
         return True
 
 

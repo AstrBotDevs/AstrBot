@@ -25,8 +25,8 @@ Satori 的开发团队长期从事聊天机器人开发，熟悉各种聊天平�
 
 - 机器人名称 (id): `satori` (随意)
 - 启用 (enable): 勾选
-- Satori API 终结点 (satori_api_base_url)：`http://localhost:5600/v1`（端口和上面配置的协议端端口一致）
-- Satori WebSocket 终结点 (satori_endpoint)：`ws://localhost:5600/v1/events`（端口和上面配置的协议端端口一致）
+- Satori API 终结点 (satori_api_base_url)：`http://localhost:5140/satori/v1`（端口和上面配置的协议端端口一致）
+- Satori WebSocket 终结点 (satori_endpoint)：`ws://localhost:5140/satori/v1/events`（端口和上面配置的协议端端口一致）
 - Satori 令牌 (satori_token)：根据协议端配置情况选择填写
 
 点击 `保存`。

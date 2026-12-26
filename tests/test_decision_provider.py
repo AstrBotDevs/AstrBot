@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
+import astrbot.core.provider.sources.request_retry as request_retry
 from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.core.provider.decision import DecisionService
 from astrbot.core.provider.entities import (
@@ -538,7 +539,10 @@ async def test_system_one_ask_does_not_retry_by_default():
 
 
 @pytest.mark.asyncio
-async def test_system_one_retries_only_after_the_initial_request():
+async def test_system_one_retries_only_after_the_initial_request(monkeypatch):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+
     attempts = 0
 
     def handler(request: httpx.Request) -> httpx.Response:

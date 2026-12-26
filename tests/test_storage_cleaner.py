@@ -109,5 +109,7 @@ def test_tool_image_cache_recovers_after_storage_cleanup(tmp_path, monkeypatch):
     )
     cached_path = Path(cached_image.file_path)
 
-    assert cached_path == cache_dir / "call-test_0.jpg"
+    assert cached_path.parent == cache_dir
+    assert cached_path.name.startswith("call-test_0_")
+    assert cached_path.suffix == ".jpg"
     assert cached_path.read_bytes() == image_bytes

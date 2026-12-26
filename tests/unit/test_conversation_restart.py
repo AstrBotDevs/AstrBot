@@ -441,6 +441,22 @@ async def test_reset_clears_history_but_preserves_conversation_metadata(
 
 
 @pytest.mark.asyncio
+async def test_update_conversation_clear_survives_concurrent_event(temp_db):
+    await temp_db.initialize()
+    conv = await temp_db.create_conversation("umo", "qq", content=[{"role": "user", "content": "hi"}])
+    orig_append = temp_db.conversation_store.append
+
+    async def interleave(cid, drafts, **kwargs):
+        temp_db.conversation_store.append = orig_append
+        await orig_append(cid, [{"type": "plugin.test.concurrent", "payload": {}}])
+        return await orig_append(cid, drafts, **kwargs)
+
+    temp_db.conversation_store.append = interleave
+    updated = await temp_db.update_conversation(cid=conv.conversation_id, content=[])
+    assert updated is not None and updated.content == []
+
+
+@pytest.mark.asyncio
 async def test_external_new_creates_local_conversation_and_keeps_old_record(
     restart, temp_db, monkeypatch
 ):

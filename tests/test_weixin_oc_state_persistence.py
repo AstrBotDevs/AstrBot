@@ -1,152 +1,107 @@
 import asyncio
+import json
+from unittest.mock import AsyncMock
 
 import pytest
 
-from astrbot.core.platform.sources.weixin_oc import weixin_oc_adapter
+from astrbot.core.platform.manager import PlatformManager
 from astrbot.core.platform.sources.weixin_oc.weixin_oc_adapter import WeixinOCAdapter
 
 
-class _Config(dict):
-    def __init__(self, *args, calls: list[str], **kwargs):
-        super().__init__(*args, **kwargs)
-        self._calls = calls
-
-    async def save_config_async(self) -> bool:
-        self._calls.append("save_config_async")
-        return True
-
-
 @pytest.mark.asyncio
-async def test_save_account_state_uses_async_config_persistence(monkeypatch):
-    calls: list[str] = []
-    config = _Config(
-        {
-            "platform": [
-                {
-                    "id": "weixin-test",
-                    "type": "weixin_oc",
-                }
-            ]
-        },
-        calls=calls,
-    )
-
-    monkeypatch.setattr(weixin_oc_adapter, "astrbot_config", config)
-
-    adapter = object.__new__(WeixinOCAdapter)
-    adapter.config = {"id": "weixin-test", "type": "weixin_oc"}
+async def test_save_account_state_uses_async_config_persistence(
+    astrbot_config, temp_config_file, monkeypatch
+):
+    account = {"id": "weixin-test", "type": "weixin_oc", "enable": True}
+    other = {"id": "other", "type": "weixin_oc", "weixin_oc_token": "other-token"}
+    astrbot_config["platform"] = [other.copy(), account]
+    save = AsyncMock(wraps=astrbot_config.save_config_async)
+    monkeypatch.setattr(type(astrbot_config), "save_config_async", save)
+    manager = PlatformManager(astrbot_config, asyncio.Queue())
+    monkeypatch.setattr(manager, "_start_platform_task", lambda *_: None)
+    await manager.load_platform(account)
+    adapter = manager.get_insts()[0]
+    assert isinstance(adapter, WeixinOCAdapter)
     adapter.token = "token"
     adapter.account_id = "account"
     adapter._sync_buf = "sync-buffer"
     adapter.base_url = "https://example.com"
     adapter._context_tokens = {"user": "context-token"}
     adapter._context_tokens_dirty = True
-    adapter._context_tokens_revision = 0
-    adapter._sync_client_state = lambda: None
 
     await adapter._save_account_state()
 
-    assert calls == ["save_config_async"]
-    assert config["platform"][0]["weixin_oc_sync_buf"] == "sync-buffer"
+    save.assert_awaited_once_with()
+    saved = json.loads(temp_config_file.read_text(encoding="utf-8-sig"))
+    assert saved["platform"] == [
+        other,
+        {
+            "id": "weixin-test",
+            "type": "weixin_oc",
+            "enable": True,
+            "weixin_oc_token": "token",
+            "weixin_oc_account_id": "account",
+            "weixin_oc_sync_buf": "sync-buffer",
+            "weixin_oc_base_url": "https://example.com",
+            "weixin_oc_context_tokens": {"user": "context-token"},
+        },
+    ]
     assert adapter._context_tokens_dirty is False
 
-
-@pytest.mark.asyncio
-async def test_save_account_state_keeps_dirty_flag_for_new_context_token(monkeypatch):
-    save_started = asyncio.Event()
-    finish_save = asyncio.Event()
-
-    class BlockingConfig(dict):
-        async def save_config_async(self) -> bool:
-            save_started.set()
-            await finish_save.wait()
-            return True
-
-    config = BlockingConfig(
-        {
-            "platform": [
-                {
-                    "id": "weixin-test",
-                    "type": "weixin_oc",
-                }
-            ]
-        }
-    )
-    monkeypatch.setattr(weixin_oc_adapter, "astrbot_config", config)
-
-    adapter = object.__new__(WeixinOCAdapter)
-    adapter.config = {"id": "weixin-test", "type": "weixin_oc"}
-    adapter.token = "token"
-    adapter.account_id = "account"
-    adapter._sync_buf = "sync-buffer"
-    adapter.base_url = "https://example.com"
-    adapter._context_tokens = {"user": "old-context-token"}
+    # Reloading the same row must revoke the old instance's write access.
+    await manager.reload(account)
+    adapter.token = "stale-token"
     adapter._context_tokens_dirty = True
-    adapter._context_tokens_revision = 0
-    adapter._sync_client_state = lambda: None
-
-    save_task = asyncio.create_task(adapter._save_account_state())
-    save_started_task = asyncio.create_task(save_started.wait())
-    done, _ = await asyncio.wait(
-        {save_task, save_started_task},
-        timeout=5,
-        return_when=asyncio.FIRST_COMPLETED,
-    )
-    if save_task in done:
-        await save_task
-    assert save_started_task in done
-    adapter._context_tokens["user"] = "new-context-token"
-    adapter._context_tokens_revision += 1
-    adapter._context_tokens_dirty = True
-    finish_save.set()
-    await save_task
-
+    await adapter._save_account_state()
     assert adapter._context_tokens_dirty is True
+    assert account["weixin_oc_token"] == "token"
+    save.assert_awaited_once_with()
+
+    # Dashboard updates replace the config entry before terminating the old adapter.
+    adapter = manager.get_insts()[0]
+    assert isinstance(adapter, WeixinOCAdapter)
+    replacement = {**account, "weixin_oc_token": "new-token"}
+    astrbot_config["platform"][1] = replacement
+    adapter._context_tokens_dirty = True
+    await adapter._save_account_state()
+    assert adapter._context_tokens_dirty is True
+    assert replacement["weixin_oc_token"] == "new-token"
+    save.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
-async def test_save_account_state_keeps_dirty_flag_after_context_token_aba(
-    monkeypatch,
-):
+@pytest.mark.parametrize(
+    "updates",
+    [
+        pytest.param(["context-b"], id="new-token"),
+        pytest.param(["context-b", "context-a"], id="token-aba"),
+    ],
+)
+async def test_save_account_state_keeps_dirty_flag_for_concurrent_changes(updates):
     save_started = asyncio.Event()
     finish_save = asyncio.Event()
 
-    class BlockingConfig(dict):
-        async def save_config_async(self) -> bool:
-            save_started.set()
-            await finish_save.wait()
-            return True
+    async def persist(state):
+        save_started.set()
+        await finish_save.wait()
+        assert state["weixin_oc_context_tokens"] == {"user": "context-a"}
+        return True
 
-    config = BlockingConfig(
-        {
-            "platform": [
-                {
-                    "id": "weixin-test",
-                    "type": "weixin_oc",
-                }
-            ]
-        }
+    adapter = WeixinOCAdapter(
+        {"id": "weixin-test", "type": "weixin_oc"},
+        {},
+        asyncio.Queue(),
     )
-    monkeypatch.setattr(weixin_oc_adapter, "astrbot_config", config)
-
-    adapter = object.__new__(WeixinOCAdapter)
-    adapter.config = {"id": "weixin-test", "type": "weixin_oc"}
-    adapter.token = "token"
-    adapter.account_id = "account"
-    adapter._sync_buf = "sync-buffer"
-    adapter.base_url = "https://example.com"
+    adapter.persist_state = persist
     adapter._context_tokens = {"user": "context-a"}
     adapter._context_tokens_dirty = True
-    adapter._context_tokens_revision = 0
-    adapter._sync_client_state = lambda: None
 
     save_task = asyncio.create_task(adapter._save_account_state())
     await asyncio.wait_for(save_started.wait(), timeout=5)
-    adapter._context_tokens["user"] = "context-b"
-    adapter._context_tokens_revision += 1
-    adapter._context_tokens["user"] = "context-a"
-    adapter._context_tokens_revision += 1
-    adapter._context_tokens_dirty = True
+    for token in updates:
+        adapter._context_tokens["user"] = token
+        adapter._context_tokens_revision += 1
+        adapter._context_tokens_dirty = True
     finish_save.set()
     await save_task
 

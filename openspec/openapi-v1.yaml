@@ -6328,13 +6328,16 @@ components:
       properties:
         action:
           type: string
-          enum: [start, poll]
+          enum: [start, poll, verify]
         platform_config:
           $ref: "#/components/schemas/DynamicConfig"
         registration_code:
           type: string
         device_code:
           type: string
+        verify_code:
+          type: string
+          description: Digits shown by WeChat for the current QR challenge.
         qrcode:
           type: string
       additionalProperties: true
@@ -6621,6 +6624,23 @@ components:
         error:
           type: string
           description: The load error for a failed plugin.
+        views:
+          type: array
+          description: The plugin's standalone views.
+          items:
+            type: object
+            required: [name]
+            properties:
+              name:
+                type: string
+              title:
+                type: string
+              description:
+                type: string
+              icon_url:
+                type: string
+                description: Signed WebUI image URL for this view. Clients can use it directly as an image source.
+            additionalProperties: true
       additionalProperties: true
 
     PluginUpdateRequest:
@@ -7144,6 +7164,22 @@ components:
           type: string
         cron_expression:
           type: string
+          description: Five-field Cron expression. Empty for interval or one-shot jobs.
+        interval_seconds:
+          type:
+            - integer
+            - "null"
+          minimum: 60
+          maximum: 2147483647
+          multipleOf: 60
+          description: >-
+            Fixed elapsed interval in whole minutes, expressed in seconds.
+            Mutually exclusive with cron_expression and run_once=true/run_at.
+            The server persists a UTC interval_anchor_at and first runs one
+            interval after it. Restart and enable/disable preserve this anchor;
+            changing the interval resets it. Send null to clear an interval
+            when switching to Cron or a one-shot schedule. Omitting this field
+            in a patch preserves the existing interval.
         timezone:
           type: string
         session:

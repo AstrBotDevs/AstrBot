@@ -49,7 +49,12 @@ class GroupChatContext:
     def cfg(self, event: AstrMessageEvent):
         cfg = self.context.get_config(umo=event.unified_msg_origin)
         group_context_cfg = cfg["provider_ltm_settings"]
-        image_caption_prompt = cfg["provider_settings"]["image_caption_prompt"]
+        image_caption_prompt = group_context_cfg.get("image_caption_prompt")
+        if (
+            not isinstance(image_caption_prompt, str)
+            or not image_caption_prompt.strip()
+        ):
+            image_caption_prompt = cfg["provider_settings"]["image_caption_prompt"]
         image_caption_provider_id = group_context_cfg.get("image_caption_provider_id")
         image_caption = group_context_cfg["image_caption"] and bool(
             image_caption_provider_id

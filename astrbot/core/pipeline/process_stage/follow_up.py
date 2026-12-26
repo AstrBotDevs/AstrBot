@@ -199,15 +199,13 @@ async def finalize_follow_up_capture(
     activated: bool,
     consumed_marked: bool,
 ) -> None:
-    # Best-effort cancellation: monitor task is auxiliary and should not leak.
-    if not capture.monitor_task.done():
-        capture.monitor_task.cancel()
-        try:
-            await capture.monitor_task
-        except asyncio.CancelledError:
-            pass
-
-    if activated:
-        await _finish_follow_up_turn(capture.umo, capture.order_seq)
-    elif not consumed_marked:
-        await _mark_follow_up_consumed(capture.umo, capture.order_seq)
+    try:
+        # Best-effort cancellation: monitor task is auxiliary and should not leak.
+        if not capture.monitor_task.done():
+            capture.monitor_task.cancel()
+            await asyncio.gather(capture.monitor_task, return_exceptions=True)
+    finally:
+        if activated:
+            await _finish_follow_up_turn(capture.umo, capture.order_seq)
+        elif not consumed_marked:
+            await _mark_follow_up_consumed(capture.umo, capture.order_seq)
