@@ -4,8 +4,9 @@ import asyncio
 from unittest.mock import MagicMock
 
 import pytest
+from astrbot_plugin.capabilities import CapabilitySet
 from astrbot_plugin.conversations import ImagePart, Message
-from astrbot_plugin.errors import InvalidRequest, NotFound
+from astrbot_plugin.errors import CapabilityDenied, InvalidRequest, NotFound
 
 from astrbot.core.agent.message import TextPart
 from astrbot.core.astr_agent_runtime.llm_stream import LLMStreamObservers
@@ -16,16 +17,49 @@ from astrbot.core.pipeline.context_utils import call_event_hook
 from astrbot.core.provider.entities import LLMChunk, ProviderRequest
 from astrbot.core.provider.provider import Provider
 from astrbot.core.star.sdk_bridge.convert import to_sdk_event
+from astrbot.core.star.sdk_bridge.hooks import apply_hook_result
+from astrbot.core.star.sdk_bridge.host import PluginHost
 from astrbot.core.star.sdk_bridge.services.assets import AssetStore
 from astrbot.core.star.sdk_bridge.services.llm_request import LLMRequestService
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import EventType
+from astrbot.core.utils.plugin_scope import plugin_scope
 from tests.test_plugin_manager import resource_preferences as resource_preferences
 from tests.unit.sdk_runtime import (
     SDKTestPlugin,
     core_event,
     write_sdk_plugin,
 )
+
+
+@pytest.fixture
+def request_service(tmp_path):
+    host = PluginHost(
+        plugin_id="author/plugin",
+        module_path="sdk_bridge.plugin",
+        context=MagicMock(),
+        grants=CapabilitySet.from_ids("llm.observe", "llm.modify"),
+        assets=AssetStore(tmp_path, "author/plugin"),
+        client=MagicMock(),
+        logger=MagicMock(),
+        reload_plugin=MagicMock(),
+    )
+    return LLMRequestService(host)
+
+
+@pytest.mark.asyncio
+async def test_before_tool_call_ignores_runner_writes_even_with_modify_grant():
+    args = {"query": "original"}
+    await apply_hook_result(
+        "tool_call",
+        core_event(),
+        (None, args),
+        {"writes": [{"field": "args", "op": "set", "value": {"query": "changed"}}]},
+        authorize=lambda _: None,
+        store=None,
+        logger=MagicMock(),
+    )
+    assert args == {"query": "original"}
 
 
 @pytest.mark.asyncio
@@ -76,6 +110,79 @@ class TestPlugin(Star):
         assert text == ("hello [signed]" if modify else "hello")
     finally:
         await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_sdk_system_section_edits_preserve_other_owners_and_legacy_text(tmp_path):
+    root = tmp_path / "style"
+    write_sdk_plugin(
+        root,
+        """
+from astrbot_plugin import Star, hooks
+
+class TestPlugin(Star):
+    @hooks.llm_request(priority=10)
+    async def declare(self, event, request):
+        request.set_system_section("style", "initial")
+        request.set_system_section("more", "ending")
+
+    @hooks.llm_request()
+    async def update(self, event, request):
+        request.set_system_section("style", "replacement")
+        event.set_extra("updated", await request.get_system_prompt())
+        request.remove_system_section("more")
+        event.set_extra("removed", await request.get_system_prompt())
+""",
+        capabilities=[{"id": "llm.observe"}, {"id": "llm.modify"}],
+    )
+    bridge = SDKTestPlugin(root, MagicMock())
+    try:
+        await bridge.start()
+        req = ProviderRequest(system_prompt="base")
+        with plugin_scope("other/plugin"):
+            req.set_system_section("style", "other")
+        req.system_prompt += " legacy"
+        event = core_event("hi")
+        await call_event_hook(event, EventType.OnLLMRequestEvent, req)
+        assert req.system_prompt == "base\n\nother legacy\n\nreplacement"
+        assert (
+            to_sdk_event(event).get_extra("updated") == req.system_prompt + "\n\nending"
+        )
+        assert to_sdk_event(event).get_extra("removed") == req.system_prompt
+    finally:
+        await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_system_section_authorization_and_atomic_mixed_edits(request_service):
+    service = request_service
+    request = ProviderRequest(prompt="hi", system_prompt="base")
+    section = {"op": "set_system_section", "name": "style", "value": "new"}
+    user = {"op": "set_prompt", "value": "changed"}
+    service.host.grants = CapabilitySet.from_ids("llm.observe")
+    with service.scope(core_event("hi"), request) as payload:
+        assert await service.handle("get_system_prompt", payload) == "base"
+        with pytest.raises(CapabilityDenied, match="llm.modify"):
+            await service.handle("get_system_prompt", {**payload, "sections": True})
+    with pytest.raises(CapabilityDenied, match="llm.modify"):
+        await service.apply(request, [section])
+    assert request.system_prompt == "base"
+    assert request.system_sections == ()
+    service.host.grants = CapabilitySet.from_ids("llm.observe", "llm.modify")
+    for invalid in (
+        {"owner": "other"},
+        {"strategy": "replace"},
+        {"order": 1},
+        {"name": "core.persona"},
+        {"value": "x" * 65537},
+    ):
+        with pytest.raises(InvalidRequest):
+            await service.apply(request, [user, section, {**section, **invalid}])
+        assert (request.prompt, request.system_prompt) == ("hi", "base")
+    with plugin_scope("other/plugin"):
+        await service.apply(request, [user, section])
+    assert (request.prompt, request.system_prompt) == ("changed", "base\n\nnew")
+    assert request.system_sections[0].owner == "author/plugin"
 
 
 @pytest.mark.asyncio
@@ -133,8 +240,10 @@ class TestPlugin(Star):
 
 
 @pytest.mark.asyncio
-async def test_model_stream_handle_is_single_use_and_revokes_pending_read(tmp_path):
-    service = LLMRequestService(MagicMock(), AssetStore(tmp_path, "author/plugin"))
+async def test_model_stream_handle_is_single_use_and_revokes_pending_read(
+    request_service,
+):
+    service = request_service
     waiting = asyncio.Event()
 
     async def chunks():
@@ -248,8 +357,8 @@ class TestPlugin(Star):
 
 
 @pytest.mark.asyncio
-async def test_request_handle_expires_and_forged_edits_are_atomic(tmp_path):
-    service = LLMRequestService(MagicMock(), AssetStore(tmp_path, "author/plugin"))
+async def test_request_handle_expires_and_forged_edits_are_atomic(request_service):
+    service = request_service
     request = ProviderRequest(
         prompt="hi",
         system_prompt="system",
@@ -280,13 +389,16 @@ async def test_request_handle_expires_and_forged_edits_are_atomic(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_request_media_notices_and_reusing_an_input_asset(tmp_path):
-    service = LLMRequestService(MagicMock(), AssetStore(tmp_path, "author/plugin"))
+async def test_request_media_notices_and_reusing_an_input_asset(request_service):
+    service = request_service
     image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL7sAAAAASUVORK5CYII="
     event = core_event("hi\n[image] /private/input.png")
     request = ProviderRequest(
-        prompt=event.message_str, image_urls=[image],
-        extra_user_content_parts=[TextPart(text="[Image 1: original path /private/input.png]")],
+        prompt=event.message_str,
+        image_urls=[image],
+        extra_user_content_parts=[
+            TextPart(text="[Image 1: original path /private/input.png]")
+        ],
     )
     try:
         with service.scope(event, request) as payload:
@@ -295,10 +407,15 @@ async def test_request_media_notices_and_reusing_an_input_asset(tmp_path):
             assert notice.text == "[Image 1]"
             assert isinstance(part, ImagePart)
         with AssetStore.call_scope(event):
-            await service.apply(request, [{"op": "append_context", "value": Message("user", (part,))}])
+            await service.apply(
+                request, [{"op": "append_context", "value": Message("user", (part,))}]
+            )
     finally:
         event.cleanup_temporary_local_files()
-    assert request.contexts[0]["content"][0]["image_url"]["url"] == f"data:image/png;base64,{image}"
+    assert (
+        request.contexts[0]["content"][0]["image_url"]["url"]
+        == f"data:image/png;base64,{image}"
+    )
 
 
 @pytest.mark.asyncio

@@ -1,13 +1,16 @@
 import json
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from openai import BadRequestError
 from openai.types.responses import Response
 
 from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.core.provider.sources.openai_responses_source import (
     ProviderOpenAIResponses,
 )
+from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
 
 
 def _make_provider(overrides: dict | None = None) -> ProviderOpenAIResponses:
@@ -62,6 +65,50 @@ def test_responses_provider_templates_are_independent_and_stateless():
     assert templates["xAI"]["type"] == "openai_responses"
     assert templates["xAI"]["api_base"] == "https://api.x.ai/v1"
     assert "xai_native_search" not in templates["xAI"]
+
+
+@pytest.mark.parametrize(
+    ("adapter", "field"),
+    [(ProviderOpenAIOfficial, "messages"), (ProviderOpenAIResponses, "input")],
+)
+@pytest.mark.asyncio
+async def test_explicit_system_messages_keep_their_role_and_position(adapter, field):
+    captured = []
+
+    def capture(request):
+        captured.append(json.loads(request.content))
+        return httpx.Response(400, json={"error": {"message": "payload captured"}})
+
+    provider = adapter(
+        {
+            "api_base": "https://api.deepseek.com/v1",
+            "model": "deepseek-flash",
+            "key": ["test-key"],
+        },
+        {},
+    )
+    provider.client._client._mounts.clear()
+    provider.client._client._transport = httpx.MockTransport(capture)
+    messages = [
+        {"role": "system", "content": "initial"},
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "answer"},
+        {"role": "system", "content": "updated"},
+        {"role": "user", "content": "next"},
+    ]
+    try:
+        with pytest.raises(BadRequestError, match="payload captured"):
+            await provider.text_chat(contexts=messages)
+        with pytest.raises(BadRequestError, match="payload captured"):
+            await anext(provider.text_chat_stream(contexts=messages))
+        assert [body["stream"] for body in captured] == [False, True]
+        for body in captured:
+            assert [item["role"] for item in body[field]] == [
+                m["role"] for m in messages
+            ]
+            assert body[field][3]["content"] == "updated"
+    finally:
+        await provider.terminate()
 
 
 def test_convert_chat_history_preserves_response_items_and_function_calls():

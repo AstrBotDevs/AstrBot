@@ -3778,3 +3778,125 @@ async def test_append_tool_result_images_bounds_size_and_keeps_original(
         "original 2000x400" in t and "multiply coordinates by" in t for t in texts
     )
     assert any(bad.file_path in t and "omitted:" in t for t in texts)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_system_sections_survive_restart_fork_and_compaction(
+    database, runner, mock_tool_executor, mock_hooks, streaming
+):
+    """Check actual model input and the journal across fresh turn writers."""
+    from astrbot.core.agent.conversation_events import ConversationEventWriter
+    from astrbot.core.utils.plugin_scope import plugin_scope
+
+    store = database.conversation_store
+    cid = (await store.create(umo="owner", platform_id="p")).conversation_id
+    provider = CapturingProvider([])
+
+    async def turn(style, *, persona="persona", legacy="", fallback=False, compact=False):
+        writer = ConversationEventWriter(store, await store.read(cid))
+        req = ProviderRequest(prompt="question", contexts=writer.get_messages())
+        req._set_core_section("persona", persona)
+        if style:
+            with plugin_scope("test/plugin"):
+                req.set_system_section("style", style)
+        req.system_prompt += legacy
+        primary = provider
+        if fallback:
+            primary = MockFailingProvider()
+            primary.provider_config["id"] = "first"
+            primary.text_chat = AsyncMock(side_effect=RuntimeError("unavailable"))
+        await runner.reset(
+            provider=primary,
+            fallback_providers=[provider] if fallback else None,
+            streaming=streaming,
+            request=req,
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            conversation_writer=writer,
+        )
+        if compact:
+            messages = runner.run_context.messages
+            runner.request_context_manager.process = AsyncMock(
+                return_value=[messages[0], Message(role="user", content="summary"), messages[-1]]
+            )
+        await writer.start_turn({})
+        await collect_events(runner.step_until_done(3))
+        await writer.finish_turn("completed")
+        if fallback:
+            original = primary.text_chat.await_args.kwargs["contexts"]
+            assert original == provider.received_contexts[-1]
+        return provider.received_contexts[-1]
+
+    first = await turn("paragraphs")
+    first_leaf = (await store.read(cid)).revision.leaf_event_id
+    second = await turn("bullets")
+    assert [m.role for m in second] == ["system", "user", "assistant", "user"]
+    assert first[0].content == second[0].content
+    assert "plugin/test/plugin/style" in first[0].content
+    assert "paragraphs" in first[0].content
+    assert second[3].content.startswith("<system-reminder>\n")
+    assert "bullets" in second[3].content
+    assert second[3].content.endswith("</system-reminder>\n\nquestion")
+    assert "<system-reminder>" not in str((await store.read(cid)).messages)
+    third = await turn("bullets")
+    assert third[:4] == second
+    assert third[-1].content == "question"
+    fallback = await turn("bullets", fallback=True)
+    assert fallback[:4] == second
+    assert fallback[-1].content == "question"
+    temporary = await turn("bullets", legacy="TEMPORARY")
+    assert temporary[0].content == "persona\n\nbulletsTEMPORARY"
+    assert "<system-reminder>" not in str(temporary)
+    events = await store.events(cid)
+    assert "TEMPORARY" not in str([event.payload for event in events])
+    assert [e.type for e in events if e.type.startswith("system_prompt.")] == [
+        "system_prompt.snapshot", "system_prompt.updated"
+    ]
+    fork = await store.create(umo="owner", platform_id="p", source_event_id=first_leaf)
+    assert (await store.read(fork.conversation_id)).prompt.sections[-1].text == "paragraphs"
+    compacted = await turn("bullets", compact=True)
+    assert [m.role for m in compacted] == ["system", "user", "user"]
+    assert "bullets" in compacted[0].content and "paragraphs" not in str(compacted)
+    assert "<system-reminder>" not in str(compacted)
+    await turn("formal")
+    replaced = await turn("friendly", persona="new")
+    assert len([m for m in replaced if m.role == "system"]) == 1
+    assert replaced[0].content.startswith("new") and "friendly" in replaced[0].content
+    removed = await turn(None, persona="new")
+    assert [m.content for m in removed if m.role == "system"] == ["new"]
+    restored = await store.read(cid)
+    assert len(restored.prompt.sections) == 1 and not restored.prompt.updates
+    assert all(m["role"] != "system" for m in restored.messages)
+
+
+def test_section_reminders_preserve_multimodal_input_and_skip_temporary_messages():
+    """Replay updates at one boundary in order without modifying the source messages."""
+    from astrbot.core.agent.prompt_history import PromptHistory
+
+    history = PromptHistory()
+    for kind, text in [("snapshot", "old"), ("updated", "one </system-reminder>"), ("updated", "two")]:
+        section = {"owner": "test/plugin", "name": "style", "text": text}
+        history = history.apply(f"system_prompt.{kind}", {"sections": [section], "offset": 2})
+
+    example = Message(role="user", content="example")
+    example._no_save = True
+    image = ImageURLPart(image_url=ImageURLPart.ImageURL(url="https://example.com/a.png"))
+    messages = [
+        Message(role="system", content="two"),
+        example,
+        Message(role="user", content="first"),
+        Message(role="assistant", content="answer"),
+        Message(role="user", content=[image, TextPart(text="next")]),
+    ]
+    projected = history.project(messages)
+    assert projected[1:4] == messages[1:4]
+    reminder, *parts = projected[-1].content
+    assert reminder.text.index("one") < reminder.text.index("two")
+    assert reminder.text.count("</system-reminder>") == 1
+    assert parts == messages[-1].content
+    assert history.project(messages) == projected
+    assert history.project(messages[:-1]) == messages[:-1]
+    messages[-1]._turn_continuation = True
+    assert history.project(messages) == messages

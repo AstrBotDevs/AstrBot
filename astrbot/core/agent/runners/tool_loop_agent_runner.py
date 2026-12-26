@@ -86,6 +86,9 @@ from ..run_context import ContextWrapper, TContext
 from ..tool_executor import BaseFunctionToolExecutor
 from .base import AgentState, BaseAgentRunner
 
+if T.TYPE_CHECKING:
+    from ..conversation_events import ConversationEventWriter
+
 
 @dataclass(slots=True)
 class _HandleFunctionToolsResult:
@@ -293,11 +296,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         | None = None,
         fallback_context_limits: dict[str, int] | None = None,
         history_prefix_length: int | None = None,
+        conversation_writer: "ConversationEventWriter | None" = None,
         **kwargs: T.Any,
     ) -> None:
         self._events = AgentEventStream[RunnerEventPayload | AgentResponse]()
         self._message_id = str(uuid.uuid4())
         self.req = request
+        self._conversation_writer = conversation_writer
+        if conversation_writer is not None:
+            conversation_event_sink = conversation_writer.consume
         self._conversation_event_sink = conversation_event_sink
         self._pending_assistant_event: AgentResponse | None = None
         self._context_initialized = False
@@ -345,6 +352,13 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             if fallback_id and fallback_id in seen_provider_ids:
                 continue
             self.fallback_providers.append(fallback_provider)
+            raw_limit = fallback_provider.provider_config.get("max_context_tokens")
+            if (
+                isinstance(raw_limit, int)
+                and not isinstance(raw_limit, bool)
+                and raw_limit > 0
+            ):
+                self._fallback_context_limits[fallback_id] = raw_limit
             if fallback_id:
                 seen_provider_ids.add(fallback_id)
         self.final_llm_resp = None
@@ -598,6 +612,31 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         """
         request_id = new_event_id()
         await self._flush_pending_response()
+        writer = self._conversation_writer
+        if (
+            writer is not None
+            and not self._is_stop_requested()
+            and not self._steering_signal.is_set()
+        ):
+            await writer.record_prompt(self.req.system_sections, request_id)
+            if writer.prompt.sections and contexts is self.run_context.messages:
+                projected = writer.prompt.project(self.run_context.messages)
+                limit = self.request_context_manager_config.max_context_tokens
+                if self.provider is not self._primary_provider:
+                    limit = self._fallback_context_limits.get(
+                        str(self.provider.provider_config.get("id", "")), 0
+                    )
+                # Extra notices must not push an otherwise valid request over
+                # the route's context window. Fall back to the current full text.
+                if (
+                    projected is contexts
+                    or not limit
+                    or self.request_context_manager.token_counter.count_tokens(
+                        projected
+                    )
+                    <= limit
+                ):
+                    contexts = projected
         payload["contexts"] = self._sanitize_contexts_for_provider(contexts)
         if self._events.active:
             if completed := self._finish_message():
@@ -832,13 +871,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     else candidate_id
                 )
                 if not is_primary:
-                    raw_limit = candidate.provider_config.get("max_context_tokens", 0)
-                    candidate_limit = (
-                        raw_limit
-                        if isinstance(raw_limit, int)
-                        and not isinstance(raw_limit, bool)
-                        and raw_limit > 0
-                        else self._fallback_context_limits.get(candidate_id, 0)
+                    candidate_limit = self._fallback_context_limits.get(
+                        str(candidate.provider_config.get("id", "")), 0
                     )
                     if candidate_limit > 0:
                         if context_tokens is None:

@@ -10,6 +10,7 @@ from astrbot.core import logger
 from astrbot.core.agent.events import RuntimeExecutionError, TurnPrepared
 from astrbot.core.agent.input import format_input_content
 from astrbot.core.agent.message import ContentPart, Message, TextPart
+from astrbot.core.agent.prompt import render_sections
 from astrbot.core.agent.runtime import (
     AgentInput,
     AgentSession,
@@ -120,7 +121,7 @@ class NativeAgentSession(AgentSession):
         metadata = {
             "user_prompt": req.prompt,
             "persona_id": event.get_extra("_trace_persona_id"),
-            "system_prompt": req.system_prompt,
+            "system_prompt": render_sections(req.system_sections),
             "tools": req.func_tool.names() if req.func_tool else [],
             "stream": runner.streaming,
             "chat_provider": {

@@ -14,6 +14,7 @@ from astrbot.core import agent_input as core_input
 from astrbot.core import llm_error_messages as agent_errors
 from astrbot.core.agent.mcp_client import MCPTool
 from astrbot.core.agent.message import Message, dump_messages
+from astrbot.core.agent.prompt import render_sections
 from astrbot.core.agent.runners.base import AgentState
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.agent_wakeup import wake_main_agent
@@ -50,6 +51,7 @@ from astrbot.core.star import agent_capabilities as plugins_build
 from astrbot.core.star.context import Context
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.utils.active_event_registry import active_event_registry
+from astrbot.core.utils.plugin_scope import plugin_scope
 
 
 async def _apply_persona_capabilities(req, cfg, context, event):
@@ -144,6 +146,38 @@ def mock_conversation():
     conv.history = "[]"
     conv.content = []
     return conv
+
+
+def test_plugin_sections_preserve_mixed_hook_order_and_ownership():
+    """Legacy suffixes stay in place across scoped replacements and removals."""
+    request = ProviderRequest(system_prompt="Initial")
+    with pytest.raises(RuntimeError, match="active plugin"):
+        request.set_system_section("style", "Unowned")
+    with plugin_scope("alice/one"):
+        request.set_system_section("style", "A")
+    request.system_prompt += " (legacy)"
+    with plugin_scope("bob/two"):
+        request.remove_system_section("style")
+        request.set_system_section("style", "B")
+    with plugin_scope("alice/one"):
+        request.set_system_section("style", "A2")
+        assert request.system_prompt == "Initial\n\nA2 (legacy)\n\nB"
+        assert render_sections(request.system_sections) == "A2\n\nB"
+        request.remove_system_section("style")
+    assert request.system_prompt == "Initial (legacy)\n\nB"
+    assert render_sections(request.system_sections) == "B"
+
+
+def test_legacy_rewrite_cannot_override_persisted_sections():
+    """Later declarations must respect direct writes and leave them temporary."""
+    request = ProviderRequest()
+    with plugin_scope("alice/one"):
+        request.set_system_section("style", "A")
+    request.system_prompt = "Rewritten"
+    with plugin_scope("bob/two"):
+        request.set_system_section("style", "B")
+    assert request.system_prompt == "Rewritten\n\nB"
+    assert render_sections(request.system_sections) == "A\n\nB"
 
 
 def test_provider_supports_modality_requires_explicit_list():
@@ -1271,6 +1305,10 @@ class TestEnsurePersonaAndSkills:
                 req, {"computer_use_runtime": runtime}, mock_context, mock_event
             )
 
+        assert render_sections(req.system_sections) == req.system_prompt
+        assert [section.name for section in req.system_sections] == (
+            ["persona"] if allowed == [] else ["persona", "skills"]
+        )
         if allowed == []:
             assert "<skills_instructions>" not in req.system_prompt
             assert "</skills_instructions>" not in req.system_prompt

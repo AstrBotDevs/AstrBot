@@ -287,31 +287,30 @@ async def on_waiting_llm(self, event: AstrMessageEvent):
 
 #### On LLM Request
 
-In AstrBot's default execution flow, the `on_llm_request` hook is triggered before calling the LLM.
-
-You can obtain the `ProviderRequest` object and modify it.
-
-The ProviderRequest object contains all information about the LLM request, including the request text, system prompt, etc.
+Use `on_llm_request` to inspect or edit the `ProviderRequest` before AstrBot calls the model. For stable instructions, declare a named section on each request where it should apply.
 
 ```python
-from astrbot.api.event import filter, AstrMessageEvent
+from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.provider import ProviderRequest
 
 
 @filter.on_llm_request()
-async def my_custom_hook_1(
-    self, event: AstrMessageEvent, req: ProviderRequest
-):  # Note there are three parameters
-    print(req)  # Print the request text
-    req.system_prompt += "Custom system_prompt"  # If there is another suitable approach, avoid using this to append prompts that change every round. It can break prompt caching and greatly increase cost (7 - 20x).
+async def set_style(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
+    req.set_system_section("style", "Use short paragraphs.")
 ```
 
+AstrBot appends new sections as hooks run. There is no separate ordering parameter. Setting the same name again updates the section in place. Names are local to each plugin, so `req.remove_system_section("style")` only removes your plugin's section.
+
+Read `req.system_prompt` to see the current text, including edits from earlier handlers. For example, if another plugin uses `+=` before your hook, its text stays visible when you add a section. Direct assignments and appends affect the current request only. The native agent records only declared sections in the conversation's prompt history.
+
+Core saves a snapshot of named instructions on first use. Each request collects fresh declarations from active plugins and withdraws any sections they omit. A persona change or withdrawal rebuilds the full system prompt. Keep secrets and temporary private data out of named sections.
+
+When a plugin updates a section, the native agent can keep the original prompt prefix and put the change in a `<system-reminder>` at the start of that turn’s user message. The reminder has user-role priority. Only the model request includes the reminder. The stored user message stays unchanged. After context compaction, Core rebuilds the full prompt from the current sections.
+
 > [!WARNING]
-> **About appending prompts**
+> **Dynamic context**
 >
-> `req.system_prompt += ...` is suitable for stable, long-lived role settings or global rules. Do not append content that changes every round to `system_prompt`, such as the current time, affinity score, status panel, short-term memory snippets, or retrieval summaries. Doing so makes the system prompt different for each request, which can break provider-side prompt caching and significantly increase both cost and time to first token.
->
-> For small or medium-sized dynamic prompts that change every round, prefer appending them through `req.extra_user_content_parts`. These parts are added after the current user input as extra user-message content, which is more suitable for dynamic context such as "current time", "character affinity", or "relevant memory snippets":
+> Changing the system prompt every turn can reduce cache reuse and increase costs and latency. For small pieces of changing context, such as the current time or relevant memories, use `req.extra_user_content_parts`. AstrBot adds these parts after the user's input.
 >
 > ```python
 > # Before AstrBot v4.30.0:

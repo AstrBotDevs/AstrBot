@@ -13,16 +13,12 @@ from astrbot.core.star.star_handler import EventType
 from .convert import to_core_chain, to_sdk_chain, to_sdk_plugin_info
 from .services.assets import AssetStore
 
-_LLM_STAGES = frozenset(
-    {
-        "llm_request",
-        "llm_response",
-        "tool_call",
-        "tool_result",
-        "agent_start",
-        "agent_end",
-    },
-)
+# LLM requests have a separate edit protocol. All other stages default to read-only.
+_WRITE_CAPABILITIES = {
+    "llm_response": "llm.modify",
+    "tool_result": "llm.modify",
+    "message_result": "message.modify",
+}
 
 _METADATA_STAGES = frozenset({"plugin_loaded", "plugin_unloaded"})
 
@@ -46,13 +42,6 @@ _STAGE_EVENT_TYPES = {
 def stage_event_type(stage: str) -> EventType:
     """Map one SDK hook stage onto the core pipeline event type."""
     return _STAGE_EVENT_TYPES[stage]
-
-
-def stage_modify_capability(stage: str) -> str:
-    """Return the capability required to apply writes for one stage."""
-    if stage in _LLM_STAGES:
-        return "llm.modify"
-    return "message.modify"
 
 
 def is_metadata_stage(stage: str) -> bool:
@@ -159,7 +148,11 @@ async def apply_hook_result(
     if not writes:
         return
 
-    capability = stage_modify_capability(stage)
+    capability = _WRITE_CAPABILITIES.get(stage)
+    if capability is None:
+        logger.warning(f"hook writes dropped for read-only stage {stage}")
+        return
+
     try:
         authorize(capability)
     except CapabilityDenied:
@@ -187,11 +180,6 @@ async def _apply_write(
             resp.completion_text = op["value"]
         elif field == "reasoning_content":
             resp.reasoning_content = op["value"]
-    elif stage == "tool_call":
-        _tool, tool_args = args
-        if field == "args" and op["op"] == "set" and tool_args is not None:
-            tool_args.clear()
-            tool_args.update(op["value"])
     elif stage == "tool_result":
         _tool, _tool_args, tool_result = args
         if field == "content" and tool_result is not None:

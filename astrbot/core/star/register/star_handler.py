@@ -467,19 +467,23 @@ def register_on_waiting_llm_request(**kwargs):
 
 
 def register_on_llm_request(**kwargs):
-    """当有 LLM 请求时的事件
+    """Register a hook that receives the event and the current model request.
+
+    Args:
+        **kwargs: Hook registration options, such as priority.
+
+    Returns:
+        A decorator for an asynchronous request handler.
 
     Examples:
-    ```py
-    from astrbot.api.provider import ProviderRequest
+        ```py
+        from astrbot.api.event import AstrMessageEvent, filter
+        from astrbot.api.provider import ProviderRequest
 
-    @on_llm_request()
-    async def test(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
-        req.system_prompt += "你是一个猫娘..."
-    ```
-
-    请务必接收两个参数：event, req
-
+        @filter.on_llm_request()
+        async def set_style(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
+            req.set_system_section("style", "Use short paragraphs.")
+        ```
     """
 
     def decorator(awaitable):

@@ -119,7 +119,7 @@ async def create_native_runner(
         ),
         tool_executor=FunctionToolExecutor(),
         agent_hooks=MainAgentHooks(request, context_observer=context_observer),
-        conversation_event_sink=writer.consume if writer else None,
+        conversation_writer=writer,
         streaming=config.streaming_response,
         max_context_tokens=max_context_tokens,
         llm_compress_instruction=config.llm_compress_instruction,

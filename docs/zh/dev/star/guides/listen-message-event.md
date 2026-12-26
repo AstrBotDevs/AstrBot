@@ -289,32 +289,30 @@ async def on_waiting_llm(self, event: AstrMessageEvent):
 
 > 这里不能使用 yield 来发送消息。如需发送，请直接使用 `event.send()` 方法。
 
-在 AstrBot 默认的执行流程中，在调用 LLM 前，会触发 `on_llm_request` 钩子。
-
-可以获取到 `ProviderRequest` 对象，可以对其进行修改。
-
-ProviderRequest 对象包含了 LLM 请求的所有信息，包括请求的文本、系统提示等。
+AstrBot 在调用模型前触发 `on_llm_request`。插件可以读取或修改本次请求的 `ProviderRequest`。对于稳定的系统指令，建议在每次需要它的请求中声明一个具名段落（Section）。
 
 ```python
-from astrbot.api.event import filter, AstrMessageEvent
+from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.provider import ProviderRequest
 
 
 @filter.on_llm_request()
-async def my_custom_hook_1(
-    self, event: AstrMessageEvent, req: ProviderRequest
-):  # 请注意有三个参数
-    print(req)  # 打印请求的文本
-    req.system_prompt += "自定义 system_prompt"  # 如果有其他替代方法，不建议使用此种方式来追加每轮对话都会改变的提示词，否则会破坏缓存，大大增加价格（约增加 7-20 倍的价格）。
-    req.extra_user_content_parts.append(...)
+async def set_style(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
+    req.set_system_section("style", "请使用短段落。")
 ```
 
+AstrBot 按钩子的执行顺序追加新段落，不提供单独的排序参数。同一插件再次设置同名段落时，内容会在原位置更新。不同插件可以使用相同的名称，`req.remove_system_section("style")` 只会移除当前插件自己的段落。
+
+读取 `req.system_prompt` 可以看到此前各个处理器修改后的完整文本。例如，前一个插件通过 `+=` 追加了一段文字，当前插件再添加 Section 时，这段文字仍然保留。直接赋值或追加的文本仅对本次请求生效。原生 Agent 的会话提示词历史只保存显式声明的 Section。
+
+首次调用时，Core 保存具名指令的快照。后续请求会重新收集当前启用的插件声明，未再次声明的段落会撤销。更新人格或撤销指令后，Core 会重新生成完整提示词。请勿在具名段落中写入密钥和一次性的私密信息。
+
+插件更新段落时，原生 Agent 可以保留原有的提示词前缀，将变更放在对应轮次的用户消息开头，用 `<system-reminder>` 包裹。提醒具有用户消息的优先级，只出现在发给模型的请求中，会话中保存的用户原文保持不变。上下文压缩后，Core 会根据当前段落重新生成完整提示词。
+
 > [!WARNING]
-> **关于提示词的追加**
+> **动态上下文**
 >
-> `req.system_prompt += ...` 适合追加稳定、长期有效的角色设定或全局规则。不建议把每轮都会变化的内容追加到 `system_prompt`，例如当前时间、好感度、状态栏、短期记忆片段、检索摘要等。这类写法会让系统提示词在每轮请求中变化，容易破坏模型服务端的提示词缓存，显著增加请求成本和首 token 延迟。
->
-> 对于每轮都会变化、内容量中小的提示词，优先通过 `req.extra_user_content_parts` 追加。它会作为额外的用户消息内容块放在本轮用户输入之后，更适合承载"当前时间""角色好感度""本轮相关记忆片段"等动态上下文：
+> 每轮修改系统提示词可能降低缓存命中率，增加成本和延迟。对于当前时间、相关记忆片段等少量动态信息，建议使用 `req.extra_user_content_parts`。AstrBot 会将这些内容块追加到本轮用户输入之后。
 >
 > ```python
 > # AstrBot v4.30.0 之前的导入方式：
