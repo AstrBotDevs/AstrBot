@@ -317,8 +317,9 @@ const {
   removeAudio,
   removeFile,
   clearStaged,
+  renameContext,
   cleanupMediaCache,
-} = useMediaHandling();
+} = useMediaHandling({ contextKey: () => currSessionId.value });
 const {
   mode: recordingMode,
   busy: voiceBusy,
@@ -417,7 +418,9 @@ async function bindConfigToSession(sessionId: string) {
 
 async function sendCurrentMessage() {
   if (!draft.value.trim() && !stagedFiles.value.length) return;
+  const previousSessionId = currSessionId.value;
   const sessionId = await ensureSession();
+  if (previousSessionId !== sessionId) renameContext(previousSessionId, sessionId);
   const text = draft.value.trim();
   const parts = buildOutgoingParts(text);
   const messageId = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
@@ -492,11 +495,12 @@ async function stopCurrentSession() {
 
 async function handleFilesSelected(files: FileList | File[]) {
   const selectedFiles = Array.from(files || []);
+  const context = currSessionId.value;
   for (const file of selectedFiles) {
     if (file.type.startsWith("image/")) {
-      await processAndUploadImage(file);
+      await processAndUploadImage(file, context);
     } else {
-      await processAndUploadFile(file);
+      await processAndUploadFile(file, context);
     }
   }
 }
