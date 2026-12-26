@@ -189,10 +189,12 @@ async def build_main_agent(
         and req.func_tool.tools
         and config.tool_schema_mode == "skills_like"
     ):
-        req.system_prompt += f"\n{TOOL_CALL_PROMPT_SKILLS_LIKE_MODE}\n"
+        req._set_core_section(
+            "tool_instructions", f"\n{TOOL_CALL_PROMPT_SKILLS_LIKE_MODE}\n"
+        )
     if event.get_extra("action_type") == "live":
-        req.system_prompt += f"\n{LIVE_MODE_SYSTEM_PROMPT}\n"
-    req.system_prompt += search_instructions
+        req._set_core_section("live_mode", f"\n{LIVE_MODE_SYSTEM_PROMPT}\n")
+    req._set_core_section("web_search", search_instructions)
 
     # Final model selection happens after captioning, so only remaining images count.
     fallbacks = providers.resolve_fallback_providers(

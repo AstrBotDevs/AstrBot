@@ -74,10 +74,10 @@ async def apply_workspace_instructions(
         return
 
     extra_prompt_text = "\n\n".join(extra_prompts)
-    req.system_prompt = (
-        f"{req.system_prompt or ''}\n"
-        "[Workspace Extra Prompt]\n"
+    req._set_core_section(
+        "workspace",
+        "\n[Workspace Extra Prompt]\n"
         "The following instructions are loaded from the current workspace "
         "`EXTRA_PROMPT.md` file.\n"
-        f"{extra_prompt_text}\n"
+        f"{extra_prompt_text}\n",
     )

@@ -24,15 +24,15 @@ from astrbot_plugin.protocol.codec import encode_value
 
 from astrbot.core.agent.message import ContentPart as CorePart
 from astrbot.core.utils.media_utils import resolve_media_ref_to_base64_data
+from astrbot.core.utils.plugin_scope import plugin_scope
 
 from ..convert import request_text
 
 if TYPE_CHECKING:
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.provider.entities import LLMChunk, ProviderRequest
-    from astrbot.core.star.context import Context
 
-    from .assets import AssetStore
+    from ..host import PluginHost
 
 # Leave room for RPC envelopes, escaping and the group Runner's outer frame.
 _BATCH_BYTES = 1024 * 1024
@@ -43,9 +43,8 @@ class LLMRequestService:
 
     capability_id = "llm.observe"
 
-    def __init__(self, context: Context, assets: AssetStore) -> None:
-        self.context = context
-        self.assets = assets
+    def __init__(self, host: PluginHost) -> None:
+        self.host = host
         self._active: dict[str, tuple[AstrMessageEvent, ProviderRequest]] = {}
         self._streams: dict[str, AsyncIterator[ChatChunk]] = {}
         self._readers: dict[str, asyncio.Task] = {}
@@ -118,7 +117,7 @@ class LLMRequestService:
                 try:
                     if not isinstance(source, str) or not source:
                         raise InvalidRequest("missing media source")
-                    ref = self.assets.lazy_media(
+                    ref = self.host.assets.lazy_media(
                         event, source, trusted_local=trusted_local
                     )
                 except (InvalidRequest, OSError, ValueError):
@@ -211,7 +210,19 @@ class LLMRequestService:
         if not isinstance(key, str) or key not in self._active:
             raise NotFound("LLM request is unavailable")
         if operation == "get_system_prompt":
-            return self._active[key][1].system_prompt or ""
+            request = self._active[key][1]
+            if payload.get("sections") is True:
+                self.host.authorize("llm.modify")
+                # Only the caller's sections need a name for local read-after-write.
+                return [
+                    [
+                        block.name if block.owner == self.host.plugin_id else None,
+                        block.text,
+                        block.owner is not None,
+                    ]
+                    for block in request.prompt_blocks
+                ]
+            return request.system_prompt or ""
         if operation == "get_contexts":
             start, limit = payload.get("start"), payload.get("limit")
             if (
@@ -297,7 +308,7 @@ class LLMRequestService:
             elif isinstance(part, (ImagePart, AudioPart)) and isinstance(
                 part.source, AssetRef
             ):
-                path = await self.assets.resolve_input(part.source)
+                path = await self.host.assets.resolve_input(part.source)
                 media = await resolve_media_ref_to_base64_data(
                     str(path),
                     media_type="image" if isinstance(part, ImagePart) else "audio",
@@ -318,15 +329,17 @@ class LLMRequestService:
 
         Args:
             request: Core request from the successful hook invocation.
-            writes: Ordered edits from a Runner granted llm.modify.
+            writes: Ordered edits from the Runner for this installation.
 
         Raises:
+            CapabilityDenied: The plugin has no llm.modify grant.
             InvalidRequest: An operation or resulting provider selection is invalid.
         """
         from astrbot.core.astr_agent_runtime.main_agent.providers import (
             validate_request_provider,
         )
 
+        self.host.authorize("llm.modify")
         if not isinstance(writes, list):
             raise InvalidRequest("expected a list of request edits")
         candidate = copy(request)
@@ -334,11 +347,29 @@ class LLMRequestService:
             request.extra_user_content_parts or ()
         )
         additions = []
+        section_edits = 0
         for edit in writes:
             if not isinstance(edit, dict):
                 raise InvalidRequest("invalid request edit")
             op, value = edit.get("op"), edit.get("value")
-            if op in ("set_provider", "set_model"):
+            if op in ("set_system_section", "remove_system_section"):
+                section_edits += 1
+                keys = (
+                    {"op", "name", "value"}
+                    if op == "set_system_section"
+                    else {"op", "name"}
+                )
+                if section_edits > 128 or edit.keys() != keys:
+                    raise InvalidRequest("invalid system section edit")
+                try:
+                    with plugin_scope(self.host.plugin_id):
+                        if op == "set_system_section":
+                            candidate.set_system_section(edit["name"], value)
+                        else:
+                            candidate.remove_system_section(edit["name"])
+                except ValueError as exc:
+                    raise InvalidRequest(str(exc)) from exc
+            elif op in ("set_provider", "set_model"):
                 if not request.provider_id:
                     raise InvalidRequest(
                         "this runtime does not support provider or model selection"
@@ -383,12 +414,16 @@ class LLMRequestService:
         if candidate._provider_id_override:
             try:
                 validate_request_provider(
-                    self.context.get_provider_by_id(candidate._provider_id_override),
+                    self.host.context.get_provider_by_id(
+                        candidate._provider_id_override
+                    ),
                     candidate,
                 )
             except ValueError as exc:
                 raise InvalidRequest(str(exc)) from exc
 
+        if section_edits:
+            request._adopt_prompt(candidate)
         request.prompt = candidate.prompt
         request.model = candidate.model
         request.provider_id = candidate.provider_id

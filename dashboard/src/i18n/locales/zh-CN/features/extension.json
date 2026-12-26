@@ -321,7 +321,7 @@
         "llm.agent": {"title": "运行工具调用循环", "description": "让模型多次调用插件工具来完成任务，可能产生费用。"},
         "llm.embed": {"title": "生成文本向量", "description": "将文本发送给向量模型，可能产生费用。"},
         "llm.generate": {"title": "调用语言模型", "description": "查看模型提供商并使用已配置的模型生成内容，可能产生费用。"},
-        "llm.modify": {"title": "修改模型调用", "description": "更改发给模型的请求、模型回复或工具返回结果。"},
+        "llm.modify": {"title": "修改模型调用", "description": "修改模型请求、回复和工具结果，添加或移除插件自己的系统指令。"},
         "llm.observe": {"title": "查看模型调用", "description": "读取模型请求、回复、智能体活动和工具调用信息。"},
         "llm.rerank": {"title": "重新排序搜索结果", "description": "将查询和候选内容发给排序模型，可能产生费用。"},
         "llm.tool.register": {"title": "注册模型工具", "description": "向模型提供可调用的插件工具。"},

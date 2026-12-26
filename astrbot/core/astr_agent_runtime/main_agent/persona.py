@@ -105,7 +105,7 @@ async def apply_persona(
         req.system_prompt = ""
 
     if event.get_extra("enable_inline_genui"):
-        req.system_prompt += CHATUI_INLINE_GENUI_SYSTEM_PROMPT
+        req._set_core_section("genui", CHATUI_INLINE_GENUI_SYSTEM_PROMPT)
 
     if not req.conversation:
         return
@@ -128,8 +128,9 @@ async def apply_persona(
     if persona:
         # Inject persona system prompt
         if prompt := persona["prompt"]:
-            req.system_prompt += (
-                f"\n<persona_instructions>\n{prompt}\n</persona_instructions>\n"
+            req._set_core_section(
+                "persona",
+                f"\n<persona_instructions>\n{prompt}\n</persona_instructions>\n",
             )
         if begin_dialogs := copy.deepcopy(persona.get("_begin_dialogs_processed")):
             req.contexts[:0] = begin_dialogs
@@ -137,7 +138,7 @@ async def apply_persona(
         use_webchat_special_default
         and event.get_extra("enable_default_system_prompt") is not False
     ):
-        req.system_prompt += CHATUI_SPECIAL_DEFAULT_PERSONA_PROMPT
+        req._set_core_section("persona", CHATUI_SPECIAL_DEFAULT_PERSONA_PROMPT)
 
     await apply_skills(
         req,
@@ -172,7 +173,9 @@ def apply_safety_instructions(
         req: Request receiving the system instructions.
     """
     if config.safety_mode_strategy == "system_prompt":
-        req.system_prompt = f"{LLM_SAFETY_MODE_SYSTEM_PROMPT}\n\n{req.system_prompt}"
+        req._set_core_section(
+            "safety", f"{LLM_SAFETY_MODE_SYSTEM_PROMPT}\n\n", prepend=True
+        )
     else:
         logger.warning(
             "Unsupported llm_safety_mode strategy: %s.",
@@ -289,13 +292,11 @@ async def apply_skills(
             key=lambda skill: skill.name,
         )
         if skills:
-            req.system_prompt += (
-                f"\n<skills_instructions>\n{build_skills_prompt(skills)}\n"
-            )
+            skill_prompt = f"\n<skills_instructions>\n{build_skills_prompt(skills)}\n"
             if runtime == "none":
-                req.system_prompt += (
+                skill_prompt += (
                     "User has not enabled the Computer Use feature. "
                     "You cannot use shell or Python to perform skills. "
                     "If you need to use these capabilities, ask the user to enable Computer Use in the AstrBot WebUI -> Config."
                 )
-            req.system_prompt += "\n</skills_instructions>\n"
+            req._set_core_section("skills", skill_prompt + "\n</skills_instructions>\n")

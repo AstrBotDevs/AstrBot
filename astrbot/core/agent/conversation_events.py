@@ -8,6 +8,8 @@ from copy import deepcopy
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from astrbot.core.agent.prompt import PromptSection
+from astrbot.core.agent.prompt_history import PROMPT_TYPES, PromptHistory
 from astrbot.core.agent.response import AgentResponse
 from astrbot.core.db.conversation import (
     CONTEXT_TYPES,
@@ -66,6 +68,8 @@ class ConversationEventWriter:
         self._pending: list[dict] = []
         self._entries = deepcopy(snapshot.entries) if include_history else []
         self._committed_entries = self._entries
+        self.prompt = snapshot.prompt
+        self._prompt_offset = len(self._entries)
         self._temporary_counts: Counter[str] = Counter()
 
     def get_messages(self) -> list[dict]:
@@ -75,6 +79,29 @@ class ConversationEventWriter:
             Full messages whose mutation cannot alter this writer's state.
         """
         return deepcopy([entry["message"] for entry in self._entries])
+
+    async def record_prompt(
+        self, sections: tuple[PromptSection, ...], request_id: str
+    ) -> None:
+        """Commit a change once at the request boundary, before any model output.
+
+        Args:
+            sections: Current named instructions, excluding temporary string edits.
+            request_id: Identity of the first model attempt using this change.
+        """
+        if self._pending:
+            # Retry any unacknowledged batch with its original event IDs first.
+            await self.flush()
+        change = self.prompt.change(sections, self._prompt_offset)
+        if change is None:
+            return
+        kind, payload = change
+        payload.update(turn_id=self.turn_id, request_id=request_id)
+        # Keep the original event ID pending if the commit acknowledgement is lost.
+        self._pending.append(
+            {"event_id": new_event_id(), "type": kind, "payload": payload}
+        )
+        await self.flush()
 
     async def consume(self, response: AgentResponse) -> bool:
         """Collect a runner event before allowing execution to resume.
@@ -295,7 +322,21 @@ class ConversationEventWriter:
                             {"id": draft["event_id"], "message": effective[0]}
                         )
 
+        prompt = self.prompt
+        offset = self._prompt_offset
+        for event in result.events:
+            if event.seq <= self.head_seq:
+                continue
+            if event.type == "context.rebased":
+                # Compaction invalidates every historical message boundary.
+                prompt = PromptHistory()
+                offset = 0
+            elif event.type in PROMPT_TYPES:
+                prompt = prompt.apply(event.type, event.payload)
+
         # No await or projection work follows: all committed state moves together.
+        self.prompt = prompt
+        self._prompt_offset = offset
         if context_events:
             if replacement is not None:
                 self._committed_entries = replacement

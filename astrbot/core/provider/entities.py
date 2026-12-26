@@ -16,6 +16,7 @@ from astrbot.core.agent.message import (
     ToolCall,
     ToolCallMessageSegment,
 )
+from astrbot.core.agent.prompt import PromptSection, SystemPrompt
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.db.po import Conversation
 from astrbot.core.message.message_event_result import MessageChain
@@ -227,6 +228,62 @@ class ProviderRequest:
     )
     """Explicit SDK selection. Legacy writes to provider_id remain informational."""
     _plugin_id: str | None = field(default=None, init=False, repr=False)
+    _prompt: SystemPrompt = field(
+        default=SystemPrompt(), init=False, repr=False, compare=False
+    )
+
+    @property
+    def system_sections(self) -> tuple[PromptSection, ...]:
+        """Return the ordered declarations without temporary string writes."""
+        return self._prompt.sections
+
+    @property
+    def prompt_blocks(self) -> tuple[PromptSection, ...]:
+        """Return the current working blocks for the SDK request hook."""
+        return self._prompt.visible(self.system_prompt or "")
+
+    def _adopt_prompt(self, candidate: ProviderRequest) -> None:
+        """Commit a validated batch of SDK section edits."""
+        self._prompt = candidate._prompt
+        self.system_prompt = candidate.system_prompt
+
+    def _set_core_section(self, name: str, text: str, *, prepend: bool = False) -> None:
+        """Add instructions from the agent builder, independent of plugin scope."""
+        if text:
+            self._prompt = self._prompt.edit(
+                self.system_prompt or "", name, text, core=True, prepend=prepend
+            )
+            self.system_prompt = self._prompt.text
+
+    def set_system_section(self, name: str, text: str) -> None:
+        """Declare a system section or replace it in its original position.
+
+        Args:
+            name: Plugin-local name of up to 64 ASCII letters, digits, underscores
+                or hyphens.
+            text: Nonblank instructions of at most 64 KiB in UTF-8.
+
+        Raises:
+            RuntimeError: The caller has no active plugin identity.
+            ValueError: The section name or text is invalid.
+        """
+        if text is None:
+            raise ValueError("Invalid system section text")
+        self._prompt = self._prompt.edit(self.system_prompt or "", name, text)
+        self.system_prompt = self._prompt.text
+
+    def remove_system_section(self, name: str) -> None:
+        """Remove a contribution owned by the current plugin if present.
+
+        Args:
+            name: Plugin-local section name.
+
+        Raises:
+            RuntimeError: The caller has no active plugin identity.
+            ValueError: The section name is invalid.
+        """
+        self._prompt = self._prompt.edit(self.system_prompt or "", name, None)
+        self.system_prompt = self._prompt.text
 
     def __repr__(self) -> str:
         return (

@@ -83,6 +83,18 @@ class Provider(AbstractProvider):
         super().__init__(provider_config)
         self.provider_settings = provider_settings
 
+    def supports_system_prompt_updates(self, model: str | None = None) -> bool:
+        """Check whether this route honors system instructions inside history.
+
+        Args:
+            model: Model override for the current attempt, if any.
+
+        Returns:
+            True only when the adapter preserves the position and the model
+            treats later system messages as instruction updates.
+        """
+        return False
+
     @abc.abstractmethod
     def get_current_key(self) -> str:
         raise NotImplementedError

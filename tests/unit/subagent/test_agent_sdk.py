@@ -642,6 +642,7 @@ async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, de
                 "conversation.created",
                 "conversation.updated",
                 "turn.started",
+                "system_prompt.snapshot",
                 "conversation.updated",
                 "turn.finished",
             ]

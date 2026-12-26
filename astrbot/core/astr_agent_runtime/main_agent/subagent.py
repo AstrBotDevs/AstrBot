@@ -125,13 +125,14 @@ async def apply_subagents(
                     "runtime": agent_config.runtime,
                 }
             )
-        req.system_prompt += (
+        req._set_core_section(
+            "subagents",
             "\n<subagent_instructions>\n"
             "Delegate self-contained tasks with spawn_agent. Workers do not inherit "
             "your chat history. Choose a config_id from the catalog, or omit config_id "
             "for a generic native worker. Each agent configuration selects its own runtime and configuration.\n"
             f"<agent_configs>\n{escape(json.dumps(configurations, ensure_ascii=False), quote=False)}\n"
-            "</agent_configs>\n</subagent_instructions>\n"
+            "</agent_configs>\n</subagent_instructions>\n",
         )
 
     return True
