@@ -290,7 +290,8 @@ class ToolSet:
             ValueError: If a tool explicitly declares a non-object root type.
         """
         result = []
-        for tool in self.tools:
+        # Stable ordering preserves prompt-cache prefixes for compatible providers.
+        for tool in sorted(self.tools, key=lambda tool: tool.name):
             input_schema = {"type": "object"}
             if tool.parameters:
                 if tool.parameters.get("type", "object") != "object":
@@ -455,7 +456,8 @@ class ToolSet:
             return result
 
         tools = []
-        for tool in self.tools:
+        # Stable ordering preserves prompt-cache prefixes for compatible providers.
+        for tool in sorted(self.tools, key=lambda tool: tool.name):
             d: dict[str, Any] = {"name": tool.name}
             if tool.description:
                 d["description"] = tool.description
