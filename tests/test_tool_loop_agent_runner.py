@@ -143,7 +143,12 @@ class MockMixedContentToolExecutor:
     @classmethod
     def execute(cls, tool, run_context, **tool_args):
         async def generator():
-            from mcp.types import CallToolResult, ImageContent, TextContent
+            from mcp.types import (
+                CallToolResult,
+                ImageContent,
+                ResourceLink,
+                TextContent,
+            )
 
             result = CallToolResult(
                 content=[
@@ -153,6 +158,13 @@ class MockMixedContentToolExecutor:
                         mimeType="image/png",
                     ),
                     TextContent(type="text", text="直播间标题：新游首发：零~红蝶~"),
+                    ResourceLink(
+                        type="resource_link",
+                        name="transcript.txt",
+                        uri="file:///reports/42",
+                        mimeType="text/plain",
+                        _meta={"client": "not-for-the-model"},
+                    ),
                 ]
             )
             yield result
@@ -1140,6 +1152,9 @@ async def test_tool_result_includes_all_calltoolresult_content(
     content = str(tool_messages[0].content)
     assert "Image returned and cached at path='/tmp/call_123_0.png'." in content
     assert "直播间标题：新游首发：零~红蝶~" in content
+    assert "file:///reports/42" in content
+    assert "transcript.txt" in content
+    assert "not-for-the-model" not in content
     assert saved_images == [
         {
             "base64_data": "dGVzdA==",
@@ -2491,6 +2506,44 @@ async def test_follow_up_accepted_when_active_and_not_stopping(
         agent_hooks=mock_hooks,
         streaming=False,
     )
+
+
+@pytest.mark.asyncio
+async def test_overflow_preview_keeps_trailing_mcp_resource_link(
+    runner, mock_provider, provider_request, mock_tool_executor, mock_hooks, tmp_path
+):
+    from mcp.types import CallToolResult, ResourceLink, TextContent
+
+    await runner.reset(
+        provider=mock_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        tool_result_overflow_dir=str(tmp_path),
+        read_tool=FunctionTool(
+            name="read",
+            description="read",
+            parameters={"type": "object"},
+            handler=AsyncMock(),
+        ),
+    )
+    text = _make_large_tool_result_text()
+    result = CallToolResult(
+        content=[
+            TextContent(type="text", text=text),
+            ResourceLink(type="resource_link", name="report", uri="file:///reports/42"),
+        ]
+    )
+    preview, _ = await runner.prepare_tool_result(
+        result=result, tool_call_id="lookup", tool_name="search"
+    )
+
+    assert "file:///reports/42" in preview
+    assert "Truncated tool output preview" in preview
+    saved = next(tmp_path.glob("lookup_*.txt")).read_text(encoding="utf-8")
+    assert saved.startswith(text)
+    assert saved.count("file:///reports/42") == 1
 
 
 @pytest.mark.asyncio

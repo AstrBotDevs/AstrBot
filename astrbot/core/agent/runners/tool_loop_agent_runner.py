@@ -462,8 +462,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self,
         *,
         tool_call_id: str,
-        content: str,
+        parts: list[str],
+        link_indices: set[int],
     ) -> str:
+        content = "\n\n".join(parts)
         if self.tool_result_overflow_dir is None or self.read_tool is None:
             return content
 
@@ -473,7 +475,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         if estimated_tokens <= self.TOOL_RESULT_MAX_ESTIMATED_TOKENS:
             return content
 
-        preview = self._truncate_tool_result_preview(content, tool_call_id=tool_call_id)
+        # Put links first only in the bounded preview. Keep the original
+        # block order in the full result and in the overflow file.
+        preview_source = content
+        if link_indices:
+            ordered = sorted(range(len(parts)), key=lambda i: i not in link_indices)
+            preview_source = "\n\n".join(parts[i] for i in ordered)
+        preview = self._truncate_tool_result_preview(
+            preview_source, tool_call_id=tool_call_id
+        )
         try:
             overflow_path = await self._write_tool_result_overflow_file(
                 tool_call_id=tool_call_id,
@@ -1768,6 +1778,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         cached_images = []
         inline_result = ""
         result_parts: list[str] = []
+        link_indices: set[int] = set()
         if not result.content:
             result_parts.append(
                 json.dumps(result.structuredContent, ensure_ascii=False)
@@ -1791,6 +1802,23 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 )
                 # Retain cached images for model review.
                 cached_images.append(cached_img)
+            elif content_item.type == "resource_link":
+                link_indices.add(len(result_parts))
+                # Pass the reference without fetching the resource or forwarding client metadata.
+                result_parts.append(
+                    content_item.model_dump_json(
+                        include={
+                            "type",
+                            "uri",
+                            "name",
+                            "title",
+                            "description",
+                            "mimeType",
+                            "size",
+                        },
+                        exclude_none=True,
+                    )
+                )
             elif isinstance(content_item, EmbeddedResource):
                 resource = content_item.resource
                 if isinstance(resource, TextResourceContents):
@@ -1820,10 +1848,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         "The tool has returned a data type that is not supported."
                     )
         if result_parts:
-            inline_result = "\n\n".join(result_parts)
             inline_result = await self._materialize_large_tool_result(
                 tool_call_id=tool_call_id,
-                content=inline_result,
+                parts=result_parts,
+                link_indices=link_indices,
             )
         return inline_result, cached_images
 
