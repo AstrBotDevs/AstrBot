@@ -1,3 +1,9 @@
+import json
+
+import httpx
+import pytest
+from openai import AsyncOpenAI
+
 from astrbot.core.provider.sources.openai_embedding_source import (
     OpenAIEmbeddingProvider,
     _normalize_api_base,
@@ -137,3 +143,53 @@ def test_openai_embedding_dimensions_are_local_when_mode_is_never():
 
     assert provider.get_dim() == 1024
     assert provider._embedding_kwargs() == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response_indices", "valid"),
+    [([0, 1], True), ([1, 0], True), ([0, 0], False), ([0, 2], False), ([1], False)],
+)
+async def test_openai_batch_embeddings_match_input_indices(response_indices, valid):
+    vectors = {0: [1.0, 0.0], 1: [0.0, 1.0], 2: [0.5, 0.5]}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["input"] == ["first", "second"]
+        return httpx.Response(
+            200,
+            json={
+                "object": "list",
+                "model": "test-embedding",
+                "usage": {"prompt_tokens": 2, "total_tokens": 2},
+                "data": [
+                    {"object": "embedding", "index": index, "embedding": vectors[index]}
+                    for index in response_indices
+                ],
+            },
+        )
+
+    provider = OpenAIEmbeddingProvider(
+        {
+            "embedding_api_base": "https://example.test/v1",
+            "embedding_api_key": "test-key",
+            "embedding_model": "test-embedding",
+        },
+        {},
+    )
+    await provider.terminate()
+    provider.client = AsyncOpenAI(
+        api_key="test-key",
+        base_url="https://example.test/v1",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+    )
+    try:
+        if valid:
+            assert await provider.get_embeddings(["first", "second"]) == [
+                vectors[0],
+                vectors[1],
+            ]
+        else:
+            with pytest.raises(ValueError, match="embedding indices"):
+                await provider.get_embeddings(["first", "second"])
+    finally:
+        await provider.terminate()
