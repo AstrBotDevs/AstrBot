@@ -79,6 +79,7 @@ Chunking splits a long document into passages suitable for retrieval.
 | --- | --- | --- |
 | Chunk Size | Controls passage size in characters | Start with the default 512 and adjust based on results |
 | Chunk Overlap | Retains context shared by adjacent passages | Start with 50; keep it smaller than the chunk size |
+| Chunk separator | Enter `\n` for lines, `\n\n` for blank lines, or text such as `---`. Separators are removed. Long segments split further, with overlap only inside each segment. | Leave blank for automatic chunking. File and URL uploads can override the knowledge base default for new content. Strict separators can split tables and code blocks. |
 | Batch Size | Number of chunks submitted to the embedding service per batch | Keep the default 32 |
 | Concurrent Tasks Limit | Limits concurrent processing tasks | Start with 3; lower it if the service rate-limits requests |
 | Max Retries | Retries failed tasks | Keep the default 3 |

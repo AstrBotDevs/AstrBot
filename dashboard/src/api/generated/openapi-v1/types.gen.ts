@@ -381,6 +381,10 @@ export type KnowledgeBaseCreateRequest = KnowledgeBaseRequest & {
 };
 
 export type KnowledgeBaseRequest = {
+    /**
+     * Strict boundary (e.g. \n or \n\n). Empty uses automatic chunking; omit to inherit on upload.
+     */
+    chunk_separator?: string;
     kb_name?: string;
     description?: string;
     emoji?: string;
@@ -399,10 +403,18 @@ export type KnowledgeDocumentImportRequest = {
 };
 
 export type KnowledgeDocumentUploadRequest = {
+    /**
+     * Strict boundary (e.g. \n or \n\n). Empty uses automatic chunking; omit to inherit on upload.
+     */
+    chunk_separator?: string;
     file: (Blob | File);
 };
 
 export type KnowledgeDocumentUrlImportRequest = {
+    /**
+     * Strict boundary (e.g. \n or \n\n). Empty uses automatic chunking; omit to inherit on upload.
+     */
+    chunk_separator?: string;
     url: string;
     parser?: string;
 };

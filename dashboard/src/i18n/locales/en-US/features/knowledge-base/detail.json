@@ -1,4 +1,6 @@
 {
+  "chunkSeparator": "Chunk separator",
+  "chunkSeparatorHint": "Use \\n for lines, \\n\\n for blank lines, or custom text. Chunks never merge or overlap across separators. Leave blank for automatic chunking.",
   "title": "Knowledge Base Details",
   "backToList": "Back to List",
   "breadcrumb": {
