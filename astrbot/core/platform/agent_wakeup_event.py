@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import copy
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import TYPE_CHECKING, Literal
 
-from astrbot.core.message.components import Plain
+from astrbot.core.agent.input import ImageInput, InputComponent, PlainInput
+from astrbot.core.message.components import File, Image, Plain
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.astr_message_event import (
     AstrMessageEvent,
@@ -119,6 +120,31 @@ class AgentWakeupEvent(AstrMessageEvent):
         self.set_extra("_session_resolved", True)
         self.set_extra("_role_resolved", True)
         self.set_extra("enable_streaming", False)
+
+    def set_input_components(self, content: Sequence[InputComponent]) -> None:
+        """Expose the ordered programmatic input as typed message components.
+
+        Args:
+            content: Validated text, image, and file inputs owned by the Host.
+        """
+        self.message_obj.message = []
+        for part in content:
+            if isinstance(part, PlainInput):
+                self.message_obj.message.append(Plain(part.text))
+            elif isinstance(part, ImageInput):
+                self.message_obj.message.append(
+                    Image.fromFileSystem(part.path)
+                    if part.path is not None
+                    else Image.fromURL(part.source)
+                )
+            else:
+                self.message_obj.message.append(
+                    File(
+                        name=part.text or "attachment",
+                        file=part.path or "",
+                        url=part.url or "",
+                    )
+                )
 
     async def react(self, emoji: str) -> None:
         """Ignore reactions: a wakeup has no inbound message to react to.

@@ -4,13 +4,53 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from astrbot_plugin.errors import InvalidRequest, NotFound
-from astrbot_plugin.tools import ToolDefinition
+from astrbot_plugin.tools import ToolDefinition, ToolParam
 
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.provider.register import llm_tools
 
 if TYPE_CHECKING:
     from astrbot.core.agent.tool import FunctionTool
+
+
+def _runner_tool_spec(payload: dict[str, Any]) -> tuple[str, list[dict], str, str]:
+    """Validate a dynamic or private tool before building its Core callable.
+
+    Args:
+        payload: Tool definition and Runner callback identifier.
+
+    Returns:
+        Tool name, Core parameter descriptors, description and callback ID.
+
+    Raises:
+        InvalidRequest: The definition or callback identifier is malformed.
+    """
+    definition = payload.get("definition")
+    handler_id = payload.get("handler_id")
+    if (
+        not isinstance(definition, ToolDefinition)
+        or not isinstance(definition.name, str)
+        or not definition.name.strip()
+        or not isinstance(definition.description, str)
+        or not isinstance(definition.params, (tuple, list))
+    ):
+        raise InvalidRequest("expected a valid ToolDefinition")
+    if not isinstance(handler_id, str) or not handler_id:
+        raise InvalidRequest("expected a tool handler_id")
+    params = []
+    for param in definition.params:
+        if (
+            not isinstance(param, ToolParam)
+            or not isinstance(param.name, str)
+            or not param.name
+            or not isinstance(param.type, str)
+            or not isinstance(param.description, str)
+        ):
+            raise InvalidRequest("expected a valid ToolParam")
+        params.append(
+            {"type": param.type, "name": param.name, "description": param.description}
+        )
+    return definition.name, params, definition.description, handler_id
 
 
 class ToolRegisterService:
@@ -88,16 +128,47 @@ class ToolRegisterService:
             isinstance(name, str) and name for name in names
         ):
             raise InvalidRequest("tools must contain nonempty tool names")
-        if not names:
+        return self.resolve_agent_tools(list(dict.fromkeys(names)))
+
+    def resolve_agent_tools(self, tools: list[Any] | None) -> ToolSet | None:
+        """Select owned tools and build private callbacks for one Agent.
+
+        Args:
+            tools: Registered names or private Runner tool definitions.
+
+        Returns:
+            The selected tools in declaration order, or None for an empty set.
+
+        Raises:
+            InvalidRequest: A declaration is malformed or a name is duplicated.
+            NotFound: A requested registration is missing, inactive or replaced.
+        """
+        if tools is None:
             return None
-        tools = ToolSet()
-        for name in names:
-            owned = self._owned.get(name)
-            tool = llm_tools.get_func(name)
-            if tool is None or not tool.active or not owned or owned[1] is not tool:
-                raise NotFound(f"active plugin tool not found: {name}")
-            tools.add_tool(tool)
-        return tools
+        if not isinstance(tools, list):
+            raise InvalidRequest("agent tools must be a list")
+        selected = ToolSet()
+        for item in tools:
+            if isinstance(item, str) and item:
+                owned = self._owned.get(item)
+                tool = llm_tools.get_func(item)
+                if tool is None or not tool.active or not owned or owned[1] is not tool:
+                    raise NotFound(f"active plugin tool not found: {item}")
+            elif isinstance(item, dict):
+                name, params, description, handler_id = _runner_tool_spec(item)
+                if not handler_id.startswith("agent:") or handler_id == "agent:":
+                    raise InvalidRequest("invalid private tool handler_id")
+                # Private callbacks never consult or modify the global registry.
+                tool = llm_tools.spec_to_func(
+                    name, params, description, self._make_stub(handler_id)
+                )
+                tool.handler_module_path = self._module_path
+            else:
+                raise InvalidRequest("expected a tool name or private tool definition")
+            if selected.get_tool(tool.name) is not None:
+                raise InvalidRequest(f"duplicate agent tool name: {tool.name}")
+            selected.add_tool(tool)
+        return selected or None
 
     def activate_dynamic(self) -> None:
         """Publish startup registrations only after the handshake succeeds.
@@ -144,23 +215,11 @@ class ToolRegisterService:
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
         """Serve registration requests scoped to one Runner."""
         if operation == "register":
-            definition = payload.get("definition")
-            handler_id = payload.get("handler_id")
-            if not isinstance(definition, ToolDefinition):
-                raise InvalidRequest("register requires a ToolDefinition")
-            if not isinstance(handler_id, str) or not handler_id:
-                raise InvalidRequest("register requires a handler_id")
+            name, params, description, handler_id = _runner_tool_spec(payload)
             self.register(
-                definition.name,
-                [
-                    {
-                        "type": param.type,
-                        "name": param.name,
-                        "description": param.description,
-                    }
-                    for param in definition.params
-                ],
-                definition.description,
+                name,
+                params,
+                description,
                 self._make_stub(handler_id),
                 handler_id=handler_id,
             )

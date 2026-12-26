@@ -403,7 +403,9 @@ async def test_bridge_turns_never_inherit_admin_permissions(sdk):
     sdk.provider.text_chat.side_effect = respond
     sdk.event.role = "admin"
     plugin = Principal(PrincipalType.PLUGIN, "test/weather")
-    bridge = AgentSessionService(sdk.context, None, {"active": sdk.event}, plugin)
+    bridge = AgentSessionService(
+        sdk.context, None, {"active": sdk.event}, plugin, tools=None
+    )
     content = [agents.PlainInput("Work")]
     payload = dict(
         umo=UMO("test", MessageType.PRIVATE, "alice"),
@@ -614,7 +616,9 @@ async def test_portable_media_uses_the_normal_input_preprocessor(sdk, tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("delegated", [False, True])
-async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, delegated):
+async def test_native_sessions_persist_at_supported_execution_boundaries(
+    sdk, delegated
+):
     """Event-backed main sessions commit messages before the next model request."""
     from astrbot.core.agent.tool import FunctionTool, ToolSet
     from astrbot.core.astr_agent_runtime.main_session import MainAgentInput
@@ -677,14 +681,20 @@ async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, de
         if delegated:
             assert history_before_reply == []
         else:
-            assert [message["role"] for message in history_before_reply] == ["user", "assistant", "tool"]
+            assert [message["role"] for message in history_before_reply] == [
+                "user",
+                "assistant",
+                "tool",
+            ]
         release.set()
         if turn is not None:
             assert (await turn.result()).text == "Done"
             assert (await sdk.db.get_conversation_by_id(session.id)).token_usage == 0
             events = await sdk.db.conversation_store.events(session.id)
             assert [
-                event.type for event in events if event.type not in {"message.appended", "context.rebased"}
+                event.type
+                for event in events
+                if event.type not in {"message.appended", "context.rebased"}
             ] == [
                 "conversation.created",
                 "conversation.updated",
@@ -693,7 +703,10 @@ async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, de
                 "conversation.updated",
                 "turn.finished",
             ]
-            assert next(event for event in events if event.type == "turn.started").event_id == "webchat-turn"
+            assert (
+                next(event for event in events if event.type == "turn.started").event_id
+                == "webchat-turn"
+            )
             assert events[-1].payload == {
                 "turn_id": "webchat-turn",
                 "status": "completed",

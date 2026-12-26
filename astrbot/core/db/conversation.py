@@ -32,6 +32,7 @@ from astrbot.core.db.webchat_projection import project_webchat_event_links
 from astrbot.core.sentinels import NOT_GIVEN
 from astrbot.core.utils.event_id import new_event_id
 
+PLUGIN_AGENT_PLATFORM = "astrbot-plugin-agent"
 CONTEXT_TYPES = {"message.appended", "context.rebased"}
 EVENT_TYPES = (
     CONTEXT_TYPES
@@ -57,12 +58,12 @@ class ConversationConflictError(RuntimeError):
 
 
 def main_conversation_filter():
-    """Exclude conversations registered to a native subagent.
+    """Exclude independent plugin agents and native subagents.
 
     Returns:
         A correlated SQL predicate for main conversation queries.
     """
-    return ~(
+    return (ConversationV3.platform_id != PLUGIN_AGENT_PLATFORM) & ~(
         select(1)
         .where(
             Preference.scope == "subagent_session",
