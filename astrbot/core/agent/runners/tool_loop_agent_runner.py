@@ -2,6 +2,7 @@ import asyncio
 import copy
 import inspect
 import json
+import sys
 import time
 import traceback
 import typing as T
@@ -2120,28 +2121,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     logger.debug(
                         f"工具 {func_tool_name} 期望的参数: {func_tool.parameters}",
                     )
-                    accepts_var_kwargs = False
-                    try:
-                        accepts_var_kwargs = any(
-                            param.kind is inspect.Parameter.VAR_KEYWORD
-                            for param in inspect.signature(
-                                real_handler
-                            ).parameters.values()
-                        )
-                    except (TypeError, ValueError):
-                        accepts_var_kwargs = False
-
                     params_schema = (
                         func_tool.parameters
                         if isinstance(func_tool.parameters, dict)
                         else {}
                     )
-                    if (
-                        accepts_var_kwargs
-                        and params_schema.get("additionalProperties") is not False
-                    ):
-                        valid_params = func_tool_args
-                    elif params_schema.get("properties"):
+                    if params_schema.get("properties"):
                         expected_params = set(params_schema["properties"].keys())
 
                         valid_params = {
@@ -2149,6 +2134,100 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             for k, v in func_tool_args.items()
                             if k in expected_params
                         }
+
+                    dynamic = set(func_tool_args) - valid_params.keys()
+                    signature_unavailable = False
+                    if dynamic:
+                        try:
+                            params = inspect.signature(real_handler).parameters
+                        except (TypeError, ValueError):
+                            signature_unavailable = True
+                        else:
+                            if not any(
+                                p.kind is inspect.Parameter.VAR_KEYWORD
+                                for p in params.values()
+                            ):
+                                accepted = {
+                                    p.name
+                                    for p in params.values()
+                                    if p.kind
+                                    in (
+                                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                                        inspect.Parameter.KEYWORD_ONLY,
+                                    )
+                                }
+                                if not set(func_tool_args) <= accepted:
+                                    dynamic = set()
+
+                    # Keep schema evaluation off the event loop and bound its runtime.
+                    validation_error = signature_unavailable or bool(
+                        dynamic and getattr(sys, "frozen", False)
+                    )
+                    if dynamic and not validation_error:
+                        process = None
+                        try:
+                            source = (
+                                "import json,sys; from jsonschema.validators import validator_for; "
+                                "from jsonschema import Draft202012Validator; "
+                                "from referencing import Registry; "
+                                "s,a=json.load(sys.stdin); "
+                                'v=validator_for(s, default=None) if "$schema" in s else Draft202012Validator; '
+                                "sys.exit(3) if v is None else v.check_schema(s); "
+                                "sys.exit(0 if v(s, registry=Registry()).is_valid(a) else 2)"
+                            )
+                            process = await asyncio.create_subprocess_exec(
+                                sys.executable,
+                                "-c",
+                                source,
+                                stdin=asyncio.subprocess.PIPE,
+                                stdout=asyncio.subprocess.DEVNULL,
+                                stderr=asyncio.subprocess.DEVNULL,
+                                **(
+                                    {"creationflags": 0x08000000}
+                                    if sys.platform == "win32"
+                                    else {}
+                                ),
+                            )
+                            await asyncio.wait_for(
+                                process.communicate(
+                                    json.dumps([params_schema, func_tool_args]).encode()
+                                ),
+                                timeout=5,
+                            )
+                            if process.returncode == 0:
+                                valid_params = func_tool_args
+                            elif process.returncode != 2:
+                                logger.warning(
+                                    "Schema validator for tool %s exited with status %s",
+                                    func_tool_name,
+                                    process.returncode,
+                                )
+                                validation_error = True
+                        except Exception as exc:
+                            logger.warning(f"Could not validate tool arguments: {exc}")
+                            validation_error = True
+                        finally:
+                            if process is not None and process.returncode is None:
+                                with suppress(ProcessLookupError):
+                                    process.kill()
+                                await process.wait()
+
+                    if validation_error:
+                        message = "Tool argument validation could not be completed."
+                        if self._events.active:
+                            await self._events.emit(
+                                ToolRejected(
+                                    call_id=str(func_tool_id),
+                                    name=func_tool_name,
+                                    arguments=func_tool_args,
+                                    error=RuntimeErrorInfo(
+                                        code="tool_validation_failed", message=message
+                                    ),
+                                    content=(PlainOutput(text=message),),
+                                )
+                            )
+                        _append_tool_call_result(func_tool_id, f"error: {message}")
+                        continue
 
                     ignored_params = set(func_tool_args.keys()) - set(
                         valid_params.keys(),
@@ -2503,11 +2582,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self._tool_execution_started = True
         executor = None
         try:
-            executor = self._iter_tool_executor_results(
-                self.tool_executor.execute(
-                    tool=tool, run_context=self.run_context, **copy.deepcopy(arguments)
+            executor_args = copy.deepcopy(arguments)
+            execute_with_args = getattr(self.tool_executor, "execute_with_args", None)
+            if execute_with_args is not None:
+                tool_results = execute_with_args(tool, self.run_context, executor_args)
+            else:
+                tool_results = self.tool_executor.execute(
+                    tool=tool, run_context=self.run_context, **executor_args
                 )
-            )
+            executor = self._iter_tool_executor_results(tool_results)
             async for item in executor:
                 if isinstance(item, CallToolResult):
                     progress = []
