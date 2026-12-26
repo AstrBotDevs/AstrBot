@@ -1,6 +1,6 @@
 <template>
   <div
-    class="chat-error-card"
+    class="chat-error-card w-100"
     :class="{ 'is-warning': configurationError }"
     role="status"
   >
@@ -64,26 +64,25 @@ const configurationError = computed(() =>
 );
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .chat-error-card {
   --error-accent: var(--v-theme-error);
   display: flex;
-  gap: 12px;
-  width: 100%;
+  gap: var(--astrbot-space-3);
   max-width: 520px;
-  margin: 8px 0;
-  padding: 16px;
+  margin: var(--astrbot-space-2) 0;
+  padding: var(--astrbot-space-4);
   border: 1px solid rgba(var(--error-accent), 0.18);
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   background: rgba(var(--error-accent), 0.045);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 .is-warning {
   --error-accent: var(--v-theme-warning);
 }
 .error-icon {
   flex-shrink: 0;
-  margin-top: 2px;
+  margin-top: var(--astrbot-space-0-5);
   color: rgb(var(--error-accent));
 }
 .error-content {
@@ -91,23 +90,23 @@ const configurationError = computed(() =>
   min-width: 0;
 }
 .error-title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 1.5;
 }
 .error-description {
-  margin: 4px 0 0;
-  font-size: 13px;
+  margin: var(--astrbot-space-1) 0 0;
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.6;
   color: rgba(var(--v-theme-on-surface), 0.7);
 }
 .configure-button {
-  margin-top: 12px;
+  margin-top: var(--astrbot-space-3);
   text-transform: none;
 }
 .error-details {
-  margin-top: 12px;
-  font-size: 12px;
+  margin-top: var(--astrbot-space-3);
+  font-size: var(--astrbot-font-size-sm);
   color: rgba(var(--v-theme-on-surface), 0.65);
 }
 .error-details summary {
@@ -115,11 +114,11 @@ const configurationError = computed(() =>
   width: fit-content;
 }
 .error-details pre {
-  margin: 8px 0 0;
+  margin: var(--astrbot-space-2) 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: monospace;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.6;
 }
 </style>

@@ -68,7 +68,7 @@
       />
     </template>
     <template v-else-if="itemMeta?._special === 'get_embedding_dim'">
-      <div class="d-flex align-center gap-2">
+      <div class="d-flex align-center ga-2">
         <ConfigNumberInput
           :model-value="modelValue"
           @update:model-value="emitUpdate"
@@ -165,7 +165,7 @@
       hide-details
     ></v-select>
 
-    <div v-else-if="itemMeta?.editor_mode" class="editor-container">
+    <div v-else-if="itemMeta?.editor_mode" class="d-flex w-100 position-relative">
       <VueMonacoEditor
         :theme="itemMeta?.editor_theme || 'vs-light'"
         :language="itemMeta?.editor_language || 'json'"
@@ -504,24 +504,18 @@ function getSelectItems(itemMeta) {
 
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .config-field {
   margin-bottom: 0;
 }
 
-.editor-container {
-  position: relative;
-  display: flex;
-  width: 100%;
-}
-
 .editor-fullscreen-btn {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: var(--astrbot-space-1);
+  right: var(--astrbot-space-1);
   z-index: 10;
   background-color: rgba(0, 0, 0, 0.3);
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
 }
 
 .editor-fullscreen-btn:hover {
@@ -529,7 +523,7 @@ function getSelectItems(itemMeta) {
 }
 
 .checkbox-group {
-  gap: 6px 12px;
+  gap: var(--astrbot-space-1-5) var(--astrbot-space-3);
 }
 
 .config-checkbox {
@@ -546,7 +540,7 @@ function getSelectItems(itemMeta) {
 }
 
 .config-checkbox :deep(.v-icon) {
-  font-size: 18px;
+  font-size: var(--astrbot-font-size-xl);
 }
 
 .config-checkbox :deep(.v-label) {
@@ -554,7 +548,7 @@ function getSelectItems(itemMeta) {
 }
 
 :deep(.v-field__input) {
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
 }
 
 :deep(.config-field input[type='number']::-webkit-inner-spin-button),

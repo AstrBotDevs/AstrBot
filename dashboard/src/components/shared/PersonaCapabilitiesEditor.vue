@@ -558,7 +558,7 @@ const upgradeReady = computed(
     </v-alert>
 
     <section v-for="field in fields" :key="field" class="persona-selection">
-      <h3 class="persona-selection__title">
+      <h3 class="persona-selection__title d-flex align-center ga-2">
         <v-icon size="18">{{
           field === "tools" ? "mdi-tools" : "mdi-lightning-bolt"
         }}</v-icon>
@@ -889,28 +889,25 @@ const upgradeReady = computed(
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .persona-capabilities-editor {
   display: grid;
   min-width: 0;
-  gap: 14px;
+  gap: var(--astrbot-space-3-5);
 }
 
 .persona-selection {
   display: grid;
   min-width: 0;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .persona-selection__title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   font-size: 0.95rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .persona-selection__modes :deep(.v-selection-control-group--inline) {
-  gap: 2px 12px;
+  gap: var(--astrbot-space-0-5) var(--astrbot-space-3);
 }
 </style>

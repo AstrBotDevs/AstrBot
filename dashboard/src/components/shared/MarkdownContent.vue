@@ -30,7 +30,6 @@ import {
 } from "markstream-vue";
 import "markstream-vue/index.css";
 import "katex/dist/katex.min.css";
-import "./markdownContent.css";
 import GfmCodeBlock from "@/components/shared/GfmCodeBlock.vue";
 import {
   MARKDOWN_HEADING_STYLE,
@@ -133,3 +132,7 @@ function handleAnchorClick(event: MouseEvent) {
     ?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 </script>
+
+<style lang="scss" scoped>
+@use "./markdownContent";
+</style>

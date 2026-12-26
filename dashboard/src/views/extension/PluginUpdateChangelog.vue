@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { ref, watch } from "vue";
 import MarkdownContent from "@/components/shared/MarkdownContent.vue";
 import { useModuleI18n } from "@/i18n/composables";
@@ -68,7 +69,7 @@ watch(
 
 <template>
   <div class="update-changelog" aria-live="polite">
-    <v-progress-linear v-if="status === 'loading'" indeterminate />
+    <LoadingState v-if="status === 'loading'" />
     <v-alert
       v-else-if="status === 'error'"
       type="warning"
@@ -91,7 +92,7 @@ watch(
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .update-changelog {
   max-height: min(50dvh, 30rem);
   overflow: auto;

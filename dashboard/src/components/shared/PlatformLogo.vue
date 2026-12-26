@@ -3,7 +3,7 @@
     v-if="icon && failedIcon !== icon"
     :src="icon"
     alt=""
-    class="platform-logo"
+    class="platform-logo flex-0-0"
     @error="failedIcon = icon"
   />
 </template>
@@ -19,11 +19,10 @@ const icon = computed(() => getPlatformIcon(props.platformType));
 const failedIcon = ref("");
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .platform-logo {
   width: 16px;
   height: 16px;
-  flex: 0 0 auto;
   object-fit: contain;
 }
 </style>

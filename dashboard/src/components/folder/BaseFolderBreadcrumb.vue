@@ -67,9 +67,9 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .base-folder-breadcrumb {
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
 }
 
 .breadcrumb-link {
@@ -78,6 +78,6 @@ export default defineComponent({
 }
 
 .breadcrumb-link:hover {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 </style>

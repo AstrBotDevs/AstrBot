@@ -1,5 +1,5 @@
 <template>
-  <div class="button-action-row" role="group">
+  <div class="button-action-row d-flex ga-1 w-100" role="group">
     <template v-for="button in buttons" :key="button.id">
       <a
         v-if="button.action.type === 'url'"
@@ -102,11 +102,8 @@ const buttons = computed<MessageButton[]>(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .button-action-row {
-  display: flex;
-  width: 100%;
-  gap: 4px;
   margin: 5px 0 1px;
 }
 
@@ -117,15 +114,15 @@ const buttons = computed<MessageButton[]>(() => {
   flex: 1 1 0;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 6px 10px;
+  gap: var(--astrbot-space-1);
+  padding: var(--astrbot-space-1-5) var(--astrbot-space-2-5);
   border: 1px solid rgba(var(--v-theme-primary), 0.16);
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   background: rgba(var(--v-theme-primary), 0.09);
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
   font: inherit;
   font-size: 0.82rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 1.2;
   text-align: center;
   text-decoration: none;
@@ -163,7 +160,7 @@ const buttons = computed<MessageButton[]>(() => {
 }
 
 .message-button.style-primary {
-  background: rgb(var(--v-theme-primary));
+  background: var(--astrbot-color-primary);
   color: rgb(var(--v-theme-on-primary));
 }
 

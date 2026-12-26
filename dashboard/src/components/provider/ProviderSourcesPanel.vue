@@ -1,11 +1,12 @@
 <template>
-  <div class="provider-sources-panel">
-    <div class="provider-sources-head">
+  <div class="provider-sources-panel d-flex flex-column overflow-hidden position-relative">
+    <LoadingState v-if="loading" variant="overlay" />
+    <div class="provider-sources-head d-flex justify-space-between flex-0-0">
       <div class="provider-sources-head__copy">
-        <h3 class="provider-sources-title">{{ title || tm('providerSources.title') }}</h3>
+        <h3 class="provider-sources-title ma-0">{{ title || tm('providerSources.title') }}</h3>
       </div>
 
-      <div class="provider-sources-controls">
+      <div class="provider-sources-controls d-flex align-center ga-2">
         <div class="provider-sources-mobile-select">
           <v-select
             :model-value="selectedSourceValue"
@@ -20,16 +21,13 @@
             @update:model-value="selectSourceByValue"
         >
             <template #selection="{ item }">
-              <div class="provider-source-select-value">
+              <div class="provider-source-select-value d-inline-flex align-center ga-2">
                 <v-avatar size="22" rounded="lg" class="provider-source-avatar">
-                  <v-img
-                    v-if="item.raw.source?.provider"
+                  <ProviderIcon
                     :src="resolveSourceIcon(item.raw.source)"
-                    :class="{ 'provider-icon--monochrome': isMonochromeSourceIcon(item.raw.source) }"
-                    alt="provider logo"
+                    :monochrome="isMonochromeSourceIcon(item.raw.source)"
                     cover
-                  ></v-img>
-                  <v-icon v-else size="14">mdi-creation</v-icon>
+                  />
                 </v-avatar>
                 <span>{{ item.raw.title }}</span>
               </div>
@@ -42,14 +40,11 @@
               >
                 <template #prepend>
                   <v-avatar size="24" rounded="lg" class="provider-source-avatar me-2">
-                    <v-img
-                      v-if="item.raw.source?.provider"
+                    <ProviderIcon
                       :src="resolveSourceIcon(item.raw.source)"
-                      :class="{ 'provider-icon--monochrome': isMonochromeSourceIcon(item.raw.source) }"
-                      alt="provider logo"
+                      :monochrome="isMonochromeSourceIcon(item.raw.source)"
                       cover
-                    ></v-img>
-                    <v-icon v-else size="14">mdi-creation</v-icon>
+                    />
                   </v-avatar>
                 </template>
               </v-list-item>
@@ -59,7 +54,7 @@
 
         <v-btn
           v-if="canDeleteSelectedSource"
-          class="provider-sources-mobile-delete"
+          class="provider-sources-mobile-delete flex-shrink-0"
           icon="mdi-delete-outline"
           variant="text"
           size="small"
@@ -75,17 +70,9 @@
           @select="emitAddSource"
         />
       </div>
-
-      <v-progress-linear
-        v-if="loading"
-        class="provider-sources-progress"
-        color="primary"
-        height="2"
-        indeterminate
-      />
     </div>
 
-    <div v-if="displayedProviderSources.length > 0" class="provider-sources-list">
+    <div v-if="displayedProviderSources.length > 0" class="provider-sources-list flex-column overflow-y-auto">
       <button
         v-for="source in displayedProviderSources"
         :key="source.isPlaceholder ? `template-${source.templateKey}` : source.id"
@@ -99,21 +86,18 @@
         @click="emitSelectSource(source)"
       >
         <v-avatar size="28" rounded="lg" class="provider-source-item__avatar provider-source-avatar">
-          <v-img
-            v-if="source?.provider"
+          <ProviderIcon
             :src="resolveSourceIcon(source)"
-            :class="{ 'provider-icon--monochrome': isMonochromeSourceIcon(source) }"
-            alt="provider logo"
+            :monochrome="isMonochromeSourceIcon(source)"
             cover
-          ></v-img>
-          <v-icon v-else size="16">mdi-creation</v-icon>
+          />
         </v-avatar>
 
         <div class="provider-source-item__content">
-          <div class="provider-source-item__title">
+          <div class="provider-source-item__title text-truncate">
             {{ getSourceDisplayName(source) }}
           </div>
-          <div class="provider-source-item__subtitle">
+          <div class="provider-source-item__subtitle text-truncate">
             {{ source.api_base || sourceBadge(source) }}
           </div>
         </div>
@@ -132,9 +116,9 @@
       </button>
     </div>
 
-    <div v-else-if="!loading" class="provider-sources-empty">
+    <div v-else-if="!loading" class="provider-sources-empty d-flex flex-column align-center justify-center ga-3 text-center">
       <v-icon size="44" color="grey-lighten-1">mdi-api-off</v-icon>
-      <p class="provider-sources-empty__text">
+      <p class="provider-sources-empty__text ma-0">
         {{ emptyText || tm('providerSources.empty') }}
       </p>
     </div>
@@ -142,6 +126,8 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
+import ProviderIcon from '@/components/provider/ProviderIcon.vue'
 import { computed } from 'vue'
 import ProviderSourceDialog from '@/components/provider/ProviderSourceDialog.vue'
 
@@ -250,30 +236,16 @@ const selectSourceByValue = (value) => {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .provider-sources-panel {
   height: 100%;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
 }
 
 .provider-sources-head {
-  display: flex;
   align-items: center;
-  flex: 0 0 auto;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 24px 20px 16px;
-  position: relative;
-}
-
-.provider-sources-progress {
-  bottom: 0;
-  left: 0;
-  position: absolute;
-  right: 0;
+  gap: var(--astrbot-space-3);
+  padding: var(--astrbot-space-6) var(--astrbot-space-5) var(--astrbot-space-4);
 }
 
 .provider-sources-head__copy {
@@ -281,21 +253,17 @@ const selectSourceByValue = (value) => {
 }
 
 .provider-sources-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
 }
 
 .provider-sources-title {
-  margin: 0;
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
   font-weight: 650;
   line-height: 1.3;
 }
 
 .provider-sources-mobile {
-  padding: 8px 20px 16px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-5) var(--astrbot-space-4);
 }
 
 .provider-sources-mobile-select {
@@ -306,14 +274,10 @@ const selectSourceByValue = (value) => {
 
 .provider-sources-mobile-delete {
   display: none;
-  flex-shrink: 0;
 }
 
 .provider-source-select-value {
   min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .provider-source-select-value span {
@@ -327,23 +291,21 @@ const selectSourceByValue = (value) => {
   flex: 1;
   min-height: 0;
   overscroll-behavior: contain;
-  overflow-y: auto;
-  padding: 6px 12px 16px;
+  padding: var(--astrbot-space-1-5) var(--astrbot-space-3) var(--astrbot-space-4);
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
 }
 
 .provider-source-item {
   width: 100%;
   border: 1px solid transparent;
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   background: transparent;
   color: inherit;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px;
+  gap: var(--astrbot-space-2-5);
+  padding: var(--astrbot-space-3);
   cursor: pointer;
   text-align: left;
 }
@@ -358,7 +320,7 @@ const selectSourceByValue = (value) => {
 }
 
 .provider-source-item:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 2px;
 }
 
@@ -372,21 +334,15 @@ const selectSourceByValue = (value) => {
 }
 
 .provider-source-item__title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .provider-source-item__subtitle {
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.54);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .provider-source-item__actions {
@@ -401,19 +357,12 @@ const selectSourceByValue = (value) => {
 
 .provider-sources-empty {
   flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 24px;
-  text-align: center;
+  padding: var(--astrbot-space-6);
 }
 
 .provider-sources-empty__text {
-  margin: 0;
   color: rgba(var(--v-theme-on-surface), 0.56);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
 }
 
 @container provider-workbench (max-width: 960px) {
@@ -422,8 +371,8 @@ const selectSourceByValue = (value) => {
   }
 
   .provider-sources-head {
-    padding: 16px 24px;
-    gap: 20px;
+    padding: var(--astrbot-space-4) var(--astrbot-space-6);
+    gap: var(--astrbot-space-5);
   }
 
   .provider-sources-mobile-select {
@@ -449,10 +398,10 @@ const selectSourceByValue = (value) => {
 
 @container provider-workbench (max-width: 600px) {
   .provider-sources-head {
-    padding: 14px 20px;
+    padding: var(--astrbot-space-3-5) var(--astrbot-space-5);
     flex-direction: column;
     align-items: stretch;
-    gap: 10px;
+    gap: var(--astrbot-space-2-5);
   }
 
   .provider-sources-controls :deep(.v-btn) {

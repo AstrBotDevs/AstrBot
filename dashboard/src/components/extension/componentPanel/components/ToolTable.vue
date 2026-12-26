@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { computed } from 'vue';
 import { useModuleI18n } from '@/i18n/composables';
 import type { ToolItem } from '../types';
@@ -54,15 +55,22 @@ const getPermissionLabel = (permission?: string | null): string => {
       :item-value="(item) => item.resource?.key || item.resource_key || item.name"
       hover
       show-expand
-      class="tool-table"
+      class="position-relative tool-table"
       :loading="props.loading"
     >
+      <template #loader />
+      <template v-if="!items.length" #loading>
+        <LoadingState />
+      </template>
+      <template v-else #top>
+        <LoadingState v-if="props.loading" variant="overlay" />
+      </template>
       <template #item.name="{ item }">
         <div class="tool-name text-body-2 font-weight-medium py-2">{{ item.name }}</div>
       </template>
 
       <template #item.description="{ item }">
-        <div class="text-body-2 text-medium-emphasis" style="max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="item.description">
+        <div class="text-body-2 text-medium-emphasis text-truncate" style="max-width: 320px" :title="item.description">
           {{ item.description || '-' }}
         </div>
       </template>
@@ -71,7 +79,7 @@ const getPermissionLabel = (permission?: string | null): string => {
         <v-chip v-if="item.registered === false" size="small" variant="tonal">
           {{ tmTool('functionTools.table.unregistered') }}
         </v-chip>
-        <div v-else class="text-body-2 text-medium-emphasis" style="max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="item.origin_name">
+        <div v-else class="text-body-2 text-medium-emphasis text-truncate" style="max-width: 180px" :title="item.origin_name">
           {{ item.origin_name || '-' }}
         </div>
       </template>
@@ -145,7 +153,7 @@ const getPermissionLabel = (permission?: string | null): string => {
         <td :colspan="toolHeaders.length + 1" class="pa-4">
           <div class="d-flex align-start ga-4">
             <v-icon size="20" color="primary">mdi-code-json</v-icon>
-            <div class="flex-1">
+            <div class="flex-1-1-0">
               <div class="text-subtitle-2 font-weight-medium mb-2">{{ tmTool('functionTools.parameters') }}</div>
               <div v-if="parameterEntries(item).length === 0" class="text-caption text-medium-emphasis">
                 {{ tmTool('functionTools.noParameters') }}
@@ -182,10 +190,10 @@ const getPermissionLabel = (permission?: string | null): string => {
   </v-card>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .param-table {
   border: 1px solid rgba(0, 0, 0, 0.06);
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
 }
 
 .tool-table :deep(.v-data-table__td) {

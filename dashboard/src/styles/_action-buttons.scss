@@ -1,0 +1,28 @@
+@mixin fab-position($row: 0, $z-index: 10000) {
+  $edge: 52px;
+  position: fixed;
+  right: $edge;
+  // Independently positioned buttons use a 72px step, starting at the bottom.
+  bottom: $edge + $row * 72px;
+  z-index: $z-index;
+}
+
+@mixin fab {
+  border-radius: var(--astrbot-radius-xl);
+  box-shadow: var(--astrbot-fab-shadow);
+  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+
+  &:hover {
+    box-shadow: var(--astrbot-fab-shadow-hover);
+    transform: translateY(-4px) scale(1.05);
+  }
+}
+
+@mixin list-icon {
+  color: rgba(var(--v-theme-on-surface), 0.78);
+
+  &:hover {
+    background: var(--astrbot-color-active);
+    color: var(--astrbot-color-on-surface);
+  }
+}

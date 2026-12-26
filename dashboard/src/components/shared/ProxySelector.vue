@@ -1,9 +1,9 @@
 <template>
-    <div class="proxy-selector">
-        <div class="proxy-selector__header">
-            <h5 class="proxy-selector__title">{{ tm('network.proxySelector.title') }}</h5>
+    <div class="proxy-selector w-100">
+        <div class="d-flex flex-wrap align-center ga-2">
+            <h5 class="proxy-selector__title ma-0">{{ tm('network.proxySelector.title') }}</h5>
             <v-btn
-                class="proxy-selector__test-button"
+                class="flex-0-0"
                 size="x-small"
                 variant="tonal"
                 :loading="testing"
@@ -376,28 +376,15 @@ export default {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .proxy-selector {
-    width: 100%;
     min-width: 0;
 }
 
-.proxy-selector__header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-}
-
-.proxy-selector__test-button {
-    flex: 0 0 auto;
-}
-
 .proxy-selector__title {
-    margin: 0;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font-size: 0.88rem;
-    font-weight: 700;
+    font-weight: var(--astrbot-weight-bold);
     line-height: 1.4;
 }
 
@@ -412,7 +399,7 @@ export default {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     min-width: 0;
     max-width: 100%;
 }
@@ -426,7 +413,7 @@ export default {
     display: flex;
     flex: 0 0 auto;
     align-items: center;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
 }
 
 /* A fixed width keeps this box as long as the PyPI one, and stops percentage

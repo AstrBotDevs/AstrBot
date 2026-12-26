@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import ExtensionCard from "@/components/shared/ExtensionCard.vue";
 import { normalizeTextInput } from "@/utils/inputValue";
 import {
@@ -36,6 +37,7 @@ const {
   snack_success,
   configDialog,
   extension_config,
+  loading_,
   pluginMarketData,
   curr_namespace,
   updatingAll,
@@ -287,14 +289,8 @@ const togglePinnedExtension = (extension) => {
               </td>
               <td style="max-width: 520px">
                 <div
-                  class="text-caption text-medium-emphasis"
-                  style="
-                    display: -webkit-box;
-                    -webkit-line-clamp: 2;
-                    line-clamp: 2;
-                    -webkit-box-orient: vertical;
-                    overflow: hidden;
-                  "
+                  class="text-caption text-medium-emphasis overflow-hidden"
+                  style="display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical"
                 >
                   {{ plugin.error || tm("status.unknown") }}
                 </div>
@@ -340,7 +336,8 @@ const togglePinnedExtension = (extension) => {
 
     <v-fade-transition hide-on-leave>
       <div>
-        <v-row v-if="sortedInstalledPlugins.length === 0" class="text-center">
+        <LoadingState v-if="loading_ && !sortedInstalledPlugins.length" />
+        <v-row v-else-if="!sortedInstalledPlugins.length" class="text-center">
           <v-col cols="12" class="pa-2">
             <v-icon size="64" color="info" class="mb-4"
               >mdi-puzzle-outline</v-icon
@@ -412,11 +409,7 @@ const togglePinnedExtension = (extension) => {
             }}
           </div>
 
-          <v-progress-linear
-            v-if="sourceBindingDialog.loading"
-            color="primary"
-            indeterminate
-          />
+          <LoadingState v-if="sourceBindingDialog.loading" />
 
           <v-alert
             v-else-if="sourceBindingDialog.candidates.length === 0"
@@ -458,7 +451,7 @@ const togglePinnedExtension = (extension) => {
                 selectedSourceBindingCandidate.repo
               }}
             </div>
-            <div class="d-flex align-center" style="gap: 4px">
+            <div class="d-flex align-center ga-1">
               <span>{{ tm("table.headers.version") }}:</span>
               <span
                 v-if="
@@ -528,13 +521,6 @@ const togglePinnedExtension = (extension) => {
           v-bind="props"
           type="button"
           class="v-btn v-btn--elevated v-btn--icon v-theme--PurpleThemeDark bg-darkprimary v-btn--density-default v-btn--size-x-large v-btn--variant-elevated fab-button"
-          style="
-            position: fixed;
-            right: 52px;
-            bottom: 52px;
-            z-index: 10000;
-            border-radius: 16px;
-          "
           @click="openInstallDialog"
         >
           <span class="v-btn__overlay"></span>
@@ -567,7 +553,9 @@ const togglePinnedExtension = (extension) => {
   </v-tab-item>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "@/styles/action-buttons" as actions;
+
 .plugin-view-tabs {
   background: transparent;
   flex: 0 0 auto;
@@ -578,7 +566,7 @@ const togglePinnedExtension = (extension) => {
   font-size: 1.25rem;
   font-weight: 650;
   min-width: 0;
-  padding: 0 10px;
+  padding: 0 var(--astrbot-space-2-5);
 }
 
 .plugin-view-tab:first-child {
@@ -595,7 +583,7 @@ const togglePinnedExtension = (extension) => {
 }
 
 .installed-header-row {
-  gap: 12px;
+  gap: var(--astrbot-space-3);
 }
 
 .installed-search-wrap {
@@ -622,32 +610,17 @@ const togglePinnedExtension = (extension) => {
 
   .plugin-view-tab {
     font-size: 1.125rem;
-    padding-inline: 8px;
+    padding-inline: var(--astrbot-space-2);
   }
 }
 
 .fab-button {
-  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-}
-
-.fab-button:hover {
-  transform: translateY(-4px) scale(1.05);
-  box-shadow: 0 12px 20px rgba(var(--v-theme-primary), 0.4);
+  @include actions.fab-position;
+  @include actions.fab;
 }
 
 .update-all-fab {
-  position: fixed;
-  right: 52px;
-  bottom: 124px;
-  z-index: 10000;
-  border-radius: 16px;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-}
-
-.update-all-fab:hover {
-  transform: translateY(-4px) scale(1.05);
-  box-shadow: 0 12px 20px rgba(var(--v-theme-primary), 0.4);
+  @include actions.fab-position($row: 1);
+  @include actions.fab;
 }
 </style>

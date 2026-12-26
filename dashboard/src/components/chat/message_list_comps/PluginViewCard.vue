@@ -1,5 +1,5 @@
 <template>
-  <div class="plugin-view-card" :class="{ 'workbench-view': workbench }">
+  <div class="plugin-view-card overflow-hidden" :class="{ 'workbench-view': workbench }">
     <iframe
       v-if="srcdoc"
       ref="frame"
@@ -8,7 +8,7 @@
       sandbox="allow-scripts"
       :title="viewTitle()"
     />
-    <div v-else class="plugin-view-fallback">
+    <div v-else class="plugin-view-fallback pa-3">
       <p>{{ part.text }}</p>
       <span v-if="error" role="status">{{ tm("pluginView.unavailable") }}</span>
       <span v-else>{{ tm("pluginView.loading") }}</span>
@@ -186,10 +186,9 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-view-card {
-  margin: 12px 0;
-  overflow: hidden;
+  margin: var(--astrbot-space-3) 0;
   background: transparent;
 }
 iframe {
@@ -203,11 +202,8 @@ iframe {
   height: 100%;
   min-height: 0;
 }
-.plugin-view-fallback {
-  padding: 12px;
-}
 .plugin-view-fallback span {
   opacity: 0.65;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 </style>

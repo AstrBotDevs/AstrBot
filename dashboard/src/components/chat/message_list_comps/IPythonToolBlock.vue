@@ -2,19 +2,19 @@
     <div class="ipython-tool-block" :class="{ compact: !showHeader }">
         <div v-if="displayExpanded" class="py-3 animate-fade-in">
             <!-- Code Section -->
-            <div class="code-section">
+            <div class="mb-3">
                 <div v-if="shikiReady && code" class="code-highlighted"
                     v-html="highlightedCode"></div>
-                <pre v-else class="code-fallback"
+                <pre v-else class="code-fallback overflow-x-auto ma-0"
                     :class="{ 'dark-theme': isDark }">{{ code || 'No code available' }}</pre>
             </div>
 
             <!-- Result Section -->
-            <div v-if="result" class="result-section">
+            <div v-if="result" class="mt-3">
                 <div class="result-label">
                     {{ tm('ipython.output') }}:
                 </div>
-                <pre class="result-content"
+                <pre class="result-content overflow-x-auto overflow-y-auto ma-0"
                     :class="{ 'dark-theme': isDark }">{{ formattedResult }}</pre>
             </div>
         </div>
@@ -112,10 +112,10 @@ onMounted(async () => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .ipython-tool-block {
-    margin-bottom: 12px;
-    margin-top: 6px;
+    margin-bottom: var(--astrbot-space-3);
+    margin-top: var(--astrbot-space-1-5);
     font-size: inherit;
     line-height: inherit;
 }
@@ -124,31 +124,22 @@ onMounted(async () => {
     margin: 0;
 }
 
-.py-3 {
-    padding-top: 12px;
-    padding-bottom: 12px;
-}
-
-.code-section {
-    margin-bottom: 12px;
-}
-
 .code-highlighted {
-    border-radius: 6px;
+    border-radius: var(--astrbot-radius-sm);
     overflow: hidden;
-    font-size: 12px;
+    font-size: var(--tool-detail-font-size, var(--astrbot-font-size-sm));
     line-height: 1.5;
     overflow-x: auto;
 }
 
-:deep(.code-highlighted pre.shiki) {
+.code-highlighted :deep(pre.shiki) {
     margin: 0;
-    padding: 16px;
-    border-radius: 6px;
+    padding: var(--astrbot-space-4);
+    border-radius: var(--astrbot-radius-sm);
     overflow: auto;
 }
 
-:deep(.code-highlighted pre.shiki code) {
+.code-highlighted :deep(pre.shiki code) {
     display: block;
     padding: 0;
     background: transparent;
@@ -156,11 +147,9 @@ onMounted(async () => {
 }
 
 .code-fallback {
-    margin: 0;
-    padding: 12px;
-    border-radius: 6px;
-    overflow-x: auto;
-    font-size: 12px;
+    padding: var(--astrbot-space-3);
+    border-radius: var(--astrbot-radius-sm);
+    font-size: var(--tool-detail-font-size, var(--astrbot-font-size-sm));
     line-height: 1.5;
     background-color: #f5f5f5;
 }
@@ -169,28 +158,21 @@ onMounted(async () => {
     background-color: rgb(var(--v-theme-codeBg));
 }
 
-.result-section {
-    margin-top: 12px;
-}
-
 .result-label {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--v-theme-secondaryText);
-    margin-bottom: 6px;
+    font-size: var(--tool-detail-font-size, var(--astrbot-font-size-sm));
+    font-weight: var(--astrbot-weight-semibold);
+    color: var(--astrbot-color-text-secondary);
+    margin-bottom: var(--astrbot-space-1-5);
     opacity: 0.8;
 }
 
 .result-content {
-    margin: 0;
-    padding: 12px;
-    border-radius: 6px;
-    overflow-x: auto;
-    font-size: 12px;
+    padding: var(--astrbot-space-3);
+    border-radius: var(--astrbot-radius-sm);
+    font-size: var(--tool-detail-font-size, var(--astrbot-font-size-sm));
     line-height: 1.5;
     background-color: #f5f5f5;
     max-height: 300px;
-    overflow-y: auto;
 }
 
 .result-content.dark-theme {
@@ -201,7 +183,7 @@ onMounted(async () => {
     animation: fadeIn 0.2s ease-in-out;
 }
 
-:deep(.code-highlighted pre) {
+.code-highlighted :deep(pre) {
     background-color: transparent !important;
 }
 

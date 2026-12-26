@@ -1,8 +1,8 @@
 <template>
   <transition name="chat-panel">
-    <div v-if="isOpen" class="refs-sidebar chat-side-panel">
-      <div class="sidebar-header">
-        <h3 class="sidebar-title">{{ tm("refs.title") }}</h3>
+    <div v-if="isOpen" class="refs-sidebar chat-side-panel d-flex flex-column flex-shrink-0">
+      <div class="sidebar-header d-flex justify-space-between align-center flex-shrink-0">
+        <h3 class="sidebar-title ma-0">{{ tm("refs.title") }}</h3>
         <v-btn
           icon="mdi-close"
           size="small"
@@ -11,14 +11,14 @@
         ></v-btn>
       </div>
 
-      <div class="refs-list">
+      <div class="refs-list overflow-y-auto">
         <div
           v-for="(ref, index) in normalizedRefs"
           :key="ref.index || index"
-          class="ref-item"
+          class="ref-item d-flex align-start ga-3 rounded-md cursor-pointer"
           @click="openLink(ref.url)"
         >
-          <div class="ref-item-icon">
+          <div class="ref-item-icon d-flex align-center justify-center flex-shrink-0 overflow-hidden rounded-circle">
             <img
               v-if="ref.favicon"
               :src="ref.favicon"
@@ -30,13 +30,13 @@
             </div>
           </div>
           <div class="ref-item-content">
-            <div class="ref-item-title">{{ ref.title }}</div>
-            <div class="ref-item-url">{{ formatUrl(ref.url) }}</div>
-            <div v-if="ref.snippet" class="ref-item-snippet">
+            <div class="ref-item-title overflow-hidden">{{ ref.title }}</div>
+            <div class="ref-item-url text-truncate">{{ formatUrl(ref.url) }}</div>
+            <div v-if="ref.snippet" class="ref-item-snippet overflow-hidden">
               {{ ref.snippet }}
             </div>
           </div>
-          <v-icon size="small" class="ref-item-arrow">mdi-open-in-new</v-icon>
+          <v-icon size="small" class="ref-item-arrow flex-shrink-0">mdi-open-in-new</v-icon>
         </div>
       </div>
     </div>
@@ -44,7 +44,6 @@
 </template>
 
 <script>
-import "@/components/chat/chatPanelTransition.css";
 import { useModuleI18n } from "@/i18n/composables";
 
 export default {
@@ -121,52 +120,38 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .refs-sidebar {
   --chat-side-panel-width: 360px;
   width: var(--chat-side-panel-width);
   height: calc(100% - var(--chat-panel-top-offset, 0px));
   margin-top: var(--chat-panel-top-offset, 0px);
-  background: var(--chat-page-bg, rgb(var(--v-theme-surface)));
+  background: var(--chat-page-bg, var(--astrbot-color-surface));
   border-left: 1px solid var(--chat-border, rgba(var(--v-border-color), 0.16));
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .sidebar-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 14px 16px 8px;
-  flex-shrink: 0;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4) var(--astrbot-space-2);
 }
 
 .sidebar-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: rgb(var(--v-theme-on-surface));
+  font-size: var(--astrbot-font-size-lg);
+  font-weight: var(--astrbot-weight-semibold);
+  color: var(--astrbot-color-on-surface);
   line-height: 1.4;
-  margin: 0;
 }
 
 .refs-list {
-  padding: 12px;
+  padding: var(--astrbot-space-3);
   padding-top: 0;
-  overflow-y: auto;
   flex: 1;
 }
 
 .ref-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 12px;
-  margin-bottom: 8px;
-  border-radius: 8px;
-  border: 1px solid var(--v-theme-border);
-  cursor: pointer;
+  padding: var(--astrbot-space-3);
+  margin-bottom: var(--astrbot-space-2);
+  border: 1px solid var(--astrbot-color-border);
   transition: all 0.2s ease;
 }
 
@@ -176,14 +161,8 @@ export default {
 }
 
 .ref-item-icon {
-  flex-shrink: 0;
   width: 32px;
   height: 32px;
-  border-radius: 50%;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .ref-item-favicon {
@@ -193,8 +172,8 @@ export default {
 }
 
 .ref-item-initial {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
   color: white;
 }
 
@@ -204,11 +183,10 @@ export default {
 }
 
 .ref-item-title {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--v-theme-primaryText);
-  margin-bottom: 4px;
-  overflow: hidden;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
+  color: var(--astrbot-color-text);
+  margin-bottom: var(--astrbot-space-1);
   text-overflow: ellipsis;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -216,21 +194,17 @@ export default {
 }
 
 .ref-item-url {
-  font-size: 12px;
-  color: var(--v-theme-secondaryText);
+  font-size: var(--astrbot-font-size-sm);
+  color: var(--astrbot-color-text-secondary);
   opacity: 0.7;
-  margin-bottom: 6px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin-bottom: var(--astrbot-space-1-5);
 }
 
 .ref-item-snippet {
-  font-size: 12px;
-  color: var(--v-theme-secondaryText);
+  font-size: var(--astrbot-font-size-sm);
+  color: var(--astrbot-color-text-secondary);
   opacity: 0.8;
   line-height: 1.5;
-  overflow: hidden;
   text-overflow: ellipsis;
   display: -webkit-box;
   -webkit-line-clamp: 3;
@@ -238,9 +212,8 @@ export default {
 }
 
 .ref-item-arrow {
-  flex-shrink: 0;
-  margin-top: 4px;
-  color: var(--v-theme-secondaryText);
+  margin-top: var(--astrbot-space-1);
+  color: var(--astrbot-color-text-secondary);
   opacity: 0.5;
   transition: opacity 0.2s ease;
 }

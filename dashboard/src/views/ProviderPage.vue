@@ -1,9 +1,9 @@
 <template>
-  <div class="provider-page" :class="{ 'provider-page--embedded': embedded }">
+  <div class="provider-page d-flex flex-column w-100 overflow-hidden" :class="{ 'provider-page--embedded': embedded }">
     <v-container fluid class="pa-0">
-      <div v-if="!embedded" class="provider-tabs-scroll">
+      <div v-if="!embedded" class="provider-tabs-scroll flex-0-0 overflow-x-auto">
         <div
-          class="provider-tabs"
+          class="provider-tabs align-center d-inline-flex"
           role="tablist"
           :aria-label="tm('providerTypes.title')"
         >
@@ -11,7 +11,7 @@
             v-for="type in providerTypes"
             :key="type.value"
             type="button"
-            class="provider-tab"
+            class="provider-tab d-inline-flex align-center rounded-control text-no-wrap cursor-pointer"
             :class="{ 'provider-tab--active': selectedProviderType === type.value }"
             role="tab"
             :aria-selected="selectedProviderType === type.value"
@@ -23,8 +23,8 @@
         </div>
       </div>
 
-      <div class="provider-content">
-        <div class="provider-workbench">
+      <div class="provider-content d-flex w-100">
+        <div class="provider-workbench w-100 overflow-hidden">
           <div class="provider-workbench__sidebar">
             <ProviderSourcesPanel
               :displayed-provider-sources="selectedProviderType === 'chat_completion'
@@ -61,9 +61,9 @@
 
           <div class="provider-workbench__divider"></div>
 
-          <div class="provider-workbench__main">
+          <div class="provider-workbench__main d-flex">
             <template v-if="selectedProviderType === 'chat_completion'">
-            <div v-if="selectedProviderSource" class="provider-config-shell">
+            <div v-if="selectedProviderSource" class="provider-config-shell d-flex flex-column">
               <div class="provider-config-header">
                 <div class="provider-config-headline">
                   <div class="provider-config-title">{{ selectedProviderSource.id }}</div>
@@ -75,7 +75,7 @@
                   />
                 </div>
 
-                <div class="provider-config-actions">
+                <div class="provider-config-actions flex-shrink-0">
                   <v-btn
                     color="primary"
                     prepend-icon="mdi-content-save-outline"
@@ -155,14 +155,14 @@
               </v-form>
             </div>
 
-            <div v-else class="provider-empty-state">
+            <div v-else-if="!loadingSources" class="provider-empty-state">
               <v-icon size="48" color="grey-lighten-1">mdi-cursor-default-click</v-icon>
               <p class="mt-2">{{ tm('providerSources.selectHint') }}</p>
             </div>
             </template>
 
             <template v-else>
-            <div v-if="selectedLegacyProvider" class="provider-config-shell">
+            <div v-if="selectedLegacyProvider" class="provider-config-shell d-flex flex-column">
               <div class="provider-config-header">
                 <div class="provider-config-headline">
                   <div class="provider-config-title">
@@ -179,7 +179,7 @@
                   </div>
                 </div>
 
-                <div class="provider-config-actions d-flex align-center ga-2">
+                <div class="provider-config-actions d-flex align-center ga-2 flex-shrink-0">
                   <v-btn
                     v-if="updatingMode"
                     color="primary"
@@ -244,7 +244,7 @@
               </v-form>
             </div>
 
-            <div v-else class="provider-empty-state">
+            <div v-else-if="!loadingSources" class="provider-empty-state">
               <v-icon size="48" color="grey-lighten-1">mdi-cursor-default-click</v-icon>
               <p class="mt-2">{{ tm('providers.selectHint') }}</p>
             </div>
@@ -768,16 +768,13 @@ async function testSingleProvider(provider) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "@/styles/workspace-tabs" as tabs;
+
 .provider-page {
-  --provider-surface: rgb(var(--v-theme-surface));
   --provider-border: rgba(var(--v-theme-on-surface), 0.08);
-  display: flex;
-  flex-direction: column;
   height: 100%;
   min-width: 0;
-  overflow: hidden;
-  width: 100%;
 }
 
 .provider-page > .v-container {
@@ -798,76 +795,37 @@ async function testSingleProvider(provider) {
 }
 
 .provider-tabs-scroll {
-  flex: 0 0 auto;
-  overflow-x: auto;
-  padding: 4px 12px 8px;
-  scrollbar-width: none;
-}
-
-.provider-tabs-scroll::-webkit-scrollbar {
-  display: none;
+  @include tabs.scroller;
 }
 
 .provider-tabs {
-  align-items: center;
-  display: inline-flex;
-  gap: 2px;
-  min-width: max-content;
+  @include tabs.list;
 }
 
 .provider-tab {
-  align-items: center;
   background: transparent;
   border: 0;
-  border-radius: var(--astrbot-radius-control);
-  color: rgba(var(--v-theme-on-surface), 0.58);
-  cursor: pointer;
-  display: inline-flex;
   font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  gap: 6px;
-  height: 34px;
-  padding: 0 12px;
-  white-space: nowrap;
-}
-
-.provider-tab:hover {
-  background: rgba(var(--v-theme-on-surface), 0.045);
-  color: rgba(var(--v-theme-on-surface), 0.78);
-}
-
-.provider-tab--active {
-  background: rgba(var(--v-theme-on-surface), 0.065);
-  color: rgba(var(--v-theme-on-surface), 0.86);
-}
-
-.provider-tab--active:hover {
-  background: rgba(var(--v-theme-on-surface), 0.09);
-  color: rgba(var(--v-theme-on-surface), 0.9);
+  @include tabs.tab;
 }
 
 .provider-content {
   container: provider-workbench / inline-size;
-  display: flex;
   flex: 1;
   margin: 0 auto;
   max-width: 1200px;
   min-height: 0;
-  padding: 16px 12px 12px;
-  width: 100%;
+  padding: var(--astrbot-space-4) var(--astrbot-space-3) var(--astrbot-space-3);
 }
 
 .provider-workbench {
   border: 1px solid var(--provider-border);
   border-radius: var(--astrbot-radius-card);
-  background: var(--provider-surface);
+  background: var(--astrbot-color-surface);
   display: grid;
   flex: 1;
   grid-template-columns: minmax(280px, 320px) 1px minmax(0, 1fr);
   min-height: 0;
-  overflow: hidden;
-  width: 100%;
 }
 
 .provider-workbench__sidebar,
@@ -882,7 +840,6 @@ async function testSingleProvider(provider) {
 }
 
 .provider-workbench__main {
-  display: flex;
   overflow: auto;
 }
 
@@ -891,19 +848,17 @@ async function testSingleProvider(provider) {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
 }
 
 .provider-config-header {
-  background: var(--provider-surface);
+  background: var(--astrbot-color-surface);
   display: flex;
   flex-wrap: wrap;
   flex: 0 0 auto;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 16px;
-  padding: 18px 22px 14px;
+  gap: var(--astrbot-space-4);
+  padding: var(--astrbot-space-4-5) var(--astrbot-space-5-5) var(--astrbot-space-3-5);
   position: relative;
   z-index: 1;
 }
@@ -925,15 +880,11 @@ async function testSingleProvider(provider) {
 }
 
 .provider-config-subtitle {
-  margin-top: 6px;
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  font-size: 13px;
+  margin-top: var(--astrbot-space-1-5);
+  color: var(--astrbot-color-muted);
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.6;
   overflow-wrap: anywhere;
-}
-
-.provider-config-actions {
-  flex-shrink: 0;
 }
 
 .provider-config-body {
@@ -945,11 +896,11 @@ async function testSingleProvider(provider) {
 }
 
 .provider-section {
-  padding: 18px 22px;
+  padding: var(--astrbot-space-4-5) var(--astrbot-space-5-5);
 }
 
 .provider-section--models {
-  padding-top: 16px;
+  padding-top: var(--astrbot-space-4);
 }
 
 .provider-section--models :deep(.provider-models-list--available) {
@@ -958,11 +909,11 @@ async function testSingleProvider(provider) {
 }
 
 .provider-section-head {
-  margin-bottom: 10px;
+  margin-bottom: var(--astrbot-space-2-5);
 }
 
 .provider-section-title {
-  font-size: 16px;
+  font-size: var(--astrbot-font-size-lg);
   font-weight: 650;
   line-height: 1.4;
 }
@@ -970,7 +921,7 @@ async function testSingleProvider(provider) {
 .provider-section--advanced > summary {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
   cursor: pointer;
   list-style: none;
 }
@@ -1015,7 +966,7 @@ async function testSingleProvider(provider) {
   .provider-config-header {
     flex-direction: column;
     align-items: stretch;
-    padding: 16px;
+    padding: var(--astrbot-space-4);
   }
 
   .provider-config-actions :deep(.v-btn) {
@@ -1029,28 +980,20 @@ async function testSingleProvider(provider) {
   }
 
   .provider-section {
-    padding: 16px;
+    padding: var(--astrbot-space-4);
   }
 }
 
 @media (max-width: 600px) {
-  .provider-tabs-scroll {
-    padding-inline: 4px;
-  }
-
-  .provider-tab {
-    padding-inline: 11px;
-  }
-
   .provider-config-title {
-    font-size: 18px;
+    font-size: var(--astrbot-font-size-xl);
   }
 
   .provider-empty-state {
     min-height: 260px;
-    padding: 24px;
+    padding: var(--astrbot-space-6);
   }
 }
 </style>
 
-<style scoped src="@/styles/config-form.css"></style>
+<style lang="scss" scoped src="@/styles/config-form.scss"></style>

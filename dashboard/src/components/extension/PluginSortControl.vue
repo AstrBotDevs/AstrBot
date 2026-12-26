@@ -42,7 +42,7 @@ const toggleOrder = () => {
 </script>
 
 <template>
-  <div class="plugin-sort-control">
+  <div class="plugin-sort-control d-flex align-center ga-2">
     <v-select
       :model-value="modelValue"
       :items="items"
@@ -75,11 +75,8 @@ const toggleOrder = () => {
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-sort-control {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
 }
 

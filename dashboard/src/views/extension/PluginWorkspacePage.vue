@@ -39,10 +39,10 @@ const activeTab = computed(() =>
 </script>
 
 <template>
-  <div class="plugin-workspace">
-    <div class="plugin-tabs-scroll">
+  <div class="plugin-workspace w-100">
+    <div class="plugin-tabs-scroll overflow-x-auto">
       <nav
-        class="plugin-tabs"
+        class="plugin-tabs align-center d-inline-flex"
         role="tablist"
         :aria-label="t('core.navigation.extension')"
       >
@@ -55,7 +55,7 @@ const activeTab = computed(() =>
         >
           <a
             :href="href"
-            class="plugin-tab"
+            class="plugin-tab d-inline-flex align-center rounded-control text-decoration-none"
             :class="{ 'plugin-tab--active': activeTab === tab.value }"
             role="tab"
             :aria-selected="activeTab === tab.value"
@@ -81,64 +81,22 @@ const activeTab = computed(() =>
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "@/styles/workspace-tabs" as tabs;
+
 .plugin-workspace {
   min-width: 0;
-  width: 100%;
 }
 
 .plugin-tabs-scroll {
-  overflow-x: auto;
-  padding: 4px 12px 8px;
-  scrollbar-width: none;
-}
-
-.plugin-tabs-scroll::-webkit-scrollbar {
-  display: none;
+  @include tabs.scroller;
 }
 
 .plugin-tabs {
-  align-items: center;
-  display: inline-flex;
-  gap: 2px;
-  min-width: max-content;
+  @include tabs.list;
 }
 
 .plugin-tab {
-  align-items: center;
-  border-radius: var(--astrbot-radius-control);
-  color: rgba(var(--v-theme-on-surface), 0.58);
-  display: inline-flex;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  gap: 6px;
-  height: 34px;
-  padding: 0 12px;
-  text-decoration: none;
-}
-
-.plugin-tab:hover {
-  background: rgba(var(--v-theme-on-surface), 0.045);
-  color: rgba(var(--v-theme-on-surface), 0.78);
-}
-
-.plugin-tab--active {
-  background: rgba(var(--v-theme-on-surface), 0.065);
-  color: rgba(var(--v-theme-on-surface), 0.86);
-}
-
-.plugin-tab--active:hover {
-  background: rgba(var(--v-theme-on-surface), 0.09);
-  color: rgba(var(--v-theme-on-surface), 0.9);
-}
-
-@media (max-width: 600px) {
-  .plugin-tabs-scroll {
-    padding-inline: 4px;
-  }
-
-  .plugin-tab {
-    padding-inline: 11px;
-  }
+  @include tabs.tab;
 }
 </style>

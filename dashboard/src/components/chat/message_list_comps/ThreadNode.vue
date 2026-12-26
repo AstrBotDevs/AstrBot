@@ -1,5 +1,5 @@
 <template>
-  <button class="thread-node" type="button" @click="open">
+  <button class="thread-node pa-0 cursor-pointer" type="button" @click="open">
     {{ thread?.selected_text || threadId }}
   </button>
 </template>
@@ -46,9 +46,8 @@ function slotText(nodes: unknown[] = []): string {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .thread-node {
-  padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
@@ -58,6 +57,5 @@ function slotText(nodes: unknown[] = []): string {
   text-decoration-style: dotted;
   text-decoration-thickness: 2px;
   text-underline-offset: 3px;
-  cursor: pointer;
 }
 </style>

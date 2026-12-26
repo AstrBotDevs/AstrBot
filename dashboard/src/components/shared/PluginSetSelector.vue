@@ -1,9 +1,9 @@
 <template>
   <div v-if="inline" class="inline-plugin-selector">
-    <v-progress-linear v-if="loading" indeterminate color="primary" />
+    <LoadingState v-if="loading" />
 
     <template v-else-if="pluginList.length > 0">
-      <div class="inline-plugin-selector__toolbar">
+      <div class="inline-plugin-selector__toolbar d-flex align-center justify-space-between">
         <v-text-field
           v-model="pluginSearchKeyword"
           class="inline-plugin-selector__search"
@@ -24,21 +24,21 @@
         />
       </div>
 
-      <div v-if="filteredPluginList.length > 0" class="inline-plugin-selector__list">
+      <div v-if="filteredPluginList.length > 0" class="inline-plugin-selector__list d-flex flex-column">
         <div
           v-for="plugin in filteredPluginList"
           :key="plugin.name"
-          class="inline-plugin-card"
+          class="inline-plugin-card d-flex align-center cursor-pointer"
           @click="toggleInlinePlugin(plugin)"
         >
           <div class="inline-plugin-card__body">
-            <div class="inline-plugin-card__title-row">
-              <span class="inline-plugin-card__title">{{ pluginDisplayName(plugin) }}</span>
-              <span v-if="plugin.reserved" class="inline-plugin-card__preset">
+            <div class="inline-plugin-card__title-row d-flex align-center ga-2">
+              <span class="inline-plugin-card__title text-truncate">{{ pluginDisplayName(plugin) }}</span>
+              <span v-if="plugin.reserved" class="inline-plugin-card__preset flex-0-0 rounded-pill">
                 {{ tm('pluginSetSelector.preset') }}
               </span>
             </div>
-            <div class="inline-plugin-card__description" :title="pluginDescription(plugin)">
+            <div class="inline-plugin-card__description text-truncate" :title="pluginDescription(plugin)">
               {{ pluginDescription(plugin) || tm('pluginSetSelector.noDescription') }}
             </div>
           </div>
@@ -70,13 +70,13 @@
     <!-- 顶部操作区域 -->
     <div class="d-flex align-center justify-space-between mb-2">
       <div class="flex-grow-1">
-        <span v-if="!modelValue || modelValue.length === 0" style="color: rgb(var(--v-theme-primaryText));">
+        <span v-if="!modelValue || modelValue.length === 0" class="text-primaryText">
           {{ selectionOnly ? configTm('overrides.emptyValue') : tm('pluginSetSelector.notSelected') }}
         </span>
-        <span v-else-if="isAllPlugins" style="color: rgb(var(--v-theme-primaryText));">
+        <span v-else-if="isAllPlugins" class="text-primaryText">
           {{ tm('pluginSetSelector.allPlugins') }}
         </span>
-        <span v-else style="color: rgb(var(--v-theme-primaryText));">
+        <span v-else class="text-primaryText">
           {{ tm('pluginSetSelector.selectedCount', { count: modelValue.length }) }}
         </span>
       </div>
@@ -94,7 +94,7 @@
       </v-card-title>
       
       <v-card-text class="pa-4">
-        <v-progress-linear v-if="loading" indeterminate color="primary"></v-progress-linear>
+        <LoadingState v-if="loading" />
         
         <div v-if="!loading">
           <!-- 预设选项 -->
@@ -117,7 +117,7 @@
           </v-radio-group>
 
           <!-- 自定义选择时显示插件列表 -->
-          <div v-if="selectionOnly || selectionMode === 'custom'" style="max-height: 300px; overflow-y: auto;">
+          <div v-if="selectionOnly || selectionMode === 'custom'" class="overflow-y-auto" style="max-height: 300px">
             <v-list v-if="pluginList.length > 0" density="compact">
               <v-list-item
                 v-for="plugin in pluginList"
@@ -149,7 +149,7 @@
 
             <div v-else class="text-center py-8">
               <v-icon size="64" color="grey-lighten-1">mdi-puzzle-outline</v-icon>
-              <p class="text-grey mt-4">{{ tm('pluginSetSelector.noPlugins') }}</p>
+              <p class="text-medium-emphasis mt-4">{{ tm('pluginSetSelector.noPlugins') }}</p>
             </div>
           </div>
         </div>
@@ -170,6 +170,7 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref, computed, onMounted, watch } from 'vue'
 import { pluginApi } from '@/api/v1'
 import { useModuleI18n } from '@/i18n/composables'
@@ -375,7 +376,7 @@ function cancelSelection() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .v-list-item {
   transition: all 0.2s ease;
 }
@@ -385,18 +386,13 @@ function cancelSelection() {
 }
 
 .inline-plugin-selector__list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .inline-plugin-selector__toolbar {
-  display: flex;
   min-height: 34px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 8px;
+  gap: var(--astrbot-space-4);
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .inline-plugin-selector__search {
@@ -411,8 +407,8 @@ function cancelSelection() {
 
 .inline-plugin-selector__search :deep(.v-field__input) {
   min-height: 36px;
-  padding-top: 6px;
-  padding-bottom: 6px;
+  padding-top: var(--astrbot-space-1-5);
+  padding-bottom: var(--astrbot-space-1-5);
   font-size: 0.78rem;
 }
 
@@ -423,14 +419,11 @@ function cancelSelection() {
 }
 
 .inline-plugin-card {
-  display: flex;
   min-height: 76px;
-  align-items: center;
-  gap: 18px;
+  gap: var(--astrbot-space-4-5);
   padding: 13px 14px 13px 16px;
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   background: rgba(var(--v-theme-on-surface), 0.045);
-  cursor: pointer;
   transition: background-color 120ms ease;
 }
 
@@ -444,41 +437,30 @@ function cancelSelection() {
 }
 
 .inline-plugin-card__title-row {
-  display: flex;
   min-width: 0;
-  align-items: center;
-  gap: 8px;
 }
 
 .inline-plugin-card__title {
-  overflow: hidden;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 0.94rem;
   font-weight: 740;
   line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .inline-plugin-card__preset {
-  flex: 0 0 auto;
   padding: 2px 7px;
-  border-radius: 999px;
   background: rgba(var(--v-theme-primary), 0.1);
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
   font-size: 0.68rem;
   font-weight: 650;
   line-height: 1.45;
 }
 
 .inline-plugin-card__description {
-  overflow: hidden;
   margin-top: 5px;
   color: rgba(var(--v-theme-on-surface), 0.54);
   font-size: 0.76rem;
   line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .inline-plugin-card :deep(.v-selection-control) {
@@ -491,7 +473,7 @@ function cancelSelection() {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   color: rgba(var(--v-theme-on-surface), 0.5);
   font-size: 0.82rem;
 }
@@ -502,7 +484,7 @@ function cancelSelection() {
 
 @media (max-width: 600px) {
   .inline-plugin-selector__toolbar {
-    gap: 10px;
+    gap: var(--astrbot-space-2-5);
   }
 
   .inline-plugin-selector__search {

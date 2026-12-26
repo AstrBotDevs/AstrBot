@@ -151,7 +151,7 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .base-folder-card {
   height: 100%;
   cursor: pointer;
@@ -174,6 +174,6 @@ export default defineComponent({
 }
 
 .folder-icon {
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
 }
 </style>

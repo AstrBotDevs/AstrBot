@@ -1,5 +1,5 @@
 <template>
-  <div class="source-subtitle">
+  <div class="source-subtitle flex-wrap align-baseline">
     <span>{{ apiBase || 'N/A' }}</span>
     <a v-if="sponsor?.website_url" :href="sponsor.website_url" target="_blank" rel="noopener noreferrer">
       {{ tm('providerSources.website') }}<v-icon icon="mdi-open-in-new" size="13" />
@@ -20,12 +20,10 @@ defineProps<{
 }>()
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .source-subtitle {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 14px;
+  gap: var(--astrbot-space-1) var(--astrbot-space-3-5);
 }
 
 .source-subtitle > span {
@@ -36,8 +34,8 @@ defineProps<{
 .source-subtitle a {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  color: rgb(var(--v-theme-primary));
+  gap: var(--astrbot-space-1);
+  color: var(--astrbot-color-primary);
   text-decoration: none;
 }
 

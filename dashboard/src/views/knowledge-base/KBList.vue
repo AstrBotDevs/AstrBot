@@ -1,7 +1,7 @@
 <template>
-  <div class="kb-list-page">
-    <div v-if="loading && kbList.length === 0" class="loading-container">
-      <v-progress-circular indeterminate color="primary" size="64" />
+  <div class="w-100">
+    <div v-if="loading && kbList.length === 0" class="loading-container d-flex flex-column align-center justify-center">
+      <LoadingState />
       <p class="mt-4 text-medium-emphasis">{{ t('list.loading') }}</p>
     </div>
 
@@ -14,7 +14,7 @@
       </v-btn>
     </div>
 
-    <div v-else-if="kbList.length > 0" class="kb-list">
+    <div v-else-if="kbList.length > 0" class="d-flex flex-column ga-3">
       <OutlinedActionListItem
         v-for="kb in kbList"
         :key="kb.kb_id"
@@ -37,24 +37,24 @@
           </v-chip>
         </template>
 
-        <div v-if="!kb.init_error" class="kb-description text-body-2 text-medium-emphasis">
+        <div v-if="!kb.init_error" class="kb-description text-body-2 text-medium-emphasis overflow-hidden">
           {{ kb.description || t('list.noDescription') }}
         </div>
 
-        <div v-if="kb.init_error" class="kb-error-panel">
-            <div class="kb-error-title">
+        <div v-if="kb.init_error" class="kb-error-panel w-100 text-left">
+            <div class="kb-error-title d-flex align-center ga-2">
               <v-icon size="16" color="error">mdi-close-circle</v-icon>
               <span>{{ t('list.initError') }}</span>
             </div>
-            <div class="kb-error-detail" :title="kb.init_error">{{ kb.init_error }}</div>
+            <div class="kb-error-detail overflow-hidden" :title="kb.init_error">{{ kb.init_error }}</div>
         </div>
 
-        <div class="kb-stats" v-if="!kb.init_error">
-            <div class="stat-item">
+        <div class="kb-stats d-flex ga-4" v-if="!kb.init_error">
+            <div class="stat-item d-flex align-center">
               <v-icon size="small">mdi-file-document</v-icon>
               <span>{{ kb.doc_count || 0 }} {{ t('list.documents') }}</span>
             </div>
-            <div class="stat-item">
+            <div class="stat-item d-flex align-center">
               <v-icon size="small">mdi-text-box</v-icon>
               <span>{{ kb.chunk_count || 0 }} {{ t('list.chunks') }}</span>
             </div>
@@ -109,7 +109,7 @@
       </v-btn>
     </div>
 
-    <div class="kb-fab-stack">
+    <div class="kb-fab-stack align-center d-flex flex-column ga-4">
       <v-tooltip :text="t('list.refresh')" location="left">
         <template #activator="{ props }">
           <v-btn
@@ -243,6 +243,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { knowledgeApi, providerApi } from '@/api/v1'
@@ -470,16 +471,8 @@ onMounted(() => {
 })
 </script>
 
-<style scoped>
-.kb-list-page {
-  width: 100%;
-}
-
-.kb-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
+<style lang="scss" scoped>
+@use "@/styles/action-buttons" as actions;
 
 .kb-list-emoji {
   font-size: 1.25rem;
@@ -494,7 +487,7 @@ onMounted(() => {
   min-width: 32px;
   height: 32px;
   padding: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   font-size: 20px;
 }
 
@@ -502,32 +495,24 @@ onMounted(() => {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
-  overflow: hidden;
 }
 
 .kb-stats {
-  display: flex;
-  gap: 16px;
-  margin-top: 6px;
+  margin-top: var(--astrbot-space-1-5);
 }
 
 .kb-error-panel {
-  width: 100%;
-  text-align: left;
   background: rgba(var(--v-theme-error), 0.08);
   border: 1px solid rgba(var(--v-theme-error), 0.18);
   border-radius: 10px;
-  padding: 10px 12px;
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-3);
 }
 
 .kb-error-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   font-size: 0.8rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   color: rgb(var(--v-theme-error));
-  margin-bottom: 4px;
+  margin-bottom: var(--astrbot-space-1);
 }
 
 .kb-error-detail {
@@ -538,46 +523,24 @@ onMounted(() => {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .stat-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   font-size: 0.875rem;
-  color: rgba(var(--v-theme-on-surface), 0.62);
+  color: var(--astrbot-color-muted);
 }
 
 .list-action-icon-btn {
-  color: rgba(var(--v-theme-on-surface), 0.78);
-}
-
-.list-action-icon-btn:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08);
-  color: rgb(var(--v-theme-on-surface));
+  @include actions.list-icon;
 }
 
 .kb-fab-stack {
-  align-items: center;
-  bottom: 52px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  position: fixed;
-  right: 52px;
-  z-index: 10000;
+  @include actions.fab-position;
 }
 
 .kb-fab {
-  border-radius: 16px;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-}
-
-.kb-fab:hover {
-  box-shadow: 0 12px 20px rgba(var(--v-theme-primary), 0.4);
-  transform: translateY(-4px) scale(1.05);
+  @include actions.fab;
 }
 
 /* 空状态 */
@@ -592,10 +555,6 @@ onMounted(() => {
 
 /* 加载状态 */
 .loading-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
   min-height: 400px;
 }
 

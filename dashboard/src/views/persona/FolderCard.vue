@@ -50,24 +50,3 @@ export default defineComponent({
     }
 });
 </script>
-
-<style scoped>
-.folder-card {
-    cursor: pointer;
-    transition: all 0.2s ease;
-}
-
-.folder-card:hover {
-    transform: translateY(-2px);
-}
-
-.folder-card.drag-over {
-    background-color: rgba(var(--v-theme-primary), 0.15);
-    border: 2px dashed rgb(var(--v-theme-primary));
-    transform: scale(1.02);
-}
-
-.folder-info {
-    min-width: 0;
-}
-</style>

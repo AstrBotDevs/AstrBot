@@ -18,12 +18,7 @@
     >
       {{ platformError }}
     </v-alert>
-    <v-progress-linear
-      v-if="loading"
-      indeterminate
-      color="primary"
-      class="mb-4"
-    />
+    <LoadingState v-if="loading" />
     <template v-else-if="!loadError">
       <v-select
         v-if="configuredPlatforms.length"
@@ -68,6 +63,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { botApi, systemConfigApi } from '@/api/v1';
 import { useModuleI18n } from '@/i18n/composables';

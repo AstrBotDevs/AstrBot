@@ -49,7 +49,7 @@
           error
         }}</v-alert>
         <template v-if="view === 'list'">
-          <div class="mapping-list-toolbar">
+          <div class="mapping-list-toolbar d-flex align-center ga-3">
             <v-text-field
               v-model="search"
               :placeholder="tm('search')"
@@ -90,8 +90,15 @@
             "
             :no-data-text="tm('empty')"
             item-value="key"
-            class="mapping-table"
+            class="position-relative mapping-table"
           >
+            <template #loader />
+            <template v-if="!filteredRows.length" #loading>
+              <LoadingState />
+            </template>
+            <template v-else #top>
+              <LoadingState v-if="loading" variant="overlay" />
+            </template>
             <template #item.target="{ item }">
               <div class="py-3 mapping-target">
                 <div>{{ item.display_name || item.target }}</div>
@@ -158,7 +165,7 @@
           class="mapping-editor"
           :class="{ 'mapping-editor--split': view === 'target' }"
         >
-          <aside v-if="view === 'target'" class="mapping-picker">
+          <aside v-if="view === 'target'" class="mapping-picker d-flex flex-column">
             <UmoSelector
               :model-value="selectedUmos"
               multiple
@@ -283,7 +290,7 @@
               </v-btn-toggle>
               <p
                 v-if="!targets.length"
-                class="mapping-editor__empty text-medium-emphasis"
+                class="mapping-editor__empty text-medium-emphasis text-center"
               >
                 {{ tm("selectTargetsHint") }}
               </p>
@@ -397,6 +404,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, ref, watch } from "vue";
 import { configProfileApi, configRouteApi, sessionApi } from "@/api/v1";
 import UmoSelector from "@/components/shared/UmoSelector.vue";
@@ -675,17 +683,24 @@ watch(
 );
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+.v-btn-toggle .v-btn {
+  transition: all 0.3s ease !important;
+  opacity: 0.7;
+
+  &.v-btn--active {
+    opacity: 1;
+    font-weight: var(--astrbot-weight-semibold);
+  }
+}
+
 .mapping-card > .v-card-text {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
 }
 .mapping-list-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 20px;
+  margin-bottom: var(--astrbot-space-5);
 }
 .mapping-list-toolbar .v-text-field {
   max-width: 340px;
@@ -714,25 +729,23 @@ watch(
 .mapping-editor--split {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
-  gap: 24px;
+  gap: var(--astrbot-space-6);
   flex: 1;
   min-height: 0;
 }
 .mapping-picker {
-  display: flex;
-  flex-direction: column;
   min-height: 0;
   border-right: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  padding-right: 20px;
+  padding-right: var(--astrbot-space-5);
 }
 .mapping-picker__selected {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  margin-top: 16px;
+  margin-top: var(--astrbot-space-4);
 }
 .mapping-picker__selected :deep(.v-list-item) {
-  padding: 10px 0;
+  padding: var(--astrbot-space-2-5) 0;
 }
 .mapping-picker__selected :deep(.v-list-item-title) {
   overflow: hidden;
@@ -747,7 +760,6 @@ watch(
 }
 .mapping-editor__empty {
   padding: 40px 0;
-  text-align: center;
 }
 .mapping-profile {
   max-width: 600px;

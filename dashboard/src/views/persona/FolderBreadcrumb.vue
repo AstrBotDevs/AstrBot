@@ -46,18 +46,3 @@ export default defineComponent({
     }
 });
 </script>
-
-<style scoped>
-.folder-breadcrumb {
-    font-size: 14px;
-}
-
-.breadcrumb-link {
-    cursor: pointer;
-    transition: color 0.2s;
-}
-
-.breadcrumb-link:hover {
-    color: rgb(var(--v-theme-primary));
-}
-</style>

@@ -17,7 +17,7 @@ import ThinkingIndicator from "@/components/chat/ThinkingIndicator.vue";
 defineProps<{ loading?: boolean }>();
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .message-content-transition {
   display: grid;
 }
@@ -30,7 +30,7 @@ defineProps<{ loading?: boolean }>();
 }
 
 .loading-message {
-  margin: 6px 0;
+  margin: var(--astrbot-space-1-5) 0;
 }
 
 .message-crossfade-enter-active,

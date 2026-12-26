@@ -1,21 +1,17 @@
 <script setup lang="ts">
 import AuthLogin from '../authForms/AuthLogin.vue';
-import LanguageSwitcher from '@/components/shared/LanguageSwitcher.vue';
+import AuthAppearanceControls from './AuthAppearanceControls.vue';
 import { computed, onMounted, ref } from 'vue';
 import { useAuthStore } from '@/stores/auth';
 import { useRouter } from 'vue-router';
-import { useCustomizerStore } from "@/stores/customizer";
 import { useModuleI18n } from '@/i18n/composables';
-import { useTheme } from 'vuetify';
 import { authApi, publicApi, type PublicVersionData } from '@/api/v1';
 import { getPluginInstallReturnUrl } from '@/utils/pluginInstallLink.mjs';
 
 const cardVisible = ref(false);
 const router = useRouter();
 const authStore = useAuthStore();
-const customizer = useCustomizerStore();
 const { tm: t } = useModuleI18n('features/auth');
-const theme = useTheme();
 const authLoginRef = ref<InstanceType<typeof AuthLogin> | null>(null);
 const publicVersions = ref<PublicVersionData | null>(null);
 const versionDialogVisible = ref(false);
@@ -27,23 +23,6 @@ const logoTitle = computed(() => {
     return t('logo.totpTitle');
   }
   return t('logo.title');
-});
-
-const themeOptions = [
-  { mode: 'light'  as const, icon: 'mdi-white-balance-sunny', labelKey: 'theme.light'  },
-  { mode: 'dark'   as const, icon: 'mdi-weather-night',       labelKey: 'theme.dark'   },
-  { mode: 'system' as const, icon: 'mdi-sync',                labelKey: 'theme.system' },
-] as const;
-
-function setThemeMode(mode: 'light' | 'dark' | 'system') {
-  customizer.SET_THEME_MODE(mode);
-  theme.global.name.value = customizer.uiTheme;
-}
-
-const currentThemeIcon = computed(() => {
-  if (customizer.themeMode === 'dark') return 'mdi-weather-night';
-  if (customizer.themeMode === 'system') return 'mdi-sync';
-  return 'mdi-white-balance-sunny';
 });
 
 const versionValues = computed(() => {
@@ -163,74 +142,21 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="login-page-container">
+  <div class="login-page-container d-flex align-center justify-center position-relative overflow-hidden">
     <v-card class="login-card" elevation="1">
       <v-card-title>
         <div class="d-flex justify-space-between align-center w-100">
           <img width="80" src="/favicon.svg" alt="AstrBot Logo">
-          <div class="d-flex align-center gap-1">
-            <LanguageSwitcher />
-            <v-divider vertical class="mx-1"
-              style="height: 24px !important; opacity: 0.9 !important; align-self: center !important; border-color: rgba(var(--v-theme-primary), 0.45) !important;"></v-divider>
-
-            <!-- 主题切换下拉菜单 -->
-            <v-menu
-              open-on-click
-              location="bottom center"
-              offset="6"
-            >
-              <template v-slot:activator="{ props: themeMenuProps }">
-                <v-btn
-                  v-bind="themeMenuProps"
-                  class="theme-toggle-btn"
-                  icon
-                  variant="text"
-                  size="small"
-                >
-                  <v-icon size="18" :color="'rgb(var(--v-theme-primary))'">
-                    {{ currentThemeIcon }}
-                  </v-icon>
-                  <v-tooltip activator="parent" location="top">
-                    {{ t('theme.title') }}
-                  </v-tooltip>
-                </v-btn>
-              </template>
-
-              <v-card
-                class="styled-menu-card"
-                style="min-width: 150px"
-                elevation="8"
-                rounded="lg"
-              >
-                <v-list density="compact" class="styled-menu-list pa-1">
-                  <v-list-item
-                    v-for="option in themeOptions"
-                    :key="option.mode"
-                    @click="setThemeMode(option.mode)"
-                    :class="{
-                      'styled-menu-item-active': customizer.themeMode === option.mode,
-                    }"
-                    class="styled-menu-item"
-                    rounded="md"
-                  >
-                    <template v-slot:prepend>
-                      <v-icon size="16" style="margin-right: 8px; opacity: 0.85;">{{ option.icon }}</v-icon>
-                    </template>
-                    <v-list-item-title>{{ t(option.labelKey) }}</v-list-item-title>
-                  </v-list-item>
-                </v-list>
-              </v-card>
-            </v-menu>
-          </div>
+          <AuthAppearanceControls />
         </div>
         <div class="ml-2" style="font-size: 26px;">{{ logoTitle }}</div>
-        <div v-if="authLoginRef?.stage !== 'totp' && authLoginRef?.stage !== 'recovery'" class="mt-2 ml-2" style="font-size: 14px; color: grey;">{{ t('logo.subtitle') }}</div>
+        <div v-if="authLoginRef?.stage !== 'totp' && authLoginRef?.stage !== 'recovery'" class="mt-2 ml-2" style="font-size: var(--astrbot-font-size-body); color: grey;">{{ t('logo.subtitle') }}</div>
       </v-card-title>
       <v-card-text>
         <AuthLogin ref="authLoginRef" />
       </v-card-text>
-      <div v-if="versionItems.length" class="login-version-info">
-        <span v-for="item in versionItems" :key="item.key" class="login-version-item">
+      <div v-if="versionItems.length" class="login-version-info d-flex flex-wrap align-center justify-center text-center">
+        <span v-for="item in versionItems" :key="item.key" class="login-version-item text-truncate">
           <span class="login-version-label">{{ item.label }}</span>
           <span class="login-version-value">{{ item.value }}</span>
         </span>
@@ -252,7 +178,7 @@ onMounted(async () => {
     </v-card>
     <v-dialog v-model="versionDialogVisible" max-width="460">
       <v-card class="version-dialog-card">
-        <v-card-title class="text-h3 pa-4 pb-0 pl-6 version-dialog-title">
+        <v-card-title class="text-h3 pa-4 pb-0 pl-6 version-dialog-title d-flex align-center">
           <v-icon size="20" color="warning">mdi-alert-circle-outline</v-icon>
           <span>{{ t('versions.dialogTitle') }}</span>
         </v-card-title>
@@ -286,45 +212,32 @@ onMounted(async () => {
   </div>
 </template>
 
-<style lang="scss">
+<style lang="scss" scoped>
 .login-page-container {
   background-color: rgb(var(--v-theme-containerBg));
-  position: relative;
   width: 100vw;
   height: 100vh;
-  overflow: hidden;
-  display: flex;
-  justify-content: center;
-  align-items: center;
 }
 
 .login-card {
   width: 400px;
-  padding: 8px;
+  padding: var(--astrbot-space-2);
 }
 
 .login-version-info {
-  align-items: center;
   color: rgba(var(--v-theme-on-surface), 0.56);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  justify-content: center;
+  gap: var(--astrbot-space-1) var(--astrbot-space-2);
   line-height: 1.45;
-  padding: 0 14px 10px;
-  text-align: center;
-  font-size: 12px;
+  padding: 0 var(--astrbot-space-3-5) var(--astrbot-space-2-5);
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .login-version-item {
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .login-version-label {
-  margin-right: 4px;
+  margin-right: var(--astrbot-space-1);
 }
 
 .version-help-btn {
@@ -333,33 +246,31 @@ onMounted(async () => {
 }
 
 .version-dialog-card {
-  border-radius: 8px !important;
+  border-radius: var(--astrbot-radius-md) !important;
 }
 
 .version-dialog-title {
-  align-items: center;
-  display: flex;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .version-dialog-content {
-  padding-top: 4px !important;
+  padding-top: var(--astrbot-space-1) !important;
 }
 
 .version-warning-block + .version-warning-block {
-  margin-top: 14px;
+  margin-top: var(--astrbot-space-3-5);
 }
 
 .version-warning-title {
   color: rgba(var(--v-theme-on-surface), 0.88);
-  font-size: 14px;
-  font-weight: 600;
-  margin-bottom: 6px;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
+  margin-bottom: var(--astrbot-space-1-5);
 }
 
 .version-warning-message {
   color: rgba(var(--v-theme-on-surface), 0.68);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.65;
 }
 

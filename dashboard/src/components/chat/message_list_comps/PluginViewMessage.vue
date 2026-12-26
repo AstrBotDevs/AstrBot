@@ -2,7 +2,7 @@
   <button
     v-if="inWorkbench"
     type="button"
-    class="workbench-link"
+    class="workbench-link d-inline-flex align-center ga-2 rounded-control text-start cursor-pointer"
     @click="workbench?.open(part, action)"
   >
     <PanelsTopLeft :size="17" :stroke-width="1.6" />
@@ -45,27 +45,21 @@ onMounted(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .workbench-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
   max-width: calc(100% - 8px);
-  margin: 8px 0;
-  margin-inline-end: 8px;
-  padding: 8px 10px;
+  margin: var(--astrbot-space-2) 0;
+  margin-inline-end: var(--astrbot-space-2);
+  padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
-  border-radius: var(--astrbot-radius-control);
   background: transparent;
   color: inherit;
-  text-align: start;
-  cursor: pointer;
 }
 .workbench-link:hover {
   background: rgba(var(--v-theme-on-surface), 0.04);
 }
 .workbench-link:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 3px;
 }
 .workbench-link-copy {
@@ -74,14 +68,14 @@ onMounted(() => {
   min-width: 0;
 }
 .workbench-link-copy strong {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-medium);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .workbench-link-copy span {
-  font-size: 11px;
+  font-size: var(--astrbot-font-size-xs);
   opacity: 0.6;
 }
 </style>

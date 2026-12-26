@@ -1,5 +1,5 @@
 <template>
-  <div class="template-list-editor">
+  <div class="w-100">
     <div class="top-bar d-flex align-center justify-end mb-3">
       <v-menu transition="fade-transition">
         <template #activator="{ props: menuProps }">
@@ -76,12 +76,12 @@
           <div v-if="!getTemplate(entry)" class="px-4 py-2">
             <v-alert type="error" variant="tonal" density="compact">{{ t('core.common.templateList.missingTemplate') || '找不到对应模板，请删除后重新添加。' }}</v-alert>
           </div>
-          <div v-else class="template-entry-body">
+          <div v-else class="mt-1">
             <template v-for="(itemMeta, itemKey, metaIndex) in getTemplate(entry).items" :key="itemKey">
               <!-- Nested Object -->
               <div
                 v-if="itemMeta?.type === 'object' && !itemMeta?.invisible && shouldShowItem(itemMeta, entry)"
-                class="nested-container mx-4"
+                class="nested-container mx-4 rounded-md"
               >
                 <div class="config-section mb-2">
                   <v-list-item-title class="config-title">
@@ -433,10 +433,8 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
 }
 </script>
 
-<style scoped>
-.template-list-editor {
-  width: 100%;
-}
+<style lang="scss" scoped>
+@use "@/styles/config-fields" as config;
 
 .entry-header {
   cursor: pointer;
@@ -448,59 +446,28 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
 }
 
 .top-bar {
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .config-section {
-  margin-bottom: 12px;
+  margin-bottom: var(--astrbot-space-3);
 }
 
 .config-title {
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   font-size: 1rem;
-  color: var(--v-theme-primaryText);
+  color: var(--astrbot-color-text);
 }
 
 .config-hint {
-  font-size: 0.75rem;
-  color: var(--v-theme-secondaryText);
-  margin-top: 2px;
+  @include config.hint;
 }
 
-.template-entry-body {
-  margin-top: 4px;
-}
-
-.config-row {
-  margin: 0;
-  align-items: center;
-  padding: 4px 8px;
-  border-radius: 4px;
-}
-
-.config-row:hover {
-  background-color: rgba(0, 0, 0, 0.03);
-}
-
-.property-info {
-  padding: 0;
-}
-
-.property-name {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--v-theme-primaryText);
-}
-
-.property-hint {
-  font-size: 0.75rem;
-  color: var(--v-theme-secondaryText);
-  margin-top: 2px;
-}
+@include config.field-row;
 
 .entry-display-text {
-  color: var(--v-theme-primary);
-  font-weight: 500;
+  color: var(--astrbot-color-primary);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .property-key {
@@ -509,31 +476,20 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
   font-weight: normal;
 }
 
-.config-input {
-  padding: 4px 8px;
-}
-
 .config-field {
   margin-bottom: 0;
 }
 
 .config-divider {
   border-color: rgba(0, 0, 0, 0.05);
-  margin: 0px 16px;
+  margin: 0 var(--astrbot-space-4);
 }
 
 .nested-container {
   border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: 8px;
-  padding: 12px;
-  margin: 12px 0;
+  padding: var(--astrbot-space-3);
+  margin: var(--astrbot-space-3) 0;
   background-color: rgba(0, 0, 0, 0.02);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-}
-
-.editor-container {
-  position: relative;
-  display: flex;
-  width: 100%;
+  box-shadow: var(--astrbot-shadow-sm);
 }
 </style>

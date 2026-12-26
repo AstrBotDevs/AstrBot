@@ -1,13 +1,13 @@
 <template>
   <section class="ai-config-panel">
-    <header class="ai-config-panel__header">
+    <header class="ai-config-panel__header d-flex justify-space-between">
       <div class="ai-config-panel__heading">
-        <h2 class="ai-config-panel__title">{{ tm('aiSettings.title') }}</h2>
+        <h2 class="ai-config-panel__title ma-0">{{ tm('aiSettings.title') }}</h2>
         <p class="ai-config-panel__subtitle">{{ currentRunner.summary }}</p>
       </div>
 
-      <div class="ai-config-panel__actions">
-        <label class="ai-enable-control">
+      <div class="ai-config-panel__actions d-flex align-center ga-1 flex-0-0">
+        <label class="ai-enable-control d-flex align-center cursor-pointer">
           <v-switch
             v-model="aiEnabled"
             color="primary"
@@ -42,9 +42,9 @@
 
     <template v-if="aiEnabled">
       <section class="ai-config-panel__section">
-        <div class="ai-config-panel__section-heading">
+        <div class="ai-config-panel__section-heading d-flex align-start justify-space-between">
           <div>
-            <h3 class="ai-config-panel__section-title">
+            <h3 class="ai-config-panel__section-title d-flex align-center ma-0">
               <span>{{ runnerSettingsTitle }}</span>
               <AstrBotLogo
                 v-if="runnerType === 'astrbot'"
@@ -58,12 +58,12 @@
         </div>
 
         <template v-if="runnerType === 'astrbot'">
-          <div class="ai-config-tabs" role="tablist" :aria-label="runnerSettingsTitle">
+          <div class="ai-config-tabs d-flex align-center ga-1 overflow-x-auto" role="tablist" :aria-label="runnerSettingsTitle">
             <button
               v-for="item in localTabs"
               :key="item.value"
               type="button"
-              class="ai-config-tabs__item"
+              class="ai-config-tabs__item flex-0-0 rounded-control cursor-pointer"
               :class="{ 'ai-config-tabs__item--active': activeLocalTab === item.value }"
               role="tab"
               :aria-selected="activeLocalTab === item.value"
@@ -96,10 +96,10 @@
         </div>
       </section>
 
-      <section v-if="commonGroups.length" class="ai-config-panel__section ai-config-panel__section--common">
-        <div class="ai-config-panel__section-heading">
+      <section v-if="commonGroups.length" class="ai-config-panel__section ai-config-panel__section--common mt-8 pt-7">
+        <div class="ai-config-panel__section-heading d-flex align-start justify-space-between">
           <div>
-            <h3 class="ai-config-panel__section-title">{{ tm('aiSettings.common.title') }}</h3>
+            <h3 class="ai-config-panel__section-title d-flex align-center ma-0">{{ tm('aiSettings.common.title') }}</h3>
             <p class="ai-config-panel__section-subtitle">
               {{ tm('aiSettings.common.subtitle') }}
             </p>
@@ -119,7 +119,7 @@
       </section>
     </template>
 
-    <div v-else class="ai-disabled-state">
+    <div v-else class="ai-disabled-state d-flex align-center rounded-card">
       <v-icon size="30">mdi-robot-off-outline</v-icon>
       <div>
         <div class="ai-disabled-state__title">{{ tm('aiSettings.disabled.title') }}</div>
@@ -137,12 +137,12 @@
             {{ tm('aiSettings.runnerDialog.subtitle') }}
           </p>
 
-          <div class="runner-option-list" role="radiogroup">
+          <div class="runner-option-list overflow-hidden rounded-card" role="radiogroup">
             <button
               v-for="runner in runnerOptions"
               :key="runner.value"
               type="button"
-              class="runner-option"
+              class="runner-option d-flex align-center justify-space-between w-100 text-left"
               :class="{ 'runner-option--active': pendingRunnerType === runner.value }"
               role="radio"
               :aria-checked="pendingRunnerType === runner.value"
@@ -197,7 +197,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue';
-import AstrBotLogo from '@/components/chat/ChatUILogo.vue';
+import AstrBotLogo from '@/components/shared/AstrBotLogo.vue';
 import AstrBotConfigV4 from '@/components/shared/AstrBotConfigV4.vue';
 import StyledMenu from '@/components/shared/StyledMenu.vue';
 import { useModuleI18n } from '@/i18n/composables';
@@ -398,16 +398,16 @@ function confirmRunnerChange() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "@/styles/config-fields" as config;
+
 .ai-config-panel {
   min-width: 0;
 }
 
 .ai-config-panel__header {
-  display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
+  gap: var(--astrbot-space-5);
   margin-bottom: 30px;
 }
 
@@ -416,33 +416,15 @@ function confirmRunnerChange() {
 }
 
 .ai-config-panel__title {
-  margin: 0;
-  color: rgb(var(--v-theme-on-surface));
-  font-size: 1.34rem;
-  font-weight: 780;
-  letter-spacing: 0;
-  line-height: 1.25;
+  @include config.section-title;
 }
 
 .ai-config-panel__subtitle,
 .ai-config-panel__section-subtitle {
   margin: 5px 0 0;
-  color: rgba(var(--v-theme-on-surface), 0.62);
+  color: var(--astrbot-color-muted);
   font-size: 0.78rem;
   line-height: 1.45;
-}
-
-.ai-config-panel__actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-}
-
-.ai-enable-control {
-  display: flex;
-  align-items: center;
-  cursor: pointer;
 }
 
 .ai-enable-control :deep(.v-switch) {
@@ -454,25 +436,17 @@ function confirmRunnerChange() {
 }
 
 .ai-config-panel__section--common {
-  margin-top: 32px;
-  padding-top: 28px;
   border-top: 1px solid rgba(17, 24, 39, 0.09);
 }
 
 .ai-config-panel__section-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 12px;
+  gap: var(--astrbot-space-4);
+  margin-bottom: var(--astrbot-space-3);
 }
 
 .ai-config-panel__section-title {
-  display: flex;
-  align-items: center;
   gap: 7px;
-  margin: 0;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 1.04rem;
   font-weight: 760;
   line-height: 1.32;
@@ -485,54 +459,44 @@ function confirmRunnerChange() {
 }
 
 .ai-config-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-bottom: 14px;
-  overflow-x: auto;
+  margin-bottom: var(--astrbot-space-3-5);
 }
 
 .ai-config-tabs__item {
-  flex: 0 0 auto;
   min-height: 30px;
   padding: 5px 12px;
   border: 0;
-  border-radius: var(--astrbot-radius-control);
   background: transparent;
-  color: rgba(var(--v-theme-on-surface), 0.58);
-  cursor: pointer;
+  color: var(--astrbot-color-subtle);
   font: inherit;
   font-size: 0.78rem;
   font-weight: 650;
 }
 
 .ai-config-tabs__item:hover {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   background: rgba(var(--v-theme-on-surface), 0.045);
 }
 
 .ai-config-tabs__item--active {
-  color: rgb(var(--v-theme-on-surface));
-  background: rgba(var(--v-theme-on-surface), 0.08);
+  color: var(--astrbot-color-on-surface);
+  background: var(--astrbot-color-active);
   font-weight: 740;
 }
 
 .ai-disabled-state {
-  display: flex;
-  align-items: center;
-  gap: 14px;
+  gap: var(--astrbot-space-3-5);
   min-height: 88px;
-  padding: 16px 18px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-4-5);
   border: 1px solid rgba(17, 24, 39, 0.13);
-  border-radius: var(--astrbot-radius-card);
   color: rgba(var(--v-theme-on-surface), 0.5);
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
 }
 
 .ai-disabled-state__title {
   color: rgba(var(--v-theme-on-surface), 0.78);
   font-size: 0.88rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
 }
 
 .ai-disabled-state__subtitle {
@@ -546,24 +510,18 @@ function confirmRunnerChange() {
 }
 
 .runner-dialog-description {
-  margin: 0 0 16px;
+  margin: 0 0 var(--astrbot-space-4);
   color: rgba(var(--v-theme-on-surface), 0.64);
   font-size: 0.84rem;
   line-height: 1.5;
 }
 
 .runner-option-list {
-  overflow: hidden;
   border: 1px solid rgba(17, 24, 39, 0.13);
-  border-radius: var(--astrbot-radius-card);
 }
 
 .runner-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  width: 100%;
+  gap: var(--astrbot-space-4);
   min-height: 64px;
   padding: 11px 14px;
   border: 0;
@@ -572,7 +530,6 @@ function confirmRunnerChange() {
   color: inherit;
   cursor: pointer;
   font: inherit;
-  text-align: left;
 }
 
 .runner-option:last-child {
@@ -589,14 +546,14 @@ function confirmRunnerChange() {
 }
 
 .runner-option__title {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 0.86rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
 }
 
 .runner-option__description {
   margin-top: 3px;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
   font-size: 0.76rem;
   line-height: 1.4;
 }
@@ -606,24 +563,24 @@ function confirmRunnerChange() {
 }
 
 .runner-dialog-acknowledgement {
-  margin-top: 14px;
+  margin-top: var(--astrbot-space-3-5);
 }
 
 .runner-dialog-acknowledgement__label {
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
   font-size: 0.76rem;
   line-height: 1.45;
 }
 
 .runner-dialog-acknowledgement__label strong {
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
 }
 
 @media (max-width: 600px) {
   .ai-config-panel__header {
     align-items: stretch;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--astrbot-space-3-5);
   }
 
   .ai-config-panel__actions {

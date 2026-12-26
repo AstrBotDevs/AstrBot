@@ -1,5 +1,5 @@
 <template>
-  <div class="persona-page">
+  <div class="persona-page w-100">
     <v-container fluid class="pa-0">
       <PersonaManager />
     </v-container>
@@ -17,17 +17,16 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .persona-page {
   margin: 0 auto;
   max-width: 1200px;
-  padding: 24px;
-  width: 100%;
+  padding: var(--astrbot-space-6);
 }
 
 @media (max-width: 768px) {
   .persona-page {
-    padding: 16px;
+    padding: var(--astrbot-space-4);
   }
 }
 </style>

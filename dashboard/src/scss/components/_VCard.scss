@@ -14,7 +14,7 @@
   width: 100%;
   overflow: visible;
   &.withbg {
-    background-color: rgb(var(--v-theme-background));
+    background-color: var(--astrbot-color-background);
   }
   &.overflow-hidden {
     overflow: hidden;
@@ -23,4 +23,16 @@
 
 .v-card-item {
   padding: $card-item-spacer-xy;
+}
+
+@media (max-width: 600px) {
+  :where(.dashboard-layout, .v-overlay) {
+    .v-card-title {
+      padding: var(--astrbot-space-3) var(--astrbot-space-4);
+    }
+
+    .v-card-text {
+      padding: var(--astrbot-space-4);
+    }
+  }
 }

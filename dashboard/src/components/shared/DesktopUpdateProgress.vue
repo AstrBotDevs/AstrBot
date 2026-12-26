@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed } from "vue";
 import { useI18n } from "@/i18n/composables";
 
@@ -46,9 +47,10 @@ const transfer = computed(() => {
 <template>
   <div class="mt-3">
     <div class="text-caption mb-2" role="status">{{ status }}</div>
+    <LoadingState v-if="percentage === null" :label="status" />
     <v-progress-linear
-      :model-value="percentage ?? 0"
-      :indeterminate="percentage === null"
+      v-else
+      :model-value="percentage"
       :aria-label="status"
       color="primary"
       height="6"

@@ -1,6 +1,6 @@
 <template>
-  <div class="guide-welcome">
-    <div class="welcome-logo" aria-hidden="true">
+  <div class="guide-welcome d-flex flex-column align-center justify-center ga-4 w-100">
+    <div class="welcome-logo flex-shrink-0 position-relative" aria-hidden="true">
       <svg class="welcome-star welcome-star--large" width="72" height="72" viewBox="0 0 512 512">
         <path class="welcome-trail" d="M204 278 L-180 670 L218 290 Z" />
         <g transform="translate(0.8 32.9)">
@@ -16,7 +16,7 @@
     </div>
     <h2 ref="heading" tabindex="-1">{{ tm('guide.welcomeTitle') }}</h2>
     <p class="text-body-1 text-medium-emphasis">{{ tm('guide.welcomeHint') }}</p>
-    <canvas ref="canvas" class="welcome-confetti" aria-hidden="true" />
+    <canvas ref="canvas" class="welcome-confetti w-100 h-100" aria-hidden="true" />
   </div>
 </template>
 
@@ -45,12 +45,12 @@ onMounted(() => {
 onBeforeUnmount(() => celebrate?.reset());
 </script>
 
-<style scoped>
-.guide-welcome { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; width: 100%; min-height: 240px; padding: 32px 16px 20px; text-align: center; overflow-wrap: anywhere; overflow: clip; }
-.guide-welcome h2 { font-size: 28px; line-height: 1.4; font-weight: 600; letter-spacing: 0; }
-.guide-welcome h2:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 6px; }
+<style lang="scss" scoped>
+.guide-welcome { min-height: 240px; padding: 32px 16px 20px; text-align: center; overflow-wrap: anywhere; overflow: clip; }
+.guide-welcome h2 { font-size: 28px; line-height: 1.4; font-weight: var(--astrbot-weight-semibold); letter-spacing: 0; }
+.guide-welcome h2:focus-visible { outline: 2px solid var(--astrbot-color-primary); outline-offset: 6px; }
 .guide-welcome h2, .guide-welcome p { animation: welcome-copy-in .35s ease-out .65s both; }
-.welcome-logo { position: relative; flex-shrink: 0; width: 72px; height: 72px; --flight-distance: clamp(96px, 18vw, 220px); }
+.welcome-logo { width: 72px; height: 72px; --flight-distance: clamp(96px, 18vw, 220px); }
 .welcome-star { position: absolute; inset: 0; overflow: visible; fill: #2f86bd; pointer-events: none; animation: welcome-star-arrive 1.3s cubic-bezier(.2, .7, .25, 1) both; }
 .welcome-star--large { --arc-pivot: calc(-1 * var(--flight-distance)); --entry-spin: -210deg; transform-origin: 30px 40px; }
 .welcome-star--small { --arc-pivot: var(--flight-distance); --entry-spin: 150deg; transform-origin: 55px 18px; animation-delay: 140ms; }
@@ -73,5 +73,5 @@ onBeforeUnmount(() => celebrate?.reset());
 @media (prefers-reduced-motion: reduce) {
   .welcome-star, .welcome-trail, .guide-welcome h2, .guide-welcome p { animation: none; }
 }
-.welcome-confetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 20; }
+.welcome-confetti { position: fixed; inset: 0; pointer-events: none; z-index: 20; }
 </style>

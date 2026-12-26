@@ -1,7 +1,7 @@
 <template>
   <div class="documents-tab">
     <!-- 操作栏 -->
-    <div class="action-bar mb-4">
+    <div class="action-bar mb-4 d-flex flex-wrap justify-space-between">
       <v-btn prepend-icon="mdi-upload" color="primary" variant="outlined" @click="showUploadDialog = true">
         {{ t('documents.upload') }}
       </v-btn>
@@ -11,12 +11,19 @@
 
     <!-- 文档列表 -->
     <v-card variant="outlined">
-      <v-data-table-server :headers="headers" :items="documents" :loading="loading"
+      <v-data-table-server class="position-relative" :headers="headers" :items="documents" :loading="loading"
         :items-per-page-options="[10, 25, 50, 100]"
         :items-per-page="pageSize" :page="page" :items-length="total"
         @update:page="onPageChange" @update:items-per-page="onItemsPerPageChange">
+        <template #loader />
+        <template v-if="!documents.length" #loading>
+          <LoadingState />
+        </template>
+        <template v-else #top>
+          <LoadingState v-if="loading" variant="overlay" />
+        </template>
         <template #item.doc_name="{ item }">
-          <div class="d-flex align-center gap-2">
+          <div class="d-flex align-center ga-2">
             <v-icon :color="getFileColor(item.file_type)" class="mr-2">
               {{ getFileIcon(item.file_type) }}
             </v-icon>
@@ -81,7 +88,7 @@
             <!-- 文件上传 -->
             <v-window-item value="file">
               <!-- 文件选择 -->
-              <div class="upload-dropzone" :class="{ 'dragover': isDragging }" @drop.prevent="handleDrop"
+              <div class="upload-dropzone text-center cursor-pointer" :class="{ 'dragover': isDragging }" @drop.prevent="handleDrop"
                 @dragover.prevent="isDragging = true" @dragleave="isDragging = false" @click="fileInput?.click()">
                 <v-icon size="64" color="primary">mdi-cloud-upload</v-icon>
                 <p class="mt-4 text-h6">{{ t('upload.dropzone') }}</p>
@@ -96,11 +103,11 @@
                   <span class="text-subtitle-2">已选择 {{ selectedFiles.length }} 个文件</span>
                   <v-btn variant="text" size="small" @click="selectedFiles = []">清空</v-btn>
                 </div>
-                <div class="files-list">
+                <div class="files-list overflow-y-auto">
                   <div v-for="(file, index) in selectedFiles" :key="index"
                     class="file-item pa-3 mb-2 rounded bg-surface-variant">
                     <div class="d-flex align-center justify-space-between">
-                      <div class="d-flex align-center gap-2">
+                      <div class="d-flex align-center ga-2">
                         <v-icon>{{ getFileIcon(file.name) }}</v-icon>
                         <div>
                           <div class="font-weight-medium">{{ file.name }}</div>
@@ -237,6 +244,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue'
 import TavilyKeyDialog from './TavilyKeyDialog.vue'
 import { ref, watch, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
@@ -831,7 +839,7 @@ onUnmounted(() => {
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .documents-tab {
   animation: fadeIn 0.3s ease;
 }
@@ -847,33 +855,27 @@ onUnmounted(() => {
 }
 
 .action-bar {
-  display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
+  gap: var(--astrbot-space-4);
 }
 
 .upload-dropzone {
   border: 2px dashed rgba(var(--v-theme-primary), 0.3);
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   padding: 48px 24px;
-  text-align: center;
-  cursor: pointer;
   transition: all 0.3s ease;
   background: rgba(var(--v-theme-surface-variant), 0.3);
 }
 
 .upload-dropzone:hover,
 .upload-dropzone.dragover {
-  border-color: rgb(var(--v-theme-primary));
+  border-color: var(--astrbot-color-primary);
   background: rgba(var(--v-theme-primary), 0.05);
   transform: scale(1.02);
 }
 
 .files-list {
   max-height: 300px;
-  overflow-y: auto;
 }
 
 .file-item {

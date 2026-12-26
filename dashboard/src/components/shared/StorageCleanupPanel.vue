@@ -1,6 +1,6 @@
 <template>
     <div class="storage-cleanup-panel">
-        <div class="storage-cleanup-card">
+        <div class="storage-cleanup-card overflow-hidden">
             <div class="storage-cleanup-row">
                 <div class="storage-cleanup-info">
                     <div class="storage-cleanup-title">{{ tm('system.cleanup.title') }}</div>
@@ -8,7 +8,7 @@
                         {{ tm('system.cleanup.panel.subtitle', { size: formatBytes(storageStatus.total_bytes || 0) }) }}
                     </div>
                 </div>
-                <div class="storage-cleanup-control">
+                <div class="storage-cleanup-control d-flex flex-wrap ga-2 align-center">
                     <v-chip size="small" variant="tonal" class="storage-cleanup-chip">
                         {{ formatBytes(storageStatus.total_bytes || 0) }}
                     </v-chip>
@@ -184,48 +184,43 @@ onMounted(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .storage-cleanup-panel {
     margin: 0;
 }
 
 .storage-cleanup-card {
-    overflow: hidden;
     border: 1px solid var(--settings-border, rgba(17, 24, 39, 0.13));
     border-radius: var(--astrbot-radius-card);
-    background: rgb(var(--v-theme-surface));
+    background: var(--astrbot-color-surface);
     box-shadow: none;
 }
 
 .storage-cleanup-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(220px, 38%);
-    gap: 18px;
+    gap: var(--astrbot-space-4-5);
     align-items: center;
     min-height: 60px;
-    padding: 12px 16px;
+    padding: var(--astrbot-space-3) var(--astrbot-space-4);
 }
 
 .storage-cleanup-title {
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font-size: 0.88rem;
-    font-weight: 700;
+    font-weight: var(--astrbot-weight-bold);
     letter-spacing: 0;
     line-height: 1.4;
 }
 
 .storage-cleanup-hint {
-    margin-top: 4px;
+    margin-top: var(--astrbot-space-1);
     color: rgba(var(--v-theme-on-surface), 0.76);
     font-size: 0.78rem;
     line-height: 1.45;
 }
 
 .storage-cleanup-control {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    align-items: center;
     justify-content: flex-end;
     min-width: 0;
     justify-self: end;
@@ -238,7 +233,7 @@ onMounted(() => {
 
 .storage-cleanup-chip,
 .storage-cleanup-action {
-    background: rgba(var(--v-theme-on-surface), 0.06) !important;
+    background: var(--astrbot-color-hover) !important;
     color: rgba(var(--v-theme-on-surface), 0.72) !important;
 }
 
@@ -246,7 +241,7 @@ onMounted(() => {
     .storage-cleanup-row {
         grid-template-columns: 1fr;
         align-items: stretch;
-        padding: 14px 16px;
+        padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
     }
 
     .storage-cleanup-control {

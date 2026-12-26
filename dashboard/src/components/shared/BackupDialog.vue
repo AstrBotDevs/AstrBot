@@ -29,7 +29,7 @@
                         <div v-if="exportStatus === 'idle'" class="text-center py-8">
                             <v-icon size="64" color="primary" class="mb-4">mdi-cloud-upload</v-icon>
                             <h3 class="mb-4">{{ t('features.settings.backup.export.title') }}</h3>
-                            <p class="mb-4 text-grey">{{ t('features.settings.backup.export.description') }}</p>
+                            <p class="mb-4 text-medium-emphasis">{{ t('features.settings.backup.export.description') }}</p>
                             <v-alert type="info" variant="tonal" class="mb-4 text-left">
                                 <template v-slot:prepend>
                                     <v-icon>mdi-information</v-icon>
@@ -43,10 +43,10 @@
                         </div>
 
                         <div v-else-if="exportStatus === 'processing'" class="text-center py-8">
-                            <v-progress-circular indeterminate color="primary" size="64" class="mb-4"></v-progress-circular>
+                            <LoadingState v-if="!exportProgress.current" />
                             <h3 class="mb-4">{{ t('features.settings.backup.export.processing') }}</h3>
-                            <p class="text-grey">{{ exportProgress.message || t('features.settings.backup.export.wait') }}</p>
-                            <v-progress-linear :model-value="exportProgress.current" :max="exportProgress.total" class="mt-4" color="primary"></v-progress-linear>
+                            <p class="text-medium-emphasis">{{ exportProgress.message || t('features.settings.backup.export.wait') }}</p>
+                            <v-progress-linear v-if="exportProgress.current" :model-value="exportProgress.current" :max="exportProgress.total" class="mt-4" color="primary"></v-progress-linear>
                         </div>
 
                         <div v-else-if="exportStatus === 'completed'" class="text-center py-8">
@@ -113,10 +113,10 @@
                         <div v-else-if="importStatus === 'uploading'" class="text-center py-8">
                             <v-icon size="64" color="primary" class="mb-4">mdi-cloud-upload</v-icon>
                             <h3 class="mb-4">{{ t('features.settings.backup.import.uploading') }}</h3>
-                            <p class="text-grey mb-2">
+                            <p class="text-medium-emphasis mb-2">
                                 {{ uploadProgress.message || t('features.settings.backup.import.uploadWait') }}
                             </p>
-                            <p class="text-grey-darken-1 mb-4">
+                            <p class="text-medium-emphasis mb-4">
                                 {{ formatFileSize(uploadProgress.uploaded) }} / {{ formatFileSize(uploadProgress.total) }}
                                 ({{ uploadProgress.percent }}%)
                             </p>
@@ -149,7 +149,7 @@
                                     <div v-if="checkResult?.backup_time && checkResult?.backup_time !== '未知'" class="mb-2">
                                         <strong>{{ t('features.settings.backup.import.version.backupTime') }}:</strong> {{ formatISODate(checkResult?.backup_time) }}
                                     </div>
-                                    <div class="mt-3" style="white-space: pre-line;">{{ versionAlertMessage }}</div>
+                                    <div class="mt-3 text-pre-line">{{ versionAlertMessage }}</div>
                                 </div>
                             </v-alert>
 
@@ -182,7 +182,7 @@
                                 <div v-for="(warning, idx) in checkResult.warnings" :key="idx">{{ warning }}</div>
                             </v-alert>
 
-                            <div class="d-flex justify-center align-center mt-4" style="gap: 16px;">
+                            <div class="d-flex justify-center align-center mt-4 ga-4">
                                 <v-btn
                                     color="grey-darken-1"
                                     variant="text"
@@ -207,10 +207,10 @@
 
                         <!-- 步骤3: 导入进行中 -->
                         <div v-else-if="importStatus === 'processing'" class="text-center py-8">
-                            <v-progress-circular indeterminate color="primary" size="64" class="mb-4"></v-progress-circular>
+                            <LoadingState v-if="!importProgress.current" />
                             <h3 class="mb-4">{{ t('features.settings.backup.import.processing') }}</h3>
-                            <p class="text-grey">{{ importProgress.message || t('features.settings.backup.import.wait') }}</p>
-                            <v-progress-linear :model-value="importProgress.current" :max="importProgress.total" class="mt-4" color="primary"></v-progress-linear>
+                            <p class="text-medium-emphasis">{{ importProgress.message || t('features.settings.backup.import.wait') }}</p>
+                            <v-progress-linear v-if="importProgress.current" :model-value="importProgress.current" :max="importProgress.total" class="mt-4" color="primary"></v-progress-linear>
                         </div>
 
                         <div v-else-if="importStatus === 'completed'" class="text-center py-8">
@@ -252,13 +252,11 @@
 
                     <!-- 备份列表标签页 -->
                     <v-window-item value="list">
-                        <div v-if="loadingList" class="text-center py-8">
-                            <v-progress-circular indeterminate color="primary"></v-progress-circular>
-                        </div>
+                        <LoadingState v-if="loadingList" />
 
                         <div v-else-if="backupList.length === 0" class="text-center py-8">
                             <v-icon size="64" color="grey" class="mb-4">mdi-folder-open-outline</v-icon>
-                            <p class="text-grey">{{ t('features.settings.backup.list.empty') }}</p>
+                            <p class="text-medium-emphasis">{{ t('features.settings.backup.list.empty') }}</p>
                         </div>
 
                         <v-list v-else lines="two">
@@ -313,7 +311,7 @@
                         </div>
 
                         <!-- 提示信息 -->
-                        <p class="text-caption text-grey text-center mt-4">
+                        <p class="text-caption text-medium-emphasis text-center mt-4">
                             <v-icon size="small" class="mr-1">mdi-information-outline</v-icon>
                             {{ t('features.settings.backup.list.ftpHint') }}
                         </p>
@@ -349,10 +347,10 @@
                     @keyup.enter="confirmRename"
                 >
                     <template v-slot:append-inner>
-                        <span class="text-grey">.zip</span>
+                        <span class="text-medium-emphasis">.zip</span>
                     </template>
                 </v-text-field>
-                <p class="text-caption text-grey mt-1">
+                <p class="text-caption text-medium-emphasis mt-1">
                     {{ t('features.settings.backup.list.renameHint') }}
                 </p>
             </v-card-text>
@@ -378,6 +376,7 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref, computed, watch } from 'vue'
 import { backupApi } from '@/api/v1'
 import { useChunkedUpload } from '@/composables/useChunkedUpload'
@@ -884,7 +883,7 @@ const open = () => {
 defineExpose({ open })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .v-list-item {
     border-bottom: 1px solid rgba(0, 0, 0, 0.08);
 }

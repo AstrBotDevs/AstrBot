@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import AstrBotConfig from "@/components/shared/AstrBotConfig.vue";
 import ReadmeDialog from "@/components/shared/ReadmeDialog.vue";
 import ProxySelector from "@/components/shared/ProxySelector.vue";
@@ -366,9 +367,7 @@ const updateDialogPluginLogo = computed(() => {
     :state="pageState"
   />
 
-  <div v-else-if="selectedPluginId && loading_" class="pa-4">
-    <v-progress-linear indeterminate color="primary" />
-  </div>
+  <LoadingState v-else-if="selectedPluginId && loading_" />
 
   <div v-else-if="selectedPluginId" class="pa-4">
     <div class="d-flex align-center mb-6">
@@ -415,7 +414,7 @@ const updateDialogPluginLogo = computed(() => {
     </v-col>
 
     <v-col v-if="activeTab === 'market'" cols="12" md="12">
-      <div class="d-flex align-center justify-center mt-4 mb-4 gap-4">
+      <div class="d-flex align-center justify-center mt-4 mb-4 ga-4">
         <v-btn
           variant="text"
           prepend-icon="mdi-book-open-variant"
@@ -478,19 +477,23 @@ const updateDialogPluginLogo = computed(() => {
             <v-select
               :model-value="extension_config.log_level"
               :items="logLevelItems"
-              :loading="pluginLogLevelSaving"
+              :aria-busy="pluginLogLevelSaving"
               density="compact"
               variant="outlined"
               hide-details
               @update:model-value="updatePluginLogLevel"
-            ></v-select>
+            >
+              <template v-if="pluginLogLevelSaving" #append-inner>
+                <LoadingState variant="inline" />
+              </template>
+            </v-select>
           </v-col>
         </v-row>
         <v-divider
           v-if="Object.keys(extension_config.metadata?.[curr_namespace]?.items || {}).length"
           class="config-divider"
         ></v-divider>
-        <v-progress-linear v-if="configLoading" indeterminate color="primary" />
+        <LoadingState v-if="configLoading" />
         <p v-else-if="configLoadError" class="text-error" role="alert">
           {{ configLoadError }}
         </p>
@@ -576,7 +579,8 @@ const updateDialogPluginLogo = computed(() => {
           v-if="updateAllError"
           type="error"
           variant="tonal"
-          style="white-space: pre-wrap; overflow-wrap: anywhere"
+          class="text-pre-wrap"
+          style="overflow-wrap: anywhere"
         >
           {{ updateAllError }}
         </v-alert>
@@ -688,7 +692,7 @@ const updateDialogPluginLogo = computed(() => {
         <div v-if="marketInstallLink && !selectedMarketInstallPlugin">
           <template v-if="marketInstallLink.needsSource">
             <p>{{ tm("dialogs.install.sourceRequired") }}</p>
-            <p class="market-install-source__url text-medium-emphasis mt-2">
+            <p class="text-medium-emphasis mt-2 overflow-x-auto text-no-wrap">
               {{ marketInstallLink.registryUrl }}
             </p>
           </template>
@@ -697,7 +701,7 @@ const updateDialogPluginLogo = computed(() => {
             class="d-flex align-center ga-3 mt-4"
             role="status"
           >
-            <v-progress-circular indeterminate color="primary" size="24" />
+            <LoadingState variant="inline" />
             <span v-if="marketInstallLink.saving">{{ tm("dialogs.install.savingSource") }}</span>
             <span v-else-if="marketInstallLink.needsSource">{{ tm("dialogs.install.validatingSource") }}</span>
             <span v-else>{{ tm("dialogs.install.loadingPlugin") }}</span>
@@ -707,8 +711,8 @@ const updateDialogPluginLogo = computed(() => {
           </v-alert>
         </div>
 
-        <div v-else-if="selectedMarketInstallPlugin" class="market-install-confirm">
-          <div class="market-install-confirm__header">
+        <div v-else-if="selectedMarketInstallPlugin" class="pa-2">
+          <div class="align-center d-flex ga-4">
             <img
               :src="installDialogPluginLogo"
               :alt="installDialogPluginName"
@@ -716,7 +720,7 @@ const updateDialogPluginLogo = computed(() => {
               @error="$event.target.getAttribute('src') !== defaultPluginIcon && ($event.target.src = defaultPluginIcon)"
             />
             <div class="market-install-confirm__meta">
-              <div class="market-install-confirm__name">
+              <div class="market-install-confirm__name text-truncate">
                 {{ installDialogPluginName }}
               </div>
               <div
@@ -801,7 +805,7 @@ const updateDialogPluginLogo = computed(() => {
             class="market-install-source text-caption text-medium-emphasis mb-3"
           >
             <div>{{ tm("dialogs.install.downloadSource") }}</div>
-            <div class="market-install-source__url">
+            <div class="overflow-x-auto text-no-wrap">
               {{ selectedInstallSourceUrl }}
             </div>
           </div>
@@ -937,7 +941,7 @@ const updateDialogPluginLogo = computed(() => {
                   class="market-install-source text-caption text-medium-emphasis mb-3"
                 >
                   <div>{{ tm("dialogs.install.downloadSource") }}</div>
-                  <div class="market-install-source__url">
+                  <div class="overflow-x-auto text-no-wrap">
                     {{ selectedInstallSourceUrl }}
                   </div>
                 </div>
@@ -959,8 +963,7 @@ const updateDialogPluginLogo = computed(() => {
                     installUrlValidation.validating ||
                     installUrlValidation.status === 'valid'
                   "
-                  class="d-flex align-center text-caption text-medium-emphasis mb-4"
-                  style="gap: 8px"
+                  class="d-flex align-center text-caption text-medium-emphasis mb-4 ga-2"
                 >
                   <v-progress-circular
                     v-if="installUrlValidation.validating"
@@ -1249,15 +1252,15 @@ const updateDialogPluginLogo = computed(() => {
         }}
       </v-card-title>
       <v-card-text>
-        <div class="market-install-confirm">
-          <div class="market-install-confirm__header">
+        <div class="pa-2">
+          <div class="align-center d-flex ga-4">
             <img
               :src="updateDialogPluginLogo"
               :alt="updateDialogPluginName"
               class="market-install-confirm__logo"
             />
             <div class="market-install-confirm__meta">
-              <div class="market-install-confirm__name">
+              <div class="market-install-confirm__name text-truncate">
                 {{ updateDialogPluginName }}
               </div>
               <div
@@ -1306,7 +1309,7 @@ const updateDialogPluginLogo = computed(() => {
             class="market-install-source text-caption text-medium-emphasis mb-3"
           >
             <div>{{ tm("dialogs.update.downloadSource") }}</div>
-            <div class="market-install-source__url">
+            <div class="overflow-x-auto text-no-wrap">
               {{ selectedUpdateSourceUrl }}
             </div>
           </div>
@@ -1353,44 +1356,17 @@ const updateDialogPluginLogo = computed(() => {
   </v-dialog>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-config-form {
   /* v-card-text padding, published for the fold headers so their hover highlight
      reaches the card edges. */
-  --config-group-inset: 16px;
+  --config-group-inset: var(--astrbot-space-4);
 }
 
 .extension-page {
   margin: 0 auto;
   max-width: 1200px;
   width: 100%;
-}
-
-.plugin-handler-item {
-  margin-bottom: 10px;
-  padding: 5px;
-  border-radius: 5px;
-  background-color: #f5f5f5;
-}
-
-.fab-button {
-  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-}
-
-.fab-button:hover {
-  transform: translateY(-4px) scale(1.05);
-  box-shadow: 0 12px 20px rgba(var(--v-theme-primary), 0.4);
-}
-
-.market-install-confirm {
-  padding: 8px;
-}
-
-.market-install-confirm__header {
-  align-items: center;
-  display: flex;
-  gap: 16px;
 }
 
 .market-install-confirm__logo {
@@ -1407,11 +1383,8 @@ const updateDialogPluginLogo = computed(() => {
 .market-install-confirm__name {
   color: rgba(var(--v-theme-on-surface), 0.92);
   font-size: 1.25rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
   line-height: 1.3;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .market-install-confirm__author,
@@ -1423,8 +1396,8 @@ const updateDialogPluginLogo = computed(() => {
 
 .market-install-confirm__section-title {
   color: rgba(var(--v-theme-on-surface), 0.92);
-  font-weight: 700;
-  margin-bottom: 8px;
+  font-weight: var(--astrbot-weight-bold);
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .market-install-alert {
@@ -1435,17 +1408,6 @@ const updateDialogPluginLogo = computed(() => {
 .market-install-source {
   min-width: 0;
 }
-
-.market-install-source__url {
-  overflow-x: auto;
-  white-space: nowrap;
-}
 </style>
 
-<style>
-.v-theme--PurpleThemeDark .extension-page .plugin-handler-item {
-  background-color: rgb(var(--v-theme-mcpCardBg));
-}
-</style>
-
-<style scoped src="@/styles/config-form.css"></style>
+<style lang="scss" scoped src="@/styles/config-form.scss"></style>

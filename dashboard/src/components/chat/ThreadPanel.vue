@@ -1,9 +1,9 @@
 <template>
   <transition name="chat-panel">
-    <aside v-if="modelValue && thread" class="thread-panel chat-side-panel">
-      <div class="thread-panel-header">
+    <aside v-if="modelValue && thread" class="thread-panel chat-side-panel d-flex flex-column flex-shrink-0">
+      <div class="thread-panel-header d-flex align-center justify-space-between">
         <div class="thread-panel-title">{{ tm("thread.title") }}</div>
-        <div class="thread-panel-actions">
+        <div class="d-flex align-center ga-1">
           <v-btn
             icon="mdi-delete-outline"
             class="thread-delete-button"
@@ -18,11 +18,11 @@
         </div>
       </div>
 
-      <blockquote class="thread-selected-text">
+      <blockquote class="thread-selected-text overflow-y-auto">
         {{ thread.selected_text }}
       </blockquote>
 
-      <div ref="messagesEl" class="thread-messages">
+      <div ref="messagesEl" class="thread-messages overflow-y-auto">
         <ChatMessageList
           :messages="messages"
           :is-dark="isDark"
@@ -33,7 +33,7 @@
         />
       </div>
 
-      <form class="thread-composer" @submit.prevent="send">
+      <form class="thread-composer d-flex align-end" @submit.prevent="send">
         <textarea
           v-model="draft"
           class="thread-input"
@@ -57,7 +57,6 @@
 </template>
 
 <script setup lang="ts">
-import "@/components/chat/chatPanelTransition.css";
 import { nextTick, provide, ref, watch } from "vue";
 import { streamViewAction, viewActionKey, workbenchKey } from "@/utils/chatViews";
 import { chatApi } from "@/api/v1";
@@ -471,7 +470,7 @@ function scrollToBottom() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .thread-panel {
   --chat-side-panel-width: 380px;
   width: var(--chat-side-panel-width);
@@ -479,35 +478,23 @@ function scrollToBottom() {
   margin-top: var(--chat-panel-top-offset, 0px);
   border-left: 1px solid
     var(--chat-border, rgba(var(--v-theme-on-surface), 0.1));
-  background: var(--chat-page-bg, rgb(var(--v-theme-surface)));
-  color: rgb(var(--v-theme-on-surface));
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
+  background: var(--chat-page-bg, var(--astrbot-color-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .thread-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 16px 8px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4) var(--astrbot-space-2);
 }
 
 .thread-panel-title {
-  font-size: 16px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-lg);
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 1.4;
-  color: rgb(var(--v-theme-on-surface));
-}
-
-.thread-panel-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  color: var(--astrbot-color-on-surface);
 }
 
 .thread-delete-button {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .thread-delete-button:hover {
@@ -515,30 +502,26 @@ function scrollToBottom() {
 }
 
 .thread-selected-text {
-  margin: 4px 16px 12px;
-  padding: 12px 14px;
+  margin: var(--astrbot-space-1) var(--astrbot-space-4) var(--astrbot-space-3);
+  padding: var(--astrbot-space-3) var(--astrbot-space-3-5);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
   background: rgba(var(--v-theme-on-surface), 0.035);
   border-radius: 18px;
   color: rgba(var(--v-theme-on-surface), 0.72);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.6;
   max-height: 120px;
-  overflow-y: auto;
 }
 
 .thread-messages {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  padding: 0 14px 12px;
+  padding: 0 var(--astrbot-space-3-5) var(--astrbot-space-3);
 }
 
 .thread-composer {
-  display: flex;
-  gap: 8px;
-  align-items: flex-end;
-  padding: 12px;
+  gap: var(--astrbot-space-2);
+  padding: var(--astrbot-space-3);
   border-top: 1px solid rgba(var(--v-border-color), 0.14);
 }
 
@@ -566,10 +549,10 @@ function scrollToBottom() {
 .thread-send-button {
   height: 40px;
   min-height: 40px;
-  padding: 0 14px;
+  padding: 0 var(--astrbot-space-3-5);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
-  border-radius: 999px;
-  color: rgb(var(--v-theme-on-surface));
+  border-radius: var(--astrbot-radius-pill);
+  color: var(--astrbot-color-on-surface);
 }
 
 @media (max-width: 760px) {
@@ -591,26 +574,26 @@ function scrollToBottom() {
   }
 
   .thread-selected-text {
-    margin: 10px 12px;
-    padding: 10px 12px;
+    margin: var(--astrbot-space-2-5) var(--astrbot-space-3);
+    padding: var(--astrbot-space-2-5) var(--astrbot-space-3);
     border-radius: 14px;
     max-height: 96px;
-    font-size: 13px;
+    font-size: var(--astrbot-font-size-md);
   }
 
   .thread-messages {
-    padding: 0 12px 10px;
+    padding: 0 var(--astrbot-space-3) var(--astrbot-space-2-5);
   }
 
   .thread-composer {
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
-    background: var(--chat-page-bg, rgb(var(--v-theme-surface)));
+    background: var(--chat-page-bg, var(--astrbot-color-surface));
   }
 
   .thread-input {
     min-width: 0;
-    font-size: 16px;
+    font-size: var(--astrbot-font-size-lg);
   }
 
   .thread-send-button {

@@ -1,12 +1,13 @@
 <template>
-  <div class="provider-chat-panel">
+  <div class="provider-chat-panel d-flex flex-column overflow-hidden">
     <div
-      class="provider-workbench"
+      class="provider-workbench overflow-hidden"
       :class="{ 'provider-workbench--borderless': !props.showBorder }"
     >
       <div class="provider-workbench__sidebar">
         <ProviderSourcesPanel
           :displayed-provider-sources="displayedProviderSources"
+          :loading="loadingSources"
           :selected-provider-source="selectedProviderSource"
           :available-source-types="availableSourceTypes"
           :tm="tm"
@@ -21,16 +22,15 @@
 
       <div class="provider-workbench__divider"></div>
 
-      <div class="provider-workbench__main">
-        <div v-if="selectedProviderSource" class="provider-config-shell">
-          <div class="provider-config-header">
-            <div class="provider-config-identity">
-              <v-avatar size="42" rounded="lg" class="provider-config-avatar">
-                <v-img
+      <div class="provider-workbench__main d-flex overflow-auto">
+        <div v-if="selectedProviderSource" class="provider-config-shell d-flex flex-column">
+          <div class="provider-config-header d-flex flex-wrap flex-0-0 align-center justify-space-between">
+            <div class="provider-config-identity d-flex align-center">
+              <v-avatar size="42" rounded="lg" class="provider-config-avatar flex-shrink-0">
+                <ProviderIcon
                   v-if="selectedProviderSource.provider"
                   :src="resolveSourceIcon(selectedProviderSource)"
-                  :class="{ 'provider-icon--monochrome': isMonochromeSourceIcon(selectedProviderSource) }"
-                  alt=""
+                  :monochrome="isMonochromeSourceIcon(selectedProviderSource)"
                   width="28"
                   height="28"
                 />
@@ -48,7 +48,7 @@
               </div>
             </div>
 
-            <div class="provider-config-actions">
+            <div class="provider-config-actions flex-shrink-0">
               <v-btn
                 color="primary"
                 prepend-icon="mdi-content-save-outline"
@@ -132,7 +132,7 @@
           </v-form>
         </div>
 
-        <div v-else class="provider-empty-state">
+        <div v-else-if="!loadingSources" class="provider-empty-state d-flex flex-column align-center justify-center">
           <v-icon size="48" color="grey-lighten-1">mdi-cursor-default-click</v-icon>
           <p class="mt-2">{{ tm('providerSources.selectHint') }}</p>
         </div>
@@ -214,6 +214,7 @@
 </template>
 
 <script setup>
+import ProviderIcon from '@/components/provider/ProviderIcon.vue'
 import { computed, ref } from 'vue'
 import { useModuleI18n } from '@/i18n/composables'
 import AstrBotConfig from '@/components/shared/AstrBotConfig.vue'
@@ -246,6 +247,7 @@ const {
   selectedProviderSource,
   selectedSponsor,
   availableModels,
+  loadingSources,
   loadingModels,
   savingSource,
   savingProviderToggles,
@@ -351,27 +353,23 @@ async function confirmManualModel() {
 
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .provider-chat-panel {
   container: provider-workbench / inline-size;
   flex: 1;
   height: 100%;
-  display: flex;
-  flex-direction: column;
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
 }
 
 .provider-workbench {
   flex: 1;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
   border-radius: 24px;
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
   display: grid;
   grid-template-columns: 264px 1px minmax(0, 1fr);
   min-height: 0;
-  overflow: hidden;
 }
 
 .provider-workbench--borderless {
@@ -397,12 +395,7 @@ async function confirmManualModel() {
 }
 
 .provider-workbench__divider {
-  background: rgba(var(--v-theme-on-surface), 0.08);
-}
-
-.provider-workbench__main {
-  display: flex;
-  overflow: auto;
+  background: var(--astrbot-color-active);
 }
 
 .provider-config-shell {
@@ -410,30 +403,20 @@ async function confirmManualModel() {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
 }
 
 .provider-config-header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   padding: 22px 28px;
-  flex: 0 0 auto;
 }
 
 .provider-config-identity {
-  display: flex;
-  align-items: center;
-  gap: 14px;
+  gap: var(--astrbot-space-3-5);
   flex: 1;
   min-width: 0;
 }
 
 .provider-config-avatar {
-  flex-shrink: 0;
   padding: 9px;
   background: rgba(var(--v-theme-on-surface), 0.05);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.06);
@@ -452,15 +435,11 @@ async function confirmManualModel() {
 }
 
 .provider-config-subtitle {
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.55);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.6;
   overflow-wrap: anywhere;
-}
-
-.provider-config-actions {
-  flex-shrink: 0;
 }
 
 .provider-config-actions :deep(.v-btn--disabled) {
@@ -481,11 +460,11 @@ async function confirmManualModel() {
 }
 
 .provider-section--models {
-  padding-top: 24px;
+  padding-top: var(--astrbot-space-6);
 }
 
 .provider-section-head {
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .provider-section-title {
@@ -495,11 +474,11 @@ async function confirmManualModel() {
 }
 
 .provider-section.config-form :deep(.config-row) {
-  padding: 14px 0;
+  padding: var(--astrbot-space-3-5) 0;
 }
 
 .provider-section.config-form :deep(.property-name) {
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .provider-section.config-form :deep(.property-hint) {
@@ -516,22 +495,22 @@ async function confirmManualModel() {
 }
 
 .provider-section--advanced {
-  padding-block: 16px;
+  padding-block: var(--astrbot-space-4);
   background: rgba(var(--v-theme-on-surface), 0.015);
 }
 
 .provider-section--advanced > summary {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
   cursor: pointer;
   list-style: none;
 }
 
 .provider-section--advanced > summary:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 6px;
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
 }
 
 .provider-section-chevron {
@@ -559,10 +538,6 @@ async function confirmManualModel() {
 .provider-empty-state {
   flex: 1;
   min-height: 420px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
   color: rgba(var(--v-theme-on-surface), 0.56);
 }
 
@@ -583,22 +558,22 @@ async function confirmManualModel() {
   }
 
   .provider-config-header {
-    gap: 12px;
-    padding: 20px 24px;
+    gap: var(--astrbot-space-3);
+    padding: var(--astrbot-space-5) var(--astrbot-space-6);
   }
 
   .provider-section {
-    padding: 20px 24px;
+    padding: var(--astrbot-space-5) var(--astrbot-space-6);
   }
 
   .provider-section--advanced {
-    padding-block: 16px;
+    padding-block: var(--astrbot-space-4);
   }
 }
 
 @container provider-workbench (max-width: 600px) {
   .provider-workbench {
-    border-radius: 16px;
+    border-radius: var(--astrbot-radius-xl);
   }
 
   .provider-workbench--borderless {
@@ -606,16 +581,16 @@ async function confirmManualModel() {
   }
 
   .provider-config-title {
-    font-size: 18px;
+    font-size: var(--astrbot-font-size-xl);
   }
 
   .provider-config-header,
   .provider-section {
-    padding: 16px 20px;
+    padding: var(--astrbot-space-4) var(--astrbot-space-5);
   }
 
   .provider-config-identity {
-    gap: 10px;
+    gap: var(--astrbot-space-2-5);
   }
 
   .provider-config-subtitle :deep(span) {
@@ -626,7 +601,7 @@ async function confirmManualModel() {
   }
 
   .provider-section.config-form :deep(.config-row) {
-    padding: 10px 0;
+    padding: var(--astrbot-space-2-5) 0;
   }
 
   .provider-section.config-form :deep(.config-input > :not(.config-field--full-width)) {
@@ -650,9 +625,9 @@ async function confirmManualModel() {
 
   .provider-empty-state {
     min-height: 260px;
-    padding: 24px;
+    padding: var(--astrbot-space-6);
   }
 }
 </style>
 
-<style scoped src="@/styles/config-form.css"></style>
+<style lang="scss" scoped src="@/styles/config-form.scss"></style>

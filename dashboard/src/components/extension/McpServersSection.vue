@@ -1,14 +1,14 @@
 <template>
-  <div class="tools-page">
+  <div class="pa-0 pt-2">
     <v-container fluid class="pa-0" elevation="0">
       <!-- MCP 服务器部分 -->
       <div v-if="mcpServers.length === 0" class="text-center pa-8">
         <v-icon size="64" color="grey-lighten-1">mdi-server-off</v-icon>
-        <p class="text-grey mt-4">{{ tm('mcpServers.empty') }}</p>
+        <p class="text-medium-emphasis mt-4">{{ tm('mcpServers.empty') }}</p>
       </div>
 
       <div v-else class="pb-3">
-        <div class="mcp-list-header">
+        <div class="mcp-list-header d-flex flex-wrap ga-3">
           <h3 class="mcp-list-title text-h3">
             {{ tm('mcpServers.status.installed') }}
           </h3>
@@ -26,7 +26,7 @@
               class="mcp-search-field"
             />
           </div>
-          <div class="mcp-list-actions">
+          <div class="mcp-list-actions align-center d-flex flex-wrap ga-2">
             <template v-if="batchSelectionEnabled">
               <v-btn
                 variant="text"
@@ -64,10 +64,10 @@
 
         <div v-if="filteredMcpServers.length === 0" class="text-center pa-8">
           <v-icon size="64" color="grey-lighten-1">mdi-magnify</v-icon>
-          <p class="text-grey mt-4">{{ tm('mcpServers.noSearchResult') }}</p>
+          <p class="text-medium-emphasis mt-4">{{ tm('mcpServers.noSearchResult') }}</p>
         </div>
 
-        <div v-else class="mcp-server-list">
+        <div v-else class="d-flex flex-column ga-3">
           <OutlinedActionListItem
           v-for="server in filteredMcpServers"
           :key="server.name"
@@ -106,7 +106,7 @@
           </template>
 
           <div
-            class="mcp-server-config text-body-2 text-medium-emphasis"
+            class="mcp-server-config text-body-2 text-medium-emphasis d-flex align-center overflow-hidden"
             :title="getServerConfigSummary(server)"
           >
             <v-icon
@@ -117,7 +117,7 @@
             <span>{{ getServerConfigSummary(server) }}</span>
           </div>
 
-          <div class="mcp-server-tools text-caption text-medium-emphasis">
+          <div class="mcp-server-tools text-caption text-medium-emphasis d-flex align-center">
             <template v-if="server.tools && server.tools.length > 0">
               <v-dialog max-width="600px">
                 <template v-slot:activator="{ props: listToolsProps }">
@@ -137,7 +137,7 @@
                   </button>
                 </template>
                 <template v-slot:default="{ isActive }">
-                  <v-card style="padding: 16px;">
+                  <v-card class="pa-4">
                     <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center">
                       <span>{{ tm('mcpServers.status.availableTools') }}</span>
                     </v-card-title>
@@ -228,7 +228,7 @@
       </div>
     </v-container>
 
-    <div class="mcp-fab-stack">
+    <div class="mcp-fab-stack align-center d-flex flex-column ga-4">
       <v-tooltip :text="tm('mcpServers.buttons.sync')" location="left">
         <template #activator="{ props }">
           <v-btn
@@ -711,35 +711,16 @@ export default {
 };
 </script>
 
-<style scoped>
-.tools-page {
-  padding: 0px;
-  padding-top: 8px;
-}
-
-.mcp-server-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
+<style lang="scss" scoped>
+@use "@/styles/action-buttons" as actions;
 
 .mcp-list-header {
   align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: var(--astrbot-space-4);
 }
 
 .mcp-list-title {
   margin: 0 auto 0 0;
-}
-
-.mcp-list-actions {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .mcp-search-wrap {
@@ -752,9 +733,6 @@ export default {
 }
 
 .mcp-server-config {
-  align-items: center;
-  display: flex;
-  overflow: hidden;
   word-break: break-all;
 }
 
@@ -765,20 +743,18 @@ export default {
 }
 
 .mcp-server-tools {
-  align-items: center;
-  display: flex;
-  margin-top: 6px;
+  margin-top: var(--astrbot-space-1-5);
 }
 
 .mcp-server-tools__button {
   align-items: center;
-  color: rgba(var(--v-theme-on-surface), 0.62);
+  color: var(--astrbot-color-muted);
   display: inline-flex;
   text-decoration: underline;
 }
 
 .mcp-server-tools__button:hover {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .mcp-server-list-item--selected {
@@ -787,36 +763,16 @@ export default {
 }
 
 .list-action-icon-btn {
-  color: rgba(var(--v-theme-on-surface), 0.78);
-}
-
-.list-action-icon-btn:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08);
-  color: rgb(var(--v-theme-on-surface));
+  @include actions.list-icon;
 }
 
 .mcp-fab-stack {
-  align-items: center;
-  bottom: 52px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  position: fixed;
-  right: 52px;
-  z-index: 10000;
+  @include actions.fab-position;
 }
 
 .mcp-fab {
-  border-radius: 16px;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+  @include actions.fab;
 }
-
-.mcp-fab:hover {
-  box-shadow: 0 12px 20px rgba(var(--v-theme-primary), 0.4);
-  transform: translateY(-4px) scale(1.05);
-}
-
 
 @media (max-width: 640px) {
   .mcp-list-header {

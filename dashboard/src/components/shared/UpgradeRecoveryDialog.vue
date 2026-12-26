@@ -17,12 +17,7 @@
         <v-alert type="warning" variant="tonal" density="comfortable" class="mb-3">
           {{ t('core.common.upgradeRecovery.hint') }}
         </v-alert>
-        <v-progress-linear
-          v-if="restarting"
-          indeterminate
-          color="primary"
-          class="mb-2"
-        />
+        <LoadingState v-if="restarting" />
         <div v-if="statusMessage" class="text-medium-emphasis">
           {{ statusMessage }}
         </div>
@@ -37,7 +32,7 @@
           color="primary"
           variant="tonal"
           prepend-icon="mdi-restart"
-          :loading="restarting"
+          :disabled="restarting"
           @click="restartCore"
         >
           {{ t('core.common.upgradeRecovery.restartButton') }}
@@ -48,6 +43,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import axios, { type AxiosRequestConfig } from 'axios';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
@@ -279,12 +275,3 @@ onBeforeUnmount(() => {
   clearRestartTimer();
 });
 </script>
-
-<style scoped>
-.upgrade-recovery-title {
-  align-items: center;
-  display: flex;
-  white-space: normal;
-  word-break: break-word;
-}
-</style>

@@ -1,5 +1,5 @@
 <template>
-  <div class="totp-manager">
+  <div class="d-flex align-center ga-2 flex-wrap">
     <v-switch
       :model-value="modelValue"
       @update:model-value="onTotpToggle"
@@ -8,7 +8,7 @@
       density="compact"
       hide-details
     ></v-switch>
-    <div v-if="modelValue" class="totp-manager-actions">
+    <div v-if="modelValue" class="d-inline-flex align-center ga-2 flex-wrap">
       <v-chip
         size="small"
         :color="isTotpInitialSetup ? 'warning' : 'success'"
@@ -164,23 +164,9 @@ async function onStartRotateRecovery() {
 }
 </script>
 
-<style scoped>
-.totp-manager {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.totp-manager-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
+<style lang="scss" scoped>
 .totp-setup-hint {
-  margin-top: 6px;
+  margin-top: var(--astrbot-space-1-5);
   font-size: 0.8rem;
   color: rgba(var(--v-theme-warning), 0.95);
 }

@@ -3,20 +3,20 @@
     class="session-workspace"
     :class="{ 'session-workspace--embedded': embedded }"
   >
-    <div v-if="!embedded" class="session-toolbar">
+    <div v-if="!embedded" class="session-toolbar d-flex align-center">
       <button
         type="button"
-        class="session-picker"
+        class="session-picker rounded-md text-left"
         :title="selectedUmo"
         :disabled="busy"
         @click="pickerDialog = true"
       >
         <span class="session-picker__text">
-          <span class="session-picker__name"
+          <span class="session-picker__name d-flex align-center ga-2"
             ><strong>{{ details?.display_name || tm("chooseSession") }}</strong
             ><v-icon size="18">mdi-chevron-down</v-icon></span
           >
-          <span v-if="details" class="session-picker__source">{{
+          <span v-if="details" class="session-picker__source text-truncate">{{
             tm("inherits", { name: effectiveDetails.profile.name })
           }}</span>
         </span>
@@ -29,7 +29,7 @@
         @click:close="groupId = ''"
         >{{ activeGroup.name }}</v-chip
       >
-      <div class="session-toolbar__actions">
+      <div class="session-toolbar__actions d-flex align-center flex-shrink-0 ml-auto">
         <v-checkbox
           v-if="details"
           v-model="onlyOverrides"
@@ -74,7 +74,7 @@
       >{{ error }}</v-alert
     >
     <div v-if="loading" class="session-editor__empty">
-      <v-progress-circular indeterminate color="primary" />
+      <LoadingState />
     </div>
     <template v-else-if="details">
       <div
@@ -181,11 +181,11 @@
           >
         </div>
       </div>
-      <footer v-if="!embedded" class="session-editor__footer">
-        <div v-if="dirty" class="session-save-state">
-          <span class="save-dot" /><span>{{ tm("unsaved") }}</span>
+      <footer v-if="!embedded" class="session-editor__footer d-flex align-center justify-space-between">
+        <div v-if="dirty" class="session-save-state d-flex align-center ga-2">
+          <span class="save-dot rounded-circle" /><span>{{ tm("unsaved") }}</span>
         </div>
-        <div class="session-save-actions">
+        <div class="session-save-actions d-flex align-center ga-2 flex-wrap ml-auto">
           <v-btn variant="text" :disabled="!canReset" @click="resetAll">{{
             tm("resetAll")
           }}</v-btn>
@@ -391,18 +391,13 @@
             class="mt-3"
             :aria-label="tm('groups')"
           />
-          <v-progress-linear
-            v-if="listLoading"
-            indeterminate
-            color="primary"
-            class="mt-3"
-          />
-          <div class="session-index__list">
+          <LoadingState v-if="listLoading" />
+          <div v-else class="session-index__list overflow-auto">
             <button
               v-for="item in visibleSessions"
               :key="item.umo"
               type="button"
-              class="session-row"
+              class="session-row w-100 rounded-md text-left"
               :class="{ 'session-row--active': selectedUmo === item.umo }"
               :aria-pressed="selectedUmo === item.umo"
               :disabled="busy"
@@ -423,8 +418,8 @@
               >
             </button>
             <p
-              v-if="!listLoading && !visibleSessions.length"
-              class="session-index__empty"
+              v-if="!visibleSessions.length"
+              class="session-index__empty text-center"
             >
               {{ tm("noSessions") }}
             </p>
@@ -484,6 +479,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router";
 import { sessionApi } from "@/api/v1";
@@ -942,7 +938,7 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .session-workspace--embedded {
   padding: 0 !important;
 }
@@ -950,23 +946,19 @@ onBeforeUnmount(() => {
 .session-workspace {
   max-width: 1200px;
   margin: 0 auto;
-  padding: 0 18px;
+  padding: 0 var(--astrbot-space-4-5);
 }
 .session-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 4px 8px 16px;
+  gap: var(--astrbot-space-3);
+  padding: var(--astrbot-space-1) var(--astrbot-space-2) var(--astrbot-space-4);
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.08);
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
 }
 .session-picker {
   min-width: 0;
   max-width: 60%;
-  padding: 4px 8px;
-  border-radius: 8px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-2);
   color: inherit;
-  text-align: left;
 }
 .session-picker:hover {
   background: rgba(var(--v-theme-on-surface), 0.04);
@@ -974,41 +966,31 @@ onBeforeUnmount(() => {
 .session-picker__text {
   display: grid;
   min-width: 0;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
 }
 .session-picker__name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
 }
 .session-picker__name strong {
   font-size: 15px;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .session-picker__source {
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   color: rgba(var(--v-theme-on-surface), 0.6);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .session-toolbar__actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-left: auto;
-  flex-shrink: 0;
+  gap: var(--astrbot-space-3);
 }
 .session-toolbar__actions :deep(.v-label) {
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 .override-group-title {
-  color: rgb(var(--v-theme-primary));
-  font-weight: 600;
+  color: var(--astrbot-color-primary);
+  font-weight: var(--astrbot-weight-semibold);
   min-height: 36px;
 }
 .settings-list {
@@ -1017,65 +999,53 @@ onBeforeUnmount(() => {
 .override-field {
   width: 100%;
   min-height: 72px;
-  padding: 12px 16px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-4);
   text-align: left;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
 }
 .override-field :deep(.v-list-item-title) {
   font-size: 15px;
   line-height: 24px;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 .override-field :deep(.v-list-item-subtitle) {
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   line-height: 20px;
-  margin-top: 2px;
+  margin-top: var(--astrbot-space-0-5);
   overflow-wrap: anywhere;
 }
 .override-field :deep(.v-list-item__append) {
-  padding-left: 24px;
+  padding-left: var(--astrbot-space-6);
 }
 .setting-dialog__value {
   padding: 16px 0 0 40px;
 }
 h2 {
   font-size: 15px;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 .override-fields--busy {
   opacity: 0.65;
 }
 .session-editor__footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   position: sticky;
   bottom: 0;
-  padding: 16px 0;
-  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  background: rgb(var(--v-theme-surface));
+  padding: var(--astrbot-space-4) 0;
+  border-top: 1px solid var(--astrbot-color-outline);
+  background: var(--astrbot-color-surface);
   z-index: 2;
 }
 .session-save-state {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: rgb(var(--v-theme-primary));
-  font-size: 12px;
+  color: var(--astrbot-color-primary);
+  font-size: var(--astrbot-font-size-sm);
 }
 .save-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
   background: currentColor;
 }
 .session-save-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
   justify-content: flex-end;
 }
 .session-editor__empty {
@@ -1085,32 +1055,28 @@ h2 {
   justify-content: center;
   align-items: center;
   text-align: center;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   color: rgba(var(--v-theme-on-surface), 0.6);
 }
 .session-editor__empty p {
   max-width: 380px;
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
   line-height: 1.8;
 }
 .session-editor__empty--small {
   min-height: 220px;
 }
 .session-index__list {
-  margin-top: 16px;
+  margin-top: var(--astrbot-space-4);
   display: grid;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   max-height: 50vh;
-  overflow: auto;
 }
 .session-row {
-  text-align: left;
   border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 12px;
+  padding: var(--astrbot-space-3);
   display: grid;
-  gap: 4px;
-  width: 100%;
+  gap: var(--astrbot-space-1);
   color: inherit;
 }
 .session-row:hover {
@@ -1121,27 +1087,26 @@ h2 {
   border-color: rgba(var(--v-theme-primary), 0.2);
 }
 .session-row__name {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
   overflow-wrap: anywhere;
 }
 .session-row__origin {
-  font-size: 11px;
+  font-size: var(--astrbot-font-size-xs);
   opacity: 0.5;
   overflow-wrap: anywhere;
 }
 .session-row__source {
-  font-size: 11px;
-  color: rgb(var(--v-theme-primary));
+  font-size: var(--astrbot-font-size-xs);
+  color: var(--astrbot-color-primary);
 }
 .session-index__empty {
-  padding: 24px 12px;
-  font-size: 13px;
+  padding: var(--astrbot-space-6) var(--astrbot-space-3);
+  font-size: var(--astrbot-font-size-md);
   color: rgba(var(--v-theme-on-surface), 0.5);
-  text-align: center;
 }
 button:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 3px;
 }
 @media (max-width: 720px) {
@@ -1149,18 +1114,18 @@ button:focus-visible {
     padding: 0;
   }
   .session-toolbar {
-    gap: 4px;
-    padding: 4px 0 12px;
+    gap: var(--astrbot-space-1);
+    padding: var(--astrbot-space-1) 0 var(--astrbot-space-3);
   }
   .session-picker {
     max-width: 55%;
   }
   .session-toolbar__actions {
-    gap: 4px;
+    gap: var(--astrbot-space-1);
   }
   .session-editor__footer {
     flex-wrap: wrap;
-    gap: 10px;
+    gap: var(--astrbot-space-2-5);
   }
   .session-save-actions {
     flex: 1;

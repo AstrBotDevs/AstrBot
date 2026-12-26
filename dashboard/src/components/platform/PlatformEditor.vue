@@ -1,8 +1,8 @@
 <template>
-  <div class="bot-editor">
-    <div class="bot-editor__header">
-      <div class="bot-editor__headline">
-        <img :src="platformIcon" class="bot-editor__icon" alt="bot logo" />
+  <div class="bot-editor d-flex flex-column overflow-hidden">
+    <div class="bot-editor__header d-flex ga-4 justify-space-between flex-0-0 position-relative">
+      <div class="bot-editor__headline align-center d-flex ga-3">
+        <img :src="platformIcon" class="bot-editor__icon flex-0-0" alt="bot logo" />
         <div class="bot-editor__headline-copy">
           <div class="bot-editor__title">{{ draft.id || platform.id }}</div>
           <div class="bot-editor__subtitle">
@@ -14,7 +14,7 @@
         </div>
       </div>
 
-      <div class="bot-editor__actions">
+      <div class="bot-editor__actions d-flex ga-1 flex-wrap flex-0-0">
         <v-btn
           v-if="runtimeStat?.error_count > 0"
           color="error"
@@ -59,15 +59,13 @@
 
     <v-divider />
 
-    <div v-if="loading" class="bot-editor__loading">
-      <v-progress-circular indeterminate color="primary" />
-    </div>
+    <LoadingState v-if="loading" class="bot-editor__loading" />
 
-    <div v-else class="bot-editor__body">
+    <div v-else class="bot-editor__body overflow-y-auto">
       <section class="bot-editor__section">
-        <div class="bot-editor__section-head">
+        <div class="bot-editor__section-head d-flex justify-space-between">
           <div>
-            <h3 class="bot-editor__section-title">
+            <h3 class="bot-editor__section-title ma-0">
               {{ tm("workspace.configTitle") }}
             </h3>
             <p class="bot-editor__section-description">
@@ -97,9 +95,9 @@
       <v-divider />
 
       <section class="bot-editor__section bot-editor__section--routes">
-        <div class="bot-editor__section-head">
+        <div class="bot-editor__section-head d-flex justify-space-between">
           <div>
-            <h3 class="bot-editor__section-title">
+            <h3 class="bot-editor__section-title ma-0">
               {{ tm("workspace.routes.title") }}
             </h3>
             <p class="bot-editor__section-description">
@@ -117,8 +115,8 @@
           {{ tm("workspace.routes.loadFailed") }}
         </v-alert>
 
-        <div class="route-default-card">
-          <div class="route-default-card__copy">
+        <div class="route-default-card d-flex ga-5 justify-space-between">
+          <div class="route-default-card__copy align-center d-flex ga-3">
             <v-icon size="22">mdi-robot-outline</v-icon>
             <div>
               <div class="route-default-card__title">
@@ -178,7 +176,7 @@
             </div>
           </div>
 
-          <div class="route-builder__controls">
+          <div class="route-builder__controls align-center">
             <UmoSelector
               v-if="originalPlatformId"
               v-model="pendingSessionUmo"
@@ -236,7 +234,7 @@
         </div>
 
         <div v-if="simpleBindings.length" class="route-bindings">
-          <div class="route-bindings__head">
+          <div class="route-bindings__head align-center d-flex ga-2">
             <span>{{ tm("workspace.routes.boundTitle") }}</span>
             <v-chip size="x-small" variant="tonal">
               {{
@@ -250,7 +248,7 @@
           <div
             v-for="(binding, index) in simpleBindings"
             :key="binding.key"
-            class="route-binding"
+            class="route-binding align-center"
           >
             <div class="route-binding__session">
               <UmoDisplay
@@ -298,7 +296,7 @@
           </div>
         </div>
 
-        <div v-else class="route-bindings-empty">
+        <div v-else class="route-bindings-empty align-center d-flex justify-center text-center">
           <v-icon size="28">mdi-routes</v-icon>
           <span>{{ tm("workspace.routes.noBindings") }}</span>
         </div>
@@ -306,7 +304,7 @@
         <v-expansion-panels variant="accordion" class="route-advanced">
           <v-expansion-panel elevation="0">
             <v-expansion-panel-title>
-              <div class="route-advanced__title">
+              <div class="route-advanced__title align-center d-flex ga-2">
                 <v-icon size="18">mdi-tune-variant</v-icon>
                 <span>{{ tm("workspace.routes.advanced") }}</span>
                 <v-chip
@@ -323,11 +321,11 @@
                 {{ tm("workspace.routes.advancedDescription") }}
               </p>
 
-              <div class="route-pattern-list">
+              <div class="route-pattern-list d-flex flex-column">
                 <div
                   v-for="(route, index) in advancedRoutes"
                   :key="route.key"
-                  class="route-pattern"
+                  class="route-pattern align-start"
                 >
                   <v-text-field
                     v-model="route.pattern"
@@ -350,7 +348,7 @@
                     hide-details
                     class="route-pattern__config"
                   />
-                  <div class="route-pattern__actions">
+                  <div class="route-pattern__actions align-center d-flex">
                     <v-btn
                       icon="mdi-arrow-up"
                       size="x-small"
@@ -395,6 +393,7 @@
 </template>
 
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, ref, watch } from "vue";
 import {
   botApi,
@@ -1050,36 +1049,24 @@ function showError(error) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .bot-editor {
-  display: flex;
   flex: 1;
-  flex-direction: column;
   min-height: 0;
-  overflow: hidden;
 }
 
 .bot-editor__header {
   align-items: flex-start;
-  background: rgb(var(--v-theme-surface));
-  display: flex;
-  flex: 0 0 auto;
-  gap: 16px;
-  justify-content: space-between;
-  padding: 18px 22px 14px;
-  position: relative;
+  background: var(--astrbot-color-surface);
+  padding: var(--astrbot-space-4-5) var(--astrbot-space-5-5) var(--astrbot-space-3-5);
   z-index: 1;
 }
 
 .bot-editor__headline {
-  align-items: center;
-  display: flex;
-  gap: 12px;
   min-width: 0;
 }
 
 .bot-editor__icon {
-  flex: 0 0 auto;
   height: 40px;
   object-fit: contain;
   width: 40px;
@@ -1098,8 +1085,8 @@ function showError(error) {
 }
 
 .bot-editor__subtitle {
-  color: rgba(var(--v-theme-on-surface), 0.58);
-  font-size: 13px;
+  color: var(--astrbot-color-subtle);
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.5;
   margin-top: 5px;
   overflow-wrap: anywhere;
@@ -1107,81 +1094,64 @@ function showError(error) {
 
 .bot-editor__actions {
   align-items: center;
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  gap: 4px;
   justify-content: flex-end;
 }
 
 .bot-editor__loading {
-  align-items: center;
-  display: flex;
   flex: 1;
-  justify-content: center;
 }
 
 .bot-editor__body {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
 
 .bot-editor__section {
-  padding: 20px 22px;
+  padding: var(--astrbot-space-5) var(--astrbot-space-5-5);
 }
 
 .bot-editor__section-head {
   align-items: flex-start;
-  display: flex;
-  gap: 16px;
-  justify-content: space-between;
-  margin-bottom: 16px;
+  gap: var(--astrbot-space-4);
+  margin-bottom: var(--astrbot-space-4);
 }
 
 .bot-editor__section-title {
-  font-size: 16px;
+  font-size: var(--astrbot-font-size-lg);
   font-weight: 650;
   line-height: 1.4;
-  margin: 0;
 }
 
 .bot-editor__section-description {
-  color: rgba(var(--v-theme-on-surface), 0.58);
-  font-size: 13px;
+  color: var(--astrbot-color-subtle);
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.5;
-  margin: 4px 0 0;
+  margin: var(--astrbot-space-1) 0 0;
 }
 
 .route-default-card {
   align-items: center;
   background: rgba(var(--v-theme-on-surface), 0.035);
-  border-radius: 12px;
-  display: flex;
-  gap: 20px;
-  justify-content: space-between;
-  padding: 14px 16px;
+  border-radius: var(--astrbot-radius-lg);
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
 }
 
 .route-default-card__copy {
-  align-items: center;
-  display: flex;
-  gap: 12px;
   min-width: 0;
 }
 
 .route-default-card__title,
 .route-builder__title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .route-default-card__description,
 .route-builder__description {
   color: rgba(var(--v-theme-on-surface), 0.56);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.5;
   margin-top: 3px;
 }
@@ -1193,7 +1163,7 @@ function showError(error) {
 
 .route-config-edit-btn {
   min-width: 28px;
-  padding: 0 4px;
+  padding: 0 var(--astrbot-space-1);
   background: transparent !important;
   box-shadow: none !important;
   color: rgba(var(--v-theme-on-surface), 0.55);
@@ -1209,35 +1179,30 @@ function showError(error) {
 }
 
 .route-builder {
-  margin-top: 22px;
+  margin-top: var(--astrbot-space-5-5);
 }
 
 .route-builder__controls {
-  align-items: center;
   display: grid;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   grid-template-columns: minmax(220px, 1fr) minmax(180px, 260px) auto;
-  margin-top: 12px;
+  margin-top: var(--astrbot-space-3);
 }
 
 .route-bindings {
-  margin-top: 22px;
+  margin-top: var(--astrbot-space-5-5);
 }
 
 .route-bindings__head {
-  align-items: center;
-  display: flex;
-  font-size: 13px;
-  font-weight: 600;
-  gap: 8px;
-  margin-bottom: 8px;
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-semibold);
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .route-binding {
-  align-items: center;
   border-top: 1px solid rgba(var(--v-theme-on-surface), 0.07);
   display: grid;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   grid-template-columns: minmax(180px, 1fr) auto minmax(180px, 240px) auto;
   min-height: 62px;
   padding: 9px 4px;
@@ -1256,21 +1221,17 @@ function showError(error) {
 }
 
 .route-bindings-empty {
-  align-items: center;
   color: rgba(var(--v-theme-on-surface), 0.52);
-  display: flex;
-  font-size: 13px;
-  gap: 10px;
-  justify-content: center;
-  margin-top: 18px;
+  font-size: var(--astrbot-font-size-md);
+  gap: var(--astrbot-space-2-5);
+  margin-top: var(--astrbot-space-4-5);
   min-height: 82px;
-  padding: 16px;
-  text-align: center;
+  padding: var(--astrbot-space-4);
 }
 
 .route-advanced {
   border-top: 1px solid rgba(var(--v-theme-on-surface), 0.07);
-  margin-top: 18px;
+  margin-top: var(--astrbot-space-4-5);
 }
 
 .route-advanced :deep(.v-expansion-panel) {
@@ -1279,45 +1240,37 @@ function showError(error) {
 
 .route-advanced :deep(.v-expansion-panel-title) {
   min-height: 52px;
-  padding-inline: 4px;
+  padding-inline: var(--astrbot-space-1);
 }
 
 .route-advanced :deep(.v-expansion-panel-text__wrapper) {
-  padding: 0 4px 12px;
+  padding: 0 var(--astrbot-space-1) var(--astrbot-space-3);
 }
 
 .route-advanced__title {
-  align-items: center;
-  display: flex;
-  font-size: 13px;
-  font-weight: 600;
-  gap: 8px;
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .route-advanced__description {
-  color: rgba(var(--v-theme-on-surface), 0.58);
-  font-size: 12px;
+  color: var(--astrbot-color-subtle);
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.6;
-  margin: 0 0 14px;
+  margin: 0 0 var(--astrbot-space-3-5);
 }
 
 .route-pattern-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-bottom: 8px;
+  gap: var(--astrbot-space-2-5);
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .route-pattern {
-  align-items: flex-start;
   display: grid;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   grid-template-columns: minmax(220px, 1fr) minmax(180px, 240px) auto;
 }
 
 .route-pattern__actions {
-  align-items: center;
-  display: flex;
   min-height: 40px;
 }
 
@@ -1325,7 +1278,7 @@ function showError(error) {
   .bot-editor__header {
     align-items: stretch;
     flex-direction: column;
-    padding: 16px;
+    padding: var(--astrbot-space-4);
   }
 
   .bot-editor__actions {
@@ -1333,7 +1286,7 @@ function showError(error) {
   }
 
   .bot-editor__section {
-    padding: 18px 16px;
+    padding: var(--astrbot-space-4-5) var(--astrbot-space-4);
   }
 
   .route-builder__controls {

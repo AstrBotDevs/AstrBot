@@ -3,7 +3,7 @@
     <aside
       v-show="open"
       ref="panel"
-      class="chat-workbench chat-side-panel"
+      class="chat-workbench chat-side-panel flex-column flex-shrink-0"
       :class="{ expanded, resizing }"
       :aria-label="tm('workbench.title')"
       @keydown.esc="expanded ? (expanded = false) : emit('close')"
@@ -30,16 +30,16 @@
         :to="headerTarget || 'body'"
         :disabled="!headerTarget || expanded || smAndDown"
       >
-        <header v-if="open" class="workbench-header">
+        <header v-if="open" class="workbench-header flex-shrink-0 align-center">
           <div
-            class="workbench-tabs hidden-scrollbar"
+            class="workbench-tabs hidden-scrollbar d-flex ga-1 overflow-x-auto"
             role="tablist"
             :aria-label="tm('workbench.title')"
           >
             <div
               v-for="tab in tabs"
               :key="`${sessionId || ''}:${tab.part.id}`"
-              class="workbench-tab"
+              class="workbench-tab flex-shrink-0 align-center rounded-control"
               :class="{ active: String(tab.part.id) === activeId }"
             >
               <button
@@ -84,7 +84,7 @@
               </button>
             </div>
           </div>
-          <div class="workbench-controls">
+          <div class="workbench-controls d-flex ga-1 flex-shrink-0">
             <!-- Hidden when no plugin offers a view to add; a failed load keeps
                  it so the New workbench tab can retry. -->
             <button
@@ -125,7 +125,7 @@
         v-show="String(tab.part.id) === activeId"
         :id="`workbench-panel-${tab.part.id}`"
         :key="`${sessionId || ''}:${tab.part.id}`"
-        class="workbench-content"
+        class="workbench-content overflow-hidden"
         role="tabpanel"
         :aria-labelledby="`workbench-tab-${tab.part.id}`"
       >
@@ -159,7 +159,6 @@
 
 <script setup lang="ts">
 import { nextTick, ref, watch } from "vue";
-import "./chatPanelTransition.css";
 import { useDisplay } from "vuetify";
 import {
   File,
@@ -313,22 +312,19 @@ async function navigateTabs(event: KeyboardEvent, id: string) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "./workbench";
+
 .chat-workbench {
-  --chat-side-panel-width: var(
-    --astrbot-workbench-width,
-    clamp(360px, 44vw, 780px)
-  );
+  --chat-side-panel-width: #{workbench.$width};
   width: var(--chat-side-panel-width);
   height: 100%;
   position: relative;
   min-height: 0;
-  flex-shrink: 0;
   display: flex;
-  flex-direction: column;
-  border-left: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  background: var(--chat-page-bg, rgb(var(--v-theme-background)));
-  color: rgb(var(--v-theme-on-surface));
+  border-left: 1px solid var(--astrbot-color-outline);
+  background: var(--chat-page-bg, var(--astrbot-color-background));
+  color: var(--astrbot-color-on-surface);
 }
 .chat-workbench.expanded {
   position: fixed;
@@ -339,19 +335,12 @@ async function navigateTabs(event: KeyboardEvent, id: string) {
 }
 .workbench-header {
   display: flex;
-  align-items: center;
-  flex-shrink: 0;
   min-width: 0;
   height: var(--astrbot-toolbar-height, 42px);
-  padding: 4px 8px;
-  gap: 8px;
-  color: rgb(var(--v-theme-on-surface));
+  padding: var(--astrbot-space-1) var(--astrbot-space-2);
+  gap: var(--astrbot-space-2);
+  color: var(--astrbot-color-on-surface);
   -webkit-app-region: no-drag;
-}
-.workbench-controls {
-  display: flex;
-  flex-shrink: 0;
-  gap: 4px;
 }
 button {
   display: inline-flex;
@@ -364,7 +353,7 @@ button {
   border-radius: var(--astrbot-radius-control);
 }
 button:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: -2px;
 }
 .workbench-controls button {
@@ -373,24 +362,18 @@ button:focus-visible {
 }
 .workbench-controls button:hover,
 .close-tab:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08);
+  background: var(--astrbot-color-active);
 }
 .workbench-tabs {
-  display: flex;
-  gap: 4px;
   min-width: 0;
   flex: 1;
-  overflow-x: auto;
 }
 .workbench-tab {
   display: flex;
-  align-items: center;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
   min-width: 90px;
   max-width: 220px;
-  flex-shrink: 0;
-  border-radius: var(--astrbot-radius-control);
-  padding: 0 4px;
+  padding: 0 var(--astrbot-space-1);
   opacity: 0.65;
 }
 .workbench-tab.active {
@@ -398,11 +381,11 @@ button:focus-visible {
   opacity: 1;
 }
 .workbench-tab [role="tab"] {
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   padding: 6px 5px;
   min-width: 0;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
 }
 .workbench-tab [role="tab"] svg {
   flex-shrink: 0;
@@ -420,7 +403,6 @@ button:focus-visible {
 .workbench-content {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
 }
 .workbench-resize-handle {
   position: absolute;
@@ -434,7 +416,7 @@ button:focus-visible {
   content: "";
   position: absolute;
   inset: 0 2px;
-  background: rgb(var(--v-theme-primary));
+  background: var(--astrbot-color-primary);
   opacity: 0;
   transition: opacity 150ms ease;
 }
@@ -449,12 +431,12 @@ button:focus-visible {
 .resizing :deep(iframe) {
   pointer-events: none;
 }
-.chat-workbench.expanded.chat-panel-enter-active,
-.chat-workbench.expanded.chat-panel-leave-active {
-  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+.expanded.chat-panel-enter-active,
+.expanded.chat-panel-leave-active {
+  transition-property: transform;
 }
-.chat-workbench.expanded.chat-panel-enter-from,
-.chat-workbench.expanded.chat-panel-leave-to {
+.expanded.chat-panel-enter-from,
+.expanded.chat-panel-leave-to {
   margin-inline-end: 0;
   transform: translateX(100%);
 }
@@ -469,7 +451,7 @@ button:focus-visible {
   }
   .chat-workbench.chat-panel-enter-active,
   .chat-workbench.chat-panel-leave-active {
-    transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition-property: transform;
   }
   .chat-workbench.chat-panel-enter-from,
   .chat-workbench.chat-panel-leave-to {

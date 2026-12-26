@@ -8,12 +8,12 @@
     @dragstart="handleDragStart"
     @dragend="handleDragEnd"
   >
-    <div class="persona-card-content">
+    <div class="persona-card-content d-flex align-start ga-3">
       <div class="persona-main">
         <div class="persona-name text-truncate">
           {{ personaDisplayName(persona) }}
         </div>
-        <div class="system-prompt-preview">
+        <div class="system-prompt-preview overflow-hidden">
           {{ truncateText(persona.system_prompt, 160) }}
         </div>
       </div>
@@ -64,7 +64,7 @@
       </v-menu>
     </div>
 
-    <div class="persona-meta">
+    <div class="persona-meta d-flex align-start flex-column">
       <div class="d-flex flex-wrap ga-1">
         <v-chip
           v-if="persona.begin_dialogs && persona.begin_dialogs.length > 0"
@@ -124,7 +124,7 @@
   </v-card>
 
   <!-- Custom Drag Preview -->
-  <div ref="dragPreview" class="drag-preview">
+  <div ref="dragPreview" class="drag-preview d-flex align-center rounded-md">
     <v-icon size="small" class="mr-2">mdi-account</v-icon>
     <span class="text-subtitle-2">{{ personaDisplayName(persona) }}</span>
   </div>
@@ -254,13 +254,13 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .persona-card {
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
   height: 100%;
   cursor: grab;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.11);
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   transition:
     background-color 0.12s ease,
     opacity 0.2s ease;
@@ -280,10 +280,7 @@ export default defineComponent({
 }
 
 .persona-card-content {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 16px 12px 6px 18px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-3) var(--astrbot-space-1-5) var(--astrbot-space-4-5);
 }
 
 .persona-main {
@@ -294,14 +291,13 @@ export default defineComponent({
 .persona-name {
   margin-bottom: 3px;
   font-size: 0.95rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .system-prompt-preview {
   font-size: 0.82rem;
   line-height: 1.45;
-  color: rgba(var(--v-theme-on-surface), 0.58);
-  overflow: hidden;
+  color: var(--astrbot-color-subtle);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   line-clamp: 2;
@@ -309,11 +305,8 @@ export default defineComponent({
 }
 
 .persona-meta {
-  display: flex;
-  align-items: flex-start;
-  flex-direction: column;
   gap: 9px;
-  padding: 4px 18px 16px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-4-5) var(--astrbot-space-4);
 }
 
 .persona-chip {
@@ -329,12 +322,9 @@ export default defineComponent({
   position: fixed;
   top: -1000px;
   left: -1000px;
-  background: rgb(var(--v-theme-surface));
-  padding: 12px 20px;
-  border-radius: 8px;
+  background: var(--astrbot-color-surface);
+  padding: var(--astrbot-space-3) var(--astrbot-space-5);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  display: flex;
-  align-items: center;
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   z-index: 9999;
   pointer-events: none;

@@ -48,8 +48,8 @@ onMounted(fetchTraceSettings);
 </script>
 
 <template>
-  <div class="trace-page">
-    <div class="trace-body">
+  <div class="trace-page d-flex flex-column w-100 overflow-hidden">
+    <div class="trace-body flex-fill">
       <TraceDisplayer
         :recording-enabled="traceEnabled"
         :recording-busy="loading"
@@ -59,27 +59,22 @@ onMounted(fetchTraceSettings);
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .trace-page {
-  display: flex;
-  flex-direction: column;
   height: calc(100dvh - 112px);
   margin: 0 auto;
   max-width: 1560px;
   min-height: 0;
-  overflow: hidden;
-  padding: 0 12px 8px;
-  width: 100%;
+  padding: 0 var(--astrbot-space-3) var(--astrbot-space-2);
 }
 
 .trace-body {
-  flex: 1 1 auto;
   min-height: 0;
 }
 
 @media (max-width: 800px) {
   .trace-page {
-    padding: 0 4px 6px;
+    padding: 0 var(--astrbot-space-1) var(--astrbot-space-1-5);
   }
 }
 </style>

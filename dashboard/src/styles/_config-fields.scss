@@ -1,0 +1,44 @@
+@mixin section-title {
+  color: var(--astrbot-color-on-surface);
+  font-size: 1.34rem;
+  font-weight: 780;
+  letter-spacing: 0;
+  line-height: 1.25;
+}
+
+@mixin hint {
+  font-size: 0.75rem;
+  color: var(--astrbot-color-text-secondary);
+  margin-top: var(--astrbot-space-0-5);
+}
+
+@mixin field-row($padding-y: var(--astrbot-space-1), $label-weight: var(--astrbot-weight-semibold)) {
+  .config-row {
+    margin: 0;
+    align-items: center;
+    padding: $padding-y var(--astrbot-space-2);
+    border-radius: var(--astrbot-radius-xs);
+
+    &:hover {
+      background-color: rgba(0, 0, 0, 0.03);
+    }
+  }
+
+  .property-info {
+    padding: 0;
+  }
+
+  .property-name {
+    font-size: 0.875rem;
+    font-weight: $label-weight;
+    color: var(--astrbot-color-text);
+  }
+
+  .property-hint {
+    @include hint;
+  }
+
+  .config-input {
+    padding: var(--astrbot-space-1) var(--astrbot-space-2);
+  }
+}

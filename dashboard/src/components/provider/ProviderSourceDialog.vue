@@ -23,9 +23,9 @@
     </template>
 
     <v-card class="source-dialog" elevation="0">
-      <v-card-title class="text-h3 pa-4 pb-0 pl-6 source-dialog__header">
+      <v-card-title class="text-h3 pa-4 pb-0 pl-6 source-dialog__header flex-shrink-0 align-center">
         <span>{{ tm('providerSources.selector.title') }}</span>
-        <div class="source-dialog__search">
+        <div class="source-dialog__search font-weight-regular">
           <v-text-field
             v-model="search"
             :placeholder="tm('providerSources.selector.search')"
@@ -65,8 +65,8 @@
           :class="`source-group--${group.id}`"
           :aria-label="tm(`providerSources.selector.${group.id}`)"
         >
-          <div class="source-group__heading">
-            <div class="source-group__label">
+          <div class="source-group__heading d-flex align-center justify-space-between">
+            <div class="source-group__label d-flex align-center">
               <h3>{{ tm(`providerSources.selector.${group.id}`) }}</h3>
               <v-tooltip
                 v-if="group.id === 'sponsors'"
@@ -85,8 +85,8 @@
                   />
                 </template>
                 <div class="sponsor-tooltip">
-                  <div class="sponsor-tooltip__title">
-                    <Heart :size="16" class="sponsor-tooltip__heart" aria-hidden="true" />
+                  <div class="sponsor-tooltip__title d-flex align-center">
+                    <Heart :size="16" class="flex-shrink-0" aria-hidden="true" />
                     {{ tm('providerSources.selector.sponsorInfoTitle') }}
                   </div>
                   <div>{{ tm('providerSources.selector.sponsorInfoBody') }}</div>
@@ -99,31 +99,30 @@
             <div
               v-for="source in group.items"
               :key="source.value"
-              class="source-card"
+              class="source-card d-flex align-center justify-start position-relative text-left"
               :class="`source-card--${group.id}`"
             >
               <button
                 type="button"
-                class="source-card__select"
+                class="source-card__select w-100 h-100 cursor-pointer"
                 :aria-label="source.label"
                 :aria-description="source.isSponsor ? source.subtitle : undefined"
                 @click="selectSource(source.value)"
               />
-              <span class="source-card__icon">
-                <v-img
+              <span class="source-card__icon d-flex align-center justify-center">
+                <ProviderIcon
                   v-if="source.icon"
                   :src="source.icon"
-                  :class="{ 'provider-icon--monochrome': source.isMonochrome }"
+                  :monochrome="source.isMonochrome"
                   width="24"
                   height="24"
-                  alt=""
                 />
                 <span v-else class="source-card__initial" aria-hidden="true">{{ source.label.charAt(0) }}</span>
               </span>
-              <span class="source-card__copy">
+              <span class="source-card__copy d-flex flex-column">
                 <a
                   v-if="source.isSponsor && source.website_url"
-                  class="source-card__name source-card__link"
+                  class="source-card__name source-card__link d-inline-flex align-self-start align-center position-relative"
                   :href="source.website_url"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -154,6 +153,7 @@
 </template>
 
 <script setup>
+import ProviderIcon from '@/components/provider/ProviderIcon.vue'
 import { computed, ref, watch } from 'vue'
 import { Heart } from '@lucide/vue'
 import { loadSponsorCatalog } from '@/utils/sponsorCatalog'
@@ -220,33 +220,30 @@ function selectSource(value) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .source-dialog {
   border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
   border-radius: 24px !important;
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 .source-dialog__header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(200px, 300px) auto;
-  margin-bottom: 24px;
-  align-items: center;
+  margin-bottom: var(--astrbot-space-6);
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   white-space: normal;
-  flex-shrink: 0;
   font-family: inherit !important;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .source-dialog__search {
   min-width: 0;
-  padding: 0 12px;
-  font-weight: 400;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 12px;
+  padding: 0 var(--astrbot-space-3);
+  border: 1px solid var(--astrbot-color-outline);
+  border-radius: var(--astrbot-radius-lg);
   background: rgba(var(--v-theme-on-surface), 0.025);
 }
 
@@ -260,9 +257,9 @@ function selectSource(value) {
 
 .source-dialog__search :deep(.v-field__input) {
   min-height: 36px;
-  padding-top: 6px;
-  padding-bottom: 6px;
-  font-size: 14px;
+  padding-top: var(--astrbot-space-1-5);
+  padding-bottom: var(--astrbot-space-1-5);
+  font-size: var(--astrbot-font-size-body);
 }
 
 .source-dialog__search :deep(.v-field__prepend-inner),
@@ -275,7 +272,7 @@ function selectSource(value) {
 .source-dialog__body {
   min-height: 0;
   height: 580px;
-  padding: 0 24px 24px !important;
+  padding: 0 var(--astrbot-space-6) var(--astrbot-space-6) !important;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -286,25 +283,20 @@ function selectSource(value) {
 }
 
 .source-group + .source-group {
-  margin-top: 24px;
+  margin-top: var(--astrbot-space-6);
 }
 
 .source-group__heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 0 4px 14px;
+  margin: 0 var(--astrbot-space-1) var(--astrbot-space-3-5);
 }
 
 .source-group__heading h3 {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 20px;
 }
 
 .source-group__label {
-  display: flex;
-  align-items: center;
   gap: 5px;
 }
 
@@ -313,38 +305,32 @@ function selectSource(value) {
 }
 
 .source-group__help :deep(.v-icon) {
-  font-size: 16px;
+  font-size: var(--astrbot-font-size-lg);
 }
 
 :global(.v-tooltip > .v-overlay__content.sponsor-info-tooltip) {
-  padding: 14px 16px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
-  border-radius: 12px;
-  background: rgb(var(--v-theme-surface));
-  color: rgb(var(--v-theme-on-surface));
+  border-radius: var(--astrbot-radius-lg);
+  background: var(--astrbot-color-surface);
+  color: var(--astrbot-color-on-surface);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
 }
 
 .sponsor-tooltip {
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.7;
 }
 
 .sponsor-tooltip__title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-  font-weight: 600;
-}
-
-.sponsor-tooltip__heart {
-  flex-shrink: 0;
+  gap: var(--astrbot-space-1-5);
+  margin-bottom: var(--astrbot-space-1-5);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .source-group__count {
   color: rgba(var(--v-theme-on-surface), 0.42);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -352,29 +338,24 @@ function selectSource(value) {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   align-content: start;
-  gap: 6px 10px;
+  gap: var(--astrbot-space-1-5) var(--astrbot-space-2-5);
 }
 
 .source-group--sponsors .source-grid {
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .source-card {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  justify-content: flex-start;
+  gap: var(--astrbot-space-3);
   min-width: 0;
   height: auto !important;
   min-height: 48px;
-  padding: 12px !important;
+  padding: var(--astrbot-space-3) !important;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.07);
-  border-radius: 12px;
-  background: rgb(var(--v-theme-surface));
-  color: rgb(var(--v-theme-on-surface));
+  border-radius: var(--astrbot-radius-lg);
+  background: var(--astrbot-color-surface);
+  color: var(--astrbot-color-on-surface);
   font: inherit;
-  text-align: left;
   text-transform: none;
   letter-spacing: normal;
   box-shadow: none;
@@ -384,15 +365,12 @@ function selectSource(value) {
 .source-card__select {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
   border-radius: inherit;
-  cursor: pointer;
 }
 
 .source-card__select:focus-visible,
 .source-card__link:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 3px;
 }
 
@@ -402,11 +380,7 @@ function selectSource(value) {
 }
 
 .source-card__link {
-  position: relative;
-  align-self: flex-start;
   max-width: 100%;
-  display: inline-flex;
-  align-items: center;
   gap: 5px;
   pointer-events: auto;
   color: inherit;
@@ -415,9 +389,6 @@ function selectSource(value) {
 }
 
 .source-card__icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
   flex: 0 0 24px;
   width: 24px;
   height: 24px;
@@ -430,39 +401,37 @@ function selectSource(value) {
 }
 
 .source-card__copy {
-  display: flex;
-  flex-direction: column;
   min-width: 0;
   gap: 5px;
 }
 
 .source-card__name {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-medium);
   line-height: 20px;
   overflow-wrap: anywhere;
 }
 
 .source-card__subtitle {
   color: rgba(var(--v-theme-on-surface), 0.5);
-  font-size: 11px;
+  font-size: var(--astrbot-font-size-xs);
   line-height: 16px;
   overflow-wrap: anywhere;
 }
 
 .source-card--sponsors {
   min-height: 52px;
-  padding-block: 8px !important;
-  border-color: rgba(var(--v-theme-on-surface), 0.09);
+  padding-block: var(--astrbot-space-2) !important;
+  border-color: var(--astrbot-color-divider);
   border-radius: 14px;
 }
 
 .source-card--sponsors .source-card__copy {
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .source-card--sponsors .source-card__name {
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .source-card--sponsors .source-card__subtitle {
@@ -476,7 +445,7 @@ function selectSource(value) {
   place-items: center;
   padding: 40px 24px;
   color: rgba(var(--v-theme-on-surface), 0.55);
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -486,7 +455,7 @@ function selectSource(value) {
   }
 
   .source-card__link:hover {
-    color: rgb(var(--v-theme-primary));
+    color: var(--astrbot-color-primary);
     text-decoration: underline;
     text-underline-offset: 3px;
   }
@@ -501,7 +470,7 @@ function selectSource(value) {
 @media (max-width: 600px) {
   .source-dialog__header {
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 12px;
+    gap: var(--astrbot-space-3);
   }
 
   .source-dialog__close {
@@ -521,7 +490,7 @@ function selectSource(value) {
   }
 
   .source-dialog__body {
-    padding: 0 16px 20px !important;
+    padding: 0 var(--astrbot-space-4) var(--astrbot-space-5) !important;
   }
 
 }

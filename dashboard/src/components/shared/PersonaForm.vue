@@ -436,10 +436,10 @@ watch(
 );
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .persona-form-card {
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
 }
 
 .persona-form-content {
@@ -452,7 +452,7 @@ watch(
   z-index: 2;
   bottom: 0;
   border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
 }
 
 .persona-form-layout {
@@ -466,40 +466,40 @@ watch(
 .persona-panels-col {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
 }
 
 .persona-section-title {
-  margin-bottom: 4px;
+  margin-bottom: var(--astrbot-space-1);
   font-size: 1rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 1.5;
 }
 
 .persona-section-description {
-  margin-bottom: 12px;
-  color: rgb(var(--v-theme-on-surface));
+  margin-bottom: var(--astrbot-space-3);
+  color: var(--astrbot-color-on-surface);
   font-size: 0.82rem;
   opacity: 0.65;
 }
 
 .persona-dialogs-panels :deep(.v-expansion-panel) {
   overflow: hidden;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 8px !important;
+  border: 1px solid var(--astrbot-color-outline);
+  border-radius: var(--astrbot-radius-md) !important;
   box-shadow: none !important;
 }
 
 .persona-dialogs-panels :deep(.v-expansion-panel-title) {
   min-height: 48px;
-  padding: 4px 16px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-4);
   font-size: 0.9rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .persona-dialogs-panels :deep(.v-expansion-panel-text__wrapper) {
-  padding: 16px;
-  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  padding: var(--astrbot-space-4);
+  border-top: 1px solid var(--astrbot-color-outline);
 }
 
 @media (max-width: 600px) {
@@ -509,7 +509,7 @@ watch(
 
   .persona-form-content {
     max-height: calc(100vh - 128px);
-    padding: 16px !important;
+    padding: var(--astrbot-space-4) !important;
   }
 
   .persona-basic-col,
@@ -518,8 +518,8 @@ watch(
   }
 
   .persona-form-actions {
-    padding: 12px 16px !important;
-    gap: 8px;
+    padding: var(--astrbot-space-3) var(--astrbot-space-4) !important;
+    gap: var(--astrbot-space-2);
   }
 
   .persona-form-actions .v-btn {

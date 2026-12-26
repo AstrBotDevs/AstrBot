@@ -25,19 +25,19 @@
         </v-card-title>
 
         <v-card-text class="pa-0 selector-content">
-          <div class="selector-layout">
+          <div class="selector-layout d-flex">
             <!-- 左侧文件夹树 -->
-            <div v-if="!isCompactLayout && hasFolders" class="folder-sidebar">
+            <div v-if="!isCompactLayout && hasFolders" class="folder-sidebar flex-shrink-0 overflow-y-auto rounded-md">
               <div
                 class="sidebar-header d-flex align-center justify-space-between"
               >
                 <span>文件夹</span>
               </div>
-              <div class="tree-list">
+              <div class="tree-list d-flex flex-column">
                 <!-- 根目录 -->
                 <button
                   type="button"
-                  class="folder-tree-root"
+                  class="folder-tree-root d-flex align-center w-100 text-left cursor-pointer"
                   :class="{
                     'folder-tree-root--active': currentFolderId === null,
                   }"
@@ -59,17 +59,15 @@
                   />
                 </template>
 
-                <div v-if="treeLoading" class="text-center pa-4">
-                  <v-progress-circular indeterminate size="20" color="grey" />
-                </div>
+                <LoadingState v-if="treeLoading" />
               </div>
             </div>
 
             <!-- 右侧项目列表 -->
-            <div class="items-panel">
+            <div class="items-panel d-flex flex-column">
               <div
                 v-if="isCompactLayout && hasFolders"
-                class="mobile-folder-bar px-4 py-2"
+                class="mobile-folder-bar px-4 py-2 d-flex align-center"
               >
                 <v-btn
                   icon="mdi-arrow-left"
@@ -94,7 +92,7 @@
               </div>
 
               <!-- 面包屑导航 -->
-              <div v-if="hasFolders" class="breadcrumb-bar px-4 py-3">
+              <div v-if="hasFolders" class="breadcrumb-bar px-4 py-3 d-flex align-center">
                 <v-breadcrumbs
                   :items="breadcrumbItems"
                   density="compact"
@@ -119,13 +117,8 @@
               </div>
 
               <!-- 项目列表 -->
-              <div class="items-list">
-                <v-progress-linear
-                  v-if="itemsLoading"
-                  indeterminate
-                  color="grey"
-                  height="2"
-                ></v-progress-linear>
+              <div class="items-list overflow-y-auto">
+                <LoadingState v-if="itemsLoading" />
 
                 <!-- 子文件夹 -->
                 <v-list
@@ -216,12 +209,12 @@
                       currentSubFolders.length === 0 &&
                       currentItems.length === 0
                     "
-                    class="empty-state text-center py-12"
+                    class="empty-state text-center py-12 d-flex flex-column align-center justify-center"
                   >
                     <v-icon size="64" color="grey-lighten-2"
                       >mdi-folder-open-outline</v-icon
                     >
-                    <p class="text-grey mt-4 text-body-2">
+                    <p class="text-medium-emphasis mt-4 text-body-2">
                       {{
                         labels.emptyFolder || labels.noItems || "此文件夹为空"
                       }}
@@ -260,6 +253,7 @@
 </template>
 
 <script lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { defineComponent, type PropType } from "vue";
 import BaseMoveTargetNode from "./BaseMoveTargetNode.vue";
 import type {
@@ -271,6 +265,7 @@ import type {
 export default defineComponent({
   name: "BaseFolderItemSelector",
   components: {
+    LoadingState,
     BaseMoveTargetNode,
   },
   props: {
@@ -544,20 +539,19 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .selector-dialog-card {
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   overflow: hidden;
 }
 
 .selector-dialog-title {
   min-height: auto;
-  padding: 20px 24px 12px;
-  font-weight: 600;
+  padding: var(--astrbot-space-5) var(--astrbot-space-6) var(--astrbot-space-3);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .selector-layout {
-  display: flex;
   height: 100%;
   min-width: 0;
 }
@@ -570,39 +564,31 @@ export default defineComponent({
 
 .folder-sidebar {
   width: 232px;
-  margin: 8px 0 8px 24px;
-  overflow-y: auto;
-  flex-shrink: 0;
-  border-radius: 8px;
+  margin: var(--astrbot-space-2) 0 var(--astrbot-space-2) var(--astrbot-space-6);
   background: rgba(var(--v-theme-on-surface), 0.025);
 }
 
 .sidebar-header {
-  padding: 12px 16px 6px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-4) var(--astrbot-space-1-5);
   color: rgba(var(--v-theme-on-surface), 0.52);
   font-size: 0.72rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .items-panel {
   flex: 1;
-  display: flex;
-  flex-direction: column;
   min-width: 0;
-  background-color: rgb(var(--v-theme-surface));
+  background-color: var(--astrbot-color-surface);
 }
 
 .breadcrumb-bar {
   background-color: transparent;
   min-height: 44px;
-  display: flex;
-  align-items: center;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
 }
 
 .items-list {
   flex: 1;
-  overflow-y: auto;
 }
 
 .items-content {
@@ -611,9 +597,7 @@ export default defineComponent({
 }
 
 .mobile-folder-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .mobile-folder-label {
@@ -622,26 +606,19 @@ export default defineComponent({
 }
 
 .tree-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 2px 8px 10px;
+  gap: var(--astrbot-space-0-5);
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-2) var(--astrbot-space-2-5);
 }
 
 .folder-tree-root {
-  display: flex;
-  align-items: center;
-  width: 100%;
   height: 30px;
-  padding: 0 16px;
+  padding: 0 var(--astrbot-space-4);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   background: transparent;
   color: inherit;
-  cursor: pointer;
   font: inherit;
-  font-size: 13px;
-  text-align: left;
+  font-size: var(--astrbot-font-size-md);
 }
 
 .folder-tree-root:hover,
@@ -686,21 +663,17 @@ export default defineComponent({
 }
 
 .item-leading-icon {
-  margin-inline-end: 12px;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  margin-inline-end: var(--astrbot-space-3);
+  color: var(--astrbot-color-subtle);
 }
 
 .empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
   min-height: 200px;
 }
 
 .selector-dialog-card :deep(.v-btn--variant-tonal) {
   background: rgba(var(--v-theme-on-surface), 0.07);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 @media (max-width: 960px) {

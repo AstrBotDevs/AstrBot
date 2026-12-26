@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import {
   Activity,
   Bot,
@@ -909,10 +910,10 @@ onBeforeUnmount(() => {
 
 <template>
   <v-defaults-provider :defaults="{ VSelect: { menuProps: { contentClass: 'trace-menu' } } }">
-  <div class="trace-explorer">
-    <div class="trace-explorer-toolbar">
+  <div class="trace-explorer d-flex flex-column h-100 overflow-hidden rounded-0">
+    <div class="trace-explorer-toolbar d-flex align-center">
       <v-btn
-        class="filter-toggle-btn"
+        class="flex-0-0"
         size="small"
         variant="tonal"
         :aria-expanded="filtersOpen"
@@ -921,9 +922,9 @@ onBeforeUnmount(() => {
       >
         <v-icon icon="mdi-filter-variant" size="17" />
         <span>{{ tm("filters.button") }}</span>
-        <span v-if="selectedFilters.length" class="filter-status-dot" aria-hidden="true" />
+        <span v-if="selectedFilters.length" class="filter-status-dot rounded-circle" aria-hidden="true" />
       </v-btn>
-      <div class="trace-search">
+      <div class="trace-search align-center d-flex ga-2">
         <Search :size="16" aria-hidden="true" />
         <input v-model="searchText" :placeholder="tm('search', { count: totalRecords })" :aria-label="tm('search', { count: totalRecords })" />
         <button v-if="searchText" type="button" class="icon-button" :aria-label="tm('clearSearch')" @click="clearSearch">
@@ -931,7 +932,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <v-btn
-        class="trace-recording-btn"
+        class="trace-recording-btn flex-0-0"
         size="small"
         variant="tonal"
         :loading="recordingBusy"
@@ -945,7 +946,7 @@ onBeforeUnmount(() => {
         {{ recordingLabel }}
       </v-btn>
       <v-btn
-        class="refresh-button"
+        class="refresh-button flex-0-0"
         size="small"
         variant="tonal"
         :loading="historyBusy"
@@ -961,27 +962,29 @@ onBeforeUnmount(() => {
 
     <v-alert v-if="historyError" type="error" variant="tonal" density="compact">{{ historyError }}</v-alert>
     <v-alert v-if="storageWarning" type="warning" variant="tonal" density="compact">{{ tm("history.storageWarning") }}</v-alert>
-    <div class="trace-workspace">
+    <div class="trace-workspace d-flex position-relative overflow-hidden">
       <button v-if="filtersOpen" type="button" class="trace-filter-backdrop" :aria-label="tm('filters.close')" @click="filtersOpen = false" />
       <aside v-if="filtersOpen" id="trace-filter-panel" class="trace-filter-panel" :aria-label="tm('filters.title')" @keydown.esc="filtersOpen = false">
-        <div class="trace-filter-heading">
+        <div class="trace-filter-heading align-center d-flex ga-1">
           <span>{{ tm("filters.title") }}</span>
           <v-btn v-if="selectedFilters.length" size="small" variant="text" @click="selectedFilters = []">{{ tm("filters.reset") }}</v-btn>
           <button type="button" class="icon-button" :aria-label="tm('filters.close')" @click="filtersOpen = false"><X :size="16" aria-hidden="true" /></button>
         </div>
         <div class="trace-filter-options">
-          <label v-for="filter in filters" :key="filter.key" class="trace-filter-option">
+          <label v-for="filter in filters" :key="filter.key" class="trace-filter-option align-center d-flex cursor-pointer">
             <v-checkbox-btn v-model="selectedFilters" :value="filter.key" :aria-label="filter.label" color="primary" density="compact" hide-details />
             <span>{{ filter.label }}</span>
           </label>
         </div>
         <p class="trace-filter-hint">{{ tm("filters.hint") }}</p>
       </aside>
-    <div class="trace-explorer-body" :class="{ 'has-detail': selectedEvent }">
-      <section ref="traceListElement" class="trace-list" :aria-label="tm('traceList')">
-        <div v-if="loading || (historyBusy && !traceRows.length)" class="trace-empty-state" role="status">
-          {{ tm("loading") }}
-        </div>
+    <div class="trace-explorer-body d-flex position-relative overflow-hidden" :class="{ 'has-detail': selectedEvent }">
+      <section ref="traceListElement" class="trace-list d-flex flex-column overflow-hidden" :aria-label="tm('traceList')">
+        <LoadingState
+          v-if="loading || (historyBusy && !traceRows.length)"
+          class="trace-empty-state"
+          :label="tm('loading')"
+        />
         <v-data-table-server
           v-else-if="traceRows.length || (totalRecords && !historyError)"
           class="trace-list-table"
@@ -1038,7 +1041,7 @@ onBeforeUnmount(() => {
             <v-chip size="small" variant="flat" :color="event.status === 'error' ? 'error' : event.status === 'success' ? 'success' : '#1976D2'">{{ statusLabel(event) }}</v-chip>
           </template>
           <template #item.platform="{ item: { event } }">
-            <span class="trace-item-platform" :title="event.platform_id || event.platform_name">
+            <span class="trace-item-platform align-center d-inline-flex justify-center" :title="event.platform_id || event.platform_name">
               <img v-if="getPlatformIcon(event.platform_name) && !failedPlatformLogos.has(getPlatformIcon(event.platform_name))" :src="getPlatformIcon(event.platform_name)" :alt="event.platform_name" @error="failedPlatformLogos.add(getPlatformIcon(event.platform_name))" />
               <Activity v-else :size="16" aria-hidden="true" />
             </span>
@@ -1053,7 +1056,7 @@ onBeforeUnmount(() => {
             <span class="trace-cell-text" :title="event.message_outline || tm('untitled')">{{ event.message_outline || tm("untitled") }}</span>
           </template>
           <template #item.category="{ item: { event } }">
-            <div class="trace-category-chips">
+            <div class="trace-category-chips align-center d-flex flex-nowrap">
               <v-chip v-if="matchesFilter(event, 'models')" size="small" variant="flat" color="#1976D2">{{ tm("classification.agent") }}</v-chip>
               <v-chip v-if="event.has_commands ?? event.records.some((record) => record.kind === 'plugin_handler' && record.fields.handler_category === 'command')" size="small" variant="flat" color="#2E7D32">{{ tm("classification.command") }}</v-chip>
               <v-chip v-if="event.message_type === 'GroupMessage'" size="small" variant="tonal">{{ tm("classification.group") }}</v-chip>
@@ -1074,7 +1077,7 @@ onBeforeUnmount(() => {
             <span :title="tm('columns.spansHint')">{{ item.spans }}</span>
           </template>
         </v-data-table-server>
-        <div v-else-if="!historyError" class="trace-list-empty" role="status">
+        <div v-else-if="!historyError" class="trace-list-empty d-flex flex-column align-center overflow-auto text-center" role="status">
           <span class="trace-empty-icon" aria-hidden="true">
             <component :is="hasTraceQuery ? Search : Activity" :size="28" />
           </span>
@@ -1085,13 +1088,16 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <main v-if="selectedEvent" class="trace-detail" @keydown.esc.stop="selectEvent(null)">
-        <div class="trace-detail-header">
+      <main v-if="selectedEvent" class="trace-detail overflow-auto" @keydown.esc.stop="selectEvent(null)">
+        <div class="trace-detail-header align-start d-flex ga-4 justify-space-between">
           <div class="trace-detail-summary">
-            <div class="trace-detail-kicker"><span class="trace-status-badge" :class="statusClass(selectedEvent)">{{ statusLabel(selectedEvent) }}</span><span>{{ shortSpan(selectedEvent.span_id) }}</span></div>
+            <div class="trace-detail-kicker align-center d-flex ga-2 text-uppercase">
+              <span class="trace-status-badge" :class="statusClass(selectedEvent)">{{ statusLabel(selectedEvent) }}</span>
+              <span>{{ shortSpan(selectedEvent.span_id) }}</span>
+            </div>
             <TraceMessagePreview :key="selectedEvent.span_id" class="trace-message-title" tag="h2" :lines="2" :text="selectedEvent.message_outline || tm('untitled')" />
             <div class="trace-detail-meta">
-            <p class="trace-detail-meta-row" aria-label="UMO">
+            <p class="trace-detail-meta-row d-flex align-start" aria-label="UMO">
               <Hash :size="14" aria-hidden="true" />
               <v-tooltip :text="selectedEvent.umo" location="top" content-class="trace-tooltip">
                 <template #activator="{ props }">
@@ -1099,24 +1105,24 @@ onBeforeUnmount(() => {
                 </template>
               </v-tooltip>
             </p>
-            <p class="trace-detail-meta-row" :aria-label="tm('columns.sender')">
+            <p class="trace-detail-meta-row d-flex align-start" :aria-label="tm('columns.sender')">
               <UserRound :size="14" aria-hidden="true" />
               <span>{{ selectedEvent.sender_name || "-" }}</span>
             </p>
-            <p v-if="selectedEvent.config_name" class="trace-detail-meta-row">
+            <p v-if="selectedEvent.config_name" class="trace-detail-meta-row d-flex align-start">
               <FileCog :size="14" aria-hidden="true" />
               <span>{{ tm("configProfile") }} · {{ selectedEvent.config_name }}</span>
             </p>
             </div>
           </div>
-          <div class="trace-detail-actions">
-            <div class="trace-detail-time">{{ formatTime(selectedEvent.first_time) }}</div>
+          <div class="align-center d-flex ga-2 flex-0-0">
+            <div class="trace-detail-time text-no-wrap">{{ formatTime(selectedEvent.first_time) }}</div>
             <button type="button" class="icon-button" :aria-label="tm('closeDetails')" @click="selectEvent(null)"><X :size="17" aria-hidden="true" /></button>
           </div>
         </div>
 
         <v-alert v-if="selectedEvent.truncated" class="mt-3" type="warning" variant="tonal" density="compact">{{ tm("history.truncated") }}</v-alert>
-        <div v-if="detailBusy" class="trace-empty-state" aria-live="polite"><LoaderCircle :size="20" class="trace-connecting-icon" /><span>{{ tm("loading") }}</span></div>
+        <LoadingState v-if="detailBusy" class="trace-empty-state" :label="tm('loading')" />
         <v-alert v-if="detailError" class="mt-3" type="error" variant="tonal" density="compact">
           {{ detailError }}
           <v-btn size="small" variant="text" @click="loadTraceDetail(selectedSpanId)">{{ tm("refresh") }}</v-btn>
@@ -1129,14 +1135,14 @@ onBeforeUnmount(() => {
             <template #activator="{ props }">
               <div v-bind="props" class="trace-stat" tabindex="0"><Hash :size="15" /><span>{{ tm("tokens.title") }}</span><strong>{{ selectedTokenUsage ? selectedTokenUsage.total >= 1000000 ? (selectedTokenUsage.total / 1000000).toFixed(2) + " M" : (selectedTokenUsage.total / 1000).toFixed(2) + " k" : "—" }}</strong></div>
             </template>
-            <div class="trace-token-breakdown">{{ selectedTokenUsage ? tm('tokens.breakdown', { input: selectedTokenUsage.input.toLocaleString(), output: selectedTokenUsage.output.toLocaleString(), cached: selectedTokenUsage.cached.toLocaleString() }) : tm('tokens.unavailable') }}</div>
+            <div class="text-pre-line">{{ selectedTokenUsage ? tm('tokens.breakdown', { input: selectedTokenUsage.input.toLocaleString(), output: selectedTokenUsage.output.toLocaleString(), cached: selectedTokenUsage.cached.toLocaleString() }) : tm('tokens.unavailable') }}</div>
           </v-tooltip>
         </div>
 
         <div class="trace-timeline">
           <div v-for="(row, index) in timelineRows" :key="row.key" class="timeline-record" :class="{ 'timeline-group': row.group, 'timeline-nested': row.nested, 'timeline-agent': row.agentId }" :style="{ '--timeline-depth': row.depth }">
-            <div class="timeline-rail">
-              <span class="timeline-icon-stack" :class="{ 'is-stacked': row.group && !row.expanded }">
+            <div class="align-center d-flex flex-column">
+              <span class="timeline-icon-stack d-block position-relative" :class="{ 'is-stacked': row.group && !row.expanded }">
               <span
                 v-for="(record, iconIndex) in row.group && !row.expanded ? row.group.records.slice(0, 3) : [row.record]"
                 :key="record.key"
@@ -1153,7 +1159,7 @@ onBeforeUnmount(() => {
                 />
                 <img
                   v-else-if="record.kind === 'plugin_handler'"
-                  class="timeline-plugin-logo"
+                  class="timeline-plugin-logo rounded-circle"
                   :src="plugins[record.fields.plugin]?.logo && !failedPluginLogos.has(plugins[record.fields.plugin].logo) ? plugins[record.fields.plugin].logo : defaultPluginIcon"
                   alt=""
                   @error="failedPluginLogos.add(plugins[record.fields.plugin]?.logo)"
@@ -1166,7 +1172,7 @@ onBeforeUnmount(() => {
             <div class="timeline-content">
               <button
                 type="button"
-                class="timeline-row-toggle"
+                class="timeline-row-toggle d-block w-100 pa-0 rounded-sm text-left"
                 :aria-expanded="row.expanded"
                 :aria-label="row.agentId ? tm('compact.toggleAgent', { action: tm(row.expanded ? 'collapse' : 'expand') }) : undefined"
                 @click="row.group
@@ -1175,8 +1181,8 @@ onBeforeUnmount(() => {
                     ? row.expanded ? expandedAgents.delete(row.agentId) : expandedAgents.add(row.agentId)
                     : row.expanded ? expandedDetails.delete(row.record.key) : expandedDetails.add(row.record.key)"
               >
-                <div class="timeline-heading">
-                  <span class="timeline-title">
+                <div class="timeline-heading align-center d-flex justify-space-between">
+                  <span class="timeline-title align-center d-flex flex-wrap">
                     <strong>{{ row.record.kind === 'plugin_handler' ? tm('compact.pluginHandler')
                       : row.record.action === 'agent_start' ? tm('compact.agentExecution')
                       : row.record.action === 'event_received' ? tm('actions.eventReceived')
@@ -1193,17 +1199,19 @@ onBeforeUnmount(() => {
                       <v-chip v-if="row.agentInfo.toolCalls" class="timeline-metadata-chip" size="x-small" variant="tonal"><template #prepend><Wrench :size="12" aria-hidden="true" /></template>{{ tm("chips.toolCalls", { count: row.agentInfo.toolCalls }) }}</v-chip>
                     </template>
                     <v-chip v-if="row.category" size="x-small" variant="tonal">{{ tm(`handlerCategories.${row.category}`) }}</v-chip>
-                    <span v-if="row.group" class="timeline-group-count">{{ tm("groups.count", { count: row.group.records.length }) }}</span>
+                    <span v-if="row.group" class="timeline-group-count rounded-sm text-no-wrap">
+                      {{ tm("groups.count", { count: row.group.records.length }) }}
+                    </span>
                     <span v-if="row.record.action === 'agent_start'" class="timeline-duration">{{ formatDuration(row.record.completed ? row.record.fields.duration_ms || 0 : Math.max(0, (clockNow - row.record.time) * 1000)) }}</span>
-                    <span v-if="row.errors" class="timeline-group-errors">{{ tm("groups.errors", { count: row.errors }) }}</span>
+                    <span v-if="row.errors" class="timeline-group-errors text-no-wrap">{{ tm("groups.errors", { count: row.errors }) }}</span>
                   </span>
-                  <span class="timeline-heading-actions">
+                  <span class="timeline-heading-actions align-center d-inline-flex">
                     <time :title="formatTime(row.record.time)">+{{ formatDuration(Math.max(0, (row.record.time - selectedEvent.first_time) * 1000)) }}</time>
                     <ChevronDown :size="14" class="timeline-expansion-icon" :class="{ 'is-collapsed': !row.expanded }" aria-hidden="true" />
                   </span>
                 </div>
               </button>
-              <div v-if="row.group" class="timeline-subtitle timeline-group-summary">
+              <div v-if="row.group" class="timeline-subtitle timeline-group-summary d-flex flex-wrap align-center">
                   <v-chip v-if="row.plugins" class="timeline-metadata-chip" size="x-small" variant="tonal" :title="row.plugins"><template #prepend><Puzzle :size="12" aria-hidden="true" /></template>{{ row.plugins }}</v-chip>
                   <v-chip v-for="label in row.metadata" :key="label" class="timeline-metadata-chip" size="x-small" variant="tonal">{{ label }}</v-chip>
               </div>
@@ -1219,7 +1227,7 @@ onBeforeUnmount(() => {
                   <template #activator="{ props }">
                     <span v-bind="props" class="trace-hover-name" tabindex="0">{{ record.fields.handler }}</span>
                   </template>
-                  <div class="trace-handler-description">
+                  <div class="trace-handler-description text-pre-wrap">
                     <template v-if="!handlerDetails[record.fields.plugin] || handlerDetails[record.fields.plugin].status === 'loading'">{{ tm("handlerDescription.loading") }}</template>
                     <template v-else-if="handlerDetails[record.fields.plugin].status === 'error'">{{ tm("handlerDescription.loadFailed") }}</template>
                     <template v-else>{{ handlerDetails[record.fields.plugin].descriptions[record.fields.handler_full_name || record.fields.handler] || tm("handlerDescription.empty") }}</template>
@@ -1252,108 +1260,99 @@ onBeforeUnmount(() => {
   </v-defaults-provider>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .trace-detail-meta { display: grid; gap: 5px; }
-.trace-detail-meta-row { align-items: flex-start; display: flex; gap: 7px; }
+.trace-detail-meta-row { gap: 7px; }
 .trace-detail-meta-row > svg { flex: 0 0 auto; margin-top: 1px; }
 .trace-detail-meta-row > span { min-width: 0; }
 .trace-explorer :deep(button), .trace-explorer :deep(input), .trace-explorer :deep(select), .trace-explorer :deep(textarea), .trace-explorer :deep(.v-btn), .trace-explorer :deep(.v-chip), .trace-explorer :deep(.v-field), .trace-explorer :deep(.v-table) { font-family: inherit; }
 :global(.trace-tooltip) { font-family: system-ui, sans-serif; }
 :global(.trace-menu) { font-family: system-ui, sans-serif; }
-.trace-response-outline { background: rgba(var(--v-theme-on-surface), 0.035); border-radius: 6px; color: rgb(var(--v-theme-on-surface)); font-size: 12px; margin-top: 7px; overflow-wrap: anywhere; padding: 8px 10px; white-space: pre-wrap; }
+.trace-response-outline { background: rgba(var(--v-theme-on-surface), 0.035); border-radius: var(--astrbot-radius-sm); color: var(--astrbot-color-on-surface); font-size: var(--astrbot-font-size-sm); margin-top: 7px; overflow-wrap: anywhere; padding: var(--astrbot-space-2) var(--astrbot-space-2-5); white-space: pre-wrap; }
 .trace-hover-name { text-decoration-line: underline; text-decoration-style: dotted; text-underline-offset: 4px; cursor: help; }
-.trace-handler-description { max-width: min(400px, calc(100vw - 48px)); max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.timeline-plugin-logo { border-radius: 50%; height: 19px; object-fit: contain; width: 19px; }
+.trace-handler-description { max-width: min(400px, calc(100vw - 48px)); max-height: 320px; overflow: auto; overflow-wrap: anywhere; }
+.timeline-plugin-logo { height: 19px; object-fit: contain; width: 19px; }
 .timeline-platform-logo { height: 19px; object-fit: contain; width: 19px; }
-.timeline-icon-stack { display: block; height: 26px; position: relative; width: 26px; }
-.timeline-icon-stack.is-stacked { margin-top: 6px; }
-.is-stacked .timeline-icon { background: linear-gradient(var(--timeline-icon-background), var(--timeline-icon-background)), rgb(var(--v-theme-surface)); left: calc(var(--stack-index) * 3px); position: absolute; top: calc(var(--stack-index) * -3px); z-index: calc(3 - var(--stack-index)); }
-.timeline-row-toggle { background: transparent; border: 0; border-radius: 4px; color: inherit; cursor: pointer; display: block; min-height: 28px; padding: 0; text-align: left; width: 100%; }
+.timeline-icon-stack { height: 26px; width: 26px; }
+.timeline-icon-stack.is-stacked { margin-top: var(--astrbot-space-1-5); }
+.is-stacked .timeline-icon { background: linear-gradient(var(--timeline-icon-background), var(--timeline-icon-background)), var(--astrbot-color-surface); left: calc(var(--stack-index) * 3px); position: absolute; top: calc(var(--stack-index) * -3px); z-index: calc(3 - var(--stack-index)); }
+.timeline-row-toggle { background: transparent; border: 0; color: inherit; cursor: pointer; min-height: 28px; }
 .timeline-row-toggle:hover { background: rgba(var(--v-theme-on-surface), 0.035); }
-.timeline-row-toggle:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 3px; }
-.timeline-title { align-items: center; display: flex; flex-wrap: wrap; gap: 5px 7px; min-width: 0; }
-.timeline-heading-actions { align-items: center; display: inline-flex; flex: 0 0 auto; gap: 10px; }
-.timeline-duration { color: var(--trace-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.timeline-group-count { background: rgba(var(--v-theme-on-surface), 0.06); border-radius: 4px; color: var(--trace-muted); font-size: 10px; padding: 1px 5px; white-space: nowrap; }
-.timeline-group-errors { color: rgb(var(--v-theme-error)); font-size: 11px; white-space: nowrap; }
-.timeline-group-summary { align-items: center; display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.timeline-row-toggle:focus-visible { outline: 2px solid var(--astrbot-color-primary); outline-offset: 3px; }
+.timeline-title { gap: 5px 7px; min-width: 0; }
+.timeline-heading-actions { flex: 0 0 auto; gap: var(--astrbot-space-2-5); }
+.timeline-duration { color: var(--trace-muted); font-size: var(--astrbot-font-size-xs); font-variant-numeric: tabular-nums; }
+.timeline-group-count { background: var(--astrbot-color-hover); color: var(--trace-muted); font-size: var(--astrbot-font-size-xxs); padding: 1px 5px; }
+.timeline-group-errors { color: rgb(var(--v-theme-error)); font-size: var(--astrbot-font-size-xs); }
+.timeline-group-summary { gap: var(--astrbot-space-1-5) var(--astrbot-space-2-5); }
 .timeline-metadata-chip { max-width: 100%; vertical-align: middle; }
 .timeline-metadata-chip :deep(.v-chip__prepend) { margin-inline-end: 5px; }
 .timeline-title .timeline-metadata-chip { max-width: 200px; }
 .timeline-metadata-chip :deep(.v-chip__content) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timeline-expansion-icon { color: var(--trace-muted); transition: transform 0.15s ease; }
 .timeline-expansion-icon.is-collapsed { transform: rotate(-90deg); }
-.trace-explorer { --trace-border: rgba(var(--v-theme-on-surface), 0.1); --trace-muted: rgba(var(--v-theme-on-surface), 0.58); --trace-control-background: rgba(var(--v-theme-on-surface), 0.06); font-family: system-ui, sans-serif; background: transparent; border: 0; border-radius: 0; display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
-.trace-explorer-toolbar { align-items: center; border-bottom: 1px solid var(--trace-border); display: flex; gap: 10px; min-height: 50px; padding: 8px 12px; }
+.trace-explorer { --trace-border: rgba(var(--v-theme-on-surface), 0.1); --trace-muted: var(--astrbot-color-subtle); --trace-control-background: rgba(var(--v-theme-on-surface), 0.06); font-family: system-ui, sans-serif; background: transparent; border: 0; min-height: 0; }
+.trace-explorer-toolbar { border-bottom: 1px solid var(--trace-border); gap: var(--astrbot-space-2-5); min-height: 50px; padding: var(--astrbot-space-2) var(--astrbot-space-3); }
 .trace-explorer-toolbar :deep(.v-btn) { background: var(--trace-control-background); height: 36px; }
 .trace-explorer-toolbar :deep(.v-btn__underlay) { display: none; }
-.filter-toggle-btn { flex: 0 0 auto; }
-.trace-explorer-toolbar :deep(.v-btn__content) { gap: 6px; }
-.filter-status-dot { background: rgb(var(--v-theme-primary)); border-radius: 50%; height: 6px; width: 6px; }
-.trace-workspace { display: flex; flex: 1; min-height: 0; min-width: 0; overflow: hidden; position: relative; }
-.trace-filter-panel { background: rgb(var(--v-theme-surface)); border-right: 1px solid var(--trace-border); flex: 0 0 220px; min-height: 0; overflow: auto; padding: 12px; }
-.trace-filter-heading { align-items: center; display: flex; font-size: 13px; font-weight: 650; gap: 4px; min-height: 32px; }
+.trace-explorer-toolbar :deep(.v-btn__content) { gap: var(--astrbot-space-1-5); }
+.filter-status-dot { background: var(--astrbot-color-primary); height: 6px; width: 6px; }
+.trace-workspace { flex: 1; min-height: 0; min-width: 0; }
+.trace-filter-panel { background: var(--astrbot-color-surface); border-right: 1px solid var(--trace-border); flex: 0 0 220px; min-height: 0; overflow: auto; padding: var(--astrbot-space-3); }
+.trace-filter-heading { font-size: var(--astrbot-font-size-md); font-weight: 650; min-height: 32px; }
 .trace-filter-heading > span { flex: 1; }
-.trace-filter-options { border-top: 1px solid var(--trace-border); margin-top: 8px; padding-top: 8px; }
-.trace-filter-option { align-items: center; cursor: pointer; display: flex; font-size: 12px; min-height: 32px; }
+.trace-filter-options { border-top: 1px solid var(--trace-border); margin-top: var(--astrbot-space-2); padding-top: var(--astrbot-space-2); }
+.trace-filter-option { font-size: var(--astrbot-font-size-sm); min-height: 32px; }
 .trace-filter-option :deep(.v-selection-control) { flex: 0 0 auto; min-height: 32px; }
-.trace-filter-hint { color: var(--trace-muted); font-size: 11px; line-height: 1.6; margin: 12px 0 0; }
+.trace-filter-hint { color: var(--trace-muted); font-size: var(--astrbot-font-size-xs); line-height: 1.6; margin: var(--astrbot-space-3) 0 0; }
 .trace-filter-backdrop { display: none; }
-.trace-search { align-items: center; background: var(--trace-control-background); border: 1px solid transparent; border-radius: 7px; color: var(--trace-muted); display: flex; flex: 1; gap: 8px; height: 36px; min-width: 0; padding: 0 10px; }
+.trace-search { background: var(--trace-control-background); border: 1px solid transparent; border-radius: 7px; color: var(--trace-muted); flex: 1; height: 36px; min-width: 0; padding: 0 var(--astrbot-space-2-5); }
 .trace-search:focus-within { border-color: rgba(var(--v-theme-primary), 0.6); }
-.trace-search input { background: transparent; border: 0; color: rgb(var(--v-theme-on-surface)); font-size: 12px; min-width: 0; outline: 0; width: 100%; }
-.icon-button { align-items: center; background: transparent; border: 0; border-radius: 5px; color: var(--trace-muted); cursor: pointer; display: inline-flex; justify-content: center; padding: 4px; }
-.icon-button:hover { background: rgba(var(--v-theme-on-surface), 0.08); color: rgb(var(--v-theme-on-surface)); }
-.trace-recording-btn { flex: 0 0 auto; white-space: nowrap; }
-.refresh-button { flex: 0 0 auto; white-space: nowrap; }
+.trace-search input { background: transparent; border: 0; color: var(--astrbot-color-on-surface); font-size: var(--astrbot-font-size-sm); min-width: 0; outline: 0; width: 100%; }
+.icon-button { align-items: center; background: transparent; border: 0; border-radius: 5px; color: var(--trace-muted); cursor: pointer; display: inline-flex; justify-content: center; padding: var(--astrbot-space-1); }
+.icon-button:hover { background: var(--astrbot-color-active); color: var(--astrbot-color-on-surface); }
+.trace-recording-btn { white-space: nowrap; }
+.refresh-button { white-space: nowrap; }
 .trace-connecting-icon { animation: trace-connecting-spin 1s linear infinite; }
 @keyframes trace-connecting-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .trace-connecting-icon { animation: none; } }
-.trace-explorer-body { display: flex; flex: 1; min-height: 0; min-width: 0; overflow: hidden; position: relative; }
-.trace-list { display: flex; flex-direction: column; flex: 1; isolation: isolate; min-height: 0; min-width: 0; overflow: hidden; }
+.trace-explorer-body { flex: 1; min-height: 0; min-width: 0; }
+.trace-list { flex: 1; isolation: isolate; min-height: 0; min-width: 0; }
 .has-detail .trace-list { border-right: 1px solid var(--trace-border); }
 .trace-list-table { --v-table-header-height: 40px; background: transparent; border-radius: 0; flex: 1; min-height: 0; height: 100%; }
 .trace-list-table :deep(.v-table__wrapper) { overflow-anchor: none; scrollbar-gutter: stable; }
-.trace-list-table :deep(th), .trace-list-table :deep(td) { font-size: 13px; }
+.trace-list-table :deep(th), .trace-list-table :deep(td) { font-size: var(--astrbot-font-size-md); }
 .trace-list-table :deep(.trace-list-row--entering) { animation: trace-row-enter 240ms cubic-bezier(0.2, 0, 0, 1) both; }
 @keyframes trace-row-enter { from { opacity: 0; } to { opacity: 1; } }
 .trace-list-table :deep(.trace-list-row.selected) { background: rgba(var(--v-theme-primary), 0.1); }
-.trace-list-table :deep(.trace-list-row:focus-visible) { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
+.trace-list-table :deep(.trace-list-row:focus-visible) { outline: 2px solid var(--astrbot-color-primary); outline-offset: -2px; }
 .trace-cell-text { display: block; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trace-category-chips { align-items: center; display: flex; flex-wrap: nowrap; gap: 6px; }
-.trace-item-platform { align-items: center; color: var(--trace-muted); display: inline-flex; height: 20px; justify-content: center; vertical-align: middle; width: 20px; }
+.trace-category-chips { gap: var(--astrbot-space-1-5); }
+.trace-item-platform { color: var(--trace-muted); height: 20px; vertical-align: middle; width: 20px; }
 .trace-item-platform img { height: 20px; object-fit: contain; width: 20px; }
-.trace-detail { background: rgb(var(--v-theme-surface)); flex: 0 0 58%; max-width: 850px; min-height: 0; min-width: 360px; overflow: auto; padding: 18px 22px 28px; }
-.trace-detail-actions { align-items: center; display: flex; flex: 0 0 auto; gap: 8px; }
-.trace-detail-header { align-items: flex-start; display: flex; gap: 16px; justify-content: space-between; }
-.trace-detail-kicker { align-items: center; color: var(--trace-muted); display: flex; font-size: 10px; gap: 8px; text-transform: uppercase; }
-.trace-detail-summary { flex: 1; min-width: 0; } .trace-message-title { font-size: 17px; font-weight: 650; margin: 8px 0 4px; } .trace-detail-header p { color: var(--trace-muted); font-size: 11px; margin: 0; overflow-wrap: anywhere; }
-.trace-detail-time { color: var(--trace-muted); font-family: inherit; font-size: 11px; white-space: nowrap; }
-.trace-status-badge { border-radius: 999px; font-size: 10px; padding: 3px 7px; text-transform: none; } .trace-status-badge.is-live { background: rgba(25, 118, 210, 0.14); color: #1976D2; } .trace-status-badge.is-success { background: rgba(34, 197, 94, 0.14); color: #22c55e; } .trace-status-badge.is-error { background: rgba(239, 68, 68, 0.14); color: #ef4444; }
-.trace-stat-grid { display: grid; gap: 8px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 18px 0 22px; }
+.trace-detail { background: var(--astrbot-color-surface); flex: 0 0 58%; max-width: 850px; min-height: 0; min-width: 360px; padding: 18px 22px 28px; }
+.trace-detail-kicker { color: var(--trace-muted); font-size: var(--astrbot-font-size-xxs); }
+.trace-detail-summary { flex: 1; min-width: 0; } .trace-message-title { font-size: 17px; font-weight: 650; margin: var(--astrbot-space-2) 0 var(--astrbot-space-1); } .trace-detail-header p { color: var(--trace-muted); font-size: var(--astrbot-font-size-xs); margin: 0; overflow-wrap: anywhere; }
+.trace-detail-time { color: var(--trace-muted); font-family: inherit; font-size: var(--astrbot-font-size-xs); }
+.trace-status-badge { border-radius: var(--astrbot-radius-pill); font-size: var(--astrbot-font-size-xxs); padding: 3px 7px; text-transform: none; } .trace-status-badge.is-live { background: rgba(25, 118, 210, 0.14); color: #1976D2; } .trace-status-badge.is-success { background: rgba(34, 197, 94, 0.14); color: #22c55e; } .trace-status-badge.is-error { background: rgba(239, 68, 68, 0.14); color: #ef4444; }
+.trace-stat-grid { display: grid; gap: var(--astrbot-space-2); grid-template-columns: repeat(3, minmax(0, 1fr)); margin: var(--astrbot-space-4-5) 0 var(--astrbot-space-5-5); }
 .trace-stat-grid.has-tokens { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.trace-token-breakdown { white-space: pre-line; }
-.trace-stat { background: rgba(var(--v-theme-on-surface), 0.04); border: 0; border-radius: 8px; display: grid; gap: 4px; grid-template-columns: 16px 1fr; padding: 9px 10px; } .trace-stat svg { color: var(--trace-muted); grid-row: span 2; margin-top: 2px; } .trace-stat span { color: var(--trace-muted); font-size: 10px; } .trace-stat strong { font-size: 13px; font-weight: 650; }
-.trace-timeline { max-width: 900px; } .timeline-record { display: grid; gap: 12px; grid-template-columns: 26px minmax(0, 1fr); margin-left: calc(min(var(--timeline-depth, 0), 3) * 18px); min-height: 44px; padding-top: 8px; } .timeline-rail { align-items: center; display: flex; flex-direction: column; }
-.timeline-icon { --timeline-icon-background: rgba(var(--v-theme-on-surface), 0.035); align-items: center; background: var(--timeline-icon-background); border: 1px solid var(--trace-border); border-radius: 50%; display: inline-flex; height: 26px; justify-content: center; width: 26px; z-index: 1; } .timeline-icon.is-system { color: var(--trace-muted); } .timeline-icon.is-plugin, .timeline-icon.is-agent { color: rgb(var(--v-theme-primary)); } .timeline-icon.is-response { color: rgb(var(--v-theme-success)); } .timeline-icon.is-error { --timeline-icon-background: rgba(var(--v-theme-error), 0.08); color: rgb(var(--v-theme-error)); }
-.timeline-line { background: var(--trace-border); flex: 1; width: 1px; } .timeline-content { min-width: 0; padding-bottom: 10px; } .timeline-heading { align-items: center; display: flex; gap: 10px; justify-content: space-between; } .timeline-heading strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; } .timeline-heading time { color: var(--trace-muted); font-family: inherit; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; } .timeline-subtitle { color: var(--trace-muted); font-size: 11px; line-height: 1.5; margin-top: 5px; overflow-wrap: anywhere; }
-.timeline-fields { margin-top: 7px; } .timeline-fields summary { color: var(--trace-muted); cursor: pointer; font-size: 11px; } .timeline-fields pre { background: rgba(var(--v-theme-on-surface), 0.035); border-radius: 6px; color: var(--trace-muted); font-size: 11px; line-height: 1.5; margin: 6px 0 0; max-height: 280px; overflow: auto; padding: 10px; white-space: pre-wrap; word-break: break-word; }
+.trace-stat { background: rgba(var(--v-theme-on-surface), 0.04); border: 0; border-radius: var(--astrbot-radius-md); display: grid; gap: var(--astrbot-space-1); grid-template-columns: 16px 1fr; padding: 9px 10px; } .trace-stat svg { color: var(--trace-muted); grid-row: span 2; margin-top: var(--astrbot-space-0-5); } .trace-stat span { color: var(--trace-muted); font-size: var(--astrbot-font-size-xxs); } .trace-stat strong { font-size: var(--astrbot-font-size-md); font-weight: 650; }
+.trace-timeline { max-width: 900px; } .timeline-record { display: grid; gap: var(--astrbot-space-3); grid-template-columns: 26px minmax(0, 1fr); margin-left: calc(min(var(--timeline-depth, 0), 3) * 18px); min-height: 44px; padding-top: var(--astrbot-space-2); }
+.timeline-icon { --timeline-icon-background: rgba(var(--v-theme-on-surface), 0.035); align-items: center; background: var(--timeline-icon-background); border: 1px solid var(--trace-border); border-radius: 50%; display: inline-flex; height: 26px; justify-content: center; width: 26px; z-index: 1; } .timeline-icon.is-system { color: var(--trace-muted); } .timeline-icon.is-plugin, .timeline-icon.is-agent { color: var(--astrbot-color-primary); } .timeline-icon.is-response { color: rgb(var(--v-theme-success)); } .timeline-icon.is-error { --timeline-icon-background: rgba(var(--v-theme-error), 0.08); color: rgb(var(--v-theme-error)); }
+.timeline-line { background: var(--trace-border); flex: 1; width: 1px; } .timeline-content { min-width: 0; padding-bottom: var(--astrbot-space-2-5); } .timeline-heading { gap: var(--astrbot-space-2-5); } .timeline-heading strong { font-size: var(--astrbot-font-size-md); font-weight: var(--astrbot-weight-semibold); overflow-wrap: anywhere; } .timeline-heading time { color: var(--trace-muted); font-family: inherit; font-size: var(--astrbot-font-size-xs); font-variant-numeric: tabular-nums; white-space: nowrap; } .timeline-subtitle { color: var(--trace-muted); font-size: var(--astrbot-font-size-xs); line-height: 1.5; margin-top: 5px; overflow-wrap: anywhere; }
+.timeline-fields { margin-top: 7px; } .timeline-fields summary { color: var(--trace-muted); cursor: pointer; font-size: var(--astrbot-font-size-xs); } .timeline-fields pre { background: rgba(var(--v-theme-on-surface), 0.035); border-radius: var(--astrbot-radius-sm); color: var(--trace-muted); font-size: var(--astrbot-font-size-xs); line-height: 1.5; margin: var(--astrbot-space-1-5) 0 0; max-height: 280px; overflow: auto; padding: var(--astrbot-space-2-5); white-space: pre-wrap; word-break: break-word; }
 @media (pointer: coarse) { .timeline-row-toggle { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) {
   .timeline-expansion-icon { transition: none; }
   .trace-list-table :deep(.trace-list-row--entering) { animation: none; }
 }
-.trace-empty-state { align-items: center; color: var(--trace-muted); display: flex; flex-direction: column; font-size: 12px; gap: 8px; justify-content: center; min-height: 180px; }
+.trace-empty-state { align-items: center; color: var(--trace-muted); display: flex; flex-direction: column; font-size: var(--astrbot-font-size-sm); gap: var(--astrbot-space-2); justify-content: center; min-height: 180px; }
 .trace-list-empty {
-  display: flex;
   flex: 1;
-  flex-direction: column;
-  align-items: center;
   justify-content: safe center;
-  gap: 10px;
-  padding: 16px;
-  overflow: auto;
-  text-align: center;
+  gap: var(--astrbot-space-2-5);
+  padding: var(--astrbot-space-4);
 }
 
 .trace-empty-icon {
@@ -1362,17 +1361,17 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   width: 64px;
   height: 64px;
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
   border-radius: 18px;
   background: rgba(var(--v-theme-primary), 0.1);
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .trace-list-empty p {
   max-width: 26em;
   margin: 0;
   color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
   line-height: 1.7;
   text-wrap: balance;
 }
@@ -1381,8 +1380,8 @@ onBeforeUnmount(() => {
 @media (max-width: 640px) {
   .trace-explorer-toolbar {
     flex-wrap: wrap;
-    gap: 8px;
-    padding-inline: 4px;
+    gap: var(--astrbot-space-2);
+    padding-inline: var(--astrbot-space-1);
   }
 
   .trace-search {

@@ -50,7 +50,7 @@ const platformDetails = computed(() => {
           <span
             v-for="(platform, index) in platformDetails.slice(0, 5)"
             :key="index"
-            class="platform-mini-icon"
+            class="platform-mini-icon d-inline-flex align-center justify-center"
             :style="{ marginLeft: index > 0 ? '-4px' : '0', zIndex: 10 - index }"
           >
             <img v-if="platform.icon" :src="platform.icon" alt="" />
@@ -89,7 +89,7 @@ const platformDetails = computed(() => {
             class="px-2"
           >
             <template v-slot:prepend>
-              <span class="platform-mini-icon platform-mini-icon--list mr-2" v-if="platform.icon">
+              <span class="platform-mini-icon platform-mini-icon--list mr-2 d-inline-flex align-center justify-center" v-if="platform.icon">
                 <img :src="platform.icon" alt="" />
               </span>
               <v-icon v-else icon="mdi-circle-off-outline" size="12" class="mr-2"></v-icon>
@@ -104,18 +104,15 @@ const platformDetails = computed(() => {
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-platform-chip {
   cursor: pointer;
-  padding-left: 6px !important;
-  padding-right: 4px !important;
+  padding-left: var(--astrbot-space-1-5) !important;
+  padding-right: var(--astrbot-space-1) !important;
   transition: all 0.2s ease;
 }
 
 .platform-mini-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   flex: none;
   width: 12px;
   height: 12px;

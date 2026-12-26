@@ -4,7 +4,7 @@
     max-width="1280"
   >
     <v-card class="provider-config-dialog" rounded="xl">
-      <div class="provider-config-dialog__body">
+      <div class="provider-config-dialog__body d-flex">
         <ProviderChatCompletionPanel
           class="provider-config-dialog__page"
           :show-border="false"
@@ -32,7 +32,7 @@ const dialog = computed({
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .provider-config-dialog {
   width: 100%;
   height: 100%;
@@ -47,7 +47,6 @@ const dialog = computed({
 
 .provider-config-dialog__body {
   flex: 1;
-  display: flex;
   min-height: 0;
   overflow: hidden;
 }
@@ -70,7 +69,7 @@ const dialog = computed({
 
 @media (max-width: 960px) {
   .provider-config-dialog {
-    border-radius: 20px !important;
+    border-radius: var(--astrbot-radius-card) !important;
   }
 
   :deep(.v-overlay__content) {

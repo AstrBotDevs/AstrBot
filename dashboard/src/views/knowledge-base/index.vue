@@ -1,11 +1,11 @@
 <template>
-  <div class="kb-container">
-    <div class="page-header">
+  <div class="kb-container w-100 h-100 position-relative">
+    <div class="page-header d-flex align-start justify-space-between">
       <div>
-        <h1 class="kb-page-title">
+        <h1 class="kb-page-title align-center d-flex flex-wrap">
           <button
             v-if="isDetailRoute"
-            class="kb-page-title__parent"
+            class="kb-page-title__parent pa-0 cursor-pointer"
             type="button"
             @click="goToList"
           >
@@ -16,7 +16,7 @@
           </template>
           <template v-if="isDetailRoute">
             <v-icon icon="mdi-chevron-right" size="24" class="mx-1" />
-            <span class="kb-page-title__current">{{ displayDetailTitle }}</span>
+            <span class="kb-page-title__current text-truncate">{{ displayDetailTitle }}</span>
           </template>
         </h1>
         <p class="text-body-2 text-medium-emphasis">{{ t('list.subtitle') }}</p>
@@ -53,33 +53,24 @@ const goToList = () => {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .kb-container {
   margin: 0 auto;
   max-width: 1040px;
-  padding: 24px;
-  width: 100%;
-  height: 100%;
-  position: relative;
+  padding: var(--astrbot-space-6);
 }
 
 .page-header {
-  align-items: flex-start;
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 24px;
+  margin-bottom: var(--astrbot-space-6);
 }
 
 .kb-page-title {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
   font-size: 1.5rem;
-  font-weight: 700;
-  gap: 2px;
+  font-weight: var(--astrbot-weight-bold);
+  gap: var(--astrbot-space-0-5);
   letter-spacing: 0;
   line-height: 1.2;
-  margin: 0 0 4px;
+  margin: 0 0 var(--astrbot-space-1);
   min-width: 0;
 }
 
@@ -87,25 +78,20 @@ const goToList = () => {
   background: transparent;
   border: 0;
   color: inherit;
-  cursor: pointer;
   font: inherit;
-  padding: 0;
 }
 
 .kb-page-title__parent:hover {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .kb-page-title__current {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 @media (max-width: 768px) {
   .kb-container {
-    padding: 16px;
+    padding: var(--astrbot-space-4);
   }
 }
 </style>

@@ -1,0 +1,98 @@
+/* Shared values only. Component rules live in scoped SCSS. */
+:root {
+  --astrbot-font-cjk-sans: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", "Noto Sans SC";
+  --astrbot-font-cjk-mono: "PingFang SC", "PingFang TC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei";
+  --astrbot-font-body: "Outfit", "Noto Sans", var(--astrbot-font-cjk-sans), sans-serif;
+  --astrbot-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, "Roboto Mono", "Helvetica Neue", monospace;
+  --astrbot-font-size-xxs: 10px;
+  --astrbot-font-size-xs: 11px;
+  --astrbot-font-size-sm: 12px;
+  --astrbot-font-size-md: 13px;
+  --astrbot-font-size-body: 14px;
+  --astrbot-font-size-lg: 16px;
+  --astrbot-font-size-xl: 18px;
+  --astrbot-weight-medium: 500;
+  --astrbot-weight-semibold: 600;
+  --astrbot-weight-bold: 700;
+
+  /* Whole steps match Vuetify's 4px spacing scale. */
+  --astrbot-space-0-5: 2px;
+  --astrbot-space-1: 4px;
+  --astrbot-space-1-5: 6px;
+  --astrbot-space-2: 8px;
+  --astrbot-space-2-5: 10px;
+  --astrbot-space-3: 12px;
+  --astrbot-space-3-5: 14px;
+  --astrbot-space-4: 16px;
+  --astrbot-space-4-5: 18px;
+  --astrbot-space-5: 20px;
+  --astrbot-space-5-5: 22px;
+  --astrbot-space-6: 24px;
+
+  --astrbot-radius-xs: 4px;
+  --astrbot-radius-sm: 6px;
+  --astrbot-radius-md: 8px;
+  --astrbot-radius-lg: 12px;
+  --astrbot-radius-xl: 16px;
+  --astrbot-radius-control: var(--astrbot-radius-lg);
+  --astrbot-radius-navigation: var(--astrbot-radius-lg);
+  --astrbot-radius-menu: var(--astrbot-radius-xl);
+  --astrbot-radius-card: 20px;
+  --astrbot-radius-dialog: 28px;
+  --astrbot-radius-pill: 9999px;
+
+  --astrbot-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --astrbot-fab-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  --astrbot-menu-shadow: 0 12px 28px rgba(0, 0, 0, 0.08);
+  --astrbot-menu-shadow-compact: 0 3px 10px rgba(0, 0, 0, 0.06);
+  --astrbot-dialog-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+  --astrbot-drawer-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  --astrbot-panel-shadow: 1px 0 20px rgba(0, 0, 0, 0.08);
+  --astrbot-popover-shadow: 0 8px 24px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.08);
+
+  --astrbot-toolbar-height: 42px;
+  --astrbot-workbench-default-width: clamp(360px, 44vw, 780px);
+  --astrbot-chrome-bg: #f2f2f7;
+  --astrbot-scrollbar-track: transparent;
+}
+
+/* Resolve the RGB channels at the theme boundary, including nested themes and overlays. */
+:root,
+.v-theme--PurpleTheme,
+.v-theme--PurpleThemeDark {
+  --astrbot-color-primary: rgb(var(--v-theme-primary));
+  --astrbot-color-secondary: rgb(var(--v-theme-secondary));
+  --astrbot-color-surface: rgb(var(--v-theme-surface));
+  --astrbot-color-background: rgb(var(--v-theme-background));
+  --astrbot-color-on-surface: rgb(var(--v-theme-on-surface));
+  --astrbot-color-text: rgb(var(--v-theme-primaryText));
+  --astrbot-color-text-secondary: rgba(var(--v-theme-secondaryText), var(--v-medium-emphasis-opacity));
+  --astrbot-color-muted: rgba(var(--v-theme-on-surface), 0.62);
+  --astrbot-color-subtle: rgba(var(--v-theme-on-surface), 0.58);
+  --astrbot-color-border: rgb(var(--v-theme-border));
+  --astrbot-color-outline: rgba(var(--v-theme-on-surface), 0.12);
+  --astrbot-color-divider: rgba(var(--v-theme-on-surface), 0.09);
+  --astrbot-color-hover: rgba(var(--v-theme-on-surface), 0.06);
+  --astrbot-color-active: rgba(var(--v-theme-on-surface), 0.08);
+  --astrbot-code-color: #111827;
+  --astrbot-fab-shadow-hover: 0 12px 20px rgba(var(--v-theme-primary), 0.4);
+  --astrbot-focus-ring: 0 0 0 3px rgba(var(--v-theme-primary), 0.14);
+  --astrbot-scrollbar-thumb-hover: rgba(var(--v-theme-primary), 0.84);
+  --astrbot-scrollbar-thumb-active: rgba(var(--v-theme-primary), 0.94);
+}
+
+.v-theme--PurpleThemeDark {
+  --astrbot-code-color: rgb(var(--v-theme-on-surface-variant));
+}
+
+.v-application.v-theme--PurpleThemeDark {
+  --astrbot-chrome-bg: var(--astrbot-color-background);
+}
+
+html[data-astrbot-desktop-platform="macos"] {
+  --astrbot-vibrancy-tint: rgba(242, 242, 247, 0.6);
+}
+
+html[data-astrbot-desktop-platform="macos"] .v-application.v-theme--PurpleThemeDark {
+  --astrbot-vibrancy-tint: rgba(26, 26, 26, 0.92);
+}

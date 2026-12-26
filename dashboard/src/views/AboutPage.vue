@@ -1,10 +1,10 @@
 <template>
-    <div style="display: flex; flex-direction: column; height: 100%;">
-        <div style="flex-grow: 1; display: flex; align-items: center; justify-content: center; flex-direction: column;">
-            <div style="text-align: center; max-width: 600px;">
+    <div class="d-flex flex-column h-100">
+        <div class="flex-grow-1 d-flex align-center justify-center flex-column">
+            <div class="text-center" style="max-width: 600px">
                 <h1 class="font-weight-bold">{{ tm('hero.title') }}</h1>
-                <p class="text-subtitle-1" style="color: var(--v-theme-secondaryText);">{{ tm('hero.subtitle') }}</p>
-                <div style="margin-top: 20px; display: flex; justify-content: center;">
+                <p class="text-subtitle-1" style="color: var(--astrbot-color-text-secondary);">{{ tm('hero.subtitle') }}</p>
+                <div class="mt-5 d-flex justify-center">
                     <v-btn @click="open('https://github.com/AstrBotDevs/AstrBot')" color="primary" variant="tonal" size="small"
                         prepend-icon="mdi-star">
                         {{ tm('hero.starButton') }}

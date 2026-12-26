@@ -63,87 +63,81 @@
         </v-list-item>
       </template>
 
-      <v-card
-        class="styled-menu-card styled-menu-card-borderless regenerate-model-card"
-        elevation="8"
-        rounded="lg"
-      >
-        <v-list density="compact" class="styled-menu-list pa-1">
-          <v-list-item
-            v-for="provider in providerConfigs"
-            :key="provider.id"
-            class="styled-menu-item regenerate-model-item"
-            rounded="md"
-            @click="retryWithModel(provider)"
-          >
-            <v-list-item-title class="text-body-2">
-              {{ provider.id }}
-            </v-list-item-title>
-            <v-list-item-subtitle class="regenerate-model-subtitle">
-              <span class="regenerate-model-name">{{ provider.model }}</span>
-              <span class="regenerate-model-icons">
-                <v-tooltip
-                  v-for="item in capabilityBadges(provider)"
-                  :key="item.key"
-                  location="top"
-                  max-width="320"
-                >
-                  <template #activator="{ props: badgeTooltipProps }">
-                    <span
-                      v-bind="badgeTooltipProps"
-                      class="regenerate-model-icon-badge"
-                      :class="{
-                        'regenerate-model-icon-badge--disabled': !item.enabled,
-                      }"
-                      @click.stop
-                    >
-                      <v-icon size="12">{{ item.icon }}</v-icon>
-                    </span>
-                  </template>
-                  <span>{{ item.tooltip }}</span>
-                </v-tooltip>
-                <v-tooltip
-                  v-if="
-                    formatContextLimit(provider, metadataForProvider(provider))
-                  "
-                  location="top"
-                  max-width="320"
-                >
-                  <template #activator="{ props: contextTooltipProps }">
-                    <span
-                      v-bind="contextTooltipProps"
-                      class="regenerate-model-context-badge"
-                      @click.stop
-                    >
-                      {{
-                        formatContextLimit(
-                          provider,
-                          metadataForProvider(provider),
-                        )
-                      }}
-                    </span>
-                  </template>
-                  <span>{{
-                    providerTm("models.metadata.context", {
-                      tokens: formatContextLimit(
+      <StyledMenuContent no-border class="regenerate-model-card" elevation="8">
+        <v-list-item
+          v-for="provider in providerConfigs"
+          :key="provider.id"
+          class="styled-menu-item regenerate-model-item"
+          rounded="md"
+          @click="retryWithModel(provider)"
+        >
+          <v-list-item-title class="text-body-2">
+            {{ provider.id }}
+          </v-list-item-title>
+          <v-list-item-subtitle class="regenerate-model-subtitle d-flex align-center">
+            <span class="regenerate-model-name text-truncate">{{ provider.model }}</span>
+            <span class="regenerate-model-icons d-flex align-center ga-1 flex-0-0">
+              <v-tooltip
+                v-for="item in capabilityBadges(provider)"
+                :key="item.key"
+                location="top"
+                max-width="320"
+              >
+                <template #activator="{ props: badgeTooltipProps }">
+                  <span
+                    v-bind="badgeTooltipProps"
+                    class="regenerate-model-icon-badge"
+                    :class="{
+                      'regenerate-model-icon-badge--disabled': !item.enabled,
+                    }"
+                    @click.stop
+                  >
+                    <v-icon size="12">{{ item.icon }}</v-icon>
+                  </span>
+                </template>
+                <span>{{ item.tooltip }}</span>
+              </v-tooltip>
+              <v-tooltip
+                v-if="
+                  formatContextLimit(provider, metadataForProvider(provider))
+                "
+                location="top"
+                max-width="320"
+              >
+                <template #activator="{ props: contextTooltipProps }">
+                  <span
+                    v-bind="contextTooltipProps"
+                    class="regenerate-model-context-badge"
+                    @click.stop
+                  >
+                    {{
+                      formatContextLimit(
                         provider,
                         metadataForProvider(provider),
-                      ),
-                    })
-                  }}</span>
-                </v-tooltip>
-              </span>
-            </v-list-item-subtitle>
-          </v-list-item>
+                      )
+                    }}
+                  </span>
+                </template>
+                <span>{{
+                  providerTm("models.metadata.context", {
+                    tokens: formatContextLimit(
+                      provider,
+                      metadataForProvider(provider),
+                    ),
+                  })
+                }}</span>
+              </v-tooltip>
+            </span>
+          </v-list-item-subtitle>
+        </v-list-item>
 
-          <div
-            v-if="!loadingProviders && !providerConfigs.length"
-            class="regenerate-empty"
-          >
-            {{ tm("actions.noAvailableModels") }}
-          </div>
-        </v-list>
-      </v-card>
+        <div
+          v-if="!loadingProviders && !providerConfigs.length"
+          class="regenerate-empty text-center"
+        >
+          {{ tm("actions.noAvailableModels") }}
+        </div>
+      </StyledMenuContent>
     </v-menu>
   </StyledMenu>
 </template>
@@ -153,6 +147,7 @@ import { ref } from "vue";
 import { RotateCw } from "@lucide/vue";
 import { providerApi } from "@/api/v1";
 import StyledMenu from "@/components/shared/StyledMenu.vue";
+import StyledMenuContent from "@/components/shared/StyledMenuContent.vue";
 import { useModuleI18n } from "@/i18n/composables";
 import {
   formatContextLimit,
@@ -246,7 +241,7 @@ function metadataForProvider(provider: ProviderConfig) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .regenerate-model-card {
   min-width: 280px;
   max-width: min(360px, 86vw);
@@ -262,25 +257,16 @@ function metadataForProvider(provider: ProviderConfig) {
 }
 
 .regenerate-model-subtitle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .regenerate-model-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--chat-muted, rgba(var(--v-theme-on-surface), 0.62));
+  color: var(--astrbot-color-muted);
 }
 
 .regenerate-model-icons {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 4px;
-  color: var(--chat-muted, rgba(var(--v-theme-on-surface), 0.62));
+  color: var(--astrbot-color-muted);
 }
 
 .regenerate-model-icon-badge {
@@ -298,18 +284,17 @@ function metadataForProvider(provider: ProviderConfig) {
   align-items: center;
   height: 16px;
   padding: 0 5px;
-  border-radius: 999px;
-  background: rgba(var(--v-theme-on-surface), 0.06);
+  border-radius: var(--astrbot-radius-pill);
+  background: var(--astrbot-color-hover);
   color: rgba(var(--v-theme-on-surface), 0.72);
-  font-size: 10px;
+  font-size: var(--astrbot-font-size-xxs);
   font-weight: 650;
   line-height: 16px;
 }
 
 .regenerate-empty {
-  padding: 14px 16px;
-  color: var(--chat-muted, rgba(var(--v-theme-on-surface), 0.62));
-  font-size: 12px;
-  text-align: center;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
+  color: var(--astrbot-color-muted);
+  font-size: var(--astrbot-font-size-sm);
 }
 </style>

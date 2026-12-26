@@ -1,5 +1,5 @@
 <template>
-  <div v-if="timelineEntries.length" class="reasoning-timeline">
+  <div v-if="timelineEntries.length" class="d-flex flex-column ga-0 pt-0">
     <div
       v-for="entry in timelineEntries"
       :key="entry.key"
@@ -18,22 +18,21 @@
           >
             <button
               type="button"
-              class="thought-first-line-toggle"
+              class="thought-first-line-toggle pa-0 cursor-pointer"
               :aria-label="entry.preview"
               :aria-expanded="Boolean(expandedThoughts[entry.key])"
               @click="
                 expandedThoughts[entry.key] = !expandedThoughts[entry.key]
               "
             ></button>
-            <div class="thought-clip">
-              <MarkdownContent
+            <div class="thought-clip overflow-hidden">
+              <MarkdownMessagePart
                 :content="entry.think"
-                custom-id="chat-message"
-                class="chat-markdown reasoning-text markdown-content"
+                class="reasoning-text"
                 :aria-hidden="!expandedThoughts[entry.key]"
                 :inert="expandedThoughts[entry.key] ? undefined : ''"
                 :is-dark="isDark"
-                :streaming="isStreaming"
+                :is-streaming="isStreaming"
                 :style="{
                   '--ms-text-body': '13.5px',
                   '--ms-leading-body': '22px',
@@ -43,22 +42,21 @@
           </div>
           <button
             type="button"
-            class="thought-toggle"
+            class="thought-toggle d-flex pa-0 cursor-pointer"
             :aria-label="tm('reasoning.think')"
             :aria-expanded="Boolean(expandedThoughts[entry.key])"
             @click="expandedThoughts[entry.key] = !expandedThoughts[entry.key]"
           >
-            <ChevronRight
-              :size="22"
-              class="process-chevron"
-              :class="{ 'is-expanded': expandedThoughts[entry.key] }"
-              aria-hidden="true"
-            />
+            <ProcessChevron :size="22" :expanded="expandedThoughts[entry.key]" />
           </button>
         </div>
 
         <div v-else-if="entry.tool" class="reasoning-tool-call-block">
-          <ToolCallItem v-if="isIPythonToolCall(entry.tool)" :is-dark="isDark">
+          <ToolCallItem
+            v-if="isIPythonToolCall(entry.tool)"
+            class="tool-call-item--compact"
+            :is-dark="isDark"
+          >
             <template #label>
               <CodeXml :size="16" aria-hidden="true" />
               <span>{{ entry.tool.name || "python" }}</span>
@@ -75,7 +73,12 @@
               />
             </template>
           </ToolCallItem>
-          <ToolCallCard v-else :tool-call="entry.tool" :is-dark="isDark" />
+          <ToolCallCard
+            v-else
+            class="tool-call-card--compact"
+            :tool-call="entry.tool"
+            :is-dark="isDark"
+          />
         </div>
       </div>
     </div>
@@ -84,10 +87,9 @@
 
 <script setup lang="ts">
 import { computed, reactive } from "vue";
-import { MessageCircleMore, ChevronRight, CodeXml } from "@lucide/vue";
-import "@/components/chat/message_list_comps/processCollapse.css";
-import MarkdownContent from "@/components/shared/MarkdownContent.vue";
-import "@/components/chat/chatMarkdown.css";
+import { MessageCircleMore, CodeXml } from "@lucide/vue";
+import ProcessChevron from "./ProcessChevron.vue";
+import MarkdownMessagePart from "./MarkdownMessagePart.vue";
 import IPythonToolBlock from "@/components/chat/message_list_comps/IPythonToolBlock.vue";
 import ToolCallCard from "@/components/chat/message_list_comps/ToolCallCard.vue";
 import ToolCallItem from "@/components/chat/message_list_comps/ToolCallItem.vue";
@@ -195,16 +197,9 @@ function parseJsonSafe(value: unknown) {
 }
 </script>
 
-<style scoped>
-.reasoning-timeline {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  padding-top: 0;
-}
-
+<style lang="scss" scoped>
 .reasoning-timeline-item {
-  padding-bottom: 2px;
+  padding-bottom: var(--astrbot-space-0-5);
 }
 
 .reasoning-timeline-item:last-child {
@@ -217,16 +212,21 @@ function parseJsonSafe(value: unknown) {
   line-height: 1.62;
 }
 
+.thought-item,
+.reasoning-tool-call-block > .tool-call-card--compact,
+.reasoning-tool-call-block > .tool-call-item--compact {
+  font-size: 13.5px;
+  line-height: 1.56;
+}
+
 .thought-item {
   display: grid;
   width: fit-content;
   max-width: 100%;
   grid-template-columns: 16px minmax(0, 1fr) 22px;
   align-items: start;
-  column-gap: 8px;
-  margin: 2px 0;
-  font-size: 13.5px;
-  line-height: 1.56;
+  column-gap: var(--astrbot-space-2);
+  margin: var(--astrbot-space-0-5) 0;
   color: rgba(var(--v-theme-on-surface), 0.7);
 }
 
@@ -252,36 +252,28 @@ function parseJsonSafe(value: unknown) {
   z-index: 1;
   height: 22px;
   border: 0;
-  padding: 0;
   background: transparent;
-  cursor: pointer;
 }
 
 .thought-clip {
   min-height: 0;
-  overflow: hidden;
 }
 
 .thought-toggle {
   border: 0;
-  padding: 0;
   background: transparent;
   color: inherit;
   font: inherit;
-  cursor: pointer;
-}
-
-.thought-toggle {
-  display: flex;
 }
 
 .thought-first-line-toggle:focus-visible,
 .thought-toggle:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 2px;
 }
 
 .reasoning-tool-call-block {
+  --tool-detail-font-size: 12.5px;
   font-style: normal;
 }
 
@@ -297,45 +289,12 @@ function parseJsonSafe(value: unknown) {
   margin-top: 0;
 }
 
-.reasoning-step :deep(.tool-call-card) {
-  margin: 2px 0;
-}
-
-.reasoning-step :deep(.tool-call-card),
-.reasoning-step :deep(.tool-call-item),
-.reasoning-step :deep(.ipython-tool-block) {
-  font-size: 13.5px;
-  line-height: 1.56;
-}
-
-.reasoning-step :deep(.tool-call-card .detail-label) {
-  font-size: 11.5px;
-}
-
-.reasoning-step :deep(.tool-call-card .detail-value),
-.reasoning-step :deep(.ipython-tool-block .code-highlighted),
-.reasoning-step :deep(.ipython-tool-block .code-fallback),
-.reasoning-step :deep(.ipython-tool-block .result-label),
-.reasoning-step :deep(.ipython-tool-block .result-content) {
-  font-size: 12.5px;
-}
-
 .tool-call-inline-status {
-  margin-left: 4px;
+  display: var(--tool-status-display, inline);
+  margin-left: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.48);
 }
-/* Align details with the label text to the right of each leading icon. */
-.reasoning-step :deep(.tool-call-details),
-.reasoning-step :deep(.tool-call-inline-details) {
-  padding-left: 24px;
-  padding-right: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-.reasoning-step :deep(.tool-call-inline-details) {
-  padding-left: 24px;
-}
+
 @media (prefers-reduced-motion: reduce) {
   .thought-copy {
     position: relative;

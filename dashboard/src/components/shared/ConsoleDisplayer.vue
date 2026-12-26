@@ -10,10 +10,10 @@ const { tm } = useModuleI18n("features/console");
 <template>
   <div
     id="console-wrapper"
-    class="console-displayer-wrapper"
+    class="console-displayer-wrapper flex-column"
     :class="{ 'console-displayer-wrapper--workspace': workspaceMode }"
   >
-    <div class="filter-controls mb-2" v-if="showLevelBtns || showSearch">
+    <div class="filter-controls mb-2 d-flex flex-nowrap align-center" v-if="showLevelBtns || showSearch">
       <v-chip-group
         v-if="showLevelBtns && !workspaceMode"
         v-model="selectedLevels"
@@ -38,7 +38,7 @@ const { tm } = useModuleI18n("features/console");
       </v-chip-group>
       <v-btn
         v-if="workspaceMode"
-        class="filter-toggle-btn"
+        class="filter-toggle-btn flex-0-0"
         size="small"
         :variant="filtersOpen || hasActiveFilters ? 'tonal' : 'text'"
         :aria-expanded="filtersOpen"
@@ -46,7 +46,7 @@ const { tm } = useModuleI18n("features/console");
       >
         <v-icon icon="mdi-filter-variant" size="17" />
         <span>{{ tm("filters.button") }}</span>
-        <span v-if="hasActiveFilters" class="filter-status-dot" />
+        <span v-if="hasActiveFilters" class="filter-status-dot rounded-circle" />
       </v-btn>
       <v-text-field
         v-if="showSearch"
@@ -74,9 +74,9 @@ const { tm } = useModuleI18n("features/console");
       ></v-btn>
     </div>
 
-    <div class="console-body">
-      <aside v-if="workspaceMode && filtersOpen" class="console-filter-panel">
-        <div class="console-filter-heading">
+    <div class="console-body d-flex flex-fill position-relative overflow-hidden">
+      <aside v-if="workspaceMode && filtersOpen" class="console-filter-panel overflow-y-auto">
+        <div class="console-filter-heading align-center d-flex justify-space-between">
           <span>{{ tm("filters.title") }}</span>
           <v-btn
             v-if="hasActiveFilters"
@@ -94,7 +94,7 @@ const { tm } = useModuleI18n("features/console");
           <label
             v-for="(level, index) in logLevels"
             :key="level"
-            class="console-filter-option"
+            class="console-filter-option align-center d-flex cursor-pointer"
           >
             <v-checkbox-btn
               v-model="selectedLevels"
@@ -103,7 +103,7 @@ const { tm } = useModuleI18n("features/console");
               hide-details
             />
             <span
-              class="level-indicator"
+              class="level-indicator flex-0-0 rounded-circle"
               :style="{ backgroundColor: getLevelIndicatorColor(level) }"
             />
             <span>{{ level }}</span>
@@ -178,7 +178,7 @@ const { tm } = useModuleI18n("features/console");
 
       <div
         ref="term"
-        class="console-term"
+        class="console-term overflow-x-auto overflow-y-auto"
         :style="{ '--console-log-font-size': `${fontSize}px` }"
       ></div>
     </div>
@@ -773,26 +773,25 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .console-displayer-wrapper {
   height: 100%;
   display: flex;
-  flex-direction: column;
   min-height: 0;
 }
 
 .console-displayer-wrapper--workspace {
   background: var(--console-workspace-card, #f5f6f7);
-  border-radius: 16px;
+  border-radius: var(--astrbot-radius-xl);
   overflow: hidden;
-  padding: 12px;
+  padding: var(--astrbot-space-3);
 }
 
 #console-wrapper:fullscreen {
   --v-theme-on-surface: 255, 255, 255;
   background-color: #1e1e1e;
   color: #fff;
-  padding: 20px;
+  padding: var(--astrbot-space-5);
 }
 
 #console-wrapper:fullscreen :deep(.v-switch__track) {
@@ -806,11 +805,8 @@ export default {
 }
 
 .filter-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: var(--astrbot-space-2);
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .log-search-field {
@@ -819,49 +815,38 @@ export default {
   min-width: 160px;
 }
 
-.filter-toggle-btn {
-  flex: 0 0 auto;
-}
-
 .filter-toggle-btn :deep(.v-btn__content) {
   gap: 5px;
 }
 
 .filter-status-dot {
-  background: rgb(var(--v-theme-primary));
-  border-radius: 50%;
+  background: var(--astrbot-color-primary);
   height: 6px;
   width: 6px;
 }
 
 .console-body {
-  display: flex;
-  flex: 1 1 auto;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
-  position: relative;
 }
 
 .console-term {
   background-color: #1e1e1e;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
-  overflow-x: auto;
-  overflow-y: auto;
-  padding: 16px;
+  padding: var(--astrbot-space-4);
 }
 
 .console-displayer-wrapper--workspace .filter-controls {
   flex: 0 0 auto;
-  gap: 8px;
-  margin-bottom: 10px !important;
+  gap: var(--astrbot-space-2);
+  margin-bottom: var(--astrbot-space-2-5) !important;
   min-height: 42px;
   overflow-x: auto;
-  padding: 0 2px;
+  padding: 0 var(--astrbot-space-0-5);
   scrollbar-width: none;
 }
 
@@ -871,20 +856,16 @@ export default {
 
 .console-filter-panel {
   background: rgba(var(--v-theme-surface), 0.96);
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09);
-  border-radius: 12px;
+  border: 1px solid var(--astrbot-color-divider);
+  border-radius: var(--astrbot-radius-lg);
   flex: 0 0 238px;
-  overflow-y: auto;
-  padding: 14px;
+  padding: var(--astrbot-space-3-5);
   width: 238px;
 }
 
 .console-filter-heading {
-  align-items: center;
-  display: flex;
   font-size: 0.95rem;
   font-weight: 650;
-  justify-content: space-between;
   min-height: 32px;
 }
 
@@ -894,20 +875,20 @@ export default {
 
 .console-filter-block {
   border-top: 1px solid rgba(var(--v-theme-on-surface), 0.08);
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: var(--astrbot-space-3);
+  padding-top: var(--astrbot-space-3);
 }
 
 .console-filter-block--first {
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
 }
 
 .console-filter-block--last {
-  padding-top: 8px;
+  padding-top: var(--astrbot-space-2);
 }
 
 .console-filter-label {
-  color: rgba(var(--v-theme-on-surface), 0.62);
+  color: var(--astrbot-color-muted);
   font-size: 0.72rem;
   font-weight: 650;
   letter-spacing: 0.02em;
@@ -918,13 +899,10 @@ export default {
   color: rgba(var(--v-theme-on-surface), 0.52);
   font-size: 0.68rem;
   line-height: 1.45;
-  margin-top: 6px;
+  margin-top: var(--astrbot-space-1-5);
 }
 
 .console-filter-option {
-  align-items: center;
-  cursor: pointer;
-  display: flex;
   font-size: 0.78rem;
   min-height: 30px;
 }
@@ -934,10 +912,8 @@ export default {
 }
 
 .level-indicator {
-  border-radius: 50%;
-  flex: 0 0 auto;
   height: 7px;
-  margin: 0 8px 0 2px;
+  margin: 0 var(--astrbot-space-2) 0 var(--astrbot-space-0-5);
   width: 7px;
 }
 
@@ -961,11 +937,11 @@ export default {
 
 .console-displayer-wrapper--workspace .console-term {
   background: #17191c;
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   flex: 1 1 auto;
   height: auto;
   min-height: 0;
-  padding: 14px;
+  padding: var(--astrbot-space-3-5);
 }
 
 .console-displayer-wrapper--workspace .fullscreen-btn {
@@ -973,7 +949,7 @@ export default {
 }
 
 .console-displayer-wrapper--workspace :deep(.console-log-line) {
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
   line-height: 1.55;
   margin: 0;
   padding: 2px 5px;
@@ -984,7 +960,7 @@ export default {
 }
 
 .console-displayer-wrapper--workspace :deep(.console-log-level) {
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
 }
 
 .fullscreen-btn {
@@ -1004,7 +980,7 @@ export default {
 
 :deep(.console-log-line) {
   display: block;
-  margin: 0 0 2px;
+  margin: 0 0 var(--astrbot-space-0-5);
   font-family: SFMono-Regular, Menlo, Monaco, Consolas,
     var(--astrbot-font-cjk-mono), monospace;
   font-size: var(--console-log-font-size, 12px);
@@ -1014,7 +990,7 @@ export default {
 :deep(.console-log-line--structured) {
   display: grid;
   grid-template-columns: max-content max-content minmax(0, 1fr);
-  column-gap: 8px;
+  column-gap: var(--astrbot-space-2);
   align-items: start;
   white-space: normal;
 }
@@ -1042,11 +1018,11 @@ export default {
 @media (max-width: 768px) {
   .console-displayer-wrapper--workspace {
     border-radius: 14px;
-    padding: 10px;
+    padding: var(--astrbot-space-2-5);
   }
 
   .console-displayer-wrapper--workspace .filter-controls {
-    gap: 6px;
+    gap: var(--astrbot-space-1-5);
     padding: 0;
   }
 
@@ -1066,7 +1042,7 @@ export default {
   }
 
   .console-displayer-wrapper--workspace .console-term {
-    padding: 10px;
+    padding: var(--astrbot-space-2-5);
   }
 
   :deep(.console-log-line--structured) {

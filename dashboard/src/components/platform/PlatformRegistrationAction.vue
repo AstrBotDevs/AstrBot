@@ -1,13 +1,13 @@
 <template>
-  <div v-if="action" class="platform-registration-panel">
-    <div class="registration-scan-title">
+  <div v-if="action" class="platform-registration-panel d-flex flex-column align-start">
+    <div class="registration-scan-title text-left">
       {{ tm(action.scanTitleKey) }}
     </div>
 
-    <div class="registration-scan-content">
-      <div class="registration-qr-stage">
+    <div class="ml-2">
+      <div class="registration-qr-stage d-flex align-center justify-center position-relative">
         <div
-          class="registration-qr-shell"
+          class="registration-qr-shell d-flex align-center justify-center"
           :class="{ 'registration-qr-shell-created': flow.status === 'created' }"
         >
           <QrCodeViewer
@@ -17,19 +17,19 @@
             :size="150"
             :margin="1"
           />
-          <div v-else class="registration-qr-loading">
-            <v-progress-circular indeterminate color="primary"></v-progress-circular>
+          <div v-else class="registration-qr-loading d-flex align-center justify-center rounded-md">
+            <LoadingState />
           </div>
         </div>
 
-        <div v-if="flow.status === 'created'" class="registration-created-overlay">
-          <div class="registration-created-mark">
+        <div v-if="flow.status === 'created'" class="registration-created-overlay d-flex align-center justify-center">
+          <div class="registration-created-mark d-flex align-center justify-center rounded-circle">
             <v-icon size="58" color="white">mdi-check</v-icon>
           </div>
         </div>
       </div>
 
-      <div class="registration-action-status mt-2">
+      <div class="registration-action-status mt-2 text-center">
         <v-icon size="small" class="me-1" :color="getStatusColor(flow.status)">
           {{ getStatusIcon(flow.status) }}
         </v-icon>
@@ -49,13 +49,14 @@
     >
       {{ tm('registrationAction.weixinOc.newQr') }}
     </v-btn>
-    <div v-if="flow.message" class="registration-action-message mt-2">
+    <div v-if="flow.message" class="registration-action-message mt-2 text-center">
       {{ flow.message }}
     </div>
   </div>
 </template>
 
 <script>
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { botApi } from '@/api/v1';
 import { useModuleI18n } from '@/i18n/composables';
 import QrCodeViewer from '@/components/shared/QrCodeViewer.vue';
@@ -101,7 +102,7 @@ const REGISTRATION_ACTIONS = {
 
 export default {
   name: 'PlatformRegistrationAction',
-  components: { QrCodeViewer, WeixinVerificationForm },
+  components: { LoadingState, QrCodeViewer, WeixinVerificationForm },
   emits: ['success', 'error', 'created'],
   props: {
     platformConfig: {
@@ -400,42 +401,27 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .platform-registration-panel {
   width: 320px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
 }
 
 .registration-scan-title {
   width: 190px;
-  margin-bottom: 4px;
-  font-size: 14px;
-  font-weight: 600;
-  text-align: left;
+  margin-bottom: var(--astrbot-space-1);
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
   color: rgba(var(--v-theme-on-surface), 0.88);
 }
 
-.registration-scan-content {
-  margin-left: 8px;
-}
-
 .registration-qr-stage {
-  position: relative;
   width: 190px;
   min-height: 190px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .registration-qr-shell {
   width: 190px;
   min-height: 190px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   transition: filter 160ms ease, opacity 160ms ease;
 }
 
@@ -451,37 +437,25 @@ export default {
 .registration-qr-loading {
   width: 160px;
   height: 160px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 8px;
+  border: 1px solid var(--astrbot-color-outline);
 }
 
 .registration-created-overlay {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   pointer-events: none;
 }
 
 .registration-created-mark {
   width: 86px;
   height: 86px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
   background: rgb(var(--v-theme-success));
 }
 
 .registration-action-status,
 .registration-action-message {
   width: 190px;
-  text-align: center;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   color: rgba(var(--v-theme-on-surface), 0.72);
   word-break: break-word;
 }

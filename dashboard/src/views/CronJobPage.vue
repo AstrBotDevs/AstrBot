@@ -1,8 +1,8 @@
 <template>
-  <div class="dashboard-page cron-page" :class="{ 'is-dark': isDark }">
+  <div class="dashboard-page cron-page pb-10">
     <v-container fluid class="dashboard-shell cron-shell pa-4 pa-md-6">
-      <div class="cron-detail-width">
-        <div class="cron-header mb-4 pb-4">
+      <div class="cron-detail-width w-100">
+        <div class="cron-header mb-4 pb-4 d-flex justify-space-between">
           <div class="cron-header-copy">
             <h1 class="dashboard-title">{{ tm("page.title") }}</h1>
             <div class="dashboard-subtitle">
@@ -19,7 +19,7 @@
             </div>
           </div>
 
-          <div class="cron-header-actions">
+          <div class="cron-header-actions d-flex align-center flex-wrap">
             <v-btn
               variant="text"
               color="primary"
@@ -41,21 +41,17 @@
         </div>
 
         <section class="task-surface">
-          <v-progress-linear
-            v-if="loading && !jobs.length"
-            indeterminate
-            color="primary"
-          />
+          <LoadingState v-if="loading && !jobs.length" />
 
           <div v-else-if="!jobs.length" class="text-center pa-8">
             <v-icon size="64" color="grey-lighten-1">
               mdi-calendar-blank-outline
             </v-icon>
-            <p class="text-grey mt-4">{{ tm("table.empty") }}</p>
+            <p class="text-medium-emphasis mt-4">{{ tm("table.empty") }}</p>
           </div>
 
           <template v-else>
-            <div class="task-filter-bar">
+            <div class="task-filter-bar d-flex ga-3 flex-wrap">
               <v-text-field
                 v-model="taskSearch"
                 :label="tm('filters.search')"
@@ -89,10 +85,10 @@
               <v-icon size="64" color="grey-lighten-1">
                 mdi-file-search-outline
               </v-icon>
-              <p class="text-grey mt-4">{{ tm("filters.noMatches") }}</p>
+              <p class="text-medium-emphasis mt-4">{{ tm("filters.noMatches") }}</p>
             </div>
 
-            <div v-else class="task-list pb-3">
+            <div v-else class="task-list pb-3 d-flex flex-column">
               <OutlinedActionListItem
                 v-for="item in sortedJobs"
                 :key="item.job_id"
@@ -110,11 +106,11 @@
                   </v-chip>
                 </template>
 
-                <div class="task-description text-body-2 text-medium-emphasis">
+                <div class="task-description text-body-2 text-medium-emphasis overflow-hidden">
                   {{ taskPreview(item) }}
                 </div>
 
-                <div class="task-meta text-caption text-medium-emphasis">
+                <div class="task-meta text-caption text-medium-emphasis d-flex flex-wrap">
                   <span class="task-meta-item">
                     <v-icon size="small" class="me-1">mdi-send-outline</v-icon>
                     {{ deliveryTargetText(item) }}
@@ -192,7 +188,7 @@
         </section>
 
         <v-dialog v-model="platformDialog" max-width="520">
-          <v-card class="dashboard-dialog-card">
+          <v-card>
             <v-card-title class="text-h3 pa-4 pb-0 pl-6">
               {{ tm("platformDialog.title") }}
             </v-card-title>
@@ -204,15 +200,15 @@
                 <div
                   v-for="platform in proactivePlatforms"
                   :key="platform.id"
-                  class="platform-list-item"
+                  class="platform-list-item align-center rounded-md"
                 >
-                  <div class="platform-name">
+                  <div class="platform-name text-truncate">
                     {{ platform.display_name || platform.name }}
                   </div>
                   <div class="platform-id">{{ platform.id }}</div>
                 </div>
               </div>
-              <div v-else class="dashboard-empty platform-dialog-empty">
+              <div v-else class="platform-dialog-empty">
                 {{ tm("page.proactive.unsupported") }}
               </div>
             </v-card-text>
@@ -233,12 +229,12 @@
         </v-snackbar>
 
         <v-dialog v-model="createDialog" max-width="620">
-          <v-card class="dashboard-dialog-card">
+          <v-card>
             <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{
               dialogTitle
             }}</v-card-title>
             <v-card-text class="px-5 pb-2">
-              <div class="dashboard-form-grid dashboard-form-grid--single">
+              <div class="cron-form-grid ga-4">
                 <v-text-field
                   v-model="newJob.name"
                   :label="tm('form.name')"
@@ -394,8 +390,8 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, onMounted, ref } from "vue";
-import { useTheme } from "vuetify";
 import { botApi, cronApi } from "@/api/v1";
 import { useModuleI18n } from "@/i18n/composables";
 import OutlinedActionListItem from "@/components/shared/OutlinedActionListItem.vue";
@@ -403,9 +399,6 @@ import StyledMenu from "@/components/shared/StyledMenu.vue";
 import UmoSelector from "@/components/shared/UmoSelector.vue";
 
 const { tm } = useModuleI18n("features/cron");
-const theme = useTheme();
-
-const isDark = computed(() => theme.global.current.value.dark);
 const loading = ref(false);
 const jobs = ref<any[]>([]);
 const taskSearch = ref("");
@@ -1117,11 +1110,11 @@ onMounted(() => {
 });
 </script>
 
-<style scoped>
-@import "@/styles/dashboard-shell.css";
+<style lang="scss" scoped>
+@use "@/styles/action-buttons" as actions;
+@use "@/styles/dashboard-shell";
 
 .cron-page {
-  padding-bottom: 40px;
   background: transparent;
 }
 
@@ -1130,16 +1123,13 @@ onMounted(() => {
 }
 
 .cron-detail-width {
-  width: 100%;
   max-width: 1040px;
   margin: 0 auto;
 }
 
 .cron-header {
-  display: flex;
   align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
+  gap: var(--astrbot-space-6);
 }
 
 .cron-header-copy {
@@ -1147,10 +1137,7 @@ onMounted(() => {
 }
 
 .cron-header-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .task-surface {
@@ -1158,11 +1145,8 @@ onMounted(() => {
 }
 
 .task-filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
   align-items: center;
-  margin-bottom: 14px;
+  margin-bottom: var(--astrbot-space-3-5);
 }
 
 .task-filter-bar :deep(.v-field) {
@@ -1183,28 +1167,23 @@ onMounted(() => {
 
 .supported-platform-link {
   min-width: 0;
-  padding-inline: 4px;
+  padding-inline: var(--astrbot-space-1);
   vertical-align: baseline;
 }
 
 .task-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
 }
 
 .task-description {
   display: -webkit-box;
-  overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
 }
 
 .task-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 18px;
-  margin-top: 6px;
+  gap: var(--astrbot-space-2-5) var(--astrbot-space-4-5);
+  margin-top: var(--astrbot-space-1-5);
 }
 
 .task-meta-item {
@@ -1217,51 +1196,49 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-
 .list-action-icon-btn {
-  color: rgba(var(--v-theme-on-surface), 0.78);
+  @include actions.list-icon;
 }
 
-.list-action-icon-btn:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08);
-  color: rgb(var(--v-theme-on-surface));
+.cron-form-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+}
+
+.platform-dialog-description,
+.platform-dialog-empty {
+  color: var(--astrbot-color-muted);
+  font-size: var(--astrbot-font-size-body);
 }
 
 .platform-dialog-description {
-  margin: 0 0 16px;
-  color: var(--dashboard-muted);
-  font-size: 14px;
+  margin: 0 0 var(--astrbot-space-4);
   line-height: 1.7;
 }
 
 .platform-list {
   display: grid;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .platform-list-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: center;
-  padding: 10px 12px;
-  border: 1px solid var(--dashboard-border);
-  border-radius: 8px;
+  gap: var(--astrbot-space-3);
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-3);
+  border: 1px solid var(--astrbot-color-outline);
 }
 
 .platform-name {
   min-width: 0;
-  color: var(--dashboard-text);
-  font-size: 14px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--astrbot-color-on-surface);
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .platform-id {
-  color: var(--dashboard-muted);
-  font-size: 12px;
+  color: var(--astrbot-color-muted);
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .platform-dialog-empty {
@@ -1271,9 +1248,9 @@ onMounted(() => {
 .schedule-field {
   display: grid;
   grid-template-columns: minmax(150px, 180px) minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   align-items: start;
-  margin-bottom: 16px;
+  margin-bottom: var(--astrbot-space-4);
 }
 
 .schedule-mode-select {
@@ -1283,7 +1260,7 @@ onMounted(() => {
 .schedule-inline-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--astrbot-space-3);
 }
 
 @media (max-width: 900px) {

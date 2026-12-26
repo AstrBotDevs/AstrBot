@@ -1,9 +1,7 @@
 <template>
-  <div class="kb-detail-page">
+  <div class="kb-detail-page w-100">
     <!-- 加载状态 -->
-    <div v-if="loading" class="loading-container">
-      <v-progress-circular indeterminate color="primary" size="64" />
-    </div>
+    <LoadingState v-if="loading" class="loading-container" />
 
     <div v-else-if="loadError" class="loading-container">
       <v-icon size="72" color="error">mdi-alert-circle-outline</v-icon>
@@ -37,7 +35,7 @@
       </v-tabs>
 
       <!-- 标签页内容 -->
-      <v-window v-model="activeTab" style="padding: 8px;">
+      <v-window v-model="activeTab" class="pa-2">
         <!-- 概览 -->
         <v-window-item value="overview">
           <v-row>
@@ -164,6 +162,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { knowledgeApi } from '@/api/v1'
@@ -246,13 +245,9 @@ watch(
 )
 </script>
 
-<style scoped>
-.kb-detail-page {
-  width: 100%;
-}
-
+<style lang="scss" scoped>
 .kb-detail-page :deep(.v-card--variant-outlined) {
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
 }
 
 .loading-container {
@@ -267,9 +262,9 @@ watch(
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 24px;
+  padding: var(--astrbot-space-6);
   text-align: center;
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   background: rgba(var(--v-theme-surface-variant), 0.1);
   transition: all 0.3s ease;
 }
@@ -280,19 +275,12 @@ watch(
 
 .stat-value {
   font-size: 2rem;
-  font-weight: 600;
-  margin-top: 8px;
+  font-weight: var(--astrbot-weight-semibold);
+  margin-top: var(--astrbot-space-2);
 }
 
 .stat-label {
   font-size: 0.875rem;
-  margin-top: 4px;
-}
-
-/* 响应式设计 */
-@media (max-width: 768px) {
-  .kb-title {
-    font-size: 1.25rem;
-  }
+  margin-top: var(--astrbot-space-1);
 }
 </style>

@@ -1,15 +1,8 @@
 .v-tabs .v-tab {
   border-radius: var(--astrbot-radius-control);
-}
 
-.theme-tab {
-  &.v-tabs {
-    .v-tab {
-      border-radius: var(--astrbot-radius-control) !important;
-      min-width: auto !important;
-      &.v-slide-group-item--active {
-        background: rgb(var(--v-theme-primary));
-      }
-    }
+  @media (max-width: 600px) {
+    padding: 0 var(--astrbot-space-2-5);
+    font-size: 0.9rem;
   }
 }

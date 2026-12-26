@@ -3,13 +3,14 @@
         <v-card>
             <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{ t('core.common.restart.waiting') }}</v-card-title>
             <v-card-text>
-                <v-progress-linear indeterminate color="primary"></v-progress-linear>
+                <LoadingState />
             </v-card-text>
         </v-card>
     </v-dialog>
 </template>
 
 <script>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { statsApi } from '@/api/v1'
 import { useCommonStore } from '@/stores/common';
 import { useI18n } from '@/i18n/composables';
@@ -17,6 +18,7 @@ import { useI18n } from '@/i18n/composables';
 
 export default {
     name: 'WaitingForRestart',
+    components: { LoadingState },
     setup() {
         const { t } = useI18n();
         return { t };

@@ -22,7 +22,7 @@
         :style="{ overflowY: embedded ? 'visible' : 'auto' }"
       >
         <v-form ref="platformConfigForm" @submit.prevent>
-        <div class="d-flex align-start" style="width: 100%">
+        <div class="d-flex align-start w-100">
           <div v-if="!embedded">
             <v-icon icon="mdi-numeric-1-circle" class="mr-3"></v-icon>
           </div>
@@ -54,12 +54,8 @@
                           :src="
                             getPlatformIcon(platformTemplates[item.raw].type)
                           "
-                          style="
-                            width: 32px;
-                            height: 32px;
-                            object-fit: contain;
-                            margin-right: 16px;
-                          "
+                          class="mr-4"
+                          style="width: 32px; height: 32px; object-fit: contain;"
                         />
                       </template>
                       <v-tooltip
@@ -129,7 +125,7 @@
                     </div>
 
                     <div v-else-if="larkCreationMode === 'manual'" class="mt-2">
-                      <div class="platform-action-row">
+                      <div class="d-flex align-center flex-wrap ga-2">
                         <v-btn
                           color="info"
                           variant="tonal"
@@ -195,7 +191,7 @@
                       v-else-if="dingtalkCreationMode === 'manual'"
                       class="mt-2"
                     >
-                      <div class="platform-action-row">
+                      <div class="d-flex align-center flex-wrap ga-2">
                         <v-btn
                           color="info"
                           variant="tonal"
@@ -261,7 +257,7 @@
                       v-else-if="qqOfficialCreationMode === 'manual'"
                       class="mt-2"
                     >
-                      <div class="platform-action-row">
+                      <div class="d-flex align-center flex-wrap ga-2">
                         <v-btn
                           color="info"
                           variant="tonal"
@@ -305,7 +301,7 @@
                   </div>
 
                   <div v-else class="mt-2">
-                    <div class="platform-action-row">
+                    <div class="d-flex align-center flex-wrap ga-2">
                       <v-btn
                         color="info"
                         variant="tonal"
@@ -466,7 +462,7 @@
                     <AstrBotCoreConfigWrapper :metadata="selectedConfigMetadata" :config_data="selectedConfigData"
                       readonly="true" />
                   </div>
-                  <div v-else class="text-center py-4 text-grey">
+                  <div v-else class="text-center py-4 text-medium-emphasis">
                     <v-icon>mdi-information-outline</v-icon>
                     <p class="mt-2">无法加载配置文件预览</p>
                   </div>
@@ -478,10 +474,7 @@
                     v-if="newConfigLoading"
                     class="d-flex justify-center py-4"
                   >
-                    <v-progress-circular
-                      indeterminate
-                      color="primary"
-                    ></v-progress-circular>
+                    <LoadingState />
                   </div>
                   <div
                     v-else-if="newConfigData && newConfigMetadata"
@@ -495,7 +488,7 @@
                       :config_data="newConfigData"
                     />
                   </div>
-                  <div v-else class="text-center py-4 text-grey">
+                  <div v-else class="text-center py-4 text-medium-emphasis">
                     <v-icon>mdi-information-outline</v-icon>
                     <p class="mt-2">
                       {{ tm("createDialog.newConfigLoadFailed") }}
@@ -546,7 +539,7 @@
                   variant="outlined"
                 >
                   <template v-slot:item.source="{ item }">
-                    <div class="route-source-cell">
+                    <div class="route-source-cell d-flex flex-column align-start ga-1">
                       <div
                         class="d-flex align-center route-source-input-row"
                         :class="{
@@ -599,7 +592,7 @@
                       </div>
                       <span
                         v-if="updatingMode && isEditingRoutes"
-                        class="route-source-mode-link"
+                        class="route-source-mode-link cursor-pointer"
                         @click="toggleRouteSourceMode(item)"
                       >
                         {{ getRouteSourceModeLinkText(item) }}
@@ -677,7 +670,7 @@
                         <v-icon>mdi-delete</v-icon>
                       </v-btn>
                     </div>
-                    <span v-else class="text-grey">-</span>
+                    <span v-else class="text-medium-emphasis">-</span>
                   </template>
                 </v-data-table>
                 <small class="ml-2 mt-2 d-block" style="color: grey">{{
@@ -781,6 +774,7 @@
 </template>
 
 <script>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { botApi, configProfileApi, configRouteApi, fileApi } from "@/api/v1";
 import { useModuleI18n } from "@/i18n/composables";
 import {
@@ -798,6 +792,7 @@ import { VCard, VDialog } from "vuetify/components";
 export default {
   name: "AddNewPlatform",
   components: {
+    LoadingState,
     VCard,
     VDialog,
     AstrBotConfig,
@@ -1821,46 +1816,35 @@ export default {
 };
 </script>
 
-<style>
-.v-select__selection-text {
-  font-size: 12px;
+<style lang="scss" scoped>
+.v-select :deep(.v-select__selection-text) {
+  font-size: var(--astrbot-font-size-sm);
 }
 
-.platform-action-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
 
-.creation-mode-group .v-label {
+.creation-mode-group :deep(.v-label) {
   opacity: 0.9;
 }
 
 .creation-mode-title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
   color: rgba(var(--v-theme-on-surface), 0.88);
 }
 
 .route-source-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
   min-width: 260px;
 }
 
 .route-source-input-row--editing {
-  padding-top: 20px;
+  padding-top: var(--astrbot-space-5);
 }
 
 .route-source-mode-link {
   color: #0000ee;
-  cursor: pointer;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1;
-  padding: 2px 0;
+  padding: var(--astrbot-space-0-5) 0;
   text-decoration: underline;
 }
 
@@ -1868,14 +1852,13 @@ export default {
   text-decoration: underline;
 }
 
-
 .registration-inline {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   justify-content: flex-start;
   width: 320px;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .registration-platform-id-field {
@@ -1888,7 +1871,7 @@ export default {
   min-width: 0;
 }
 
-.platform-embedded .v-input,
+.platform-embedded :deep(.v-input),
 .platform-embedded .registration-inline,
 .platform-embedded .registration-platform-id-field {
   min-width: 0 !important;

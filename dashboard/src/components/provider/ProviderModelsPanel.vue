@@ -1,12 +1,12 @@
 <template>
   <div class="provider-models-panel" :class="{ 'provider-models-panel--select': isSelecting }">
-    <div class="provider-models-toolbar">
+    <div class="provider-models-toolbar d-flex justify-space-between ga-3 flex-nowrap">
       <div v-if="!isSelecting" class="provider-models-title-wrap">
-        <h3 class="provider-models-title">{{ tm('models.title') }}</h3>
-        <small class="provider-models-subtitle">{{ tm('models.available') }} {{ availableCount }}</small>
+        <h3 class="provider-models-title ma-0">{{ tm('models.title') }}</h3>
+        <small class="provider-models-subtitle d-block">{{ tm('models.available') }} {{ availableCount }}</small>
       </div>
 
-      <div class="provider-models-toolbar__actions">
+      <div class="provider-models-toolbar__actions d-flex ga-2">
         <v-text-field
           v-model="modelSearchProxy"
           density="compact"
@@ -44,14 +44,14 @@
 
     <slot name="before-list" />
 
-    <div class="provider-models-sections">
+    <div class="provider-models-sections d-flex flex-column">
       <section v-if="!isSelecting || configuredEntries.length" class="provider-models-section">
-        <div class="provider-models-section__head">
+        <div class="provider-models-section__head d-flex align-center justify-space-between">
           <div class="provider-models-section__title">{{ tm('models.configured') }}</div>
           <v-chip size="x-small" variant="tonal" label>{{ configuredEntries.length }}</v-chip>
         </div>
 
-        <div v-if="configuredEntries.length" class="provider-models-list">
+        <div v-if="configuredEntries.length" class="provider-models-list d-flex flex-column">
           <v-tooltip
             v-for="entry in configuredEntries"
             :key="entry.provider.id"
@@ -67,7 +67,7 @@
               >
                 <button
                   type="button"
-                  class="provider-model-row__main"
+                  class="provider-model-row__main text-left cursor-pointer"
                   :aria-pressed="isSelecting ? selectedModel === entry.provider.model : undefined"
                   @click="isSelecting ? emit('select-model', entry.provider.model) : emit('open-provider-edit', entry.provider)"
                 >
@@ -75,7 +75,7 @@
                     {{ isSelecting ? entry.provider.model : entry.provider.id }}
                   </div>
                   <div v-if="!isSelecting" class="provider-model-row__subtitle">{{ entry.provider.model }}</div>
-                  <div class="provider-model-row__meta">
+                  <div class="provider-model-row__meta flex-wrap align-center">
                     <v-tooltip
                       v-for="item in capabilityBadges(entry)"
                       :key="item.key"
@@ -128,7 +128,7 @@
                   />
                 </button>
 
-                <div v-if="!isSelecting" class="provider-model-row__actions" @click.stop>
+                <div v-if="!isSelecting" class="provider-model-row__actions d-flex flex-shrink-0 align-center" @click.stop>
                   <v-switch
                     :model-value="entry.provider.enable"
                     density="compact"
@@ -189,12 +189,13 @@
       <v-divider v-if="!isSelecting || configuredEntries.length"></v-divider>
 
       <section class="provider-models-section provider-models-section--available">
-        <div class="provider-models-section__head">
+        <div class="provider-models-section__head d-flex align-center justify-space-between">
           <div class="provider-models-section__title">{{ tm('models.available') }}</div>
           <v-chip size="x-small" variant="tonal" label>{{ availableEntries.length }}</v-chip>
         </div>
 
-        <div v-if="availableEntries.length" class="provider-models-list provider-models-list--available">
+        <LoadingState v-if="loadingModels" />
+        <div v-else-if="availableEntries.length" class="provider-models-list provider-models-list--available d-flex flex-column">
           <v-tooltip
             v-for="entry in availableEntries"
             :key="entry.model"
@@ -210,12 +211,12 @@
               >
                 <button
                   type="button"
-                  class="provider-model-row__main"
+                  class="provider-model-row__main text-left cursor-pointer"
                   :aria-pressed="isSelecting ? selectedModel === entry.model : undefined"
                   @click="emit(isSelecting ? 'select-model' : 'add-model-provider', entry.model)"
                 >
                   <div class="provider-model-row__title provider-model-row__title--mono">{{ entry.model }}</div>
-                  <div class="provider-model-row__meta">
+                  <div class="provider-model-row__meta flex-wrap align-center">
                     <v-tooltip
                       v-for="item in capabilityBadges(entry)"
                       :key="item.key"
@@ -268,7 +269,7 @@
                   />
                 </button>
 
-                <div v-if="!isSelecting" class="provider-model-row__actions">
+                <div v-if="!isSelecting" class="provider-model-row__actions d-flex flex-shrink-0 align-center">
                   <v-btn
                     icon="mdi-plus"
                     size="small"
@@ -286,7 +287,7 @@
           </v-tooltip>
         </div>
 
-        <div v-else-if="!isSelecting || !loadingModels" class="provider-models-empty provider-models-empty--small">
+        <div v-else class="provider-models-empty provider-models-empty--small">
           <v-icon size="36" color="grey-lighten-1">mdi-database-search-outline</v-icon>
           <p>{{ tm('models.noModelsFound') }}</p>
         </div>
@@ -296,6 +297,7 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { computed } from 'vue'
 import { normalizeTextInput } from '@/utils/inputValue'
 
@@ -449,11 +451,11 @@ const isProviderTesting = (providerId) => props.testingProviders.includes(provid
 const isProviderSaving = (providerId) => props.savingProviders.includes(providerId)
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .provider-models-panel {
   container: provider-models / inline-size;
   display: grid;
-  gap: 18px;
+  gap: var(--astrbot-space-4-5);
 }
 
 .provider-models-panel--select {
@@ -474,16 +476,11 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 }
 
 .provider-models-toolbar {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: nowrap;
 }
 
 .provider-models-title {
-  margin: 0;
-  font-size: 16px;
+  font-size: var(--astrbot-font-size-lg);
   font-weight: 650;
   line-height: 1.3;
 }
@@ -494,16 +491,13 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 }
 
 .provider-models-subtitle {
-  display: block;
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.56);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .provider-models-toolbar__actions {
-  display: flex;
   align-items: center;
-  gap: 8px;
   flex: 1;
   min-width: 0;
   justify-content: flex-end;
@@ -516,52 +510,42 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
   max-width: 260px;
 }
 
-.provider-models-sections {
-  display: flex;
-  flex-direction: column;
-}
-
 .provider-models-section {
-  padding: 4px 0;
+  padding: var(--astrbot-space-1) 0;
 }
 
 .provider-models-section--available {
-  padding-top: 22px;
+  padding-top: var(--astrbot-space-5-5);
 }
 
 .provider-models-section__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: var(--astrbot-space-2);
+  margin-bottom: var(--astrbot-space-3);
 }
 
 .provider-models-section__title {
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
   font-weight: 650;
 }
 
 .provider-models-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .provider-models-list--available {
   max-height: min(420px, 52vh);
   overflow-y: auto;
-  padding-right: 4px;
+  padding-right: var(--astrbot-space-1);
 }
 
 .provider-model-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: var(--astrbot-space-3);
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.07);
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   background: rgba(var(--v-theme-on-surface), 0.025);
 }
 
@@ -580,7 +564,7 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 
 .provider-models-panel--select .provider-model-row__main {
   position: relative;
-  padding: 14px 16px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
   padding-inline-end: 44px;
 }
 
@@ -602,7 +586,7 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 }
 
 .provider-models-panel--select .provider-models-section--available:first-child {
-  padding-top: 4px;
+  padding-top: var(--astrbot-space-1);
 }
 
 .provider-model-row__main {
@@ -612,13 +596,11 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
   background: none;
   color: inherit;
   padding: 0;
-  text-align: left;
-  cursor: pointer;
 }
 
 .provider-model-row__title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -636,32 +618,30 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 }
 
 .provider-model-row__subtitle {
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.56);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
 .provider-model-row__meta {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 8px;
+  gap: var(--astrbot-space-1-5);
+  margin-top: var(--astrbot-space-2);
 }
 
 .provider-model-row__badge {
   width: 24px;
   height: 24px;
-  border-radius: 999px;
+  border-radius: var(--astrbot-radius-pill);
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
 .provider-model-row__badge--enabled {
-  background: rgba(var(--v-theme-on-surface), 0.06);
+  background: var(--astrbot-color-hover);
   color: rgba(var(--v-theme-on-surface), 0.72);
 }
 
@@ -672,20 +652,17 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
 
 .provider-model-row__badge--text {
   width: auto;
-  padding: 0 8px;
-  font-size: 11px;
-  font-weight: 600;
+  padding: 0 var(--astrbot-space-2);
+  font-size: var(--astrbot-font-size-xs);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .provider-model-row__actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
+  gap: var(--astrbot-space-0-5);
 }
 
 .provider-model-row__switch {
-  margin-right: 2px;
+  margin-right: var(--astrbot-space-0-5);
 }
 
 .provider-models-empty {
@@ -694,10 +671,10 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   color: rgba(var(--v-theme-on-surface), 0.56);
   text-align: center;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
 }
 
 .provider-models-empty--small {
@@ -740,8 +717,8 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
   .provider-models-panel:not(.provider-models-panel--select) .provider-model-row {
     align-items: stretch;
     flex-direction: column;
-    gap: 10px;
-    padding: 14px;
+    gap: var(--astrbot-space-2-5);
+    padding: var(--astrbot-space-3-5);
   }
 
   .provider-model-row__actions {
@@ -760,7 +737,7 @@ const isProviderSaving = (providerId) => props.savingProviders.includes(provider
     flex: 1 1 120px;
     height: auto;
     min-height: 36px;
-    padding-block: 8px;
+    padding-block: var(--astrbot-space-2);
   }
 }
 </style>

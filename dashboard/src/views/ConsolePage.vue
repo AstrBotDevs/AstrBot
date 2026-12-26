@@ -55,7 +55,7 @@ async function pipInstall() {
 </script>
 
 <template>
-  <div class="console-page" :class="{ 'is-dark': customizerStore.isDark }">
+  <div class="console-page w-100" :class="{ 'is-dark': customizerStore.isDark }">
     <ConsoleDisplayer
       class="console-display"
       workspace-mode
@@ -64,10 +64,10 @@ async function pipInstall() {
       v-model:hide-user-chat="hideUserChatEnabled"
     >
       <template #header-actions>
-        <div class="console-header-actions">
+        <div class="console-header-actions align-center d-flex flex-nowrap flex-0-0">
           <LogExportButton />
           <div
-            class="console-font-controls"
+            class="console-font-controls align-center d-flex text-no-wrap"
             role="group"
             :aria-label="tm('fontSize.label')"
           >
@@ -155,7 +155,7 @@ async function pipInstall() {
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .console-page {
   --console-workspace-card: #f5f6f7;
 
@@ -163,8 +163,7 @@ async function pipInstall() {
   margin: 0 auto;
   max-width: 1560px;
   min-height: 0;
-  padding: 0 12px 8px;
-  width: 100%;
+  padding: 0 var(--astrbot-space-3) var(--astrbot-space-2);
 }
 
 .console-page.is-dark {
@@ -178,42 +177,35 @@ async function pipInstall() {
 }
 
 .console-header-actions {
-  align-items: center;
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: nowrap;
-  gap: 6px 14px;
+  gap: var(--astrbot-space-1-5) var(--astrbot-space-3-5);
 }
 
 .console-font-controls {
-  align-items: center;
-  display: flex;
-  gap: 2px;
-  white-space: nowrap;
+  gap: var(--astrbot-space-0-5);
 }
 
 .console-font-controls output {
-  color: rgba(var(--v-theme-on-surface), 0.62);
+  color: var(--astrbot-color-muted);
   font-size: 0.72rem;
   min-width: 32px;
   text-align: center;
 }
 
 .pip-install-button :deep(.v-btn__content) {
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
 }
 
 .pip-mirror-hint {
   color: rgba(var(--v-theme-on-surface), 0.52);
   font-size: 0.72rem;
   line-height: 1.5;
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
 }
 
 @media (max-width: 800px) {
   .console-page {
     height: calc(100dvh - 112px);
-    padding: 0 4px 6px;
+    padding: 0 var(--astrbot-space-1) var(--astrbot-space-1-5);
   }
 }
 </style>

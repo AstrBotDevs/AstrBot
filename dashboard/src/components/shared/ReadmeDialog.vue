@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { ref, watch, computed } from "vue";
 import { VCard, VDialog } from "vuetify/components";
 import { pluginApi, statsApi } from "@/api/v1";
@@ -183,15 +184,9 @@ const showActionArea = computed(() => {
 
         <div
           v-if="loading"
-          class="d-flex flex-column align-center justify-center"
-          style="height: 100%"
+          class="d-flex flex-column align-center justify-center h-100"
         >
-          <v-progress-circular
-            indeterminate
-            color="primary"
-            size="64"
-            class="mb-4"
-          ></v-progress-circular>
+          <LoadingState />
           <p class="text-body-1 text-center">{{ modeConfig.loading }}</p>
         </div>
 
@@ -203,8 +198,7 @@ const showActionArea = computed(() => {
 
         <div
           v-else-if="error"
-          class="d-flex flex-column align-center justify-center"
-          style="height: 100%"
+          class="d-flex flex-column align-center justify-center h-100"
         >
           <v-icon size="64" color="error" class="mb-4"
             >mdi-alert-circle-outline</v-icon
@@ -228,8 +222,7 @@ const showActionArea = computed(() => {
 
         <div
           v-else-if="isEmpty"
-          class="d-flex flex-column align-center justify-center"
-          style="height: 100%"
+          class="d-flex flex-column align-center justify-center h-100"
         >
           <v-icon size="64" color="warning" class="mb-4"
             >mdi-file-question-outline</v-icon

@@ -268,9 +268,9 @@ function getSpecialSubtype(value) {
 <template>
 
 
-  <v-card v-if="shouldShowSection()" style="margin-bottom: 16px; padding-bottom: 8px; background-color: rgb(var(--v-theme-background));"
+  <v-card v-if="shouldShowSection()" class="mb-4 pb-2" style="background-color: var(--astrbot-color-background)"
     rounded="md" variant="outlined">
-    <v-card-text class="config-section" v-if="metadata[metadataKey]?.type === 'object'" style="padding-bottom: 8px;">
+    <v-card-text class="config-section pb-2" v-if="metadata[metadataKey]?.type === 'object'">
       <v-list-item-title class="config-title">
         {{ translateIfKey(metadata[metadataKey]?.description) }}
       </v-list-item-title>
@@ -329,9 +329,9 @@ function getSpecialSubtype(value) {
           class="plugin-set-display-row">
           <v-col cols="12" class="plugin-set-display">
             <div v-if="createSelectorModel(itemKey).value && createSelectorModel(itemKey).value.length > 0"
-              class="selected-plugins-full-width">
-              <div class="plugins-header">
-                <small class="text-grey">{{ t('core.shared.pluginSetSelector.selectedPluginsLabel') }}</small>
+              class="selected-plugins-full-width rounded-md">
+              <div class="mb-1">
+                <small class="text-medium-emphasis">{{ t('core.shared.pluginSetSelector.selectedPluginsLabel') }}</small>
               </div>
               <div class="d-flex flex-wrap ga-2 mt-2">
                 <v-chip v-for="plugin in (createSelectorModel(itemKey).value || [])" :key="plugin" size="small" label
@@ -356,10 +356,10 @@ function getSpecialSubtype(value) {
           v-if="hasVisibleEntriesAfter(getVisibleItemEntries(false), index)"></v-divider>
       </div>
 
-      <div v-if="hasCollapsedItems()" class="collapsed-config-section">
+      <div v-if="hasCollapsedItems()" class="w-100">
         <div class="collapsed-config-toggle-row">
           <span
-            class="collapsed-config-toggle"
+            class="collapsed-config-toggle cursor-pointer"
             @click="toggleCollapsedItems"
           >
             {{ tmConfig('sections.moreConfig') }}
@@ -416,9 +416,9 @@ function getSpecialSubtype(value) {
                 class="plugin-set-display-row">
                 <v-col cols="12" class="plugin-set-display">
                   <div v-if="createSelectorModel(itemKey).value && createSelectorModel(itemKey).value.length > 0"
-                    class="selected-plugins-full-width">
-                    <div class="plugins-header">
-                      <small class="text-grey">{{ t('core.shared.pluginSetSelector.selectedPluginsLabel') }}</small>
+                    class="selected-plugins-full-width rounded-md">
+                    <div class="mb-1">
+                      <small class="text-medium-emphasis">{{ t('core.shared.pluginSetSelector.selectedPluginsLabel') }}</small>
                     </div>
                     <div class="d-flex flex-wrap ga-2 mt-2">
                       <v-chip v-for="plugin in (createSelectorModel(itemKey).value || [])" :key="plugin" size="small" label
@@ -472,95 +472,46 @@ function getSpecialSubtype(value) {
 
 
 
-<style scoped>
+<style lang="scss" scoped>
+@use "@/styles/config-fields" as config;
+
 .config-section {
-  margin-bottom: 4px;
+  margin-bottom: var(--astrbot-space-1);
 }
 
 .config-title {
   /* font-weight: 600; */
   font-size: 1.3rem;
-  color: var(--v-theme-primaryText);
+  color: var(--astrbot-color-text);
 }
 
 .config-hint {
-  font-size: 0.75rem;
-  color: var(--v-theme-secondaryText);
-  margin-top: 2px;
+  @include config.hint;
 }
 
 .config-hint :deep(a),
 .property-hint :deep(a) {
-  color: var(--v-theme-primary);
+  color: var(--astrbot-color-primary);
   text-decoration: underline;
 }
 
-.metadata-key,
 .property-key {
   color: rgba(var(--v-theme-on-surface), 0.45);
   font-size: 0.82em;
   font-weight: normal;
-  margin-left: 4px;
+  margin-left: var(--astrbot-space-1);
 }
 
 .important-hint {
   opacity: 1;
-  margin-right: 4px;
+  margin-right: var(--astrbot-space-1);
 }
 
-.object-config,
-.simple-config {
+.object-config {
   width: 100%;
 }
 
-.nested-object {
-  padding-left: 16px;
-}
-
-.nested-container {
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: 8px;
-  padding: 12px;
-  margin: 12px 0;
-  background-color: rgba(0, 0, 0, 0.02);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-}
-
-.config-row {
-  margin: 0;
-  align-items: center;
-  padding: 8px 8px;
-  border-radius: 4px;
-}
-
-.config-row:hover {
-  background-color: rgba(0, 0, 0, 0.03);
-}
-
-.property-info {
-  padding: 0;
-}
-
-.property-name {
-  font-size: 0.875rem;
-  /* font-weight: 600; */
-  color: var(--v-theme-primaryText);
-}
-
-.property-hint {
-  font-size: 0.75rem;
-  color: var(--v-theme-secondaryText);
-  margin-top: 2px;
-}
-
-.type-indicator {
-  display: flex;
-  justify-content: center;
-}
-
-.config-input {
-  padding: 4px 8px;
-}
+@include config.field-row($padding-y: var(--astrbot-space-2), $label-weight: null);
 
 .config-field {
   margin-bottom: 0;
@@ -568,88 +519,51 @@ function getSpecialSubtype(value) {
 
 .config-divider {
   border-color: rgba(0, 0, 0, 0.1);
-  margin-left: 24px;
-}
-
-.editor-container {
-  position: relative;
-  display: flex;
-  width: 100%;
-}
-
-.editor-fullscreen-btn {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  z-index: 10;
-  background-color: rgba(0, 0, 0, 0.3);
-  border-radius: 4px;
-}
-
-.editor-fullscreen-btn:hover {
-  background-color: rgba(0, 0, 0, 0.5);
+  margin-left: var(--astrbot-space-6);
 }
 
 .plugin-set-display-row {
-  margin: 16px;
+  margin: var(--astrbot-space-4);
   margin-top: 0;
 }
 
 .plugin-set-display {
-  padding: 0 8px;
+  padding: 0 var(--astrbot-space-2);
 }
 
 .persona-preview-row {
-  margin: 16px;
+  margin: var(--astrbot-space-4);
   margin-top: 0;
 }
 
 .persona-preview-display {
-  padding: 0 8px;
+  padding: 0 var(--astrbot-space-2);
 }
 
 .selected-plugins-full-width {
   background-color: rgba(var(--v-theme-primary), 0.05);
   border: 1px solid rgba(var(--v-theme-primary), 0.1);
-  border-radius: 8px;
-  padding: 12px;
-}
-
-.collapsed-config-section {
-  width: 100%;
+  padding: var(--astrbot-space-3);
 }
 
 .collapsed-config-toggle-row {
-  padding: 8px 8px 4px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-2) var(--astrbot-space-1);
 }
 
 .collapsed-config-toggle {
   min-height: auto;
-  cursor: pointer;
-  margin-left: 16px;
+  margin-left: var(--astrbot-space-4);
   font-size: 0.875rem;
 }
 
-.plugins-header {
-  margin-bottom: 4px;
-}
-
 @media (max-width: 600px) {
-  .nested-object {
-    padding-left: 8px;
-  }
-
   .config-row {
-    padding: 8px 0;
-  }
-
-  .type-indicator {
-    padding: 4px 8px;
+    padding: var(--astrbot-space-2) 0;
   }
 
   .config-input {
-    padding-left: 16px;
-    padding-right: 16px;
+    padding-left: var(--astrbot-space-4);
+    padding-right: var(--astrbot-space-4);
   }
 
   .config-divider {

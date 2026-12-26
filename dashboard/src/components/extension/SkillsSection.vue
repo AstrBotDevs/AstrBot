@@ -35,20 +35,16 @@
       </div>
 
       <template v-if="mode === 'local'">
-        <v-progress-linear
-          v-if="loading"
-          indeterminate
-          color="primary"
-        ></v-progress-linear>
+        <LoadingState v-if="loading" />
 
         <div v-else-if="skills.length === 0" class="text-center pa-8">
           <v-icon size="64" color="grey-lighten-1">mdi-folder-open</v-icon>
-          <p class="text-grey mt-4">{{ tm("skills.empty") }}</p>
-          <small class="text-grey">{{ tm("skills.emptyHint") }}</small>
+          <p class="text-medium-emphasis mt-4">{{ tm("skills.empty") }}</p>
+          <small class="text-medium-emphasis">{{ tm("skills.emptyHint") }}</small>
         </div>
 
         <div v-else class="pb-3">
-          <div class="skills-list-header">
+          <div class="skills-list-header d-flex flex-wrap ga-3">
             <h3 class="skills-list-title text-h3">
               {{ tm("status.installed") }}
             </h3>
@@ -66,7 +62,7 @@
                 class="skills-search-field"
               />
             </div>
-            <div class="skills-list-actions">
+            <div class="skills-list-actions align-center d-flex flex-wrap ga-2">
               <template v-if="batchSelectionEnabled">
                 <v-btn
                   variant="text"
@@ -118,7 +114,7 @@
 
           <div v-if="filteredSkills.length === 0" class="text-center pa-8">
             <v-icon size="64" color="grey-lighten-1">mdi-magnify</v-icon>
-            <p class="text-grey mt-4">{{ tm("skills.noSearchResult") }}</p>
+            <p class="text-medium-emphasis mt-4">{{ tm("skills.noSearchResult") }}</p>
           </div>
 
           <div v-else class="skills-list">
@@ -183,11 +179,11 @@
                 </div>
               </template>
 
-              <div class="skill-description text-body-2 text-medium-emphasis">
+              <div class="skill-description text-body-2 text-medium-emphasis overflow-hidden">
                 {{ skill.description || tm("skills.noDescription") }}
               </div>
 
-              <div class="skill-path text-caption text-medium-emphasis">
+              <div class="skill-path text-caption text-medium-emphasis overflow-hidden">
                 <v-icon size="small" class="me-1">mdi-file-document</v-icon>
                 {{ tm("skills.path") }}: {{ skill.path }}
               </div>
@@ -324,11 +320,7 @@
           </v-row>
         </v-card>
 
-        <v-progress-linear
-          v-if="neoLoading"
-          indeterminate
-          color="primary"
-        ></v-progress-linear>
+        <LoadingState v-if="neoLoading" />
 
         <div class="mx-3 mb-3 d-flex flex-wrap ga-2">
           <v-chip size="small" color="primary" variant="tonal"
@@ -472,7 +464,7 @@
       </template>
     </v-container>
 
-    <div class="skills-fab-stack">
+    <div class="skills-fab-stack align-center d-flex flex-column ga-4">
       <v-tooltip :text="tm('skills.refresh')" location="left">
         <template #activator="{ props }">
           <v-btn
@@ -508,9 +500,9 @@
     <v-dialog v-model="uploadDialog" max-width="880px" :persistent="uploading">
       <v-card class="skills-upload-dialog">
         <v-card-title
-          class="text-h3 pa-4 pb-0 pl-6 skills-upload-dialog__header"
+          class="text-h3 pa-4 pb-0 pl-6 skills-upload-dialog__header align-start"
         >
-          <div class="skills-upload-dialog__heading">
+          <div class="skills-upload-dialog__heading text-wrap">
             <div>
               {{ tm("skills.uploadDialogTitle") }}
             </div>
@@ -526,12 +518,12 @@
 
         <v-card-text class="skills-upload-dialog__body px-6 pb-5 pt-2">
           <p
-            class="skills-upload-dialog__description skills-upload-dialog__description--body"
+            class="skills-upload-dialog__description skills-upload-dialog__description--body text-wrap"
           >
             {{ tm("skills.uploadHint") }}
           </p>
 
-          <div class="skills-upload-structure-note">
+          <div class="skills-upload-structure-note d-flex align-center rounded-lg">
             <v-icon size="18">mdi-information-outline</v-icon>
             <span>{{ tm("skills.structureRequirement") }}</span>
           </div>
@@ -558,7 +550,7 @@
           </div>
 
           <div
-            class="skills-dropzone"
+            class="skills-dropzone text-center cursor-pointer"
             :class="{ 'skills-dropzone--dragover': isUploadDragging }"
             role="button"
             tabindex="0"
@@ -570,7 +562,7 @@
             @dragleave.prevent="isUploadDragging = false"
             @drop.prevent="handleUploadDrop"
           >
-            <div class="skills-dropzone__icon">
+            <div class="skills-dropzone__icon d-flex align-center justify-center rounded-card">
               <v-icon size="34">mdi-folder-zip-outline</v-icon>
             </div>
             <div class="text-h6 font-weight-medium">
@@ -592,7 +584,7 @@
             />
           </div>
 
-          <div v-if="uploadItems.length > 0" class="skills-upload-summary">
+          <div v-if="uploadItems.length > 0" class="skills-upload-summary d-flex flex-wrap ga-2">
             <v-chip
               size="small"
               variant="flat"
@@ -647,14 +639,14 @@
             </v-chip>
           </div>
 
-          <div v-if="uploadItems.length > 0" class="skills-upload-list">
+          <div v-if="uploadItems.length > 0" class="skills-upload-list overflow-hidden rounded-card">
             <div class="skills-upload-list__header">
               <span>{{ tm("skills.fileListTitle") }}</span>
             </div>
             <div
               v-for="item in uploadItems"
               :key="item.id"
-              class="skills-upload-row"
+              class="skills-upload-row d-flex justify-space-between ga-4"
             >
               <div class="skills-upload-row__meta">
                 <div class="skills-upload-row__name">{{ item.name }}</div>
@@ -665,7 +657,7 @@
                   {{ item.validationMessage }}
                 </div>
               </div>
-              <div class="skills-upload-row__actions">
+              <div class="skills-upload-row__actions d-flex">
                 <v-chip
                   size="small"
                   variant="flat"
@@ -683,13 +675,13 @@
               </div>
             </div>
           </div>
-          <div v-else class="skills-upload-empty">
+          <div v-else class="skills-upload-empty rounded-card text-center">
             {{ tm("skills.fileListEmpty") }}
           </div>
         </v-card-text>
 
         <v-card-actions
-          class="skills-upload-dialog__actions justify-end px-6 pb-3 pt-2"
+          class="skills-upload-dialog__actions d-flex justify-end px-6 pb-3 pt-2 flex-0-0"
         >
           <v-btn
             class="skills-upload-dialog__action-btn"
@@ -797,7 +789,7 @@
     >
       <v-card class="skill-editor-dialog">
         <v-card-title
-          class="text-h3 pa-4 pb-0 pl-6 skill-editor-dialog__header"
+          class="text-h3 pa-4 pb-0 pl-6 skill-editor-dialog__header d-flex align-start"
         >
           <div>
             <div>
@@ -814,8 +806,8 @@
 
         <v-card-text class="skill-editor-dialog__body">
           <div class="skill-editor">
-            <div class="skill-editor__files">
-              <div class="skill-editor__files-header">
+            <div class="skill-editor__files d-flex flex-column overflow-hidden">
+              <div class="skill-editor__files-header align-center d-flex ga-2">
                 <v-btn
                   icon="mdi-arrow-up"
                   size="small"
@@ -828,17 +820,13 @@
                 <span>{{ editorDialog.currentDir || "/" }}</span>
               </div>
 
-              <v-progress-linear
-                v-if="editorDialog.loadingFiles"
-                indeterminate
-                color="primary"
-              />
+              <LoadingState v-if="editorDialog.loadingFiles" />
 
-              <div v-else class="skill-editor__file-list">
+              <div v-else class="skill-editor__file-list d-flex flex-column overflow-y-auto">
                 <button
                   v-for="entry in editorDialog.entries"
                   :key="`${entry.type}:${entry.path}`"
-                  class="skill-editor__file-row"
+                  class="skill-editor__file-row align-center rounded-md text-left"
                   :class="{
                     'skill-editor__file-row--active':
                       editorDialog.filePath === entry.path,
@@ -865,9 +853,9 @@
               </div>
             </div>
 
-            <div class="skill-editor__content">
-              <div class="skill-editor__content-header">
-                <div class="skill-editor__path">
+            <div class="skill-editor__content d-flex flex-column">
+              <div class="skill-editor__content-header align-center d-flex justify-space-between">
+                <div class="text-truncate">
                   {{ editorDialog.filePath || tm("skills.noFileSelected") }}
                 </div>
                 <v-chip
@@ -890,7 +878,7 @@
                 {{ editorDialog.error }}
               </v-alert>
 
-              <div class="skill-editor__monaco">
+              <div class="skill-editor__monaco flex-fill position-relative overflow-hidden">
                 <VueMonacoEditor
                   v-model:value="editorDialog.content"
                   :theme="editorTheme"
@@ -936,7 +924,7 @@
           tm("skills.neoPayloadTitle")
         }}</v-card-title>
         <v-card-text>
-          <pre class="payload-preview">{{ payloadDialog.content }}</pre>
+          <pre class="payload-preview overflow-auto rounded-md">{{ payloadDialog.content }}</pre>
         </v-card-text>
         <v-card-actions class="d-flex justify-end">
           <v-btn variant="text" @click="payloadDialog.show = false">{{
@@ -958,6 +946,7 @@
 </template>
 
 <script>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { LazyMonacoEditor as VueMonacoEditor } from '@/components/shared/LazyMonacoEditor';
 import { skillApi, systemConfigApi } from "@/api/v1";
@@ -975,6 +964,7 @@ const STATUS_SKIPPED = "skipped";
 export default {
   name: "SkillsSection",
   components: {
+    LoadingState,
     OutlinedActionListItem,
     VueMonacoEditor,
   },
@@ -2246,30 +2236,22 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "@/styles/action-buttons" as actions;
+
 .skills-list {
   display: grid;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .skills-list-header {
   align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: var(--astrbot-space-4);
 }
 
 .skills-list-title {
   margin: 0 auto 0 0;
-}
-
-.skills-list-actions {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .skills-search-wrap {
@@ -2311,7 +2293,7 @@ export default {
 
 .skill-list-item:hover :deep(.outlined-action-list-item__actions),
 .skill-list-item:focus-within :deep(.outlined-action-list-item__actions) {
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   margin-left: auto;
   max-width: 180px;
   opacity: 1;
@@ -2322,16 +2304,11 @@ export default {
 
 .skill-list-item:hover :deep(.outlined-action-list-item__main),
 .skill-list-item:focus-within :deep(.outlined-action-list-item__main) {
-  gap: 16px;
+  gap: var(--astrbot-space-4);
 }
 
 .list-action-icon-btn {
-  color: rgba(var(--v-theme-on-surface), 0.78);
-}
-
-.list-action-icon-btn:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08);
-  color: rgb(var(--v-theme-on-surface));
+  @include actions.list-icon;
 }
 
 .batch-delete-targets {
@@ -2343,48 +2320,32 @@ export default {
 
 .batch-delete-target {
   background: rgba(var(--v-theme-on-surface), 0.05);
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
 }
 
 .batch-delete-target + .batch-delete-target {
-  margin-top: 6px;
+  margin-top: var(--astrbot-space-1-5);
 }
 
 .skills-fab-stack {
-  align-items: center;
-  bottom: 52px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  position: fixed;
-  right: 52px;
-  z-index: 10000;
+  @include actions.fab-position;
 }
 
 .skills-fab {
-  border-radius: 16px;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-}
-
-.skills-fab:hover {
-  box-shadow: 0 12px 20px rgba(var(--v-theme-primary), 0.4);
-  transform: translateY(-4px) scale(1.05);
+  @include actions.fab;
 }
 
 .skill-description {
   display: -webkit-box;
   -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .skill-path {
   display: -webkit-box;
   -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
-  margin-top: 6px;
-  overflow: hidden;
+  margin-top: var(--astrbot-space-1-5);
   word-break: break-all;
 }
 
@@ -2394,45 +2355,37 @@ export default {
 }
 
 .skill-editor-dialog__header {
-  align-items: flex-start;
-  display: flex;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
 }
 
 .skill-editor-dialog__body {
   min-height: 0;
-  padding: 16px 22px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-5-5);
 }
 
 .skill-editor-dialog__actions {
-  border-top: 1px solid var(--v-theme-border);
-  padding: 12px 22px;
+  border-top: 1px solid var(--astrbot-color-border);
+  padding: var(--astrbot-space-3) var(--astrbot-space-5-5);
 }
 
 .skill-editor {
   display: grid;
   grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   min-height: 560px;
 }
 
 .skill-editor__files {
   border: 1px solid rgba(128, 128, 128, 0.28);
   border-radius: 10px;
-  display: flex;
-  flex-direction: column;
   min-height: 0;
-  overflow: hidden;
 }
 
 .skill-editor__files-header {
-  align-items: center;
   border-bottom: 1px solid rgba(128, 128, 128, 0.28);
-  display: flex;
-  gap: 8px;
   min-height: 44px;
-  padding: 6px 10px;
+  padding: var(--astrbot-space-1-5) var(--astrbot-space-2-5);
 }
 
 .skill-editor__files-header span {
@@ -2442,28 +2395,22 @@ export default {
 }
 
 .skill-editor__file-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  overflow-y: auto;
-  padding: 6px;
+  gap: var(--astrbot-space-1-5);
+  padding: var(--astrbot-space-1-5);
 }
 
 .skill-editor__file-row {
-  align-items: center;
-  border-radius: 8px;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   display: grid;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   grid-template-columns: auto minmax(0, 1fr) auto;
   min-height: 34px;
-  padding: 6px 8px;
-  text-align: left;
+  padding: var(--astrbot-space-1-5) var(--astrbot-space-2);
 }
 
 .skill-editor__file-row:hover,
 .skill-editor__file-row--active {
-  background: rgba(var(--v-theme-on-surface), 0.06);
+  background: var(--astrbot-color-hover);
 }
 
 .skill-editor__file-row--active {
@@ -2477,33 +2424,19 @@ export default {
 }
 
 .skill-editor__content {
-  display: flex;
-  flex-direction: column;
   min-width: 0;
 }
 
 .skill-editor__content-header {
-  align-items: center;
-  display: flex;
-  gap: 10px;
-  justify-content: space-between;
+  gap: var(--astrbot-space-2-5);
   min-height: 34px;
-}
-
-.skill-editor__path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .skill-editor__monaco {
   border: 1px solid rgba(128, 128, 128, 0.28);
   border-radius: 10px;
-  flex: 1 1 auto;
-  margin-top: 12px;
+  margin-top: var(--astrbot-space-3);
   min-height: 520px;
-  overflow: hidden;
-  position: relative;
 }
 
 .skills-upload-dialog {
@@ -2511,8 +2444,8 @@ export default {
   flex-direction: column;
   max-height: min(88vh, 960px);
   border-radius: 24px;
-  background: rgb(var(--v-theme-surface));
-  border: 1px solid var(--v-theme-border);
+  background: var(--astrbot-color-surface);
+  border: 1px solid var(--astrbot-color-border);
   outline: 1px solid rgba(var(--v-theme-primary), 0.1);
   outline-offset: -1px;
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.12);
@@ -2523,8 +2456,7 @@ export default {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: flex-start;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
   white-space: normal;
   overflow: visible;
 }
@@ -2532,20 +2464,18 @@ export default {
 .skills-upload-dialog__heading {
   min-width: 0;
   padding-right: 0;
-  white-space: normal;
 }
 
 .skills-upload-dialog__description {
   max-width: 100%;
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
   line-height: 1.7;
   word-break: break-word;
-  white-space: normal;
   overflow-wrap: anywhere;
 }
 
 .skills-upload-dialog__description--body {
-  margin: 0 0 14px;
+  margin: 0 0 var(--astrbot-space-3-5);
   font-size: 15px;
   line-height: 1.6;
 }
@@ -2561,11 +2491,9 @@ export default {
 }
 
 .skills-upload-dialog__actions {
-  flex: 0 0 auto;
-  display: flex;
   align-items: center;
-  gap: 10px;
-  border-top: 1px solid var(--v-theme-border);
+  gap: var(--astrbot-space-2-5);
+  border-top: 1px solid var(--astrbot-color-border);
   background: rgba(var(--v-theme-surface), 0.98);
 }
 
@@ -2573,41 +2501,38 @@ export default {
   min-width: 96px;
   height: 38px;
   border-radius: 10px;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   letter-spacing: 0;
   text-transform: none;
 }
 
 .skills-upload-structure-note {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 18px;
-  padding: 12px 14px;
-  border-radius: 16px;
+  gap: var(--astrbot-space-2-5);
+  margin-bottom: var(--astrbot-space-4-5);
+  padding: var(--astrbot-space-3) var(--astrbot-space-3-5);
   border: 1px solid rgba(var(--v-theme-primary), 0.18);
   background: rgba(var(--v-theme-surface), 0.96);
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
   line-height: 1.6;
 }
 
 .skills-upload-capabilities {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 18px;
+  gap: var(--astrbot-space-3);
+  margin-bottom: var(--astrbot-space-4-5);
 }
 
 .skills-upload-capability {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   min-height: 52px;
-  padding: 0 14px;
-  border-radius: 16px;
+  padding: 0 var(--astrbot-space-3-5);
+  border-radius: var(--astrbot-radius-xl);
   border: 1px solid rgba(var(--v-theme-primary), 0.16);
   background: rgba(var(--v-theme-surface), 0.96);
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .skills-upload-capability__icon {
@@ -2616,7 +2541,7 @@ export default {
   justify-content: center;
   width: 30px;
   height: 30px;
-  border-radius: 999px;
+  border-radius: var(--astrbot-radius-pill);
   background: rgba(var(--v-theme-primary), 0.16);
   color: rgba(var(--v-theme-primary), 0.95);
 }
@@ -2626,8 +2551,6 @@ export default {
   border-radius: 22px;
   border: 1.5px dashed rgba(var(--v-theme-primary), 0.24);
   background: rgba(var(--v-theme-surface), 0.94);
-  text-align: center;
-  cursor: pointer;
   transition:
     border-color 0.2s ease,
     transform 0.2s ease,
@@ -2642,45 +2565,38 @@ export default {
 }
 
 .skills-dropzone__icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
   width: 66px;
   height: 66px;
-  margin: 0 auto 18px;
-  border-radius: 20px;
+  margin: 0 auto var(--astrbot-space-4-5);
   background: rgba(var(--v-theme-primary), 0.15);
   color: rgba(var(--v-theme-primary), 0.96);
 }
 
 .skills-dropzone__subtitle {
-  margin-top: 10px;
-  color: var(--v-theme-secondaryText);
+  margin-top: var(--astrbot-space-2-5);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .skills-dropzone__hint {
-  margin-top: 8px;
-  font-size: 13px;
-  color: var(--v-theme-secondaryText);
+  margin-top: var(--astrbot-space-2);
+  font-size: var(--astrbot-font-size-md);
+  color: var(--astrbot-color-text-secondary);
   opacity: 0.82;
 }
 
 .skills-upload-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 18px;
+  margin-top: var(--astrbot-space-4-5);
 }
 
 .skills-upload-summary__chip {
   background: rgba(var(--v-theme-surface), 0.96);
   border: 1px solid rgba(var(--v-theme-primary), 0.16);
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .skills-upload-summary__chip--success {
   background: rgba(var(--v-theme-primary), 0.18);
-  color: var(--v-theme-primaryText);
+  color: var(--astrbot-color-text);
 }
 
 .skills-upload-summary__chip--error {
@@ -2689,25 +2605,20 @@ export default {
 }
 
 .skills-upload-list {
-  margin-top: 16px;
-  border-radius: 20px;
+  margin-top: var(--astrbot-space-4);
   border: 1px solid rgba(var(--v-theme-primary), 0.2);
   background: rgba(var(--v-theme-surface), 0.94);
-  overflow: hidden;
 }
 
 .skills-upload-list__header {
-  padding: 14px 18px;
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4-5);
   border-bottom: 1px solid rgba(var(--v-theme-primary), 0.14);
-  color: var(--v-theme-primaryText);
-  font-weight: 600;
+  color: var(--astrbot-color-text);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .skills-upload-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 18px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-4-5);
 }
 
 .skills-upload-row + .skills-upload-row {
@@ -2720,51 +2631,50 @@ export default {
 }
 
 .skills-upload-row__name {
-  font-weight: 600;
-  color: var(--v-theme-primaryText);
+  font-weight: var(--astrbot-weight-semibold);
+  color: var(--astrbot-color-text);
   word-break: break-all;
 }
 
 .skills-upload-row__size {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--v-theme-secondaryText);
+  margin-top: var(--astrbot-space-1);
+  font-size: var(--astrbot-font-size-sm);
+  color: var(--astrbot-color-text-secondary);
   opacity: 0.82;
 }
 
 .skills-upload-row__message {
-  margin-top: 8px;
-  font-size: 13px;
+  margin-top: var(--astrbot-space-2);
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.5;
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .skills-upload-row__actions {
-  display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .skills-status-chip {
   min-width: 74px;
   justify-content: center;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .skills-status-chip--waiting {
   background: rgba(var(--v-theme-surface), 0.96);
   border: 1px solid rgba(var(--v-theme-primary), 0.16);
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .skills-status-chip--uploading {
   background: rgba(var(--v-theme-primary), 0.14);
-  color: var(--v-theme-primaryText);
+  color: var(--astrbot-color-text);
 }
 
 .skills-status-chip--success {
   background: rgba(var(--v-theme-primary), 0.2);
-  color: var(--v-theme-primaryText);
+  color: var(--astrbot-color-text);
 }
 
 .skills-status-chip--error {
@@ -2775,27 +2685,23 @@ export default {
 .skills-status-chip--skipped {
   background: rgba(var(--v-theme-surface), 0.96);
   border: 1px solid rgba(var(--v-theme-primary), 0.16);
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .skills-upload-empty {
-  margin-top: 16px;
-  padding: 20px 18px;
-  border-radius: 20px;
+  margin-top: var(--astrbot-space-4);
+  padding: var(--astrbot-space-5) var(--astrbot-space-4-5);
   border: 1px dashed rgba(var(--v-theme-primary), 0.24);
   background: rgba(var(--v-theme-surface), 0.94);
-  text-align: center;
-  color: var(--v-theme-secondaryText);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .payload-preview {
   max-height: 480px;
-  overflow: auto;
   background: #111;
   color: #ececec;
-  padding: 12px;
-  border-radius: 8px;
-  font-size: 12px;
+  padding: var(--astrbot-space-3);
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .neo-filter-card {
@@ -2813,7 +2719,7 @@ export default {
 }
 
 .neo-data-table :deep(.v-data-table-header__content) {
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
 }
 
 .neo-data-table :deep(tbody tr:hover) {
@@ -2845,7 +2751,7 @@ export default {
   }
 
   .skill-list-item :deep(.outlined-action-list-item__actions) {
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     margin-left: auto;
     max-width: none;
     opacity: 1;
@@ -2855,7 +2761,7 @@ export default {
   }
 
   .skill-list-item :deep(.outlined-action-list-item__main) {
-    gap: 16px;
+    gap: var(--astrbot-space-4);
   }
 
   .skills-upload-capabilities {
@@ -2865,7 +2771,7 @@ export default {
 
 @media (hover: none) {
   .skill-list-item :deep(.outlined-action-list-item__actions) {
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     margin-left: auto;
     max-width: none;
     opacity: 1;
@@ -2875,7 +2781,7 @@ export default {
   }
 
   .skill-list-item :deep(.outlined-action-list-item__main) {
-    gap: 16px;
+    gap: var(--astrbot-space-4);
   }
 
   .skill-list-item :deep(.outlined-action-list-item__hover-actions) {
@@ -2903,7 +2809,7 @@ export default {
   }
 
   .skills-upload-dialog__header {
-    gap: 12px;
+    gap: var(--astrbot-space-3);
   }
 
   .skills-upload-dialog__heading {
@@ -2920,7 +2826,7 @@ export default {
   }
 
   .skills-upload-dialog__description--body {
-    font-size: 14px;
+    font-size: var(--astrbot-font-size-body);
   }
 }
 </style>

@@ -218,6 +218,6 @@ onMounted(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 /* 样式继承自 BaseFolderItemSelector */
 </style>

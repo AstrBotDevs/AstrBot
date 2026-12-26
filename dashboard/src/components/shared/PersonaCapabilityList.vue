@@ -38,8 +38,8 @@ defineEmits(["toggle", "configure"]);
 </script>
 
 <template>
-  <div class="capability-list" role="group" :aria-label="title">
-    <div v-if="loading || items.length === 0" class="capability-list__empty">
+  <div class="capability-list overflow-hidden rounded-md" role="group" :aria-label="title">
+    <div v-if="loading || items.length === 0" class="capability-list__empty d-flex align-center justify-center text-center">
       <v-progress-circular v-if="loading" indeterminate size="18" width="2" />
       <span v-else>{{ emptyText }}</span>
     </div>
@@ -63,7 +63,7 @@ defineEmits(["toggle", "configure"]);
           />
         </template>
 
-        <v-list-item-title class="capability-list__item-title">
+        <v-list-item-title class="capability-list__item-title d-flex flex-wrap align-center">
           <span>{{ item.name }}</span>
           <v-chip v-if="item.badge" size="x-small" variant="tonal">
             {{ item.badge }}
@@ -76,7 +76,7 @@ defineEmits(["toggle", "configure"]);
         </v-list-item-subtitle>
 
         <template v-if="item.disabled || item.configurable" #append>
-          <div class="capability-list__actions">
+          <div class="d-flex align-center ga-1">
             <v-chip
               v-if="item.disabled"
               size="x-small"
@@ -109,39 +109,28 @@ defineEmits(["toggle", "configure"]);
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .capability-list {
   min-width: 0;
-  overflow: hidden;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 8px;
-  background: rgb(var(--v-theme-surface));
+  border: 1px solid var(--astrbot-color-outline);
+  background: var(--astrbot-color-surface);
 }
 
 .capability-list__items {
   max-height: 380px;
   overflow-y: auto;
-  padding: 4px;
+  padding: var(--astrbot-space-1);
 }
 
 .capability-list__item {
   min-height: 48px;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
 }
 
 .capability-list__item-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   font-size: 0.8rem;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   white-space: normal;
-}
-
-.capability-list__actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .capability-list__item :deep(.v-list-item-subtitle) {
@@ -153,14 +142,10 @@ defineEmits(["toggle", "configure"]);
 }
 
 .capability-list__empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
   min-height: 96px;
-  padding: 16px;
-  color: rgb(var(--v-theme-on-surface));
+  padding: var(--astrbot-space-4);
+  color: var(--astrbot-color-on-surface);
   font-size: 0.76rem;
   opacity: 0.55;
-  text-align: center;
 }
 </style>

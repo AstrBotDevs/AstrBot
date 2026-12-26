@@ -1,0 +1,30 @@
+.chat-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+  display: flex;
+  background-color: rgba(var(--v-theme-primary), 0.12);
+  border: 2px dashed rgba(var(--v-theme-primary), 0.45);
+}
+
+.chat-drop-overlay-content {
+  display: flex;
+  gap: var(--astrbot-space-2);
+}
+
+.chat-drop-text {
+  font-size: var(--astrbot-font-size-lg);
+  font-weight: var(--astrbot-weight-medium);
+  color: var(--astrbot-color-primary);
+}
+
+.drop-fade-enter-active,
+.drop-fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.drop-fade-enter-from,
+.drop-fade-leave-to {
+  opacity: 0;
+}
