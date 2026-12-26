@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import json
+import math
 import random
 import re
 from collections import Counter
@@ -55,6 +56,43 @@ from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
 from .chat_request import chat_request
 from .request_retry import retry_provider_request
+
+
+def _reject_non_finite_constant(constant: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {constant}")
+
+
+def _sanitize_non_finite_values(value: Any) -> tuple[Any, bool]:
+    if isinstance(value, float) and not math.isfinite(value):
+        if math.isnan(value):
+            return "NaN", True
+        return ("Infinity" if value > 0 else "-Infinity"), True
+    if isinstance(value, dict):
+        changed = False
+        sanitized = {}
+        for key, item in value.items():
+            sanitized_item, item_changed = _sanitize_non_finite_values(item)
+            sanitized[key] = sanitized_item
+            changed |= item_changed
+        return (sanitized, True) if changed else (value, False)
+    if isinstance(value, list):
+        changed = False
+        sanitized_list = []
+        for item in value:
+            sanitized_item, item_changed = _sanitize_non_finite_values(item)
+            sanitized_list.append(sanitized_item)
+            changed |= item_changed
+        return (sanitized_list, True) if changed else (value, False)
+    return value, False
+
+
+def _dumps_strict_json(value: Any) -> str:
+    text = json.dumps(value, ensure_ascii=False, allow_nan=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return json.dumps(value, ensure_ascii=True, allow_nan=False)
+    return text
 
 
 @register_provider_adapter(
@@ -1575,16 +1613,37 @@ class ProviderOpenAIOfficial(Provider):
                 # 缺失时 API 返回 400。参见 MiMo 官方文档。
                 message["reasoning_content"] = ""
 
-            # Gemini 的 function_response 要求 google.protobuf.Struct（即 JSON 对象），
-            # 纯文本会触发 400 Invalid argument，需要包一层 JSON。
+            # Gemini's function_response requires a google.protobuf.Struct (a JSON
+            # object). Wrap plain or non-object JSON tool results in {"result": ...}.
             if is_gemini and message.get("role") == "tool":
                 content = message.get("content", "")
                 if isinstance(content, str):
                     try:
-                        json.loads(content)
+                        parsed_content = json.loads(
+                            content, parse_constant=_reject_non_finite_constant
+                        )
                     except (json.JSONDecodeError, ValueError):
-                        message["content"] = json.dumps(
-                            {"result": content}, ensure_ascii=False
+                        parsed_content = content
+                    if isinstance(parsed_content, float) and not math.isfinite(
+                        parsed_content
+                    ):
+                        parsed_content = content
+                    sanitized_content, sanitized = _sanitize_non_finite_values(
+                        parsed_content
+                    )
+                    if isinstance(sanitized_content, dict):
+                        if sanitized:
+                            message["content"] = _dumps_strict_json(sanitized_content)
+                        else:
+                            try:
+                                content.encode("utf-8")
+                            except UnicodeEncodeError:
+                                message["content"] = _dumps_strict_json(
+                                    sanitized_content
+                                )
+                    else:
+                        message["content"] = _dumps_strict_json(
+                            {"result": sanitized_content}
                         )
 
     async def _handle_api_error(

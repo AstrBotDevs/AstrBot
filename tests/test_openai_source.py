@@ -1,6 +1,7 @@
 import base64
 import builtins
 import copy
+import json
 from contextlib import aclosing
 from io import BytesIO
 from pathlib import Path
@@ -460,6 +461,79 @@ async def test_openai_payload_keeps_reasoning_content_in_assistant_history():
         assert assistant_message["reasoning_content"] == "step 1"
     finally:
         await provider.terminate()
+
+
+@pytest.mark.parametrize(
+    ("content", "expected_struct", "expected_content"),
+    [
+        ("plain text", {"result": "plain text"}, '{"result": "plain text"}'),
+        ("[1, 2]", {"result": [1, 2]}, '{"result": [1, 2]}'),
+        ("42", {"result": 42}, '{"result": 42}'),
+        ("true", {"result": True}, '{"result": true}'),
+        ("null", {"result": None}, '{"result": null}'),
+        ('"hello"', {"result": "hello"}, '{"result": "hello"}'),
+        ('{ "answer": 1 }', {"answer": 1}, '{ "answer": 1 }'),
+        ("NaN", {"result": "NaN"}, '{"result": "NaN"}'),
+        ("Infinity", {"result": "Infinity"}, '{"result": "Infinity"}'),
+        ("-Infinity", {"result": "-Infinity"}, '{"result": "-Infinity"}'),
+        ("1e400", {"result": "1e400"}, '{"result": "1e400"}'),
+        ('{"x": 1e400}', {"x": "Infinity"}, '{"x": "Infinity"}'),
+        (
+            '{"values": [1e400, -1e400]}',
+            {"values": ["Infinity", "-Infinity"]},
+            '{"values": ["Infinity", "-Infinity"]}',
+        ),
+        (
+            '{"x":"\\ud800"}',
+            {"x": "\ud800"},
+            '{"x":"\\ud800"}',
+        ),
+        ('{"x":"\ud800"}', {"x": "\ud800"}, '{"x": "\\ud800"}'),
+        ('"\\ud800"', {"result": "\ud800"}, '{"result": "\\ud800"}'),
+        ('"中文"', {"result": "中文"}, '{"result": "中文"}'),
+        ('{"text": "中文"}', {"text": "中文"}, '{"text": "中文"}'),
+    ],
+    ids=[
+        "plain-text",
+        "array",
+        "number",
+        "bool",
+        "null",
+        "json-string",
+        "object",
+        "nan",
+        "infinity",
+        "negative-infinity",
+        "overflowing-number",
+        "nested-object-overflow",
+        "nested-list-overflow",
+        "object-lone-surrogate",
+        "object-literal-lone-surrogate",
+        "string-lone-surrogate",
+        "chinese-scalar",
+        "chinese-object",
+    ],
+)
+def test_gemini_tool_result_is_json_object(
+    content: str, expected_struct: dict, expected_content: str
+):
+    provider = ProviderOpenAIOfficial.__new__(ProviderOpenAIOfficial)
+    provider.client = SimpleNamespace(base_url=httpx.URL("https://gemini.example/v1"))
+    payloads = {
+        "model": "gemini-2.5-flash",
+        "messages": [{"role": "tool", "tool_call_id": "call_1", "content": content}],
+    }
+
+    provider._finally_convert_payload(payloads)
+
+    converted = payloads["messages"][0]["content"]
+    assert isinstance(converted, str)
+    assert converted == expected_content
+    converted.encode("utf-8")
+    parsed = json.loads(converted)
+    assert isinstance(parsed, dict)
+    assert parsed == expected_struct
+    assert json.dumps(parsed, allow_nan=False)
 
 
 @pytest.mark.asyncio
