@@ -2,11 +2,18 @@ import asyncio
 import inspect
 import json
 import os
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock
 
 import pytest
+import pytest_asyncio
+from mcp import Tool
+from mcp.server import NotificationOptions, Server
+from mcp.shared.memory import create_client_server_memory_streams
+from mcp.types import TextContent
 
+from astrbot.core.agent import mcp_client
 from astrbot.core.astr_agent_runtime.computer.booters.local import LocalShellComponent
 from astrbot.core.astr_agent_runtime.tools.computer_tools.shell import (
     ExecuteShellTool,
@@ -883,6 +890,12 @@ async def test_execute_shell_reports_blank_exception_type(monkeypatch):
     assert result == "Error executing command: BlankError"
 
 
+def _mcp_session(*tools):
+    return SimpleNamespace(
+        list_tools=AsyncMock(return_value=SimpleNamespace(tools=list(tools)))
+    )
+
+
 @pytest.mark.asyncio
 async def test_mcp_shutdown_cleanup_runs_in_lifecycle_task(monkeypatch):
     """Disabling an MCP server must clean up in the task that connected.
@@ -896,15 +909,12 @@ async def test_mcp_shutdown_cleanup_runs_in_lifecycle_task(monkeypatch):
 
     async def fake_connect(self, config, name):
         seen["connect_task"] = asyncio.current_task()
-
-    async def fake_list_tools(self):
-        self.tools = []
+        self.session = _mcp_session()
 
     async def fake_cleanup(self):
         seen["cleanup_task"] = asyncio.current_task()
 
     monkeypatch.setattr(ftm.MCPClient, "connect_to_server", fake_connect)
-    monkeypatch.setattr(ftm.MCPClient, "list_tools_and_save", fake_list_tools)
     monkeypatch.setattr(ftm.MCPClient, "cleanup", fake_cleanup)
 
     await manager.enable_mcp_server("dummy", {"command": "python"}, timeout=5)
@@ -918,11 +928,10 @@ async def test_mcp_shutdown_cleanup_runs_in_lifecycle_task(monkeypatch):
 async def test_mcp_namespace_collision_and_inactive_state(monkeypatch):
     manager = FunctionToolManager()
 
-    async def fake_list_tools(self):
-        self.tools = [SimpleNamespace(name="search", description="", inputSchema={})]
+    async def fake_connect(self, config, name):
+        self.session = _mcp_session(Tool(name="search", inputSchema={}))
 
-    monkeypatch.setattr(ftm.MCPClient, "connect_to_server", AsyncMock())
-    monkeypatch.setattr(ftm.MCPClient, "list_tools_and_save", fake_list_tools)
+    monkeypatch.setattr(ftm.MCPClient, "connect_to_server", fake_connect)
     monkeypatch.setattr(ftm.MCPClient, "cleanup", AsyncMock())
     server = "知识库"
     namespace = ftm.MCPTool.server_namespace(server)
@@ -941,6 +950,347 @@ async def test_mcp_namespace_collision_and_inactive_state(monkeypatch):
         await manager.disable_mcp_server(server, timeout=5)
 
 
+@pytest_asyncio.fixture
+async def mcp_runtime(monkeypatch):
+    """Run real MCP sessions in memory so notifications use the SDK receive loop."""
+    manager = FunctionToolManager()
+    server = Server("demo")
+    remote = SimpleNamespace(
+        tools=[Tool(name="search", inputSchema={})],
+        calls=[],
+        config={"url": "https://example.com/mcp", "transport": "streamable_http"},
+    )
+
+    @server.call_tool()
+    async def call_tool(name, arguments):
+        # A server may still accept names it no longer advertises.
+        remote.calls.append(name)
+        return [TextContent(type="text", text=name)]
+
+    @server.list_tools()
+    async def list_tools():
+        remote.session = server.request_context.session
+        if isinstance(remote.tools, Exception):
+            raise remote.tools
+        return remote.tools
+
+    @asynccontextmanager
+    async def transport(**_kwargs):
+        options = server.create_initialization_options(
+            NotificationOptions(tools_changed=True)
+        )
+        async with (
+            create_client_server_memory_streams() as (client, streams),
+            asyncio.TaskGroup() as group,
+        ):
+            task = group.create_task(server.run(*streams, options))
+            try:
+                yield (*client, None)
+            finally:
+                task.cancel()
+
+    monkeypatch.setattr(mcp_client, "streamable_http_client_legacy", transport)
+    monkeypatch.setattr(
+        mcp_client, "_quick_test_mcp_connection", AsyncMock(return_value=(True, ""))
+    )
+    monkeypatch.setattr(ftm, "legacy_setting", AsyncMock(return_value=[]))
+    monkeypatch.setattr(ftm, "global_settings", AsyncMock(return_value={}))
+    await manager.enable_mcp_server("demo", remote.config, timeout=5)
+    try:
+        yield manager, remote
+    finally:
+        await manager.disable_mcp_server(timeout=5)
+
+
+@pytest.fixture
+def mcp_call_context(monkeypatch):
+    monkeypatch.setattr(ftm.sp, "get_async", AsyncMock(return_value={}))
+    return SimpleNamespace(
+        context=SimpleNamespace(
+            event=SimpleNamespace(unified_msg_origin="test:GroupMessage:room"),
+            context=SimpleNamespace(get_config=lambda umo: {}),
+        ),
+        tool_call_timeout=5,
+    )
+
+
+@pytest.mark.asyncio
+async def test_mcp_reconnect_and_notifications_update_agent_tools(
+    mcp_runtime, mcp_call_context
+):
+    manager, remote = mcp_runtime
+    (search,) = manager.get_registered_tools()
+    client = manager.mcp_client_dict["demo"]
+    remote.tools.append(Tool(name="fetch", inputSchema={}))
+    await client._reconnect()
+    assert client.tools == remote.tools
+    assert {tool.name for tool in manager.get_registered_tools()} == {
+        "mcp__demo__search",
+        "mcp__demo__fetch",
+    }
+    assert not (await search.call(mcp_call_context)).isError
+    previous_fetch = manager.get_func("mcp__demo__fetch")
+    assert previous_fetch is not None
+
+    # Waiting for tools/list inside the SDK's receive loop would deadlock here.
+    session = client.session
+    remote.tools = [Tool(name="fetch", inputSchema={"type": "object"})]
+    await remote.session.send_tool_list_changed()
+    async with asyncio.timeout(5):
+        while manager.get_func("mcp__demo__search") is not None:
+            await remote.session.send_ping()
+    assert client.session is session
+    assert client.tools == remote.tools
+    (tool,) = manager.get_registered_tools()
+    assert tool.name == "mcp__demo__fetch"
+    assert tool.parameters == {"type": "object"}
+    assert (await search.call(mcp_call_context)).isError
+    assert (await previous_fetch.call(mcp_call_context)).isError
+    assert not (await tool.call(mcp_call_context)).isError
+    assert remote.calls == ["search", "fetch"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_retained_tools_follow_successful_refreshes(
+    mcp_runtime, mcp_call_context
+):
+    manager, remote = mcp_runtime
+    (old,) = manager.get_registered_tools()
+    original = remote.tools[0]
+    remote.tools = [original, original]
+    with pytest.raises(ftm.MCPInitError, match="duplicate"):
+        await manager.refresh_mcp_server("demo")
+    assert not (await old.call(mcp_call_context)).isError
+
+    remote.tools = []
+    await manager.refresh_mcp_server("demo")
+    assert (await old.call(mcp_call_context)).isError
+    remote.tools = [original]
+    await manager.refresh_mcp_server("demo")
+    assert (await old.call(mcp_call_context)).isError
+    (current,) = manager.get_registered_tools()
+    assert not (await current.call(mcp_call_context)).isError
+
+    await manager.disable_mcp_server("demo")
+    assert (await old.call(mcp_call_context)).isError
+    assert (await current.call(mcp_call_context)).isError
+    assert remote.calls == ["search", "search"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_retry_rechecks_tool_after_reconnect(
+    mcp_runtime, mcp_call_context, monkeypatch
+):
+    manager, remote = mcp_runtime
+    (search,) = manager.get_registered_tools()
+    client = manager.mcp_client_dict["demo"]
+    remote.tools = [Tool(name="fetch", inputSchema={})]
+    monkeypatch.setattr(client.session, "call_tool", AsyncMock(side_effect=TimeoutError))
+    assert (await search.call(mcp_call_context)).isError
+    assert client.tools == remote.tools
+    assert not remote.calls
+
+
+@pytest.mark.asyncio
+async def test_mcp_reconnect_blocks_calls_until_registration_succeeds(
+    mcp_runtime, mcp_call_context, monkeypatch
+):
+    manager, remote = mcp_runtime
+    (search,) = manager.get_registered_tools()
+    client = manager.mcp_client_dict["demo"]
+    monkeypatch.setattr(
+        client.session, "call_tool", AsyncMock(side_effect=TimeoutError)
+    )
+    monkeypatch.setattr(mcp_client, "_TOOL_REFRESH_INITIAL_DELAY", 0.01)
+    monkeypatch.setattr(mcp_client, "wait_exponential", lambda **_: lambda _: 0)
+
+    # The handshake succeeds, but the new connection cannot list its tools.
+    remote.tools = RuntimeError("Temporary discovery failure")
+    assert (await search.call(mcp_call_context)).isError
+
+    # Neither the retry nor a later call may use the old registration.
+    fetch = Tool(name="fetch", inputSchema={})
+    remote.tools = [fetch, fetch]
+    with pytest.raises(ftm.MCPInitError, match="duplicate"):
+        await manager.refresh_mcp_server("demo")
+    assert (await search.call(mcp_call_context)).isError
+    assert not remote.calls
+
+    # Recovery must not depend on the server sending a notification.
+    remote.tools = [fetch]
+    async with asyncio.timeout(5):
+        while manager.get_func("mcp__demo__fetch") is None:
+            await asyncio.sleep(0.01)
+    (current,) = manager.get_registered_tools()
+    assert (await search.call(mcp_call_context)).isError
+    assert not (await current.call(mcp_call_context)).isError
+    assert remote.calls == ["fetch"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_notification_retries_transient_failure(mcp_runtime, monkeypatch):
+    manager, remote = mcp_runtime
+    client = manager.mcp_client_dict["demo"]
+    original = client.session.list_tools
+    attempts = 0
+
+    async def list_tools():
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 3:
+            raise TimeoutError
+        return await original()
+
+    monkeypatch.setattr(mcp_client, "_TOOL_REFRESH_INITIAL_DELAY", 0.01)
+    monkeypatch.setattr(client.session, "list_tools", list_tools)
+    remote.tools = [Tool(name="fetch", inputSchema={})]
+    await remote.session.send_tool_list_changed()
+    async with asyncio.timeout(4):
+        while manager.get_func("mcp__demo__fetch") is None:
+            await asyncio.sleep(0.01)
+    assert attempts == 4
+    assert client.tools == remote.tools
+    assert manager.get_func("mcp__demo__search") is None
+
+
+@pytest.mark.asyncio
+async def test_mcp_manual_refresh_respects_session_timeout(mcp_runtime, monkeypatch):
+    manager, remote = mcp_runtime
+    config = {**remote.config, "session_read_timeout": 0.1}
+    await manager.enable_mcp_server("slow", config, timeout=5)
+    client = manager.mcp_client_dict["slow"]
+    previous = manager.get_func("mcp__slow__search")
+    with monkeypatch.context() as patch:
+        patch.setattr(client.session, "list_tools", asyncio.Event().wait)
+        async with asyncio.timeout(3):
+            with pytest.raises(TimeoutError):
+                await manager.refresh_mcp_server("slow")
+    assert manager.get_func("mcp__slow__search") is previous
+    assert client.tools == remote.tools
+    remote.tools = []
+    await manager.refresh_mcp_server("slow")
+    assert manager.get_func("mcp__slow__search") is None
+
+
+@pytest.mark.asyncio
+async def test_mcp_manual_refresh_is_atomic_and_scoped(mcp_runtime, monkeypatch):
+    manager, remote = mcp_runtime
+    await manager.enable_mcp_server("other", remote.config, timeout=5)
+    settings = {
+        "mcp_servers/demo/tools/search": {"enabled": False},
+        "mcp_servers/demo/tools/fetch": {"permission": "admin"},
+    }
+
+    async def get_setting(scope, scope_id, key, default):
+        return settings.get(key, default)
+
+    monkeypatch.setattr(ftm, "global_settings", AsyncMock(return_value=settings))
+    monkeypatch.setattr(ftm.sp, "get_async", get_setting)
+    client = manager.mcp_client_dict["demo"]
+    remote.tools.append(Tool(name="fetch", inputSchema={}))
+    await manager.refresh_mcp_server("demo")
+    tools = {tool.name: tool for tool in manager.get_registered_tools()}
+    assert not tools["mcp__demo__search"].active
+    assert tools["mcp__other__search"].active
+    assert "Permission denied" in await tools["mcp__demo__fetch"].check_permission(None)
+
+    previous = remote.tools
+    remote.tools = [Tool(name="duplicate", inputSchema={})] * 2
+    with pytest.raises(ftm.MCPInitError, match="duplicate"):
+        await manager.refresh_mcp_server("demo")
+    assert client.tools == previous
+    assert {tool.name for tool in manager.get_registered_tools()} == set(tools)
+
+    remote.tools = []
+    await manager.refresh_mcp_server("demo")
+    assert client.tools == []
+    assert [t.name for t in manager.get_registered_tools()] == ["mcp__other__search"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_disable_applies_to_tool_replaced_during_write(
+    mcp_runtime, monkeypatch
+):
+    manager, remote = mcp_runtime
+
+    async def save_setting(ref, *, enabled):
+        remote.tools = [Tool(name="search", inputSchema={"type": "object"})]
+        await manager.refresh_mcp_server("demo")
+
+    monkeypatch.setattr(ftm, "update_setting", save_setting)
+    assert await manager.deactivate_llm_tool_async("mcp__demo__search")
+    (tool,) = manager.get_registered_tools()
+    assert tool.parameters == {"type": "object"}
+    assert not tool.active
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_mcp_sync_toggle_during_settings_read(mcp_runtime, monkeypatch, enabled):
+    manager, _ = mcp_runtime
+    name = "mcp__demo__search"
+    manager.get_func(name).active = not enabled
+    settings = {"mcp_servers/demo/tools/search": {"enabled": not enabled}}
+    started = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def read_settings():
+        snapshot = settings.copy()
+        started.set()
+        await resume.wait()
+        return snapshot
+
+    monkeypatch.setattr(ftm, "global_settings", read_settings)
+    monkeypatch.setattr(
+        ftm.sp, "get", lambda key, default, **kw: settings.get(key, default)
+    )
+    monkeypatch.setattr(
+        ftm.sp, "put", lambda key, value, **kw: settings.update({key: value})
+    )
+    refresh = asyncio.create_task(manager.refresh_mcp_server("demo"))
+    await started.wait()
+    try:
+        if enabled:
+            assert manager.activate_llm_tool(name, {})
+        else:
+            with pytest.warns(DeprecationWarning):
+                assert manager.deactivate_llm_tool(name)
+    finally:
+        resume.set()
+        await refresh
+    assert manager.get_func(name).active is enabled
+
+
+@pytest.mark.asyncio
+async def test_late_mcp_refresh_cannot_replace_new_server(mcp_runtime, monkeypatch):
+    manager, remote = mcp_runtime
+    started = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def delayed_settings():
+        if not started.is_set():
+            started.set()
+            await resume.wait()
+        return {}
+
+    monkeypatch.setattr(ftm, "global_settings", delayed_settings)
+    async with asyncio.timeout(5):
+        refresh = asyncio.create_task(manager.refresh_mcp_server("demo"))
+        try:
+            await started.wait()
+            await manager.disable_mcp_server("demo")
+            remote.tools = [Tool(name="replacement", inputSchema={})]
+            await manager.enable_mcp_server("demo", remote.config, timeout=5)
+        finally:
+            resume.set()
+        with pytest.raises(ValueError):
+            await refresh
+    assert manager.mcp_client_dict["demo"].tools == remote.tools
+    assert [t.name for t in manager.get_registered_tools()] == [
+        "mcp__demo__replacement"
+    ]
+
+
 @pytest.mark.asyncio
 async def test_mcp_shutdown_cleanup_survives_late_cancellation(monkeypatch):
     """A cancellation arriving mid-cleanup must not abort the cleanup."""
@@ -948,10 +1298,7 @@ async def test_mcp_shutdown_cleanup_survives_late_cancellation(monkeypatch):
     cleanup_calls = []
 
     async def fake_connect(self, config, name):
-        pass
-
-    async def fake_list_tools(self):
-        self.tools = []
+        self.session = _mcp_session()
 
     async def fake_cleanup(self):
         cleanup_calls.append(asyncio.current_task())
@@ -959,7 +1306,6 @@ async def test_mcp_shutdown_cleanup_survives_late_cancellation(monkeypatch):
             raise asyncio.CancelledError()
 
     monkeypatch.setattr(ftm.MCPClient, "connect_to_server", fake_connect)
-    monkeypatch.setattr(ftm.MCPClient, "list_tools_and_save", fake_list_tools)
     monkeypatch.setattr(ftm.MCPClient, "cleanup", fake_cleanup)
 
     await manager.enable_mcp_server("dummy", {"command": "python"}, timeout=5)
@@ -987,17 +1333,15 @@ async def test_mcp_registration_error_surfaces_instead_of_timeout(monkeypatch):
     manager.func_list.append(previous_tool)
 
     async def fake_connect(self, config, name):
-        pass
-
-    async def fake_list_tools(self):
         # Tool names must be strings to be sanitized for the LLM API.
-        self.tools = [SimpleNamespace(name=123, description="", inputSchema={})]
+        self.session = _mcp_session(
+            SimpleNamespace(name=123, description="", inputSchema={})
+        )
 
     async def fake_cleanup(self):
         cleanup_calls.append(self)
 
     monkeypatch.setattr(ftm.MCPClient, "connect_to_server", fake_connect)
-    monkeypatch.setattr(ftm.MCPClient, "list_tools_and_save", fake_list_tools)
     monkeypatch.setattr(ftm.MCPClient, "cleanup", fake_cleanup)
 
     start = asyncio.get_running_loop().time()

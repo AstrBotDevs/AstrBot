@@ -148,6 +148,7 @@ If an MCP tool returns structured data instead of plain text, AstrBot automatica
 ## Manage and Sync Servers
 
 - **View tools:** click the available-tool count to see the server's tool names.
+- Click **Refresh tools** on the right side of a connected server's row to reload its tools over the existing connection. AstrBot also refreshes the list automatically when the server sends a tool list change notification or after a successful reconnect. Persona selections and global tool settings still apply to subsequent requests.
 - **Edit:** click a server entry, update its form fields, and save.
 - **Connect / Disconnect:** use the switch on the right. Its tools become unavailable when disconnected.
 - **Delete:** remove the server configuration from AstrBot. This does not uninstall a stdio program or delete a remote service.

@@ -14,7 +14,7 @@
     "title": "MCP Servers",
     "description": "Manage MCP servers",
     "buttons": {
-      "refresh": "Refresh",
+      "refresh": "Refresh tools",
       "add": "Add Server",
       "connect": "Connect",
       "disconnect": "Disconnect",
@@ -194,6 +194,8 @@
   },
   "messages": {
     "getServersError": "Failed to get MCP server list: {error}",
+    "refreshToolsSuccess": "Refreshed tools for {name}",
+    "refreshToolsError": "Could not refresh tools for {name}. Check the connection and try again.",
     "getToolsError": "Failed to get function tools list: {error}",
     "saveSuccess": "Save successful!",
     "saveError": "Save failed: {error}",

@@ -183,7 +183,9 @@ async def update_setting(ref: ResourceRef, **changes) -> None:
 
 async def global_settings() -> dict[str, dict]:
     """Load the resource settings in one query for a catalog or reload."""
-    rows = await sp.range_get_async(SETTINGS_SCOPE, "global")
+    # A refresh must not publish an older snapshot after a toggle has committed.
+    async with _settings_lock:
+        rows = await sp.range_get_async(SETTINGS_SCOPE, "global")
     return {
         row.key: row.value["val"]
         for row in rows

@@ -275,6 +275,28 @@ class ToolsService:
             logger.error(traceback.format_exc())
             raise ToolsServiceError(f"Failed to test MCP connection: {exc!s}") from exc
 
+    async def refresh_mcp_server(self, name: str) -> None:
+        """Reload tools over an existing MCP connection without changing its config.
+
+        Args:
+            name: Server name as stored in the MCP configuration.
+
+        Raises:
+            ToolsServiceError: If the server is disconnected or the refresh fails.
+        """
+        if name not in self.tool_mgr.mcp_server_runtime_view:
+            raise ToolsServiceError("MCP server is not connected")
+        try:
+            await self.tool_mgr.refresh_mcp_server(name)
+        except TimeoutError as exc:
+            raise ToolsServiceError("Timed out refreshing MCP tools") from exc
+        except Exception as exc:
+            # Transport errors can contain private URLs or credentials.
+            logger.warning(
+                f"Failed to refresh MCP tools for {name!r} ({type(exc).__name__})"
+            )
+            raise ToolsServiceError("Failed to refresh MCP tools") from exc
+
     async def get_tool_list(self, *, include_saved: bool = False) -> list[dict]:
         try:
             tools = list(self.tool_mgr.func_list)
