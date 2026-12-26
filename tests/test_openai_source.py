@@ -126,6 +126,166 @@ async def test_query_attempts_exactly_request_max_retries_times(monkeypatch):
         await provider.terminate()
 
 
+@pytest.mark.parametrize(
+    ("stream", "model", "enum", "in_extra_body", "expect_normalized"),
+    [
+        (False, "gemini-3.8-flash", ["fixed", "other"], False, True),
+        (True, "google/Gemini-3.8-flash", ["fixed", "other"], False, True),
+        (False, "gpt-4o-mini", ["fixed", "other"], False, False),
+        (False, "gemini-3.8-flash", None, True, True),
+        (False, "flash-relay", None, True, True),
+        (True, "gemini-3.8-flash", None, True, True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_gemini_tool_const_is_normalized_before_the_first_request(
+    monkeypatch, stream, model, enum, in_extra_body, expect_normalized
+):
+    provider = _make_provider()
+    params = {
+        "type": "object",
+        "properties": {
+            "options": {
+                "type": "array",
+                "items": {"const": "fixed", **({"enum": enum} if enum else {})},
+                "default": [{"const": "literal data"}],
+            },
+            "mode": {"const": "normal"},
+        },
+    }
+    original = copy.deepcopy(params)
+    tool_set = ToolSet(
+        [FunctionTool(name="search", description="Search", parameters=params)]
+    )
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": "hello"}],
+    }
+    response = {"id": "completion", "created": 0, "model": payload["model"]}
+    returned_call = {}
+    if in_extra_body:
+        declarations = tool_set.openai_schema()
+        declarations.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": "bad",
+                    "parameters": {"const": "x", "enum": ["y"]},
+                },
+            }
+        )
+        provider.provider_config["custom_extra_body"] = {"tools": declarations}
+        returned_call = {
+            "tool_calls": [
+                {
+                    "id": "call_bad",
+                    "type": "function",
+                    "function": {"name": "bad", "arguments": "{}"},
+                }
+            ]
+        }
+    attempts = []
+
+    async def create(**kwargs):
+        tools = kwargs["extra_body"].get("tools", kwargs["tools"])
+        attempts.append(tools[0]["function"]["parameters"])
+        if in_extra_body and (model != "flash-relay" or len(attempts) > 1):
+            assert [tool["function"]["name"] for tool in tools] == ["search"]
+        if model == "flash-relay" and len(attempts) == 1:
+            from openai import BadRequestError
+
+            request = httpx.Request("POST", "https://example.invalid/chat/completions")
+            message = 'Unknown name "const" at tools[0].function_declarations'
+            raise BadRequestError(
+                message, response=httpx.Response(400, request=request), body=None
+            )
+        if stream:
+
+            async def chunks():
+                yield ChatCompletionChunk.model_validate(
+                    {
+                        **response,
+                        "object": "chat.completion.chunk",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {
+                                    "content": "ok",
+                                    **(
+                                        {
+                                            "tool_calls": [
+                                                {
+                                                    "index": 0,
+                                                    **returned_call["tool_calls"][0],
+                                                }
+                                            ]
+                                        }
+                                        if returned_call
+                                        else {}
+                                    ),
+                                },
+                                "finish_reason": "stop",
+                            }
+                        ],
+                    }
+                )
+
+            return chunks()
+        return ChatCompletion.model_validate(
+            {
+                **response,
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": "ok",
+                            **returned_call,
+                        },
+                        "finish_reason": "stop",
+                    }
+                ],
+            }
+        )
+
+    monkeypatch.setattr(provider.client.chat.completions, "create", create)
+    try:
+        if stream:
+            replies = [
+                reply async for reply in provider._query_stream(payload, tool_set)
+            ]
+            assert replies[-1].completion_text == "ok"
+            assert not replies[-1].tools_call_name
+        else:
+            reply = await provider._query(payload, tool_set)
+            assert reply.completion_text == "ok"
+            assert not reply.tools_call_name
+
+        assert tool_set.openai_schema()[0]["function"]["parameters"] == original
+        expected = copy.deepcopy(original)
+        if expect_normalized:
+            expected["properties"]["options"]["items"] = {"enum": ["fixed"]}
+            expected["properties"]["mode"] = {"enum": ["normal"]}
+        assert attempts == (
+            [original, expected] if model == "flash-relay" else [expected]
+        )
+    finally:
+        await provider.terminate()
+
+
+def test_gemini_normalization_omits_only_the_conflicting_tool():
+    tools = [
+        {"function": {"name": "bad", "parameters": {"const": "x", "enum": ["y"]}}},
+        {"function": {"name": "good", "parameters": {"const": "ok"}}},
+    ]
+    original = copy.deepcopy(tools)
+    assert ProviderOpenAIOfficial._normalize_tool_schema_constants(tools) == [
+        {"function": {"name": "good", "parameters": {"enum": ["ok"]}}},
+    ]
+    assert tools == original
+
+
 def test_create_http_client_uses_openai_httpx_module(monkeypatch):
     captured: dict[str, object] = {}
     fake_httpx_module = object()
