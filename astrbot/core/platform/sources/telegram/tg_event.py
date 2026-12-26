@@ -124,7 +124,8 @@ class TelegramPlatformEvent(AstrMessageEvent):
         payload: dict[str, Any],
     ) -> None:
         """按 Telegram 限制切分文本后逐段发送。"""
-        chunks = cls._split_message(text)
+        # A leading paragraph break can become a chunk of its own.
+        chunks = [chunk for chunk in cls._split_message(text) if chunk.strip()]
         for index, chunk in enumerate(chunks):
             chunk_payload = dict(payload)
             if index < len(chunks) - 1:
@@ -341,12 +342,12 @@ class TelegramPlatformEvent(AstrMessageEvent):
             reply_markup = await asyncio.to_thread(
                 cls._build_inline_keyboard, action_rows
             )
-        renderable_indexes = [
-            index
-            for index, component in enumerate(message.chain)
-            if isinstance(component, (Plain, Image, File, Record, Video))
+        renderable = [
+            component
+            for component in message.chain
+            if isinstance(component, (Image, File, Record, Video))
+            or (isinstance(component, Plain) and component.text.strip())
         ]
-        last_renderable_index = renderable_indexes[-1] if renderable_indexes else None
 
         has_reply = False
         reply_message_id = None
@@ -368,7 +369,7 @@ class TelegramPlatformEvent(AstrMessageEvent):
         action = cls._get_chat_action_for_chain(message.chain)
         await cls._send_chat_action(client, user_name, action, message_thread_id)
 
-        for index, i in enumerate(message.chain):
+        for index, i in enumerate(renderable):
             payload = {
                 "chat_id": user_name,
             }
@@ -376,7 +377,7 @@ class TelegramPlatformEvent(AstrMessageEvent):
                 payload["reply_to_message_id"] = str(reply_message_id)
             if message_thread_id:
                 payload["message_thread_id"] = message_thread_id
-            if reply_markup is not None and index == last_renderable_index:
+            if reply_markup is not None and index == len(renderable) - 1:
                 payload["reply_markup"] = reply_markup
 
             if isinstance(i, Plain):
@@ -416,7 +417,7 @@ class TelegramPlatformEvent(AstrMessageEvent):
                     **cast(Any, payload),
                 )
 
-        if action_rows and last_renderable_index is None:
+        if action_rows and not renderable:
             fallback_text = next(
                 (row.fallback_text for row in action_rows if row.fallback_text),
                 "Choose an option:",

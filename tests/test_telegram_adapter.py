@@ -1327,6 +1327,35 @@ async def test_telegram_group_stream_retries_edits_and_flood_control(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_telegram_skips_blank_chunks_and_keeps_buttons_on_last_text():
+    limit = RealTelegramPlatformEvent.MAX_MESSAGE_LENGTH
+    body = "A" * (limit + 10)
+    message = MessageChain(
+        [
+            Comp.Plain("\n\n" + body),
+            Comp.Plain("  "),
+            Comp.ActionRow(
+                buttons=[
+                    Comp.Button(
+                        id="docs",
+                        label="Docs",
+                        action=Comp.Button.UrlAction(url="https://example.com/docs"),
+                    )
+                ]
+            ),
+        ]
+    )
+    client = SimpleNamespace(send_chat_action=AsyncMock(), send_message=AsyncMock())
+
+    await RealTelegramPlatformEvent.send_with_client(client, message, "123456")
+
+    sent = [call.kwargs for call in client.send_message.await_args_list]
+    assert [part["text"] for part in sent] == [body[:limit], body[limit:]]
+    assert "reply_markup" not in sent[0]
+    assert sent[1]["reply_markup"].inline_keyboard[0][0].text == "Docs"
+
+
+@pytest.mark.asyncio
 async def test_telegram_final_segment_splits_long_markdown_messages():
     TelegramPlatformEvent = _load_telegram_platform_event()
     client = MagicMock()
