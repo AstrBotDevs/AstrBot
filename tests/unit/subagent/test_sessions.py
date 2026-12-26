@@ -12,7 +12,11 @@ from astrbot.core.agent.runtime import AgentPermissions, AgentRole
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.main_agent import subagent
-from astrbot.core.astr_agent_runtime.subagents.store import AgentState
+from astrbot.core.astr_agent_runtime.subagents.store import (
+    AgentScope,
+    AgentState,
+    SubAgentStore,
+)
 from astrbot.core.astr_agent_runtime.tools.subagent import (
     CancelAgentTool,
     ListAgentsTool,
@@ -102,6 +106,40 @@ async def test_same_agent_inputs_are_serial_and_wait_timeout_does_not_cancel(
 
 
 @pytest.mark.asyncio
+async def test_legacy_load_keeps_neutral_scope_instead_of_last_sender(environment):
+    """Finding 4: mutable legacy owner metadata must not reassign ownership."""
+    env = environment
+    agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "Legacy"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.service._workers[agent["agent_id"]], 2)
+    row = await env.db.get_preference(
+        "subagent_session", env.scope.umo, agent["agent_id"]
+    )
+    data = dict(row.value)
+    # Simulate a pre-upgrade record: scope has no sender/role, and the mutable
+    # owner metadata was overwritten by a follow-up from another sender.
+    data["scope"] = {
+        "umo": env.scope.umo,
+        "conversation_id": env.scope.conversation_id,
+    }
+    data["owner"] = {
+        **data["owner"],
+        "sender_id": "mallory",
+        "was_admin": True,
+    }
+    await env.db.insert_preference_or_update(
+        "subagent_session", env.scope.umo, agent["agent_id"], data
+    )
+    store = SubAgentStore(env.db)
+    await store.load()
+    restored = store.agents[agent["agent_id"]]
+    assert restored.scope == AgentScope(env.scope.umo, env.scope.conversation_id)
+    assert restored.scope.sender_id == ""
+    assert restored.scope.is_admin is False
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "changed",
     [
@@ -128,67 +166,126 @@ async def test_agent_scope_prevents_cross_conversation_access(environment, chang
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("environment", ["test:GroupMessage:room"], indirect=True)
-async def test_group_members_share_agents_but_keep_each_inputs_caller(environment):
+async def test_group_members_isolate_agents_and_keep_queued_callers(environment):
     env = environment
     env.event.role = "admin"
     env.root.permissions = AgentPermissions(AgentRole.ADMIN)
-    env.root.plugin_tools = ToolSet(
+    env.root.send_to_user = False
+    first_tools = ToolSet(
         [FunctionTool(name="plugin_tool", description="Plugin", parameters={})]
     )
+    second_tools = ToolSet(
+        [FunctionTool(name="other_tool", description="Other", parameters={})]
+    )
+    env.root.plugin_tools = first_tools
     env.root.plugin_skills = []
     env.memory.release = asyncio.Event()
     agent = await env.service.spawn(
         env.root, [{"type": "plain", "text": "First"}], runtime="memory"
     )
     await asyncio.wait_for(env.memory.started.get(), 1)
-    wrappers = []
-    for sender, role in [("bob", AgentRole.MEMBER), ("carol", AgentRole.ADMIN)]:
+
+    def make_wrapper(sender, role, *, tools=None):
         event = copy.copy(env.event)
         event.message_obj = copy.deepcopy(env.event.message_obj)
         event.message_obj.sender.user_id = sender
         event.role = role.value
-        wrapper = ContextWrapper(
+        return ContextWrapper(
             context=AstrAgentContext(
                 context=env.context,
                 event=event,
                 permissions=AgentPermissions(role),
-                plugin_tools=env.root.plugin_tools,
-                plugin_skills=env.root.plugin_skills,
+                plugin_tools=tools if tools is not None else env.root.plugin_tools,
+                plugin_skills=[],
                 agent_session=env.root.agent_session,
                 _runtime=env.native,
+                send_to_user=False,
             )
         )
+
+    async def enter_main(wrapper):
         await subagent.begin_main_agent(
             wrapper, conversation_id=env.conversation.cid, tools=ToolSet()
         )
-        assert wrapper.context.subagent_scope == env.scope
-        listing = json.loads(await ListAgentsTool().call(wrapper))["agents"]
-        assert [item["agent_id"] for item in listing] == [agent["agent_id"]]
-        await SendAgentMessageTool().call(
-            wrapper, agent["agent_id"], [{"type": "plain", "text": sender}]
-        )
-        wrappers.append(wrapper)
+
+    # The same initiator and role keep the same ownership scope.
+    expected_scope = env.store.agents[agent["agent_id"]].scope
+    alice_again = make_wrapper("alice", AgentRole.ADMIN, tools=second_tools)
+    await enter_main(alice_again)
+    assert alice_again.context.subagent_scope == expected_scope
+    listing = json.loads(await ListAgentsTool().call(alice_again))["agents"]
+    assert [item["agent_id"] for item in listing] == [agent["agent_id"]]
+    await SendAgentMessageTool().call(
+        alice_again, agent["agent_id"], [{"type": "plain", "text": "alice"}]
+    )
+
+    # Different senders, even with the same role, cannot see or control it.
+    bob = make_wrapper("bob", AgentRole.MEMBER)
+    await enter_main(bob)
+    carol = make_wrapper("carol", AgentRole.ADMIN)
+    await enter_main(carol)
+    assert bob.context.subagent_scope != env.scope
+    assert carol.context.subagent_scope != env.scope
+    assert json.loads(await ListAgentsTool().call(bob))["agents"] == []
+    assert json.loads(await ListAgentsTool().call(carol))["agents"] == []
+    for other in (bob, carol):
+        with pytest.raises(ValueError, match="Unknown subagent"):
+            await env.service.result(other.context, agent["agent_id"])
+        with pytest.raises(ValueError, match="Unknown subagent"):
+            await env.service.send(
+                other.context,
+                agent["agent_id"],
+                [{"type": "plain", "text": "steal"}],
+            )
+        with pytest.raises(ValueError, match="Unknown subagent"):
+            await env.service.cancel(other.context, agent["agent_id"])
+        with pytest.raises(ValueError, match="Unknown subagent"):
+            await env.service.wait(other.context, [agent["agent_id"]], 0, "all")
+
+    bob_agent = await env.service.spawn(
+        bob.context, [{"type": "plain", "text": "Bob"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.memory.started.get(), 1)
+    carol_agent = await env.service.spawn(
+        carol.context, [{"type": "plain", "text": "Carol"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.memory.started.get(), 1)
+    assert [item["agent_id"] for item in env.service.list(bob.context)] == [
+        bob_agent["agent_id"]
+    ]
+    assert [item["agent_id"] for item in env.service.list(carol.context)] == [
+        carol_agent["agent_id"]
+    ]
+    assert [item["agent_id"] for item in env.service.list(env.root)] == [
+        agent["agent_id"]
+    ]
 
     # A later read must not replace the caller of already queued input.
     env.service.list(env.root)
     env.memory.release.set()
-    await asyncio.wait_for(env.service._workers[agent["agent_id"]], 2)
-    assert [
-        (input.event.get_sender_id(), input.permissions.role)
-        for input in env.memory.inputs
-    ] == [
-        ("alice", AgentRole.ADMIN),
-        ("bob", AgentRole.MEMBER),
-        ("carol", AgentRole.ADMIN),
-    ]
-    assert all(
-        input.plugin_tools.names() == ["plugin_tool"] for input in env.memory.inputs
+    await asyncio.wait_for(
+        asyncio.gather(
+            *(
+                env.service._workers[item["agent_id"]]
+                for item in (agent, bob_agent, carol_agent)
+            )
+        ),
+        2,
     )
-    assert all(input.plugin_skills == [] for input in env.memory.inputs)
-    assert (await env.service.result(wrappers[0].context, agent["agent_id"]))[
-        "result"
-    ] == "carol"
-    await CancelAgentTool().call(wrappers[0], agent["agent_id"])
+    observed = {
+        input.content[0].text: (
+            input.event.get_sender_id(),
+            input.permissions.role,
+            input.plugin_tools.names(),
+        )
+        for input in env.memory.inputs
+    }
+    assert observed == {
+        "First": ("alice", AgentRole.ADMIN, ["plugin_tool"]),
+        "alice": ("alice", AgentRole.ADMIN, ["other_tool"]),
+        "Bob": ("bob", AgentRole.MEMBER, ["plugin_tool"]),
+        "Carol": ("carol", AgentRole.ADMIN, ["plugin_tool"]),
+    }
     assert not env.service._task_callers
 
 
