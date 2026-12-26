@@ -612,6 +612,7 @@ class TelegramPlatformAdapter(Platform):
         entities: Sequence["MessageEntity"],
         self_id: str,
         *,
+        bot_id: int,
         strip_self_mention: bool = False,
     ) -> tuple[str, list[Comp.Plain | Comp.At]]:
         """Build command text and an ordered message chain from Telegram entities.
@@ -620,6 +621,7 @@ class TelegramPlatformAdapter(Platform):
             text: Original message body or media caption.
             entities: Telegram entities with UTF-16 offsets into the text.
             self_id: Bot username used to identify mentions of the bot.
+            bot_id: Numeric Telegram ID used to recognize self text mentions.
             strip_self_mention: Remove self mentions from command text for text messages.
 
         Returns:
@@ -632,7 +634,8 @@ class TelegramPlatformAdapter(Platform):
         cursor = 0
         for entity in sorted(entities, key=lambda item: item.offset):
             end = (entity.offset + entity.length) * 2
-            if entity.type == "mention":
+            user = entity.user if entity.type == "text_mention" else None
+            if entity.type == "mention" or user is not None:
                 start = entity.offset * 2
                 before = utf16[cursor:start].decode("utf-16-le")
                 command_parts.append(before)
@@ -642,9 +645,15 @@ class TelegramPlatformAdapter(Platform):
                 plain_parts.clear()
 
                 mention_text = utf16[start:end].decode("utf-16-le")
-                name = mention_text[1:]
-                is_self = name.lower() == self_id.lower()
-                components.append(Comp.At(qq=self_id if is_self else name, name=name))
+                if user is not None:
+                    name = mention_text
+                    is_self = user.id == bot_id
+                    target = user.id
+                else:
+                    name = mention_text[1:]
+                    is_self = name.lower() == self_id.lower()
+                    target = name
+                components.append(Comp.At(qq=self_id if is_self else target, name=name))
                 if not (is_self and strip_self_mention):
                     command_parts.append(mention_text)
             elif entity.type == "text_link" and entity.url:
@@ -686,6 +695,7 @@ class TelegramPlatformAdapter(Platform):
                     update.message.caption,
                     update.message.caption_entities or (),
                     message.self_id,
+                    bot_id=context.bot.id,
                 )
                 message.message.extend(components)
 
@@ -839,6 +849,7 @@ class TelegramPlatformAdapter(Platform):
                 update.message.text,
                 update.message.entities or (),
                 message.self_id,
+                bot_id=context.bot.id,
                 strip_self_mention=True,
             )
 
