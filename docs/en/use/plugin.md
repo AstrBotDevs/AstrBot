@@ -84,7 +84,9 @@ Examples here use the default `/` prefix. If you changed the wake prefix to `!`,
 
 The market is a place to discover and install community plugins. Installed plugins are managed on the **Installed** page; they run in your AstrBot environment, rather than in the market.
 
-The market provides search and sorting. Category options come from the selected market source. Beginners can usually use the **default plugin source**. If needed, use plugin source management to add or switch custom sources. A source determines the plugin list you browse; adding a source does not install all its plugins.
+Open **Source Management** and check the sources you trust. **Select all** includes the default source. **Reset to default** or clearing the last checkbox leaves only the default source selected. The market remembers your selection. Search, category filters, sorting, and pages cover the combined list. If a source fails, the market names it and keeps the other results.
+
+Each card shows the source name or the number of sources listing that plugin. Hover over the badge to see the names. When several sources list the same plugin, the default source takes priority if selected, followed by custom sources in list order. The first match supplies the details and installation files. To install a different version, select only its source. Updates use the source recorded at installation.
 
 When browsing the [AstrBot Cloud Plugin Marketplace](https://cloud.astrbot.app), click **Install to AstrBot** to open your WebUI and confirm installation; if that plugin source has not been added yet, the WebUI prompts you to confirm adding it first.
 
