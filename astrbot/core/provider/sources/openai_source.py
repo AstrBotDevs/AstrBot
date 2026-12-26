@@ -720,9 +720,6 @@ class ProviderOpenAIOfficial(Provider):
         def _is_empty(content: Any) -> bool:
             return content is None or content == "" or content == []
 
-        def _has_reasoning(message: dict[str, Any]) -> bool:
-            return bool(message.get(reasoning_key) or message.get("reasoning_content"))
-
         # Reserve every existing tool-call ID and tool-message ID upfront so
         # generated replacement IDs can never collide with an orphan or later
         # tool message.
@@ -793,7 +790,7 @@ class ProviderOpenAIOfficial(Provider):
                         msg.pop("tool_calls", None)
 
             if _is_empty(content) and not tool_calls:
-                if not _has_reasoning(msg):
+                if not (msg.get(reasoning_key) or msg.get("reasoning_content")):
                     # Drop assistant messages without content, tool_calls, or reasoning.
                     logger.debug(
                         f"Filtered empty assistant message at index {idx} (no content, tool_calls, or reasoning_content)"
@@ -842,7 +839,9 @@ class ProviderOpenAIOfficial(Provider):
                 if not pending_assistant["tool_calls"]:
                     pending_assistant.pop("tool_calls")
                     if _is_empty(pending_assistant.get("content")):
-                        if _has_reasoning(pending_assistant):
+                        if pending_assistant.get(
+                            reasoning_key
+                        ) or pending_assistant.get("reasoning_content"):
                             pending_assistant["content"] = ""
                         elif final and final[-1] is pending_assistant:
                             final.pop()
@@ -1192,15 +1191,11 @@ class ProviderOpenAIOfficial(Provider):
 
         def _get_reasoning_attr(obj: Any) -> str | None:
             model_extra = getattr(obj, "model_extra", None)
-            if isinstance(model_extra, dict) and self.reasoning_key in model_extra:
-                attr = model_extra[self.reasoning_key]
-                return "" if attr is None else str(attr)
-            fields_set = getattr(obj, "model_fields_set", None)
-            if isinstance(fields_set, set) and self.reasoning_key in fields_set:
-                attr = getattr(obj, self.reasoning_key, "")
-                if callable(attr):
-                    return None
-                return "" if attr is None else str(attr)
+            if isinstance(model_extra, dict):
+                attr = model_extra.get(self.reasoning_key)
+                return None if attr is None else str(attr)
+            if hasattr(type(obj), "model_fields"):
+                return None
             attr = getattr(obj, self.reasoning_key, None)
             if attr is None or callable(attr):
                 return None
@@ -1619,6 +1614,15 @@ class ProviderOpenAIOfficial(Provider):
                 message["content"] = new_content or None
                 if reasoning_content_present:
                     message[self.reasoning_key] = reasoning_content
+
+            if (
+                message.get("role") == "assistant"
+                and self.reasoning_key != "reasoning_content"
+                and "reasoning_content" in message
+            ):
+                legacy_reasoning = message.pop("reasoning_content")
+                if self.reasoning_key not in message and legacy_reasoning is not None:
+                    message[self.reasoning_key] = legacy_reasoning
 
             if (
                 message.get("role") == "assistant"

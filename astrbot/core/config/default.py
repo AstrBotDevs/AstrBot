@@ -1558,6 +1558,7 @@ CONFIG_METADATA_2 = {
                         "api_base": "https://openrouter.ai/api/v1",
                         "proxy": "",
                         "custom_headers": {},
+                        "reasoning_key": "",
                     },
                     "SSYCloud(胜算云)": {
                         "id": "ssycloud",
@@ -1619,6 +1620,7 @@ CONFIG_METADATA_2 = {
                         "api_base": "http://127.0.0.1:1234/v1",
                         "proxy": "",
                         "custom_headers": {},
+                        "reasoning_key": "",
                     },
                     "Gemini_OpenAI_API": {
                         "id": "google_gemini_openai",
@@ -1643,6 +1645,7 @@ CONFIG_METADATA_2 = {
                         "timeout": 120,
                         "proxy": "",
                         "custom_headers": {},
+                        "reasoning_key": "",
                     },
                     "302.AI": {
                         "id": "302ai",

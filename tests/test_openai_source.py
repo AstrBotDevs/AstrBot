@@ -3458,19 +3458,27 @@ async def test_subclass_reasoning_key_defaults_and_overrides():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("reasoning_key", "message_extra", "expected_reasoning"),
+    ("reasoning_key", "content", "message_extra", "expected_reasoning"),
     [
-        ("reasoning", {"reasoning": "ollama thought"}, "ollama thought"),
+        ("reasoning", "answer", {"reasoning": "ollama thought"}, "ollama thought"),
         (
             "reasoning-content",
+            "answer",
             {"reasoning-content": "hyphen thought"},
             "hyphen thought",
         ),
-        ("model_dump", {"reasoning": "ignored"}, None),
+        ("model_dump", "answer", {"reasoning": "ignored"}, None),
+        ("model_fields_set", "answer", {"reasoning": "ignored"}, None),
+        (
+            "reasoning",
+            "<think>inline</think>answer",
+            {"reasoning": None},
+            "inline",
+        ),
     ],
 )
 async def test_openai_parse_completion_uses_configured_reasoning_key(
-    reasoning_key, message_extra, expected_reasoning
+    reasoning_key, content, message_extra, expected_reasoning
 ):
     provider = _make_provider({"reasoning_key": reasoning_key})
     try:
@@ -3486,7 +3494,7 @@ async def test_openai_parse_completion_uses_configured_reasoning_key(
                         "finish_reason": "stop",
                         "message": {
                             "role": "assistant",
-                            "content": "answer",
+                            "content": content,
                             **message_extra,
                         },
                     }
@@ -3648,6 +3656,8 @@ async def test_openai_reasoning_key_history_replay_and_sanitization(monkeypatch)
         provider._finally_convert_payload(payloads)
         assert payloads["messages"][0]["reasoning"] == "only thought"
         assert "reasoning_content" not in payloads["messages"][0]
+        assert payloads["messages"][2]["reasoning"] == "legacy thought"
+        assert "reasoning_content" not in payloads["messages"][2]
         assert payloads["messages"][3]["reasoning"] == ""
         assert "reasoning_content" not in payloads["messages"][3]
 
@@ -3663,8 +3673,26 @@ async def test_openai_reasoning_key_history_replay_and_sanitization(monkeypatch)
             assert sent_messages[1]["reasoning"] == "pending thought"
             assert sent_messages[1]["content"] == ""
             assert "tool_calls" not in sent_messages[1]
-            assert sent_messages[2]["reasoning_content"] == "legacy thought"
+            assert sent_messages[2]["reasoning"] == "legacy thought"
+            assert "reasoning_content" not in sent_messages[2]
             assert sent_messages[2]["content"] == ""
+
+        standalone_legacy = {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": "legacy thought",
+                }
+            ]
+        }
+        provider._sanitize_assistant_messages(
+            standalone_legacy,
+            reasoning_key=provider.reasoning_key,
+        )
+        assert len(standalone_legacy["messages"]) == 1
+        assert standalone_legacy["messages"][0]["reasoning_content"] == "legacy thought"
+        assert standalone_legacy["messages"][0]["content"] == ""
 
         groq_payloads = {
             "messages": [
@@ -3699,8 +3727,8 @@ async def test_reasoning_key_config_metadata_and_templates():
     assert item["description"]
     assert item["hint"]
     templates = provider_meta["config_template"]
-    assert templates["OpenAI Compatible"]["reasoning_key"] == ""
-    assert templates["Ollama"]["reasoning_key"] == ""
+    for preset in ("OpenAI Compatible", "Ollama", "LM Studio", "OpenRouter", "Groq"):
+        assert templates[preset]["reasoning_key"] == ""
 
     provider = ProviderOpenAIOfficial(
         {
