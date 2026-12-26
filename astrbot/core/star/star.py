@@ -65,6 +65,9 @@ class StarMetadata:
     activated: bool = True
     """是否被激活"""
 
+    import_deferred: bool = field(default=False, init=False, repr=False, compare=False)
+    """Only the disabled plugin's manifest has been registered."""
+
     initialized: bool = field(default=False, init=False, repr=False, compare=False)
     """Whether the active plugin instance completed initialization."""
 

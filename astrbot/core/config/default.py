@@ -1,12 +1,10 @@
 """如需修改配置，请在 `data/cmd_config.json` 中修改或者在管理面板中可视化修改。"""
 
-import os
-
 from astrbot import __version__
 from astrbot.core.astr_agent_runtime.computer.booters.cua_defaults import (
     CUA_DEFAULT_CONFIG,
 )
-from astrbot.core.utils.astrbot_path import get_astrbot_data_path
+from astrbot.core.utils.astrbot_path import get_astrbot_db_path
 
 from .agent import get_runtime_config_default
 
@@ -39,7 +37,7 @@ def get_local_permission_defaults(system: str | None = None) -> dict:
 
 VERSION = __version__
 
-DB_PATH = os.path.join(get_astrbot_data_path(), "data_v4.db")
+DB_PATH = get_astrbot_db_path()
 PERSONAL_WECHAT_CONFIG_METADATA = {
     "weixin_oc_base_url": {
         "description": "Base URL",
@@ -1362,7 +1360,6 @@ CONFIG_METADATA_2 = {
                             "sexually_explicit": "BLOCK_MEDIUM_AND_ABOVE",
                             "dangerous_content": "BLOCK_MEDIUM_AND_ABOVE",
                         },
-                        "gm_thinking_config": {},
                         "proxy": "",
                     },
                     "Anthropic": {
@@ -1390,6 +1387,18 @@ CONFIG_METADATA_2 = {
                         "proxy": "",
                         "custom_headers": {},
                         "anth_thinking_config": {"type": "", "budget": 0, "effort": ""},
+                    },
+                    "OpenCode Go": {
+                        "id": "opencode-go",
+                        "provider": "opencode",
+                        "type": "opencode_go_chat_completion",
+                        "provider_type": "chat_completion",
+                        "enable": True,
+                        "key": [],
+                        "api_base": "https://opencode.ai/inference/go/openai/v1",
+                        "timeout": 120,
+                        "proxy": "",
+                        "custom_headers": {},
                     },
                     "Moonshot": {
                         "id": "moonshot",
@@ -1915,8 +1924,8 @@ CONFIG_METADATA_2 = {
                         "provider_type": "text_to_speech",
                         "enable": False,
                         "api_key": "",
-                        "model": "cosyvoice-v1",
-                        "dashscope_tts_voice": "loongstella",
+                        "model": "cosyvoice-v3-flash",
+                        "dashscope_tts_voice": "longanyang",
                         "dashscope_tts_websocket_url": "",
                         "timeout": "20",
                     },
@@ -2090,6 +2099,21 @@ CONFIG_METADATA_2 = {
                         "timeout": 60,
                         "proxy": "",
                     },
+                    "OpenCode Go Embedding": {
+                        "id": "opencode_go_embedding",
+                        "type": "openai_embedding",
+                        "provider": "opencode",
+                        "provider_type": "embedding",
+                        "hint": "provider_group.provider.openai_embedding.hint",
+                        "enable": True,
+                        "embedding_api_key": "",
+                        "embedding_api_base": "https://opencode.ai/inference/go/openai/v1",
+                        "embedding_model": "text-embedding-3-small",
+                        "embedding_dimensions": 1536,
+                        "embedding_dimensions_mode": "auto",
+                        "timeout": 20,
+                        "proxy": "",
+                    },
                     "vLLM Rerank": {
                         "id": "vllm_rerank",
                         "type": "vllm_rerank",
@@ -2193,6 +2217,21 @@ CONFIG_METADATA_2 = {
                         "key": "",
                         "api_base": "https://ai-gateway.vercel.sh/typesafe/v1/systemone",
                         "model": "typesafe-ai/jev",
+                        "timeout": 2,
+                        "total_timeout": 5,
+                        "max_concurrency": 4,
+                        "proxy": "",
+                        "custom_headers": {},
+                    },
+                    "OpenCode Go System One": {
+                        "id": "opencode_go_decision",
+                        "type": "system_one_decision",
+                        "provider": "opencode",
+                        "provider_type": "decision",
+                        "enable": True,
+                        "key": "",
+                        "api_base": "https://opencode.ai/inference/go/systemone/v1/systemone",
+                        "model": "jev-1.14",
                         "timeout": 2,
                         "total_timeout": 5,
                         "max_concurrency": 4,
@@ -2685,7 +2724,7 @@ CONFIG_METADATA_2 = {
                     "gm_resp_image_modal": {
                         "description": "启用图片模态",
                         "type": "bool",
-                        "hint": "启用后，将支持返回图片内容。需要模型支持，否则会报错。具体支持模型请查看 Google Gemini 官方网站。温馨提示，如果您需要生成图片，请关闭 `启用群员识别` 配置获得更好的效果。",
+                        "hint": "启用后，将支持返回图片内容。需要模型支持，否则会报错。具体支持模型请查看 Google Gemini 官方网站。开启后该供应商将自动使用非流式请求。温馨提示，如果您需要生成图片，请关闭 `启用群员识别` 配置获得更好的效果。",
                     },
                     "gm_native_search": {
                         "description": "启用原生搜索功能",
@@ -2753,21 +2792,9 @@ CONFIG_METADATA_2 = {
                             },
                         },
                     },
-                    "gm_thinking_config": {
-                        "description": "Thinking Config",
-                        "type": "object",
-                        "items": {
-                            "budget": {
-                                "description": "Thinking Budget",
-                                "type": "int",
-                                "integer": True,
-                                "omit_when_empty": True,
-                                "hint": "Thinking token budget for Gemini 2.5. Leave blank to use the model default. See https://ai.google.dev/gemini-api/docs/thinking#set-budget",
-                            },
-                            # The form also renders saved keys that have no schema entry.
-                            "level": {"invisible": True},
-                        },
-                    },
+                    # Keep the removed legacy key invisible so saved Gemini configs
+                    # do not render a raw fallback input in the dashboard.
+                    "gm_thinking_config": {"invisible": True},
                     "anth_thinking_config": {
                         "description": "思考配置",
                         "type": "object",
@@ -2954,6 +2981,11 @@ CONFIG_METADATA_2 = {
                         "description": "超时时间",
                         "type": "int",
                         "hint": "超时时间，单位为秒。",
+                    },
+                    "streaming_request": {
+                        "description": "流式请求",
+                        "type": "bool",
+                        "hint": "启用后始终以流式接口请求供应商，再由 AstrBot 按输出设置推送或聚合；关闭后改用非流式请求，适用于不支持流式或 SSE 工具调用异常的中转。",
                     },
                     "total_timeout": {
                         "description": "总超时时间",
@@ -4285,41 +4317,12 @@ CONFIG_METADATA_3 = {
                 "description": "上下文管理策略",
                 "type": "object",
                 "items": {
-                    "agent.config.compression.max_turns": {
-                        "description": "压缩前最多保留对话轮数",
-                        "type": "int",
-                        "collapsed": True,
-                        "hint": "普通会话历史超过该轮数后，才会按下方策略进行持久化截断或 LLM 压缩；请求发送前也会先按该值约束上下文。-1 表示不按轮数限制。",
-                        "condition": {
-                            "agent.runtime": "astrbot",
-                        },
-                    },
-                    "agent.config.compression.trim_turns": {
-                        "description": "轮次超限时一次丢弃轮数",
-                        "type": "int",
-                        "collapsed": True,
-                        "hint": "当超过“压缩前最多保留对话轮数”且无法使用 LLM 压缩时，一次丢弃多少轮旧对话；请求期截断也会复用该值。",
-                        "condition": {
-                            "agent.runtime": "astrbot",
-                        },
-                    },
-                    "agent.config.compression.overflow_strategy": {
-                        "description": "压缩策略",
-                        "type": "string",
-                        "options": ["truncate_by_turns", "llm_compress"],
-                        "labels": ["按对话轮数截断", "由 LLM 压缩上下文"],
-                        "condition": {
-                            "agent.runtime": "astrbot",
-                        },
-                        "hint": "模型上下文超限时的处理策略。",
-                    },
                     "agent.config.compression.instruction": {
                         "description": "上下文压缩提示词",
                         "type": "text",
                         "collapsed": True,
                         "hint": "如果为空则使用默认提示词。",
                         "condition": {
-                            "agent.config.compression.overflow_strategy": "llm_compress",
                             "agent.runtime": "astrbot",
                         },
                     },
@@ -4330,7 +4333,6 @@ CONFIG_METADATA_3 = {
                         "slider": {"min": 0, "max": 0.3, "step": 0.01},
                         "hint": "按当前上下文 token 数保留最近内容，范围 0-0.3。0.15 表示保留 15%；比例大于 0 时至少保留最后一轮。",
                         "condition": {
-                            "agent.config.compression.overflow_strategy": "llm_compress",
                             "agent.runtime": "astrbot",
                         },
                     },
@@ -4340,7 +4342,6 @@ CONFIG_METADATA_3 = {
                         "_special": "select_provider",
                         "hint": "用于上下文压缩的模型。默认选择当前的对话模型。",
                         "condition": {
-                            "agent.config.compression.overflow_strategy": "llm_compress",
                             "agent.runtime": "astrbot",
                         },
                     },
@@ -4458,6 +4459,16 @@ CONFIG_METADATA_3 = {
                         "options": ["skills_like", "full"],
                         "labels": ["Skills-like（两阶段）", "Full（完整参数）"],
                         "hint": "skills-like 先下发工具名称与描述，再下发参数；full 一次性下发完整参数。",
+                        "condition": {
+                            "agent.runtime": "astrbot",
+                        },
+                    },
+                    "agent.config.misc.follow_up_mode": {
+                        "description": "生成中收到消息的处理方式",
+                        "type": "string",
+                        "options": ["steer", "queue"],
+                        "labels": ["插话（Steer）", "排队（Queue）"],
+                        "hint": "steer 会取消当前请求并将新消息并入当前轮；queue 会等待当前轮结束后再作为新的一轮处理。",
                         "condition": {
                             "agent.runtime": "astrbot",
                         },

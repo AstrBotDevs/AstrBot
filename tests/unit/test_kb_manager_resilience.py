@@ -434,3 +434,53 @@ async def test_terminate_is_safe_before_and_after_initialization(
     assert new is not old
     await helper.terminate()
     new.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["lookup", "rerank"])
+async def test_rerank_failures_do_not_log_credentials(helper, failure, caplog):
+    from astrbot.core.knowledge_base.retrieval.manager import RetrievalManager
+    from astrbot.core.knowledge_base.retrieval.rank_fusion import RankFusion
+    from astrbot.core.knowledge_base.retrieval.sparse_retriever import SparseRetriever
+    from astrbot.core.provider.sources.xinference_rerank_source import (
+        XinferenceRerankProvider,
+    )
+
+    kb, db = helper.kb, helper.kb_db
+    kb.rerank_provider_id = "reranker"
+    helper.vec_db = AsyncMock()
+    helper.vec_db.retrieve.return_value = []
+    helper.vec_db.document_storage.search_sparse.return_value = [
+        {
+            "doc_id": "chunk",
+            "text": "apple",
+            "metadata": '{"kb_doc_id":"doc","chunk_index":0}',
+            "score": -1.0,
+        }
+    ]
+    db.get_documents_with_metadata_batch = AsyncMock(
+        return_value={
+            "doc": {"document": MagicMock(doc_name="fruit"), "knowledge_base": kb}
+        }
+    )
+    error = RuntimeError(
+        'HTTP 500: {"token": "private-token"} rejected Bearer test=private-suffix'
+    )
+    lookup = helper.prov_mgr.get_provider_by_id
+    if failure == "lookup":
+        lookup.side_effect = error
+    else:
+        provider = XinferenceRerankProvider.__new__(XinferenceRerankProvider)
+        provider.model = AsyncMock()
+        provider.model.rerank.side_effect = error
+        lookup.return_value = provider
+
+    manager = RetrievalManager(SparseRetriever(db), RankFusion(db), db)
+    results = await manager.retrieve("apple", [kb.kb_id], {kb.kb_id: helper})
+    assert results[0].content == "apple"
+    assert "RuntimeError" in caplog.text
+    if failure == "rerank":
+        assert "HTTP 500" in caplog.text
+    assert "private-token" not in caplog.text
+    assert "private-suffix" not in caplog.text
+    assert "Traceback" not in caplog.text

@@ -20,13 +20,13 @@ from astrbot.core.agent.runtime import AgentTurn, TurnResult, TurnStatus
 from astrbot.core.agent_output_content import content_from_chain
 from astrbot.core.astr_agent_runtime.history import ConversationHistoryObserver
 from astrbot.core.astr_agent_runtime.runner import AgentRunner, _watch_agent_stop_signal
+from astrbot.core.provider.provider import Provider
 
 if TYPE_CHECKING:
     from astrbot.core.agent.conversation_events import ConversationEventWriter
     from astrbot.core.astr_agent_runtime.context import AstrAgentContext
     from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
     from astrbot.core.provider.entities import ProviderRequest
-    from astrbot.core.provider.provider import Provider
     from astrbot.core.star.context import Context
 
 
@@ -53,6 +53,9 @@ async def create_native_runner(
 
     Returns:
         A runner ready for the shared native execution lifecycle.
+
+    Raises:
+        ValueError: If the configured compression model is unavailable.
     """
     from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
     from astrbot.core.astr_agent_runtime.main_agent import providers
@@ -60,26 +63,46 @@ async def create_native_runner(
     from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
     from astrbot.core.utils.llm_metadata import LLM_METADATAS
 
-    max_context_tokens = provider.provider_config.get("max_context_tokens", 0)
-    if max_context_tokens <= 0:
-        model_info = LLM_METADATAS.get(provider.get_model())
-        max_context_tokens = (
-            model_info["limit"]["context"]
-            if model_info
-            else config.fallback_max_context_tokens
+    def _resolve_max_context_tokens(candidate: "Provider") -> int:
+        model_info = LLM_METADATAS.get(candidate.get_model())
+        limit = model_info.get("limit") if isinstance(model_info, dict) else None
+        for value in (
+            candidate.provider_config.get("max_context_tokens"),
+            limit.get("context") if isinstance(limit, dict) else None,
+            config.fallback_max_context_tokens,
+        ):
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return value
+        return 0
+
+    max_context_tokens = _resolve_max_context_tokens(provider)
+    resolved_fallbacks = (
+        fallback_providers
+        if fallback_providers is not None
+        else providers.resolve_fallback_providers(
+            provider, context, config.fallback_provider_ids
         )
+    )
+    fallback_context_limits: dict[str, int] = {}
+    for fb in resolved_fallbacks:
+        fb_id = str(fb.provider_config.get("id", ""))
+        if fb_id:
+            fallback_context_limits.setdefault(fb_id, _resolve_max_context_tokens(fb))
     runner = AgentRunner()
     read_tool = (
         request.func_tool.get_tool("astrbot_file_read_tool")
         if request.func_tool
         else None
     )
-    compression_provider = await providers.resolve_compression_provider(config, context)
-    if (
-        config.context_limit_reached_strategy == "llm_compress"
-        and compression_provider is None
-    ):
-        compression_provider = provider
+    compression_provider = provider
+    if config.llm_compress_provider_id:
+        compression_provider = context.get_provider_by_id(
+            config.llm_compress_provider_id
+        )
+        if not isinstance(compression_provider, Provider):
+            raise ValueError(
+                f"Context compression model '{config.llm_compress_provider_id}' is unavailable."
+            )
     context_observer = ConversationHistoryObserver(writer, request) if writer else None
     await runner.reset(
         provider=provider,
@@ -95,14 +118,9 @@ async def create_native_runner(
         llm_compress_instruction=config.llm_compress_instruction,
         llm_compress_keep_recent_ratio=config.llm_compress_keep_recent_ratio,
         llm_compress_provider=compression_provider,
-        truncate_turns=config.dequeue_context_length,
-        enforce_max_turns=config.max_context_length,
         tool_schema_mode=config.tool_schema_mode,
-        fallback_providers=fallback_providers
-        if fallback_providers is not None
-        else providers.resolve_fallback_providers(
-            provider, context, config.fallback_provider_ids
-        ),
+        fallback_providers=resolved_fallbacks,
+        fallback_context_limits=fallback_context_limits,
         request_max_retries=config.request_max_retries,
         tool_result_overflow_dir=get_astrbot_system_tmp_path() if read_tool else None,
         read_tool=read_tool,
@@ -181,7 +199,12 @@ async def execute_native_loop(
                     )
                 turn.emit(payload)
                 if isinstance(payload, RequestFinished):
-                    turn.emit(UsageUpdated(usage=usage, metrics=ExecutionMetrics()))
+                    turn.emit(
+                        UsageUpdated(
+                            usage=usage,
+                            metrics=ExecutionMetrics(steps=runner._step_budget_used),
+                        )
+                    )
     finally:
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)

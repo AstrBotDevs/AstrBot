@@ -5,6 +5,7 @@ from contextlib import aclosing
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -17,10 +18,12 @@ from sqlmodel import select
 
 import astrbot.core.provider.sources.openai_source as openai_source_module
 import astrbot.core.provider.sources.request_retry as request_retry
+from astrbot.core.agent.context.compressor import LLMSummaryCompressor
+from astrbot.core.agent.message import Message
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.db.po import ChatRequestStat
-from astrbot.core.exceptions import EmptyModelOutputError
-from astrbot.core.provider.entities import LLMResponse
+from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
+from astrbot.core.provider.entities import LLMResponse, ProviderRequest
 from astrbot.core.provider.sources import chat_request
 from astrbot.core.provider.sources.groq_source import ProviderGroq
 from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
@@ -240,6 +243,30 @@ async def test_text_chat_passes_request_max_retries_to_query():
     await provider.text_chat(prompt="hello", request_max_retries=2)
 
     assert captured["request_max_retries"] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("summary", [False, True], ids=["chat", "summary"])
+async def test_context_overflow_never_retries_with_trimmed_history(summary):
+    provider = _make_provider()
+    try:
+        error = RuntimeError(
+            "This model supports a maximum context length of 8192 tokens, "
+            "including tool definitions."
+        )
+        provider._query = AsyncMock(side_effect=error)
+        messages = [
+            Message(role="user", content="Keep this decision"),
+            Message(role="assistant", content="Agreed"),
+        ]
+        with pytest.raises(RuntimeError, match="maximum context length"):
+            if summary:
+                await LLMSummaryCompressor(provider, keep_recent_ratio=0)(messages)
+            else:
+                await provider.text_chat(prompt="Continue", contexts=messages)
+        provider._query.assert_awaited_once()
+    finally:
+        await provider.terminate()
 
 
 @pytest.mark.asyncio
@@ -772,6 +799,34 @@ async def test_handle_api_error_invalid_attachment_after_fallback_raises():
                 max_retries=10,
                 image_fallback_used=True,
             )
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_inline_image_history_reuses_only_normalized_data_urls():
+    """Keep one copy of a valid image while correcting MIME and base64 variants."""
+    buffer = BytesIO()
+    PILImage.new("RGB", (2, 2), "red").save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode()
+    url = f"data:image/png;base64,{encoded}"
+    request = ProviderRequest(
+        prompt="look",
+        image_urls=[
+            url,
+            url.replace("image/png", "image/jpeg"),
+            url.rstrip("=") + "\n",
+        ],
+    )
+    message = await request.assemble_context()
+    assert message["content"][1]["image_url"]["url"] is url
+    provider = _make_provider()
+    try:
+        assert await provider.encode_image_bs64(url) is url
+        payload, _ = await provider._prepare_chat_payload(None, contexts=[message])
+        parts = payload["messages"][0]["content"][1:]
+        assert [part["image_url"]["url"] for part in parts] == [url] * 3
+        assert parts[0]["image_url"]["url"] is url
     finally:
         await provider.terminate()
 
@@ -1621,6 +1676,98 @@ async def test_query_stream_extracts_usage_from_empty_choices_chunk(
         ]
         assert rows[0].token_input_other == 62
         assert rows[0].time_to_first_token is not None
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_query_stream_ends_with_final_response_when_output_is_cut_off(
+    monkeypatch,
+):
+    """Cut-off streams (including null-delta terminals) emit a final response or raise."""
+    provider = _make_provider()
+
+    async def run(frames, *, tools=None) -> list[LLMResponse]:
+        async def fake_stream():
+            for delta, finish in frames:
+                chunk = ChatCompletionChunk.model_validate(
+                    {
+                        "id": "chatcmpl-stream",
+                        "object": "chat.completion.chunk",
+                        "created": 0,
+                        "model": "gpt-4o-mini",
+                        "choices": [
+                            {"index": 0, "delta": delta or {}, "finish_reason": finish}
+                        ],
+                    }
+                )
+                if delta is None:
+                    chunk.choices[0].delta = None
+                yield chunk
+
+        async def fake_create(**_):
+            return fake_stream()
+
+        monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+        return [
+            r
+            async for r in provider._query_stream(
+                payloads={
+                    "model": "gpt-4o-mini",
+                    "messages": [{"role": "user", "content": "hi"}],
+                },
+                tools=tools,
+            )
+        ]
+
+    try:
+        # A length cut-off with a truncated tool call surfaces finish_reason and error.
+        truncated = await run(
+            [
+                ({"role": "assistant", "content": "partial answer"}, None),
+                (
+                    {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "c1",
+                                "type": "function",
+                                "function": {"name": "fn", "arguments": '{"k":'},
+                            }
+                        ]
+                    },
+                    None,
+                ),
+                (None, "length"),
+            ],
+            tools=ToolSet(),
+        )
+        assert not truncated[-1].is_chunk
+        assert truncated[-1].finish_reason == "length"
+        assert truncated[-1].tools_call_args == [{}]
+        assert "Invalid JSON arguments" in truncated[-1].tools_call_errors["c1"]
+
+        # A text-only length cut-off still ends with a final response.
+        res = await run(
+            [
+                ({"role": "assistant", "content": "partial answer"}, None),
+                (None, "length"),
+            ],
+            tools=ToolSet(),
+        )
+        assert not res[-1].is_chunk and res[-1].completion_text == "partial answer"
+        assert not res[-1].tools_call_name
+
+        with pytest.raises(Exception, match="内容安全过滤"):
+            await run(
+                [
+                    ({"role": "assistant", "content": "bad"}, None),
+                    (None, "content_filter"),
+                ]
+            )
+
+        with pytest.raises(EmptyModelOutputError):
+            await run([({"role": "assistant", "content": "   "}, None), ({}, "stop")])
     finally:
         await provider.terminate()
 
@@ -2628,7 +2775,7 @@ async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
                 "id": "chatcmpl-stream",
                 "object": "chat.completion.chunk",
                 "created": 0,
-                "model": "gemini-3-pro-preview",
+                "model": "gemini-3.8-flash",
                 "choices": [
                     {"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}
                 ],
@@ -2645,7 +2792,7 @@ async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
                 "id": "chatcmpl-test",
                 "object": "chat.completion",
                 "created": 0,
-                "model": "gemini-3-pro-preview",
+                "model": "gemini-3.8-flash",
                 "choices": [
                     {
                         "index": 0,
@@ -2667,7 +2814,7 @@ async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
     provider = _make_provider(
         {
             "provider": "google",
-            "model": "gemini-3-pro-preview",
+            "model": "gemini-3.8-flash",
             "custom_extra_body": raw_custom,
         }
     )
@@ -2675,7 +2822,7 @@ async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
     provider.client._client._transport = httpx.MockTransport(handler)
     try:
         payloads = {
-            "model": "gemini-3-pro-preview",
+            "model": "gemini-3.8-flash",
             "messages": [{"role": "user", "content": "hi"}],
         }
         if streaming:
@@ -2714,3 +2861,536 @@ async def test_unwrap_nested_extra_body_handles_multi_level_and_non_dict():
         assert non_dict == {"extra_body": "literal"}
     finally:
         await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_openai_stamps_and_filters_google_extra_content_without_mutation():
+    from types import SimpleNamespace
+
+    provider = _make_provider({"model": "gemini-3.8-flash"})
+    non_gemini = _make_provider({"model": "gpt-4o"})
+    try:
+        origin = provider.get_replay_origin(model="gemini-3.8-flash")
+        other_origin = provider.get_replay_origin(model="gemini-2.5-pro")
+
+        completion = SimpleNamespace(
+            id="chatcmpl_1",
+            usage=None,
+            choices=[
+                SimpleNamespace(
+                    finish_reason="tool_calls",
+                    message=SimpleNamespace(
+                        content=None,
+                        reasoning_content=None,
+                        tool_calls=[
+                            SimpleNamespace(
+                                id="call_1",
+                                type="function",
+                                function=SimpleNamespace(
+                                    name="lookup", arguments='{"q":"a"}'
+                                ),
+                                extra_content={
+                                    "google": {"thought_signature": "c2ln"},
+                                    "vendor": "keep",
+                                },
+                            )
+                        ],
+                    ),
+                )
+            ],
+        )
+        from astrbot.core.agent.tool import ToolSet
+
+        parsed = await provider._parse_openai_completion(
+            completion,
+            ToolSet(),
+            replay_origin=origin,
+        )
+        assert (
+            parsed.tools_call_extra_content["call_1"]["google"]["replay_origin"]
+            == origin
+        )
+
+        shared_google = {
+            "thought_signature": "c2ln",
+            "server_parts": [{"text": "srv"}],
+            "replay_origin": origin,
+        }
+        shared_tool_call = {
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "lookup", "arguments": "{}"},
+            "extra_content": {"google": shared_google, "vendor": "keep"},
+        }
+        other_tool_call = {
+            "id": "call_2",
+            "type": "function",
+            "function": {"name": "lookup", "arguments": "{}"},
+            "extra_content": {
+                "google": {
+                    "thought_signature": "old",
+                    "replay_origin": other_origin,
+                }
+            },
+        }
+        shared_history = [
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [shared_tool_call, other_tool_call],
+            }
+        ]
+
+        # Non-Gemini target strips google bucket while keeping vendor key and not mutating source.
+        non_gemini_payload, _ = await non_gemini._prepare_chat_payload(
+            prompt=None, contexts=shared_history, model="gpt-4o"
+        )
+        assert non_gemini_payload["messages"][0]["tool_calls"][0]["extra_content"] == {
+            "vendor": "keep"
+        }
+        assert "extra_content" not in non_gemini_payload["messages"][0]["tool_calls"][1]
+        assert "google" in shared_tool_call["extra_content"]
+        assert "replay_origin" in shared_google
+
+        # Matching Gemini target strips internal replay_origin and server_parts on wire,
+        # drops mismatched google bucket, and preserves shared history untouched.
+        gemini_payload, _ = await provider._prepare_chat_payload(
+            prompt=None, contexts=shared_history, model="gemini-3.8-flash"
+        )
+        assert gemini_payload["messages"][0]["tool_calls"][0]["extra_content"] == {
+            "google": {"thought_signature": "c2ln"},
+            "vendor": "keep",
+        }
+        assert "extra_content" not in gemini_payload["messages"][0]["tool_calls"][1]
+        assert "replay_origin" in shared_google
+        assert "server_parts" in shared_google
+
+        # Nested extra_body.model override must be unwrapped before origin filtering.
+        nested_override = {
+            "provider": "google",
+            "model": "gemini-3.8-flash",
+            "custom_extra_body": {"extra_body": {"model": "gpt-4o"}},
+        }
+        nested_snapshot = copy.deepcopy(nested_override["custom_extra_body"])
+        nested_provider = _make_provider(nested_override)
+        try:
+            nested_payload, _ = await nested_provider._prepare_chat_payload(
+                prompt=None, contexts=shared_history, model="gemini-3.8-flash"
+            )
+            assert nested_payload["messages"][0]["tool_calls"][0]["extra_content"] == {
+                "vendor": "keep"
+            }
+            assert "extra_content" not in nested_payload["messages"][0]["tool_calls"][1]
+            assert (
+                nested_provider.provider_config["custom_extra_body"] == nested_snapshot
+            )
+        finally:
+            await nested_provider.terminate()
+    finally:
+        await provider.terminate()
+        await non_gemini.terminate()
+
+
+def _make_tool_completion(finish_reason: str, arguments: str | None) -> ChatCompletion:
+    from openai.types.chat.chat_completion import Choice
+    from openai.types.chat.chat_completion_message import ChatCompletionMessage
+    from openai.types.chat.chat_completion_message_function_tool_call import (
+        ChatCompletionMessageFunctionToolCall,
+        Function,
+    )
+
+    return ChatCompletion.model_construct(
+        id="chatcmpl-args",
+        object="chat.completion",
+        created=0,
+        model="gpt-4o-mini",
+        choices=[
+            Choice.model_construct(
+                index=0,
+                finish_reason=finish_reason,
+                message=ChatCompletionMessage.model_construct(
+                    role="assistant",
+                    content=None,
+                    tool_calls=[
+                        ChatCompletionMessageFunctionToolCall.model_construct(
+                            id="call_1",
+                            type="function",
+                            function=Function.model_construct(
+                                name="create_support_ticket",
+                                arguments=arguments,
+                            ),
+                        )
+                    ],
+                ),
+            )
+        ],
+        usage=None,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("finish_reason", "arguments", "expected_finish", "error_match"),
+    [
+        ("tool_calls", "null", "tool_calls", None),
+        ("tool_calls", "", "tool_calls", None),
+        ("tool_calls", None, "tool_calls", None),
+        ("length", '{"ok": true}', "length", None),
+        ("length", '{"k":', "length", "Invalid JSON arguments"),
+        ("tool_calls", '{"k":', "tool_calls", "Invalid JSON arguments"),
+        ("tool_calls", "[1, 2]", "tool_calls", "JSON object"),
+    ],
+)
+async def test_openai_tool_call_argument_validation(
+    finish_reason, arguments, expected_finish, error_match
+):
+    provider = _make_provider({"key": ["k1", "k2"]})
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="create_support_ticket",
+                description="Create ticket.",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+    )
+    completion = _make_tool_completion(finish_reason, arguments)
+    try:
+        resp = await provider._parse_openai_completion(completion, tools)
+        assert resp.finish_reason == expected_finish
+        assert resp.tools_call_args == [
+            {} if error_match or arguments in ("null", "", None) else {"ok": True}
+        ]
+        if error_match is None:
+            assert resp.tools_call_errors == {}
+        else:
+            assert error_match in resp.tools_call_errors["call_1"]
+            assert "raw=" not in resp.tools_call_errors["call_1"]
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "calls",
+    [
+        [("call_1", '{"ok": true}'), ("call_1", '{"bad":')],
+        [("", '{"bad":')],
+    ],
+)
+async def test_openai_rejects_ambiguous_ids_with_invalid_tool_args(calls):
+    from openai.types.chat.chat_completion import Choice
+    from openai.types.chat.chat_completion_message import ChatCompletionMessage
+    from openai.types.chat.chat_completion_message_function_tool_call import (
+        ChatCompletionMessageFunctionToolCall,
+        Function,
+    )
+
+    provider = _make_provider({"key": ["k1", "k2"]})
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="create_support_ticket",
+                description="Create ticket.",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+    )
+    completion = ChatCompletion.model_construct(
+        id="chatcmpl-dup",
+        object="chat.completion",
+        created=0,
+        model="gpt-4o-mini",
+        choices=[
+            Choice.model_construct(
+                index=0,
+                finish_reason="tool_calls",
+                message=ChatCompletionMessage.model_construct(
+                    role="assistant",
+                    content=None,
+                    tool_calls=[
+                        ChatCompletionMessageFunctionToolCall.model_construct(
+                            id=cid,
+                            type="function",
+                            function=Function.model_construct(
+                                name="create_support_ticket",
+                                arguments=args,
+                            ),
+                        )
+                        for cid, args in calls
+                    ],
+                ),
+            )
+        ],
+        usage=None,
+    )
+    try:
+        with pytest.raises(ToolCallArgumentError, match="empty or duplicate"):
+            await provider._parse_openai_completion(completion, tools)
+        spaced = ChatCompletion.model_construct(
+            id="chatcmpl-spaced",
+            object="chat.completion",
+            created=0,
+            model="gpt-4o-mini",
+            choices=[
+                Choice.model_construct(
+                    index=0,
+                    finish_reason="tool_calls",
+                    message=ChatCompletionMessage.model_construct(
+                        role="assistant",
+                        content=None,
+                        tool_calls=[
+                            ChatCompletionMessageFunctionToolCall.model_construct(
+                                id="call_1 ",
+                                type="function",
+                                function=Function.model_construct(
+                                    name="create_support_ticket",
+                                    arguments='{"bad":',
+                                ),
+                            )
+                        ],
+                    ),
+                )
+            ],
+            usage=None,
+        )
+        spaced_resp = await provider._parse_openai_completion(spaced, tools)
+        assert spaced_resp.tools_call_ids == ["call_1 "]
+        assert "Invalid JSON arguments" in spaced_resp.tools_call_errors["call_1 "]
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_openai_content_filter_takes_precedence_over_bad_tool_args():
+    provider = _make_provider({"key": ["k1", "k2"]})
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="create_support_ticket",
+                description="Create ticket.",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+    )
+    try:
+        with pytest.raises(Exception, match="内容安全过滤"):
+            await provider._parse_openai_completion(
+                _make_tool_completion("content_filter", '{"k":'), tools
+            )
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("finish_reason", "args_fragment", "expect_error"),
+    [
+        ("length", '{"path": "unterminated', False),
+        (None, '{"path": "x"}', True),
+    ],
+)
+async def test_openai_stream_tool_call_finish_reason_handling(
+    monkeypatch, finish_reason, args_fragment, expect_error
+):
+    provider = _make_provider({"key": ["k1", "k2"]})
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="read",
+                description="Read file.",
+                parameters={
+                    "type": "object",
+                    "properties": {"path": {"type": "string"}},
+                },
+            )
+        ]
+    )
+
+    async def fake_stream():
+        yield ChatCompletionChunk.model_validate(
+            {
+                "id": "chatcmpl-stream",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": "gpt-4o-mini",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "call_1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "read",
+                                        "arguments": args_fragment,
+                                    },
+                                }
+                            ],
+                        },
+                        "finish_reason": finish_reason,
+                    }
+                ],
+            }
+        )
+
+    async def fake_create(**kwargs):
+        return fake_stream()
+
+    monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+    try:
+        if expect_error:
+            with pytest.raises(ToolCallArgumentError, match="without finish_reason"):
+                async for _ in provider._query_stream(
+                    payloads={
+                        "model": "gpt-4o-mini",
+                        "messages": [{"role": "user", "content": "hi"}],
+                    },
+                    tools=tools,
+                ):
+                    pass
+        else:
+            responses = [
+                resp
+                async for resp in provider._query_stream(
+                    payloads={
+                        "model": "gpt-4o-mini",
+                        "messages": [{"role": "user", "content": "hi"}],
+                    },
+                    tools=tools,
+                )
+            ]
+            final = responses[-1]
+            assert final.finish_reason == "length"
+            assert final.tools_call_args == [{}]
+            assert "Invalid JSON arguments" in final.tools_call_errors["call_1"]
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "err",
+    [
+        ToolCallArgumentError(
+            "OpenAI tool call 'create_support_ticket_429' has invalid JSON arguments"
+        ),
+        EmptyModelOutputError("empty"),
+    ],
+)
+async def test_openai_handle_api_error_reraises_parser_errors(err):
+    provider = _make_provider({"key": ["k1", "k2"]})
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="create_support_ticket",
+                description="Create ticket.",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+    )
+    try:
+        with pytest.raises(type(err)):
+            await provider._handle_api_error(
+                err, {"tools": [{}]}, [], tools, "k1", ["k1", "k2"], 0, 3
+            )
+    finally:
+        await provider.terminate()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True], ids=["standard", "stream"])
+@pytest.mark.parametrize(
+    ("base_model", "call_model", "custom_extra_body", "expected_cache"),
+    [
+        ("anthropic/claude-sonnet-4", None, None, {"type": "ephemeral"}),
+        ("openai/gpt-4o", "anthropic/claude-sonnet-4", None, {"type": "ephemeral"}),
+        (
+            "openai/gpt-4o",
+            None,
+            {"extra_body": {"model": "anthropic/claude-sonnet-4"}},
+            {"type": "ephemeral"},
+        ),
+        ("openai/gpt-4o", None, None, None),
+        (
+            "anthropic/claude-sonnet-4",
+            None,
+            {"cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            {"type": "ephemeral", "ttl": "1h"},
+        ),
+        ("anthropic/claude-sonnet-4", None, {"cache_control": None}, None),
+    ],
+)
+async def test_openrouter_anthropic_cache_control_overrides(
+    monkeypatch, streaming, base_model, call_model, custom_extra_body, expected_cache
+):
+    from astrbot.core.provider.sources.openrouter_source import ProviderOpenRouter
+
+    cfg = {
+        "id": "or-test",
+        "type": "openrouter_chat_completion",
+        "model": base_model,
+        "key": ["sk-or"],
+        "api_base": "https://openrouter.ai/api/v1",
+    }
+    if custom_extra_body is not None:
+        cfg["custom_extra_body"] = copy.deepcopy(custom_extra_body)
+    provider = ProviderOpenRouter(cfg, {})
+    captured: dict = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        base = {"id": "or-1", "created": 0, "model": kwargs["model"]}
+        if streaming:
+            async def _stream():
+                yield ChatCompletionChunk.model_validate(
+                    {
+                        **base,
+                        "object": "chat.completion.chunk",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {"content": "ok"},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                    }
+                )
+
+            return _stream()
+        return ChatCompletion.model_validate(
+            {
+                **base,
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": "ok"},
+                    }
+                ],
+            }
+        )
+
+    monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+    payloads = {
+        "model": call_model or base_model,
+        "messages": [{"role": "user", "content": "hi"}],
+    }
+    try:
+        if streaming:
+            results = [r async for r in provider._query_stream(payloads, None)]
+            assert results[-1].completion_text == "ok"
+        else:
+            result = await provider._query(payloads, None)
+            assert result.completion_text == "ok"
+    finally:
+        await provider.terminate()
+
+    extra_body = captured.get("extra_body", {})
+    if expected_cache is None:
+        assert "cache_control" not in extra_body
+    else:
+        assert extra_body.get("cache_control") == expected_cache
