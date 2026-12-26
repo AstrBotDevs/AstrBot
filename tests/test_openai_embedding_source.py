@@ -147,14 +147,29 @@ def test_openai_embedding_dimensions_are_local_when_mode_is_never():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("response_indices", "valid"),
-    [([0, 1], True), ([1, 0], True), ([0, 0], False), ([0, 2], False), ([1], False)],
+    ("response_indices", "valid", "mode"),
+    [
+        ([0, 1], True, "direct"),
+        ([1, 0], True, "direct"),
+        ([0, 0], False, "direct"),
+        ([0, 2], False, "direct"),
+        ([1], False, "direct"),
+        ([0, 0], False, "batch"),
+        ([1, 0], True, "transient"),
+    ],
 )
-async def test_openai_batch_embeddings_match_input_indices(response_indices, valid):
+async def test_openai_batch_embeddings_match_input_indices(
+    response_indices, valid, mode
+):
     vectors = {0: [1.0, 0.0], 1: [0.0, 1.0], 2: [0.5, 0.5]}
+    requests = 0
 
     def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal requests
+        requests += 1
         assert json.loads(request.content)["input"] == ["first", "second"]
+        if mode == "transient" and requests == 1:
+            return httpx.Response(503, json={"error": {"message": "unavailable"}})
         return httpx.Response(
             200,
             json={
@@ -181,15 +196,20 @@ async def test_openai_batch_embeddings_match_input_indices(response_indices, val
         api_key="test-key",
         base_url="https://example.test/v1",
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+        max_retries=0,
     )
     try:
+        get_embeddings = (
+            provider.get_embeddings
+            if mode == "direct"
+            else provider.get_embeddings_batch
+        )
         if valid:
-            assert await provider.get_embeddings(["first", "second"]) == [
-                vectors[0],
-                vectors[1],
-            ]
+            assert await get_embeddings(["first", "second"]) == [vectors[0], vectors[1]]
         else:
-            with pytest.raises(ValueError, match="embedding indices"):
-                await provider.get_embeddings(["first", "second"])
+            error_type = ValueError if mode == "direct" else Exception
+            with pytest.raises(error_type, match="embedding indices"):
+                await get_embeddings(["first", "second"])
+        assert requests == (2 if mode == "transient" else 1)
     finally:
         await provider.terminate()

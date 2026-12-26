@@ -7,7 +7,7 @@ from openai import AsyncOpenAI
 from astrbot import logger
 
 from ..entities import ProviderType
-from ..provider import EmbeddingProvider
+from ..provider import EmbeddingProvider, InvalidEmbeddingResponseError
 from ..register import register_provider_adapter
 
 
@@ -67,7 +67,9 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         )
         indices = [item.index for item in embeddings.data]
         if len(indices) != len(text) or set(indices) != set(range(len(text))):
-            raise ValueError("OpenAI Embedding response has invalid embedding indices")
+            raise InvalidEmbeddingResponseError(
+                "OpenAI Embedding response has invalid embedding indices"
+            )
         # Match each returned vector to its input, not the response array order.
         return [
             item.embedding

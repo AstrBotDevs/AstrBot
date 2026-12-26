@@ -469,6 +469,10 @@ class TTSProvider(AbstractProvider):
             pass
 
 
+class InvalidEmbeddingResponseError(ValueError):
+    """A malformed embedding response that should not be retried."""
+
+
 class EmbeddingProvider(AbstractProvider):
     def __init__(self, provider_config: dict, provider_settings: dict) -> None:
         super().__init__(provider_config)
@@ -531,6 +535,8 @@ class EmbeddingProvider(AbstractProvider):
                         if progress_callback:
                             await progress_callback(completed_count, total_count)
                         return
+                    except InvalidEmbeddingResponseError:
+                        raise
                     except Exception as e:
                         if attempt == max_retries - 1:
                             # 最后一次重试失败，记录失败的批次
