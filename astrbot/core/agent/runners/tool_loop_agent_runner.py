@@ -399,21 +399,27 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self,
         request: ProviderRequest,
     ) -> dict[str, T.Any]:
-        modalities = self.provider.provider_config.get("modalities", None)
-        if not modalities:  # Unconfigured (None or empty list) defaults to support all modalities for backward compatibility
-            return await request.assemble_context()
-
-        supports_image = "image" in modalities
-        supports_audio = "audio" in modalities
-        if supports_image and supports_audio:
-            return await request.assemble_context()
-
-        adjusted_request = replace(
-            request,
-            image_urls=request.image_urls if supports_image else [],
-            audio_urls=request.audio_urls if supports_audio else [],
+        config = self.provider.provider_config
+        modalities = config.get("modalities")
+        supports_image = not modalities or "image" in modalities
+        supports_audio = not modalities or "audio" in modalities
+        preserve_mp3 = (
+            config.get("type") == "openai_chat_completion"
+            and config.get("preserve_mp3") is True
         )
-        context = await adjusted_request.assemble_context()
+        adjusted_request = request
+        if not (supports_image and supports_audio):
+            adjusted_request = replace(
+                request,
+                image_urls=request.image_urls if supports_image else [],
+                audio_urls=request.audio_urls if supports_audio else [],
+            )
+        if preserve_mp3 and adjusted_request.audio_urls:
+            context = await adjusted_request.assemble_context(preserve_mp3=True)
+        else:
+            context = await adjusted_request.assemble_context()
+        if adjusted_request is request:
+            return context
         content = context.get("content")
         if isinstance(content, str):
             content_blocks: list[dict[str, T.Any]] = [{"type": "text", "text": content}]

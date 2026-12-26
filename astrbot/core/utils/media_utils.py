@@ -8,6 +8,7 @@ import asyncio
 import base64
 import binascii
 import errno
+import hashlib
 import io
 import math
 import mimetypes
@@ -823,6 +824,67 @@ async def _materialize_media_ref(
         describe_media_ref(media_ref),
     )
     return _LocalMediaFile(path=path, mime_type=_guess_mime_type(path))
+
+
+@dataclass(frozen=True, slots=True)
+class OriginalMP3:
+    """Ephemeral link between an original download and its compatibility WAV."""
+
+    source: Path
+    wav: Path
+    source_digest: bytes
+    wav_digest: bytes
+
+    @classmethod
+    def capture(cls, source: Path, wav: Path) -> "OriginalMP3 | None":
+        """Fingerprint a Telegram download and its decoded compatibility copy.
+
+        Args:
+            source: Local audio file downloaded from the platform.
+            wav: Corresponding normalized WAV used by existing consumers.
+
+        Returns:
+            An event-scoped reference, or None for other formats or read errors.
+        """
+        if source == wav:
+            return None
+        try:
+            with source.open("rb") as stream:
+                if _detect_audio_format_from_header(stream.read(64)) != "mp3":
+                    return None
+                stream.seek(0)
+                source_digest = hashlib.file_digest(stream, "sha256").digest()
+            with wav.open("rb") as stream:
+                wav_digest = hashlib.file_digest(stream, "sha256").digest()
+            return cls(source, wav, source_digest, wav_digest)
+        except OSError:
+            return None
+
+    def resolve(self, current: str) -> ResolvedMediaData | None:
+        """Read and validate the original without reopening it after selection.
+
+        Args:
+            current: Audio reference after plugins have handled the message.
+
+        Returns:
+            Encoded original bytes, or None to resolve the current WAV instead.
+        """
+        if Path(current) != self.wav:
+            return None
+        try:
+            data = self.source.read_bytes()
+            if hashlib.sha256(data).digest() != self.source_digest:
+                return None
+            with self.wav.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").digest() != self.wav_digest:
+                    return None
+        except OSError:
+            return None
+        return ResolvedMediaData(
+            base64_data=base64.b64encode(data).decode("ascii"),
+            mime_type="audio/mpeg",
+            format="mp3",
+        )
 
 
 @dataclass(slots=True, eq=False)
@@ -1692,17 +1754,30 @@ async def resolve_media_ref_to_base64_data(
     *,
     media_type: str,
     strict: bool = False,
+    preserve_mp3: bool = False,
 ) -> ResolvedMediaData | None:
     """Resolve a media reference to base64 data through one shared entrypoint.
 
     This helper keeps provider sources from knowing whether a reference is local,
     HTTP(S), ``base64://``, a data URI, or a legacy bare base64 payload.
+
+    Args:
+        media_ref: Local, remote or inline media reference.
+        media_type: Logical media family to resolve.
+        strict: Propagate recoverable image errors instead of returning None.
+        preserve_mp3: Keep detected MP3 bytes instead of converting to WAV for
+            audio input. Other formats retain their existing handling.
+
+    Returns:
+        Encoded media data, or None for recoverable non-strict failures.
     """
 
     if media_type == "image":
         return await resolve_image_ref_to_base64_data(media_ref, strict=strict)
     if media_type == "audio":
-        return await resolve_audio_ref_to_base64_data(media_ref)
+        return await resolve_audio_ref_to_base64_data(
+            media_ref, preserve_mp3=preserve_mp3
+        )
 
     return await MediaResolver(
         media_ref,

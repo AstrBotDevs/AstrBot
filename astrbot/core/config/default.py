@@ -2411,6 +2411,12 @@ CONFIG_METADATA_2 = {
                         "type": "bool",
                         "hint": "如果为 True，每个排序结果将附带原始文本。默认 False 以减少网络传输。",
                     },
+                    "preserve_mp3": {
+                        "description": "保留原始 MP3",
+                        "type": "bool",
+                        "default": False,
+                        "hint": "仅用于支持 MP3 的对话模型。原始文件可能包含标签和封面，开启前请确认。",
+                    },
                     "modalities": {
                         "description": "模型能力",
                         "type": "list",

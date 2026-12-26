@@ -9,3 +9,9 @@ Open **Config**, select the profile to use, and go to **AI → Model**. Set **Ch
 See [Connecting Model Services](./start.md) for detailed steps.
 
 > Provider connection settings are stored in `provider_sources` in `data/cmd_config.json`; individual model configurations are stored in `provider`.
+
+## Preserve original MP3 (optional)
+
+Under **Providers → Chat Completion**, edit a model in an OpenAI Compatible source (Chat Completions). Enable **Audio** in model capabilities and **Preserve original MP3**, then save. Enable this only if the endpoint accepts `input_audio` with `format: mp3`. The per-model `preserve_mp3` flag is off by default; it does not belong in the extra request body.
+
+For Telegram music attachments, the original MP3 may be sent to the provider and retained in conversation history, including embedded tags and cover art. Disabling the option does not recall previously transmitted files or erase stored history. Existing speech-to-text settings still take precedence. Plugins still receive a WAV. If the source is missing or the WAV was edited, the current WAV is used instead.

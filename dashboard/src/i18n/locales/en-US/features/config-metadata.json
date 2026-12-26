@@ -1565,6 +1565,10 @@
         "description": "Auto-start model if not running",
         "hint": "If the model is not running in Xinference, attempt to start it automatically. Recommended to disable in production."
       },
+      "preserve_mp3": {
+        "description": "Preserve original MP3",
+        "hint": "Only for chat models that accept MP3. The original file may include metadata and cover art."
+      },
       "modalities": {
         "description": "Model capabilities",
         "hint": "Modalities supported by the model. If the model does not support images, uncheck image.",

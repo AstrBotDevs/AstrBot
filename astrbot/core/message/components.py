@@ -60,7 +60,12 @@ else:
 from astrbot.core import file_token_service, logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.io import download_file
-from astrbot.core.utils.media_utils import MediaResolver, file_uri_to_path, is_file_uri
+from astrbot.core.utils.media_utils import (
+    MediaResolver,
+    OriginalMP3,
+    file_uri_to_path,
+    is_file_uri,
+)
 
 
 class ComponentType(str, Enum):
@@ -314,6 +319,7 @@ class Face(BaseMessageComponent):
 
 class Record(BaseMessageComponent):
     type: ComponentType = ComponentType.Record
+    _original_mp3: OriginalMP3 | None = PrivateAttr(default=None)
     file: str | None = ""
     url: str | None = ""
     # Original text content (e.g. TTS source text), used as caption in fallback scenarios

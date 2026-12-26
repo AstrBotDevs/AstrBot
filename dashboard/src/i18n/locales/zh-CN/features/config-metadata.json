@@ -1589,6 +1589,10 @@
         "description": "模型未运行时自动启动",
         "hint": "如果模型当前未在 Xinference 服务中运行，是否尝试自动启动它。在生产环境中建议关闭。"
       },
+      "preserve_mp3": {
+        "description": "保留原始 MP3",
+        "hint": "仅用于支持 MP3 的对话模型。原始文件可能包含标签和封面，开启前请确认。"
+      },
       "modalities": {
         "description": "模型能力",
         "hint": "模型支持的模态及能力。",
