@@ -87,6 +87,26 @@ def test_storage_cleaner_cleanup_truncates_active_log_and_removes_cache(tmp_path
     assert result["status"]["cache"]["size_bytes"] == 0
 
 
+def test_cleanup_respects_literal_configured_log_name(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    active = tmp_path / "shared" / "worker[12].log"
+    rotated = active.with_name("worker[12].2026-03-22.log")
+    unrelated = active.with_name("worker1.2026-03-22.log")
+    for path in (active, rotated, unrelated):
+        _write_bytes(path, 8)
+
+    cleaner = StorageCleaner(
+        {"log_file_enable": True, "log_file_path": str(active)},
+        data_dir=data_dir,
+        temp_dir=data_dir / "temp",
+    )
+    assert cleaner.collect_log_files() == {active, rotated}
+    cleaner.cleanup("logs")
+    assert active.read_bytes() == b""
+    assert not rotated.exists()
+    assert unrelated.read_bytes() == b"x" * 8
+
+
 def test_tool_image_cache_recovers_after_storage_cleanup(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
     temp_dir = data_dir / "temp"
