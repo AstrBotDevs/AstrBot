@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import hashlib
 import inspect
 import json
 import time
@@ -115,6 +116,16 @@ class FollowUpTicket:
     for the current run but is excluded from restored long-term history."""
     consumed: bool = False
     resolved: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+@dataclass(slots=True)
+class ContextUsageSnapshot:
+    """Bind reported usage to a provider, message prefix and tool schema."""
+
+    message_fingerprints: tuple[str, ...]
+    context_tokens: int
+    provider: Provider
+    tool_schema_fingerprint: str | None
 
 
 class _ToolExecutionInterrupted(Exception):
@@ -325,6 +336,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         )
 
         self.provider = provider
+        self.context_usage_snapshot: ContextUsageSnapshot | None = None
         self._primary_provider = provider
         self.fallback_providers: list[Provider] = []
         self._fallback_context_limits: dict[str, int] = {
@@ -1057,6 +1069,69 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             return self._light_tool_set or None
         return tool_set
 
+    def capture_context_usage(self, context_tokens: int) -> ContextUsageSnapshot:
+        """Bind a provider report to the current context before adding new input.
+
+        Args:
+            context_tokens: Reported usage including the assistant response.
+
+        Returns:
+            A snapshot that can be reused while the request prefix still matches.
+        """
+        fingerprints, schema = self._context_usage_fingerprints(
+            self.run_context.messages, self._func_tool_for_provider()
+        )
+        return ContextUsageSnapshot(
+            message_fingerprints=fingerprints,
+            context_tokens=context_tokens,
+            provider=self.provider,
+            tool_schema_fingerprint=schema,
+        )
+
+    def _context_usage_fingerprints(
+        self,
+        messages: list[Message],
+        func_tool: ToolSet | None,
+    ) -> tuple[tuple[str, ...], str | None]:
+        """Build immutable fingerprints for a context-usage snapshot.
+
+        Args:
+            messages: Messages that form the provider request context.
+            func_tool: Tools exposed to the provider for that request.
+
+        Returns:
+            Immutable fingerprints for the messages and tool schema.
+        """
+        json_dump_kwargs = {
+            "default": str,
+            "ensure_ascii": False,
+            "separators": (",", ":"),
+            "sort_keys": True,
+        }
+        message_fingerprints = tuple(
+            hashlib.sha256(
+                json.dumps(message.model_dump(), **json_dump_kwargs).encode()
+            ).hexdigest()
+            for message in messages
+        )
+        tool_schema_fingerprint = None
+        if func_tool is not None:
+            tool_schema_fingerprint = hashlib.sha256(
+                json.dumps(
+                    [
+                        {
+                            "active": tool.active,
+                            "description": tool.description,
+                            "name": tool.name,
+                            "parameters": tool.parameters,
+                        }
+                        for tool in func_tool.tools
+                    ],
+                    **json_dump_kwargs,
+                ).encode()
+            ).hexdigest()
+        return message_fingerprints, tool_schema_fingerprint
+
     def _simple_print_message_role(self, tag: str, messages: list):
         roles = [m.role for m in messages]
         n = len(roles)
@@ -1380,10 +1455,38 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         await self._append_pending_follow_ups()
 
         # Process request-time context before sending it to the provider.
-        token_usage = 0
+        trusted_token_usage = 0
+        snapshot = self.context_usage_snapshot
+        if snapshot:
+            message_fingerprints, tool_schema_fingerprint = (
+                self._context_usage_fingerprints(
+                    self.run_context.messages,
+                    self._func_tool_for_provider(),
+                )
+            )
+            if (
+                snapshot.provider is self.provider
+                and snapshot.tool_schema_fingerprint == tool_schema_fingerprint
+                and len(self.run_context.messages) >= len(snapshot.message_fingerprints)
+                and snapshot.message_fingerprints
+                == message_fingerprints[: len(snapshot.message_fingerprints)]
+            ):
+                # The previous provider prompt includes overhead such as tool schemas.
+                # Only reuse it while the current request preserves that exact prefix.
+                tail_messages = self.run_context.messages[
+                    len(snapshot.message_fingerprints) :
+                ]
+                trusted_token_usage = snapshot.context_tokens + (
+                    self.request_context_manager.token_counter.count_tokens(
+                        tail_messages
+                    )
+                )
+        # Keep the fallback capacity guard separate from compression decisions.
+        token_usage = trusted_token_usage
         prefix = self._usage_prefix_length
         if (
-            self.req.conversation
+            snapshot is None
+            and self.req.conversation
             and (self.req.conversation.token_usage or 0) > 0
             and prefix is not None
             and prefix <= len(self.run_context.messages)
@@ -1401,7 +1504,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         processed_messages = await self._await_or_stop(
             self.request_context_manager.process(
                 self.run_context.messages,
-                trusted_token_usage=token_usage,
+                trusted_token_usage=trusted_token_usage,
             )
         )
         if processed_messages is None:
@@ -1475,6 +1578,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 # Chunk responses have already continued above. A missing usage report
                 # means the latest context occupancy is unknown.
                 self.stats.current_context_tokens = 0
+                self.context_usage_snapshot = None
                 self._usage_prefix_length = None
                 if llm_response.usage:
                     # Usage includes the assistant response about to be appended.
@@ -1527,6 +1631,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 llm_resp.is_truncated or bool(llm_resp.tools_call_errors)
             )
             if self.tool_schema_mode == "skills_like" and not reject_all_stage1:
+                self.context_usage_snapshot = None
                 self._usage_prefix_length = None
                 requery_resp, _ = await self._resolve_tool_exec(llm_resp)
                 if self._is_stop_requested():
@@ -1627,6 +1732,18 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             await self._append_context_messages(
                 [tool_call_message], record_response=True
             )
+
+            if (
+                self._usage_prefix_length is not None
+                and llm_resp.usage
+                and llm_resp.usage.input > 0
+            ):
+                # Reported usage already includes the assistant tool call.
+                self.context_usage_snapshot = self.capture_context_usage(
+                    llm_resp.context_token_usage
+                    if llm_resp.context_token_usage is not None
+                    else llm_resp.usage.total
+                )
 
             tool_call_result_blocks = []
             image_parts: list[ContentPart] = []

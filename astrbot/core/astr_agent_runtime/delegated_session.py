@@ -40,6 +40,8 @@ from astrbot.core.resource_settings import PersonaSelection, resolve_tools, tool
 from astrbot.core.star.star import star_map
 
 if TYPE_CHECKING:
+    from astrbot.core.agent.runners.tool_loop_agent_runner import ContextUsageSnapshot
+
     from .runtime import AstrAgentRuntime
 
 
@@ -100,6 +102,7 @@ class DelegatedAgentSession(NativeAgentSession):
         super().__init__(runtime, conversation.conversation_id, umo)
         self.store = runtime.context._db.conversation_store
         self.conversation = conversation
+        self._usage_snapshot: ContextUsageSnapshot | None = None
 
     @classmethod
     async def open(
@@ -242,6 +245,12 @@ class DelegatedAgentSession(NativeAgentSession):
         )
         conversation.messages = load_messages(history)
         conversation.token_usage = token_usage or 0
+        # A restored token count alone cannot prove that the request still matches.
+        self._usage_snapshot = (
+            self._runner.capture_context_usage(token_usage)
+            if self._runner is not None and token_usage and token_usage > 0
+            else None
+        )
 
     def _build_config(self, turn: AgentTurn) -> MainAgentBuildConfig:
         """Apply the immutable native configuration snapshot to this turn.
@@ -430,7 +439,7 @@ class DelegatedAgentSession(NativeAgentSession):
         runner = await create_native_runner(
             caller.context, provider, req, build_config, context
         )
-        # The previous usage report covers only the system prompt and prior history.
+        runner.context_usage_snapshot = self._usage_snapshot
         runner.run_context.messages.append(user_message)
         return MainAgentBuildResult(
             agent_runner=runner, provider_request=req, provider=provider
