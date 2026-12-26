@@ -48,6 +48,9 @@ class DiscordViewComponent(BaseMessageComponent):
 
 
 class DiscordPlatformEvent(AstrMessageEvent):
+    # py-cord rejects a message with more than 10 files or 10 embeds.
+    MAX_ATTACHMENTS_PER_MESSAGE = 10
+
     def __init__(
         self,
         message_str: str,
@@ -91,11 +94,26 @@ class DiscordPlatformEvent(AstrMessageEvent):
             logger.debug("[Discord] 尝试发送空消息，已忽略。")
             return
 
+        # Content, view and reference go on the first message; files and embeds
+        # are spread over follow-up messages, ten per message.
+        files = kwargs.pop("files", [])
+        embeds = kwargs.pop("embeds", [])
+        size = self.MAX_ATTACHMENTS_PER_MESSAGE
+        batches = []
+        for start in range(0, max(len(files), len(embeds), 1), size):
+            batch = dict(kwargs) if start == 0 else {}
+            if files[start : start + size]:
+                batch["files"] = files[start : start + size]
+            if embeds[start : start + size]:
+                batch["embeds"] = embeds[start : start + size]
+            batches.append(batch)
+
         # 根据上下文执行发送/回复操作
         try:
             # -- 斜杠指令/交互上下文 --
             if self.interaction_followup_webhook:
-                await self.interaction_followup_webhook.send(**kwargs)
+                for batch in batches:
+                    await self.interaction_followup_webhook.send(**batch)
 
             # -- 常规消息上下文 --
             else:
@@ -105,7 +123,8 @@ class DiscordPlatformEvent(AstrMessageEvent):
                 if not isinstance(channel, discord.abc.Messageable):
                     logger.error(f"[Discord] 频道 {channel.id} 不是可发送消息的类型")
                     return
-                await channel.send(**kwargs)
+                for batch in batches:
+                    await channel.send(**batch)
 
         except Exception as e:
             logger.error(f"[Discord] 发送消息时发生未知错误: {e}", exc_info=True)
