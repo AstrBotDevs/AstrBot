@@ -27,6 +27,8 @@ from ...register import register_platform_adapter
 from .client import MattermostClient
 from .mattermost_event import MattermostMessageEvent
 
+_USER_MENTION = re.compile(r"(?<![\w.@/`\\-])@([\w.-]{1,64})(?![\w.@-])", re.ASCII)
+
 
 @register_platform_adapter(
     "mattermost",
@@ -62,7 +64,6 @@ class MattermostPlatformAdapter(Platform):
         )
         self.bot_self_id = ""
         self.bot_username = ""
-        self._mention_pattern: re.Pattern[str] | None = None
         self._running = True
         self._seen_post_ids: dict[str, float] = {}
         self._seen_post_queue: deque[tuple[str, float]] = deque()
@@ -83,7 +84,6 @@ class MattermostPlatformAdapter(Platform):
         me = await self.client.get_me()
         self.bot_self_id = str(me.get("id", ""))
         self.bot_username = str(me.get("username", ""))
-        self._mention_pattern = self._build_mention_pattern(self.bot_username)
         if not self.bot_self_id:
             raise RuntimeError("Mattermost auth succeeded but returned empty user id")
 
@@ -235,7 +235,9 @@ class MattermostPlatformAdapter(Platform):
         abm.message_id = str(post.get("id") or channel_id)
         abm.raw_message = post
         abm.timestamp = self._parse_timestamp(post.get("create_at"))
-        abm.message = self._parse_text_components(message_text)
+        abm.message = self._parse_text_components(
+            message_text, include_others=channel_type != "D"
+        )
 
         if channel_type == "D":
             abm.type = MessageType.FRIEND_MESSAGE
@@ -371,7 +373,9 @@ class MattermostPlatformAdapter(Platform):
         )
         return {}
 
-    def _parse_text_components(self, message_text: str) -> list[Any]:
+    def _parse_text_components(
+        self, message_text: str, *, include_others: bool
+    ) -> list[Any]:
         if not message_text:
             return []
 
@@ -379,34 +383,32 @@ class MattermostPlatformAdapter(Platform):
         if not self.bot_username:
             return [Plain(message_text)]
 
-        mention_pattern = self._mention_pattern
-        if mention_pattern is None:
-            mention_pattern = self._build_mention_pattern(self.bot_username)
-            if mention_pattern is None:
-                return [Plain(message_text)]
+        bot_name = self.bot_username.lower()
         last_end = 0
 
-        for match in mention_pattern.finditer(message_text):
+        for match in _USER_MENTION.finditer(message_text):
+            name = match[1].rstrip(".")
+            username = name.lower()
+            if username == bot_name:
+                mention = At(qq=self.bot_self_id, name=self.bot_username)
+            elif (
+                include_others
+                and username
+                and username not in {"all", "channel", "here"}
+            ):
+                # Keep handles distinct from Mattermost user IDs used for wake-ups.
+                mention = At(qq=f"@{username}", name=name)
+            else:
+                continue
             if match.start() > last_end:
                 components.append(Plain(message_text[last_end : match.start()]))
-            components.append(At(qq=self.bot_self_id, name=self.bot_username))
-            last_end = match.end()
+            components.append(mention)
+            last_end = match.start(1) + len(name)
 
         if last_end < len(message_text):
             components.append(Plain(message_text[last_end:]))
 
-        if not components:
-            components.append(Plain(message_text))
         return components
-
-    @staticmethod
-    def _build_mention_pattern(bot_username: str) -> re.Pattern[str] | None:
-        if not bot_username:
-            return None
-        return re.compile(
-            rf"(?<![A-Za-z0-9_.-])@{re.escape(bot_username)}(?![A-Za-z0-9_.-])",
-            flags=re.IGNORECASE,
-        )
 
     @staticmethod
     def _build_message_str(
