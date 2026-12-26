@@ -268,39 +268,48 @@ class RespondStage(Stage):
                 """
                 nonlocal outline_bytes, outline_truncated
                 iterator = stream.__aiter__()
-                while True:
-                    # Tool/plugin sends during generation are independent responses.
-                    generation_token = streaming_response_event.set(None)
-                    try:
-                        chain = await iterator.__anext__()
-                    except StopAsyncIteration:
-                        break
-                    finally:
-                        streaming_response_event.reset(generation_token)
-                    if chain.type not in {
-                        "break",
-                        "reasoning",
-                        "audio_chunk",
-                        "tool_call",
-                        "agent_stats",
-                    }:
-                        fragment = event._outline_chain(chain.chain)
-                        remaining = 4096 - outline_bytes
-                        if remaining >= 16:
-                            preview = bounded_text(fragment, remaining)
-                            stream_outline.append(preview)
-                            outline_bytes += len(preview.encode())
-                            outline_truncated |= preview != fragment
-                        elif fragment:
-                            outline_truncated = True
-                    yield chain
+                try:
+                    while True:
+                        # Tool/plugin sends during generation are independent responses.
+                        generation_token = streaming_response_event.set(None)
+                        try:
+                            chain = await iterator.__anext__()
+                        except StopAsyncIteration:
+                            break
+                        finally:
+                            streaming_response_event.reset(generation_token)
+                        if chain.type not in {
+                            "break",
+                            "reasoning",
+                            "audio_chunk",
+                            "tool_call",
+                            "agent_stats",
+                        }:
+                            fragment = event._outline_chain(chain.chain)
+                            remaining = 4096 - outline_bytes
+                            if remaining >= 16:
+                                preview = bounded_text(fragment, remaining)
+                                stream_outline.append(preview)
+                                outline_bytes += len(preview.encode())
+                                outline_truncated |= preview != fragment
+                            elif fragment:
+                                outline_truncated = True
+                        yield chain
+                finally:
+                    aclose = getattr(iterator, "aclose", None)
+                    if aclose is not None:
+                        await aclose()
 
             # Adapter chunks and protocol closing frames share one final trace.
             stream_token = streaming_response_event.set(event)
+            traced = traced_stream()
             try:
-                await event.send_streaming(traced_stream(), realtime_segmenting)
+                await event.send_streaming(traced, realtime_segmenting)
             finally:
-                streaming_response_event.reset(stream_token)
+                try:
+                    await traced.aclose()
+                finally:
+                    streaming_response_event.reset(stream_token)
             outline = "".join(stream_outline)
             if outline.strip():
                 event.trace.record(

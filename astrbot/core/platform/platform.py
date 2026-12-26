@@ -2,7 +2,7 @@ import abc
 import asyncio
 import uuid
 from asyncio import Queue
-from collections.abc import Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -10,6 +10,7 @@ from typing import Any
 
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.utils.metrics import Metric
+from astrbot.core.utils.webhook_utils import WebhookConfig
 
 from .astr_message_event import AstrMessageEvent
 from .astrbot_message import AstrBotMessage
@@ -36,6 +37,9 @@ class PlatformError:
 
 
 class Platform(abc.ABC):
+    webhook_config: WebhookConfig = WebhookConfig()
+    """Read-only callback settings populated before the adapter runs."""
+
     def __init__(self, config: dict, event_queue: Queue) -> None:
         super().__init__()
         # 平台配置
@@ -186,3 +190,13 @@ class Platform(abc.ABC):
             NotImplementedError: 平台未实现统一 Webhook 模式
         """
         raise NotImplementedError(f"平台 {self.meta().name} 未实现统一 Webhook 模式")
+
+
+class StatefulPlatform[State: Mapping[str, object]](Platform):
+    """Adapter that saves a typed subset of its configuration across restarts."""
+
+    persist_state: Callable[[State], Awaitable[bool]] | None = None
+
+    def __init__(self, config: dict, event_queue: Queue) -> None:
+        # Only the manager may write back to the live configuration after a reload.
+        super().__init__(config.copy(), event_queue)

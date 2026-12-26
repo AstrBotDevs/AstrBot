@@ -26,7 +26,7 @@ async def test_direct_plugin_chat_counts_each_attempt_and_keeps_historical_token
     monkeypatch.setattr(chat_request, "db_helper", temp_db)
     monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
     monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
-    service = StatService(temp_db, MagicMock(), {})
+    service = StatService(temp_db, MagicMock(), {}, demo_mode=False)
     assert (await service.get_provider_token_stats(1))["range_cache_hit_rate"] is None
     with pytest.warns(DeprecationWarning, match="insert_provider_stat"):
         await temp_db.insert_provider_stat(

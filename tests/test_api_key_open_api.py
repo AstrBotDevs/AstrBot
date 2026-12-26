@@ -8,9 +8,9 @@ import pytest
 import pytest_asyncio
 from werkzeug.datastructures import FileStorage
 
-from astrbot.core import LogBroker
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db.sqlite import SQLiteDatabase
+from astrbot.core.log import LogBroker
 from astrbot.core.utils.auth_password import (
     hash_dashboard_password,
     hash_md5_dashboard_password,
@@ -47,8 +47,7 @@ async def core_lifecycle_td(tmp_path_factory, dashboard_test_config):
     tmp_db_path = tmp_path_factory.mktemp("data") / "test_data_api_key.db"
     db = SQLiteDatabase(str(tmp_db_path))
     log_broker = LogBroker()
-    core_lifecycle = AstrBotCoreLifecycle(log_broker, db)
-    core_lifecycle.astrbot_config = dashboard_test_config
+    core_lifecycle = AstrBotCoreLifecycle(log_broker, db, dashboard_test_config)
     await core_lifecycle.initialize()
     core_lifecycle.astrbot_config["admins_id"] = ["api-key-test-admin"]
     generated_password = getattr(
@@ -909,9 +908,7 @@ async def test_open_api_key_scope_normalization(
     )
     orphan_chat_admin_data = await orphan_chat_admin_res.get_json()
     assert orphan_chat_admin_data["status"] == "error"
-    assert orphan_chat_admin_data["message"] == (
-        "chat:admin requires the chat scope"
-    )
+    assert orphan_chat_admin_data["message"] == ("chat:admin requires the chat scope")
 
 
 @pytest.mark.asyncio
@@ -1008,3 +1005,71 @@ async def test_file_scope_is_available_for_developer_api_key(
     assert upload_data["data"]["filename"] == "api-key-upload.txt"
     assert upload_data["data"]["type"] == "file"
     assert upload_data["data"]["attachment_id"]
+
+
+@pytest.mark.asyncio
+async def test_config_endpoints_redact_and_protect_dashboard_credentials(
+    app: FastAPIAppAdapter,
+    authenticated_header: dict,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+):
+    client = app.test_client()
+    api_key, _ = await _create_api_key(
+        app,
+        authenticated_header,
+        scopes=["config", "config:edit_admin"],
+        name_prefix="cfg",
+    )
+    h_api = {"X-API-Key": api_key}
+    cfg_store = core_lifecycle_td.astrbot_config
+    saved_dash = copy.deepcopy(cfg_store["dashboard"])
+    saved_level = cfg_store.get("log_level", "INFO")
+    cfg_store["dashboard"]["totp"] = {
+        "enable": True,
+        "secret": "JBSWY3DPEHPK3PXP",
+        "recovery_code_hash": "pbkdf2_sha256$1$aa$bb",
+    }
+    expected = copy.deepcopy(cfg_store["dashboard"])
+
+    async def get_cfg(path: str, headers: dict) -> dict:
+        res = await client.get(path, headers=headers)
+        return (await res.get_json())["data"]["config"]
+
+    try:
+        for path in (
+            "/api/v1/system-config",
+            "/api/v1/system-config/schema",
+            "/api/v1/system-config/runtime",
+            "/api/v1/config-profiles/default",
+        ):
+            dash = (await get_cfg(path, h_api))["dashboard"]
+            assert not any(
+                dash[k] for k in ("jwt_secret", "password", "pbkdf2_password")
+            )
+            assert not any(dash["totp"][k] for k in ("secret", "recovery_code_hash"))
+
+        jwt_cfg = await get_cfg("/api/v1/system-config", authenticated_header)
+        assert jwt_cfg["dashboard"]["jwt_secret"] == ""
+        assert jwt_cfg["dashboard"]["totp"]["secret"] == "JBSWY3DPEHPK3PXP"
+
+        api_cfg = await get_cfg("/api/v1/system-config", h_api)
+        api_cfg["log_level"] = "DEBUG"
+        res = await client.put("/api/v1/system-config", json=api_cfg, headers=h_api)
+        assert res.status_code == 200
+        assert cfg_store["dashboard"] == expected
+
+        bad_cfg = copy.deepcopy(api_cfg)
+        bad_cfg["dashboard"]["host"] = "127.0.0.1"
+        res = await client.put("/api/v1/system-config", json=bad_cfg, headers=h_api)
+        assert res.status_code == 403
+
+        jwt_cfg["dashboard"].update(jwt_secret="x", pbkdf2_password="x", username="x")
+        res = await client.put(
+            "/api/v1/system-config", json=jwt_cfg, headers=authenticated_header
+        )
+        assert res.status_code == 200
+        assert cfg_store["dashboard"] == expected
+    finally:
+        cfg_store["dashboard"] = saved_dash
+        cfg_store["log_level"] = saved_level
+        cfg_store.save_config()

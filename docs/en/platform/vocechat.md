@@ -25,11 +25,11 @@ Enable the adapter in the configuration dialog.
 
 - `vocechat_server_url` (required): full VoceChat server URL, e.g. `http://localhost:3009` or `https://your.vocechat.domain` (no trailing `/`).
 - `api_key` (required): API key generated for the bot account in VoceChat.
-- `webhook_path` (recommended default/custom): webhook path used by AstrBot to receive VoceChat messages, e.g. `/vocechat_webhook`.
+- `webhook_path` (recommended default/custom): webhook path used by AstrBot to receive VoceChat messages, e.g. `/vocechat_webhook`. The Webhook URL to configure in VoceChat bot settings is `http://<your-reachable-AstrBot-address>:<webhook_port><webhook_path>`.
 - `webhook_listen_host` (usually `0.0.0.0`): listen host for AstrBot webhook server.
 - `webhook_port` (required): listen port for AstrBot webhook server, e.g. `8080`.
-- `get_user_nickname_from_api` (boolean, default `true`): fetch nickname via VoceChat API.
-- `send_plain_as_markdown` (boolean, default `false`): send plain text in markdown format.
+- `get_user_nickname_from_api` (boolean, default `true`): fetch nickname via VoceChat API; when `false`, `VoceChatUser_UID` is used as the default nickname.
+- `send_plain_as_markdown` (boolean, default `false`): send plain text in markdown format (this may affect how some plain text renders, so keeping `false` is usually recommended unless needed).
 - `default_bot_self_uid` (required): UID of your VoceChat bot account.
 
 After configuration, click Save and test in VoceChat.
