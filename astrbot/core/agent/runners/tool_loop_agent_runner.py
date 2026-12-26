@@ -797,6 +797,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         if include_model:
             # For primary provider we keep explicit model selection if provided.
             payload["model"] = self.req.model
+            if self.req.reasoning_effort:
+                payload["extra_body"] = {"reasoning_effort": self.req.reasoning_effort}
         async with aclosing(
             self._recorded_responses(
                 payload, contexts=self.run_context.messages, streaming=self.streaming
@@ -2341,17 +2343,22 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 is_primary = self.provider is self._primary_provider
                 requery_model = self.req.model if is_primary else None
                 contexts = self._build_tool_requery_context(tool_names)
+                requery_payload: dict[str, T.Any] = {
+                    "func_tool": param_subset,
+                    "model": requery_model,
+                    "session_id": self.req.session_id,
+                    "extra_user_content_parts": self.req.extra_user_content_parts,
+                    # tool_choice="required",
+                    "abort_signal": self._abort_signal,
+                    "request_max_retries": self.request_max_retries,
+                }
+                if is_primary and self.req.reasoning_effort:
+                    requery_payload["extra_body"] = {
+                        "reasoning_effort": self.req.reasoning_effort
+                    }
                 requery_resp = None
                 async for recorded in self._recorded_responses(
-                    {
-                        "func_tool": param_subset,
-                        "model": requery_model,
-                        "session_id": self.req.session_id,
-                        "extra_user_content_parts": self.req.extra_user_content_parts,
-                        # tool_choice="required",
-                        "abort_signal": self._abort_signal,
-                        "request_max_retries": self.request_max_retries,
-                    },
+                    requery_payload.copy(),
                     contexts=contexts,
                     streaming=False,
                 ):
@@ -2376,15 +2383,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     )
                     repair_resp = None
                     async for recorded in self._recorded_responses(
-                        {
-                            "func_tool": param_subset,
-                            "model": requery_model,
-                            "session_id": self.req.session_id,
-                            "extra_user_content_parts": self.req.extra_user_content_parts,
-                            # tool_choice="required",
-                            "abort_signal": self._abort_signal,
-                            "request_max_retries": self.request_max_retries,
-                        },
+                        requery_payload.copy(),
                         contexts=repair_contexts,
                         streaming=False,
                     ):

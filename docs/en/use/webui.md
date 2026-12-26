@@ -114,6 +114,7 @@ ChatUI supports these common workflows:
 - On desktop, drag the sidebar's right edge to resize it (200–480 px); double-click the edge to restore the default width. The width is saved in the current browser and cannot be changed while the sidebar is collapsed to the rail.
 - Create, rename, and delete conversations, and switch previous conversations from the sidebar; you can also rename the current conversation in place by double-clicking its title in the middle of the header (or focusing the title and pressing Enter or F2).
 - Select the config profile, model provider, and model on the chat page; if per-session model separation is enabled, you can also pick a model just for the current conversation. The model settings page groups models by Conversation, Speech to Text, and Text to Speech.
+- Adjust reasoning effort in the chat input for supported models (or choose **Provider default**). This control is hidden when **Disable thinking mode** is enabled for the selected Ollama provider.
 - Send text, images, files, and voice input (either transcribe voice into an editable draft or send a voice message directly); uploaded attachments show previews and detect common file types automatically.
 - Expand the inline run bar on a message to view model thinking, tool calls, and intermediate replies, along with knowledge-base or web-search sources, per-message token and latency stats, and helpful error cards.
 - Copy or regenerate existing replies, including regenerating with another model.
