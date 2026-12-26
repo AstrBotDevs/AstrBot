@@ -78,9 +78,10 @@ class ResultDecorateStage(Stage):
             "segmented_reply"
         ].get("split_mode", "regex")
         self.regex = ctx.astrbot_config["platform_settings"]["segmented_reply"]["regex"]
-        self.split_words = ctx.astrbot_config["platform_settings"][
+        raw_split_words = ctx.astrbot_config["platform_settings"][
             "segmented_reply"
         ].get("split_words", ["。", "？", "！", "~", "…"])
+        self.split_words = [word for word in (raw_split_words or []) if word]
         if self.split_words:
             escaped_words = sorted(
                 [re.escape(word) for word in self.split_words], key=len, reverse=True
@@ -120,10 +121,9 @@ class ResultDecorateStage(Stage):
                 content = seg[0]
                 if not isinstance(content, str):
                     continue
-                for word in self.split_words:
-                    if content.endswith(word):
-                        content = content[: -len(word)]
-                        break
+                matched_delimiter = seg[1]
+                if matched_delimiter and content.endswith(matched_delimiter):
+                    content = content[: -len(matched_delimiter)]
                 if content.strip():
                     result.append(content)
             elif seg and seg.strip():
