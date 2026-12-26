@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -8,6 +8,7 @@ from astrbot.core.pipeline.content_safety_check.stage import ContentSafetyCheckS
 from astrbot.core.pipeline.content_safety_check.strategies.strategy import (
     StrategySelector,
 )
+from astrbot.core.pipeline.scheduler import PipelineScheduler
 
 
 @pytest.mark.asyncio
@@ -21,8 +22,7 @@ async def test_content_safety_checks_combined_message_text_once():
     stage = ContentSafetyCheckStage()
     stage.strategy_selector = SimpleNamespace(check=Mock(return_value=(True, "")))
 
-    async for _ in stage.process(event):
-        pass
+    await stage.process(event)
 
     stage.strategy_selector.check.assert_called_once_with(
         "current message\nquoted message"
@@ -88,7 +88,40 @@ async def test_content_safety_checks_quoted_text_only_for_inbound_messages(
         }
     )
 
-    async for _ in stage.process(event, check_text=check_text):
-        pass
+    if check_text is None:
+        await stage.process(event)
+    else:
+        async for _ in stage.process_response(event, check_text):
+            pass
 
     assert stopped is expected_stopped
+
+
+@pytest.mark.asyncio
+async def test_blocked_input_is_refused_without_reaching_later_stages():
+    stopped = False
+
+    def stop_event() -> None:
+        nonlocal stopped
+        stopped = True
+
+    event = SimpleNamespace(
+        is_at_or_wake_command=True,
+        get_message_str=lambda: "blocked input",
+        get_messages=lambda: [],
+        set_result=Mock(),
+        stop_event=stop_event,
+        is_stopped=lambda: stopped,
+        send=AsyncMock(),
+    )
+    stage = ContentSafetyCheckStage()
+    stage.strategy_selector = SimpleNamespace(check=Mock(return_value=(False, "")))
+    downstream = SimpleNamespace(process=AsyncMock())
+    scheduler = PipelineScheduler(Mock())
+    scheduler.stages = [stage, downstream]
+
+    await scheduler._process_stages(event)
+
+    downstream.process.assert_not_called()
+    event.send.assert_awaited_once()
+    assert stopped

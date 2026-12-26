@@ -196,9 +196,8 @@ class ResultDecorateStage(Stage):
                     text += comp.text
 
             if isinstance(self.content_safe_check_stage, ContentSafetyCheckStage):
-                async for _ in self.content_safe_check_stage.process(
-                    event,
-                    check_text=text,
+                async for _ in self.content_safe_check_stage.process_response(
+                    event, text
                 ):
                     yield
 
