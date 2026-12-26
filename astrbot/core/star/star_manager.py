@@ -1864,21 +1864,49 @@ class PluginManager:
                                     and ft.handler_module_path == metadata.module_path
                                 )
                             ):
-                                raw_handler = (
-                                    ft.handler.func
-                                    if isinstance(ft.handler, functools.partial)
-                                    else ft.handler
-                                )
+                                handler = ft.handler
                                 ft.handler_module_path = metadata.module_path
-                                ft.handler = raw_handler
-                                if (
-                                    not plugin_disabled
-                                    and metadata.star_cls is not None
-                                ):
-                                    ft.handler = functools.partial(
-                                        raw_handler,
-                                        metadata.star_cls,
+                                if isinstance(handler, functools.partial):
+                                    is_star_binding = (
+                                        bool(handler.args)
+                                        and metadata.star_cls_type is not None
+                                        and isinstance(
+                                            handler.args[0], metadata.star_cls_type
+                                        )
                                     )
+                                    if is_star_binding:
+                                        raw_handler = handler.func
+                                        preset_args = handler.args[1:]
+                                        preset_kwargs = handler.keywords or {}
+                                        if (
+                                            not plugin_disabled
+                                            and metadata.star_cls is not None
+                                        ):
+                                            ft.handler = functools.partial(
+                                                raw_handler,
+                                                metadata.star_cls,
+                                                *preset_args,
+                                                **preset_kwargs,
+                                            )
+                                        elif preset_args or preset_kwargs:
+                                            ft.handler = functools.partial(
+                                                raw_handler,
+                                                *preset_args,
+                                                **preset_kwargs,
+                                            )
+                                        else:
+                                            ft.handler = raw_handler
+                                else:
+                                    raw_handler = handler
+                                    ft.handler = raw_handler
+                                    if (
+                                        not plugin_disabled
+                                        and metadata.star_cls is not None
+                                    ):
+                                        ft.handler = functools.partial(
+                                            raw_handler,
+                                            metadata.star_cls,
+                                        )
                             if self._is_plugin_llm_tool(ft, metadata.module_path):
                                 ft.active = (
                                     not plugin_disabled
