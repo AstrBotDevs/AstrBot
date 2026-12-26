@@ -41,6 +41,7 @@ from astrbot.core.star.star import star_map
 
 if TYPE_CHECKING:
     from .runtime import AstrAgentRuntime
+    from .subagents.store import AgentScope
 
 
 async def native_user_message(
@@ -95,9 +96,13 @@ class DelegatedAgentSession(NativeAgentSession):
     is_main = False
 
     def __init__(
-        self, runtime: AstrAgentRuntime, conversation: NativeConversation, umo: str
+        self,
+        runtime: AstrAgentRuntime,
+        conversation: NativeConversation,
+        scope: AgentScope,
     ) -> None:
-        super().__init__(runtime, conversation.conversation_id, umo)
+        super().__init__(runtime, conversation.conversation_id, scope.umo)
+        self.scope = scope
         self.store = runtime.context._db.conversation_store
         self.conversation = conversation
 
@@ -127,7 +132,7 @@ class DelegatedAgentSession(NativeAgentSession):
             ValueError: If ownership or the requested configuration is invalid.
         """
         caller = input.caller
-        if caller is None or caller.scope.umo != umo:
+        if caller is None or input.owner_scope.umo != umo:
             raise ValueError("A delegated session requires an owning caller")
         store = runtime.context._db.conversation_store
         overrides = options.get("config", {})
@@ -135,7 +140,11 @@ class DelegatedAgentSession(NativeAgentSession):
         token_usage = 0
         if session_id is not None:
             agent = runtime.subagents.store.find_native_conversation(umo, session_id)
-            loaded = await store.read_for_execution(session_id) if agent else None
+            loaded = (
+                await store.read_for_execution(session_id)
+                if agent and agent.scope == caller.scope
+                else None
+            )
             if agent is None or loaded is None or loaded[0].user_id != umo:
                 raise ValueError(
                     f"Native agent conversation not found or inaccessible: {session_id}"
@@ -216,7 +225,7 @@ class DelegatedAgentSession(NativeAgentSession):
                 ]
             ),
         )
-        return cls(runtime, conversation, umo)
+        return cls(runtime, conversation, caller.scope)
 
     async def _commit_history(
         self, history: list[dict], token_usage: int | None
@@ -283,7 +292,7 @@ class DelegatedAgentSession(NativeAgentSession):
             not isinstance(request, DelegatedAgentInput)
             or request.caller is None
             or request.content is None
-            or request.caller.scope.umo != self.umo
+            or request.owner_scope != self.scope
         ):
             raise ValueError("Delegated native input requires an owning caller")
         caller = request.caller

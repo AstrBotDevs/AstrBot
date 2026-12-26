@@ -14,6 +14,7 @@ from astrbot.core.agent.runtime import (
     AgentPermissions,
     AgentRuntime,
     AgentSessionRef,
+    PrincipalType,
 )
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.message_session import MessageSession
@@ -265,6 +266,7 @@ class AgentResultDelivery:
             agent_session=parent,
             source="plugin",
             source_id="subagent",
+            principal=scope.principal,
         )
         event.set_extra(
             "_subagent_wakeup",
@@ -290,13 +292,18 @@ class AgentResultDelivery:
             from astrbot.core.platform.astrbot_message import Group
 
             event.message_obj.group = Group(group_id=agent.owner["group_id"])
-        config = context.get_config(umo=scope.umo)
-        if (
-            caller.event.role == "admin"
-            and caller.event.get_extra("_api_key_allow_admin_role") is not False
+        if scope.principal and scope.principal.type == PrincipalType.PLUGIN:
+            return event
+        was_admin = (
+            (
+                caller.agent_context.permissions
+                or AgentPermissions.from_event(caller.event)
+            ).is_admin
             if caller
             else agent.owner.get("was_admin")
-        ) and event.get_sender_id() in [
+        )
+        config = context.get_config(umo=scope.umo)
+        if was_admin and event.get_sender_id() in [
             str(item) for item in config.get("admins_id", [])
         ]:
             event.role = "admin"

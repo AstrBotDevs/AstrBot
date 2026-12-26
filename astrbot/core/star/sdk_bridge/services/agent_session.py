@@ -18,13 +18,13 @@ from astrbot_plugin.events import UMO, MessageType
 from astrbot.core.agent import input as core_input
 from astrbot.core.agent.events import OutputReady
 from astrbot.core.agent.output import InlineMedia, PathMedia, URLMedia
-from astrbot.core.platform.astr_message_event import current_message_event
+from astrbot.core.agent.runtime import AgentPermissions
 
 from ..convert import to_umo_string
 from .assets import _MAX_ASSET_BYTES
 
 if TYPE_CHECKING:
-    from astrbot.core.agent.runtime import InputReceipt
+    from astrbot.core.agent.runtime import InputReceipt, Principal
     from astrbot.core.agent_service import AgentRun
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.star.context import Context
@@ -54,10 +54,12 @@ class AgentSessionService:
         context: Context,
         assets: AssetStore,
         sources: Mapping[str, AstrMessageEvent],
+        principal: Principal,
     ) -> None:
         self._context = context
         self._assets = assets
         self._sources = sources
+        self._permissions = AgentPermissions(principal=principal)
         self._runs: dict[str, _RunState] = {}
         self._admission = asyncio.Lock()
 
@@ -278,19 +280,17 @@ class AgentSessionService:
                             and source.unified_msg_origin != target
                         ):
                             raise ValueError("source event belongs to another UMO")
-                        # Only a Host-issued event reference can attach caller identity.
-                        ambient = current_message_event.set(None)
-                        try:
-                            run = await self._context.agent.run_turn(
-                                umo=target,
-                                input_message=content,
-                                send_to_user=True if delivery is None else delivery,
-                                source_event=source,
-                                conversation_id=payload.get("session_id"),
-                                metadata=metadata,
-                            )
-                        finally:
-                            current_message_event.reset(ambient)
+                        # Only the Host supplies authority. The token identifies
+                        # the triggering message, never the resource owner.
+                        run = await self._context.agent._run_turn(
+                            umo=target,
+                            input_message=content,
+                            send_to_user=True if delivery is None else delivery,
+                            source_event=source,
+                            conversation_id=payload.get("session_id"),
+                            metadata=metadata,
+                            permissions=self._permissions,
+                        )
                     else:
                         parent = self._runs.get(payload.get("run_id"))
                         if parent is None:

@@ -386,6 +386,53 @@ async def test_queued_metadata_is_isolated_and_follow_up_starts_empty(sdk, monke
 
 
 @pytest.mark.asyncio
+async def test_bridge_turns_never_inherit_admin_permissions(sdk):
+    """Keep SDK turns and their follow-ups separate from in-process authority."""
+    from astrbot_plugin import agents
+    from astrbot_plugin.events import UMO, MessageType
+
+    from astrbot.core.agent.runtime import AgentPermissions, Principal, PrincipalType
+    from astrbot.core.star.sdk_bridge.services.agent_session import AgentSessionService
+
+    observed = []
+
+    async def respond(**kwargs):
+        observed.append(AgentPermissions.from_event(current_message_event.get()))
+        return LLMResponse(role="assistant", completion_text="Done")
+
+    sdk.provider.text_chat.side_effect = respond
+    sdk.event.role = "admin"
+    plugin = Principal(PrincipalType.PLUGIN, "test/weather")
+    bridge = AgentSessionService(sdk.context, None, {"active": sdk.event}, plugin)
+    content = [agents.PlainInput("Work")]
+    payload = dict(
+        umo=UMO("test", MessageType.PRIVATE, "alice"),
+        input_message=content,
+        send_to_user=False,
+    )
+    with event_context(sdk.event):
+        first = await bridge.handle(
+            "run_turn_from_event", {**payload, "source_event_id": "active"}
+        )
+        follow = await bridge.handle(
+            "follow_up", {"run_id": first, "input_message": content}
+        )
+        background = await bridge.handle("run_turn", payload)
+        for run_id in (first, follow, background):
+            await bridge.handle("result", {"run_id": run_id})
+        direct = await sdk.context.agent.run_turn(
+            umo=sdk.event.unified_msg_origin,
+            source_event=sdk.event,
+            input_message=[PlainInput(text="Direct")],
+            send_to_user=False,
+        )
+        await direct.result()
+    assert observed[:3] == [AgentPermissions(principal=plugin)] * 3
+    assert observed[3].is_admin
+    assert observed[3].principal == Principal(PrincipalType.USER, "alice")
+
+
+@pytest.mark.asyncio
 async def test_source_permissions_and_shutdown_cancellation(sdk):
     """Inherit trusted caller identity and stop active SDK work on shutdown."""
     entered = asyncio.Event()

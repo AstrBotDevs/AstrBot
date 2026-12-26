@@ -16,7 +16,13 @@ from astrbot.core.agent.events import (
     TurnResult,
 )
 from astrbot.core.agent.output import PlainOutput
-from astrbot.core.agent.runtime import InputReceipt, SessionState
+from astrbot.core.agent.runtime import (
+    AgentPermissions,
+    InputReceipt,
+    Principal,
+    PrincipalType,
+    SessionState,
+)
 from astrbot.core.agent_service import AgentSessionStatus
 from astrbot.core.message import components, interactive_ui
 from astrbot.core.pipeline.context_utils import call_handler
@@ -173,7 +179,7 @@ async def test_models_over_native_bridge(native_bridge):
         steer=AsyncMock(return_value=pending),
         follow_up=AsyncMock(return_value=following),
     )
-    bridge.context.agent.run_turn = AsyncMock(return_value=run)
+    bridge.context.agent._run_turn = AsyncMock(return_value=run)
     try:
         await bridge.start()
         for name, expected in (
@@ -183,11 +189,16 @@ async def test_models_over_native_bridge(native_bridge):
             ("locale", "en-US"),
         ):
             event = core_event(name)
+            event.role = "admin"
             await bridge.invoke(name, event)
             assert event.get_result().chain[0].text == expected
             if name in {"run", "run_from_event"}:
-                params = bridge.context.agent.run_turn.await_args.kwargs
+                params = bridge.context.agent._run_turn.await_args.kwargs
                 assert params["source_event"] is event
+                assert params["permissions"] == AgentPermissions(
+                    principal=Principal(PrincipalType.PLUGIN, bridge.plugin_id)
+                )
+                assert event.role == "admin"
                 assert params["send_to_user"] is False
                 if name == "run":
                     assert params["metadata"] == {"marker": True}
@@ -199,7 +210,7 @@ async def test_models_over_native_bridge(native_bridge):
                     event.unified_msg_origin
                 )
         assert bridge.context.decision.ask.await_args.args[1] == {"messages": ["hi"]}
-        assert bridge.context.agent.run_turn.await_count == 2
+        assert bridge.context.agent._run_turn.await_count == 2
         following.cancel.assert_awaited_once()
     finally:
         await bridge.stop()

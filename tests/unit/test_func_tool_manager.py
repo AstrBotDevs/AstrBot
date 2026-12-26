@@ -7,6 +7,7 @@ from unittest.mock import ANY, AsyncMock
 
 import pytest
 
+from astrbot.core.agent.runtime import AgentPermissions, Principal, PrincipalType
 from astrbot.core.astr_agent_runtime.computer.booters.local import LocalShellComponent
 from astrbot.core.astr_agent_runtime.tools.computer_tools.shell import (
     ExecuteShellTool,
@@ -276,7 +277,11 @@ async def test_local_shell_tools_fail_closed_without_sender_identity(
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(os.name == "nt", reason="Restricted execution needs POSIX.")
+@pytest.mark.parametrize(
+    "principal", [None, Principal(PrincipalType.PLUGIN, "test/weather")]
+)
 async def test_local_member_shell_uses_sandbox_backend(
+    principal,
     monkeypatch,
     tmp_path,
 ):
@@ -329,6 +334,7 @@ async def test_local_member_shell_uses_sandbox_backend(
     async def fake_get_booter(context, session_id):
         return booter
 
+    wrapper.context.permissions = AgentPermissions(principal=principal)
     monkeypatch.setattr(
         computer_util, "get_process_sandbox_status", lambda: {"status": "detected"}
     )
@@ -349,7 +355,7 @@ async def test_local_member_shell_uses_sandbox_backend(
     shell.exec_managed.assert_awaited_once_with(
         "python server.py",
         owner_id="umo",
-        creator_id="member-user",
+        creator_id=principal or "member-user",
         creator_is_admin=False,
         cwd=str(tmp_path),
         env={},
@@ -411,6 +417,43 @@ async def test_local_member_shell_is_denied_without_supported_sandbox(monkeypatc
     assert "2. Allow execution without Local isolation:" in result
     assert "Local Permission Policies" in result
     assert "Do not bypass" not in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name == "nt", reason="Restricted execution needs POSIX.")
+async def test_plugin_shell_cannot_control_sender_or_other_plugin_sessions(monkeypatch):
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import shell as tools
+
+    shell = LocalShellComponent()
+    plugin = Principal(PrincipalType.PLUGIN, "test/weather")
+    ctx = SimpleNamespace(
+        context=SimpleNamespace(
+            event=SimpleNamespace(
+                unified_msg_origin="umo", get_sender_id=lambda: plugin.id
+            ),
+            permissions=AgentPermissions(principal=plugin),
+        )
+    )
+    monkeypatch.setattr(tools, "get_local_booter", lambda: SimpleNamespace(shell=shell))
+    monkeypatch.setattr(
+        tools, "check_local_execution_permission", lambda *_: (None, None)
+    )
+    monkeypatch.setattr(tools, "is_local_runtime", lambda _: True)
+    for owner in (plugin.id, Principal(PrincipalType.PLUGIN, "test/other")):
+        shell._sessions["session"] = SimpleNamespace(
+            owner_id="umo",
+            creator_id=owner,
+            creator_is_admin=False,
+            permission_check=lambda: True,
+        )
+        assert (
+            json.loads(await ShellSessionTool().call(ctx, action="list"))["sessions"]
+            == []
+        )
+        result = await ShellSessionTool().call(
+            ctx, action="terminate", session_id="session"
+        )
+        assert "not found" in result
 
 
 @pytest.mark.asyncio

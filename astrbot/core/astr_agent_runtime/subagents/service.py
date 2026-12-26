@@ -112,6 +112,9 @@ class SubAgentService:
             raise ValueError("Cannot use subagents while AstrBot is shutting down")
         if not isinstance(context, SubAgentContext) or context.subagent_scope is None:
             raise ValueError("Subagent tools require a bound main conversation")
+        permissions = context.permissions or AgentPermissions.from_event(context.event)
+        if context.subagent_scope.principal != permissions.scope_principal:
+            raise ValueError("Subagent scope belongs to another principal")
         if context.is_subagent:
             raise ValueError("Subagents cannot create or control further agents")
         if context.agent_session is None:

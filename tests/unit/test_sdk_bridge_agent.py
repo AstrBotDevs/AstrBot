@@ -5,6 +5,7 @@ import pytest
 from astrbot_plugin.agents import PlainInput
 from astrbot_plugin.errors import InvalidRequest, NotFound, RateLimited
 
+from astrbot.core.agent.runtime import Principal, PrincipalType
 from astrbot.core.provider.entities import LLMResponse, ProviderMeta, ProviderType
 from astrbot.core.provider.provider import Provider
 from astrbot.core.star.sdk_bridge.services import agent_session
@@ -18,8 +19,13 @@ async def test_follow_up_can_replace_its_completed_parent_at_capacity(monkeypatc
     parent = SimpleNamespace(
         id="parent", done=True, follow_up=AsyncMock(return_value=child)
     )
-    agent = SimpleNamespace(run_turn=AsyncMock(return_value=parent))
-    service = agent_session.AgentSessionService(SimpleNamespace(agent=agent), None, {})
+    agent = SimpleNamespace(_run_turn=AsyncMock(return_value=parent))
+    service = agent_session.AgentSessionService(
+        SimpleNamespace(agent=agent),
+        None,
+        {},
+        Principal(PrincipalType.PLUGIN, "test/agent"),
+    )
     payload = {"input_message": [PlainInput("hello")]}
     payload["run_id"] = await service.handle("run_turn", payload)
     with pytest.raises(InvalidRequest):

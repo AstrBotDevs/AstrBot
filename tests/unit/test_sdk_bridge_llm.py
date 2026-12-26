@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from astrbot_plugin.errors import NotFound
 
+from astrbot.core.agent.runtime import Principal, PrincipalType
 from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.message.components import Image
 from astrbot.core.platform.astr_message_event import event_context
@@ -37,7 +38,14 @@ async def test_llm_services_reject_foreign_tools(
     payload = {"umo": to_sdk_event(core_event()).umo, "tools": ["foreign"]}
     for service, operation in (
         (LLMGenerateService(mock_context, plugin_tools), "generate"),
-        (AgentRunService(mock_context, plugin_tools), "run"),
+        (
+            AgentRunService(
+                mock_context,
+                plugin_tools,
+                Principal(PrincipalType.PLUGIN, "test/agent"),
+            ),
+            "run",
+        ),
     ):
         with pytest.raises(NotFound, match="active plugin tool not found"):
             await service.handle(operation, payload)

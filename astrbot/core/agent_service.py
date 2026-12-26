@@ -183,12 +183,14 @@ class AgentRun:
         session = self._turn.session
         if session.closed:
             raise ValueError("Agent session is closed")
-        return await self._service.run_turn(
+        return await self._service._run_turn(
             umo=session.umo,
             input_message=input_message,
             send_to_user=self.send_to_user if send_to_user is None else send_to_user,
             source_event=self._event,
             conversation_id=session.id,
+            metadata=None,
+            permissions=self._turn.input.permissions,
         )
 
     async def steer(
@@ -210,6 +212,7 @@ class AgentRun:
             self._turn.session.umo,
             input_message,
             self._event,
+            self._turn.input.permissions,
         )
         with (
             log_context(event.get_platform_id(), event.get_platform_name()),
@@ -273,13 +276,15 @@ class AgentService:
         umo: str,
         content: Sequence[InputComponent],
         source_event: AstrMessageEvent | None,
+        permissions: AgentPermissions,
     ) -> AgentWakeupEvent:
         """Adapt portable input to plugin event contracts without owning execution.
 
         Args:
             umo: Already resolved target, including conversation isolation.
             content: Ordered immutable plain, image and file components.
-            source_event: Optional trusted source of caller identity.
+            source_event: Optional message context, independent of authorization.
+            permissions: Authority resolved at the caller boundary.
 
         Returns:
             A Core-owned programmatic event with current plugin selection.
@@ -298,11 +303,6 @@ class AgentService:
             raise ValueError(f"Platform adapter {session.platform_id!r} not found")
         if source_event is not None and source_event.unified_msg_origin != umo:
             raise ValueError("Source event belongs to another UMO")
-        permissions = (
-            AgentPermissions.from_event(source_event)
-            if source_event is not None
-            else AgentPermissions()
-        )
         event = AgentWakeupEvent(
             context=self.context,
             session=session,
@@ -310,6 +310,7 @@ class AgentService:
             prompt=format_input_content(content),
             source="plugin",
             role=permissions.role.value,
+            principal=permissions.principal,
         )
         if source_event is not None:
             event.message_obj.sender.user_id = source_event.get_sender_id()
@@ -381,8 +382,6 @@ class AgentService:
             ValueError: If input or the conversation target is invalid, or if
                 `conversation_id` and the deprecated `session_id` differ.
         """
-        if self._closed:
-            raise RuntimeError("Agent service is unavailable")
         if session_id is not None:
             if conversation_id is not None and conversation_id != session_id:
                 raise ValueError("conversation_id and deprecated session_id must match")
@@ -400,6 +399,34 @@ class AgentService:
                 and current.unified_msg_origin == umo
             ):
                 source_event = current
+        return await self._run_turn(
+            umo=umo,
+            input_message=input_message,
+            send_to_user=send_to_user,
+            source_event=source_event,
+            conversation_id=conversation_id,
+            metadata=metadata,
+            permissions=(
+                AgentPermissions.from_event(source_event)
+                if source_event is not None
+                else AgentPermissions()
+            ),
+        )
+
+    async def _run_turn(
+        self,
+        *,
+        umo: str,
+        input_message: Sequence[InputComponent],
+        send_to_user: bool,
+        source_event: AstrMessageEvent | None,
+        conversation_id: str | None,
+        metadata: dict[str, JsonValue] | None,
+        permissions: AgentPermissions,
+    ) -> AgentRun:
+        """Submit a turn after Core or the SDK host has resolved its authority."""
+        if self._closed:
+            raise RuntimeError("Agent service is unavailable")
         config = self.context.get_config(umo=umo).get("agent", {})
         target = (
             source_event.agent_session
@@ -422,7 +449,7 @@ class AgentService:
             else None
         )
         content = tuple(input_message)
-        event = self._make_event(umo, content, source_event)
+        event = self._make_event(umo, content, source_event, permissions)
         event.set_extra(
             "agent_metadata", deepcopy(metadata) if metadata is not None else {}
         )

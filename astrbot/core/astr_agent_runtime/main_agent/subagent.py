@@ -7,6 +7,7 @@ from html import escape
 from typing import TYPE_CHECKING
 
 from astrbot import logger
+from astrbot.core.agent.runtime import AgentPermissions, get_agent_permissions
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.astr_agent_runtime.subagents.caller import AgentCaller
 from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
@@ -66,6 +67,7 @@ async def apply_subagents(
         scope = AgentScope(
             event.unified_msg_origin,
             req.conversation.cid,
+            AgentPermissions.from_event(event).scope_principal,
         )
         from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 
@@ -172,7 +174,11 @@ async def begin_main_agent(
         return
     if conversation_id is None or original.agent_session is None:
         return
-    scope = AgentScope(original.event.unified_msg_origin, conversation_id)
+    scope = AgentScope(
+        original.event.unified_msg_origin,
+        conversation_id,
+        get_agent_permissions(run_context).scope_principal,
+    )
     parent = SubAgentContext(
         context=original.context,
         event=original.event,

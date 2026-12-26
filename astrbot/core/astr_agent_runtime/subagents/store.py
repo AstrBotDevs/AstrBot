@@ -9,7 +9,12 @@ from time import time
 from typing import TYPE_CHECKING
 
 from astrbot import logger
-from astrbot.core.agent.runtime import AgentPermissions, AgentRole, AgentSessionRef
+from astrbot.core.agent.runtime import (
+    AgentPermissions,
+    AgentRole,
+    AgentSessionRef,
+    Principal,
+)
 
 from .messages import format_agent_messages
 
@@ -23,6 +28,7 @@ class AgentScope:
 
     umo: str
     conversation_id: str
+    principal: Principal | None = None
 
 
 class AgentState(str, Enum):
@@ -143,8 +149,13 @@ class SubAgentStore:
         for row in await self.db.get_preferences(scope="subagent_session"):
             try:
                 data = row.value
+                saved_scope = data["scope"]
                 scope = AgentScope(
-                    data["scope"]["umo"], data["scope"]["conversation_id"]
+                    saved_scope["umo"],
+                    saved_scope["conversation_id"],
+                    Principal(**saved_scope["principal"])
+                    if saved_scope.get("principal") is not None
+                    else None,
                 )
                 owner = dict(data["owner"])
                 if "sender_id" not in owner:
@@ -173,7 +184,10 @@ class SubAgentStore:
                             **{
                                 **turn,
                                 "permissions": AgentPermissions(
-                                    AgentRole(turn["permissions"]["role"])
+                                    AgentRole(turn["permissions"]["role"]),
+                                    Principal(**turn["permissions"]["principal"])
+                                    if turn["permissions"].get("principal") is not None
+                                    else scope.principal,
                                 ),
                                 "state": AgentState(turn["state"]),
                                 "delivery": DeliveryStage(turn["delivery"]),
@@ -185,6 +199,11 @@ class SubAgentStore:
                 agent = AgentRecord(**data)
                 if not agent.turns:
                     raise ValueError("Agent session has no accepted input")
+                if any(
+                    t.permissions.scope_principal != scope.principal
+                    for t in agent.turns
+                ):
+                    raise ValueError("Agent input belongs to a different principal")
                 self.agents[agent.agent_id] = agent
             except (KeyError, TypeError, ValueError):
                 logger.exception("Unable to load agent session %s", row.key)

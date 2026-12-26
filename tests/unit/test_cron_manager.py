@@ -669,6 +669,31 @@ class TestRunActiveAgentJob:
     """Tests for active agent cron job execution."""
 
     @pytest.mark.asyncio
+    async def test_scheduled_plugin_cannot_recover_sender_role(
+        self, cron_manager, sample_cron_job, mock_context, monkeypatch
+    ):
+        from astrbot.core.agent.runtime import Principal, PrincipalType
+
+        wake = AsyncMock()
+        monkeypatch.setattr("astrbot.core.agent_wakeup.wake_main_agent", wake)
+        cron_manager.ctx = mock_context
+        mock_context.get_config.return_value = {"admins_id": ["alice"]}
+        sample_cron_job.job_type = "active_agent"
+        sample_cron_job.payload = {
+            "session": "test:FriendMessage:alice",
+            "sender_id": "alice",
+            "principal": {"type": "plugin", "id": "test/weather"},
+            "allow_admin_role": True,
+        }
+        await cron_manager._run_active_agent_job(
+            sample_cron_job, datetime.now(timezone.utc)
+        )
+        assert wake.await_args.kwargs["principal"] == Principal(
+            PrincipalType.PLUGIN, "test/weather"
+        )
+        assert wake.await_args.kwargs["role"] == "member"
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("allow_admin_role", [None, False, True])
     @pytest.mark.parametrize("still_admin", [False, True])
     async def test_job_respects_saved_permission_ceiling(

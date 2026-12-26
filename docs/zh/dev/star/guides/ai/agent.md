@@ -110,7 +110,11 @@ if receipt is not None:
 
 用 `session = await run.get_session()` 获取最新的会话快照。其 `state` 为 `idle`、`queued`、`running` 或 `closed`，还包含 `ref`、`pending_turn_count` 和 `active_turn_id`。原先读取 `run.session` 属性的代码改为调用此方法。
 
-Core 根据 `source_event` 或当前活跃的同 UMO 事件解析权限。没有来源事件的后台调用使用 member 权限，来源事件与目标 UMO 不一致会报错。
+SDK 插件调用 `run_turn()` 时始终以 `member` 权限执行。无论显式传入 `source_event` 还是自动关联当前事件，都会保留发送者和会话信息，但不会继承管理员权限。`follow_up()` 和 `steer()` 同样受此限制。
+
+Core 使用 `AgentPermissions.principal` 标识执行主体。SDK 插件的身份由 Host 根据插件 ID 确定。在同一会话中，插件只能管理自己创建的定时任务和本地 Shell 会话。子 Agent 还受主对话范围限制。两个插件即使由同一条消息触发，也不能操作对方的资源。主对话历史仍按原会话共享。
+
+进程内插件调用 `run_turn()` 时，Core 根据 `source_event` 或当前活跃的同 UMO 事件解析权限。没有来源事件的后台调用使用 `member` 权限。两种插件的来源事件与目标 UMO 不一致时都会报错。
 
 不要在当前 turn 的工具中等待同 session 的排队 turn 完成，这会形成互相等待。可以提交后返回，或按目的使用 steer。
 

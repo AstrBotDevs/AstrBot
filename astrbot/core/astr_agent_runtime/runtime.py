@@ -192,6 +192,17 @@ class AstrAgentRuntime(AgentRuntime):
                 )
                 if session is not None and session.umo != umo:
                     raise ValueError("Agent session belongs to another UMO")
+                if session is not None and not session.closed:
+                    if input is None:
+                        if session.scope.principal is not None:
+                            raise ValueError(
+                                "A private agent session requires its caller"
+                            )
+                    elif (
+                        not isinstance(input, DelegatedAgentInput)
+                        or input.owner_scope != session.scope
+                    ):
+                        raise ValueError("Agent session belongs to another principal")
                 if session is None or session.closed:
                     if not isinstance(input, DelegatedAgentInput):
                         raise ValueError(

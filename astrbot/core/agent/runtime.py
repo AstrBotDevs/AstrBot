@@ -48,11 +48,51 @@ class AgentRole(str, Enum):
     ADMIN = "admin"
 
 
+class PrincipalType(str, Enum):
+    """Kinds of identities authorized to own Agent resources."""
+
+    USER = "user"
+    PLUGIN = "plugin"
+    SYSTEM = "system"
+
+
+@dataclass(frozen=True, slots=True)
+class Principal:
+    """Host-resolved identity, independent of the message that triggered a turn."""
+
+    type: PrincipalType
+    id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id:
+            raise ValueError("A principal requires a nonempty ID")
+        object.__setattr__(self, "type", PrincipalType(self.type))
+
+
 @dataclass(frozen=True)
 class AgentPermissions:
     """Trusted authorization supplied for one input, never shared across callers."""
 
     role: AgentRole = AgentRole.MEMBER
+    principal: Principal | None = None
+
+    def __post_init__(self) -> None:
+        if self.principal and self.principal.type == PrincipalType.PLUGIN:
+            object.__setattr__(self, "role", AgentRole.MEMBER)
+
+    @property
+    def resource_owner(self) -> str | Principal | None:
+        """Keep raw user IDs compatible with Shell and disjoint from non-user owners."""
+        if self.principal and self.principal.type == PrincipalType.USER:
+            return self.principal.id
+        return self.principal
+
+    @property
+    def scope_principal(self) -> Principal | None:
+        """Keep human turns shared within a conversation, isolating other owners."""
+        if self.principal and self.principal.type != PrincipalType.USER:
+            return self.principal
+        return None
 
     @classmethod
     def from_event(cls, event: AstrMessageEvent) -> AgentPermissions:
@@ -71,7 +111,15 @@ class AgentPermissions:
             )
             is not False
         )
-        return cls(AgentRole.ADMIN if admin else AgentRole.MEMBER)
+        principal = getattr(event, "agent_principal", None)
+        if not isinstance(principal, Principal):
+            sender = getattr(event, "get_sender_id", lambda: None)()
+            principal = (
+                Principal(PrincipalType.USER, sender)
+                if isinstance(sender, str) and sender
+                else None
+            )
+        return cls(AgentRole.ADMIN if admin else AgentRole.MEMBER, principal)
 
     @property
     def is_admin(self) -> bool:
@@ -93,6 +141,10 @@ def get_agent_permissions(
     owner = context.context
     permissions = getattr(owner, "permissions", None)
     if isinstance(permissions, AgentPermissions):
+        if permissions.principal is None:
+            # Legacy in-process callers can still supply only a role.
+            principal = AgentPermissions.from_event(owner.event).principal
+            return AgentPermissions(permissions.role, principal)
         return permissions
     return AgentPermissions.from_event(owner.event)
 
@@ -392,7 +444,8 @@ class AgentTurn:
         original = self.input
         if (
             input.event.unified_msg_origin != self.session.umo
-            or input.permissions != original.permissions
+            or input.permissions.role != original.permissions.role
+            or input.permissions.scope_principal != original.permissions.scope_principal
             or input.send_to_user != original.send_to_user
             or input.event.plugins_name != original.event.plugins_name
         ):

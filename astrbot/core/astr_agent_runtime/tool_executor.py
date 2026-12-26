@@ -522,6 +522,7 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                 )
             ),
             role=permissions.role.value,
+            principal=permissions.principal,
             tool_result=(tool.name, result),
             source_event=event,
             stop_signal=active_event_registry.get_background_stop_signal(event),
@@ -578,6 +579,7 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                 )
             ),
             role=permissions.role.value,
+            principal=permissions.principal,
             tool_result=(tool.name, result),
             source_event=event,
             stop_signal=active_event_registry.get_background_stop_signal(event),
