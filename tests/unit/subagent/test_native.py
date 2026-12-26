@@ -725,3 +725,55 @@ async def test_delegated_subagent_isolates_event_result_from_parent(
     assert captured_events[0] is not env.root.event
     assert captured_events[0].get_result() is None
     assert env.root.event.get_result() is parent_result
+
+
+@pytest.mark.asyncio
+async def test_main_agent_hooks_falls_back_to_agent_session_when_conversation_detached(
+    monkeypatch,
+):
+    """Detaching request.conversation in on_llm_request must not break subagent binding."""
+    from astrbot.core.agent.run_context import ContextWrapper
+    from astrbot.core.agent.runtime import AgentSessionRef
+    from astrbot.core.astr_agent_runtime.context import AstrAgentContext
+    from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
+    from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
+    from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
+    from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.star.context import Context
+
+    event = MagicMock(spec=AstrMessageEvent)
+    event.unified_msg_origin = "aiocqhttp:FriendMessage:12345"
+
+    ctx = MagicMock(spec=Context)
+    ctx.get_config.return_value = {
+        "agent": {"config": {"subagents": {"enabled": True}}}
+    }
+
+    service = MagicMock(spec=SubAgentService)
+    service.delivery = SimpleNamespace(callers={})
+
+    runtime = MagicMock(spec=AstrAgentRuntime)
+    runtime.subagents = service
+
+    agent_ctx = AstrAgentContext(
+        context=ctx,
+        event=event,
+        agent_session=AgentSessionRef("astrbot", "main-conv-detached"),
+        _runtime=runtime,
+    )
+    run_context = ContextWrapper(context=agent_ctx)
+    tool = FunctionTool(name="generate_selfie", description="selfie", parameters={})
+    request = SimpleNamespace(conversation=None, func_tool=ToolSet([tool]))
+
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.hooks.call_event_hook", AsyncMock()
+    )
+    await MainAgentHooks(request).on_agent_begin(run_context)
+
+    assert isinstance(run_context.context, SubAgentContext)
+    assert run_context.context.subagent_scope is not None
+    assert run_context.context.subagent_scope.conversation_id == "main-conv-detached"
+    assert run_context.context.subagent_scope.umo == "aiocqhttp:FriendMessage:12345"
+    assert run_context.context.delegable_tools.get_tool("generate_selfie") is tool
+    assert run_context.context.subagent_scope in service.delivery.callers

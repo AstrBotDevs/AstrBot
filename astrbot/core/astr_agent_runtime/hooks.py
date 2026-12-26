@@ -45,9 +45,15 @@ class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
             from astrbot.core.astr_agent_runtime.main_agent import subagent
 
             conversation = self._request.conversation
+            agent_session = getattr(run_context.context, "agent_session", None)
+            conversation_id = (
+                conversation.cid
+                if conversation is not None
+                else (agent_session.session_id if agent_session is not None else None)
+            )
             await subagent.begin_main_agent(
                 run_context,
-                conversation_id=conversation.cid if conversation is not None else None,
+                conversation_id=conversation_id,
                 tools=self._request.func_tool,
             )
         await call_event_hook(
