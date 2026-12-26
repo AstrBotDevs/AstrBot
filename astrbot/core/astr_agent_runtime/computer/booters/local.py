@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import locale
 import os
 import shutil
@@ -103,8 +104,14 @@ def _decode_bytes_with_fallback(
         attempted_encodings.append(normalized)
         try:
             return output.decode(encoding)
-        except (LookupError, UnicodeDecodeError):
+        except LookupError:
             return None
+        except UnicodeDecodeError as exc:
+            # A process that was stopped can leave its output cut inside a character.
+            text = output[: exc.start].decode(encoding)
+            if exc.end < len(output) or text.isascii():
+                return None
+            return f"{text}\ufffd"
 
     for encoding in filter(None, [preferred_encoding, "utf-8", "utf-8-sig"]):
         if decoded := _try_decode(encoding):
@@ -598,10 +605,12 @@ class LocalShellComponent(ShellComponent):
             cursor: Byte offset to read from. Defaults to the last returned offset.
             yield_time_ms: Maximum wait for new output or process completion, up to
                 300000 milliseconds.
-            max_output_chars: Maximum output bytes returned in this call.
+            max_output_chars: Maximum output bytes returned in this call. Values below
+                4 are read as 4, so that every character fits.
 
         Returns:
-            Incremental output, next cursor, process status, and exit code.
+            Incremental output, next cursor, process status, and exit code. A character
+            that is still incomplete at the end is left for the next call.
 
         Raises:
             ValueError: If the session is unavailable or an argument is invalid.
@@ -628,7 +637,34 @@ class LocalShellComponent(ShellComponent):
                 output_size = os.fstat(session.output_file.fileno()).st_size
                 normalized_cursor = min(read_cursor, output_size)
                 session.output_file.seek(normalized_cursor)
-                raw_output = session.output_file.read(max_output_chars)
+                # With a smaller limit, a poll could never get past a character that is
+                # held back below.
+                raw_output = session.output_file.read(max(max_output_chars, 4))
+            if (
+                normalized_cursor + len(raw_output) < output_size
+                or session.process.returncode is None
+            ):
+                # The limit or a partial write can split the last character, and the
+                # decoding fallback would then garble the whole output. Leave the
+                # split character for the read that gets all of its bytes. The
+                # encodings are tried in the order of _decode_bytes_with_fallback.
+                # GB18030 covers its cp936 and GBK steps.
+                for encoding in (
+                    "utf-8",
+                    locale.getpreferredencoding(False),
+                    "mbcs",
+                    "gb18030",
+                ):
+                    try:
+                        decoder = codecs.getincrementaldecoder(encoding)()
+                        decoder.decode(raw_output)
+                    except (LookupError, UnicodeDecodeError):
+                        continue
+                    split_bytes = len(decoder.getstate()[0])
+                    raw_output = raw_output[: len(raw_output) - split_bytes]
+                    # On its own, a split character does not count as more output.
+                    output_size -= split_bytes
+                    break
             return (
                 raw_output,
                 normalized_cursor + len(raw_output),

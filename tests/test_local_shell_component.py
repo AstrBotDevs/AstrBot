@@ -1157,12 +1157,20 @@ async def test_managed_shell_prefers_pwsh_when_available(monkeypatch, tmp_path):
     assert "creationflags" in calls[0][1]
 
 
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        ("技能内容".encode(), "技能内容"),
+        ("技能内容".encode()[:-1], "技能内\ufffd"),
+    ],
+    ids=["complete", "cut_in_character"],
+)
 def test_local_shell_component_prefers_utf8_before_windows_locale(
-    monkeypatch,
+    monkeypatch, stdout, expected
 ):
     def fake_run(*args, **kwargs):
         _ = args, kwargs
-        return _FakePopen(stdout="技能内容".encode())
+        return _FakePopen(stdout=stdout)
 
     monkeypatch.setattr(subprocess, "Popen", fake_run)
     monkeypatch.setattr(local_booter.os, "name", "nt", raising=False)
@@ -1174,15 +1182,25 @@ def test_local_shell_component_prefers_utf8_before_windows_locale(
 
     result = asyncio.run(LocalShellComponent().exec("dummy"))
 
-    assert result["stdout"] == "技能内容"
+    assert result["stdout"] == expected
     assert result["stderr"] == ""
     assert result["exit_code"] == 0
 
 
-def test_local_shell_component_uses_windows_locale_for_gbk(monkeypatch):
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        ("微博热搜".encode("gbk"), "微博热搜"),
+        ("微博热搜".encode("gbk")[:-1], "微博热\ufffd"),
+    ],
+    ids=["complete", "cut_in_character"],
+)
+def test_local_shell_component_uses_windows_locale_for_gbk(
+    monkeypatch, stdout, expected
+):
     def fake_run(*args, **kwargs):
         _ = args, kwargs
-        return _FakePopen(stdout="微博热搜".encode("gbk"))
+        return _FakePopen(stdout=stdout)
 
     monkeypatch.setattr(subprocess, "Popen", fake_run)
     monkeypatch.setattr(local_booter.os, "name", "nt", raising=False)
@@ -1194,7 +1212,7 @@ def test_local_shell_component_uses_windows_locale_for_gbk(monkeypatch):
 
     result = asyncio.run(LocalShellComponent().exec("dummy"))
 
-    assert result["stdout"] == "微博热搜"
+    assert result["stdout"] == expected
     assert result["stderr"] == ""
     assert result["exit_code"] == 0
 
@@ -1757,6 +1775,62 @@ async def test_managed_shell_keeps_completed_session_until_output_is_drained():
             requester_id="user-a",
             requester_is_admin=False,
         ) == {"sessions": []}
+    finally:
+        await shell.shutdown_sessions()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("encoding", ["utf-8", "gbk"])
+async def test_managed_shell_does_not_split_characters_between_reads(
+    monkeypatch, encoding
+):
+    """Return whole characters when the read limit or a partial write cuts one."""
+    monkeypatch.setattr(
+        local_booter.locale,
+        "getpreferredencoding",
+        lambda _do_setlocale=False: "cp936",
+    )
+    expected = "中文" * 500
+    limit = 1_001  # Ends inside a character in both encodings.
+    shell = LocalShellComponent()
+    result = await shell.exec_managed(
+        # The last byte is only written once a line arrives on stdin.
+        _python_command(
+            "import sys; out = sys.stdout.buffer; "
+            f"data = ('\\u4e2d\\u6587' * 500).encode('{encoding}'); "
+            "out.write(data[:-1]); out.flush(); input(); out.write(data[-1:])"
+        ),
+        owner_id="owner-a",
+        creator_id="user-a",
+        creator_is_admin=False,
+        sandboxed=False,
+        permission_check=lambda: True,
+        yield_time_ms=0,
+        max_output_chars=limit,
+    )
+    access = {
+        "owner_id": "owner-a",
+        "requester_id": "user-a",
+        "requester_is_admin": False,
+        "session_id": result["session_id"],
+    }
+
+    try:
+        output = result["stdout"]
+        async with asyncio.timeout(30):
+            while len(output) < len(expected) - 1:
+                result = await shell.poll_session(
+                    **access, yield_time_ms=5_000, max_output_chars=limit
+                )
+                output += result["stdout"]
+            assert output == expected[:-1]
+            assert result["has_more"] is False
+
+            await shell.write_session(**access, chars="\n")
+            while not result["session_closed"]:
+                result = await shell.poll_session(**access, yield_time_ms=5_000)
+                output += result["stdout"]
+        assert output == expected
     finally:
         await shell.shutdown_sessions()
 
