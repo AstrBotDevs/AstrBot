@@ -1781,17 +1781,25 @@ export const conversationApi = {
 };
 
 export const statsApi = {
-  get(offsetSec?: number, sections?: string) {
+  get(offsetSec?: number, sections?: string, endTs?: number) {
+    const query: { offset_sec?: number; end_ts?: number; sections?: string } = {};
+    if (offsetSec !== undefined) query.offset_sec = offsetSec;
+    if (sections !== undefined) query.sections = sections;
+    if (endTs !== undefined) query.end_ts = endTs;
     return typed<any>(
       openApiV1.getStats({
-        query: { offset_sec: offsetSec, sections },
+        query: Object.keys(query).length ? query : undefined,
       }),
     );
   },
-  providerTokens(days?: number) {
+  providerTokens(days?: number, startTs?: number, endTs?: number) {
+    const query: { days?: number; start_ts?: number; end_ts?: number } = {};
+    if (days !== undefined) query.days = days;
+    if (startTs !== undefined) query.start_ts = startTs;
+    if (endTs !== undefined) query.end_ts = endTs;
     return typed<any>(
       openApiV1.getProviderTokenStats({
-        query: days === undefined ? undefined : { days },
+        query: Object.keys(query).length ? query : undefined,
       }),
     );
   },

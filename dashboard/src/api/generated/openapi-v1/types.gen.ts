@@ -3634,6 +3634,13 @@ export type ExportConversationsError = unknown;
 
 export type GetStatsData = {
     query?: {
+        /**
+         * Window end time as Unix seconds. Defaults to now.
+         */
+        end_ts?: number;
+        /**
+         * Window length in seconds. 0 means the full window since deployment.
+         */
         offset_sec?: number;
         /**
          * Comma-separated categories. messages returns message_count, message_time_series and platform; daily_usage returns daily_usage; process returns cpu_percent, memory, running, start_time and thread_count; system returns system; instances returns platform_count, plugin_count and plugins. Whitespace and duplicate categories are accepted. Omit for all categories. Empty or unknown categories return HTTP 400.
@@ -3657,7 +3664,18 @@ export type GetStatsError = (unknown);
 
 export type GetProviderTokenStatsData = {
     query?: {
+        /**
+         * Preset window in days (1/3/7/30). 0 means the full window since deployment.
+         */
         days?: number;
+        /**
+         * Custom range end as Unix seconds. Defaults to now.
+         */
+        end_ts?: number;
+        /**
+         * Custom range start as Unix seconds.
+         */
+        start_ts?: number;
     };
 };
 
