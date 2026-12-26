@@ -19,6 +19,12 @@ import {
   toPinyinText,
 } from "@/utils/pluginSearch";
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import {
+  getMarketPluginKey,
+  loadMarketSources,
+  readMarketSources,
+  selectMarketSources,
+} from "./marketSources.mjs";
 import { useRoute, useRouter } from "vue-router";
 
 export const useExtensionPage = (initialTab = "installed") => {
@@ -171,7 +177,12 @@ export const useExtensionPage = (initialTab = "installed") => {
   const sourceResolveVisible = ref(false);
   const sourceMarketMeta = ref(null);
   const customSources = ref([]);
-  const selectedSource = ref(null);
+  const selectedSources = ref([null]);
+  const failedSources = ref([]);
+  const sourceNameFor = (url) =>
+    url === null
+      ? tm("market.defaultSource")
+      : customSources.value.find((source) => source.url === url)?.name || url;
   const showRemoveSourceDialog = ref(false);
   const sourceToRemove = ref(null);
   const editingSource = ref(false);
@@ -557,17 +568,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     return String(plugin?.market_plugin_id || "").trim();
   };
 
-  // Unique identity for a market entry. Metadata `name` alone is not unique —
-  // different authors can publish plugins with the same name — so fall back to
-  // repo and finally name for legacy registry entries without an explicit id.
-  const getMarketPluginKey = (plugin) => {
-    return (
-      getMarketPluginId(plugin) ||
-      String(plugin?.repo || "").trim() ||
-      String(plugin?.name || "").trim()
-    );
-  };
-
   const getMarketInstallSourcePayload = () => {
     const plugin = selectedMarketInstallPlugin.value;
     if (
@@ -582,7 +582,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       install_method: "market",
       registry_url: marketInstallLink.value
         ? marketInstallLink.value.registryUrl
-        : selectedSource.value || null,
+        : plugin.registryUrls[0],
       market_plugin_id: getMarketPluginId(plugin),
     };
   };
@@ -606,20 +606,22 @@ export const useExtensionPage = (initialTab = "installed") => {
     if (extension.update_market_plugin) {
       return extension.update_market_plugin;
     }
+    // A merged card may belong to a different registry than this installation.
+    const registry = normalizeRegistryUrl(source.registry_url);
+    const market = pluginMarketData.value.filter(
+      (plugin) => normalizeRegistryUrl(plugin.registryUrls[0]) === registry,
+    );
     const repo = normalizeInstallUrl(extension.repo).toLowerCase();
 
     if (repo) {
       return (
-        pluginMarketData.value.find(
+        market.find(
           (plugin) => normalizeInstallUrl(plugin?.repo).toLowerCase() === repo,
         ) || null
       );
     }
 
-    return (
-      pluginMarketData.value.find((plugin) => plugin.name === extension.name) ||
-      null
-    );
+    return market.find((plugin) => plugin.name === extension.name) || null;
   };
 
   const getUpdateDownloadUrl = (extension) =>
@@ -680,13 +682,10 @@ export const useExtensionPage = (initialTab = "installed") => {
       [...sourcePlugins.entries()].map(async ([registryUrl, extensions]) => {
         let marketPlugins = [];
         try {
-          marketPlugins =
-            registryUrl === normalizeRegistryUrl(selectedSource.value)
-              ? pluginMarketData.value
-              : await commonStore.getPluginCollections(
-                  false,
-                  registryUrl || null,
-                );
+          marketPlugins = await commonStore.getPluginCollections(
+            false,
+            registryUrl || null,
+          );
         } catch (error) {
           console.warn("Failed to load plugin source for update check:", error);
           return;
@@ -1308,7 +1307,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   );
 
   // 自定义插件源管理方法
-  const loadCustomSources = async () => {
+  const loadCustomSources = async (restoreSelection = false) => {
     try {
       const res = await pluginApi.sources();
       if (res.data.status === "ok") {
@@ -1321,10 +1320,11 @@ export const useExtensionPage = (initialTab = "installed") => {
       customSources.value = [];
     }
 
-    // 加载当前选中的插件源
-    const currentSource = localStorage.getItem("selectedPluginSource");
-    if (currentSource) {
-      selectedSource.value = currentSource;
+    if (restoreSelection) {
+      selectedSources.value = readMarketSources(
+        customSources.value,
+        localStorage,
+      );
     }
   };
 
@@ -1357,15 +1357,21 @@ export const useExtensionPage = (initialTab = "installed") => {
     showSourceManagerDialog.value = true;
   };
 
-  const selectPluginSource = (sourceUrl) => {
-    selectedSource.value = sourceUrl;
-    if (sourceUrl) {
-      localStorage.setItem("selectedPluginSource", sourceUrl);
-    } else {
-      localStorage.removeItem("selectedPluginSource");
-    }
-    // 重新加载插件市场数据
-    refreshPluginMarket();
+  const setPluginSources = (urls) => {
+    selectedSources.value = selectMarketSources(customSources.value, urls);
+    localStorage.setItem(
+      "selectedPluginSources",
+      JSON.stringify(selectedSources.value),
+    );
+    localStorage.removeItem("selectedPluginSource");
+    refreshPluginMarket(false);
+  };
+
+  const togglePluginSource = (url) => {
+    const urls = selectedSources.value;
+    setPluginSources(
+      urls.includes(url) ? urls.filter((item) => item !== url) : [...urls, url],
+    );
   };
 
   const sourceResolveCurrent = computed(
@@ -1645,12 +1651,8 @@ export const useExtensionPage = (initialTab = "installed") => {
       );
       saveCustomSources();
 
-      // 如果删除的是当前选中的源，切换到默认源
-      if (selectedSource.value === sourceToRemove.value.url) {
-        selectedSource.value = null;
-        localStorage.removeItem("selectedPluginSource");
-        // 重新加载插件市场数据
-        refreshPluginMarket();
+      if (selectedSources.value.includes(sourceToRemove.value.url)) {
+        setPluginSources(selectedSources.value);
       }
 
       toast(tm("market.sourceRemoved"), "success");
@@ -1756,12 +1758,13 @@ export const useExtensionPage = (initialTab = "installed") => {
           url: normalizedRegistryUrl,
         };
 
-        if (
-          normalizeRegistryUrl(selectedSource.value) === originalRegistryUrl
-        ) {
-          selectedSource.value = normalizedRegistryUrl;
-          localStorage.setItem("selectedPluginSource", selectedSource.value);
-          refreshPluginMarket();
+        const selectedIndex = selectedSources.value.findIndex(
+          (url) => normalizeRegistryUrl(url) === originalRegistryUrl,
+        );
+        if (selectedIndex !== -1) {
+          const urls = [...selectedSources.value];
+          urls[selectedIndex] = normalizedRegistryUrl;
+          setPluginSources(urls);
         }
       }
     } else {
@@ -1816,18 +1819,14 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const checkAlreadyInstalled = () => {
-    const currentRegistryUrl = normalizeRegistryUrl(selectedSource.value);
     const installedByIdentifier = new Map();
     const installedByRepo = new Map();
     const installedByName = new Map();
 
     filteredExtensions.value.forEach((ext) => {
       const source = ext.install_source || {};
-      const isCurrentMarketInstall =
-        source.install_method === "market" &&
-        normalizeRegistryUrl(source.registry_url) === currentRegistryUrl;
       const identifier = String(source.market_plugin_id || "").trim();
-      if (isCurrentMarketInstall && identifier) {
+      if (source.install_method === "market" && identifier) {
         installedByIdentifier.set(identifier, ext);
       }
 
@@ -1846,8 +1845,16 @@ export const useExtensionPage = (initialTab = "installed") => {
       const plugin = pluginMarketData.value[i];
       const pluginIdentifier = getMarketPluginId(plugin);
       const pluginRepo = normalizeInstallUrl(plugin.repo).toLowerCase();
+      const installed = installedByIdentifier.get(pluginIdentifier);
+      const matchesSource =
+        installed &&
+        plugin.registryUrls.some(
+          (url) =>
+            normalizeRegistryUrl(url) ===
+            normalizeRegistryUrl(installed.install_source.registry_url),
+        );
       const matchedInstalled =
-        (pluginIdentifier && installedByIdentifier.get(pluginIdentifier)) ||
+        (matchesSource && installed) ||
         (pluginRepo && installedByRepo.get(pluginRepo)) ||
         installedByName.get(normalizeStr(plugin.name));
 
@@ -2103,32 +2110,40 @@ export const useExtensionPage = (initialTab = "installed") => {
   );
 
   const loadMarketPlugins = async (forceRefresh = false) => {
-    const source = selectedSource.value;
-    const data = await commonStore.getPluginCollections(forceRefresh, source);
-    if (source !== selectedSource.value) return false;
+    const sources = selectedSources.value;
+    const { plugins, failed } = await loadMarketSources(sources, (url) =>
+      commonStore.getPluginCollections(forceRefresh, url),
+    );
+    if (sources !== selectedSources.value) return false;
 
-    pluginMarketData.value = data;
+    failedSources.value = failed;
+    pluginMarketData.value = plugins;
     trimExtensionName();
     checkAlreadyInstalled();
     await checkUpdate();
+    if (sources !== selectedSources.value) return false;
     refreshRandomPlugins();
-    return source === selectedSource.value;
+    return true;
   };
 
   // 刷新插件市场数据
-  const refreshPluginMarket = async () => {
+  const refreshPluginMarket = async (force = true) => {
+    const sources = selectedSources.value;
     refreshingMarket.value = true;
     loading_.value = true;
     try {
-      if (!(await loadMarketPlugins(true))) return;
+      if (!(await loadMarketPlugins(force))) return;
       currentPage.value = 1; // 重置到第一页
 
-      toast(tm("messages.refreshSuccess"), "success");
+      if (force && !failedSources.value.length)
+        toast(tm("messages.refreshSuccess"), "success");
     } catch (err) {
       toast(tm("messages.refreshFailed") + " " + err, "error");
     } finally {
-      refreshingMarket.value = false;
-      loading_.value = false;
+      if (sources === selectedSources.value) {
+        refreshingMarket.value = false;
+        loading_.value = false;
+      }
     }
   };
 
@@ -2152,7 +2167,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       }
 
       if (activeTab.value === "market") {
-        await loadCustomSources();
+        await loadCustomSources(true);
         await loadMarketPlugins();
       }
     } catch (err) {
@@ -2164,7 +2179,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     if (activeTab.value === "installed") {
       void (async () => {
         try {
-          await loadCustomSources();
+          await loadCustomSources(true);
           await loadMarketPlugins();
         } catch (err) {
           console.debug("Failed to load plugin update metadata:", err);
@@ -2250,7 +2265,8 @@ export const useExtensionPage = (initialTab = "installed") => {
     void replaceTabRoute(router, route, newTab);
   });
 
-  watch(selectedSource, () => {
+  watch(selectedSources, () => {
+    failedSources.value = [];
     marketCategoryFilter.value = "";
     pluginMarketData.value = [];
   });
@@ -2327,7 +2343,9 @@ export const useExtensionPage = (initialTab = "installed") => {
     sourceMarketMeta,
     sourceResolveCurrent,
     customSources,
-    selectedSource,
+    selectedSources,
+    failedSources,
+    sourceNameFor,
     showRemoveSourceDialog,
     sourceToRemove,
     editingSource,
@@ -2392,7 +2410,8 @@ export const useExtensionPage = (initialTab = "installed") => {
     saveCustomSources,
     addCustomSource,
     openSourceManagerDialog,
-    selectPluginSource,
+    setPluginSources,
+    togglePluginSource,
     editCustomSource,
     removeCustomSource,
     confirmRemoveSource,

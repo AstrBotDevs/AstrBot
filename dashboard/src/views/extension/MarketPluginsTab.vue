@@ -57,7 +57,9 @@ const {
   sourceName,
   sourceUrl,
   customSources,
-  selectedSource,
+  selectedSources,
+  sourceNameFor,
+  failedSources,
   showRemoveSourceDialog,
   sourceToRemove,
   editingSource,
@@ -115,7 +117,6 @@ const {
   saveCustomSources,
   addCustomSource,
   openSourceManagerDialog,
-  selectPluginSource,
   editCustomSource,
   removeCustomSource,
   confirmRemoveSource,
@@ -132,15 +133,11 @@ const {
   searchDebounceTimer,
 } = props.state;
 
-const currentSourceName = computed(() => {
-  if (!selectedSource.value) {
-    return tm("market.defaultSource");
-  }
-  const matched = customSources.value.find(
-    (s) => s.url === selectedSource.value,
-  );
-  return matched?.name || tm("market.defaultSource");
-});
+const currentSourceName = computed(() =>
+  selectedSources.value.length === 1
+    ? sourceNameFor(selectedSources.value[0])
+    : tm("market.sourceCount", { count: selectedSources.value.length }),
+);
 
 const marketSortItems = computed(() => [
   { title: tm("sort.default"), value: "default" },
@@ -189,7 +186,7 @@ const onCategoryChipsWheel = (event) => {
   event.preventDefault();
 };
 
-watch(selectedSource, () => {
+watch(selectedSources, () => {
   categoryChipsExpanded.value = false;
 });
 
@@ -275,7 +272,7 @@ const openMarketPluginDetail = (plugin) => {
                 :loading="loading_ || refreshingMarket"
                 :disabled="loading_ || refreshingMarket"
                 :aria-label="tm('market.refresh')"
-                @click="refreshPluginMarket"
+                @click="refreshPluginMarket()"
               >
                 <v-icon>mdi-refresh</v-icon>
               </v-btn>
@@ -307,6 +304,19 @@ const openMarketPluginDetail = (plugin) => {
         <span>{{ tm("market.sourceSafetyWarning") }}</span>
       </div>
     </div>
+
+    <v-alert
+      v-if="failedSources.length"
+      type="warning"
+      variant="tonal"
+      class="mb-3"
+    >
+      {{
+        tm("market.sourcesFailed", {
+          names: failedSources.map(sourceNameFor).join(", "),
+        })
+      }}
+    </v-alert>
 
     <!-- <small style="color: var(--v-theme-secondaryText);">每个插件都是作者无偿提供的的劳动成果。如果您喜欢某个插件，请 Star！</small> -->
 
@@ -415,6 +425,7 @@ const openMarketPluginDetail = (plugin) => {
         >
           <MarketPluginCard
             :plugin="plugin"
+            :source-names="plugin.registryUrls.map(sourceNameFor)"
             :show-plugin-full-name="showPluginFullName"
             @install="handleInstallPlugin"
             @open="openMarketPluginDetail"
@@ -462,6 +473,7 @@ const openMarketPluginDetail = (plugin) => {
             >
               <MarketPluginCard
                 :plugin="plugin"
+                :source-names="plugin.registryUrls.map(sourceNameFor)"
                 :show-plugin-full-name="showPluginFullName"
                 @install="handleInstallPlugin"
                 @open="openMarketPluginDetail"

@@ -85,7 +85,7 @@ const {
   sourceMarketMeta,
   sourceResolveCurrent,
   customSources,
-  selectedSource,
+  selectedSources,
   showRemoveSourceDialog,
   sourceToRemove,
   editingSource,
@@ -147,7 +147,8 @@ const {
   saveCustomSources,
   addCustomSource,
   openSourceManagerDialog,
-  selectPluginSource,
+  setPluginSources,
+  togglePluginSource,
   editCustomSource,
   removeCustomSource,
   confirmRemoveSource,
@@ -1057,45 +1058,45 @@ const updateDialogPluginLogo = computed(() => {
           </v-btn>
         </div>
 
+        <div v-if="customSources.length" class="d-flex flex-wrap">
+          <v-btn
+            size="small"
+            variant="text"
+            @click="
+              setPluginSources([null, ...customSources.map((s) => s.url)])
+            "
+          >
+            {{ tm("market.selectAllSources") }}
+          </v-btn>
+          <v-btn size="small" variant="text" @click="setPluginSources([])">
+            {{ tm("market.resetSources") }}
+          </v-btn>
+        </div>
         <v-list density="compact" nav class="pa-0">
           <v-list-item
+            v-for="source in [
+              { url: null, name: tm('market.defaultSource') },
+              ...customSources,
+            ]"
+            :key="source.url ?? 'default'"
             rounded="md"
             color="primary"
-            :active="selectedSource === null"
-            @click="selectPluginSource(null)"
+            :active="selectedSources.includes(source.url)"
+            @click="togglePluginSource(source.url)"
           >
-            <template v-slot:prepend>
-              <v-icon
-                icon="mdi-shield-check"
-                size="small"
-                class="mr-2"
-              ></v-icon>
-            </template>
-            <v-list-item-title>{{
-              tm("market.defaultSource")
-            }}</v-list-item-title>
-          </v-list-item>
-
-          <v-list-item
-            v-for="source in customSources"
-            :key="source.url"
-            rounded="md"
-            color="primary"
-            :active="selectedSource === source.url"
-            @click="selectPluginSource(source.url)"
-          >
-            <template v-slot:prepend>
-              <v-icon
-                icon="mdi-link-variant"
-                size="small"
-                class="mr-2"
-              ></v-icon>
+            <template #prepend>
+              <v-checkbox-btn
+                :model-value="selectedSources.includes(source.url)"
+                :aria-label="source.name"
+                @click.stop
+                @update:model-value="togglePluginSource(source.url)"
+              />
             </template>
             <v-list-item-title>{{ source.name }}</v-list-item-title>
-            <v-list-item-subtitle class="text-caption">{{
+            <v-list-item-subtitle v-if="source.url" class="text-caption">{{
               source.url
             }}</v-list-item-subtitle>
-            <template v-slot:append>
+            <template v-if="source.url" #append>
               <v-btn
                 icon="mdi-pencil-outline"
                 size="small"
