@@ -16,6 +16,7 @@ from astrbot.core.pipeline.context_utils import call_event_hook
 from astrbot.core.provider.entities import LLMChunk, ProviderRequest
 from astrbot.core.provider.provider import Provider
 from astrbot.core.star.sdk_bridge.convert import to_sdk_event
+from astrbot.core.star.sdk_bridge.hooks import apply_hook_result
 from astrbot.core.star.sdk_bridge.services.assets import AssetStore
 from astrbot.core.star.sdk_bridge.services.llm_request import LLMRequestService
 from astrbot.core.star.star import StarMetadata
@@ -26,6 +27,21 @@ from tests.unit.sdk_runtime import (
     core_event,
     write_sdk_plugin,
 )
+
+
+@pytest.mark.asyncio
+async def test_before_tool_call_ignores_runner_writes_even_with_modify_grant():
+    args = {"query": "original"}
+    await apply_hook_result(
+        "tool_call",
+        core_event(),
+        (None, args),
+        {"writes": [{"field": "args", "op": "set", "value": {"query": "changed"}}]},
+        authorize=lambda _: None,
+        store=None,
+        logger=MagicMock(),
+    )
+    assert args == {"query": "original"}
 
 
 @pytest.mark.asyncio

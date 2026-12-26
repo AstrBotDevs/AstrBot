@@ -321,7 +321,7 @@
         "llm.agent": {"title": "Run tool-assisted tasks", "description": "Use a model to call plugin tools in multiple steps. Charges may apply."},
         "llm.embed": {"title": "Generate text embeddings", "description": "Send text to an embedding model. Charges may apply."},
         "llm.generate": {"title": "Use language models", "description": "List providers and generate content with configured models. Charges may apply."},
-        "llm.modify": {"title": "Modify model calls", "description": "Change model requests, responses or tool calls."},
+        "llm.modify": {"title": "Modify model calls", "description": "Change model requests, responses or tool results."},
         "llm.observe": {"title": "Inspect model activity", "description": "Read model requests, responses, agent activity and tool calls."},
         "llm.rerank": {"title": "Rerank search results", "description": "Send queries and results to a ranking model. Charges may apply."},
         "llm.tool.register": {"title": "Register model tools", "description": "Make plugin tools available for models to call."},
