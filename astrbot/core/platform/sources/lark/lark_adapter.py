@@ -261,6 +261,9 @@ class LarkPlatformAdapter(Platform):
                     open_id = str(mention_id)
 
             mention_name = str(getattr(mention, "name", "") or "")
+            if key == "@_all":
+                at_map[key] = Comp.AtAll()
+                continue
             at_map[key] = Comp.At(qq=open_id, name=mention_name)
 
         return at_map
@@ -277,7 +280,7 @@ class LarkPlatformAdapter(Platform):
 
         if message_type == "text":
             message_str_raw = str(content.get("text", ""))
-            at_pattern = r"(@_user_\d+)"
+            at_pattern = r"(@_user_\d+|@_all(?![A-Za-z0-9_]))"
             parts = re.split(at_pattern, message_str_raw)
             for part in parts:
                 segment = part.strip()
@@ -285,6 +288,8 @@ class LarkPlatformAdapter(Platform):
                     continue
                 if segment in at_map:
                     components.append(at_map[segment])
+                elif segment == "@_all":
+                    components.append(Comp.AtAll())
                 else:
                     components.append(Comp.Plain(segment))
             return components
@@ -637,6 +642,9 @@ class LarkPlatformAdapter(Platform):
 
         if message.mentions:
             for m in message.mentions:
+                if m.key == "@_all":
+                    at_list[m.key] = Comp.AtAll()
+                    continue
                 if m.id is None:
                     continue
                 # 飞书 open_id 可能是 None，这里做个防护
