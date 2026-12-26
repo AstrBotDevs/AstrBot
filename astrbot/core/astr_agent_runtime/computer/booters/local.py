@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import locale
 import os
+import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -80,9 +82,314 @@ sys.stdout.write("".join(results))
 """
 
 
+# Separators that end one shell command and start the next.
+_SHELL_SEPARATORS = re.compile(r"&&|\|\||[;&|\n\r]")
+
+# Programs that run their payload, or wrap another program, so the command to
+# inspect is not simply the first token.
+_WRAPPERS = {
+    "busybox",
+    "command",
+    "env",
+    "exec",
+    "ionice",
+    "nice",
+    "nohup",
+    "setsid",
+    "stdbuf",
+    "time",
+    "timeout",
+    "toybox",
+    "xargs",
+}
+# Wrapper options that take the following token as their value.
+_WRAPPER_VALUE_FLAGS = {
+    "-C",
+    "--chdir",
+    "-n",
+    "--adjustment",
+    "-S",
+    "--split-string",
+    "-s",
+    "--signal",
+    "-u",
+    "--unset",
+}
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# Programs that are destructive whatever arguments they receive.
+_UNSAFE_PROGRAMS = {"halt", "killall", "poweroff", "reboot", "shutdown", "sudo"}
+_POSIX_SHELLS = {"bash", "csh", "dash", "fish", "ksh", "sh", "tcsh", "zsh"}
+_POWERSHELLS = {"powershell", "pwsh"}
+
+
+def _basename(token: str) -> str:
+    """Return the bare program name of a path-like token.
+
+    Args:
+        token: A command word, possibly an absolute or relative path.
+
+    Returns:
+        The case-folded last path component with Windows separators normalised.
+    """
+    name = token.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+    return name[:-4] if name.endswith(".exe") else name
+
+
+def _abbreviates(flag: str, option: str) -> bool:
+    """Check whether a long option is spelled out or unambiguously abbreviated.
+
+    GNU tools accept any unused prefix, so '--rec' selects '--recursive'.
+
+    Args:
+        flag: The option text without leading dashes.
+        option: The full option name.
+
+    Returns:
+        True if the flag is at least three characters and prefixes the option.
+    """
+    return len(flag) >= 3 and option.startswith(flag)
+
+
+def _split_shell_commands(command: str) -> list[tuple[str, str]] | None:
+    """Split a command line into the commands it would run.
+
+    Quoting and escaping are resolved the way a POSIX shell would for the
+    purpose of finding separators, so 'echo "a;b"' stays a single command.
+    Each segment is returned twice: the raw text to tokenise, and the literal
+    text with quoted spans removed so that a dangerous-looking string that is
+    only an argument does not trip the blocklist.
+
+    Args:
+        command: The shell command line about to be executed.
+
+    Returns:
+        One '(raw, literal)' pair per command, or None when the line cannot be
+        analysed statically: an unbalanced quote, a command substitution, or a
+        shell comment could make the analysis disagree with what the shell runs.
+    """
+    segments: list[tuple[str, str]] = []
+    raw: list[str] = []
+    literal: list[str] = []
+    quote: str | None = None
+    index = 0
+    length = len(command)
+
+    while index < length:
+        char = command[index]
+        if quote == "'":
+            raw.append(char)
+            index += 1
+            if char == "'":
+                quote = None
+        elif quote == '"':
+            if char == '"':
+                raw.append(char)
+                index += 1
+                quote = None
+            elif char == "\\" and index + 1 < length:
+                raw.append(command[index : index + 2])
+                index += 2
+            elif char == "\x60" or command.startswith("$(", index):
+                return None
+            else:
+                raw.append(char)
+                index += 1
+        elif char == "\\":
+            following = command[index + 1] if index + 1 < length else ""
+            if following in {"\n", "\r"}:
+                # A line continuation joins the two lines into one command.
+                index += 2
+            else:
+                raw.append(command[index : index + 2])
+                literal.append(command[index : index + 2])
+                index += 2
+        elif char in {"'", '"'}:
+            quote = char
+            raw.append(char)
+            index += 1
+        elif char == "\x60" or command.startswith("$(", index):
+            # The substitution result is not visible here, so the command
+            # cannot be judged from its text.
+            return None
+        else:
+            separator = _SHELL_SEPARATORS.match(command, index)
+            if separator is None:
+                raw.append(char)
+                literal.append(char)
+                index += 1
+            else:
+                segments.append(("".join(raw), "".join(literal)))
+                raw.clear()
+                literal.clear()
+                index = separator.end()
+
+    if quote is not None:
+        return None
+    segments.append(("".join(raw), "".join(literal)))
+    return segments
+
+
+def _is_safe_argv(argv: list[str]) -> bool:
+    """Check one tokenised command against the blocklist.
+
+    Wrappers such as 'env', 'sudo' or 'xargs' and leading 'NAME=value'
+    assignments are peeled off first, because the program that finally runs is
+    not the first token of the line.
+
+    Args:
+        argv: Tokens of a single shell command.
+
+    Returns:
+        True if the command may run, False if it matches a blocked pattern.
+    """
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if _ASSIGNMENT.match(token):
+            index += 1
+            continue
+        wrapper = _basename(token)
+        if wrapper not in _WRAPPERS:
+            break
+        index += 1
+        while index < len(argv) and argv[index].startswith("-"):
+            flag = argv[index]
+            index += 1
+            if flag in _WRAPPER_VALUE_FLAGS:
+                index += 1
+        if wrapper == "timeout" and index < len(argv):
+            index += 1
+
+    if index >= len(argv):
+        return True
+
+    name = _basename(argv[index])
+    flags = argv[index + 1 :]
+
+    if name in _UNSAFE_PROGRAMS or name.startswith("mkfs"):
+        return False
+
+    if name == "rm":
+        # Any recursive removal, however the short flags are grouped and however
+        # the long option is abbreviated. Everything after "--" is a filename,
+        # so a file literally called "-r" does not count as a flag.
+        options: list[str] = []
+        for flag in flags:
+            if flag == "--":
+                break
+            options.append(flag)
+        short_flags = "".join(
+            flag[1:] for flag in options if flag.startswith("-") and flag[1:2] != "-"
+        )
+        recursive = "r" in short_flags or "R" in short_flags
+        recursive = recursive or any(
+            _abbreviates(flag[2:].casefold(), "recursive")
+            for flag in options
+            if flag.startswith("--")
+        )
+        if recursive:
+            return False
+
+    if name in {"kill", "pkill"} and any(
+        flag.startswith("-9") or flag.lstrip("-").startswith("SIGKILL")
+        for flag in flags
+        if flag.startswith("-")
+    ):
+        return False
+
+    if name == "dd" and any(flag.casefold().startswith("if=") for flag in flags):
+        return False
+
+    if name in {"rd", "rmdir"} and any(
+        flag.casefold() in {"/s", "/q"} for flag in flags
+    ):
+        return False
+
+    if name == "del" and any(flag.casefold() == "/s" for flag in flags):
+        return False
+
+    # A shell started with -c runs whatever it is handed, so check that payload
+    # as its own command line instead of trusting the outer text.
+    if name in _POSIX_SHELLS:
+        for position, flag in enumerate(flags):
+            # Only an option bundle such as -c or -lc runs an inline payload;
+            # -s or --posix leave the script to standard input.
+            if flag.startswith("--") or "c" not in flag[1:]:
+                continue
+            payload = " ".join(flags[position + 1 :])
+            if not payload or not _is_safe_command(payload):
+                return False
+            break
+
+    if name in _POWERSHELLS:
+        for position, flag in enumerate(flags):
+            lowered = flag.casefold()
+            if not lowered.startswith("-") or lowered.startswith("--"):
+                continue
+            if _abbreviates(lowered[1:], "encodedcommand"):
+                # The payload is base64, so its text says nothing about it.
+                return False
+            if lowered in {"-c", "-command"}:
+                payload = " ".join(flags[position + 1 :])
+                if not payload or not _is_safe_command(payload):
+                    return False
+                break
+
+    if name == "cmd":
+        for position, flag in enumerate(flags):
+            if flag.casefold() not in {"/c", "/k"}:
+                continue
+            payload = " ".join(flags[position + 1 :])
+            if not payload or not _is_safe_command(payload):
+                return False
+            break
+
+    return True
+
+
 def _is_safe_command(command: str) -> bool:
-    cmd = f" {command.strip().lower()} "
-    return not any(pat in cmd for pat in _BLOCKED_COMMAND_PATTERNS)
+    """Check a shell command line against the blocklist.
+
+    The line is split into the individual commands it would run and each one is
+    tokenised, because searching the raw text misses variants such as
+    'rm  -rf /' (extra space), 'echo hi & rm -rf /' (chained) and '/bin/rm -rf /'
+    (absolute path), and mistakes a harmless argument such as
+    'grep -r "rm -rf" docs/' for the real thing.
+
+    Args:
+        command: The shell command line about to be executed.
+
+    Returns:
+        True if the command may run, False if it matches a blocked pattern or
+        cannot be analysed statically.
+    """
+    if ":(){" in command.replace(" ", ""):
+        return False
+
+    segments = _split_shell_commands(command)
+    if segments is None:
+        return False
+
+    for raw, literal in segments:
+        # Re-check the literal text per segment so a separator cannot break the
+        # surrounding spaces a pattern relies on.
+        if any(
+            pattern in f" {literal.strip().casefold()} "
+            for pattern in _BLOCKED_COMMAND_PATTERNS
+        ):
+            return False
+        if not raw.strip():
+            continue
+        try:
+            argv = shlex.split(raw, posix=True)
+        except ValueError:
+            # Unbalanced quotes: fall back to whitespace splitting so that a
+            # malformed command cannot slip through by failing tokenisation.
+            argv = raw.split()
+        if argv and not _is_safe_argv(argv):
+            return False
+
+    return True
 
 
 def _decode_bytes_with_fallback(
