@@ -73,6 +73,75 @@ async def test_anthropic_request_sends_single_api_key_header(
         )
 
 
+def test_prompt_cache_breakpoints_preserve_base_with_dynamic_tail():
+    provider = _provider()
+    system_prompt, _ = provider._prepare_payload(
+        [
+            {"role": "system", "content": "Stable persona and behavior rules"},
+            {"role": "system", "content": "Current datetime: 2026-12-26 12:00"},
+        ],
+        replay_origin="test",
+    )
+    payloads = {"system": system_prompt}
+
+    ProviderAnthropic._apply_explicit_prompt_cache_breakpoints(payloads)
+
+    assert [block["text"] for block in payloads["system"]] == [
+        "Stable persona and behavior rules",
+        "Current datetime: 2026-12-26 12:00",
+    ]
+    assert all(
+        block["cache_control"] == {"type": "ephemeral"}
+        for block in payloads["system"]
+    )
+
+
+def test_prompt_cache_breakpoints_respect_request_limit():
+    payloads = {
+        "tools": [{"name": "tool", "cache_control": {"type": "ephemeral"}}],
+        "system": [
+            {"type": "text", "text": "Stable persona and behavior rules"},
+            {"type": "text", "text": "Current datetime: 2026-12-26 12:00"},
+        ],
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "First cached message",
+                        "cache_control": {"type": "ephemeral"},
+                    },
+                    {
+                        "type": "text",
+                        "text": "Second cached message",
+                        "cache_control": {"type": "ephemeral"},
+                    },
+                ],
+            }
+        ],
+    }
+
+    ProviderAnthropic._apply_explicit_prompt_cache_breakpoints(payloads)
+
+    assert payloads["system"][0]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in payloads["system"][-1]
+
+
+def test_prompt_cache_breakpoints_do_not_mutate_caller_blocks():
+    system_blocks = [
+        {"type": "text", "text": "Stable persona and behavior rules"},
+        {"type": "text", "text": "Current datetime: 2026-12-26 12:00"},
+    ]
+    payloads = {"system": system_blocks}
+
+    ProviderAnthropic._apply_explicit_prompt_cache_breakpoints(payloads)
+
+    assert all("cache_control" not in block for block in system_blocks)
+    assert all("cache_control" in block for block in payloads["system"])
+    assert payloads["system"] is not system_blocks
+
+
 def test_anthropic_extract_usage_counts_cache_creation_input():
     provider = _provider()
 

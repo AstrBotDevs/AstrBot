@@ -47,6 +47,7 @@ class ProviderAnthropic(Provider):
         65536  # TODO: Latest Claude models all supports 128k max output
     )
     _PROMPT_CACHE_CONTROL = {"type": "ephemeral"}
+    _MAX_PROMPT_CACHE_BREAKPOINTS = 4
 
     @staticmethod
     def _ensure_usable_response(
@@ -363,15 +364,12 @@ class ProviderAnthropic(Provider):
             else:
                 new_messages.append(message)
 
-        if all(isinstance(part, str) for part in system_parts):
-            system_prompt = "\n\n".join(system_parts)
-        else:
-            system_prompt = []
-            for part in system_parts:
-                if isinstance(part, str):
-                    system_prompt.append({"type": "text", "text": part})
-                else:
-                    system_prompt.extend(part)
+        system_prompt = []
+        for part in system_parts:
+            if isinstance(part, str):
+                system_prompt.append({"type": "text", "text": part})
+            else:
+                system_prompt.extend(part)
 
         return system_prompt, new_messages
 
@@ -606,9 +604,37 @@ class ProviderAnthropic(Provider):
         if not isinstance(system_blocks, list) or not system_blocks:
             return
 
-        last_block = system_blocks[-1]
-        if isinstance(last_block, dict) and "cache_control" not in last_block:
-            last_block["cache_control"] = dict(cls._PROMPT_CACHE_CONTROL)
+        breakpoint_count = 0
+        pending = [payloads]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, dict):
+                if "cache_control" in item:
+                    breakpoint_count += 1
+                pending.extend(item.values())
+            elif isinstance(item, list):
+                pending.extend(item)
+
+        if breakpoint_count >= cls._MAX_PROMPT_CACHE_BREAKPOINTS:
+            return
+
+        payloads["system"] = [
+            dict(block) if isinstance(block, dict) else block for block in system_blocks
+        ]
+        system_blocks = payloads["system"]
+
+        candidate_indexes = [0]
+        if len(system_blocks) > 1:
+            candidate_indexes.append(len(system_blocks) - 1)
+
+        for index in candidate_indexes:
+            if breakpoint_count >= cls._MAX_PROMPT_CACHE_BREAKPOINTS:
+                break
+            block = system_blocks[index]
+            if not isinstance(block, dict) or "cache_control" in block:
+                continue
+            block["cache_control"] = dict(cls._PROMPT_CACHE_CONTROL)
+            breakpoint_count += 1
 
     async def _query(
         self,
