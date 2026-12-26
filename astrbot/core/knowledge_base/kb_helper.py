@@ -560,7 +560,6 @@ class KBHelper:
             try:
                 await self.kb_db.update_kb_stats(kb_id=self.kb.kb_id, vec_db=vec_db)
                 await self.refresh_kb()
-                await self.refresh_document(doc_id)
             except KnowledgeBaseUploadError:
                 raise
             except Exception as exc:
@@ -709,33 +708,23 @@ class KBHelper:
 
     async def delete_chunk(self, chunk_id: str, doc_id: str) -> None:
         """删除单个文本块及其相关数据"""
-        vec_db: FaissVecDB = self.vec_db  # type: ignore
-        await vec_db.delete(chunk_id)
-        await self.kb_db.update_kb_stats(
-            kb_id=self.kb.kb_id,
-            vec_db=self.vec_db,  # type: ignore
-        )
+        # Uploads write chunks before committing the parent document.
+        doc = await self.get_document(doc_id)
+        if not doc:
+            raise ValueError(f"无法找到 ID 为 {doc_id} 的文档")
+
+        await self.vec_db.delete(chunk_id)
+        await self.kb_db.update_kb_stats(kb_id=self.kb.kb_id, vec_db=self.vec_db)
         await self.refresh_kb()
-        await self.refresh_document(doc_id)
+        doc.chunk_count = await self.get_chunk_count_by_doc_id(doc_id)
+        async with self.kb_db.get_db() as session, session.begin():
+            session.add(doc)
 
     async def refresh_kb(self) -> None:
         if self.kb:
             kb = await self.kb_db.get_kb_by_id(self.kb.kb_id)
             if kb:
                 self.kb = kb
-
-    async def refresh_document(self, doc_id: str) -> None:
-        """更新文档的元数据"""
-        doc = await self.get_document(doc_id)
-        if not doc:
-            raise ValueError(f"无法找到 ID 为 {doc_id} 的文档")
-        chunk_count = await self.get_chunk_count_by_doc_id(doc_id)
-        doc.chunk_count = chunk_count
-        async with self.kb_db.get_db() as session:
-            async with session.begin():
-                session.add(doc)
-                await session.commit()
-            await session.refresh(doc)
 
     async def get_chunks_by_doc_id(
         self,
