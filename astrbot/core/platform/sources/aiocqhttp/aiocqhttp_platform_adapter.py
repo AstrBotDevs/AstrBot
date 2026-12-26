@@ -283,19 +283,30 @@ class AiocqhttpAdapter(Platform):
                         abm.message.append(File(name=file_name, url=m["data"]["url"]))
                     else:
                         try:
-                            # Napcat
+                            # Napcat; go-cqhttp puts the file id in `path` and has
+                            # no `file_id` key in its file segments.
+                            file_id = m["data"].get("file_id") or m["data"].get("path")
+                            if not file_id:
+                                logger.error(
+                                    "获取文件失败: 文件消息缺少 file_id，此消息段将被忽略。"
+                                )
+                                continue
                             ret = None
                             if abm.type == MessageType.GROUP_MESSAGE:
+                                extra = {}
+                                if m["data"].get("busid") is not None:
+                                    extra["busid"] = m["data"]["busid"]
                                 ret = await self.bot.call_action(
                                     action="get_group_file_url",
-                                    file_id=m["data"]["file_id"],
+                                    file_id=file_id,
                                     group_id=event.group_id,
+                                    **extra,
                                     **routing_params,
                                 )
                             elif abm.type == MessageType.FRIEND_MESSAGE:
                                 ret = await self.bot.call_action(
                                     action="get_private_file_url",
-                                    file_id=m["data"]["file_id"],
+                                    file_id=file_id,
                                     **routing_params,
                                 )
                             if ret and "url" in ret:
@@ -304,6 +315,7 @@ class AiocqhttpAdapter(Platform):
                                 file_name = (
                                     ret.get("file_name", "")
                                     or ret.get("name", "")
+                                    or m["data"].get("name", "")
                                     or m["data"].get("file", "")
                                     or m["data"].get("file_name", "")
                                 )
@@ -312,6 +324,8 @@ class AiocqhttpAdapter(Platform):
                             else:
                                 logger.error(f"获取文件失败: {ret}")
 
+                        except asyncio.CancelledError:
+                            raise
                         except ActionFailed as e:
                             logger.error(f"获取文件失败: {e}，此消息段将被忽略。")
                         except BaseException as e:

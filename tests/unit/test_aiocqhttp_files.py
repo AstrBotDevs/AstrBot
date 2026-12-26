@@ -133,3 +133,120 @@ async def test_at_segment_preserved_when_group_member_lookup_fails():
     )
     with pytest.raises(asyncio.CancelledError):
         await adapter._convert_handle_message_event(event)
+
+
+@pytest.mark.asyncio
+async def test_gocqhttp_group_file_segment_uses_path_as_file_id():
+    event = Event.from_payload(
+        {
+            "post_type": "message",
+            "message_type": "group",
+            "self_id": 123,
+            "user_id": 456,
+            "group_id": 789,
+            "sender": {"user_id": 456, "nickname": "Tester"},
+            "message_id": 3,
+            "message": [
+                {
+                    "type": "file",
+                    "data": {
+                        "path": "/26f56ede-8f39-4ada-bd4d-6ce449a65b9b",
+                        "name": "example.pdf",
+                        "size": "191860",
+                        "busid": "102",
+                    },
+                }
+            ],
+        }
+    )
+    adapter = AiocqhttpAdapter.__new__(AiocqhttpAdapter)
+    adapter.bot = SimpleNamespace(
+        call_action=AsyncMock(
+            return_value={
+                "url": "https://example.com/example.pdf",
+                "file_name": "example.pdf",
+            }
+        )
+    )
+
+    result = await adapter._convert_handle_message_event(event)
+
+    adapter.bot.call_action.assert_awaited_once_with(
+        action="get_group_file_url",
+        file_id="/26f56ede-8f39-4ada-bd4d-6ce449a65b9b",
+        group_id=789,
+        busid="102",
+        self_id=123,
+    )
+    files = [part for part in result.message if isinstance(part, File)]
+    assert [(part.name, part.url) for part in files] == [
+        ("example.pdf", "https://example.com/example.pdf")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_gocqhttp_file_segment_uses_segment_name_when_api_returns_only_url():
+    event = Event.from_payload(
+        {
+            "post_type": "message",
+            "message_type": "group",
+            "self_id": 123,
+            "user_id": 456,
+            "group_id": 789,
+            "sender": {"user_id": 456, "nickname": "Tester"},
+            "message_id": 4,
+            "message": [
+                {
+                    "type": "file",
+                    "data": {
+                        "path": "/26f56ede-8f39-4ada-bd4d-6ce449a65b9b",
+                        "name": "example.pdf",
+                        "size": "191860",
+                        "busid": "102",
+                    },
+                }
+            ],
+        }
+    )
+    adapter = AiocqhttpAdapter.__new__(AiocqhttpAdapter)
+    adapter.bot = SimpleNamespace(
+        call_action=AsyncMock(return_value={"url": "https://example.com/example.pdf"})
+    )
+
+    result = await adapter._convert_handle_message_event(event)
+
+    files = [part for part in result.message if isinstance(part, File)]
+    assert [(part.name, part.url) for part in files] == [
+        ("example.pdf", "https://example.com/example.pdf")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_file_lookup_cancellation_propagates():
+    event = Event.from_payload(
+        {
+            "post_type": "message",
+            "message_type": "group",
+            "self_id": 123,
+            "user_id": 456,
+            "group_id": 789,
+            "sender": {"user_id": 456, "nickname": "Tester"},
+            "message_id": 5,
+            "message": [
+                {
+                    "type": "file",
+                    "data": {
+                        "file_id": "/cancelled",
+                        "name": "example.pdf",
+                    },
+                }
+            ],
+        }
+    )
+    adapter = AiocqhttpAdapter.__new__(AiocqhttpAdapter)
+    adapter.bot = SimpleNamespace(
+        call_action=AsyncMock(side_effect=asyncio.CancelledError)
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await adapter._convert_handle_message_event(event)
