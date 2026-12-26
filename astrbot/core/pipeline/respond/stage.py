@@ -9,6 +9,7 @@ from astrbot.core.message.components import BaseMessageComponent, ComponentType
 from astrbot.core.message.message_event_result import MessageChain, ResultContentType
 from astrbot.core.platform.astr_message_event import (
     AstrMessageEvent,
+    pending_response_trace,
     streaming_response_event,
 )
 from astrbot.core.star.star_handler import EventType
@@ -46,6 +47,27 @@ def _resolve_log_base(value: float | str | None) -> float:
 
 @register_stage
 class RespondStage(Stage):
+    @staticmethod
+    async def _send(event: AstrMessageEvent, chain: MessageChain) -> bool:
+        pending = []
+        token = pending_response_trace.set((event, asyncio.current_task(), pending))
+        try:
+            await event.send(chain)
+        except Exception as exc:
+            event.trace.record(
+                "response_failed",
+                kind="response",
+                status="error",
+                error=type(exc).__name__,
+            )
+            logger.exception("Failed to send the message chain.")
+            return False
+        finally:
+            pending_response_trace.reset(token)
+        for fields in pending:
+            event.trace.record("response_sent", **fields)
+        return True
+
     # 组件类型到其非空判断函数的映射
     _component_validators = {
         Comp.Plain: lambda comp: bool(
@@ -370,19 +392,12 @@ class RespondStage(Stage):
                     await asyncio.sleep(i)
                     if event.is_stopped() and event.get_extra("agent_stop_requested"):
                         return
-                    try:
-                        if comp.type in need_separately:
-                            await event.send(result.derive([comp]))
-                        else:
-                            await event.send(result.derive([*header_comps, comp]))
-                            header_comps.clear()
+                    separate = comp.type in need_separately
+                    chain = result.derive([comp] if separate else [*header_comps, comp])
+                    if await self._send(event, chain):
                         sent_any = True
-                    except Exception as e:
-                        logger.error(
-                            "Failed to send the message chain: "
-                            f"chain = {MessageChain([comp])}, error = {e}",
-                            exc_info=True,
-                        )
+                        if not separate:
+                            header_comps.clear()
             else:
                 if all(
                     comp.type in {ComponentType.Reply, ComponentType.At}
@@ -400,27 +415,12 @@ class RespondStage(Stage):
                     modify_raw_chain=True,
                 )
                 for comp in sep_comps:
-                    chain = result.derive([comp])
-                    try:
-                        await event.send(chain)
+                    if await self._send(event, result.derive([comp])):
                         sent_any = True
-                    except Exception as e:
-                        logger.error(
-                            f"Failed to send the message chain: chain = {chain}, "
-                            f"error = {e}",
-                            exc_info=True,
-                        )
-                chain = result.derive(result.chain)
-                if result.chain and len(result.chain) > 0:
-                    try:
-                        await event.send(chain)
-                        sent_any = True
-                    except Exception as e:
-                        logger.error(
-                            f"Failed to send the message chain: chain = {chain}, "
-                            f"error = {e}",
-                            exc_info=True,
-                        )
+                if result.chain and await self._send(
+                    event, result.derive(result.chain)
+                ):
+                    sent_any = True
 
             if sent_any and await call_event_hook(
                 event, EventType.OnAfterMessageSentEvent

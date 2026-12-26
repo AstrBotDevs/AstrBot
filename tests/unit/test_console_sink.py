@@ -329,6 +329,10 @@ def test_log_level_reconfiguration_reuses_console_writer(monkeypatch, tty):
                 logging.Logger("console-test"), {"log_level": level}
             )
         assert [call.args[0] for call in fake_loguru.add.call_args_list] == [writer] * 4
+        assert all(
+            "{time:YYYY-MM-DD HH:mm:ss.SSS}" in call.kwargs["format"]
+            for call in fake_loguru.add.call_args_list
+        )
         assert writer._thread.is_alive()
         assert LogManager._console_output is writer
         assert all(

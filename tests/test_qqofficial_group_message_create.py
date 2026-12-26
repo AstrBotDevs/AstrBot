@@ -1281,6 +1281,10 @@ async def test_qqofficial_none_raw_message_raises_and_suppresses_after_send_hook
     assert send_spy.await_count == 1
     hook.assert_not_awaited()
     assert event.get_result() is None
+    event.trace.record.assert_called_once_with(
+        "response_failed", kind="response", status="error", error="ValueError"
+    )
+    event.trace.reset_mock()
 
     async def stream():
         yield MessageChain([Plain("chunk")])
