@@ -46,8 +46,10 @@
         </template>
 
         <template #item.actions="{ item }">
-          <v-btn icon="mdi-eye" variant="text" size="small" color="info" @click="viewDocument(item)" />
-          <v-btn icon="mdi-delete" variant="text" size="small" color="error" @click="confirmDelete(item)" />
+          <template v-if="!item.uploading">
+            <v-btn icon="mdi-eye" variant="text" size="small" color="info" @click="viewDocument(item)" />
+            <v-btn icon="mdi-delete" variant="text" size="small" color="error" @click="confirmDelete(item)" />
+          </template>
         </template>
 
         <template #no-data>
@@ -258,7 +260,9 @@ const emit = defineEmits(['refresh'])
 const loading = ref(false)
 const uploading = ref(false)
 const deleting = ref(false)
-const documents = ref<any[]>([])
+const savedDocuments = ref<any[]>([])
+const uploadingDocuments = ref<any[]>([])
+const documents = computed(() => [...uploadingDocuments.value, ...savedDocuments.value])
 const page = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
@@ -272,11 +276,12 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const uploadMode = ref('file') // 'file' or 'url'
 const uploadUrl = ref('')
 const llmProviders = ref<any[]>([])
-const uploadingTasks = ref<Map<string, any>>(new Map())
+const uploadTaskKey = `astrbot.kb.upload.${props.kbId}`
 const progressPollingInterval = ref<number | null>(null)
 const tavilyConfigStatus = ref('loading') // 'loading', 'configured', 'not_configured', 'error'
 const showTavilyDialog = ref(false)
 let documentsRequestId = 0
+let unmounted = false
 
 const snackbar = ref({
   show: false,
@@ -356,7 +361,7 @@ const loadDocuments = async () => {
     if (requestId !== documentsRequestId) return
     if (response.data.status === 'ok') {
       const data = response.data.data
-      documents.value = data.items || []
+      savedDocuments.value = data.items || []
       total.value = data.total || 0
     }
   } catch (error) {
@@ -474,7 +479,7 @@ const uploadFiles = async () => {
       }))
 
       // 添加到文档列表顶部
-      documents.value = [...uploadingDocs, ...documents.value]
+      uploadingDocuments.value = uploadingDocs
 
       // 关闭对话框
       closeUploadDialog()
@@ -550,7 +555,7 @@ const uploadFromUrl = async () => {
         }
       }
 
-      documents.value = [uploadingDoc, ...documents.value]
+      uploadingDocuments.value = [uploadingDoc]
       closeUploadDialog()
 
       if (taskId) {
@@ -569,15 +574,22 @@ const uploadFromUrl = async () => {
 }
 
 // 开始轮询进度
-const startProgressPolling = (taskId: string) => {
-  // 如果已经在轮询，先停止
-  if (progressPollingInterval.value) {
-    stopProgressPolling()
+const startProgressPolling = (taskId: string, resumed = false) => {
+  // The upload request itself can finish after the user leaves the tab.
+  if (unmounted) return
+  stopProgressPolling()
+
+  try {
+    // Keep only the ID in this tab. Fetch names and progress from the server.
+    sessionStorage.setItem(uploadTaskKey, taskId)
+  } catch {
+    // Polling still works when browser storage is disabled.
   }
 
-  progressPollingInterval.value = window.setInterval(async () => {
+  const timer = window.setInterval(async () => {
     try {
       const response = await knowledgeApi.task(taskId)
+      if (progressPollingInterval.value !== timer) return
 
       if (response.data.status === 'ok') {
         const data = response.data.data
@@ -588,33 +600,27 @@ const startProgressPolling = (taskId: string) => {
           const progress = data.progress
           const fileIndex = progress.file_index || 0
 
-          // 更新对应文件的进度
-          documents.value = documents.value.map(doc => {
-            if (doc.taskId === taskId) {
-              const docIndex = parseInt(doc.doc_id.split('_').pop() || '0')
-              if (docIndex === fileIndex) {
-                return {
-                  ...doc,
-                  uploadProgress: {
-                    stage: progress.stage || 'waiting',
-                    current: progress.current || 0,
-                    total: progress.total || 100
-                  }
-                }
-              }
-            }
-            return doc
-          })
+          if (resumed) {
+            // The progress endpoint describes only the current file of a batch.
+            uploadingDocuments.value = [{
+              doc_id: `uploading_${taskId}_${fileIndex}`,
+              doc_name: progress.file_name || t('documents.uploading'),
+              uploading: true,
+              taskId,
+              uploadProgress: progress
+            }]
+            return
+          }
+
+          const file = uploadingDocuments.value[fileIndex]
+          if (file) file.uploadProgress = progress
         } else if (status === 'completed') {
           // 任务完成
-          stopProgressPolling()
+          finishUpload()
 
           const result = data.result
           const successCount = result?.success_count || 0
           const failedCount = result?.failed_count || 0
-
-          // 移除上传中的占位文档
-          documents.value = documents.value.filter(doc => doc.taskId !== taskId)
 
           // Reload current page
           await loadDocuments()
@@ -627,30 +633,37 @@ const startProgressPolling = (taskId: string) => {
           }
         } else if (status === 'failed') {
           // 任务失败
-          stopProgressPolling()
-
-          // 移除上传中的占位文档
-          documents.value = documents.value.filter(doc => doc.taskId !== taskId)
+          finishUpload()
 
           showSnackbar(`上传失败: ${data.error || '未知错误'}`, 'error')
         }
       } else {
         // 任务不存在，停止轮询
-        stopProgressPolling()
-        documents.value = documents.value.filter(doc => doc.taskId !== taskId)
+        finishUpload()
       }
     } catch (error) {
       console.error('Failed to fetch progress:', error)
       // 不立即停止，允许重试
     }
   }, 500) // 每500ms轮询一次
+  progressPollingInterval.value = timer
 }
 
 // 停止轮询进度
 const stopProgressPolling = () => {
-  if (progressPollingInterval.value) {
+  if (progressPollingInterval.value !== null) {
     clearInterval(progressPollingInterval.value)
     progressPollingInterval.value = null
+  }
+}
+
+const finishUpload = () => {
+  stopProgressPolling()
+  uploadingDocuments.value = []
+  try {
+    sessionStorage.removeItem(uploadTaskKey)
+  } catch {
+    // Storage may be unavailable.
   }
 }
 
@@ -710,7 +723,7 @@ const deleteDocument = async () => {
       showSnackbar(t('documents.deleteSuccess'))
       showDeleteDialog.value = false
       // If current page becomes empty after delete and is not the first page, go back one page
-      if (documents.value.length === 1 && page.value > 1) {
+      if (savedDocuments.value.length === 1 && page.value > 1) {
         page.value -= 1
       }
       await loadDocuments()
@@ -820,12 +833,21 @@ watch(searchQuery, (_value, _oldValue, onCleanup) => {
 })
 
 onMounted(() => {
+  try {
+    const taskId = sessionStorage.getItem(uploadTaskKey)
+    if (taskId && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(taskId)) {
+      startProgressPolling(taskId, true)
+    }
+  } catch {
+    // A fresh list is still available without session storage.
+  }
   loadDocuments()
   loadLlmProviders()
   checkTavilyConfig()
 })
 
 onUnmounted(() => {
+  unmounted = true
   documentsRequestId += 1
   stopProgressPolling()
 })
