@@ -14,6 +14,7 @@ from astrbot.dashboard.schemas import (
     KnowledgeBaseRequest,
     KnowledgeBaseRetrieveRequest,
     KnowledgeBaseUrlImportRequest,
+    KnowledgeChunkUpdateRequest,
 )
 from astrbot.dashboard.services.knowledge_base_service import (
     KnowledgeBaseService,
@@ -270,6 +271,37 @@ async def list_knowledge_base_chunks(
             page_size=_to_int(request.query_params.get("page_size"), 100),
         ),
         prefix="获取块列表失败",
+    )
+
+
+@router.patch("/knowledge-bases/{kb_id}/chunks/{chunk_id}")
+async def update_knowledge_base_chunk(
+    kb_id: str,
+    chunk_id: str,
+    payload: KnowledgeChunkUpdateRequest,
+    _auth: AuthContext = Depends(require_kb_scope),
+    service: KnowledgeBaseService = Depends(get_service),
+):
+    """Replace one chunk's text while preserving its document and position.
+
+    Args:
+        kb_id: Knowledge base containing the chunk.
+        chunk_id: Chunk to edit.
+        payload: Owning document ID and replacement text.
+        _auth: Caller authorized for knowledge base operations.
+        service: Dashboard knowledge base service.
+
+    Returns:
+        The dashboard success or error response.
+    """
+    return await _run(
+        lambda: service.update_chunk(
+            kb_id=kb_id,
+            chunk_id=chunk_id,
+            doc_id=payload.document_id,
+            content=payload.content,
+        ),
+        prefix="更新文本块失败",
     )
 
 
