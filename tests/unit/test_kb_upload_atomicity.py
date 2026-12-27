@@ -14,6 +14,7 @@ import issues in the astrbot core module chain (same pattern as
 test_kb_manager_resilience.py).
 """
 
+import asyncio
 import sys
 import types
 from contextlib import asynccontextmanager
@@ -142,6 +143,7 @@ async def test_edit_chunk_preserves_identity_and_updates_both_indexes(
         return_value=KBDocument(kb_id="kb", doc_name="guide.md")
     )
     helper._ensure_vec_db = AsyncMock(return_value=db)
+    helper.vec_db = db
     db.embedding_provider.get_embeddings_batch.return_value = [[1, 0], [0, 1]]
     db.embedding_provider.get_embedding.return_value = [-1, 0]
     try:
@@ -191,13 +193,11 @@ async def test_stale_chunk_edit_cannot_overwrite_a_newer_vector(tmp_path: Path) 
         provider.get_embedding.return_value = [1, 0]
         await db.insert("before", id="chunk")
         snapshot = await db.document_storage.get_document_by_doc_id("chunk")
-        provider.get_embedding.return_value = [0, 1]
-        await db.update_document(snapshot, "current", embedding_content="current")
+        await db.update_document(snapshot, "current", embedding=[0, 1])
         committed = (tmp_path / "index.faiss").read_bytes()
 
-        provider.get_embedding.return_value = [-1, 0]
         with pytest.raises(ValueError, match="刷新"):
-            await db.update_document(snapshot, "stale", embedding_content="stale")
+            await db.update_document(snapshot, "stale", embedding=[-1, 0])
 
         assert (tmp_path / "index.faiss").read_bytes() == committed
         provider.get_embedding.return_value = [0, 1]
@@ -219,7 +219,6 @@ async def test_chunk_edit_rolls_back_both_stores(tmp_path: Path, failure: str) -
         store = db.document_storage
         original = await store.get_document_by_doc_id("chunk")
         index_bytes = (tmp_path / "index.faiss").read_bytes()
-        provider.get_embedding.return_value = [0, 1]
         fault = (
             patch.object(db.embedding_storage, "_write_index", side_effect=OSError)
             if failure == "index_write"
@@ -228,7 +227,7 @@ async def test_chunk_edit_rolls_back_both_stores(tmp_path: Path, failure: str) -
             )
         )
         with fault, pytest.raises(OSError):
-            await db.update_document(original, "banana", embedding_content="banana")
+            await db.update_document(original, "banana", embedding=[0, 1])
 
         assert await store.get_document_by_doc_id("chunk") == original
         assert (tmp_path / "index.faiss").read_bytes() == index_bytes
@@ -240,6 +239,105 @@ async def test_chunk_edit_rolls_back_both_stores(tmp_path: Path, failure: str) -
             assert await store.search_sparse(["banana"], 1) == []
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_chunk_edit_recovers_after_failed_disk_rollback(tmp_path: Path) -> None:
+    """Restart with the new index on disk but only the old SQL row committed."""
+    db = await _make_real_vec_db(tmp_path, dim=2)
+    try:
+        db.embedding_provider.get_embedding.return_value = [1, 0]
+        await db.insert("apricot", id="chunk")
+        original = await db.document_storage.get_document_by_doc_id("chunk")
+        index_path = tmp_path / "index.faiss"
+        old_index = index_path.read_bytes()
+        write = db.embedding_storage._write_index
+
+        def fail_rollback(index, path):
+            if index_path.read_bytes() != old_index:
+                raise OSError("rollback write failed")
+            write(index, path)
+
+        with (
+            patch.object(db.embedding_storage, "_write_index", fail_rollback),
+            patch("sqlalchemy.ext.asyncio.AsyncSession.commit", side_effect=OSError),
+            pytest.raises(OSError, match="rollback write failed"),
+        ):
+            await db.update_document(original, "banana", embedding=[0, 1])
+        assert index_path.read_bytes() != old_index
+        (hit,) = await db.retrieve("apricot")
+        assert hit.data["text"] == "apricot" and hit.similarity == 1
+    finally:
+        await db.close()
+
+    reopened = await _make_real_vec_db(tmp_path, dim=2)
+    try:
+        reopened.embedding_provider.get_embedding.return_value = [1, 0]
+        (hit,) = await reopened.retrieve("apricot")
+        assert hit.data["text"] == "apricot" and hit.similarity == 1
+        assert index_path.read_bytes() == old_index
+        store = reopened.document_storage
+        if store.fts5_available:
+            assert await store.search_sparse(["apricot"], 1)
+            assert not await store.search_sparse(["banana"], 1)
+    finally:
+        await reopened.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reload_target", ["provider", "knowledge_base"])
+async def test_chunk_edit_rejects_embedding_from_replaced_instance(
+    tmp_path: Path, stub_provider_manager_module, monkeypatch, reload_target: str
+) -> None:
+    """Reloading during embedding must not write through a closed database."""
+    from astrbot.core.knowledge_base import kb_mgr
+
+    monkeypatch.setattr(kb_mgr, "FILES_PATH", str(tmp_path))
+    monkeypatch.setattr(kb_mgr, "DB_PATH", tmp_path / "kb.db")
+    provider = MagicMock()
+    provider.get_dim.return_value = 2
+    provider.get_embedding = AsyncMock(return_value=[1, 0])
+    providers = AsyncMock()
+    providers.get_provider_by_id.return_value = provider
+    manager = kb_mgr.KnowledgeBaseManager(providers)
+    await manager._init_kb_database()
+    helper = await manager.create_kb("guide", embedding_provider_id="provider")
+    kb_id = helper.kb.kb_id
+    helper.get_document = AsyncMock(
+        return_value=KBDocument(kb_id=kb_id, doc_name="guide.md")
+    )
+    started = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def slow_embedding(text):
+        started.set()
+        await resume.wait()
+        return [0, 1]
+
+    try:
+        await helper.vec_db.insert(
+            "apricot", {"kb_id": kb_id, "kb_doc_id": "doc"}, id="chunk"
+        )
+        provider.get_embedding.side_effect = slow_embedding
+        edit = asyncio.create_task(helper.update_chunk("doc", "chunk", "banana"))
+        await asyncio.wait_for(started.wait(), timeout=5)
+        if reload_target == "provider":
+            replacement = MagicMock()
+            replacement.get_dim.return_value = 2
+            providers.get_provider_by_id.return_value = replacement
+            await asyncio.wait_for(helper.initialize(), timeout=5)
+        else:
+            await asyncio.wait_for(manager.update_kb(kb_id, "renamed"), timeout=5)
+        resume.set()
+        with pytest.raises(ValueError, match="刷新"):
+            await edit
+        current = manager.kb_insts[kb_id].vec_db
+        current.embedding_provider.get_embedding = AsyncMock(return_value=[1, 0])
+        (hit,) = await current.retrieve("apricot")
+        assert hit.data["text"] == "apricot" and hit.similarity == 1
+    finally:
+        resume.set()
+        await manager.terminate()
 
 
 @pytest.mark.asyncio
