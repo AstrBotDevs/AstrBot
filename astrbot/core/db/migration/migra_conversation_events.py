@@ -177,52 +177,6 @@ async def _migrate_conversation_owners(session: AsyncSession) -> None:
         )
     )
     await session.execute(text("DROP TABLE conversation_owners_old"))
-    await migrate_plugin_agent_origins(session)
-
-
-async def migrate_plugin_agent_origins(
-    session: AsyncSession, *, imported_ids: set[int] | None = None
-) -> None:
-    """Convert independent plugin agents created by early SDK builds.
-
-    Args:
-        session: Transaction containing the conversations and journal.
-        imported_ids: Limit a backup restore to imported legacy rows.
-    """
-    # Early SDK builds used a synthetic origin. A real adapter can have the
-    # same ID, so also verify the generated CID, creation event and turn sources.
-    owners = [
-        {"id": row.id, "plugin_id": row.umo.split(":", 2)[2]}
-        for row in await session.execute(
-            text("""SELECT c.id, c.umo FROM conversations_v3 c
-                WHERE c.platform_id='astrbot-plugin-agent'
-                AND c.umo GLOB 'astrbot-plugin-agent:OtherMessage:?*/?*'
-                AND c.umo NOT GLOB '*/*/*'
-                AND length(c.conversation_id)=32 AND c.conversation_id NOT GLOB '*[^a-f0-9]*'
-                AND EXISTS (SELECT 1 FROM conversation_events e
-                    WHERE e.conversation_ref=c.id AND e.seq=1 AND e.type='conversation.created'
-                    AND json_extract(e.payload, '$.umo')=c.umo
-                    AND json_extract(e.payload, '$.platform_id')=c.platform_id)
-                AND NOT EXISTS (SELECT 1 FROM conversation_events t
-                    WHERE t.conversation_ref=c.id AND t.type='turn.started'
-                    AND (json_extract(t.payload, '$.trigger.kind') IS NOT 'plugin'
-                      OR json_extract(t.payload, '$.trigger.umo') IS NOT c.umo))""")
-        )
-        if imported_ids is None or row.id in imported_ids
-    ]
-    if owners:
-        await session.execute(
-            text("""UPDATE conversations_v3 SET plugin_id=:plugin_id,
-                platform_id=NULL, umo=NULL WHERE id=:id"""),
-            owners,
-        )
-        await session.execute(
-            text("""UPDATE conversation_events SET payload=CASE type
-                WHEN 'conversation.created' THEN json_object('plugin_id', :plugin_id)
-                ELSE json_set(json_remove(payload, '$.trigger.umo'), '$.trigger.source_id', :plugin_id)
-                END WHERE conversation_ref=:id AND type IN ('conversation.created','turn.started')"""),
-            owners,
-        )
 
 
 async def migrate_conversations(store: ConversationStore, *, session=None) -> None:

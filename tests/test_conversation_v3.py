@@ -5,11 +5,11 @@ import json
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
 from astrbot.core.agent.conversation_events import ConversationEventWriter
 from astrbot.core.db.conversation import ConversationConflictError
+from astrbot.core.db.migration.migra_conversation_events import migrate_conversations
 from astrbot.core.db.po import (
     ConversationEvent,
     ConversationV2,
@@ -135,66 +135,45 @@ async def test_update_conversation_honors_expected_revision(database):
 
 
 @pytest.mark.asyncio
-async def test_migrate_plugin_owners_preserves_chat_and_event_links(temp_db):
-    platform = "astrbot-plugin-agent"
-    umo = f"{platform}:OtherMessage:alice/weather"
+async def test_owner_schema_migration_preserves_chat_and_event_links(temp_db):
+    umo = "webchat:FriendMessage:alice"
+    payload = {"umo": umo, "platform_id": "webchat"}
     async with temp_db.engine.begin() as conn:
         await conn.exec_driver_sql("""CREATE TABLE conversations_v3 (
             id INTEGER PRIMARY KEY, conversation_id TEXT UNIQUE NOT NULL,
             platform_id TEXT NOT NULL, umo TEXT NOT NULL, title TEXT, persona_id TEXT,
             created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)""")
-        await conn.run_sync(ConversationEvent.__table__.create)
-        for ref, kind in [(7, "plugin"), (9, "im_wake")]:
-            await conn.exec_driver_sql(
-                """INSERT INTO conversations_v3 VALUES (?, ?, ?, ?, NULL, NULL,
-                CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)""",
-                (ref, str(ref) * 32, platform, umo),
-            )
-            for seq, (name, payload) in enumerate(
-                [
-                    ("conversation.created", {"umo": umo, "platform_id": platform}),
-                    ("turn.started", {"trigger": {"kind": kind, "umo": umo}}),
-                    (
-                        "message.appended",
-                        {"message": {"role": "user", "content": "hello"}},
-                    ),
-                ],
-                start=1,
-            ):
-                await conn.execute(
-                    ConversationEvent.__table__.insert().values(
-                        conversation_ref=ref,
-                        seq=seq,
-                        event_id=f"{ref}-{seq}",
-                        type=name,
-                        payload=payload,
-                    )
-                )
-        await conn.exec_driver_sql("""CREATE TRIGGER fail_migration BEFORE UPDATE
-            ON conversation_events BEGIN SELECT RAISE(ABORT, 'interrupted'); END""")
-
-    with pytest.raises(IntegrityError, match="interrupted"):
-        await temp_db.initialize()
-    async with temp_db.engine.begin() as conn:
-        assert (
-            "plugin_id"
-            not in (await conn.exec_driver_sql("SELECT * FROM conversations_v3")).keys()
+        await conn.exec_driver_sql(
+            """INSERT INTO conversations_v3 VALUES (7, 'chat', 'webchat', ?, NULL,
+            NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)""",
+            (umo,),
         )
-        await conn.exec_driver_sql("DROP TRIGGER fail_migration")
+        await conn.run_sync(ConversationEvent.__table__.create)
+        await conn.execute(
+            ConversationEvent.__table__.insert().values(
+                conversation_ref=7,
+                seq=1,
+                event_id="created",
+                type="conversation.created",
+                payload=payload,
+            )
+        )
+
+    # An aborted import must roll back the table rebuild with the rest of the transaction.
+    async with temp_db.AsyncSessionLocal() as session:
+        await session.execute(text("BEGIN IMMEDIATE"))
+        await migrate_conversations(temp_db.conversation_store, session=session)
+        columns = text("SELECT * FROM conversations_v3 LIMIT 0")
+        assert "plugin_id" in (await session.execute(columns)).keys()
+        await session.rollback()
+        assert "plugin_id" not in (await session.execute(columns)).keys()
 
     await temp_db.initialize()
     await temp_db.initialize()
-    store = temp_db.conversation_store
-    assert await temp_db.get_main_conversation_owner("9" * 32) == umo
-    assert await temp_db.get_main_conversation_owner("7" * 32) is None
-    events = await store.events("7" * 32, plugin_id="alice/weather")
-    assert [e.event_id for e in events] == ["7-1", "7-2", "7-3"]
-    assert events[0].payload == {"plugin_id": "alice/weather"}
-    assert events[1].payload["trigger"] == {
-        "kind": "plugin",
-        "source_id": "alice/weather",
-    }
-    assert events[2].payload["message"]["content"] == "hello"
+    assert await temp_db.get_main_conversation_owner("chat") == umo
+    (event,) = await temp_db.conversation_store.events("chat")
+    assert event.event_id == "created"
+    assert event.payload == payload
     async with temp_db.get_db() as session:
         assert not (await session.execute(text("PRAGMA foreign_key_check"))).all()
 
