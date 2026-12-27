@@ -214,12 +214,56 @@ class ManagedBotWebSocket(BotWebSocket):
     def __init__(self, session, connection: Any, client: botClient):
         super().__init__(session, connection)
         self._client = client
+        self._requeued = False
+
+    def _reset_session(self) -> None:
+        self._session["session_id"] = ""
+        self._session["last_seq"] = 0
+
+    def _requeue_once(self) -> None:
+        if self._client.is_shutting_down or self._requeued:
+            return
+        self._connection.add(self._session)
+        self._requeued = True
+
+    async def _is_system_event(self, message_event, ws):
+        if message_event.get("op") == self.WS_INVALID_SESSION:
+            logger.warning(
+                "[QQOfficial] Websocket session is invalid, starting a new session."
+            )
+            self._can_reconnect = False
+            self._reset_session()
+            self._requeue_once()
+            await ws.close()
+            return True
+        return await super()._is_system_event(message_event, ws)
+
+    async def on_error(self, exception: BaseException):
+        logger.warning("[QQOfficial] Websocket error: %s", exception)
+        if not self._can_reconnect:
+            self._reset_session()
+        self._requeue_once()
 
     async def on_closed(self, close_status_code, close_msg):
         if self._client.is_shutting_down:
             logger.debug("[QQOfficial] Ignore websocket reconnect during shutdown.")
             return
-        await super().on_closed(close_status_code, close_msg)
+        logger.info(
+            "[QQOfficial] Websocket closed (code=%s, msg=%s).",
+            close_status_code,
+            close_msg,
+        )
+        if close_status_code in self._AUTH_FAIL_CODE:
+            logger.info(
+                "[QQOfficial] Websocket authentication failed, resetting token."
+            )
+            self._session["token"].access_token = None
+        if close_status_code in self._INVALID_RECONNECT_CODE or not self._can_reconnect:
+            logger.info(
+                "[QQOfficial] Websocket session cannot resume, starting a new session."
+            )
+            self._reset_session()
+        self._requeue_once()
 
     async def close(self) -> None:
         self._can_reconnect = False

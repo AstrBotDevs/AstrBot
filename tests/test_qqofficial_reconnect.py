@@ -1,4 +1,6 @@
 import asyncio
+import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
@@ -86,3 +88,112 @@ async def test_qq_terminate_interrupts_login_retry(adapter, monkeypatch):
     await asyncio.wait_for(attempted.wait(), timeout=1)
     await adapter.terminate()
     await asyncio.wait_for(task, timeout=1)
+
+
+class _FakeConnection:
+    def __init__(self) -> None:
+        self.parser = {}
+        self.sessions = []
+
+    def add(self, session) -> None:
+        self.sessions.append(session)
+
+
+class _FakeWebSocket:
+    def __init__(self) -> None:
+        self.closed = False
+        self.close = AsyncMock()
+
+
+def _make_websocket(adapter):
+    token = SimpleNamespace(
+        access_token="token",
+        check_token=AsyncMock(),
+        get_string=lambda: "token",
+    )
+    session = {
+        "session_id": "old-session",
+        "last_seq": 42,
+        "intent": 1,
+        "token": token,
+        "url": "wss://example.invalid",
+        "shards": {"shard_id": 0, "shard_count": 1},
+    }
+    connection = _FakeConnection()
+    websocket = qq.ManagedBotWebSocket(session, connection, adapter.client)
+    return websocket, session, connection
+
+
+@pytest.mark.asyncio
+async def test_qq_invalid_session_reconnects_with_identify(adapter):
+    websocket, session, connection = _make_websocket(adapter)
+    ws = _FakeWebSocket()
+
+    await websocket.on_message(ws, json.dumps({"op": 9}))
+
+    assert websocket._can_reconnect is False
+    assert session["session_id"] == ""
+    assert session["last_seq"] == 0
+    assert connection.sessions == [session]
+    ws.close.assert_awaited_once()
+
+    websocket.send_msg = AsyncMock()
+    await websocket.on_connected(_FakeWebSocket())
+    payload = json.loads(websocket.send_msg.await_args.args[0])
+    assert payload["op"] == websocket.WS_IDENTITY
+
+
+@pytest.mark.asyncio
+async def test_qq_invalid_session_requeues_only_once(adapter):
+    websocket, session, connection = _make_websocket(adapter)
+
+    await websocket.on_message(_FakeWebSocket(), json.dumps({"op": 9}))
+    await websocket.on_error(RuntimeError("socket failed"))
+    await websocket.on_closed(1006, "connection lost")
+
+    assert connection.sessions == [session]
+
+
+@pytest.mark.asyncio
+async def test_qq_error_with_resume_disabled_clears_session(adapter):
+    websocket, session, connection = _make_websocket(adapter)
+    websocket._can_reconnect = False
+
+    await websocket.on_error(RuntimeError("boom"))
+
+    assert session["session_id"] == ""
+    assert session["last_seq"] == 0
+    assert connection.sessions == [session]
+
+
+@pytest.mark.asyncio
+async def test_qq_invalid_session_skips_requeue_during_shutdown(adapter):
+    websocket, session, connection = _make_websocket(adapter)
+    adapter.client.shutdown_event.set()
+    ws = _FakeWebSocket()
+
+    await websocket.on_message(ws, json.dumps({"op": 9}))
+
+    assert connection.sessions == []
+    ws.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_qq_normal_close_preserves_session_for_resume(adapter):
+    websocket, session, connection = _make_websocket(adapter)
+
+    await websocket.on_closed(1006, "connection lost")
+
+    assert session["session_id"] == "old-session"
+    assert session["last_seq"] == 42
+    assert connection.sessions == [session]
+
+
+@pytest.mark.asyncio
+async def test_qq_auth_failure_close_resets_token(adapter):
+    websocket, session, connection = _make_websocket(adapter)
+
+    await websocket.on_closed(4004, "authentication failed")
+
+    assert session["token"].access_token is None
+    assert connection.sessions == [session]
