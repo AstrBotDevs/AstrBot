@@ -67,7 +67,11 @@ For local SDK plugins, select **Show permission IDs** to inspect the capability 
 The dialog groups SDK permissions under **Special permissions** and **Basic permissions**. The list is read-only. Select **Back** to change the source or **Install** to proceed.
 
 - **Special permissions** list actions that can affect other plugins. For example, you can install a plugin that requires `plugin.reload` even when the host allows no reload targets. Installation leaves the list of allowed targets unchanged.
-- **Basic permissions** include plugin storage, attachment transfers, and reply language lookup (`session.locale`) by default. A plugin can declare additional basic permissions. For example, `persona.read` lets it read each persona’s system prompt and see which persona a session uses. With `llm.modify`, a plugin can edit model requests, responses and tool results, and add or remove its own system instructions.
+- **Basic permissions** include plugin storage, attachment transfers, reply language lookup (`session.locale`), and **View model providers** (`models.inspect`) by default. The last permission lets a plugin read provider and model metadata. It grants no access to credentials or conversation content and cannot be used to run a model.
+
+To generate a reply, whether streamed or sent in full, a plugin must request **Generate chat replies** (`models.chat`). Embeddings, reranking, speech recognition, speech synthesis, and decision models each require a separate permission. Model calls may incur charges.
+
+A plugin can declare other basic permissions. For example, `persona.read` lets it read each persona’s system prompt and see which persona a session uses. With `llm.modify`, a plugin can edit model requests, responses and tool results, and add or remove its own system instructions.
 
 AstrBot waits for confirmation before installing dependencies or starting the plugin. Going back, cancelling, or leaving the decision unanswered for ten minutes discards the staged package.
 

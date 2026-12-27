@@ -12,9 +12,9 @@ if TYPE_CHECKING:
 
 
 class LLMEmbedService:
-    """Serve the llm.embed capability through embedding providers."""
+    """Serve the models.embed capability through embedding providers."""
 
-    capability_id = "llm.embed"
+    capability_id = "models.embed"
 
     def __init__(self, context: Context) -> None:
         """Initialize the service.

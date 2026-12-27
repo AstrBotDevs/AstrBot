@@ -17,7 +17,7 @@ from .services.assets import AssetTransferService
 from .services.conversation import ConversationReadService, ConversationWriteService
 from .services.decision import DecisionModelService
 from .services.embed import LLMEmbedService
-from .services.llm import LLMGenerateService, RerankService
+from .services.llm import LLMGenerateService, ModelInspectService, RerankService
 from .services.llm_request import LLMRequestService
 from .services.messages import MessageSendService
 from .services.personas import PersonaReadService
@@ -97,6 +97,7 @@ class PluginHost:
             ),
             RerankService(self.context),
             RenderImageService(self.context, self.assets),
+            ModelInspectService(self.context),
             LLMGenerateService(self.context, bindings.tools, self.assets),
             LLMEmbedService(self.context),
             SpeechTranscribeService(self.context, self.assets),

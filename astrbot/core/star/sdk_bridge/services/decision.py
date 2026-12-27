@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 class DecisionModelService:
     """Forward SDK decision questions through the configured Core provider."""
 
-    capability_id = "decision.ask"
+    capability_id = "models.decision"
 
     def __init__(self, context: Context) -> None:
         self._context = context

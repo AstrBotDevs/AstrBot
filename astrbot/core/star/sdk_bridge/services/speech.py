@@ -15,9 +15,9 @@ if TYPE_CHECKING:
 
 
 class SpeechTranscribeService:
-    """Serve the speech.transcribe capability through STT providers."""
+    """Serve the models.transcribe capability through STT providers."""
 
-    capability_id = "speech.transcribe"
+    capability_id = "models.transcribe"
 
     def __init__(self, context: Context, store: AssetStore) -> None:
         """Initialize the service.
@@ -53,9 +53,9 @@ class SpeechTranscribeService:
 
 
 class SpeechSynthesizeService:
-    """Serve the speech.synthesize capability through TTS providers."""
+    """Serve the models.synthesize capability through TTS providers."""
 
-    capability_id = "speech.synthesize"
+    capability_id = "models.synthesize"
 
     def __init__(self, context: Context, store: AssetStore) -> None:
         """Initialize the service.

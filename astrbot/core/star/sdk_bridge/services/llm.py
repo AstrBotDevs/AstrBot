@@ -73,7 +73,7 @@ async def _resolve_provider(
 class RerankService:
     """Rank documents with a Host rerank provider."""
 
-    capability_id = "llm.rerank"
+    capability_id = "models.rerank"
 
     def __init__(self, context: Context) -> None:
         self._context = context
@@ -109,27 +109,28 @@ class RerankService:
         }
 
 
-class LLMGenerateService:
-    """Serve the llm.generate capability through the AstrBot provider manager."""
+class ModelInspectService:
+    """Expose provider metadata without granting access to inference."""
 
-    capability_id = "llm.generate"
+    capability_id = "models.inspect"
 
-    def __init__(
-        self, context: Context, tools: ToolRegisterService, store: Any = None
-    ) -> None:
-        """Initialize the service.
-
-        Args:
-            context: AstrBot star context with the provider manager.
-            tools: Tool registrations for the calling plugin.
-            store: Optional asset store for content part resolution.
-        """
+    def __init__(self, context: Context) -> None:
         self._context = context
-        self._store = store
-        self._tools = tools
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
-        """Serve provider queries and chat completions."""
+        """Read the selected provider or list providers for a model kind.
+
+        Args:
+            operation: Either current_provider or list_providers.
+            payload: Provider kind and optional session for provider selection.
+
+        Returns:
+            Public metadata for the matching providers.
+
+        Raises:
+            NotFound: The operation is outside the inspection API.
+            InvalidRequest: The provider kind is missing or invalid.
+        """
         if operation == "current_provider":
             provider = await _resolve_provider(
                 self._context.provider_manager,
@@ -157,6 +158,30 @@ class LLMGenerateService:
                     _to_provider_info(provider) for provider in getattr(manager, insts)
                 ],
             }
+        raise NotFound(f"unknown model inspection operation: {operation}")
+
+
+class LLMGenerateService:
+    """Serve the models.chat capability through the AstrBot provider manager."""
+
+    capability_id = "models.chat"
+
+    def __init__(
+        self, context: Context, tools: ToolRegisterService, store: Any = None
+    ) -> None:
+        """Initialize the service.
+
+        Args:
+            context: AstrBot star context with the provider manager.
+            tools: Tool registrations for the calling plugin.
+            store: Optional asset store for content part resolution.
+        """
+        self._context = context
+        self._store = store
+        self._tools = tools
+
+    async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
+        """Serve one-shot and streaming chat completions."""
         if operation not in ("generate", "generate_stream"):
             raise NotFound(f"unknown llm operation: {operation}")
 

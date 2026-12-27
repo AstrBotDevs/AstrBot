@@ -360,6 +360,7 @@ def test_sdk_upgrade_preview_matches_effective_grants(tmp_path):
             "storage.kv",
             "assets.transfer",
             "session.locale",
+            "models.inspect",
             "message.send",
             "plugin.reload",
         }
@@ -371,6 +372,7 @@ def test_sdk_upgrade_preview_matches_effective_grants(tmp_path):
     assert preview["message.send"]["added"]
     assert not preview["storage.kv"]["added"]
     assert not preview["session.locale"]["added"]
+    assert not preview["models.inspect"]["added"]
     assert preview["future.required"]["required"]
     assert not preview["future.optional"]["required"]
 

@@ -54,9 +54,9 @@ class TestPlugin(Star):
         yield event.chain_result(Record(source=asset))
 """,
         capabilities=[
-            {"id": "llm.embed"},
-            {"id": "speech.transcribe"},
-            {"id": "speech.synthesize"},
+            {"id": "models.embed"},
+            {"id": "models.transcribe"},
+            {"id": "models.synthesize"},
         ],
     )
     bridge = SDKTestPlugin(root, context)

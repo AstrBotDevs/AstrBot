@@ -257,11 +257,15 @@ class TestPlugin(Star):
         text = "|".join(chunk.delta for chunk in chunks)
         yield event.plain_result(f"{call.id}:{call.name}:{call.arguments['city']}:{text}")
 """,
-        capabilities=[{"id": "llm.generate"}, {"id": "llm.tool.register"}],
+        capabilities=[{"id": "models.chat"}, {"id": "llm.tool.register"}],
     )
     bridge = SDKTestPlugin(root, mock_context)
     try:
         await bridge.start()
+        host = bridge.runtime.host
+        for operation in ("generate", "generate_stream"):
+            with pytest.raises(NotFound, match="model inspection"):
+                await host.dispatch(host.grants["models.inspect"], operation, {})
         event = core_event("ask", Image.fromBytes(b"frame"))
         with event_context(event):
             await bridge.invoke("ask", event)

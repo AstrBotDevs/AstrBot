@@ -20,14 +20,17 @@ const icons: Record<string, string> = {
   agent: "mdi-robot-outline",
   assets: "mdi-paperclip",
   conversation: "mdi-chat-outline",
-  decision: "mdi-auto-fix",
   llm: "mdi-creation",
   message: "mdi-message-outline",
+  models: "mdi-creation",
+  "models.decision": "mdi-auto-fix",
+  "models.inspect": "mdi-magnify",
+  "models.synthesize": "mdi-volume-high",
+  "models.transcribe": "mdi-microphone",
   plugin: "mdi-puzzle-outline",
   render: "mdi-image-outline",
   service: "mdi-server-network",
   session: "mdi-translate",
-  speech: "mdi-microphone",
   storage: "mdi-database-outline",
   web: "mdi-web",
 };
@@ -42,7 +45,9 @@ const groups = computed(() => {
     icon:
       cap.type === "special"
         ? "mdi-shield-key"
-        : icons[cap.id.split(".")[0]] ?? "mdi-shield-check-outline",
+        : icons[cap.id] ??
+          icons[cap.id.split(".")[0]] ??
+          "mdi-shield-check-outline",
   }));
   // Keep any unresolved request visible, even if the manifest is unchanged.
   return [false, true].map((retained) => {
