@@ -159,8 +159,7 @@ async def search_files_via_shell(
         )
         if (
             result_limit is not None
-            and len(stdout.encode("utf-8", errors="replace"))
-            >= MAX_SEARCH_OUTPUT_BYTES
+            and len(stdout.encode("utf-8", errors="replace")) >= MAX_SEARCH_OUTPUT_BYTES
         ):
             truncated = True
         payload = {"success": True, "content": content}
