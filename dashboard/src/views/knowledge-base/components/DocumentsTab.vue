@@ -11,7 +11,7 @@
 
     <v-card v-if="activeUploads.size" variant="outlined" class="mb-4">
       <template v-for="[id, task] in activeUploads" :key="id">
-        <div v-for="(file, index) in task.files.slice(task.currentIndex)" :key="`${id}-${task.currentIndex + index}`" class="pa-3">
+        <div v-for="file in getVisibleTaskFiles(task)" :key="`${id}-${file.key}`" class="pa-3">
           <div class="d-flex align-center">
             <v-icon :color="getFileColor(getUploadFileType(file.name))" size="18" class="mr-2">
               {{ getFileIcon(getUploadFileType(file.name)) }}
@@ -268,20 +268,17 @@ interface UploadProgress {
   total?: number
 }
 
-interface UploadFileState {
-  name: string
-  progress?: UploadProgress
-}
-
 interface UploadTaskState {
-  files: UploadFileState[]
-  currentIndex: number
+  files: string[]
+  progress?: UploadProgress
   consecutiveErrors: number
+  timer?: number
 }
 
 const POLL_INTERVAL_MS = 500
 const POLL_RETRY_DELAY_MS = 1500
 const MAX_POLL_ERRORS = 5
+const MAX_LOAD_UPLOADS_RETRIES = 2
 
 const { tm: t } = useModuleI18n('features/knowledge-base/detail')
 const { locale } = useI18n()
@@ -300,7 +297,6 @@ const uploading = ref(false)
 const deleting = ref(false)
 const documents = ref<any[]>([])
 const activeUploads = ref<Map<string, UploadTaskState>>(new Map())
-const progressTimers = new Map<string, number>()
 const page = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
@@ -317,6 +313,7 @@ const llmProviders = ref<any[]>([])
 const tavilyConfigStatus = ref('loading') // 'loading', 'configured', 'not_configured', 'error'
 const showTavilyDialog = ref(false)
 let documentsRequestId = 0
+let loadUploadsTimer: number | undefined
 let unmounted = false
 
 const snackbar = ref({
@@ -326,6 +323,9 @@ const snackbar = ref({
 })
 
 const showSnackbar = (text: string, color: string = 'success') => {
+  const activePriority = snackbar.value.show && (snackbar.value.color === 'error' || snackbar.value.color === 'warning')
+  const incomingPriority = color === 'error' || color === 'warning'
+  if (activePriority && !incomingPriority) return
   snackbar.value.text = text
   snackbar.value.color = color
   snackbar.value.show = true
@@ -572,36 +572,29 @@ const uploadFromUrl = async () => {
   }
 }
 
-const applyProgress = (task: UploadTaskState, progress: UploadProgress) => {
-  const index = typeof progress.file_index === 'number' && progress.file_index >= 0
-    ? progress.file_index
-    : 0
-  while (task.files.length <= index) {
-    task.files.push({ name: '' })
+const getCurrentFileIndex = (task: UploadTaskState) => {
+  const index = task.progress?.file_index
+  return typeof index === 'number' && index >= 0 ? index : 0
+}
+
+const getVisibleTaskFiles = (task: UploadTaskState) => {
+  const currentIndex = getCurrentFileIndex(task)
+  const totalFiles = Math.max(task.files.length, currentIndex + 1)
+  const items: Array<{ key: number; name: string; progress?: UploadProgress }> = []
+  for (let i = currentIndex; i < totalFiles; i++) {
+    items.push({
+      key: i,
+      name: task.files[i] || (i === currentIndex ? task.progress?.file_name || '' : ''),
+      progress: i === currentIndex ? task.progress : undefined,
+    })
   }
-  if (progress.file_name && !task.files[index].name) {
-    task.files[index].name = progress.file_name
-  }
-  task.files[index].progress = progress
-  if (index > task.currentIndex) {
-    task.currentIndex = index
-    return true
-  }
-  return false
+  return items
 }
 
 const schedulePoll = (taskId: string, delayMs: number) => {
-  if (unmounted || !activeUploads.value.has(taskId) || progressTimers.has(taskId)) return
-  progressTimers.set(taskId, window.setTimeout(() => pollTask(taskId), delayMs))
-}
-
-const removeUploadTask = (taskId: string) => {
-  const timer = progressTimers.get(taskId)
-  if (timer !== undefined) {
-    clearTimeout(timer)
-    progressTimers.delete(taskId)
-  }
-  activeUploads.value.delete(taskId)
+  const task = activeUploads.value.get(taskId)
+  if (unmounted || !task || task.timer !== undefined) return
+  task.timer = window.setTimeout(() => void pollTask(taskId), delayMs)
 }
 
 const trackUploadTask = (
@@ -609,23 +602,22 @@ const trackUploadTask = (
   fileNames: string[],
   initialProgress?: UploadProgress,
 ) => {
-  const files: UploadFileState[] = (fileNames.length > 0 ? fileNames : ['']).map(name => ({ name }))
-  const task: UploadTaskState = {
-    files,
-    currentIndex: 0,
+  activeUploads.value.set(taskId, {
+    files: fileNames.length > 0 ? [...fileNames] : [''],
+    progress: initialProgress,
     consecutiveErrors: 0,
-  }
-  if (initialProgress) {
-    applyProgress(task, initialProgress)
-  }
-  activeUploads.value.set(taskId, task)
+  })
   schedulePoll(taskId, POLL_INTERVAL_MS)
 }
 
-const loadActiveUploads = async () => {
+const loadActiveUploads = async (attempt = 0) => {
+  loadUploadsTimer = undefined
   try {
     const response = await knowledgeApi.tasks(props.kbId)
-    if (unmounted || response.data.status !== 'ok') return
+    if (unmounted) return
+    if (response.data.status !== 'ok') {
+      throw new Error(response.data.message || 'Failed to load active upload tasks')
+    }
     const items = response.data.data?.items
     if (!Array.isArray(items)) return
     for (const item of items) {
@@ -638,71 +630,70 @@ const loadActiveUploads = async () => {
       trackUploadTask(item.task_id, names, item.progress)
     }
   } catch (error) {
+    if (unmounted) return
     console.error('Failed to load active upload tasks:', error)
+    if (attempt < MAX_LOAD_UPLOADS_RETRIES) {
+      loadUploadsTimer = window.setTimeout(() => void loadActiveUploads(attempt + 1), POLL_RETRY_DELAY_MS)
+    }
   }
 }
 
 const pollTask = async (taskId: string) => {
-  progressTimers.delete(taskId)
   if (unmounted) return
   const task = activeUploads.value.get(taskId)
   if (!task) return
+  task.timer = undefined
 
   let retryDelay = POLL_INTERVAL_MS
   try {
     const response = await knowledgeApi.task(taskId)
     if (unmounted) return
     if (response.data.status !== 'ok') {
-      task.consecutiveErrors += 1
-      if (task.consecutiveErrors >= MAX_POLL_ERRORS) {
-        removeUploadTask(taskId)
-        return
-      }
-      retryDelay = POLL_RETRY_DELAY_MS
-    } else {
-      task.consecutiveErrors = 0
-      const data = response.data.data
-      if (data.status === 'processing' && data.progress) {
-        const advanced = applyProgress(task, data.progress)
-        if (advanced) {
-          void loadDocuments()
-          emit('refresh')
-        }
-      } else if (data.status === 'completed') {
-        const successCount = data.result?.success_count || 0
-        const failedCount = data.result?.failed_count || 0
-        removeUploadTask(taskId)
-        await loadDocuments()
-        if (unmounted) return
+      throw new Error(response.data.message || 'Failed to fetch upload task status')
+    }
+    task.consecutiveErrors = 0
+    const data = response.data.data
+    if (data.status === 'processing' && data.progress) {
+      const previousIndex = getCurrentFileIndex(task)
+      task.progress = data.progress
+      if (getCurrentFileIndex(task) > previousIndex) {
+        void loadDocuments()
         emit('refresh')
-        if (failedCount === 0) {
-          showSnackbar(t('documents.uploadBatchSuccess', { count: successCount }))
-        } else {
-          const summary = t('documents.uploadBatchPartial', {
-            success: successCount,
-            failed: failedCount,
-          })
-          const firstError = data.result?.failed?.[0]?.error
-          showSnackbar(firstError ? `${summary}: ${firstError}` : summary, 'warning')
-        }
-        return
-      } else if (data.status === 'failed') {
-        removeUploadTask(taskId)
-        showSnackbar(
-          t('documents.uploadFailedWithReason', {
-            error: data.error || t('documents.unknownError'),
-          }),
-          'error',
-        )
-        return
       }
+    } else if (data.status === 'completed') {
+      const successCount = data.result?.success_count || 0
+      const failedCount = data.result?.failed_count || 0
+      activeUploads.value.delete(taskId)
+      await loadDocuments()
+      if (unmounted) return
+      emit('refresh')
+      if (failedCount === 0) {
+        showSnackbar(t('documents.uploadBatchSuccess', { count: successCount }))
+      } else {
+        const summary = t('documents.uploadBatchPartial', {
+          success: successCount,
+          failed: failedCount,
+        })
+        const firstError = data.result?.failed?.[0]?.error
+        showSnackbar(firstError ? `${summary}: ${firstError}` : summary, 'warning')
+      }
+      return
+    } else if (data.status === 'failed') {
+      activeUploads.value.delete(taskId)
+      showSnackbar(
+        t('documents.uploadFailedWithReason', {
+          error: data.error || t('documents.unknownError'),
+        }),
+        'error',
+      )
+      return
     }
   } catch (error) {
     if (unmounted) return
     console.error('Failed to fetch progress:', error)
     task.consecutiveErrors += 1
     if (task.consecutiveErrors >= MAX_POLL_ERRORS) {
-      removeUploadTask(taskId)
+      activeUploads.value.delete(taskId)
       return
     }
     retryDelay = POLL_RETRY_DELAY_MS
@@ -903,8 +894,14 @@ onMounted(() => {
 onUnmounted(() => {
   unmounted = true
   documentsRequestId += 1
-  for (const timer of progressTimers.values()) clearTimeout(timer)
-  progressTimers.clear()
+  if (loadUploadsTimer !== undefined) {
+    clearTimeout(loadUploadsTimer)
+    loadUploadsTimer = undefined
+  }
+  for (const task of activeUploads.value.values()) {
+    if (task.timer !== undefined) clearTimeout(task.timer)
+  }
+  activeUploads.value.clear()
 })
 </script>
 

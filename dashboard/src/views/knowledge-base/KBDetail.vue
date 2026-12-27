@@ -141,7 +141,7 @@
 
         <!-- 文档管理 -->
         <v-window-item value="documents">
-          <DocumentsTab :kb-id="kbId" :kb="kb" @refresh="refreshKB" />
+          <DocumentsTab :kb-id="kbId" :kb="kb" @refresh="loadKB('stats')" />
         </v-window-item>
 
         <!-- 知识库检索 -->
@@ -151,7 +151,7 @@
 
         <!-- 设置 -->
         <v-window-item value="settings">
-          <SettingsTab :kb="kb" @updated="refreshKB" />
+          <SettingsTab :kb="kb" @updated="loadKB('full')" />
         </v-window-item>
       </v-window>
     </div>
@@ -201,7 +201,8 @@ const showSnackbar = (text: string, color: string = 'success') => {
 let kbRequestId = 0
 
 // 加载知识库详情
-const loadKB = async (background = false) => {
+const loadKB = async (mode: 'initial' | 'stats' | 'full' = 'initial') => {
+  const background = mode !== 'initial'
   if (background && loading.value) return
   const requestId = ++kbRequestId
   if (!background) {
@@ -212,9 +213,17 @@ const loadKB = async (background = false) => {
     const response = await knowledgeApi.get(kbId.value)
     if (requestId !== kbRequestId) return
     if (response.data.status === 'ok') {
-      kb.value = response.data.data
-      loadError.value = false
-      emit('title-change', kb.value.kb_name || '')
+      const data = response.data.data
+      if (mode === 'stats' && kb.value && typeof kb.value === 'object') {
+        // Mutate counters in place so SettingsTab does not reset unsaved edits.
+        kb.value.doc_count = data.doc_count
+        kb.value.chunk_count = data.chunk_count
+        kb.value.updated_at = data.updated_at
+      } else {
+        kb.value = data
+        loadError.value = false
+        emit('title-change', kb.value.kb_name || '')
+      }
     } else {
       if (!background) loadError.value = true
       showSnackbar(response.data.message || t('states.loadError'), 'error')
@@ -230,8 +239,6 @@ const loadKB = async (background = false) => {
     }
   }
 }
-
-const refreshKB = () => loadKB(true)
 
 // 格式化日期
 const formatDate = (dateStr: string) => {

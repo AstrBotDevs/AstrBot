@@ -80,19 +80,14 @@ class KnowledgeBaseService:
             files: Ordered list of file names or URLs. Preserved if already set.
         """
         self._prune_finished_tasks()
-        existing = self.upload_tasks.get(task_id) or {}
-        resolved_kb_id = kb_id if kb_id is not None else existing.get("kb_id")
-        resolved_files = (
-            list(files) if files is not None else list(existing.get("files") or [])
+        task = self.upload_tasks.setdefault(task_id, {"kb_id": None, "files": []})
+        if kb_id is not None:
+            task["kb_id"] = kb_id
+        if files is not None:
+            task["files"] = list(files)
+        task.update(
+            {"status": status, "result": None, "error": None, "finished_at": None}
         )
-        self.upload_tasks[task_id] = {
-            "status": status,
-            "result": None,
-            "error": None,
-            "kb_id": resolved_kb_id,
-            "files": resolved_files,
-            "finished_at": None,
-        }
 
     def set_task_result(
         self,
@@ -101,17 +96,17 @@ class KnowledgeBaseService:
         result: Any = None,
         error: str | None = None,
     ) -> None:
-        existing = self.upload_tasks.get(task_id) or {}
-        self.upload_tasks[task_id] = {
-            "status": status,
-            "result": result,
-            "error": error,
-            "kb_id": existing.get("kb_id"),
-            "files": list(existing.get("files") or []),
-            "finished_at": time.monotonic()
-            if status in ("completed", "failed")
-            else None,
-        }
+        task = self.upload_tasks.setdefault(task_id, {"kb_id": None, "files": []})
+        task.update(
+            {
+                "status": status,
+                "result": result,
+                "error": error,
+                "finished_at": time.monotonic()
+                if status in ("completed", "failed")
+                else None,
+            }
+        )
         if task_id in self.upload_progress:
             self.upload_progress[task_id]["status"] = status
         self._prune_finished_tasks()
