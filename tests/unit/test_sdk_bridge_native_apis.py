@@ -41,7 +41,7 @@ from astrbot_plugin.message_components import ActionRow, Button, CallbackAction
 class TestPlugin(Star):
     @on.command("decide")
     async def decide(self, event: MessageEvent):
-        answers = await self.context.decision.ask(
+        answers = await self.context.models.decide(
             {"reply": DecisionBooleanQuestion("Should we reply?")},
             state={"messages": ["hi"]},
         )
