@@ -313,7 +313,7 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
     # A dashboard switch affects already running sandboxes, not only new boots.
     monkeypatch.setattr(booter, "available", AsyncMock(return_value=True), raising=False)
     monkeypatch.setattr(computer_client, "session_booter", {"session": booter})
-    service = SkillsService(None)
+    service = SkillsService(None, demo_mode=False)
     for active in (False, True):
         await service.update_skill({
             "name": remote_skill.name,
