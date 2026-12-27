@@ -1,10 +1,12 @@
 import hashlib
+import html
 import os
 import re
 import stat
 from pathlib import Path
 
 import pytest
+from jinja2.sandbox import SandboxedEnvironment
 
 from astrbot.core.utils.t2i import template_manager
 from astrbot.core.utils.t2i.network_strategy import NetworkRenderStrategy
@@ -87,6 +89,21 @@ def test_default_templates_render_bold_labels_directly_before_text(
         'src="https://cdn.jsdelivr.net/npm/marked@16.4.2/lib/marked.umd.js"' in template
     )
     assert "emStrongMask(src)" in template
+
+
+@pytest.mark.parametrize(
+    "template_name", template_manager.TemplateManager.CORE_TEMPLATES
+)
+def test_markdown_source_preserves_literal_text(template_name: str) -> None:
+    """The fallback must receive the whole reply, including HTML examples."""
+    path = Path(template_manager.__file__).parent / "template" / template_name
+    template = SandboxedEnvironment().from_string(path.read_text(encoding="utf-8"))
+    text = "\n```html\n<textarea>&lt;tag&gt;</textarea>\n```\nEnd of reply"
+    rendered = template.render(text=text, version="test")
+    source = re.search(r"<textarea[^>]*>(.*?)</textarea>", rendered, re.DOTALL)
+    assert source is not None
+    # HTML parsing discards one newline immediately after the opening tag.
+    assert html.unescape(source[1].removeprefix("\n")) == text
 
 
 @pytest.mark.parametrize(
