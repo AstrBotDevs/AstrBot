@@ -179,6 +179,59 @@ class TestPlugin(Star):
 
 
 @pytest.mark.asyncio
+async def test_independent_turn_streaming_follows_parent(
+    tmp_path, mock_context, mock_provider, native_runtime
+):
+    """Follow-ups use their parent's mode even after another turn changes it."""
+
+    async def stream(**kwargs):
+        yield LLMResponse(role="assistant", reasoning_content="why", is_chunk=True)
+        for text in ("hel", "lo"):
+            yield LLMResponse(role="assistant", completion_text=text, is_chunk=True)
+        yield LLMResponse(
+            role="assistant", completion_text="hello", reasoning_content="why"
+        )
+
+    mock_provider.supports_streaming_request.return_value = True
+    mock_provider.text_chat_stream = stream
+    root = tmp_path / "agent_stream"
+    write_sdk_plugin(
+        root,
+        """
+from astrbot_plugin import Star, on
+from astrbot_plugin.agents import PlainInput
+
+class TestPlugin(Star):
+    @on.command("ask")
+    async def ask(self, event):
+        prompt = [PlainInput("hi")]
+        async with await self.context.agent.create() as agent:
+            live = await agent.run_turn(input_message=prompt)
+            quiet = await agent.run_turn(input_message=prompt, streaming=False)
+            for parent, streaming in ((live, True), (quiet, False)):
+                child = await parent.follow_up(input_message=prompt)
+                for run in (parent, child):
+                    events = [e async for e in run.events()]
+                    text = "".join(e.payload.text for e in events if e.type == "text.delta")
+                    reasoning = "".join(e.payload.text for e in events if e.type == "reasoning.delta")
+                    assert (text, reasoning) == (("hello", "why") if streaming else ("", ""))
+                    assert events[-1].type == "turn.finished"
+                    assert (await run.result()).text == "hello"
+        yield event.plain_result("ok")
+""",
+        capabilities=[{"id": "agent.run"}],
+    )
+    bridge = SDKTestPlugin(root, mock_context)
+    try:
+        await bridge.start()
+        event = core_event("ask")
+        await bridge.invoke("ask", event)
+        assert event.get_result().chain[0].text == "ok"
+    finally:
+        await bridge.stop()
+
+
+@pytest.mark.asyncio
 async def test_failed_journal_blocks_queued_turn(
     mock_context, mock_provider, native_runtime, monkeypatch
 ):

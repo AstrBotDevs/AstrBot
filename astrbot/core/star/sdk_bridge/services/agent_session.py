@@ -510,15 +510,21 @@ class AgentSessionService:
             raise ValueError("send_to_user must be a boolean")
         agent = None
         parent = None
+        streaming = None
         if operation == "run_created_turn":
             agent = self._agents.get(payload.get("agent_id"))
             if agent is None:
                 raise NotFound("unknown Agent")
+            streaming = payload.get("streaming", True)
+            if type(streaming) is not bool:
+                raise InvalidRequest("streaming must be a boolean")
         elif operation == "follow_up":
             parent = self._runs.get(payload.get("run_id"))
             if parent is None:
                 raise NotFound("unknown Agent turn")
             agent = parent.agent
+            if isinstance(parent.run, AgentTurn):
+                streaming = parent.run.input.streaming
         if agent is not None and delivery:
             raise InvalidRequest("independent agents cannot send to a chat")
 
@@ -542,7 +548,11 @@ class AgentSessionService:
                         raise RateLimited("too many active SDK Agent turns")
                 if agent is not None:
                     run = await agent.session.run_turn(
-                        AgentInput(permissions=self._permissions, content=content),
+                        AgentInput(
+                            permissions=self._permissions,
+                            content=content,
+                            streaming=streaming,
+                        ),
                         dispatch=agent.persist_turn
                         if agent.storage is not None
                         else None,
