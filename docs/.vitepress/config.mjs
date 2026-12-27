@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
 import llmstxt from "vitepress-plugin-llms";
 import { head } from "./config/head";
+import { pluginSidebar } from "./pluginGuides.mjs";
 
 const docsSrcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -144,11 +145,11 @@ const siteConfig = defineConfig({
         sidebar: () => [
           {
             text: "简体中文文档",
-            items: normalizeSidebarForLlms(siteConfig.locales?.root?.themeConfig?.sidebar),
+            items: normalizeSidebarForLlms(pluginSidebar(siteConfig.locales?.root?.themeConfig?.sidebar, "both")),
           },
           {
             text: "English Documentation",
-            items: normalizeSidebarForLlms(siteConfig.locales?.en?.themeConfig?.sidebar),
+            items: normalizeSidebarForLlms(pluginSidebar(siteConfig.locales?.en?.themeConfig?.sidebar, "both")),
           },
         ],
       }),
@@ -356,7 +357,7 @@ const siteConfig = defineConfig({
             items: [
               {
                 text: "插件开发",
-                base: "/dev/star",
+                base: "/dev/sdk",
                 collapsed: true,
                 items: [
                   { text: "🌠 从这里开始", link: "/plugin-new" },
@@ -665,7 +666,7 @@ const siteConfig = defineConfig({
             items: [
               {
                 text: "Plugin Development",
-                base: "/en/dev/star",
+                base: "/en/dev/sdk",
                 collapsed: true,
                 items: [
                   { text: "🌠 Getting Started", link: "/plugin-new" },
@@ -703,6 +704,7 @@ const siteConfig = defineConfig({
                   { text: "Storage", link: "/guides/storage" },
                   { text: "HTML to Image", link: "/guides/html-to-pic" },
                   { text: "Session Control", link: "/guides/session-control" },
+                  { text: "Other Integrations", link: "/guides/other" },
                   { text: "Publish Plugin", link: "/plugin-publish" },
                 ],
               },
@@ -784,6 +786,15 @@ const siteConfig = defineConfig({
     search: {
       provider: "local",
       options: {
+        // Disambiguate matching topics without changing the original heading IDs.
+        _render(src, env, md) {
+          const html = md.render(src, env);
+          if (env.frontmatter?.search === false) return "";
+          const mode = env.relativePath.match(/^(?:zh|en)\/dev\/(sdk|star)\//)?.[1];
+          if (!mode) return html;
+          const label = mode === "sdk" ? "SDK" : "In-Process";
+          return html.replace(/(<h1\b[^>]*>)/, `$1${label} · `);
+        },
         locales: {
           root: {
             translations: {

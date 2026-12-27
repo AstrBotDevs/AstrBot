@@ -350,6 +350,26 @@ class SyncDocsHelpersTest(unittest.TestCase):
 
             self.assertEqual(page_info.group, "agent runners")
 
+    def test_wiki_distinguishes_plugin_guides_with_the_same_title(self):
+        module = load_sync_module()
+        with TemporaryDirectory() as temp_dir:
+            source_root = Path(temp_dir) / "docs"
+            wiki_root = Path(temp_dir) / "wiki"
+            for mode in ("sdk", "star"):
+                page = source_root / "en" / "dev" / mode / "guides" / "simple.md"
+                page.parent.mkdir(parents=True)
+                page.write_text("# Minimal example", encoding="utf-8")
+
+            module.sync_docs_to_wiki(source_root=source_root, wiki_root=wiki_root)
+            sidebar = (wiki_root / "_Sidebar.md").read_text(encoding="utf-8")
+            self.assertIn(
+                "dev · SDK\n  - [Minimal example](en-dev-sdk-guides-simple)", sidebar
+            )
+            self.assertIn(
+                "dev · In-Process\n  - [Minimal example](en-dev-star-guides-simple)",
+                sidebar,
+            )
+
     def test_sync_writes_pages_and_sidebar(self):
         module = load_sync_module()
 

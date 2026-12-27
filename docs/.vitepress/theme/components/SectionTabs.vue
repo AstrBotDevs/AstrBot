@@ -2,6 +2,8 @@
 import { computed } from 'vue'
 import { useData, useRoute } from 'vitepress'
 
+defineProps({ api: { type: String, required: true } })
+
 const route = useRoute()
 const { frontmatter } = useData()
 
@@ -16,7 +18,7 @@ const zhTabs = [
   { text: '接入消息平台', link: '/platform/start', matchers: ['/platform/'] },
   { text: '接入 AI', link: '/providers/start', matchers: ['/providers/'] },
   { text: '使用', link: '/use/webui', matchers: ['/use/'] },
-  { text: '开发', link: '/dev/star/plugin-new', matchers: ['/dev/'] }
+  { text: '开发', link: '/dev/sdk/plugin-new', matchers: ['/dev/'] }
 ]
 
 const enTabs = [
@@ -28,7 +30,7 @@ const enTabs = [
   { text: 'Messaging Platforms', link: '/en/platform/start', matchers: ['/en/platform/'] },
   { text: 'AI Integration', link: '/en/providers/start', matchers: ['/en/providers/'] },
   { text: 'Usage', link: '/en/use/webui', matchers: ['/en/use/'] },
-  { text: 'Development', link: '/en/dev/star/plugin-new', matchers: ['/en/dev/'] }
+  { text: 'Development', link: '/en/dev/sdk/plugin-new', matchers: ['/en/dev/'] }
 ]
 
 const tabs = computed(() => (isEnglish.value ? enTabs : zhTabs))
@@ -52,7 +54,7 @@ function isActive(tab) {
           :key="tab.link"
           class="tab"
           :class="{ active: isActive(tab) }"
-          :href="tab.link"
+          :href="tab.link.replace('/dev/sdk/', `/dev/${api}/`)"
         >
           {{ tab.text }}
         </a>

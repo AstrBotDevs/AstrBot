@@ -11,12 +11,15 @@ import ArticleShare from './components/ArticleShare.vue'
 import CopyMarkdown from './components/CopyMarkdown.vue'
 import NotFound from './components/NotFound.vue'
 
-// Remount on route change so the composable refreshes the current page's .md URL.
-const AsideCopyMarkdown = defineComponent({
-  name: 'AsideCopyMarkdown',
+// Both buttons capture the current URL and copy state for one page.
+const AsideActions = defineComponent({
+  name: 'AsideActions',
   setup() {
     const route = useRoute()
-    return () => h(CopyMarkdown, { key: route.path })
+    return () => [
+      h(CopyMarkdown, { key: 'copy:' + route.path }),
+      h(ArticleShare, { key: 'share:' + route.path })
+    ]
   }
 })
 
@@ -26,7 +29,7 @@ export default {
   Layout() {
     return h(Layout, null, {
       // https://vitepress.dev/guide/extending-default-theme#layout-slots
-      'aside-outline-after': () => [h(AsideCopyMarkdown), h(ArticleShare)],
+      'aside-outline-after': () => h(AsideActions),
       'not-found': () => h(NotFound)
     })
   }

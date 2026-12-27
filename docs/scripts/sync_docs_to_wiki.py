@@ -535,6 +535,11 @@ def build_page_info(
     parts = relative.parts
     group = "Top Level" if len(parts) <= 2 else parts[1].replace("-", " ")
 
+    if parts[1:3] == ("dev", "sdk"):
+        group = "dev · SDK"
+    elif parts[1:3] == ("dev", "star"):
+        group = "dev · In-Process"
+
     return PageInfo(
         source_path=source_path,
         page_name=page_name_for_source(source_path),
