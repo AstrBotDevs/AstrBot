@@ -7,6 +7,7 @@ from html import escape
 from typing import TYPE_CHECKING
 
 from astrbot import logger
+from astrbot.core.agent.runtime import AgentPermissions
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.astr_agent_runtime.subagents.caller import AgentCaller
 from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
@@ -63,10 +64,6 @@ async def apply_subagents(
         if req.conversation is None:
             event.stop_event()
             return False
-        scope = AgentScope(
-            event.unified_msg_origin,
-            req.conversation.cid,
-        )
         from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 
         if not isinstance(event, AgentWakeupEvent) or event.agent_session is None:
@@ -74,12 +71,30 @@ async def apply_subagents(
             return False
         parent = event.agent_session
         if (
-            list(wakeup) != [scope.umo, scope.conversation_id]
+            not isinstance(wakeup, (list, tuple))
+            or len(wakeup) != 4
+            or not isinstance(wakeup[0], str)
+            or not isinstance(wakeup[1], str)
+            or not isinstance(wakeup[2], str)
+            or not isinstance(wakeup[3], bool)
+            or wakeup[0] != event.unified_msg_origin
+            or wakeup[1] != req.conversation.cid
+            or wakeup[2] != str(event.get_sender_id())
             or not isinstance(service, SubAgentService)
             or not enabled
             or active_event_registry.get_background_stop_signal(event).is_set()
             or req.conversation.cid != parent.session_id
         ):
+            event.stop_event()
+            return False
+        scope = AgentScope(
+            wakeup[0],
+            wakeup[1],
+            wakeup[2],
+            wakeup[3],
+        )
+        if wakeup[3] != AgentPermissions.from_event(event).is_admin:
+            # Never let a turn run with different permissions than its encoded scope.
             event.stop_event()
             return False
         if not await service.delivery.consume_wakeup(
@@ -171,7 +186,6 @@ async def begin_main_agent(
         return
     if conversation_id is None or original.agent_session is None:
         return
-    scope = AgentScope(original.event.unified_msg_origin, conversation_id)
     parent = SubAgentContext(
         context=original.context,
         event=original.event,
@@ -181,7 +195,6 @@ async def begin_main_agent(
         plugin_skills=original.plugin_skills,
         agent_session=original.agent_session,
         _runtime=runtime,
-        subagent_scope=scope,
         send_to_user=original.send_to_user,
         _output_turn=original._output_turn,
         delegable_tools=ToolSet(
@@ -190,6 +203,13 @@ async def begin_main_agent(
         if tools
         else ToolSet(),
     )
+    scope = AgentScope.from_event(
+        original.event.unified_msg_origin,
+        conversation_id,
+        parent.event,
+        parent.permissions,
+    )
+    parent.subagent_scope = scope
     run_context.context = parent
     caller = AgentCaller(
         parent.context,

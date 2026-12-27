@@ -42,7 +42,7 @@ Delegated input supports text, images, and file references. Images from the orig
 
 ## Restart and conversation behavior
 
-Users in the same conversation share its subagents. Results return to the original parent conversation, even if you switch conversations. Deleted or stopped parents are not woken.
+Subagent access is isolated by the initiating sender and their effective role: users in the same conversation do not share subagents, and each user only sees and controls the agents they started. Results return to the original parent conversation, even if you switch conversations. Deleted or stopped parents are not woken.
 
 After a restart, queued and unfinished tasks are marked interrupted and are not replayed automatically. Check their status, then ask the main agent to send new instructions to continue in the same subagent conversation.
 

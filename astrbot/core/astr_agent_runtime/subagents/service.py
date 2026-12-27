@@ -119,17 +119,47 @@ class SubAgentService:
             raise ValueError("Subagent tools require an explicit parent agent session")
         if active_event_registry.get_background_stop_signal(context.event).is_set():
             raise ValueError("Cannot use subagents after the session was stopped")
-        previous = self._callers.get(context.subagent_scope)
+        scope = AgentScope.from_event(
+            context.subagent_scope.umo,
+            context.subagent_scope.conversation_id,
+            context.event,
+            context.permissions,
+        )
+        previous = self._callers.get(scope)
         caller = AgentCaller(
             context.context,
             context.event,
-            context.subagent_scope,
+            scope,
             context.delegable_tools,
             context,
             limits=previous.limits if previous is not None else {},
         )
+        self._prune_callers()
         self._callers[caller.scope] = caller
         return caller
+
+    def _prune_callers(self) -> None:
+        """Drop caller records that no agent, delivery, or execution still needs.
+
+        Each distinct sender/role scope keeps its event and context alive while
+        stored; without pruning, group membership churn grows memory forever.
+        """
+        if self._closing:
+            return
+        for scope in list(self._callers):
+            if self._scope_in_use(scope):
+                continue
+            self._callers.pop(scope, None)
+
+    def _scope_in_use(self, scope: AgentScope) -> bool:
+        """Whether any stored agent, delivery task, or active execution needs this scope."""
+        if any(agent.scope == scope for agent in self.store.agents.values()):
+            return True
+        if any(key[0] == scope for key in self.delivery._notifications):
+            return True
+        if any(caller.scope == scope for caller in self._task_callers.values()):
+            return True
+        return False
 
     async def spawn(
         self,
@@ -707,6 +737,7 @@ class SubAgentService:
                 await self.store.save(agent)
             elif any(item.state == AgentState.PENDING for item in agent.turns):
                 self._schedule(agent, self._callers.get(agent.scope, caller))
+            self._prune_callers()
 
     async def close(self) -> None:
         """Stop active executions, flush records, then close agent runtime resources."""
@@ -727,3 +758,5 @@ class SubAgentService:
             await self.store.save(agent)
         for runtime in self.runtimes.values():
             await runtime.close()
+        self._callers.clear()
+        self._task_callers.clear()
