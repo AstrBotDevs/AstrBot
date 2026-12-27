@@ -98,7 +98,9 @@ async def test_cleanup_is_selective_and_matches_exact_platform(
                 ]
             )
             await preferences.session_put(
-                umo, "config_binding", {"profile_id": None, "overrides": {"provider_settings.enable": False}}
+                umo,
+                "config_binding",
+                {"profile_id": None, "overrides": {"provider_settings.enable": False}},
             )
             await preferences.session_put(umo, "session_variables", {"name": platform})
             await preferences.session_put(umo, "sel_conv_id", platform)
@@ -147,7 +149,12 @@ async def test_cleanup_is_selective_and_matches_exact_platform(
             rules_removed = selected and "custom_rules" in targets
             prefs_removed = selected and "preferences" in targets
             assert await preferences.session_get(umo, "config_binding") == (
-                None if rules_removed else {"profile_id": None, "overrides": {"provider_settings.enable": False}}
+                None
+                if rules_removed
+                else {
+                    "profile_id": None,
+                    "overrides": {"provider_settings.enable": False},
+                }
             )
             assert await preferences.session_get(umo, "session_variables") == (
                 None if prefs_removed else {"name": platform}
@@ -254,3 +261,44 @@ async def test_delete_scheduled_job_drains_active_run(temp_db, run_once):
     assert finished.is_set()
     assert await temp_db.get_cron_job(job.job_id) is None
     assert manager._running_tasks == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("deleted_bot", "remaining_bot"),
+    [("bot-a", "bot-b"), ("bot-b", "bot-a")],
+)
+async def test_bot_cleanup_prunes_multi_target_cron_jobs(
+    temp_db, monkeypatch, deleted_bot, remaining_bot
+):
+    """Remove only the deleted bot's destinations and retain other deliveries."""
+    preferences = SharedPreferences(temp_db)
+    monkeypatch.setattr(bot_cleanup_service, "sp", preferences)
+    manager = CronJobManager(temp_db)
+    core = SimpleNamespace(db=temp_db, cron_manager=manager)
+    first = "bot-a:GroupMessage:room-a"
+    second = "bot-b:GroupMessage:room-b"
+    job = await temp_db.create_cron_job(
+        name="Shared reminder",
+        job_type="active_agent",
+        cron_expression="0 9 * * *",
+        payload={"session": first, "sessions": [first, second], "note": "Keep me"},
+        enabled=False,
+    )
+
+    try:
+        await delete_bot_data(core, deleted_bot, {"cron_jobs"})
+
+        remaining = await temp_db.get_cron_job(job.job_id)
+        expected_umo = f"{remaining_bot}:GroupMessage:room-{remaining_bot[-1]}"
+        assert remaining is not None
+        assert remaining.payload == {
+            "session": expected_umo,
+            "sessions": [expected_umo],
+            "note": "Keep me",
+        }
+
+        await delete_bot_data(core, remaining_bot, {"cron_jobs"})
+        assert await temp_db.get_cron_job(job.job_id) is None
+    finally:
+        await preferences.close()
