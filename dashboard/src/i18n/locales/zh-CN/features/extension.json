@@ -318,7 +318,6 @@
         "conversation.read": {"title": "读取对话历史", "description": "查看已保存的对话，可能包括其他成员的发言。"},
         "conversation.write": {"title": "管理对话", "description": "新建、切换、修改或删除已保存的对话。"},
         "decision.ask": {"title": "调用判断模型", "description": "让模型根据输入内容选择答案，可能产生费用。"},
-        "llm.agent": {"title": "运行工具调用循环", "description": "让模型多次调用插件工具来完成任务，可能产生费用。"},
         "llm.embed": {"title": "生成文本向量", "description": "将文本发送给向量模型，可能产生费用。"},
         "llm.generate": {"title": "调用语言模型", "description": "查看模型提供商并使用已配置的模型生成内容，可能产生费用。"},
         "llm.modify": {"title": "修改模型调用", "description": "修改模型请求、回复和工具结果，添加或移除插件自己的系统指令。"},

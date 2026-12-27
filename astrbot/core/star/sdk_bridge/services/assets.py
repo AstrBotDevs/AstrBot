@@ -517,18 +517,39 @@ class AssetStore:
                     raise InvalidRequest("unable to prepare event media") from None
                 raise
 
-    async def resolve_input(self, asset: AssetRef, *, retain: bool = False) -> Path:
+    def validate_reference(self, asset: AssetRef) -> None:
+        """Check the caller's access to an attachment without reading its bytes.
+
+        Args:
+            asset: Event media or an owned upload.
+
+        Raises:
+            CapabilityDenied: If the reference is expired or belongs to another plugin.
+        """
+        if asset.id.startswith("evt_"):
+            self._event_asset(asset.id)
+        else:
+            self._lookup(asset.id)
+
+    async def resolve_input(
+        self,
+        asset: AssetRef,
+        *,
+        retain: bool = False,
+        until_close: ExitStack | None = None,
+    ) -> Path:
         """Materialize only the attachment consumed by the current operation.
 
         Args:
             asset: Plugin-owned upload or active event reference.
             retain: Keep a durable path for history or independent turns.
+            until_close: Borrow an input for a temporary session across RPC calls.
 
         Returns:
             A validated local file with the requested lifetime.
         """
         await self.materialize(asset.id)
-        return self.resolve(asset, retain=retain)
+        return self.resolve(asset, retain=retain, until_close=until_close)
 
     async def resolve_result(self, asset: AssetRef) -> Path:
         """Expose a published upload to downstream hooks on the same event.
@@ -550,12 +571,19 @@ class AssetStore:
             )
         return path
 
-    def resolve(self, asset: AssetRef, *, retain: bool = False) -> Path:
+    def resolve(
+        self,
+        asset: AssetRef,
+        *,
+        retain: bool = False,
+        until_close: ExitStack | None = None,
+    ) -> Path:
         """Resolve an asset and protect consumers that may outlive its reference.
 
         Args:
             asset: Plugin-owned attachment.
             retain: Preserve the path for Core history or an independent turn.
+            until_close: Release the borrowed path when this scope closes.
 
         Returns:
             A stable path for the operation, event, or Core record.
@@ -586,6 +614,9 @@ class AssetStore:
                     raise InvalidRequest("untrusted media history path")
                 if target.is_file():
                     return target
+        elif until_close is not None:
+            target = self._pending_dir / f"read_{uuid.uuid4().hex}_{_HOST_ID}.bin"
+            until_close.callback(target.unlink, missing_ok=True)
         elif "expires_at" in meta or "event_host" in meta:
             # A timer can expire while an adapter or provider is awaiting I/O.
             files = _CALL_FILES.get()

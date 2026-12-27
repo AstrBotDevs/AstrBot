@@ -24,7 +24,6 @@ CAPABILITY_REGISTRY: MappingProxyType[str, Literal["basic", "special"]] = (
             "conversation.read": "basic",
             "conversation.write": "basic",
             "decision.ask": "basic",
-            "llm.agent": "basic",
             "llm.embed": "basic",
             "llm.generate": "basic",
             "llm.modify": "basic",

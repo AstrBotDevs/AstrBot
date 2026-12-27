@@ -12,7 +12,6 @@ from astrbot.core.agent.runtime import Principal, PrincipalType
 from astrbot.core.config.runtime import MessageConfig, current_message_config
 
 from .convert import SDK_EVENT_EXTRA_KEY
-from .services.agent import AgentRunService
 from .services.agent_session import AgentSessionService
 from .services.assets import AssetTransferService
 from .services.conversation import ConversationReadService, ConversationWriteService
@@ -103,8 +102,9 @@ class PluginHost:
             SpeechTranscribeService(self.context, self.assets),
             SpeechSynthesizeService(self.context, self.assets),
             bindings.tools,
-            AgentRunService(self.context, bindings.tools, principal, self.assets),
-            AgentSessionService(self.context, self.assets, self._sources, principal),
+            AgentSessionService(
+                self.context, self.assets, self._sources, principal, bindings.tools
+            ),
             DecisionModelService(self.context),
             SessionLocaleService(self.context),
             SessionWaitService(self.plugin_id, self.client, self.assets, self._sources),

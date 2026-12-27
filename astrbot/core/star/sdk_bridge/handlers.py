@@ -54,7 +54,7 @@ def make_tool_stub(host: PluginHost, handler_id: str) -> Any:
         An asynchronous Core tool handler.
     """
 
-    async def stub(event, **kwargs):
+    async def stub(event, /, **kwargs):
         client = host.client()
         sdk_event = None
         if isinstance(getattr(event, "unified_msg_origin", None), str):

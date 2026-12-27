@@ -9,6 +9,7 @@ from sqlmodel import select
 
 from astrbot.core.agent.conversation_events import ConversationEventWriter
 from astrbot.core.db.conversation import ConversationConflictError
+from astrbot.core.db.migration.migra_conversation_events import migrate_conversations
 from astrbot.core.db.po import (
     ConversationEvent,
     ConversationV2,
@@ -131,6 +132,63 @@ async def test_update_conversation_honors_expected_revision(database):
 
     updated = await database.update_conversation(cid, title="Latest update")
     assert updated.title == "Latest update"
+
+
+@pytest.mark.asyncio
+async def test_owner_schema_migration_preserves_chat_and_event_links(temp_db):
+    umo = "webchat:FriendMessage:alice"
+    payload = {"umo": umo, "platform_id": "webchat"}
+    async with temp_db.engine.begin() as conn:
+        await conn.exec_driver_sql("""CREATE TABLE conversations_v3 (
+            id INTEGER PRIMARY KEY, conversation_id TEXT UNIQUE NOT NULL,
+            platform_id TEXT NOT NULL, umo TEXT NOT NULL, title TEXT, persona_id TEXT,
+            created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)""")
+        await conn.exec_driver_sql(
+            """INSERT INTO conversations_v3 VALUES (7, 'chat', 'webchat', ?, 'title',
+            'persona', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)""",
+            (umo,),
+        )
+        await conn.run_sync(ConversationEvent.__table__.create)
+        await conn.execute(
+            ConversationEvent.__table__.insert().values(
+                conversation_ref=7,
+                seq=1,
+                event_id="created",
+                type="conversation.created",
+                payload=payload,
+            )
+        )
+
+    # An aborted import must roll back the table rebuild with the rest of the transaction.
+    async with temp_db.AsyncSessionLocal() as session:
+        await session.execute(text("BEGIN IMMEDIATE"))
+        await migrate_conversations(temp_db.conversation_store, session=session)
+        columns = text("SELECT * FROM conversations_v3 LIMIT 0")
+        assert "plugin_id" in (await session.execute(columns)).keys()
+        await session.rollback()
+        assert "plugin_id" not in (await session.execute(columns)).keys()
+
+    await temp_db.initialize()
+    store = temp_db.conversation_store
+    await store.create(cid="agent", plugin_id="alice/weather")
+    await temp_db.initialize()
+    chat = await store.get_metadata("chat", main_only=True)
+    assert (chat.id, chat.umo, chat.title, chat.persona_id) == (
+        7,
+        umo,
+        "title",
+        "persona",
+    )
+    assert await temp_db.get_main_conversation_owner("chat") == umo
+    assert await store.get_metadata("agent") is None
+    assert await store.get_metadata("agent", plugin_id="bob/weather") is None
+    agent = await store.get_metadata("agent", plugin_id="alice/weather")
+    assert agent.umo is agent.platform_id is None
+    (event,) = await store.events("chat")
+    assert event.event_id == "created"
+    assert event.payload == payload
+    async with temp_db.get_db() as session:
+        assert not (await session.execute(text("PRAGMA foreign_key_check"))).all()
 
 
 @pytest.mark.asyncio

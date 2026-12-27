@@ -419,7 +419,9 @@ async def test_bridge_turns_never_inherit_admin_permissions(sdk, monkeypatch):
     sdk.provider.text_chat.side_effect = respond
     sdk.event.role = "admin"
     plugin = Principal(PrincipalType.PLUGIN, "test/weather")
-    bridge = AgentSessionService(sdk.context, None, {"active": sdk.event}, plugin)
+    bridge = AgentSessionService(
+        sdk.context, None, {"active": sdk.event}, plugin, tools=None
+    )
     content = [agents.PlainInput("Work")]
     payload = {
         "umo": UMO("test", MessageType.PRIVATE, "alice"),

@@ -64,6 +64,24 @@ class AgentSessionStatus:
     pending_turn_count: int
     active_turn_id: str | None
 
+    @classmethod
+    def from_session(cls, session: AgentSession) -> AgentSessionStatus:
+        """Sample an Agent session without exposing its mutable handle.
+
+        Args:
+            session: The session that owns the requested turn.
+
+        Returns:
+            Current identity, execution state and queue depth.
+        """
+        active_turn = session.active_turn
+        return cls(
+            ref=AgentSessionRef(session.runtime_name, session.id),
+            state=session.state,
+            pending_turn_count=session.pending_turn_count,
+            active_turn_id=active_turn.id if active_turn is not None else None,
+        )
+
     @property
     def id(self) -> str:
         """Return the conversation's runtime session ID."""
@@ -123,14 +141,7 @@ class AgentRun:
         Returns:
             The session identity, execution state, queue size, and active turn.
         """
-        session = self._turn.session
-        active_turn = session.active_turn
-        return AgentSessionStatus(
-            ref=AgentSessionRef(session.runtime_name, session.id),
-            state=session.state,
-            pending_turn_count=session.pending_turn_count,
-            active_turn_id=active_turn.id if active_turn is not None else None,
-        )
+        return AgentSessionStatus.from_session(self._turn.session)
 
     @property
     def done(self) -> bool:

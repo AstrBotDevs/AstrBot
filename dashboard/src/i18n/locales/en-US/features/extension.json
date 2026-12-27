@@ -318,7 +318,6 @@
         "conversation.read": {"title": "Read conversation history", "description": "View saved conversations, including messages from other people."},
         "conversation.write": {"title": "Manage conversations", "description": "Create, switch, edit or delete saved conversations."},
         "decision.ask": {"title": "Ask decision models", "description": "Send input to a model to select an answer. Charges may apply."},
-        "llm.agent": {"title": "Run tool-assisted tasks", "description": "Use a model to call plugin tools in multiple steps. Charges may apply."},
         "llm.embed": {"title": "Generate text embeddings", "description": "Send text to an embedding model. Charges may apply."},
         "llm.generate": {"title": "Use language models", "description": "List providers and generate content with configured models. Charges may apply."},
         "llm.modify": {"title": "Modify model calls", "description": "Edit model requests, responses and tool results, and add or remove the plugin’s own system instructions."},
