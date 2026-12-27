@@ -24,7 +24,7 @@ import pytest
 
 from astrbot.core.db.vec_db.faiss_impl.vec_db import FaissVecDB
 from astrbot.core.exceptions import KnowledgeBaseUploadError
-from astrbot.core.knowledge_base.models import KnowledgeBase
+from astrbot.core.knowledge_base.models import KBDocument, KnowledgeBase
 
 
 @pytest.fixture
@@ -127,6 +127,119 @@ async def _make_real_vec_db(tmp_path: Path, dim: int = 4) -> FaissVecDB:
     )
     await vec_db.initialize()
     return vec_db
+
+
+@pytest.mark.asyncio
+async def test_edit_chunk_preserves_identity_and_updates_both_indexes(
+    tmp_path: Path, stub_provider_manager_module
+) -> None:
+    """Edits stay within the owning document, including after a restart."""
+    KBHelper = _import_kb_helper()
+    db = await _make_real_vec_db(tmp_path, dim=2)
+    helper = KBHelper.__new__(KBHelper)
+    helper.kb = KnowledgeBase(kb_id="kb", kb_name="test")
+    helper.get_document = AsyncMock(
+        return_value=KBDocument(kb_id="kb", doc_name="guide.md")
+    )
+    helper._ensure_vec_db = AsyncMock(return_value=db)
+    db.embedding_provider.get_embeddings_batch.return_value = [[1, 0], [0, 1]]
+    db.embedding_provider.get_embedding.return_value = [-1, 0]
+    try:
+        await db.insert_batch(
+            ["apricot", "banana"],
+            [{"kb_id": "kb", "kb_doc_id": "doc", "chunk_index": i} for i in range(2)],
+            ids=["first", "second"],
+        )
+        original = await db.document_storage.get_document_by_doc_id("first")
+        with pytest.raises(ValueError, match="当前文档"):
+            await helper.update_chunk("other", "first", "pineapple")
+        await helper.update_chunk("doc", "first", "apricot")
+        db.embedding_provider.get_embedding.assert_not_awaited()
+        await helper.update_chunk("doc", "first", "pineapple")
+        db.embedding_provider.get_embedding.assert_awaited_once_with(
+            "guide\n\npineapple"
+        )
+    finally:
+        await db.close()
+
+    reopened = await _make_real_vec_db(tmp_path, dim=2)
+    try:
+        store = reopened.document_storage
+        edited = await store.get_document_by_doc_id("first")
+        for key in ("id", "doc_id", "metadata", "created_at"):
+            assert edited[key] == original[key]
+        assert edited["text"] == "pineapple"
+        assert (await store.get_document_by_doc_id("second"))["text"] == "banana"
+        assert reopened.embedding_storage.index.ntotal == 2
+        reopened.embedding_provider.get_embedding.return_value = [-1, 0]
+        (hit,) = await reopened.retrieve("pineapple", top_k=1)
+        assert hit.data["doc_id"] == "first" and hit.similarity == 1
+        if store.fts5_available:
+            assert await store.search_sparse(["apricot"], 2) == []
+            matches = await store.search_sparse(["pineapple"], 2)
+            assert [row["doc_id"] for row in matches] == ["first"]
+    finally:
+        await reopened.close()
+
+
+@pytest.mark.asyncio
+async def test_stale_chunk_edit_cannot_overwrite_a_newer_vector(tmp_path: Path) -> None:
+    """A slower embedding request must not undo a newer edit on disk or in memory."""
+    db = await _make_real_vec_db(tmp_path, dim=2)
+    try:
+        provider = db.embedding_provider
+        provider.get_embedding.return_value = [1, 0]
+        await db.insert("before", id="chunk")
+        snapshot = await db.document_storage.get_document_by_doc_id("chunk")
+        provider.get_embedding.return_value = [0, 1]
+        await db.update_document(snapshot, "current", embedding_content="current")
+        committed = (tmp_path / "index.faiss").read_bytes()
+
+        provider.get_embedding.return_value = [-1, 0]
+        with pytest.raises(ValueError, match="刷新"):
+            await db.update_document(snapshot, "stale", embedding_content="stale")
+
+        assert (tmp_path / "index.faiss").read_bytes() == committed
+        provider.get_embedding.return_value = [0, 1]
+        (hit,) = await db.retrieve("current")
+        assert hit.data["text"] == "current" and hit.similarity == 1
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["index_write", "sql_commit"])
+async def test_chunk_edit_rolls_back_both_stores(tmp_path: Path, failure: str) -> None:
+    """A failed save must leave the original text and vector searchable."""
+    db = await _make_real_vec_db(tmp_path, dim=2)
+    try:
+        provider = db.embedding_provider
+        provider.get_embedding.return_value = [1, 0]
+        await db.insert("apricot", id="chunk")
+        store = db.document_storage
+        original = await store.get_document_by_doc_id("chunk")
+        index_bytes = (tmp_path / "index.faiss").read_bytes()
+        provider.get_embedding.return_value = [0, 1]
+        fault = (
+            patch.object(db.embedding_storage, "_write_index", side_effect=OSError)
+            if failure == "index_write"
+            else patch(
+                "sqlalchemy.ext.asyncio.AsyncSession.commit", side_effect=OSError
+            )
+        )
+        with fault, pytest.raises(OSError):
+            await db.update_document(original, "banana", embedding_content="banana")
+
+        assert await store.get_document_by_doc_id("chunk") == original
+        assert (tmp_path / "index.faiss").read_bytes() == index_bytes
+        provider.get_embedding.return_value = [1, 0]
+        (hit,) = await db.retrieve("apricot")
+        assert hit.similarity == 1
+        if store.fts5_available:
+            assert await store.search_sparse(["apricot"], 1)
+            assert await store.search_sparse(["banana"], 1) == []
+    finally:
+        await db.close()
 
 
 @pytest.mark.asyncio
