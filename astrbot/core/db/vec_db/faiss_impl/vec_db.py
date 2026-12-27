@@ -3,13 +3,14 @@ import time
 import uuid
 
 import numpy as np
+from sqlmodel import select
 
 from astrbot import logger
 from astrbot.core.exceptions import KnowledgeBaseUploadError
 from astrbot.core.provider.provider import EmbeddingProvider, RerankProvider
 
 from ..base import BaseVecDB, Result
-from .document_storage import DocumentStorage
+from .document_storage import Document, DocumentStorage, PendingVectorRestore
 from .embedding_storage import EmbeddingStorage
 
 
@@ -45,7 +46,28 @@ class FaissVecDB(BaseVecDB):
         return lock
 
     async def initialize(self) -> None:
+        """Recover interrupted edits before serving any searches."""
         await self.document_storage.initialize()
+        async with (
+            self.io_lock,
+            self.document_storage.get_session() as session,
+            session.begin(),
+        ):
+            pending = await session.scalars(select(PendingVectorRestore))
+            for undo in pending.all():
+                document = await session.get(Document, undo.id)
+                await session.delete(undo)
+                # A deleted row's integer ID may now belong to another chunk.
+                if document is None or document.doc_id != undo.doc_id:
+                    continue
+                previous = np.frombuffer(undo.vector, dtype=np.float32)
+                current = self.embedding_storage.get_vector(undo.id)
+                if np.array_equal(current, previous):
+                    continue
+                async with self.embedding_storage.replace_vector(
+                    undo.id, previous, current
+                ):
+                    await session.flush()
 
     async def insert(
         self,
@@ -250,25 +272,28 @@ class FaissVecDB(BaseVecDB):
             return int_ids
 
     async def update_document(
-        self, original: dict, content: str, *, embedding_content: str
+        self, original: dict, content: str, *, embedding: list[float]
     ) -> None:
-        """Re-embed a single chunk and preserve its SQLite and FAISS IDs.
+        """Update a single chunk and preserve its SQLite and FAISS IDs.
 
         Args:
             original: Snapshot from DocumentStorage before editing.
             content: Replacement text for storage and keyword search.
-            embedding_content: Text enriched with the same context as the upload.
+            embedding: Replacement embedding for this chunk.
         """
-        embedding = await self.embedding_provider.get_embedding(embedding_content)
         vector = np.asarray(embedding, dtype=np.float32)
+        dimension = self.embedding_storage.dimension
+        if vector.shape != (dimension,) or not np.isfinite(vector).all():
+            raise ValueError("向量化失败：返回向量无效或维度与知识库索引不一致")
 
         async def persist() -> None:
             async with self.document_storage.get_session() as session:
+                previous = self.embedding_storage.get_vector(original["id"])
                 await self.document_storage.update_document_text(
-                    session, original, content
+                    session, original, content, previous.tobytes()
                 )
                 async with self.embedding_storage.replace_vector(
-                    original["id"], vector
+                    original["id"], vector, previous
                 ):
                     await session.commit()
 
