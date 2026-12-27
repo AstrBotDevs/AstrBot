@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from astrbot_plugin.capabilities import CapabilitySet
 from astrbot_plugin.errors import CapabilityDenied, InvalidRequest, NotFound
+from astrbot_plugin.protocol import PROTOCOL_VERSION
 from astrbot_plugin.registration import HandlerKind
 from astrbot_plugin.runtime.client import HandlerDescriptor, PluginHandshake
 from astrbot_plugin.tools import ToolDefinition
@@ -36,7 +37,7 @@ def host(monkeypatch):
 @pytest.fixture
 def static_handshake():
     return PluginHandshake(
-        protocol_version=1,
+        protocol_version=PROTOCOL_VERSION,
         sdk_version="0.0.1a1",
         plugin_id="test/test",
         name="test",

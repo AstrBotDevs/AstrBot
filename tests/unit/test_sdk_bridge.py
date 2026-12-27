@@ -203,10 +203,12 @@ class TestPlugin(Star):
     @on.tool(name="sdk_reply_check", description="Send a preview")
     async def preview(self, call: ToolCallContext) -> str:
         await call.event.reply(Image.from_bytes(b"preview", media_type="image/png"))
+        call.event.set_extra("preview", {"$type": "bytes", "value": "b2s="})
         return "ok"
 
     @hooks.after_message_send()
     async def sent(self, event: MessageEvent):
+        event.set_extra("confirmed", event.get_extra("preview"))
         await event.reply("sent")
 """,
         capabilities=[
@@ -221,6 +223,12 @@ class TestPlugin(Star):
         event = core_event("preview")
         assert await llm_tools.get_func("sdk_reply_check").handler(event) == "ok"
         await call_event_hook(event, EventType.OnAfterMessageSentEvent)
+        # Extra values remain ordinary JSON even when they resemble SDK envelopes.
+        metadata = {"$type": "bytes", "value": "b2s="}
+        assert event.get_extra(SDK_EVENT_EXTRA_KEY) == {
+            "preview": metadata,
+            "confirmed": metadata,
+        }
         preview, sent = event.send.await_args_list
         assert isinstance(preview.args[0].chain[0], core_comp.Image)
         assert sent.args[0].chain[0].text == "sent"
@@ -561,6 +569,7 @@ async def test_event_extras_reach_later_handlers_after_success(tmp_path: Path) -
         writer_root,
         """
 from astrbot_plugin import MessageEvent, Star, on
+from astrbot_plugin.protocol import MAX_FRAME_BYTES
 
 class TestPlugin(Star):
     @on.command("write")
@@ -581,6 +590,11 @@ class TestPlugin(Star):
     async def stop(self, event: MessageEvent):
         event.set_extra("style", "stopped")
         yield event.stop()
+
+    @on.command("oversized")
+    async def oversized(self, event: MessageEvent):
+        event.set_extra("style", "x" * MAX_FRAME_BYTES)
+        return event.stop()
 """,
     )
     reader_root = tmp_path / "extra_reader"
@@ -614,6 +628,9 @@ class TestPlugin(Star):
 
         with pytest.raises(RemotePluginError, match="failed after yield"):
             await writer.invoke("fail", event)
+        with pytest.raises(RemotePluginError, match="size limit"):
+            await writer.invoke("oversized", event)
+        assert not event.is_stopped()
         await reader.invoke("read", event)
         assert event.get_result().chain[0].text == "short"
         await writer.invoke("stop", event)

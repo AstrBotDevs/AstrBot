@@ -177,6 +177,8 @@ If a plugin is waiting or shows **Starting**, wait for **Healthy** before sendin
 
 The **SDK versions supported by Core** field currently shows `>=0.0.1a1,<1.0`. When the Runner connects, it reports the SDK package version it loaded. If that version falls outside the Core range, AstrBot logs a warning and still tries to start the plugin. An incompatible RPC protocol or an invalid version format prevents startup.
 
+Core requires **RPC v2**. If your external Runner still uses v1, upgrade `astrbot-plugin-sdk` in its environment and restart the Runner. A v1 Runner fails the handshake even if its package version falls within the supported range.
+
 ### Update, reload, close, or delete
 
 On the **Installed** page, you can:
