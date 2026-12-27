@@ -70,7 +70,7 @@ class TraceSpan:
         message_outline: str | None = None,
     ) -> None:
         self.name = bounded_text(name, 256)
-        self.umo = bounded_text(umo or "", 1024)
+        self.umo = bounded_text(umo, 1024) if umo is not None else None
         self.sender_name = bounded_text(sender_name or "", 256)
         self.message_outline = bounded_text(message_outline or "", 4096)
         self.started_at = time.time()

@@ -125,10 +125,10 @@ class ConversationEventWriter:
             )
             await self.flush()
         elif response.type == "turn.started":
-            await self.start_turn(
-                {"umo": self.umo, **response.data.get("trigger", {})},
-                event_id=response.event_id,
-            )
+            trigger = response.data.get("trigger", {})
+            if self.umo is not None:
+                trigger = {"umo": self.umo, **trigger}
+            await self.start_turn(trigger, event_id=response.event_id)
         elif response.type == "turn.finished":
             # The host settles the turn after its history-save hook has completed.
             self.turn_result = response
@@ -152,6 +152,7 @@ class ConversationEventWriter:
                     self.cid,
                     list(self._pending),
                     expected_leaf=self.leaf_event_id,
+                    plugin_id=self._conversation.plugin_id,
                     link_display=self._link_display,
                 )
             except (SQLAlchemyError, ValueError) as exc:
@@ -201,6 +202,7 @@ class ConversationEventWriter:
                     self.cid,
                     drafts,
                     expected_leaf=self.leaf_event_id if checks_context else NOT_GIVEN,
+                    plugin_id=self._conversation.plugin_id,
                     link_display=self._link_display,
                 )
             except (SQLAlchemyError, ValueError) as exc:
@@ -523,6 +525,7 @@ class ConversationEventWriter:
                 self.cid,
                 list(self._pending),
                 expected_leaf=self.leaf_event_id,
+                plugin_id=self._conversation.plugin_id,
                 link_display=self._link_display,
             )
             await self._acknowledge(committed)

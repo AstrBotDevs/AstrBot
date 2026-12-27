@@ -43,7 +43,9 @@ class NativeAgentSession(AgentSession):
 
     is_main = True
 
-    def __init__(self, runtime: AstrAgentRuntime, session_id: str, umo: str) -> None:
+    def __init__(
+        self, runtime: AstrAgentRuntime, session_id: str, umo: str | None
+    ) -> None:
         super().__init__(session_id, umo)
         self.runtime = runtime
         self._runner: AgentRunner | None = None
@@ -144,7 +146,9 @@ class NativeAgentSession(AgentSession):
         status = None
         try:
             if writer is not None:
-                trigger = {"kind": "agent", "umo": self.umo}
+                trigger = {"kind": "agent"}
+                if self.umo is not None:
+                    trigger["umo"] = self.umo
                 if isinstance(event, AgentWakeupEvent):
                     trigger.update(kind=event.source)
                     if event.source_id is not None:

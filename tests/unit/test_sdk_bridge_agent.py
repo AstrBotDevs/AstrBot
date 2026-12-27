@@ -91,11 +91,13 @@ async def test_bridge_agent_end_to_end(
         + """
 from astrbot_plugin import MessageEvent, Star, on
 from astrbot_plugin.agents import PlainInput
+from astrbot_plugin.tools import ToolCallContext
 
 class TestPlugin(Star):
     @on.command("research")
     async def research(self, event: MessageEvent):
-        async def get_weather(city: str) -> str:
+        async def get_weather(call: ToolCallContext, city: str) -> str:
+            assert call.umo is None and call.event is None
             return f"sunny in {city}"
 
         agent = await self.context.agent.create(
@@ -111,7 +113,8 @@ class TestPlugin(Star):
             following = await run.follow_up(input_message=[PlainInput("and tomorrow?")])
             assert (await following.result()).text == "second answer"
             assert (await following.get_session()).id == session.id
-            assert [event.type async for event in run.events()][-1] == "turn.finished"
+            events = [event.type async for event in run.events()]
+            assert events[-1] == "turn.finished" and "output.ready" not in events
         yield event.plain_result(session.id)
 """,
         capabilities=[{"id": "agent.run"}],
@@ -137,17 +140,34 @@ class TestPlugin(Star):
         assert llm_tools.get_func("get_weather") is None
         assert await temp_db.get_main_conversation_owner(cid) is None
         assert not mock_context.conversation_manager.session_conversations
-        snapshot = await temp_db.conversation_store.read(cid)
-        if persistent:
-            assert snapshot.prompt.head == "Weather only"
-            assert snapshot.conversation.umo.endswith(bridge.plugin_id)
-            with pytest.raises(ValueError, match="Agent conversation"):
-                await native_runtime.open_session(
-                    snapshot.conversation.umo, session_id=cid
-                )
-            assert "second answer" in str(snapshot.entries)
-        else:
+        store = temp_db.conversation_store
+        assert await store.read(cid) is None
+        snapshot = await store.read(cid, plugin_id=bridge.plugin_id)
+        if not persistent:
             assert snapshot is None
+            assert await store.get_metadata(cid, plugin_id=bridge.plugin_id) is None
+            return
+        assert snapshot.prompt.head == "Weather only"
+        assert snapshot.conversation.plugin_id == bridge.plugin_id
+        assert snapshot.conversation.umo is snapshot.conversation.platform_id is None
+        assert "second answer" in str(snapshot.entries)
+        journal = await store.events(cid, plugin_id=bridge.plugin_id)
+        assert journal[0].payload == {"plugin_id": bridge.plugin_id}
+        triggers = [e.payload["trigger"] for e in journal if e.type == "turn.started"]
+        assert triggers == [{"kind": "plugin", "source_id": bridge.plugin_id}] * 2
+        with pytest.raises(ValueError, match="Agent conversation"):
+            await native_runtime.open_session(event.unified_msg_origin, session_id=cid)
+        assert await store.read(cid, plugin_id="other/plugin") is None
+        assert not await store.events(cid, plugin_id="other/plugin")
+        with pytest.raises(ValueError, match="not accessible"):
+            await mock_context.conversation_manager.create_event_writer(
+                cid, plugin_id="other/plugin", snapshot=snapshot
+            )
+        with pytest.raises(ValueError, match="not found"):
+            await store.append(cid, [], plugin_id="other/plugin")
+        with pytest.raises(ValueError):
+            await store.delete(umo=None)
+        assert await store.get_metadata(cid, plugin_id=bridge.plugin_id) is not None
     finally:
         await bridge.stop()
 
@@ -186,6 +206,8 @@ async def test_disconnecting_releases_independent_turn_and_borrowed_file(
             event = await pending
             assert event.agent_principal == principal and not event.is_admin()
             assert event._execution_active and event.targetless
+            assert event.unified_msg_origin is None
+            assert event.session is event.platform_meta is None
             assert event.message_str == "[file] report.txt"
             borrowed = Path(event.get_messages()[0].file)
             assert borrowed.read_bytes() == b"report"

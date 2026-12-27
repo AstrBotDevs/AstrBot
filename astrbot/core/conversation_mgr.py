@@ -67,6 +67,7 @@ class ConversationManager:
         conversation_id: str,
         *,
         unified_msg_origin: str | None = None,
+        plugin_id: str | None = None,
         expected_revision: ConversationRevision | None = None,
         snapshot: ConversationSnapshot | None = None,
         link_display: bool = True,
@@ -77,6 +78,7 @@ class ConversationManager:
         Args:
             conversation_id: Public conversation identity.
             unified_msg_origin: Optional explicit owner UMO for host access checks.
+            plugin_id: Host-resolved owner for independent plugin sessions only.
             expected_revision: Revision used to prepare the host's request.
             snapshot: Optional projection already loaded for this execution.
                 Its current position is checked without replaying message bodies.
@@ -95,11 +97,11 @@ class ConversationManager:
             raise ValueError("Provide a nonempty cid explicitly")
         if snapshot is None:
             snapshot = await self.db.conversation_store.read(
-                conversation_id, include_history=include_history
+                conversation_id, include_history=include_history, plugin_id=plugin_id
             )
         else:
             current = await self.db.conversation_store.read(
-                conversation_id, include_history=False
+                conversation_id, include_history=False, plugin_id=plugin_id
             )
             if (
                 current is None
@@ -111,9 +113,13 @@ class ConversationManager:
                 raise ConversationConflictError(
                     "Conversation changed while preparing the request"
                 )
-        if snapshot is None or (
-            unified_msg_origin is not None
-            and snapshot.conversation.umo != unified_msg_origin
+        if (
+            snapshot is None
+            or snapshot.conversation.plugin_id != plugin_id
+            or (
+                unified_msg_origin is not None
+                and snapshot.conversation.umo != unified_msg_origin
+            )
         ):
             raise ValueError("Conversation is not accessible")
         writer = ConversationEventWriter(

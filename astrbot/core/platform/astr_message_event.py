@@ -87,7 +87,7 @@ class AstrMessageEvent(abc.ABC):
         self,
         message_str: str,
         message_obj: AstrBotMessage,
-        platform_meta: PlatformMetadata,
+        platform_meta: PlatformMetadata | None,
         session_id: str,
         *,
         event_metadata: dict[str, str] | None = None,
@@ -97,7 +97,7 @@ class AstrMessageEvent(abc.ABC):
         Args:
             message_str: Text input associated with the event.
             message_obj: Message components and sender information.
-            platform_meta: Metadata of the target platform.
+            platform_meta: Metadata of the target platform, absent for internal turns.
             session_id: Target session identifier within the platform.
             event_metadata: Additional attributes for the initial trace record.
         """
@@ -126,13 +126,11 @@ class AstrMessageEvent(abc.ABC):
                     f"Falling back to FRIEND_MESSAGE."
                 )
                 message_type = MessageType.FRIEND_MESSAGE
-        self.session = MessageSession(
-            platform_name=platform_meta.id,
-            message_type=message_type,
-            session_id=session_id,
+        self.session = (
+            MessageSession(platform_meta.id, message_type, session_id)
+            if platform_meta is not None
+            else None
         )
-        # self.unified_msg_origin = str(self.session)
-        """统一的消息来源字符串。格式为 platform_name:message_type:session_id"""
         self._result: MessageEventResult | None = None
         """消息事件的结果"""
 
@@ -152,8 +150,8 @@ class AstrMessageEvent(abc.ABC):
             **{
                 **(event_metadata or {}),
                 "kind": self.event_kind,
-                "platform_id": platform_meta.id,
-                "platform_name": platform_meta.name,
+                "platform_id": platform_meta.id if platform_meta else None,
+                "platform_name": platform_meta.name if platform_meta else None,
                 "message_type": self.get_message_type().value,
                 "message": self.get_message_outline(),
             },
@@ -175,24 +173,28 @@ class AstrMessageEvent(abc.ABC):
         self._execution_active = False
 
     @property
-    def unified_msg_origin(self) -> str:
-        """统一的消息来源字符串。格式为 platform_name:message_type:session_id"""
-        return str(self.session)
+    def unified_msg_origin(self) -> str | None:
+        """Return the target chat's UMO, or None for an independent agent."""
+        return str(self.session) if self.session is not None else None
 
     @unified_msg_origin.setter
     def unified_msg_origin(self, value: str) -> None:
         """设置统一的消息来源字符串。格式为 platform_name:message_type:session_id"""
+        if self.session is None:
+            raise ValueError("Cannot change the origin without a chat target.")
         self.new_session = MessageSession.from_str(value)
         self.session = self.new_session
 
     @property
     def session_id(self) -> str:
         """用户的会话 ID。可以直接使用下面的 unified_msg_origin"""
-        return self.session.session_id
+        return self.session.session_id if self.session is not None else ""
 
     @session_id.setter
     def session_id(self, value: str) -> None:
         """设置用户的会话 ID。可以直接使用下面的 unified_msg_origin"""
+        if self.session is None:
+            raise ValueError("Cannot change the session ID without a chat target.")
         self.session.session_id = value
 
     def get_platform_name(self):
@@ -200,14 +202,14 @@ class AstrMessageEvent(abc.ABC):
 
         NOTE: 用户可能会同时运行多个相同类型的平台适配器。
         """
-        return self.platform_meta.name
+        return self.platform_meta.name if self.platform_meta is not None else None
 
     def get_platform_id(self):
         """获取这个事件所属的平台的 ID。
 
         NOTE: 用户可能会同时运行多个相同类型的平台适配器，但能确定的是 ID 是唯一的。
         """
-        return self.platform_meta.id
+        return self.platform_meta.id if self.platform_meta is not None else None
 
     def get_message_str(self) -> str:
         """获取消息字符串。"""
@@ -312,6 +314,8 @@ class AstrMessageEvent(abc.ABC):
         message_type = getattr(self.message_obj, "type", None)
         if isinstance(message_type, MessageType):
             return message_type
+        if self.session is None:
+            return MessageType.OTHER_MESSAGE
         return self.session.message_type
 
     def get_session_id(self) -> str:

@@ -32,7 +32,6 @@ from astrbot.core.db.webchat_projection import project_webchat_event_links
 from astrbot.core.sentinels import NOT_GIVEN
 from astrbot.core.utils.event_id import new_event_id
 
-PLUGIN_AGENT_PLATFORM = "astrbot-plugin-agent"
 CONTEXT_TYPES = {"message.appended", "context.rebased"}
 EVENT_TYPES = (
     CONTEXT_TYPES
@@ -63,7 +62,7 @@ def main_conversation_filter():
     Returns:
         A correlated SQL predicate for main conversation queries.
     """
-    return (ConversationV3.platform_id != PLUGIN_AGENT_PLATFORM) & ~(
+    return col(ConversationV3.plugin_id).is_(None) & ~(
         select(1)
         .where(
             Preference.scope == "subagent_session",
@@ -77,7 +76,7 @@ def main_conversation_filter():
     )
 
 
-def same_conversation_owner(source: str, target: str) -> bool:
+def same_conversation_owner(source: str | None, target: str | None) -> bool:
     """Check session ownership for cross-conversation ancestry.
 
     Args:
@@ -87,6 +86,8 @@ def same_conversation_owner(source: str, target: str) -> bool:
     Returns:
         Whether the UMOs match or identify WebChat sessions of the same creator.
     """
+    if source is None or target is None:
+        return False
     if source == target:
         return True
     left, right = source.split(":", 2), target.split(":", 2)
@@ -365,8 +366,9 @@ class ConversationStore:
     async def create(
         self,
         *,
-        umo: str,
-        platform_id: str,
+        umo: str | None = None,
+        platform_id: str | None = None,
+        plugin_id: str | None = None,
         content=None,
         title=None,
         persona_id=None,
@@ -378,8 +380,9 @@ class ConversationStore:
         """Create a conversation with an independent optional context snapshot.
 
         Args:
-            umo: Owner session identity.
-            platform_id: Platform instance.
+            umo: Owner session identity for a chat.
+            platform_id: Platform instance for a chat.
+            plugin_id: Host-resolved owner of an independent plugin Agent.
             content: Optional initial legacy messages.
             title: Optional title.
             persona_id: Optional persona.
@@ -390,7 +393,20 @@ class ConversationStore:
 
         Returns:
             Newly committed metadata.
+
+        Raises:
+            ValueError: Missing or conflicting ownership, or an inaccessible fork.
         """
+        if plugin_id is None:
+            if umo is None or platform_id is None:
+                raise ValueError("A chat requires a UMO and platform")
+        elif (
+            not plugin_id
+            or umo is not None
+            or platform_id is not None
+            or source_event_id
+        ):
+            raise ValueError("A plugin Agent cannot inherit a chat origin or history")
         async with self.db.get_db() as session:
             await session.execute(text("BEGIN IMMEDIATE"))
             inherited = None
@@ -427,6 +443,7 @@ class ConversationStore:
                 conversation_id=cid or str(uuid.uuid4()),
                 umo=umo,
                 platform_id=platform_id,
+                plugin_id=plugin_id,
                 title=title,
                 persona_id=persona_id,
                 created_at=created_at or datetime.now(UTC),
@@ -434,12 +451,16 @@ class ConversationStore:
             )
             session.add(conv)
             await session.flush()
-            payload = {
-                "umo": umo,
-                "platform_id": platform_id,
-                "title": title,
-                "persona_id": persona_id,
-            }
+            payload = (
+                {"plugin_id": plugin_id}
+                if plugin_id is not None
+                else {
+                    "umo": umo,
+                    "platform_id": platform_id,
+                    "title": title,
+                    "persona_id": persona_id,
+                }
+            )
             if source_event_id:
                 payload["forked_from_event_id"] = source_event_id
             session.add(
@@ -650,7 +671,10 @@ class ConversationStore:
         async with self.db.get_db(consistent_read=True) as session:
             conv = (
                 await session.execute(
-                    select(ConversationV3).where(ConversationV3.conversation_id == cid)
+                    select(ConversationV3).where(
+                        ConversationV3.conversation_id == cid,
+                        col(ConversationV3.plugin_id).is_(None),
+                    )
                 )
             ).scalar_one_or_none()
             if conv is None:
@@ -728,18 +752,24 @@ class ConversationStore:
         async with self.db.get_db(consistent_read=True) as session:
             return await self.project(session, conversation, leaf)
 
-    async def get_metadata(self, cid: str) -> ConversationV3 | None:
+    async def get_metadata(
+        self, cid: str, *, plugin_id: str | None = None
+    ) -> ConversationV3 | None:
         """Read identity and ownership without loading message bodies.
 
         Args:
             cid: Public conversation identity.
+            plugin_id: Required owner for plugin history. Omit for chat history.
 
         Returns:
             Detached metadata, or None when the conversation is absent.
         """
         async with self.db.get_db() as session:
             return await session.scalar(
-                select(ConversationV3).where(ConversationV3.conversation_id == cid)
+                select(ConversationV3).where(
+                    ConversationV3.conversation_id == cid,
+                    ConversationV3.plugin_id == plugin_id,
+                )
             )
 
     async def read_for_execution(
@@ -780,7 +810,10 @@ class ConversationStore:
                             ).scalar_subquery(),
                             0,
                         ),
-                    ).where(ConversationV3.conversation_id == cid)
+                    ).where(
+                        ConversationV3.conversation_id == cid,
+                        col(ConversationV3.plugin_id).is_(None),
+                    )
                 )
             ).one_or_none()
             if loaded is None:
@@ -804,13 +837,14 @@ class ConversationStore:
             return record, snapshot
 
     async def read(
-        self, cid: str, *, include_history: bool = True
+        self, cid: str, *, include_history: bool = True, plugin_id: str | None = None
     ) -> ConversationSnapshot | None:
         """Read a conversation and its derived revision from one database view.
 
         Args:
             cid: Public conversation identity.
             include_history: Whether to load message bodies.
+            plugin_id: Required owner for plugin history. Omit for chat history.
 
         Returns:
             Detached metadata and revision, with context when requested, or None.
@@ -819,7 +853,8 @@ class ConversationStore:
             row = (
                 await session.execute(
                     select(ConversationV3, *conversation_revision_columns()).where(
-                        ConversationV3.conversation_id == cid
+                        ConversationV3.conversation_id == cid,
+                        ConversationV3.plugin_id == plugin_id,
                     )
                 )
             ).one_or_none()
@@ -1123,6 +1158,7 @@ class ConversationStore:
         cid: str,
         drafts: list[dict],
         *,
+        plugin_id: str | None = None,
         expected_head=NOT_GIVEN,
         expected_leaf=NOT_GIVEN,
         history=None,
@@ -1136,6 +1172,7 @@ class ConversationStore:
         Args:
             cid: Public conversation identity.
             drafts: Events with type, payload, and optional stable event ID.
+            plugin_id: Required owner for plugin history. Omit for chat history.
             expected_head: Optional optimistic concurrency revision.
             expected_leaf: Optional expected linear context position.
             history: Optional complete legacy working history to reconcile.
@@ -1215,6 +1252,8 @@ class ConversationStore:
                     )
                     existing_by_id = {event.event_id: event for event in stored_events}
 
+            if conv.plugin_id != plugin_id:
+                raise ValueError("Conversation not found")
             existing = []
             for draft in drafts:
                 found = existing_by_id.get(draft.get("event_id"))
@@ -1358,6 +1397,7 @@ class ConversationStore:
         self,
         cid: str,
         *,
+        plugin_id: str | None = None,
         after_seq=0,
         before_seq=None,
         event_type=None,
@@ -1369,6 +1409,7 @@ class ConversationStore:
 
         Args:
             cid: Public conversation identity.
+            plugin_id: Required owner for plugin history. Omit for chat history.
             after_seq: Exclusive lower cursor.
             before_seq: Optional exclusive upper cursor.
             event_type: Optional exact event type.
@@ -1390,6 +1431,7 @@ class ConversationStore:
                 )
                 .where(
                     ConversationV3.conversation_id == cid,
+                    ConversationV3.plugin_id == plugin_id,
                     ConversationEvent.seq > after_seq,
                 )
             )
@@ -1440,6 +1482,7 @@ class ConversationStore:
                     )
                     .where(
                         ConversationV3.conversation_id == cid,
+                        col(ConversationV3.plugin_id).is_(None),
                         ConversationEvent.event_id == request_id,
                         ConversationEvent.type == "request.started",
                     )
@@ -1488,7 +1531,8 @@ class ConversationStore:
             conv, head_seq, leaf_event_id = (
                 await session.execute(
                     select(ConversationV3, *conversation_revision_columns()).where(
-                        ConversationV3.conversation_id == cid
+                        ConversationV3.conversation_id == cid,
+                        col(ConversationV3.plugin_id).is_(None),
                     )
                 )
             ).one()
@@ -1549,7 +1593,8 @@ class ConversationStore:
             conv, head_seq, leaf_event_id = (
                 await session.execute(
                     select(ConversationV3, *conversation_revision_columns()).where(
-                        ConversationV3.conversation_id == cid
+                        ConversationV3.conversation_id == cid,
+                        col(ConversationV3.plugin_id).is_(None),
                     )
                 )
             ).one()
@@ -1648,6 +1693,8 @@ class ConversationStore:
         Returns:
             Whether at least one matching row remains.
         """
+        if umo is None:
+            raise ValueError("A UMO is required")
         query = select(ConversationV3.id).where(ConversationV3.umo == umo).limit(1)
         if cid is not None:
             query = query.where(ConversationV3.conversation_id == cid)
@@ -1664,6 +1711,8 @@ class ConversationStore:
         Raises:
             ValueError: The conversation selection is invalid.
         """
+        if not cid and umo is None:
+            raise ValueError("A conversation ID or UMO is required")
         async with self.db.get_db() as session:
             await session.execute(text("BEGIN IMMEDIATE"))
             query = (
@@ -1671,6 +1720,7 @@ class ConversationStore:
                 if cid
                 else select(ConversationV3.id).where(ConversationV3.umo == umo)
             )
+            query = query.where(col(ConversationV3.plugin_id).is_(None))
             if cid and umo is not None:
                 query = query.where(ConversationV3.umo == umo)
             ids = list((await session.execute(query)).scalars())

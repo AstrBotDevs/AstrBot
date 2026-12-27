@@ -16,15 +16,13 @@ from astrbot.core.agent.runtime import (
     PrincipalType,
     TurnResult,
 )
-from astrbot.core.db.conversation import PLUGIN_AGENT_PLATFORM
 from astrbot.core.db.po import Conversation
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import event_context
-from astrbot.core.platform.message_session import MessageSession
-from astrbot.core.platform.message_type import MessageType
-from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import ProviderRequest, ProviderType
 from astrbot.core.provider.provider import Provider
+from astrbot.core.utils.plugin_scope import plugin_scope
+from astrbot.core.utils.trace import trace_execution
 
 from .execution import create_native_runner
 from .main_agent.builder import MainAgentBuildResult
@@ -58,10 +56,8 @@ class PluginAgentSession(NativeAgentSession):
         principal = permissions.principal
         if principal is None or principal.type != PrincipalType.PLUGIN:
             raise ValueError("An independent plugin agent requires a plugin principal")
-        owner = MessageSession(
-            PLUGIN_AGENT_PLATFORM, MessageType.OTHER_MESSAGE, principal.id
-        )
-        super().__init__(runtime, uuid4().hex, str(owner))
+        super().__init__(runtime, uuid4().hex, umo=None)
+        self.plugin_id = principal.id
         self.permissions = permissions
         self.provider_id = provider_id
         self._provider_umo = provider_umo
@@ -71,6 +67,17 @@ class PluginAgentSession(NativeAgentSession):
         self._max_steps = max_steps
         self._history: list[dict] = []
         self._token_usage = 0
+
+    def _accepts_input(self, input: AgentInput) -> bool:
+        event = input.event
+        return (
+            isinstance(event, AgentWakeupEvent)
+            and event.agent_session == AgentSessionRef(self.runtime_name, self.id)
+            and event.unified_msg_origin is None
+            and event.agent_principal == self.permissions.principal
+            and input.permissions == self.permissions
+            and not input.send_to_user
+        )
 
     def make_input(self, content: list[InputComponent]) -> AgentInput:
         """Build an internal input without copying an ambient sender or privileges."""
@@ -83,14 +90,11 @@ class PluginAgentSession(NativeAgentSession):
                 lines.append(item.text)
         event = AgentWakeupEvent(
             context=self.runtime.context,
-            session=MessageSession.from_str(self.umo),
-            platform_meta=PlatformMetadata(
-                name=PLUGIN_AGENT_PLATFORM,
-                description="Plugin agent",
-                id=PLUGIN_AGENT_PLATFORM,
-            ),
+            session=None,
+            platform_meta=None,
             prompt="\n".join(lines),
             source="plugin",
+            source_id=self.plugin_id,
             principal=self.permissions.principal,
             agent_session=AgentSessionRef(self.runtime_name, self.id),
             targetless=True,
@@ -100,7 +104,12 @@ class PluginAgentSession(NativeAgentSession):
 
     async def execute_turn(self, turn: AgentTurn) -> TurnResult:
         """Keep the internal event alive throughout model and tool execution."""
-        with event_context(turn.input.event):
+        event = turn.input.event
+        with (
+            plugin_scope(self.plugin_id),
+            event_context(event),
+            trace_execution(event.trace),
+        ):
             return await super().execute_turn(turn)
 
     def _build_config(self, turn: AgentTurn) -> MainAgentBuildConfig:
@@ -124,12 +133,13 @@ class PluginAgentSession(NativeAgentSession):
         if not isinstance(provider, Provider):
             raise ValueError("Chat provider unavailable for the plugin agent")
         self.provider_id = provider.meta().id
+        self._provider_umo = None
         # Recheck named tools after queueing. They may have been disabled or removed.
         tools = self._tools()
         writer = None
         if self.persistent:
             writer = await context.conversation_manager.create_event_writer(
-                self.id, unified_msg_origin=self.umo, link_display=False
+                self.id, plugin_id=self.plugin_id, link_display=False
             )
         content = turn.input.content or []
         request = ProviderRequest(
@@ -140,8 +150,8 @@ class PluginAgentSession(NativeAgentSession):
             contexts=writer.get_messages() if writer else self._history,
             func_tool=tools,
             conversation=Conversation(
-                platform_id=PLUGIN_AGENT_PLATFORM,
-                user_id=self.umo,
+                platform_id=None,
+                user_id=None,
                 cid=self.id,
                 token_usage=self._token_usage,
             ),
@@ -177,6 +187,6 @@ class PluginAgentSession(NativeAgentSession):
         if not self.persistent:
             return deepcopy(self._history)
         writer = await self.runtime.context.conversation_manager.create_event_writer(
-            self.id, unified_msg_origin=self.umo, link_display=False
+            self.id, plugin_id=self.plugin_id, link_display=False
         )
         return writer.get_messages()

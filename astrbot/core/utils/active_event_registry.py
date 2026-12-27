@@ -30,11 +30,14 @@ class ActiveEventRegistry:
 
     def register(self, event: AstrMessageEvent) -> None:
         self._pending_temp_cleanup.discard(event)
-        self._events[event.unified_msg_origin].add(event)
+        if (umo := event.unified_msg_origin) is not None:
+            self._events[umo].add(event)
 
     def unregister(self, event: AstrMessageEvent) -> None:
         umo = event.unified_msg_origin
         self._agent_stop_callbacks.pop(event, None)
+        if umo is None:
+            return
         self._events[umo].discard(event)
         if not self._events[umo]:
             del self._events[umo]

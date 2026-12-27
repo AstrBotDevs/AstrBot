@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 
 from astrbot import logger
 from astrbot.core.agent.runtime import AgentInput, AgentRuntime, AgentSession, AgentTurn
-from astrbot.core.db.conversation import PLUGIN_AGENT_PLATFORM
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 
 from .delegated_session import DelegatedAgentInput, DelegatedAgentSession
@@ -259,8 +258,8 @@ class AstrAgentRuntime(AgentRuntime):
         if (
             session_id is None
             or conversation is None
+            or conversation.umo is None
             or conversation.umo != umo
-            or umo.startswith(f"{PLUGIN_AGENT_PLATFORM}:")
             or self.subagents.store.find_native_conversation(umo, session_id)
             is not None
         ):

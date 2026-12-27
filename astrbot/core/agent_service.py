@@ -292,7 +292,6 @@ class AgentService:
         """Open an independent native session owned by the caller's connection."""
         from astrbot.core.astr_agent_runtime.plugin_session import PluginAgentSession
         from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
-        from astrbot.core.db.conversation import PLUGIN_AGENT_PLATFORM
 
         runtime = self._runtimes.get("astrbot")
         if self._closed or not isinstance(runtime, AstrAgentRuntime):
@@ -309,8 +308,7 @@ class AgentService:
         )
         if persistent:
             await self.context.conversation_manager.db.conversation_store.create(
-                umo=session.umo,
-                platform_id=PLUGIN_AGENT_PLATFORM,
+                plugin_id=session.plugin_id,
                 cid=session.id,
             )
         return session

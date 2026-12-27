@@ -443,7 +443,7 @@ class AgentTurn:
             return None
         original = self.input
         if (
-            input.event.unified_msg_origin != self.session.umo
+            not self.session._accepts_input(input)
             or input.permissions.role != original.permissions.role
             or input.permissions.scope_principal != original.permissions.scope_principal
             or input.send_to_user != original.send_to_user
@@ -459,7 +459,7 @@ class AgentSession(ABC):
     runtime_name: str = "astrbot"
 
     def __init__(
-        self, session_id: str, umo: str, *, runtime_name: str = "astrbot"
+        self, session_id: str, umo: str | None, *, runtime_name: str = "astrbot"
     ) -> None:
         self.runtime_name = runtime_name
         self.id = session_id
@@ -493,6 +493,9 @@ class AgentSession(ABC):
             return SessionState.QUEUED
         return SessionState.IDLE
 
+    def _accepts_input(self, input: AgentInput) -> bool:
+        return self.umo is not None and input.event.unified_msg_origin == self.umo
+
     async def run_turn(
         self,
         input: AgentInput,
@@ -516,8 +519,8 @@ class AgentSession(ABC):
         """
         if self._closed:
             raise ValueError("Agent session is closed")
-        if input.event.unified_msg_origin != self.umo:
-            raise ValueError("Agent input belongs to another UMO")
+        if not self._accepts_input(input):
+            raise ValueError("Agent input belongs to another UMO or session")
         # Check and retain the turn without yielding to another admission.
         if (
             max_pending_turns is not None
@@ -575,7 +578,7 @@ class AgentSession(ABC):
                             break
                 if self.active_turn is turn:
                     self.active_turn = None
-                if result.status == TurnStatus.COMPLETED:
+                if result.status == TurnStatus.COMPLETED and self.umo is not None:
                     content = tuple(
                         part
                         for part in result.content

@@ -1,4 +1,4 @@
-"""Events for programmatic main-agent wakeups targeting an existing session."""
+"""Events for programmatic agent turns, with or without a chat target."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from astrbot.core.platform.astr_message_event import (
 )
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_session import MessageSession
+from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 
 if TYPE_CHECKING:
@@ -37,8 +38,8 @@ class AgentWakeupEvent(AstrMessageEvent):
         self,
         *,
         context: Context,
-        session: MessageSession,
-        platform_meta: PlatformMetadata,
+        session: MessageSession | None,
+        platform_meta: PlatformMetadata | None,
         prompt: str,
         source: WakeupSource,
         source_id: str | None = None,
@@ -53,8 +54,8 @@ class AgentWakeupEvent(AstrMessageEvent):
 
         Args:
             context: Services used to deliver messages to the target session.
-            session: Session whose current conversation will receive the turn.
-            platform_meta: Target platform metadata, resolved before construction.
+            session: Target chat session, absent for independent plugin agents.
+            platform_meta: Metadata for the target session, if present.
             prompt: Current user input, including any trigger instructions.
             source: Mechanism that triggered the turn, independent of its platform.
             source_id: Cron job ID, background task ID, or invoking plugin ID.
@@ -70,7 +71,18 @@ class AgentWakeupEvent(AstrMessageEvent):
         """
         if source not in ("cron", "background_task", "plugin"):
             raise ValueError(f"Unsupported agent wakeup source: {source!r}")
-        if platform_meta.id != session.platform_id:
+        if session is None:
+            if (
+                not targetless
+                or source != "plugin"
+                or agent_session is None
+                or platform_meta is not None
+                or source_event is not None
+            ):
+                raise ValueError(
+                    "Only independent plugin agents can omit a chat target."
+                )
+        elif platform_meta is None or platform_meta.id != session.platform_id:
             raise ValueError("Wakeup platform metadata must match the target session.")
         self.source = source
         self.source_id = source_id
@@ -82,11 +94,11 @@ class AgentWakeupEvent(AstrMessageEvent):
         self.targetless = targetless
 
         message = AstrBotMessage()
-        message.type = session.message_type
+        message.type = session.message_type if session else MessageType.OTHER_MESSAGE
         message.self_id = "astrbot"
-        message.session_id = session.session_id
+        message.session_id = session.session_id if session else ""
         message.message_id = uuid.uuid4().hex
-        message.sender = MessageMember(user_id=session.session_id, nickname="System")
+        message.sender = MessageMember(user_id=message.session_id, nickname="System")
         if source_event is not None:
             message.sender = copy.copy(source_event.message_obj.sender)
             message.self_id = source_event.message_obj.self_id
@@ -102,7 +114,7 @@ class AgentWakeupEvent(AstrMessageEvent):
             prompt,
             message,
             platform_meta,
-            session.session_id,
+            message.session_id,
             event_metadata=metadata,
         )
         self.session = session
@@ -116,7 +128,7 @@ class AgentWakeupEvent(AstrMessageEvent):
             )
         self.is_at_or_wake_command = True
         self.is_wake = True
-        # The supplied UMO is already the final target, including any isolation.
+        # Wakeups must never infer a new target from the caller.
         self.set_extra("_session_resolved", True)
         self.set_extra("_role_resolved", True)
         self.set_extra("enable_streaming", False)

@@ -876,6 +876,7 @@ class AstrBotImporter:
         from astrbot.core.db.migration.migra_conversation_events import (
             linearize_legacy_events,
             migrate_conversations,
+            migrate_plugin_agent_origins,
         )
         from astrbot.core.db.po import ConversationV2
 
@@ -921,7 +922,13 @@ class AstrBotImporter:
             if kind in {"message.appended", "context.rebased"}:
                 latest_context[owner] = event["event_id"]
 
+        legacy_owners = set()
         for conv in data.get("conversations_v3", []):
+            if (
+                "plugin_id" not in conv
+                and conv.get("platform_id") == "astrbot-plugin-agent"
+            ):
+                legacy_owners.add(conv["id"])
             baseline_id = baselines.get(conv["id"])
             if (
                 (
@@ -999,6 +1006,10 @@ class AstrBotImporter:
                     imported[table_name] = count
                     logger.debug(f"导入表 {table_name}: {count} 条记录")
                 await session.flush()
+                if legacy_owners:
+                    await migrate_plugin_agent_origins(
+                        session, imported_ids=legacy_owners
+                    )
                 if "conversations" in data:
                     await migrate_conversations(
                         self.main_db.conversation_store, session=session
