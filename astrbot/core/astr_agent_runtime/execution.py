@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import aclosing
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from astrbot.core.agent.events import (
     ContextUsage,
@@ -16,7 +16,9 @@ from astrbot.core.agent.events import (
 )
 from astrbot.core.agent.output import PlainOutput
 from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.runtime import AgentTurn, TurnResult, TurnStatus
+from astrbot.core.agent_input import ChatTurnHost
 from astrbot.core.agent_output_content import content_from_chain
 from astrbot.core.astr_agent_runtime.history import ConversationHistoryObserver
 from astrbot.core.astr_agent_runtime.runner import AgentRunner, _watch_agent_stop_signal
@@ -131,7 +133,7 @@ async def create_native_runner(
 
 
 async def execute_native_loop(
-    runner: AgentRunner, turn: AgentTurn, max_steps: int
+    runner: ToolLoopAgentRunner[Any], turn: AgentTurn, max_steps: int
 ) -> TurnResult:
     """Publish native outputs while keeping loop completion inside the runtime.
 
@@ -143,8 +145,11 @@ async def execute_native_loop(
     Returns:
         Native outcome; the session commits history before publishing completion.
     """
-    event = turn.input.event
-    watcher = asyncio.create_task(_watch_agent_stop_signal(runner, event))
+    watcher = (
+        asyncio.create_task(_watch_agent_stop_signal(runner, turn.host.event))
+        if isinstance(turn.host, ChatTurnHost)
+        else None
+    )
     seen: set[str] = set()
     active_requests: set[str] = set()
     input_tokens = output_tokens = cached_tokens = 0
@@ -206,8 +211,9 @@ async def execute_native_loop(
                         )
                     )
     finally:
-        watcher.cancel()
-        await asyncio.gather(watcher, return_exceptions=True)
+        if watcher is not None:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
         if active_requests:
             usage = usage.model_copy(update={"complete": False})
         metrics = ExecutionMetrics(

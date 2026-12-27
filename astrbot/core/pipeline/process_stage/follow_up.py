@@ -3,12 +3,15 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 
+from astrbot.core.agent.input import PlainInput
 from astrbot.core.agent.runtime import (
     AgentInput,
     AgentPermissions,
     AgentTurn,
     InputReceipt,
 )
+from astrbot.core.agent_input import ChatTurnHost
+from astrbot.core.message.mention_render import follow_up_text
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
 _FOLLOW_UP_ORDER_STATE: dict[str, dict[str, object]] = {}
@@ -163,11 +166,15 @@ def try_capture_follow_up(
     """
     if turn is None or event.get_extra("agent_stop_requested"):
         return None
+    text, reminder = follow_up_text(event)
     receipt = turn.steer(
         AgentInput(
-            event=event,
             permissions=AgentPermissions.from_event(event),
-        )
+            sender_id=event.get_sender_id(),
+            content=[PlainInput.model_construct(text=text)],
+            temporary_text=reminder,
+        ),
+        host=ChatTurnHost(event),
     )
     if receipt is None:
         return None

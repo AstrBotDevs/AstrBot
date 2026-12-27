@@ -55,6 +55,7 @@ from astrbot.core.agent.output import (
 )
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import (
+    AgentInput,
     AgentPermissions,
     AgentRole,
     AgentRuntime,
@@ -112,6 +113,7 @@ __all__ = [
     "AgentConfig",
     "StoredAgentConfig",
     "AgentContextWrapper",
+    "AgentInput",
     "AgentPermissions",
     "AgentSessionRef",
     "AgentRole",

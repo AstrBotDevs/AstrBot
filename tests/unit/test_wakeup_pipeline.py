@@ -21,6 +21,7 @@ from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import AgentSessionRef
 from astrbot.core.agent.tool_image_cache import tool_image_cache
+from astrbot.core.agent_service import AgentService
 from astrbot.core.agent_wakeup import wake_main_agent
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
 from astrbot.core.astr_agent_runtime import session as native_session
@@ -215,6 +216,7 @@ async def runtime(monkeypatch):
     subagents.store.find_native_conversation.return_value = None
     native = AstrAgentRuntime(context, agent_configs=MagicMock(), subagents=subagents)
     runtimes = {"astrbot": native}
+    context.agent = AgentService(context, runtimes)
     scheduler = PipelineScheduler(
         PipelineContext(
             config, SimpleNamespace(context=context), "profile", agent_runtimes=runtimes
@@ -496,7 +498,7 @@ async def test_follow_up_mode_queue_does_not_steer_the_active_turn(runtime, monk
     )
     await runtime.context.get_event_queue().put(first)
     await asyncio.wait_for(runtime.started.wait(), 1)
-    active = runtime.native.active_turn(umo)
+    active = await runtime.context.agent.active_chat_turn(runtime.events[-1], "astrbot")
     assert active is not None
     steer = MagicMock(wraps=active.steer)
     active.steer = steer
@@ -566,7 +568,7 @@ async def test_switching_conversations_does_not_steer_the_previous_active_turn(r
     runtime.gate.clear()
     await wake_main_agent(runtime.context, umo=umo, user_prompt="First", source="cron")
     await asyncio.wait_for(runtime.started.wait(), 1)
-    active = runtime.native.active_turn(umo)
+    active = await runtime.context.agent.active_chat_turn(runtime.events[-1], "astrbot")
     active.steer = MagicMock(side_effect=AssertionError("Wrong conversation"))
     second = SimpleNamespace(
         cid="second",
@@ -620,7 +622,7 @@ async def test_targeted_wakeup_queues_on_its_parent_after_conversation_switch(ru
     runtime.gate.clear()
     await wake_main_agent(runtime.context, umo=umo, user_prompt="First", source="cron")
     await asyncio.wait_for(runtime.started.wait(), 1)
-    parent = runtime.native.active_turn(umo)
+    parent = await runtime.context.agent.active_chat_turn(runtime.events[-1], "astrbot")
     parent.steer = MagicMock(
         side_effect=AssertionError("Fallback must queue a new turn")
     )
@@ -694,7 +696,6 @@ async def test_waiting_hook_streaming_override_is_resolved_after_admission(
 async def test_sdk_handle_keeps_permissions_and_follow_up_under_core_admission(runtime):
     """Expose session status without exposing raw input submission."""
     from astrbot.api.agents import PlainInput
-    from astrbot.core.agent_service import AgentService
     from astrbot.core.platform.message_session import MessageSession
 
     umo = "target:FriendMessage:user"

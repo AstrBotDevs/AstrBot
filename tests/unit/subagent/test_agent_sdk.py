@@ -18,6 +18,7 @@ from astrbot.api.agents import (
 )
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import FunctionTool
+from astrbot.core.agent_input import ChatTurnHost
 from astrbot.core.astr_agent_runtime import session as native_session
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
@@ -604,7 +605,6 @@ async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, de
             sdk.root, [{"type": "plain", "text": "Initial"}]
         )
         session = await sdk.native.open_session(
-            sdk.scope.umo,
             session_id=agent["conversation_id"],
             options={"profile": "subagent"},
         )
@@ -613,16 +613,16 @@ async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, de
         conversation = await sdk.db.create_conversation(sdk.scope.umo, "test")
         await sdk.db.update_conversation(conversation.conversation_id, token_usage=123)
         sdk.context.conversation_manager = ConversationManager(sdk.db)
-        session = await sdk.native.open_session(
-            sdk.scope.umo, session_id=conversation.conversation_id
+        session = await sdk.context.agent.open_chat_session(
+            sdk.scope.umo, "astrbot", session_id=conversation.conversation_id
         )
         sdk.event.set_extra("turn_id", "webchat-turn")
         turn = await session.run_turn(
             MainAgentInput(
-                event=sdk.event,
                 permissions=sdk.root.permissions,
                 content=[PlainInput(text="Initial")],
-            )
+            ),
+            host=ChatTurnHost(sdk.event),
         )
     try:
         await asyncio.wait_for(entered.wait(), 3)
@@ -782,7 +782,9 @@ async def test_message_pipeline_accepts_a_core_only_runtime(
     )
     if targeted_wakeup:
         # An existing runtime session survives switching the profile to a legacy path.
-        session = await sdk.memory.open_session(sdk.event.unified_msg_origin)
+        session = await sdk.context.agent.open_chat_session(
+            sdk.event.unified_msg_origin, "memory"
+        )
         sdk.config["agent"] = {"runtime": "dify", "config": {}}
         event = AgentWakeupEvent(
             context=sdk.context,
@@ -880,3 +882,90 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
     assert (await queued.result()).status == TurnStatus.COMPLETED
     assert sdk.memory.inputs[1].plugin_tools.get_tool("scoped_tool") is None
     assert sdk.memory.inputs[1].plugin_skills == []
+
+
+@pytest.mark.asyncio
+async def test_standalone_native_session_isolates_tools_and_history(sdk):
+    """Explicitly empty tools and private history survive a follow-up.
+
+    Args:
+        sdk: Host with a registered native runtime and an offline model.
+    """
+    from astrbot.core.agent.runtime import AgentInput, AgentPermissions
+    from astrbot.core.agent.tool import ToolSet
+
+    async def respond(**kwargs):
+        assert current_message_event.get() is None
+        return LLMResponse(role="assistant", completion_text="Done")
+
+    sdk.provider.text_chat.side_effect = respond
+    ambient = FunctionTool(name="ambient", description="Host tool", parameters={})
+    sdk.manager.func_list.append(ambient)
+    tools = ToolSet()
+    session = await sdk.context.agent.open_session(
+        options={
+            "provider_id": "model",
+            "system_prompt": "Private instructions",
+            "tools": tools,
+            "persistent": False,
+        }
+    )
+    tools.add_tool(ambient)
+    sdk.event.role = "admin"
+    with event_context(sdk.event):
+        first = await session.run_turn(
+            AgentInput(
+                permissions=AgentPermissions(), content=[PlainInput(text="First")]
+            )
+        )
+    assert (await first.result()).text == "Done"
+    history = await session.history()
+    assert [item["role"] for item in history] == ["user", "assistant"]
+    history[0]["content"] = "Mutated"
+    second = await first.follow_up(
+        AgentInput(permissions=AgentPermissions(), content=[PlainInput(text="Second")])
+    )
+    assert (await second.result()).status == TurnStatus.COMPLETED
+    for call in sdk.provider.text_chat.await_args_list:
+        assert call.kwargs["func_tool"] is None
+    messages = sdk.provider.text_chat.await_args.kwargs["contexts"]
+    assert messages[0] == {"role": "system", "content": "Private instructions"}
+    assert messages[1:] == (await session.history())[:-1]
+    assert "First" in json.dumps(messages)
+    assert "Mutated" not in json.dumps(messages)
+    sdk.platform_send.assert_not_awaited()
+    sdk.context.conversation_manager.update_conversation.assert_not_awaited()
+    await session.close()
+    assert await session.history() == []
+    with pytest.raises(ValueError, match="persistent"):
+        await sdk.context.agent.open_session(options={"persistent": True})
+
+
+@pytest.mark.asyncio
+async def test_host_serializes_first_chat_and_rejects_unowned_targets(sdk):
+    """Create once and never fall back when opening a pinned session.
+
+    Args:
+        sdk: Host with native and external runtimes.
+    """
+    agent = sdk.context.agent
+    manager = sdk.context.conversation_manager
+    manager.get_curr_conversation_id.return_value = None
+    umo = sdk.event.unified_msg_origin
+
+    async def create(*args, **kwargs):
+        await asyncio.sleep(0)
+        manager.get_curr_conversation_id.return_value = sdk.conversation.cid
+        return sdk.conversation.cid
+
+    manager.new_conversation = AsyncMock(side_effect=create)
+    for name in ("astrbot", "memory"):
+        sessions = await asyncio.gather(
+            *(agent.open_chat_session(umo, name) for _ in range(4))
+        )
+        assert all(session is sessions[0] for session in sessions)
+        with pytest.raises(ValueError, match="another UMO"):
+            await agent.open_chat_session("other", name, session_id=sessions[0].id)
+        with pytest.raises(ValueError, match="missing"):
+            await agent.open_chat_session(umo, name, session_id="missing")
+    manager.new_conversation.assert_awaited_once()

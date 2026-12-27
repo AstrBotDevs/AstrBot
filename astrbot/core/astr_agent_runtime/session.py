@@ -19,8 +19,8 @@ from astrbot.core.agent.runtime import (
     TurnResult,
     TurnStatus,
 )
+from astrbot.core.agent_input import ChatTurnHost
 from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
-from astrbot.core.message.mention_render import follow_up_text
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.metrics import Metric
@@ -43,7 +43,8 @@ class NativeAgentSession(AgentSession):
     is_main = True
 
     def __init__(self, runtime: AstrAgentRuntime, session_id: str, umo: str) -> None:
-        super().__init__(session_id, umo)
+        super().__init__(session_id)
+        self.umo = umo
         self.runtime = runtime
         self._runner: AgentRunner | None = None
         self._steering: list[tuple[FollowUpTicket, InputReceipt]] = []
@@ -92,7 +93,12 @@ class NativeAgentSession(AgentSession):
         Returns:
             Native result after history and steering receipts have settled.
         """
-        event = turn.input.event
+        if (
+            not isinstance(turn.host, ChatTurnHost)
+            or turn.host.event.unified_msg_origin != self.umo
+        ):
+            raise ValueError("Agent input belongs to another UMO")
+        event = turn.host.event
         if (
             event.is_stopped()
             or active_event_registry.get_background_stop_signal(event).is_set()
@@ -108,14 +114,12 @@ class NativeAgentSession(AgentSession):
             result.provider,
         )
         runner.run_context.context.permissions = turn.input.permissions
-        runner.run_context.context.send_to_user = turn.input.send_to_user
+        runner.run_context.context.send_to_user = turn.host.send_to_user
         if runner.run_context.context._output_turn is None:
             runner.run_context.context._output_turn = turn
         runner.run_context.context.agent_session = AgentSessionRef("astrbot", self.id)
         self._runner = runner
         runner.run_context.context._runtime = self.runtime
-        if self.is_main:
-            self.runtime._active_main[self.umo] = turn
         metadata = {
             "user_prompt": req.prompt,
             "persona_id": event.get_extra("_trace_persona_id"),
@@ -206,7 +210,8 @@ class NativeAgentSession(AgentSession):
             result: Prepared runner, request and provider.
             status: Execution outcome, or None if execution raised an error.
         """
-        event = turn.input.event
+        assert isinstance(turn.host, ChatTurnHost)
+        event = turn.host.event
         runner, req, provider = (
             result.agent_runner,
             result.provider_request,
@@ -262,9 +267,6 @@ class NativeAgentSession(AgentSession):
                     # The event writer flushes each steer before it is marked consumed.
                     receipt.resolve(ticket.consumed and (saved or writer is not None))
             self._steering.clear()
-            if self.is_main:
-                if self.runtime._active_main.get(self.umo) is turn:
-                    self.runtime._active_main.pop(self.umo)
             self._runner = None
             if writer is not None:
                 journal_status = status or TurnStatus.FAILED
@@ -313,12 +315,12 @@ class NativeAgentSession(AgentSession):
         """
         if self._runner is None:
             return None
-        if input.content is not None:
-            text = format_input_content(input.content)
-            temp_text = None
-        else:
-            text, temp_text = follow_up_text(input.event)
-        ticket = self._runner.follow_up(message_text=text, temp_text=temp_text)
+        if not input.content:
+            return None
+        ticket = self._runner.follow_up(
+            message_text=format_input_content(input.content),
+            temp_text=input.temporary_text,
+        )
         if ticket is None:
             return None
         receipt = InputReceipt()

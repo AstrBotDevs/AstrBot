@@ -7,11 +7,11 @@ import sys
 from typing import TYPE_CHECKING
 
 from astrbot import logger
-from astrbot.core.agent.runtime import AgentInput, AgentRuntime, AgentSession, AgentTurn
-from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+from astrbot.core.agent.runtime import AgentRuntime, AgentSession
 
-from .delegated_session import DelegatedAgentInput, DelegatedAgentSession
+from .delegated_session import DelegatedAgentSession
 from .main_session import MainAgentSession
+from .subagents.caller import AgentCaller
 
 if TYPE_CHECKING:
     from astrbot.core.agent.config_store import AgentConfigStore
@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
 class AstrAgentRuntime(AgentRuntime):
     """AstrBot host services around native main and delegated execution."""
+
+    uses_conversation_store = True
 
     def __init__(
         self,
@@ -40,9 +42,10 @@ class AstrAgentRuntime(AgentRuntime):
         self.context = context
         self.agent_configs = agent_configs
         self.subagents = subagents
-        self._sessions: dict[tuple[str, str], AgentSession] = {}
+        self._sessions: dict[
+            tuple[str, str], MainAgentSession | DelegatedAgentSession
+        ] = {}
         self._opening = asyncio.Lock()
-        self._active_main: dict[str, AgentTurn] = {}
         self._closed = False
 
     def normalize_config(self, config: dict, *, delegated: bool = False) -> dict:
@@ -147,138 +150,76 @@ class AstrAgentRuntime(AgentRuntime):
 
     async def open_session(
         self,
-        umo: str,
         *,
         session_id: str | None = None,
         options: dict | None = None,
-        input: AgentInput | None = None,
     ) -> AgentSession:
-        """Bind the current main conversation or restore an exact identity.
+        """Open an exact chat or worker, or create an independent execution.
 
         Args:
-            umo: Source selected by Core.
-            session_id: Exact conversation to restore, or None for current main.
-            options: Runtime-specific session options.
-            input: Event for creating a main conversation or opening a delegated one.
+            session_id: Persisted identity already selected by the host.
+            options: Explicit worker or standalone configuration.
 
         Returns:
-            The sole live owner of the requested native conversation.
+            The live owner of the requested native conversation.
 
         Raises:
-            ValueError: If the runtime is closed, the session is missing, or ownership differs.
+            ValueError: If the runtime is closed or the requested session is invalid.
         """
         if self._closed:
             raise ValueError("AstrBot agent runtime is closed")
-        profile = (options or {}).get("profile", "main")
-        if (
-            profile == "main"
-            and input is not None
-            and isinstance(input.event, AgentWakeupEvent)
-        ):
-            target = input.event.agent_session
-            if target is not None:
-                if session_id is not None and session_id != target.session_id:
-                    raise ValueError("Wakeup and runtime session targets differ")
-                session_id = target.session_id
-        manager = self.context.conversation_manager
-        if profile == "subagent":
-            async with self._opening:
-                if self._closed:
-                    raise ValueError("AstrBot agent runtime is closed")
-                session = (
-                    self._sessions.get((profile, session_id))
-                    if session_id is not None
-                    else None
-                )
-                if session is not None and session.umo != umo:
-                    raise ValueError("Agent session belongs to another UMO")
-                if session is None or session.closed:
-                    if not isinstance(input, DelegatedAgentInput):
-                        raise ValueError(
-                            "Opening a child requires delegated caller input"
-                        )
-                    if session is not None:
-                        await session.close()
-                    session = await DelegatedAgentSession.open(
-                        self, umo, input, options or {}, session_id=session_id
-                    )
-                if self._closed:
-                    await session.close()
-                    raise ValueError(
-                        "AstrBot agent runtime closed during session creation"
-                    )
-                if session.umo != umo:
-                    raise ValueError("Agent session belongs to another UMO")
-                self._sessions[(profile, session.id)] = session
-                return session
-        if profile != "main":
+        options = options or {}
+        profile = options.get("profile", "main")
+        if profile == "main" and session_id is None:
+            from .standalone_session import StandaloneAgentSession
+
+            session = await StandaloneAgentSession.create(self.context, options)
+            if self._closed:
+                await session.close()
+                raise ValueError("AstrBot agent runtime closed during session creation")
+            return session
+        if profile not in {"main", "subagent"}:
             raise ValueError(f"Unknown built-in agent session profile: {profile}")
-        conversation = None
-        select_current = session_id is None
-        if select_current and input is not None:
-            request = input.event.get_extra("provider_request")
-            if request is not None and request.conversation is not None:
-                session_id = request.conversation.cid
-                select_current = False
-        if select_current:
-            session_id = await manager.get_curr_conversation_id(umo)
-        if conversation is None and session_id is not None:
-            conversation = await manager.db.conversation_store.get_metadata(session_id)
-        if conversation is None and select_current:
-            # Only first creation needs serialization; recheck after acquiring the
-            # lock so concurrent first messages cannot create competing sessions.
-            async with self._opening:
-                if self._closed:
-                    raise ValueError("AstrBot agent runtime is closed")
-                session_id = await manager.get_curr_conversation_id(umo)
-                conversation = (
-                    await manager.db.conversation_store.get_metadata(session_id)
-                    if session_id is not None
-                    else None
-                )
-                if conversation is None:
-                    session_id = await manager.new_conversation(
-                        umo,
-                        platform_id=input.event.get_platform_id() if input else None,
-                    )
-                    conversation = await manager.db.conversation_store.get_metadata(
-                        session_id
-                    )
-        if (
-            session_id is None
-            or conversation is None
-            or conversation.umo != umo
-            or self.subagents.store.find_native_conversation(umo, session_id)
-            is not None
-        ):
-            raise ValueError("Agent conversation is missing or belongs to another UMO")
-        # Existing conversations perform all database reads outside this registry
-        # lock. Their execution lock controls when fresh history is loaded.
+        if profile == "main" and options.keys() - {"profile"}:
+            raise ValueError("Cannot override an existing chat session's configuration")
+        caller = options.get("caller")
         async with self._opening:
             if self._closed:
-                raise ValueError("AstrBot agent runtime closed during session creation")
-            session = self._sessions.get((profile, session_id))
-            if session is None or session.closed:
+                raise ValueError("AstrBot agent runtime is closed")
+            if session_id is not None:
+                session = self._sessions.get((profile, session_id))
                 if session is not None:
+                    if not session.closed:
+                        if caller is not None and session.umo != caller.scope.umo:
+                            raise ValueError("Agent session belongs to another UMO")
+                        return session
                     await session.close()
-                if self._closed:
-                    raise ValueError("AstrBot agent runtime is closed")
-                session = MainAgentSession(self, session_id, umo)
-                self._sessions[(profile, session_id)] = session
-            elif session.umo != umo:
-                raise ValueError("Agent session belongs to another UMO")
+            if profile == "subagent":
+                if not isinstance(caller, AgentCaller):
+                    raise ValueError("Opening a child requires an owning caller")
+                session = await DelegatedAgentSession.open(
+                    self, caller, options, session_id=session_id
+                )
+            else:
+                assert session_id is not None
+                store = self.context.conversation_manager.db.conversation_store
+                record = await store.get_metadata(session_id)
+                if (
+                    record is None
+                    or self.subagents.store.find_native_conversation(
+                        record.umo, session_id
+                    )
+                    is not None
+                ):
+                    raise ValueError(
+                        "Agent conversation is missing or belongs to another UMO"
+                    )
+                session = MainAgentSession(self, session_id, record.umo)
+            if self._closed:
+                await session.close()
+                raise ValueError("AstrBot agent runtime closed during session creation")
+            self._sessions[(profile, session.id)] = session
             return session
-
-    def active_turn(self, umo: str) -> AgentTurn | None:
-        """Find main's active execution without exposing its native runner.
-
-        Args:
-            umo: Source of an arriving message or wakeup.
-
-        Returns:
-            The current turn handle, or None while no main turn can accept steering.
-        """
-        return self._active_main.get(umo)
 
     async def close(self) -> None:
         """Stop all sessions before releasing the runtime's host services."""

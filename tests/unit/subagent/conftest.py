@@ -39,8 +39,8 @@ from astrbot.core.star.context import Context
 class MemorySession(AgentSession):
     """Independent conversation used to verify the runtime boundary."""
 
-    def __init__(self, runtime, session_id, umo):
-        super().__init__(session_id, umo)
+    def __init__(self, runtime, session_id):
+        super().__init__(session_id, runtime_name="memory")
         self.runtime = runtime
 
     async def execute_turn(self, turn):
@@ -77,12 +77,26 @@ class MemoryAgentRuntime(AgentRuntime):
         self.release = None
         self.failure = None
 
-    async def open_session(self, umo, *, session_id=None, options=None, input=None):
+    async def open_session(self, *, session_id=None, options=None):
+        """Create a memory session or reopen one with existing history.
+
+        Args:
+            session_id: Known session to reopen, or None to create a session.
+            options: Runtime configuration, unused by the memory implementation.
+
+        Returns:
+            The live handle for the selected session.
+
+        Raises:
+            ValueError: If the requested session does not exist.
+        """
         if session_id is None:
             session_id = "remote-" + uuid4().hex
             self.sessions[session_id] = []
-        if session_id not in self.handles or self.handles[session_id]._closed:
-            self.handles[session_id] = MemorySession(self, session_id, umo)
+        elif session_id not in self.sessions:
+            raise ValueError(f"Unknown memory session: {session_id}")
+        if session_id not in self.handles or self.handles[session_id].closed:
+            self.handles[session_id] = MemorySession(self, session_id)
         return self.handles[session_id]
 
     async def close(self):

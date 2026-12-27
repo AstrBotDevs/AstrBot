@@ -23,7 +23,7 @@ from astrbot.core.agent.runtime import (
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.config_number import coerce_int_config
 
-from .caller import AgentCaller, DelegatedAgentInput
+from .caller import AgentCaller, DelegatedTurnHost
 from .context import SubAgentContext
 from .delivery import AgentResultDelivery
 from .store import (
@@ -50,7 +50,7 @@ class SubAgentService:
         self._deliveries: dict[str, set[asyncio.Task[None]]] = {}
         self._callers: dict[AgentScope, AgentCaller] = {}
         self._task_callers: dict[tuple[str, int], AgentCaller] = {}
-        self.delivery = AgentResultDelivery(store, self._callers, self.runtimes)
+        self.delivery = AgentResultDelivery(store, self._callers)
         self._changed = asyncio.Condition()
         self._slots = asyncio.Condition()
         self._running: dict[str, int] = {}
@@ -171,21 +171,15 @@ class SubAgentService:
             if not isinstance(name, str) or not name.strip():
                 raise ValueError("name must be a nonempty string")
             options["name"] = name.strip()
-        input = DelegatedAgentInput(
-            event=caller.event,
-            permissions=caller.agent_context.permissions
-            or AgentPermissions.from_event(caller.event),
-            content=content,
-            plugin_tools=caller.agent_context.plugin_tools,
-            plugin_skills=caller.agent_context.plugin_skills,
-            caller=caller,
-            send_to_user=caller.agent_context.send_to_user,
+        permissions = caller.agent_context.permissions or AgentPermissions.from_event(
+            caller.event
         )
-        session = await self.runtimes[runtime].open_session(
-            caller.scope.umo,
-            options={"profile": "subagent", **options},
-            input=input,
-        )
+        send_to_user = caller.agent_context.send_to_user
+        session_options = {"profile": "subagent", **options}
+        if runtime == "astrbot":
+            # Keep the native caller out of persisted and foreign runtime options.
+            session_options["caller"] = caller
+        session = await self.runtimes[runtime].open_session(options=session_options)
         conversation_id = session.id
         async with self._lifecycle_lock:
             if not isinstance(conversation_id, str) or not conversation_id:
@@ -210,8 +204,8 @@ class SubAgentService:
                     TaskRecord(
                         1,
                         messages,
-                        permissions=input.permissions,
-                        send_to_user=input.send_to_user,
+                        permissions=permissions,
+                        send_to_user=send_to_user,
                     )
                 ],
                 next_turn_id=2,
@@ -284,19 +278,20 @@ class SubAgentService:
             self._task_callers[(agent.agent_id, turn.turn_id)] = caller
             handle = self._turn_handles.get(agent.agent_id)
             if handle is not None and (
-                turn.send_to_user or handle.input.event is caller.event
+                turn.send_to_user
+                or (
+                    isinstance(handle.host, DelegatedTurnHost)
+                    and handle.host.event is caller.event
+                )
             ):
                 receipt = handle.steer(
-                    DelegatedAgentInput(
+                    caller.build_input(content, turn.permissions),
+                    host=DelegatedTurnHost(
                         event=caller.event,
-                        permissions=turn.permissions,
-                        content=content,
-                        plugin_tools=caller.agent_context.plugin_tools,
-                        plugin_skills=caller.agent_context.plugin_skills,
                         caller=caller,
                         send_to_user=turn.send_to_user,
                         sequence=turn.turn_id,
-                    )
+                    ),
                 )
                 if receipt is not None:
                     task = asyncio.create_task(
@@ -547,24 +542,26 @@ class SubAgentService:
         async with self._slot(agent.scope.umo, limit):
             turn.state, turn.started_at = AgentState.RUNNING, time()
             await self.store.save(agent)
-            input = DelegatedAgentInput(
-                event=caller.event,
-                permissions=turn.permissions,
-                content=parse_input_content(turn.messages),
-                plugin_tools=caller.agent_context.plugin_tools,
-                plugin_skills=caller.agent_context.plugin_skills,
-                caller=caller,
-                send_to_user=turn.send_to_user,
-                sequence=turn.turn_id,
-            )
+            options: dict[str, Any] = {"profile": "subagent"}
+            if agent.runtime == "astrbot":
+                options["caller"] = caller
             session = await self.runtimes[agent.runtime].open_session(
-                agent.scope.umo,
-                session_id=agent.conversation_id,
-                options={"profile": "subagent"},
-                input=input if agent.runtime == "astrbot" else None,
+                session_id=agent.conversation_id, options=options
             )
+            if session.id != agent.conversation_id:
+                raise ValueError("Agent runtime returned a different session")
             session.runtime_name = agent.runtime
-            handle = await session.run_turn(input)
+            handle = await session.run_turn(
+                caller.build_input(
+                    parse_input_content(turn.messages), turn.permissions
+                ),
+                host=DelegatedTurnHost(
+                    event=caller.event,
+                    caller=caller,
+                    send_to_user=turn.send_to_user,
+                    sequence=turn.turn_id,
+                ),
+            )
             self._turn_handles[agent.agent_id] = handle
 
             async def observe_progress() -> None:

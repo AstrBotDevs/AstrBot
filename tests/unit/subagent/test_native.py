@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import json
 import sys
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -9,7 +10,6 @@ import pytest
 from PIL import Image as PILImage
 
 from astrbot.core.agent.tool import FunctionTool, ToolSet
-from astrbot.core.astr_agent_runtime.subagents.caller import DelegatedAgentInput
 from astrbot.core.astr_agent_runtime.subagents.store import AgentState
 from astrbot.core.astr_agent_runtime.tools.subagent import WaitAgentTool
 from astrbot.core.message.components import Image
@@ -53,7 +53,6 @@ async def test_native_followup_preserves_internal_turn_boundaries_after_restore(
     await _wait_all(env.service, env.root, agent["agent_id"])
     record = env.store.get(agent["agent_id"], env.scope)
     session = await env.native.open_session(
-        env.scope.umo,
         session_id=record.conversation_id,
         options={"profile": "subagent"},
     )
@@ -71,7 +70,6 @@ async def test_native_followup_preserves_internal_turn_boundaries_after_restore(
     result = await _wait_all(env.service, env.root, record.agent_id)
     assert result["agents"][0]["state"] == "completed"
     restored = await env.native.open_session(
-        env.scope.umo,
         session_id=record.conversation_id,
         options={"profile": "subagent"},
     )
@@ -121,26 +119,24 @@ async def test_native_subagent_journal_is_scoped_to_umo(environment):
     assert "kind" not in events[0].payload
     assert any(event.type == "message.appended" for event in events)
 
-    options = {"profile": "subagent"}
     with pytest.raises(ValueError, match="missing or belongs to another UMO"):
-        await env.native.open_session(env.scope.umo, session_id=cid)
-    session = await env.native.open_session(
-        env.scope.umo, session_id=cid, options=options
-    )
-    with pytest.raises(ValueError, match="another UMO"):
-        await env.native.open_session(
-            "test:FriendMessage:bob", session_id=cid, options=options
+        await env.context.agent.open_chat_session(
+            env.scope.umo, "astrbot", session_id=cid
         )
+    session = await env.native.open_session(
+        session_id=cid, options={"profile": "subagent"}
+    )
+    other = replace(
+        env.service._caller(env.root),
+        scope=replace(env.scope, umo="test:FriendMessage:bob"),
+    )
+    options = {"profile": "subagent", "caller": other}
+    with pytest.raises(ValueError, match="another UMO"):
+        await env.native.open_session(session_id=cid, options=options)
     await session.close()
     env.native._sessions.pop(("subagent", cid))
-    caller = env.service._caller(env.root)
-    request = DelegatedAgentInput(
-        event=env.event, permissions=env.root.permissions, caller=caller
-    )
-    with pytest.raises(ValueError, match="owning caller"):
-        await env.native.open_session(
-            "test:FriendMessage:bob", session_id=cid, options=options, input=request
-        )
+    with pytest.raises(ValueError, match="inaccessible"):
+        await env.native.open_session(session_id=cid, options=options)
     profile = env.context.get_config()
     profile["agent"]["config"]["persona"] = {
         "system_prompt": "Updated parent instructions"
@@ -213,7 +209,6 @@ async def test_native_explicit_images_and_files_are_ordered_and_private(
     await _wait_all(env.service, env.root, agent.agent_id)
     history = await (
         await env.native.open_session(
-            env.scope.umo,
             session_id=agent.conversation_id,
             options={"profile": "subagent"},
         )
@@ -236,7 +231,6 @@ async def test_native_explicit_images_and_files_are_ordered_and_private(
     assert "Analyze" not in str(
         await (
             await env.native.open_session(
-                env.scope.umo,
                 session_id=other_record.conversation_id,
                 options={"profile": "subagent"},
             )
@@ -290,7 +284,6 @@ async def test_native_running_followup_is_text_and_does_not_create_another_promp
     history = json.dumps(
         await (
             await env.native.open_session(
-                env.scope.umo,
                 session_id=record.conversation_id,
                 options={"profile": "subagent"},
             )
@@ -408,7 +401,6 @@ async def test_native_cancel_keeps_only_complete_steps_and_resumes_without_repla
     assert "in-flight" not in str(
         await (
             await env.native.open_session(
-                env.scope.umo,
                 session_id=record.conversation_id,
                 options={"profile": "subagent"},
             )

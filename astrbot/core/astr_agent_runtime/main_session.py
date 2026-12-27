@@ -5,10 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from astrbot.core.agent.input import FileInput, ImageInput, format_input_content
+from astrbot.core.agent.input import (
+    FileInput,
+    ImageInput,
+    PlainInput,
+    format_input_content,
+)
 from astrbot.core.agent.message import TextPart
 from astrbot.core.agent.runtime import AgentInput, AgentTurn
-from astrbot.core.agent_input import CollectedInput
+from astrbot.core.agent_input import ChatTurnHost, CollectedInput
 from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
 from astrbot.core.astr_agent_runtime.main_agent.request import collect_initial_request
 from astrbot.core.llm_error_messages import LLM_ERROR_MESSAGE_EXTRA_KEY
@@ -70,24 +75,28 @@ class MainAgentSession(NativeAgentSession):
         from astrbot.core.provider.entities import ProviderRequest
 
         input = turn.input
-        event = input.event
+        assert isinstance(turn.host, ChatTurnHost)
+        event = turn.host.event
+        content = None if turn.host.use_event_content else input.content
         context = self.runtime.context
         manager = context.conversation_manager
         loaded = await manager.db.conversation_store.read_for_execution(self.id)
         if loaded is None:
             raise ValueError("The bound agent conversation no longer exists")
         conversation, snapshot = loaded
+        if conversation.user_id != self.umo:
+            raise ValueError("Agent conversation belongs to another UMO")
         req = input.request if isinstance(input, MainAgentInput) else None
         explicit = req is not None or event.get_extra("provider_request") is not None
         # Portable attachments replace source media; a text override retains it.
         if (
             not explicit
-            and input.content is not None
-            and any(isinstance(part, (ImageInput, FileInput)) for part in input.content)
+            and content is not None
+            and any(isinstance(part, (ImageInput, FileInput)) for part in content)
         ):
-            req = ProviderRequest(prompt=format_input_content(input.content))
+            req = ProviderRequest(prompt=format_input_content(content))
             req.image_urls = [
-                part.source for part in input.content if isinstance(part, ImageInput)
+                part.source for part in content if isinstance(part, ImageInput)
             ]
         parse_quoted = req is None or (
             any(isinstance(part, Reply) for part in event.message_obj.message)
@@ -111,8 +120,11 @@ class MainAgentSession(NativeAgentSession):
         )
         if req is None:
             return None
-        if input.content is not None and not explicit:
-            req.prompt = format_input_content(input.content)
+        if turn.host.use_event_content and consumed_provider_prefix:
+            # Keep the exact text admitted by the pipeline and the collected media.
+            content = [part for part in input.content if isinstance(part, PlainInput)]
+        if content is not None and not explicit:
+            req.prompt = format_input_content(content)
             if not consumed_provider_prefix:
                 event.set_extra("_default_event_prompt", False)
         # Explicit unbound SDK/plugin contexts keep their established semantics.

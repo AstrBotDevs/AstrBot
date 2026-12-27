@@ -25,6 +25,7 @@ from astrbot.core.agent.message import (
 )
 from astrbot.core.agent.output import PlainOutput
 from astrbot.core.agent.tool import FunctionTool, ToolSet
+from astrbot.core.agent_service import AgentService
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
 from astrbot.core.astr_agent_runtime import main_agent as main
 from astrbot.core.astr_agent_runtime import session as native_session
@@ -241,10 +242,12 @@ def harness(tmp_path, monkeypatch):
     subagents = MagicMock()
     subagents.store.find_native_conversation.return_value = None
     runtime = AstrAgentRuntime(context, agent_configs=MagicMock(), subagents=subagents)
+    runtimes = {"astrbot": runtime}
+    context.agent = AgentService(context, runtimes)
     ctx = SimpleNamespace(
         astrbot_config=config,
         plugin_manager=SimpleNamespace(context=context),
-        agent_runtimes={"astrbot": runtime},
+        agent_runtimes=runtimes,
     )
     captured = []
     hooks = []

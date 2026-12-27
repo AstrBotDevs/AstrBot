@@ -42,14 +42,15 @@ async def test_persona_resolution_occurs_in_native_runtime(environment, persona_
     )
     await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
     session = await env.native.open_session(
-        env.scope.umo,
         session_id=agent["conversation_id"],
         options={"profile": "subagent"},
     )
     assert session.conversation.instructions == (
         "Persona instructions" if persona_id == "default" else "Parent instructions"
     )
-    assert session.conversation.tools == (None if persona_id == "default" else ["tool_a"])
+    assert session.conversation.tools == (
+        None if persona_id == "default" else ["tool_a"]
+    )
     assert dump_messages(session.conversation.initial_dialogs) == (
         dialogs if persona_id == "default" else []
     )
@@ -86,7 +87,6 @@ async def test_expert_changes_take_effect_when_the_conversation_reopens(environm
         env.provider.text_chat.call_args.kwargs["contexts"]
     )
     session = await env.native.open_session(
-        env.scope.umo,
         session_id=agent["conversation_id"],
         options={"profile": "subagent"},
     )

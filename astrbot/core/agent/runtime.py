@@ -6,15 +6,21 @@ import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from contextlib import AbstractAsyncContextManager, nullcontext
-from dataclasses import dataclass
+from contextvars import Context
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from time import monotonic
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 from uuid import uuid4
 
 from astrbot import logger
 from astrbot.core.agent.input import InputComponent
+from astrbot.core.agent_permissions import AgentPermissions as AgentPermissions
+from astrbot.core.agent_permissions import AgentRole as AgentRole
+from astrbot.core.agent_permissions import (
+    get_agent_permissions as get_agent_permissions,
+)
 
 from .events import (
     AgentSessionRef,
@@ -31,13 +37,9 @@ from .events import (
     TurnStatus,
     UsageUpdated,
 )
-from .output import ReasoningOutput
 
 if TYPE_CHECKING:
-    from astrbot.core.agent.run_context import ContextWrapper
     from astrbot.core.agent.tool import ToolSet
-    from astrbot.core.astr_agent_context import AstrAgentContext
-    from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.skills.skill_manager import SkillInfo
 
 
@@ -46,61 +48,9 @@ _REASONING_DELTA_BATCH_SIZE = 5
 _DELTA_MAX_WAIT = 0.020
 _DELTA_MAX_CHARS = 1024
 
-
-class AgentRole(str, Enum):
-    """The currently supported caller roles."""
-
-    MEMBER = "member"
-    ADMIN = "admin"
-
-
-@dataclass(frozen=True)
-class AgentPermissions:
-    """Trusted authorization supplied for one input, never shared across callers."""
-
-    role: AgentRole = AgentRole.MEMBER
-
-    @classmethod
-    def from_event(cls, event: AstrMessageEvent) -> AgentPermissions:
-        """Capture the effective role without allowing an API-key privilege upgrade.
-
-        Args:
-            event: Event after Core has resolved caller permissions.
-
-        Returns:
-            An immutable authorization value for this input.
-        """
-        admin = (
-            getattr(event, "role", "member") == "admin"
-            and getattr(event, "get_extra", lambda key: None)(
-                "_api_key_allow_admin_role"
-            )
-            is not False
-        )
-        return cls(AgentRole.ADMIN if admin else AgentRole.MEMBER)
-
-    @property
-    def is_admin(self) -> bool:
-        """Whether this input is authorized as an AstrBot administrator."""
-        return self.role == AgentRole.ADMIN
-
-
-def get_agent_permissions(
-    context: ContextWrapper[AstrAgentContext],
-) -> AgentPermissions:
-    """Resolve input authorization for native and legacy SDK tool contexts.
-
-    Args:
-        context: Tool ContextWrapper, with optional captured runtime permissions.
-
-    Returns:
-        Explicit input permissions, or the effective event role for legacy callers.
-    """
-    owner = context.context
-    permissions = getattr(owner, "permissions", None)
-    if isinstance(permissions, AgentPermissions):
-        return permissions
-    return AgentPermissions.from_event(owner.event)
+# asyncio holds only weak task references. A caller may discard a standalone
+# handle while a tool is suspended on an otherwise unreferenced future.
+_RUNNING_TURNS: set[asyncio.Task[TurnResult]] = set()
 
 
 class SessionState(str, Enum):
@@ -117,23 +67,46 @@ class AgentInput:
     """An input with Core authorization, independent of native model requests.
 
     Args:
-        event: Source identity and existing plugin-hook context.
         permissions: Caller authorization for this input.
-        content: Explicit portable content, or None to use the source event.
+        content: Portable input components supplied by the caller.
+        sender_id: Optional caller identity, independent of session ownership.
+        temporary_text: Optional steering reminder excluded from durable history.
         plugin_tools: Authorized plugin tool contributions before runtime filtering.
         plugin_skills: Authorized plugin skill contributions before runtime filtering.
         streaming: Requested output mode, or None to use the runtime default.
-        send_to_user: Allow automatic delivery and runtime-managed send tools.
-            False retains prepared outputs as events for caller-owned delivery.
     """
 
-    event: AstrMessageEvent
     permissions: AgentPermissions
-    content: list[InputComponent] | None = None
+    content: list[InputComponent] = field(default_factory=list)
+    sender_id: str | None = None
+    temporary_text: str | None = None
     plugin_tools: ToolSet | None = None
     plugin_skills: list[SkillInfo] | None = None
     streaming: bool | None = None
-    send_to_user: bool = True
+
+
+class TurnHost(Protocol):
+    """Optional local policy and callbacks outside the runtime input."""
+
+    def accepts_steering(self, source: TurnHost) -> bool:
+        """Check the local authorization boundary for an additional input.
+
+        Args:
+            source: New input's host policy.
+
+        Returns:
+            Whether the new input may join this execution.
+        """
+
+    def prepare_reply(self, result: TurnResult) -> OutputReady | None:
+        """Project a completed result into a caller-facing output.
+
+        Args:
+            result: Successful terminal result.
+
+        Returns:
+            Optional output event to record before turn.finished.
+        """
 
 
 class InputReceipt:
@@ -182,10 +155,13 @@ class AgentTurn:
     from each other, and result() also works without any events() subscriber.
     """
 
-    def __init__(self, session: AgentSession, input: AgentInput) -> None:
+    def __init__(
+        self, session: AgentSession, input: AgentInput, *, host: TurnHost | None = None
+    ) -> None:
         self.id = uuid4().hex
         self.session = session
         self.input = input
+        self.host = host
         self._events: list[RuntimeEvent | _RecordedDelta] = []
         self._pending_deltas: list[TextDelta | ReasoningDelta] = []
         self._delta_deadline = 0.0
@@ -413,29 +389,32 @@ class AgentTurn:
         """
         return await self.session.run_turn(input)
 
-    def steer(self, input: AgentInput) -> InputReceipt | None:
+    def steer(
+        self, input: AgentInput, *, host: TurnHost | None = None
+    ) -> InputReceipt | None:
         """Submit steering to this exact active turn at a safe execution boundary.
 
         Args:
             input: Additional input with independently resolved authorization.
+            host: Local policy for the new input, if hosted.
 
         Returns:
             A receipt confirming durable consumption, or None when not accepted.
         """
         if (
             self.done
+            or not self._execution_started
             or self._cancel_requested
             or self._stop_task is not None
             or self.session.active_turn is not self
         ):
             return None
-        original = self.input
-        if (
-            input.event.unified_msg_origin != self.session.umo
-            or input.permissions != original.permissions
-            or input.send_to_user != original.send_to_user
-            or input.event.plugins_name != original.event.plugins_name
-        ):
+        if input.permissions != self.input.permissions:
+            return None
+        if self.host is None:
+            if host is not None:
+                return None
+        elif host is None or not self.host.accepts_steering(host):
             return None
         return self.session.steer_turn(self, input)
 
@@ -445,12 +424,9 @@ class AgentSession(ABC):
 
     runtime_name: str = "astrbot"
 
-    def __init__(
-        self, session_id: str, umo: str, *, runtime_name: str = "astrbot"
-    ) -> None:
+    def __init__(self, session_id: str, *, runtime_name: str = "astrbot") -> None:
         self.runtime_name = runtime_name
         self.id = session_id
-        self.umo = umo
         self.active_turn: AgentTurn | None = None
         self._turns: set[AgentTurn] = set()
         self._execution_lock = asyncio.Lock()
@@ -487,6 +463,7 @@ class AgentSession(ABC):
         self,
         input: AgentInput,
         *,
+        host: TurnHost | None = None,
         admit: Callable[[], Awaitable[bool]] | None = None,
         max_pending_turns: int | None = None,
     ) -> AgentTurn:
@@ -494,6 +471,7 @@ class AgentSession(ABC):
 
         Args:
             input: Input and caller capabilities belonging to this turn.
+            host: Optional local policy, kept separate from runtime input.
             admit: Core admission check, run after acquiring execution guards.
             max_pending_turns: Optional limit on waiting turns for this admission.
 
@@ -501,13 +479,11 @@ class AgentSession(ABC):
             A scheduled turn handle without waiting for model execution.
 
         Raises:
-            ValueError: If this session is closed or the event belongs elsewhere.
+            ValueError: If this session is closed.
             asyncio.QueueFull: If the pending turn limit has been reached.
         """
         if self._closed:
             raise ValueError("Agent session is closed")
-        if input.event.unified_msg_origin != self.umo:
-            raise ValueError("Agent input belongs to another UMO")
         # Check and retain the turn without yielding to another admission.
         if max_pending_turns is not None:
             # Reserve one slot for the upcoming execution when idle, so a burst
@@ -516,7 +492,7 @@ class AgentSession(ABC):
             capacity = max_pending_turns + int(self.active_turn is None)
             if self.pending_turn_count >= capacity:
                 raise asyncio.QueueFull
-        turn = AgentTurn(self, input)
+        turn = AgentTurn(self, input, host=host)
         self._turns.add(turn)
 
         async def execute() -> TurnResult:
@@ -533,6 +509,13 @@ class AgentSession(ABC):
                         else:
                             turn._execution_started = True
                             result = await self.execute_turn(turn)
+                            if (
+                                host is not None
+                                and result.status == TurnStatus.COMPLETED
+                            ):
+                                reply = host.prepare_reply(result)
+                                if reply is not None:
+                                    turn.emit(reply)
             except asyncio.CancelledError as exc:
                 result = TurnResult(
                     status=TurnStatus.CANCELLED,
@@ -569,26 +552,20 @@ class AgentSession(ABC):
                             break
                 if self.active_turn is turn:
                     self.active_turn = None
-                if result.status == TurnStatus.COMPLETED:
-                    content = tuple(
-                        part
-                        for part in result.content
-                        if not isinstance(part, ReasoningOutput)
-                    )
-                    if content:
-                        turn.emit(
-                            OutputReady(
-                                target_umo=self.umo, source="reply", content=content
-                            )
-                        )
                 turn.emit(TurnFinished(result=result))
                 self._turns.discard(turn)
             return result
 
-        task = asyncio.create_task(execute())
+        # Unhosted work must not inherit the caller's ambient identity or
+        # message-scoped hooks. Hosted executions retain their tracing scopes.
+        task = asyncio.create_task(
+            execute(), context=Context() if host is None else None
+        )
         turn._task = task
+        _RUNNING_TURNS.add(task)
 
         def completed(done: asyncio.Task[TurnResult]) -> None:
+            _RUNNING_TURNS.discard(done)
             # A task cancelled before coroutine entry cannot run its finally.
             if done.cancelled():
                 turn.emit(
@@ -679,6 +656,9 @@ class AgentSession(ABC):
 class AgentRuntime(ABC):
     """Host integration boundary; implementations own sessions and history."""
 
+    uses_conversation_store = False
+    """Whether the host allocates chat IDs through its conversation store."""
+
     def normalize_config(self, config: dict, *, delegated: bool = False) -> dict:
         """Validate runtime-owned configuration without interpreting its fields.
 
@@ -704,36 +684,24 @@ class AgentRuntime(ABC):
         """
         return []
 
-    def active_turn(self, umo: str) -> AgentTurn | None:
-        """Optionally locate the active main turn without opening a session.
-
-        Args:
-            umo: Core-selected conversation source.
-
-        Returns:
-            An active main turn, or None when discovery is unsupported or idle.
-        """
-        return None
-
     @abstractmethod
     async def open_session(
         self,
-        umo: str,
         *,
         session_id: str | None = None,
         options: dict | None = None,
-        input: AgentInput | None = None,
     ) -> AgentSession:
-        """Create or restore a session with implementation-specific configuration.
+        """Create a new session or open an exact existing identity.
 
         Args:
-            umo: Conversation source selected by Core.
-            session_id: Exact persisted session to restore, or None to select/create.
-            options: Runtime-owned session configuration, independent of input.
-            input: Optional initial caller capabilities needed during creation.
+            session_id: Existing identity. Omit only when creating a new session.
+            options: Runtime configuration. Reject unsupported constraints.
 
         Returns:
             The uniquely owned live session for this runtime identity.
+
+        Raises:
+            ValueError: If the identity is missing or the options cannot be honored.
         """
 
     @abstractmethod

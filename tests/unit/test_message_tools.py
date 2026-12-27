@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from astrbot.core.agent_input import ChatTurnHost
 from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
 from astrbot.core.message.message_event_result import MessageEventResult
 from astrbot.core.pipeline.respond.stage import RespondStage
@@ -149,8 +150,11 @@ async def test_send_message_defaults_to_current_session(send_to_user):
     """LLM does not pass session — uses current_session directly."""
     tool = SendMessageToUserTool()
     ctx = _make_context(current_session="feishu:GroupMessage:oc_xxx")
-    ctx.context.send_to_user = send_to_user
-    ctx.context._output_turn = SimpleNamespace(done=False, emit=MagicMock())
+    # A mutable context cannot override the host delivery policy.
+    ctx.context.send_to_user = True
+    ctx.context._output_turn = SimpleNamespace(
+        done=False, emit=MagicMock(), host=ChatTurnHost(ctx.context.event, send_to_user)
+    )
     result = await tool.call(
         ctx,
         messages=[{"type": "plain", "text": "hello"}],

@@ -18,11 +18,12 @@ from astrbot.core.agent.runtime import (
     TurnStatus,
     get_agent_permissions,
 )
+from astrbot.core.agent_input import ChatTurnHost
 
 
 class RecordingSession(AgentSession):
     def __init__(self):
-        super().__init__("conversation", "test:FriendMessage:alice")
+        super().__init__("conversation", runtime_name="recording")
         self.entered = asyncio.Queue()
         self.release = asyncio.Event()
         self.saved = []
@@ -39,12 +40,11 @@ class RecordingSession(AgentSession):
 
 
 def make_input(text="hello", *, sender="alice", role=AgentRole.MEMBER):
-    event = SimpleNamespace(
-        unified_msg_origin="test:FriendMessage:alice",
-        get_sender_id=lambda: sender,
-        plugins_name=None,
+    return AgentInput(
+        permissions=AgentPermissions(role),
+        content=[PlainInput(text=text)],
+        sender_id=sender,
     )
-    return AgentInput(event, AgentPermissions(role), [PlainInput(text=text)])
 
 
 @pytest.mark.asyncio
@@ -198,24 +198,39 @@ async def test_close_cancels_active_and_queued_turns_without_deleting_history():
 @pytest.mark.asyncio
 async def test_steering_allows_other_senders_within_session_permissions():
     session = RecordingSession()
-    turn = await session.run_turn(make_input())
+    event = SimpleNamespace(
+        unified_msg_origin="test:GroupMessage:room",
+        get_sender_id=lambda: "alice",
+        plugins_name=None,
+    )
+    turn = await session.run_turn(make_input(), host=ChatTurnHost(event))
     await session.entered.get()
     session.steer_turn = lambda target, input: (
         asyncio.get_running_loop().create_future()
     )
-    assert turn.steer(make_input(role=AgentRole.ADMIN)) is None
-    other_session = make_input(sender="bob")
-    other_session.event.unified_msg_origin = "test:GroupMessage:other"
-    assert turn.steer(other_session) is None
-    other_plugins = make_input(sender="bob")
-    other_plugins.event.plugins_name = ["other_plugin"]
-    assert turn.steer(other_plugins) is None
-    receipt = turn.steer(make_input(sender="bob"))
+    assert turn.steer(make_input()) is None
+    assert (
+        turn.steer(make_input(), host=ChatTurnHost(event, send_to_user=False)) is None
+    )
+    assert (
+        turn.steer(make_input(role=AgentRole.ADMIN), host=ChatTurnHost(event)) is None
+    )
+    other = SimpleNamespace(
+        unified_msg_origin="test:GroupMessage:other",
+        get_sender_id=lambda: "bob",
+        plugins_name=None,
+    )
+    assert turn.steer(make_input(sender="bob"), host=ChatTurnHost(other)) is None
+    other.unified_msg_origin = event.unified_msg_origin
+    other.plugins_name = ["other_plugin"]
+    assert turn.steer(make_input(sender="bob"), host=ChatTurnHost(other)) is None
+    other.plugins_name = None
+    receipt = turn.steer(make_input(sender="bob"), host=ChatTurnHost(other))
     assert receipt is not None
     receipt.set_result(False)
     session.release.set()
     await turn.result()
-    assert turn.steer(make_input()) is None
+    assert turn.steer(make_input(), host=ChatTurnHost(event)) is None
     await session.close()
 
 

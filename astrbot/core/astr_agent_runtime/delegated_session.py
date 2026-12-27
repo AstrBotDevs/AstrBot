@@ -30,7 +30,7 @@ from astrbot.core.astr_agent_runtime.main_agent.persona import apply_skills
 from astrbot.core.astr_agent_runtime.session import NativeAgentSession
 from astrbot.core.astr_agent_runtime.subagents.caller import (
     AgentCaller,
-    DelegatedAgentInput,
+    DelegatedTurnHost,
 )
 from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
 from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
@@ -105,8 +105,7 @@ class DelegatedAgentSession(NativeAgentSession):
     async def open(
         cls,
         runtime: AstrAgentRuntime,
-        umo: str,
-        input: DelegatedAgentInput,
+        caller: AgentCaller,
         options: dict,
         *,
         session_id: str | None = None,
@@ -115,8 +114,7 @@ class DelegatedAgentSession(NativeAgentSession):
 
         Args:
             runtime: Owner supplying storage and application services.
-            umo: Owner message source.
-            input: Current caller and its delegable capabilities.
+            caller: Current owner and its delegable capabilities.
             options: Runtime configuration and display metadata for a new child.
             session_id: Existing registered conversation to restore, if any.
 
@@ -126,9 +124,7 @@ class DelegatedAgentSession(NativeAgentSession):
         Raises:
             ValueError: If ownership or the requested configuration is invalid.
         """
-        caller = input.caller
-        if caller is None or caller.scope.umo != umo:
-            raise ValueError("A delegated session requires an owning caller")
+        umo = caller.scope.umo
         store = runtime.context._db.conversation_store
         overrides = options.get("config", {})
         history = []
@@ -278,19 +274,19 @@ class DelegatedAgentSession(NativeAgentSession):
         from astrbot.core.astr_agent_runtime.tools.subagent import SUBAGENT_TOOL_NAMES
 
         request = turn.input
+        host = turn.host
         if (
-            not isinstance(request, DelegatedAgentInput)
-            or request.caller is None
+            not isinstance(host, DelegatedTurnHost)
+            or host.caller.scope.umo != self.umo
             or request.content is None
-            or request.caller.scope.umo != self.umo
         ):
             raise ValueError("Delegated native input requires an owning caller")
-        caller = request.caller
+        caller = host.caller
 
         conversation = self.conversation
         user_message = (
             await native_user_message(caller, request.content)
-            if request.sequence == 1
+            if host.sequence == 1
             else Message(role="user", content=format_input_content(request.content))
         )
         prior_history = conversation.messages or conversation.initial_dialogs
@@ -410,9 +406,9 @@ class DelegatedAgentSession(NativeAgentSession):
             plugin_tools=request.plugin_tools,
             plugin_skills=request.plugin_skills,
             agent_session=AgentSessionRef("astrbot", self.id),
-            send_to_user=request.send_to_user,
+            send_to_user=host.send_to_user,
             _output_turn=caller.agent_context._output_turn
-            if not request.send_to_user
+            if not host.send_to_user
             else None,
         )
         req = ProviderRequest(

@@ -31,6 +31,7 @@ from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.provider import Provider
 
 if TYPE_CHECKING:
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.star.context import Context
 
 
@@ -99,6 +100,7 @@ def _build_tool_result_status_message(
 async def present_turn(
     turn: AgentTurn,
     *,
+    event: AstrMessageEvent,
     streaming: bool,
     emit_output: bool = True,
     stream_to_general: bool = False,
@@ -112,6 +114,7 @@ async def present_turn(
 
     Args:
         turn: A runtime execution that proceeds independently of this consumer.
+        event: Chat event receiving platform-specific output and traces.
         streaming: Whether this platform receives incremental output.
         emit_output: Whether to present automatic replies and status messages.
             False still consumes events and records traces; explicit tool sends
@@ -126,7 +129,6 @@ async def present_turn(
     Yields:
         Platform-neutral message chains ready for the normal delivery pipeline.
     """
-    event = turn.input.event
     locale = (
         await context.get_locale(event.unified_msg_origin)
         if context is not None
@@ -380,12 +382,15 @@ async def present_turn(
             )
 
 
-async def deliver_agent_turn(context: Context, turn: AgentTurn) -> None:
+async def deliver_agent_turn(
+    context: Context, turn: AgentTurn, event: AstrMessageEvent
+) -> None:
     """Present SDK output through the existing decoration and response stages.
 
     Args:
         context: Host configuration and plugin services.
         turn: Independently executing turn whose output should be presented.
+        event: Chat event carrying the target and delivery settings.
     """
     from astrbot.core.message.message_event_result import (
         MessageEventResult,
@@ -396,8 +401,7 @@ async def deliver_agent_turn(context: Context, turn: AgentTurn) -> None:
     from astrbot.core.pipeline.result_decorate.stage import ResultDecorateStage
     from astrbot.core.pipeline.scheduler import PipelineScheduler
 
-    event = turn.input.event
-    config = context.get_config(umo=turn.session.umo)
+    config = context.get_config(umo=event.unified_msg_origin)
     manager = context._star_manager
     if manager is None:
         raise RuntimeError("Plugin manager is unavailable for agent output")
@@ -411,6 +415,7 @@ async def deliver_agent_turn(context: Context, turn: AgentTurn) -> None:
     settings = config.get("provider_settings", {})
     async for chain in present_turn(
         turn,
+        event=event,
         streaming=False,
         show_tool_use=settings.get("show_tool_use_status", True),
         show_tool_call_result=settings.get("show_tool_call_result", False),

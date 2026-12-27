@@ -10,8 +10,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from astrbot.core import logger
+from astrbot.core.agent.events import OutputReady, TurnResult
 from astrbot.core.agent.message import TextPart
-from astrbot.core.message.components import File, Reply
+from astrbot.core.agent.output import ReasoningOutput
+from astrbot.core.message.components import File, Image, Reply
 from astrbot.core.message.mention_render import supplement_mention_display
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
@@ -27,10 +29,53 @@ from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 
 if TYPE_CHECKING:
     from astrbot.core.agent.input import InputComponent
-    from astrbot.core.agent.runtime import AgentInput
+    from astrbot.core.agent.runtime import AgentInput, TurnHost
     from astrbot.core.agent.tool import ToolSet
     from astrbot.core.skills.skill_manager import SkillInfo
     from astrbot.core.star.context import Context
+
+
+@dataclass(frozen=True)
+class ChatTurnHost:
+    """Keep the live event and delivery policy on the host for one turn."""
+
+    event: AstrMessageEvent
+    send_to_user: bool = True
+    use_event_content: bool = False
+
+    def accepts_steering(self, source: TurnHost) -> bool:
+        """Check the source after the turn has verified caller permissions.
+
+        Args:
+            source: Host scope of a prospective follow-up.
+
+        Returns:
+            Whether both inputs share a chat, plugin selection and output policy.
+        """
+        return (
+            isinstance(source, ChatTurnHost)
+            and self.event.unified_msg_origin == source.event.unified_msg_origin
+            and self.send_to_user == source.send_to_user
+            and self.event.plugins_name == source.event.plugins_name
+        )
+
+    def prepare_reply(self, result: TurnResult) -> OutputReady | None:
+        """Record visible reply content once, independent of delivery or replay.
+
+        Args:
+            result: Successful outcome after history settlement.
+
+        Returns:
+            A prepared reply when the result contains visible content.
+        """
+        content = tuple(
+            part for part in result.content if not isinstance(part, ReasoningOutput)
+        )
+        if not content:
+            return None
+        return OutputReady(
+            target_umo=self.event.unified_msg_origin, source="reply", content=content
+        )
 
 
 class InputProcessingSettings(Protocol):
@@ -425,7 +470,7 @@ async def prepare_agent_input(
         Authorized common input, or None when rejected. Queued dispatch must
         recheck admission through admit_agent_input before execution.
     """
-    from astrbot.core.agent.input import PlainInput
+    from astrbot.core.agent.input import FileInput, ImageInput, PlainInput
     from astrbot.core.agent.runtime import AgentInput, AgentPermissions
     from astrbot.core.pipeline.context_utils import call_event_hook
     from astrbot.core.star.star_handler import EventType
@@ -436,11 +481,13 @@ async def prepare_agent_input(
         event, provider_wake_prefix
     ):
         return None
+    from_event = content is None
+    request = event.get_extra("provider_request")
     if content is not None and event.get_extra("_consumed_provider_prefix"):
         event.set_extra("_consumed_provider_prefix", None)
     if (
         content is None
-        and event.get_extra("provider_request") is None
+        and request is None
         and provider_wake_prefix
         and not isinstance(event, AgentWakeupEvent)
     ):
@@ -455,37 +502,58 @@ async def prepare_agent_input(
             # boundary needs it to keep the chain-rendered body consistent
             # with this already-stripped text.
             event.set_extra("_consumed_provider_prefix", provider_wake_prefix)
+    if content is None:
+        text = request.prompt if request is not None else event.message_str
+        content = [PlainInput.model_construct(text=text)] if text else []
+    # Supply portable references to other runtimes without reading images twice.
+    # Native chat still collects quotes and adapter-specific media from the event.
     for component in event.message_obj.message:
         if isinstance(component, File):
-            await component.get_file()
+            path = await component.get_file()
+            if from_event and request is None and path:
+                content.append(FileInput(path=path, text=component.name))
+        elif isinstance(component, Image) and from_event and request is None:
+            source = str(
+                component.path or component.url or component.file or ""
+            ).strip()
+            if source:
+                if source.startswith(("http://", "https://", "data:", "base64://")):
+                    content.append(ImageInput(url=source))
+                else:
+                    content.append(ImageInput(path=source))
         elif isinstance(component, Reply) and component.chain:
             for quoted in component.chain:
                 if isinstance(quoted, File):
                     await quoted.get_file()
+    if from_event and request is not None:
+        for source in normalize_and_dedupe_strings(request.image_urls or []):
+            content.append(ImageInput(url=source))
     input = AgentInput(
-        event=event,
+        sender_id=event.get_sender_id(),
         permissions=AgentPermissions.from_event(event),
         content=content,
         streaming=streaming,
     )
-    if not await admit_agent_input(context, input):
+    if not await admit_agent_input(context, input, event):
         return None
     return input
 
 
-async def admit_agent_input(context: Context, input: AgentInput) -> bool:
+async def admit_agent_input(
+    context: Context, input: AgentInput, event: AstrMessageEvent
+) -> bool:
     """Recheck Core policy and refresh capabilities at execution admission.
 
     Args:
         context: Current configuration and plugin services.
         input: Input whose caller authorization must reflect the current policy.
+        event: Live source retained by the host until execution.
 
     Returns:
         Whether the input remains authorized to execute.
     """
     from astrbot.core.agent.runtime import AgentPermissions
 
-    event = input.event
     current_config = context.get_config(umo=event.unified_msg_origin)
     if event.is_stopped() or not current_config.get("provider_settings", {}).get(
         "enable", True

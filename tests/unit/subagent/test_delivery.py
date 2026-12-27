@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from astrbot.core.agent.runtime import AgentSessionRef, InputReceipt, TurnResult
+from astrbot.core.agent_input import ChatTurnHost
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
 from astrbot.core.astr_agent_runtime.main_agent import subagent
 from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
@@ -21,19 +22,15 @@ async def test_result_steers_only_the_direct_parent_and_commits_after_receipt(
     parent_runtime,
 ):
     env = environment
-    parent = (
-        await env.native.open_session(
-            env.scope.umo, session_id=env.scope.conversation_id
-        )
-        if parent_runtime == "astrbot"
-        else await env.memory.open_session(env.scope.umo)
-    )
+    parent = await env.context.agent.open_chat_session(env.scope.umo, parent_runtime)
     parent_ref = AgentSessionRef(parent_runtime, parent.id)
     env.root.agent_session = parent_ref
     receipt = InputReceipt()
     submitted = asyncio.Event()
 
-    def steer(input):
+    def steer(input, *, host):
+        assert host.event is env.event
+        assert input.sender_id == env.event.get_sender_id()
         submitted.set()
         assert input.content[0].type == "plain"
         assert "[Subagent results]" in input.content[0].text
@@ -46,10 +43,14 @@ async def test_result_steers_only_the_direct_parent_and_commits_after_receipt(
     parent.active_turn = SimpleNamespace(
         steer=MagicMock(side_effect=steer),
         result=settled,
-        input=SimpleNamespace(event=env.event),
+        host=ChatTurnHost(env.event),
     )
-    other = SimpleNamespace(steer=MagicMock(side_effect=AssertionError("Wrong parent")))
-    env.native._active_main[env.scope.umo] = other
+    env.context.conversation_manager.get_curr_conversation_id.return_value = "other"
+    other = await env.context.agent.open_chat_session(env.scope.umo, "astrbot")
+    other.active_turn = SimpleNamespace(
+        steer=MagicMock(side_effect=AssertionError("Wrong parent")),
+        host=ChatTurnHost(env.event),
+    )
     agent = await env.service.spawn(
         env.root, [{"type": "plain", "text": "Finished"}], runtime="memory"
     )
@@ -63,7 +64,7 @@ async def test_result_steers_only_the_direct_parent_and_commits_after_receipt(
     receipt.resolve(True)
     await asyncio.gather(*list(env.service.delivery._notifications.values()))
     assert record.current.delivery == "committed"
-    other.steer.assert_not_called()
+    other.active_turn.steer.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -72,13 +73,13 @@ async def test_unconsumed_steering_queues_results_for_the_same_parent(
     environment, accepted
 ):
     env = environment
-    parent = await env.native.open_session(
-        env.scope.umo, session_id=env.scope.conversation_id
+    parent = await env.context.agent.open_chat_session(
+        env.scope.umo, "astrbot", session_id=env.scope.conversation_id
     )
     receipt = InputReceipt()
     attempted, release = asyncio.Event(), asyncio.Event()
 
-    def steer(input):
+    def steer(input, *, host):
         attempted.set()
         return receipt if accepted else None
 
@@ -88,7 +89,7 @@ async def test_unconsumed_steering_queues_results_for_the_same_parent(
         return TurnResult()
 
     parent.active_turn = SimpleNamespace(
-        steer=steer, result=settled, input=SimpleNamespace(event=env.event)
+        steer=steer, result=settled, host=ChatTurnHost(env.event)
     )
     agent = await env.service.spawn(
         env.root, [{"type": "plain", "text": "Result body"}], runtime="memory"
@@ -108,6 +109,25 @@ async def test_unconsumed_steering_queues_results_for_the_same_parent(
     assert event.get_sender_id() == env.event.get_sender_id()
     assert event.unified_msg_origin == env.scope.umo
     assert env.store.get(agent["agent_id"], env.scope).current.delivery == "pending"
+
+
+async def _restart_service(env) -> SubAgentService:
+    """Rebind the chat and delegation services to the same fresh native runtime.
+
+    Args:
+        env: Fixture retaining the database and the host runtime registry.
+
+    Returns:
+        A restarted delegation service with the persisted records reloaded.
+    """
+    restarted = SubAgentService(SubAgentStore(env.db), env.runtimes)
+    native = AstrAgentRuntime(
+        env.context, agent_configs=env.agent_configs, subagents=restarted
+    )
+    env.runtimes["astrbot"] = native
+    env.root._runtime = native
+    await restarted.start(env.context)
+    return restarted
 
 
 @pytest.mark.asyncio
@@ -136,13 +156,7 @@ async def test_restart_reconciles_result_receipts_from_parent_history(
         )
     while not env.context.get_event_queue().empty():
         env.context.get_event_queue().get_nowait()
-    restarted = SubAgentService(SubAgentStore(env.db), {"memory": env.memory})
-    native = AstrAgentRuntime(
-        env.context, agent_configs=env.agent_configs, subagents=restarted
-    )
-    restarted.runtimes["astrbot"] = native
-    env.root.runtime = native
-    await restarted.start(env.context)
+    restarted = await _restart_service(env)
     await asyncio.gather(*list(restarted.delivery._notifications.values()))
     assert env.context.get_event_queue().empty() == saved
     restored = restarted.store.get(agent["agent_id"], env.scope)
@@ -153,6 +167,7 @@ async def test_restart_reconciles_result_receipts_from_parent_history(
     if not saved:
         event = env.context.get_event_queue().get_nowait()
         assert event.get_sender_id() == env.event.get_sender_id()
+    await restarted.close()
 
 
 @pytest.mark.asyncio
@@ -167,9 +182,7 @@ async def test_shutdown_and_restart_do_not_replay_unfinished_prompts(environment
         env.root, agent["agent_id"], [{"type": "plain", "text": "Queued"}]
     )
     await env.service.close()
-    restarted = SubAgentService(SubAgentStore(env.db), {"memory": env.memory})
-    env.native.subagents = restarted
-    await restarted.start(env.context)
+    restarted = await _restart_service(env)
     record = restarted.store.get(agent["agent_id"], env.scope)
     assert all(turn.state == AgentState.INTERRUPTED for turn in record.turns)
     assert len(env.memory.sessions[conversation_id]) == 1
@@ -185,6 +198,7 @@ async def test_shutdown_and_restart_do_not_replay_unfinished_prompts(environment
         "Running",
         "Resume",
     ]
+    await restarted.close()
 
 
 @pytest.mark.asyncio
@@ -195,13 +209,7 @@ async def test_native_history_survives_service_and_runner_restart(environment):
     )
     await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
     await env.service.close()
-    restarted = SubAgentService(SubAgentStore(env.db), {})
-    native = AstrAgentRuntime(
-        env.context, agent_configs=env.agent_configs, subagents=restarted
-    )
-    restarted.runtimes["astrbot"] = native
-    env.root.runtime = native
-    await restarted.start(env.context)
+    restarted = await _restart_service(env)
     await restarted.send(
         env.root, agent["agent_id"], [{"type": "plain", "text": "Continue"}]
     )
@@ -209,6 +217,7 @@ async def test_native_history_survives_service_and_runner_restart(environment):
     assert result["agents"][0]["state"] == "completed"
     assert "Remember this" in str(env.provider.text_chat.call_args.kwargs["contexts"])
     assert "Continue" in str(env.provider.text_chat.call_args.kwargs["contexts"])
+    await restarted.close()
 
 
 @pytest.mark.asyncio
@@ -257,8 +266,8 @@ async def test_native_parent_receives_child_result_with_pending_tool(
     env = environment
     child_done, release, offered = asyncio.Event(), asyncio.Event(), asyncio.Event()
     child_ids = []
-    parent = await env.native.open_session(
-        env.scope.umo, session_id=env.scope.conversation_id
+    parent = await env.context.agent.open_chat_session(
+        env.scope.umo, "astrbot", session_id=env.scope.conversation_id
     )
     original_steer = parent.steer_turn
 
@@ -320,15 +329,16 @@ async def test_native_parent_receives_child_result_with_pending_tool(
     monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
     turn = await parent.run_turn(
         MainAgentInput(
-            event=env.event,
             permissions=AgentPermissions.from_event(env.event),
+            sender_id=env.event.get_sender_id(),
             request=ProviderRequest(
                 prompt="Parent task", conversation=env.conversation
             ),
             build_config=MainAgentBuildConfig(
                 tool_call_timeout=5, streaming_response=False
             ),
-        )
+        ),
+        host=ChatTurnHost(env.event),
     )
     await asyncio.wait_for(child_done.wait(), 2)
     try:

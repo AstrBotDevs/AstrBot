@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from astrbot.core.agent.runtime import AgentPermissions
+from astrbot.core.agent_input import ChatTurnHost
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
 from astrbot.core.astr_agent_runtime import session as native_session
 from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildConfig, builder
@@ -169,12 +170,11 @@ class TestConcurrency:
             return config["provider_settings"]["enable"] and admission_enabled
 
         input = MainAgentInput(
-            event,
-            AgentPermissions(),
+            permissions=AgentPermissions(),
             build_config=MainAgentBuildConfig(tool_call_timeout=1),
         )
         async with manager.acquire_lock(session_id):
-            turn = await session.run_turn(input, admit=admit)
+            turn = await session.run_turn(input, host=ChatTurnHost(event), admit=admit)
             events = turn.events()
             assert (await anext(events)).type == "turn.started"
             config["provider_settings"]["enable"] = provider_enabled
