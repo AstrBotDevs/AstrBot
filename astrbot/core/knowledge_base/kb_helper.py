@@ -707,6 +707,43 @@ class KBHelper:
         )
         await self.refresh_kb()
 
+    async def update_chunk(self, doc_id: str, chunk_id: str, content: str) -> None:
+        """Edit one chunk without changing its position or document metadata.
+
+        Args:
+            doc_id: Document that owns the chunk.
+            chunk_id: External chunk ID.
+            content: Replacement text, including any intentional whitespace.
+
+        Raises:
+            ValueError: The text is blank or the document or chunk is out of scope.
+        """
+        if not content.strip():
+            raise ValueError("文本块内容不能为空")
+        doc = await self.get_document(doc_id)
+        if not doc or doc.kb_id != self.kb.kb_id:
+            raise ValueError("文档不存在或不属于当前知识库")
+
+        vec_db = await self._ensure_vec_db()
+        chunk = await vec_db.document_storage.get_document_by_doc_id(chunk_id)
+        metadata = json.loads(chunk["metadata"]) if chunk and chunk["metadata"] else {}
+        if (
+            not chunk
+            or metadata.get("kb_id") != self.kb.kb_id
+            or metadata.get("kb_doc_id") != doc_id
+        ):
+            raise ValueError("文本块不存在或不属于当前文档")
+        if chunk["text"] == content:
+            return
+
+        # Match upload_document: only the embedding includes the document title.
+        title = Path(doc.doc_name).stem.strip()
+        await vec_db.update_document(
+            chunk,
+            content,
+            embedding_content=f"{title}\n\n{content}" if title else content,
+        )
+
     async def delete_chunk(self, chunk_id: str, doc_id: str) -> None:
         """删除单个文本块及其相关数据"""
         vec_db: FaissVecDB = self.vec_db  # type: ignore
