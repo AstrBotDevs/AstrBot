@@ -2761,6 +2761,16 @@ export type TestMcpServerByNameResponse = (SuccessEnvelope);
 
 export type TestMcpServerByNameError = unknown;
 
+export type RefreshMcpServerToolsData = {
+    body: {
+        server_name: string;
+    };
+};
+
+export type RefreshMcpServerToolsResponse = (SuccessEnvelope);
+
+export type RefreshMcpServerToolsError = unknown;
+
 export type UpdateMcpServerData = {
     body: McpServerConfig;
     path: {

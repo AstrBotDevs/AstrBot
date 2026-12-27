@@ -4297,6 +4297,53 @@ async def test_v1_mcp_scope_accepts_api_key(
 
 
 @pytest.mark.asyncio
+async def test_v1_mcp_refresh_requires_scope_and_preserves_server_config(
+    asgi_client: httpx.AsyncClient,
+    fake_core_lifecycle,
+    fake_db: FakeDb,
+):
+    tools = fake_core_lifecycle.provider_manager.llm_tools
+    original = tools.load_mcp_config()
+    tools.refresh_mcp_server = AsyncMock()
+    path = "/api/v1/mcp/servers/refresh"
+    body = {"server_name": "modelscope/demo"}
+    fake_db.add_api_key("abk_no_mcp", scopes=["plugin"])
+    fake_db.add_api_key("abk_mcp", scopes=["mcp"])
+    headers = {"X-API-Key": "abk_mcp"}
+
+    denied = await asgi_client.post(
+        path, json=body, headers={"X-API-Key": "abk_no_mcp"}
+    )
+    assert denied.status_code == 403
+    disconnected = await asgi_client.post(path, json=body, headers=headers)
+    assert disconnected.status_code == 400
+    tools.refresh_mcp_server.assert_not_awaited()
+
+    tools.mcp_server_runtime_view["modelscope/demo"] = SimpleNamespace()
+    invalid = await asgi_client.post(
+        path, json={**body, "config": {"url": "https://example.test"}}, headers=headers
+    )
+    assert invalid.status_code == 422
+    tools.refresh_mcp_server.assert_not_awaited()
+
+    response = await asgi_client.post(path, json=body, headers=headers)
+    assert response.status_code == 200
+    tools.refresh_mcp_server.assert_awaited_once_with("modelscope/demo")
+    assert tools.config == original
+    assert not tools.enabled_servers and not tools.disabled_servers
+
+    tools.refresh_mcp_server.side_effect = TimeoutError("private endpoint")
+    timed_out = await asgi_client.post(path, json=body, headers=headers)
+    assert timed_out.status_code == 400
+    assert timed_out.json()["message"] == "Timed out refreshing MCP tools"
+
+    tools.refresh_mcp_server.side_effect = RuntimeError("private transport details")
+    failed = await asgi_client.post(path, json=body, headers=headers)
+    assert failed.status_code == 400
+    assert "private transport details" not in failed.text
+
+
+@pytest.mark.asyncio
 async def test_v1_mcp_list_reports_connected_runtime(
     asgi_client: httpx.AsyncClient,
     fake_core_lifecycle,

@@ -8,6 +8,7 @@ from astrbot.dashboard.async_utils import run_maybe_async
 from astrbot.dashboard.responses import ApiError, ok
 from astrbot.dashboard.schemas import (
     McpServerByNameRequest,
+    McpServerRefreshRequest,
     McpServerRequest,
     ModelScopeSyncRequest,
     ToolEnabledRequest,
@@ -284,6 +285,16 @@ async def test_mcp_server_by_name(
 ):
     body = _model_dict(payload)
     return await _test_mcp_server(payload.server_name, body, service)
+
+
+@router.post("/mcp/servers/refresh")
+async def refresh_mcp_server_tools(
+    payload: McpServerRefreshRequest,
+    _auth: AuthContext = Depends(require_mcp_scope),
+    service: ToolsService = Depends(get_service),
+):
+    """Refresh the named server's tools using its active connection."""
+    return await _run(lambda: service.refresh_mcp_server(payload.server_name))
 
 
 @router.patch("/mcp/servers/{server_name:path}/enabled")

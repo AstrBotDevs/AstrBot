@@ -301,6 +301,7 @@ Manage MCP server configuration and provider synchronization.
 | `PUT` | `/api/v1/mcp/servers/by-name` | — |
 | `DELETE` | `/api/v1/mcp/servers/by-name` | — |
 | `PATCH` | `/api/v1/mcp/servers/enabled` | — |
+| `POST` | `/api/v1/mcp/servers/refresh` | — |
 | `POST` | `/api/v1/mcp/servers/test` | — |
 | `PUT` | `/api/v1/mcp/servers/{server_name}` | — |
 | `DELETE` | `/api/v1/mcp/servers/{server_name}` | — |

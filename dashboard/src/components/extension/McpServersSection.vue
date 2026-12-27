@@ -174,6 +174,21 @@
           </div>
 
           <template v-if="!batchSelectionEnabled" #actions>
+            <v-tooltip v-if="server.connected" :text="tm('mcpServers.buttons.refresh')" location="top">
+              <template #activator="{ props }">
+                <v-btn
+                  v-bind="props"
+                  icon="mdi-refresh"
+                  variant="text"
+                  size="small"
+                  class="list-action-icon-btn"
+                  :aria-label="tm('mcpServers.buttons.refresh')"
+                  :loading="refreshingServers.has(server.name)"
+                  :disabled="mcpServerUpdateLoaders[server.name] || refreshingServers.has(server.name)"
+                  @click.stop="refreshServerTools(server.name)"
+                />
+              </template>
+            </v-tooltip>
             <v-tooltip :text="t('core.common.itemCard.delete')" location="top">
               <template #activator="{ props }">
                 <v-btn
@@ -211,7 +226,7 @@
                       : tm('mcpServers.buttons.connect')
                   "
                   :loading="mcpServerUpdateLoaders[server.name] || false"
-                  :disabled="mcpServerUpdateLoaders[server.name] || false"
+                  :disabled="mcpServerUpdateLoaders[server.name] || refreshingServers.has(server.name)"
                   @click.stop
                   @update:model-value="updateServerStatus(server)"
                 />
@@ -400,7 +415,8 @@ export default {
       serverDialogLoading: false,
       editingServer: null,
       loading: false,
-      loadingGettingServers: false,
+      serverListRequest: 0,
+      refreshingServers: new Set(),
       mcpServerUpdateLoaders: {},
       batchSelectionEnabled: false,
       selectedMcpServerNames: [],
@@ -487,9 +503,11 @@ export default {
       window.open(url, '_blank');
     },
     getServers() {
-      this.loadingGettingServers = true;
+      // A slow polling response must not overwrite a newer manual refresh.
+      const request = ++this.serverListRequest;
       return mcpApi.list()
         .then(response => {
+          if (request !== this.serverListRequest) return;
           if (response.data.status === 'error') {
             this.showError(response.data.message || this.tm('messages.getServersError', { error: 'Unknown error' }));
             return;
@@ -507,9 +525,8 @@ export default {
           });
         })
         .catch(error => {
+          if (request !== this.serverListRequest) return;
           this.showError(this.tm('messages.getServersError', { error: error.message }));
-        }).finally(() => {
-          this.loadingGettingServers = false;
         });
     },
     openServerDialog(server = null) {
@@ -643,6 +660,23 @@ export default {
         .finally(() => {
           this.mcpServerUpdateLoaders[server.name] = false;
         });
+    },
+    async refreshServerTools(name) {
+      if (this.refreshingServers.has(name)) return;
+      this.refreshingServers.add(name);
+      try {
+        const { data } = await mcpApi.refreshTools(name);
+        if (data.status === 'error') {
+          this.showError(this.tm('messages.refreshToolsError', { name }));
+          return;
+        }
+        this.showSuccess(this.tm('messages.refreshToolsSuccess', { name }));
+        await this.getServers();
+      } catch {
+        this.showError(this.tm('messages.refreshToolsError', { name }));
+      } finally {
+        this.refreshingServers.delete(name);
+      }
     },
     async testServerConnection(name, config) {
       this.serverDialogLoading = true;
@@ -788,6 +822,10 @@ export default {
 
 .list-action-icon-btn {
   color: rgba(var(--v-theme-on-surface), 0.78);
+}
+
+.list-action-icon-btn:not(:disabled) {
+  pointer-events: auto;
 }
 
 .list-action-icon-btn:hover {

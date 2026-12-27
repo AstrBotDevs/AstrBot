@@ -357,6 +357,12 @@ class McpServerByNameRequest(OpenModel):
     enabled: bool | None = None
 
 
+class McpServerRefreshRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    server_name: str
+
+
 class ModelScopeSyncRequest(BaseModel):
     access_token: str | None = None
 
