@@ -243,7 +243,11 @@ async def test_empty_mention_classification(empty_mention, tail, should_wait):
     original = copy.deepcopy(chain)
     async with aclosing(main.handle_empty_mention(event)) as handler:
         reply = await anext(handler, None)
-        assert isinstance(reply, ProviderRequest) is should_wait
+        if should_wait:
+            assert isinstance(reply, ProviderRequest)
+            assert reply.session_id == ""
+        else:
+            assert not isinstance(reply, ProviderRequest)
         assert bool(waiting.USER_SESSIONS) is should_wait
         assert event.get_messages() is chain and chain == original
     assert not waiting.USER_SESSIONS and not waiting.FILTERS
