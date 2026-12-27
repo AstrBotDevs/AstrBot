@@ -55,7 +55,7 @@ class TestPlugin(Star):
     async def run(self, event: MessageEvent):
         self.previous_event = event
         turn = await self.context.agent.run_turn(
-            input_message=[PlainInput("work")], send_to_user=False,
+            input_message=[PlainInput("work")],
             metadata={"marker": True},
         )
         observed = []

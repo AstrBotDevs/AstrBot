@@ -37,9 +37,11 @@ async def test_follow_up_can_replace_its_completed_parent_at_capacity(monkeypatc
     )
     payload = {"input_message": [PlainInput("hello")]}
     payload["run_id"] = await service.handle("run_turn", payload)
+    assert agent._run_turn.await_args.kwargs["send_to_user"] is False
     with pytest.raises(InvalidRequest):
         await service.handle("follow_up", {**payload, "send_to_user": "invalid"})
     assert await service.handle("follow_up", payload) == child.id
+    assert parent.follow_up.await_args.kwargs["send_to_user"] is None
     with pytest.raises(NotFound):
         await service.handle("result", payload)
     with pytest.raises(RateLimited):
