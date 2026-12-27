@@ -243,6 +243,7 @@ dependencies = [
     { name = "aiosqlite" },
     { name = "anthropic" },
     { name = "apscheduler" },
+    { name = "astrbot-plugin-sdk" },
     { name = "audioop-lts", marker = "python_full_version >= '3.13'" },
     { name = "certifi" },
     { name = "chardet" },
@@ -306,7 +307,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "astrbot-plugin-sdk" },
     { name = "commitizen" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -323,6 +323,7 @@ requires-dist = [
     { name = "aiosqlite", specifier = ">=0.21.0" },
     { name = "anthropic", specifier = ">=0.51.0" },
     { name = "apscheduler", specifier = ">=3.11.0" },
+    { name = "astrbot-plugin-sdk", specifier = "==0.0.1a1" },
     { name = "audioop-lts", marker = "python_full_version >= '3.13'" },
     { name = "certifi", specifier = ">=2026.10.19" },
     { name = "chardet", specifier = "~=5.1.0" },
@@ -386,7 +387,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "astrbot-plugin-sdk", git = "https://github.com/AstrBotDevs/astrbot-plugin-sdk.git?rev=7e9bb0082d5c63a5f4d7b3a007ba8fac715c638d" },
     { name = "commitizen", specifier = ">=4.9.1" },
     { name = "pytest", specifier = ">=9.1.0" },
     { name = "pytest-asyncio", specifier = ">=1.1.0" },
@@ -397,11 +397,15 @@ dev = [
 [[package]]
 name = "astrbot-plugin-sdk"
 version = "0.0.1a1"
-source = { git = "https://github.com/AstrBotDevs/astrbot-plugin-sdk.git?rev=7e9bb0082d5c63a5f4d7b3a007ba8fac715c638d#7e9bb0082d5c63a5f4d7b3a007ba8fac715c638d" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "packaging" },
     { name = "pyyaml" },
     { name = "websockets" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ca/36/7ddff47e2be0a9b8a17ed3ec2c48c256a384cae55ab650bf179182e2b375/astrbot_plugin_sdk-0.0.1a1.tar.gz", hash = "sha256:04fb37102ef802b75e585c5dbb1b74d513b62b4c479d3d7546d9f96c5ef91cfb", size = 461537, upload-time = "2026-12-27T16:32:50.879Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c1/ca/ff80ddb6ec9b5b08cdd1ea3bb95e9ddcb9dd389d46cdb103b19d1f426fe4/astrbot_plugin_sdk-0.0.1a1-py3-none-any.whl", hash = "sha256:a606b14906a47b91816f3c52c4814fe6c902ac3fef65fbcefd5934eb83a80f51", size = 157304, upload-time = "2026-12-27T16:32:49.719Z" },
 ]
 
 [[package]]

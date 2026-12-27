@@ -15,6 +15,7 @@ dependencies = [
   "aiosqlite>=0.21.0",
   "anthropic>=0.51.0",
   "apscheduler>=3.11.0",
+  "astrbot-plugin-sdk==0.0.1a1",
   "certifi>=2026.10.19",
   "chardet~=5.1.0",
   "loguru>=0.7.2",
@@ -79,7 +80,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-  "astrbot-plugin-sdk @ git+https://github.com/AstrBotDevs/astrbot-plugin-sdk.git@7e9bb0082d5c63a5f4d7b3a007ba8fac715c638d",
   "commitizen>=4.9.1",
   "pytest>=9.1.0",
   "pytest-asyncio>=1.1.0",
