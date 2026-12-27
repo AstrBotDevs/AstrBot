@@ -23,6 +23,7 @@ from astrbot.core.provider.provider import DecisionProvider, Provider
 from astrbot.core.provider.sources.system_one_decision_source import (
     SystemOneDecisionProvider,
 )
+from astrbot.dashboard.services.config_service import validate_config
 
 
 def _provider(handler, **overrides) -> SystemOneDecisionProvider:
@@ -199,6 +200,20 @@ def test_system_one_templates_expose_required_defaults():
         assert template["timeout"] == 2
         assert template["total_timeout"] == 5
         assert template["max_concurrency"] == 4
+        assert template["probability_sum_tolerance"] == ""
+        for empty_value in ("", None, "   "):
+            payload = {
+                "provider": [
+                    {
+                        **template,
+                        "key": "sk-test",
+                        "probability_sum_tolerance": empty_value,
+                    }
+                ]
+            }
+            errors, saved = validate_config(payload, CONFIG_METADATA_2, is_core=True)
+            assert errors == []
+            assert "probability_sum_tolerance" not in saved["provider"][0]
 
 
 @pytest.mark.asyncio
@@ -340,6 +355,56 @@ async def test_system_one_score_probability_rounding(last_probability, accepted)
                 await provider.ask(questions)
     finally:
         await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_system_one_explicit_probability_sum_tolerance_accepts_and_preserves():
+    answers_payload = {
+        "decision": {
+            "choice": "b",
+            "confidence": 0.9,
+            "probabilities": {"a": 0.44, "b": 0.54},
+        },
+        "rating": {
+            "score": 2.0,
+            "confidence": 0.8,
+            "probabilities": {"0": 0.3, "1": 0.31, "2": 0.4},
+            "legend": {"0": "Low", "1": "Mid", "2": "High"},
+        },
+    }
+    provider = _provider(
+        lambda _: httpx.Response(200, json={"answers": answers_payload}),
+        probability_sum_tolerance=0.02,
+    )
+    try:
+        answers = await provider.ask(
+            {
+                "decision": DecisionChoiceQuestion("Choose one", {"a": "A", "b": "B"}),
+                "rating": DecisionScoreQuestion("Rate it", ["Low", "Mid", "High"]),
+            }
+        )
+    finally:
+        await provider.terminate()
+
+    assert answers["decision"].choice == "b"
+    assert answers["decision"].probability == 0.54
+    assert answers["decision"].probabilities == {"a": 0.44, "b": 0.54}
+    assert answers["decision"].confidence == 0.9
+    assert answers["rating"].score == 2.0
+    assert answers["rating"].probabilities == {"0": 0.3, "1": 0.31, "2": 0.4}
+    assert answers["rating"].confidence == 0.8
+
+
+@pytest.mark.parametrize(
+    "tolerance",
+    [True, "0.02", float("nan"), float("inf"), 0, 0.101],
+)
+def test_system_one_rejects_invalid_probability_sum_tolerance(tolerance):
+    with pytest.raises(ValueError, match="probability_sum_tolerance"):
+        _provider(
+            lambda _: httpx.Response(200),
+            probability_sum_tolerance=tolerance,
+        )
 
 
 @pytest.mark.asyncio

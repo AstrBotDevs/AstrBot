@@ -480,7 +480,7 @@ const legacyConfigSections = computed(() => {
   if (!decisionHintKeys[config.type]) return { basic: config, advanced: null }
 
   const advancedFields = new Set([
-    'timeout', 'total_timeout', 'max_concurrency',
+    'timeout', 'total_timeout', 'max_concurrency', 'probability_sum_tolerance',
     'proxy', 'custom_headers'
   ])
   const basic = {}
@@ -677,6 +677,9 @@ function selectLegacyProvider(provider) {
   }
   if (provider.type === 'system_one_decision') {
     delete newSelectedProviderConfig.value.probability_tolerance
+    if (!('probability_sum_tolerance' in newSelectedProviderConfig.value)) {
+      newSelectedProviderConfig.value.probability_sum_tolerance = ''
+    }
   }
 
   updatingMode.value = !provider[unsavedLegacyProviderMarker]

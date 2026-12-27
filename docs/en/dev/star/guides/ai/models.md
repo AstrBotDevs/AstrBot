@@ -68,6 +68,8 @@ print(strategy.choice)
 
 `state` supplies context as text, a list, or a dict. Calls use the current decision provider unless you pass `provider_id`.
 
+The System One decision provider accepts `probabilities` only when their sum is within the option-count rounding error of `1.0`. For providers that do not normalize probabilities strictly, set the optional `probability_sum_tolerance` (range `(0, 0.1]`) in the provider configuration; it only relaxes validation and does not rewrite the returned raw probabilities.
+
 To answer multiple questions in one request, call `ask({name: question}, state=...)`. Answers use the same keys. Import these types from `astrbot.api.provider`:
 
 | Question type | Configuration | Answer type and main field |

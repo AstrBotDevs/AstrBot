@@ -68,6 +68,8 @@ print(strategy.choice)
 
 `state` 提供判断所需的上下文，支持文本、列表或字典。默认使用当前判断提供商，也可传入 `provider_id` 指定。
 
+System One 判断提供商默认只接受总和与 `1.0` 相差不超过选项数舍入误差的 `probabilities`。如果服务商未严格归一化概率，可在提供商配置中填写可选的 `probability_sum_tolerance`（取值 `(0, 0.1]`）；该配置只放宽校验，不改写返回的原始概率。
+
 需要一次回答多个问题时，调用 `ask({问题名: 问题对象}, state=...)`，结果按问题名返回。以下类型从 `astrbot.api.provider` 导入：
 
 | 问题类型 | 配置 | 返回类型及主要字段 |

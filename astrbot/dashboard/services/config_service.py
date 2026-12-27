@@ -318,6 +318,7 @@ def validate_config(
     errors = []
 
     def validate(data: dict, metadata: dict = schema, path="") -> None:
+        omit_keys = []
         for key, value in data.items():
             if key not in metadata:
                 continue
@@ -333,6 +334,12 @@ def validate_config(
             if "type" not in meta:
                 logger.debug(f"配置项 {path}{key} 没有类型定义, 跳过校验")
                 continue
+            if meta.get("omit_when_empty") and (
+                value is None or (isinstance(value, str) and value.strip() == "")
+            ):
+                omit_keys.append(key)
+                continue
+
             if value is None:
                 data[key] = DEFAULT_VALUE_MAP[meta["type"]]
                 continue
@@ -413,6 +420,9 @@ def validate_config(
                 errors.append(
                     f"错误的类型 {path}{key}: 期望是 dict, 得到了 {type(value).__name__}",
                 )
+
+        for key in omit_keys:
+            data.pop(key, None)
 
     if is_core:
         meta_all = {

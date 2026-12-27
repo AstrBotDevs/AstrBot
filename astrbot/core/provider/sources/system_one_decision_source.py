@@ -32,6 +32,24 @@ _DEFAULT_MAX_CONCURRENCY = 4
 _RESPONSE_SUMMARY_CHARS = 500
 # Allow half a six-decimal unit per probability and one ULP for the floating-point sum.
 _PROBABILITY_ROUNDING_ERROR = 0.5e-6
+_MAX_PROBABILITY_SUM_TOLERANCE = 0.1
+
+
+def _parse_probability_sum_tolerance(value: Any) -> float | None:
+    if value is None or (isinstance(value, str) and value.strip() == ""):
+        return None
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or value <= 0
+        or value > _MAX_PROBABILITY_SUM_TOLERANCE
+        or not math.isfinite(value)
+    ):
+        raise ValueError(
+            "probability_sum_tolerance must be a finite number greater than 0 "
+            "and at most 0.1"
+        )
+    return float(value)
 
 
 def _summarize_response(value: Any) -> str:
@@ -85,6 +103,9 @@ class SystemOneDecisionProvider(DecisionProvider):
         )
         if self.max_concurrency <= 0:
             raise ValueError("max_concurrency must be greater than 0")
+        self.probability_sum_tolerance = _parse_probability_sum_tolerance(
+            provider_config.get("probability_sum_tolerance")
+        )
         self.request_semaphore = asyncio.Semaphore(self.max_concurrency)
         self.client = httpx.AsyncClient(
             timeout=self.timeout,
@@ -93,6 +114,12 @@ class SystemOneDecisionProvider(DecisionProvider):
             headers=headers,
         )
         self.set_model(self.model)
+
+    def _probability_sum_error_bound(self, probability_count: int) -> float:
+        default_bound = probability_count * _PROBABILITY_ROUNDING_ERROR + math.ulp(1.0)
+        if self.probability_sum_tolerance is None:
+            return default_bound
+        return max(default_bound, self.probability_sum_tolerance + math.ulp(1.0))
 
     async def ask(
         self,
@@ -270,7 +297,7 @@ class SystemOneDecisionProvider(DecisionProvider):
                     and dict(legend) == expected_legend
                     and set(probabilities) == set(expected_legend)
                     and abs(math.fsum(probabilities.values()) - 1.0)
-                    <= len(probabilities) * _PROBABILITY_ROUNDING_ERROR + math.ulp(1.0)
+                    <= self._probability_sum_error_bound(len(probabilities))
                 ):
                     summary = _summarize_response(raw_answer)
                     logger.warning(
@@ -314,7 +341,7 @@ class SystemOneDecisionProvider(DecisionProvider):
                     and set(probabilities) == set(question.criteria)
                     and choice in question.criteria
                     and abs(math.fsum(probabilities.values()) - 1.0)
-                    <= len(probabilities) * _PROBABILITY_ROUNDING_ERROR + math.ulp(1.0)
+                    <= self._probability_sum_error_bound(len(probabilities))
                     and math.isclose(probabilities[choice], max(probabilities.values()))
                 ):
                     summary = _summarize_response(raw_answer)
