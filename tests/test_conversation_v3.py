@@ -144,8 +144,8 @@ async def test_owner_schema_migration_preserves_chat_and_event_links(temp_db):
             platform_id TEXT NOT NULL, umo TEXT NOT NULL, title TEXT, persona_id TEXT,
             created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)""")
         await conn.exec_driver_sql(
-            """INSERT INTO conversations_v3 VALUES (7, 'chat', 'webchat', ?, NULL,
-            NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)""",
+            """INSERT INTO conversations_v3 VALUES (7, 'chat', 'webchat', ?, 'title',
+            'persona', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)""",
             (umo,),
         )
         await conn.run_sync(ConversationEvent.__table__.create)
@@ -169,9 +169,22 @@ async def test_owner_schema_migration_preserves_chat_and_event_links(temp_db):
         assert "plugin_id" not in (await session.execute(columns)).keys()
 
     await temp_db.initialize()
+    store = temp_db.conversation_store
+    await store.create(cid="agent", plugin_id="alice/weather")
     await temp_db.initialize()
+    chat = await store.get_metadata("chat", main_only=True)
+    assert (chat.id, chat.umo, chat.title, chat.persona_id) == (
+        7,
+        umo,
+        "title",
+        "persona",
+    )
     assert await temp_db.get_main_conversation_owner("chat") == umo
-    (event,) = await temp_db.conversation_store.events("chat")
+    assert await store.get_metadata("agent") is None
+    assert await store.get_metadata("agent", plugin_id="bob/weather") is None
+    agent = await store.get_metadata("agent", plugin_id="alice/weather")
+    assert agent.umo is agent.platform_id is None
+    (event,) = await store.events("chat")
     assert event.event_id == "created"
     assert event.payload == payload
     async with temp_db.get_db() as session:

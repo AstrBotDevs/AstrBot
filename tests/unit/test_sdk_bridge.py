@@ -28,6 +28,7 @@ from astrbot.core.star.sdk_bridge.convert import (
 from astrbot.core.star.sdk_bridge.services.assets import AssetStore
 from astrbot.core.star.star import PluginRuntimeKind, star_map
 from astrbot.core.star.star_handler import star_handlers_registry
+from astrbot.core.utils.pip_installer import PipInstaller
 from astrbot.core.utils.plugin_scope import plugin_scope
 from tests.test_plugin_manager import resource_preferences as resource_preferences
 from tests.unit.sdk_runtime import (
@@ -105,7 +106,7 @@ def test_external_sdk_config_imports_inline_values_once(tmp_path: Path) -> None:
     from astrbot.core.star.runtime.base import PluginLoadCandidate
     from astrbot.core.star.star_manager import PluginManager
 
-    manager = PluginManager(MagicMock(), {})
+    manager = PluginManager(MagicMock(), {}, PipInstaller(""))
     candidate = PluginLoadCandidate(
         "",
         "sdk_bridge.external",

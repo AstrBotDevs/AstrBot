@@ -48,6 +48,7 @@ from astrbot.core.star.filter.platform_adapter_type import (
     PlatformAdapterType,
 )
 from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
+from astrbot.core.utils.media_utils import model_image_max_size
 from astrbot.core.utils.plugin_kv_store import PluginStorage
 from astrbot.core.utils.plugin_scope import current_plugin_id
 
@@ -353,6 +354,12 @@ class Context:
             for k, v in kwargs.items()
             if k not in ["stream", "agent_hooks", "agent_context", "run_context"]
         }
+        if "tool_image_max_size" not in other_kwargs:
+            agent = run_context.context
+            profile = agent.context.get_config(umo=agent.event.unified_msg_origin)
+            other_kwargs["tool_image_max_size"] = model_image_max_size(
+                profile.get("provider_settings") or {}
+            )
         if request.func_tool and request.func_tool.get_tool("astrbot_file_read_tool"):
             other_kwargs.setdefault(
                 "tool_result_overflow_dir", get_astrbot_system_tmp_path()

@@ -1,14 +1,13 @@
-"""Events for programmatic agent turns, with or without a chat target."""
+"""Events for programmatic main-agent wakeups targeting an existing session."""
 
 from __future__ import annotations
 
 import copy
 import uuid
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Literal
 
-from astrbot.core.agent.input import ImageInput, InputComponent, PlainInput
-from astrbot.core.message.components import File, Image, Plain
+from astrbot.core.message.components import Plain
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.astr_message_event import (
     AstrMessageEvent,
@@ -16,8 +15,8 @@ from astrbot.core.platform.astr_message_event import (
 )
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_session import MessageSession
-from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
+from astrbot.core.platform.streaming import collect_stream
 
 if TYPE_CHECKING:
     from mcp.types import CallToolResult
@@ -38,8 +37,8 @@ class AgentWakeupEvent(AstrMessageEvent):
         self,
         *,
         context: Context,
-        session: MessageSession | None,
-        platform_meta: PlatformMetadata | None,
+        session: MessageSession,
+        platform_meta: PlatformMetadata,
         prompt: str,
         source: WakeupSource,
         source_id: str | None = None,
@@ -54,8 +53,8 @@ class AgentWakeupEvent(AstrMessageEvent):
 
         Args:
             context: Services used to deliver messages to the target session.
-            session: Target chat session, absent for independent plugin agents.
-            platform_meta: Metadata for the target session, if present.
+            session: Session whose current conversation will receive the turn.
+            platform_meta: Target platform metadata, resolved before construction.
             prompt: Current user input, including any trigger instructions.
             source: Mechanism that triggered the turn, independent of its platform.
             source_id: Cron job ID, background task ID, or invoking plugin ID.
@@ -71,18 +70,7 @@ class AgentWakeupEvent(AstrMessageEvent):
         """
         if source not in ("cron", "background_task", "plugin"):
             raise ValueError(f"Unsupported agent wakeup source: {source!r}")
-        if session is None:
-            if (
-                not targetless
-                or source != "plugin"
-                or agent_session is None
-                or platform_meta is not None
-                or source_event is not None
-            ):
-                raise ValueError(
-                    "Only independent plugin agents can omit a chat target."
-                )
-        elif platform_meta is None or platform_meta.id != session.platform_id:
+        if platform_meta.id != session.platform_id:
             raise ValueError("Wakeup platform metadata must match the target session.")
         self.source = source
         self.source_id = source_id
@@ -94,11 +82,11 @@ class AgentWakeupEvent(AstrMessageEvent):
         self.targetless = targetless
 
         message = AstrBotMessage()
-        message.type = session.message_type if session else MessageType.OTHER_MESSAGE
+        message.type = session.message_type
         message.self_id = "astrbot"
-        message.session_id = session.session_id if session else ""
+        message.session_id = session.session_id
         message.message_id = uuid.uuid4().hex
-        message.sender = MessageMember(user_id=message.session_id, nickname="System")
+        message.sender = MessageMember(user_id=session.session_id, nickname="System")
         if source_event is not None:
             message.sender = copy.copy(source_event.message_obj.sender)
             message.self_id = source_event.message_obj.self_id
@@ -114,7 +102,7 @@ class AgentWakeupEvent(AstrMessageEvent):
             prompt,
             message,
             platform_meta,
-            message.session_id,
+            session.session_id,
             event_metadata=metadata,
         )
         self.session = session
@@ -128,35 +116,10 @@ class AgentWakeupEvent(AstrMessageEvent):
             )
         self.is_at_or_wake_command = True
         self.is_wake = True
-        # Wakeups must never infer a new target from the caller.
+        # The supplied UMO is already the final target, including any isolation.
         self.set_extra("_session_resolved", True)
         self.set_extra("_role_resolved", True)
         self.set_extra("enable_streaming", False)
-
-    def set_input_components(self, content: Sequence[InputComponent]) -> None:
-        """Expose the ordered programmatic input as typed message components.
-
-        Args:
-            content: Validated text, image, and file inputs owned by the Host.
-        """
-        self.message_obj.message = []
-        for part in content:
-            if isinstance(part, PlainInput):
-                self.message_obj.message.append(Plain(part.text))
-            elif isinstance(part, ImageInput):
-                self.message_obj.message.append(
-                    Image.fromFileSystem(part.path)
-                    if part.path is not None
-                    else Image.fromURL(part.source)
-                )
-            else:
-                self.message_obj.message.append(
-                    File(
-                        name=part.text or "attachment",
-                        file=part.path or "",
-                        url=part.url or "",
-                    )
-                )
 
     async def react(self, emoji: str) -> None:
         """Ignore reactions: a wakeup has no inbound message to react to.
@@ -195,14 +158,6 @@ class AgentWakeupEvent(AstrMessageEvent):
             generator: Stream of message chains to deliver.
             use_fallback: Compatibility argument; wakeups always buffer the stream.
         """
-        buffer: MessageChain | None = None
-        async for chain in generator:
-            if not chain.chain:
-                continue
-            if buffer is None:
-                buffer = chain
-            else:
-                buffer.chain.extend(chain.chain)
-        if buffer is not None:
-            buffer.squash_plain()
-            await self.send(buffer)
+        message = await collect_stream(generator)
+        if message is not None:
+            await self.send(message)

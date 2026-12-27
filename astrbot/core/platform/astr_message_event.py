@@ -38,6 +38,7 @@ from astrbot.core.utils.trace import TraceSpan
 from .astrbot_message import AstrBotMessage, Group
 from .message_session import MessageSesion, MessageSession  # noqa
 from .platform_metadata import PlatformMetadata
+from .streaming import iter_stream_messages
 
 streaming_response_event: ContextVar["AstrMessageEvent | None"] = ContextVar(
     "streaming_response_event", default=None
@@ -82,12 +83,13 @@ def event_context(event: "AstrMessageEvent") -> Iterator[None]:
 class AstrMessageEvent(abc.ABC):
     event_kind: str = "message"
     trace_name: str = "AstrMessageEvent"
+    requires_stream_break_on_tool_start: bool = False
 
     def __init__(
         self,
         message_str: str,
         message_obj: AstrBotMessage,
-        platform_meta: PlatformMetadata | None,
+        platform_meta: PlatformMetadata,
         session_id: str,
         *,
         event_metadata: dict[str, str] | None = None,
@@ -97,7 +99,7 @@ class AstrMessageEvent(abc.ABC):
         Args:
             message_str: Text input associated with the event.
             message_obj: Message components and sender information.
-            platform_meta: Metadata of the target platform, absent for internal turns.
+            platform_meta: Metadata of the target platform.
             session_id: Target session identifier within the platform.
             event_metadata: Additional attributes for the initial trace record.
         """
@@ -126,11 +128,13 @@ class AstrMessageEvent(abc.ABC):
                     f"Falling back to FRIEND_MESSAGE."
                 )
                 message_type = MessageType.FRIEND_MESSAGE
-        self.session = (
-            MessageSession(platform_meta.id, message_type, session_id)
-            if platform_meta is not None
-            else None
+        self.session = MessageSession(
+            platform_name=platform_meta.id,
+            message_type=message_type,
+            session_id=session_id,
         )
+        # self.unified_msg_origin = str(self.session)
+        """统一的消息来源字符串。格式为 platform_name:message_type:session_id"""
         self._result: MessageEventResult | None = None
         """消息事件的结果"""
 
@@ -150,8 +154,8 @@ class AstrMessageEvent(abc.ABC):
             **{
                 **(event_metadata or {}),
                 "kind": self.event_kind,
-                "platform_id": platform_meta.id if platform_meta else None,
-                "platform_name": platform_meta.name if platform_meta else None,
+                "platform_id": platform_meta.id,
+                "platform_name": platform_meta.name,
                 "message_type": self.get_message_type().value,
                 "message": self.get_message_outline(),
             },
@@ -173,28 +177,24 @@ class AstrMessageEvent(abc.ABC):
         self._execution_active = False
 
     @property
-    def unified_msg_origin(self) -> str | None:
-        """Return the target chat's UMO, or None for an independent agent."""
-        return str(self.session) if self.session is not None else None
+    def unified_msg_origin(self) -> str:
+        """统一的消息来源字符串。格式为 platform_name:message_type:session_id"""
+        return str(self.session)
 
     @unified_msg_origin.setter
     def unified_msg_origin(self, value: str) -> None:
         """设置统一的消息来源字符串。格式为 platform_name:message_type:session_id"""
-        if self.session is None:
-            raise ValueError("Cannot change the origin without a chat target.")
         self.new_session = MessageSession.from_str(value)
         self.session = self.new_session
 
     @property
     def session_id(self) -> str:
         """用户的会话 ID。可以直接使用下面的 unified_msg_origin"""
-        return self.session.session_id if self.session is not None else ""
+        return self.session.session_id
 
     @session_id.setter
     def session_id(self, value: str) -> None:
         """设置用户的会话 ID。可以直接使用下面的 unified_msg_origin"""
-        if self.session is None:
-            raise ValueError("Cannot change the session ID without a chat target.")
         self.session.session_id = value
 
     def get_platform_name(self):
@@ -202,14 +202,14 @@ class AstrMessageEvent(abc.ABC):
 
         NOTE: 用户可能会同时运行多个相同类型的平台适配器。
         """
-        return self.platform_meta.name if self.platform_meta is not None else None
+        return self.platform_meta.name
 
     def get_platform_id(self):
         """获取这个事件所属的平台的 ID。
 
         NOTE: 用户可能会同时运行多个相同类型的平台适配器，但能确定的是 ID 是唯一的。
         """
-        return self.platform_meta.id if self.platform_meta is not None else None
+        return self.platform_meta.id
 
     def get_message_str(self) -> str:
         """获取消息字符串。"""
@@ -314,8 +314,6 @@ class AstrMessageEvent(abc.ABC):
         message_type = getattr(self.message_obj, "type", None)
         if isinstance(message_type, MessageType):
             return message_type
-        if self.session is None:
-            return MessageType.OTHER_MESSAGE
         return self.session.message_type
 
     def get_session_id(self) -> str:
@@ -401,11 +399,13 @@ class AstrMessageEvent(abc.ABC):
         """是否是管理员。"""
         return self.role == "admin"
 
+    _fallback_interval: float = 1.5
+
     async def process_buffer(self, buffer: str, pattern: re.Pattern) -> str:
         """将消息缓冲区中的文本按指定正则表达式分割后发送至消息平台，作为不支持流式输出平台的Fallback。"""
         while True:
             match = re.search(pattern, buffer)
-            if not match:
+            if not match or match.start() == match.end():
                 break
             matched_text = match.group().strip()
             if matched_text:
@@ -414,15 +414,8 @@ class AstrMessageEvent(abc.ABC):
             buffer = buffer[match.end() :]
         return buffer
 
-    async def send_streaming(
-        self,
-        generator: AsyncGenerator[MessageChain, None],
-        use_fallback: bool = False,
-    ) -> None:
-        """发送流式消息到消息平台，使用异步生成器。
-        目前仅支持: telegram，qq official 私聊。
-        Fallback仅支持 aiocqhttp。
-        """
+    def _record_streaming_send(self) -> None:
+        """Record metrics and mark the event as sent for native streaming paths."""
         asyncio.create_task(
             Metric.upload(
                 msg_event_tick=1,
@@ -431,6 +424,49 @@ class AstrMessageEvent(abc.ABC):
             ),
         )
         self._has_send_oper = True
+
+    async def send_streaming(
+        self,
+        generator: AsyncGenerator[MessageChain, None],
+        use_fallback: bool = False,
+    ) -> None:
+        """Deliver streaming output via buffered or sentence-segmented fallback.
+
+        Subclasses implementing native streaming protocols should override this
+        method and call ``_record_streaming_send()`` instead of
+        ``super().send_streaming()`` when they bypass ``self.send()``.
+
+        Args:
+            generator: Async generator yielding incremental MessageChain deltas.
+            use_fallback: When True, emit completed sentences incrementally with
+                inter-message pacing; when False, buffer each segment.
+        """
+        interval = self._fallback_interval if use_fallback else 0.0
+        loop = asyncio.get_running_loop()
+        next_send = 0.0
+
+        stream = iter_stream_messages(
+            generator,
+            split_sentences=use_fallback,
+        )
+        try:
+            async for message in stream:
+                if interval:
+                    remaining = next_send - loop.time()
+                    if remaining > 0:
+                        await asyncio.sleep(remaining)
+                await self.send(message)
+                if interval:
+                    next_send = loop.time() + interval
+        finally:
+            try:
+                aclose_stream = getattr(stream, "aclose", None)
+                if aclose_stream is not None:
+                    await aclose_stream()
+            finally:
+                aclose = getattr(generator, "aclose", None)
+                if aclose is not None:
+                    await aclose()
 
     async def send_typing(self) -> None:
         """发送输入中状态。

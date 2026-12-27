@@ -18,6 +18,7 @@ from astrbot.core.star.star_handler import (
     StarHandlerMetadata,
     StarHandlerRegistry,
 )
+from astrbot.core.utils.pip_installer import PipInstaller
 
 
 @pytest.mark.parametrize("permission", COMMAND_PERMISSION_TYPES)
@@ -138,7 +139,7 @@ async def test_plugin_load_restores_only_explicit_permission(
     if not existing_filter:
         handler.event_filters.pop(0)
     saved["alter_cmd"] = {"permission_probe": {"probe": config}}
-    manager = star_manager.PluginManager(MagicMock(), {})
+    manager = star_manager.PluginManager(MagicMock(), {}, PipInstaller(""))
     manager.plugin_store_path = str(tmp_path)
     manager.plugin_config_path = str(tmp_path / "config")
     (tmp_path / "permission_probe").mkdir()

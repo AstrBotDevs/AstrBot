@@ -4,12 +4,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from astrbot_plugin.agents import FileInput, PlainInput
+from astrbot_plugin.agents import FileInput, ImageInput, PlainInput
 from astrbot_plugin.errors import InvalidRequest, NotFound, RateLimited
 
 from astrbot.core.agent.runtime import Principal, PrincipalType
 from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
-from astrbot.core.astr_agent_runtime.session import Metric
 from astrbot.core.conversation_mgr import ConversationManager
 from astrbot.core.platform.astr_message_event import current_message_event
 from astrbot.core.provider.entities import LLMResponse, ProviderMeta, ProviderType
@@ -48,12 +47,11 @@ async def test_follow_up_can_replace_its_completed_parent_at_capacity(monkeypatc
 
 
 @pytest.fixture
-def native_runtime(mock_context, mock_provider, temp_db, monkeypatch):
+def native_runtime(mock_context, mock_provider, temp_db):
     """Exercise the real Core session and journal with an offline chat provider."""
-    monkeypatch.setattr(Metric, "upload", AsyncMock())
     mock_context.get_config()["provider_settings"]["streaming_response"] = False
     mock_context.conversation_manager = ConversationManager(temp_db)
-    runtime = AstrAgentRuntime(mock_context, agent_configs=None, subagents=None)
+    runtime = AstrAgentRuntime(mock_context)
     mock_context.agent.register_runtime("astrbot", runtime)
     mock_provider.mock_add_spec(Provider)
     mock_context.provider_manager.get_provider_by_id = AsyncMock(
@@ -78,7 +76,7 @@ async def test_bridge_agent_end_to_end(
             role="assistant",
             completion_text="",
             tools_call_name=["get_weather"],
-            tools_call_args=[{"city": "sh"}],
+            tools_call_args=[{"event": "outdoor"}],
             tools_call_ids=["call-1"],
         ),
         LLMResponse(role="assistant", completion_text="final answer"),
@@ -96,9 +94,9 @@ from astrbot_plugin.tools import ToolCallContext
 class TestPlugin(Star):
     @on.command("research")
     async def research(self, event: MessageEvent):
-        async def get_weather(call: ToolCallContext, city: str) -> str:
+        async def get_weather(call: ToolCallContext, event: str) -> str:
             assert call.umo is None and call.event is None
-            return f"sunny in {city}"
+            return f"sunny for {event}"
 
         agent = await self.context.agent.create(
             provider_id="test-provider" if PERSISTENT else None, system_prompt="Weather only",
@@ -135,7 +133,7 @@ class TestPlugin(Star):
                 provider_type=ProviderType.CHAT_COMPLETION, umo=event.unified_msg_origin
             )
         assert "Weather only" in str(first.kwargs)
-        assert "sunny in sh" in str(second.kwargs["contexts"])
+        assert "sunny for outdoor" in str(second.kwargs["contexts"])
         assert "final answer" in str(third.kwargs["contexts"])
         assert llm_tools.get_func("get_weather") is None
         assert await temp_db.get_main_conversation_owner(cid) is None
@@ -151,12 +149,20 @@ class TestPlugin(Star):
         assert snapshot.conversation.plugin_id == bridge.plugin_id
         assert snapshot.conversation.umo is snapshot.conversation.platform_id is None
         assert "second answer" in str(snapshot.entries)
+        assert [item["message"]["role"] for item in snapshot.entries] == [
+            "user",
+            "assistant",
+            "tool",
+            "assistant",
+            "user",
+            "assistant",
+        ]
         journal = await store.events(cid, plugin_id=bridge.plugin_id)
         assert journal[0].payload == {"plugin_id": bridge.plugin_id}
         triggers = [e.payload["trigger"] for e in journal if e.type == "turn.started"]
         assert triggers == [{"kind": "plugin", "source_id": bridge.plugin_id}] * 2
         with pytest.raises(ValueError, match="Agent conversation"):
-            await native_runtime.open_session(event.unified_msg_origin, session_id=cid)
+            await native_runtime.open_session(session_id=cid)
         assert await store.read(cid, plugin_id="other/plugin") is None
         assert not await store.events(cid, plugin_id="other/plugin")
         with pytest.raises(ValueError, match="not accessible"):
@@ -170,6 +176,38 @@ class TestPlugin(Star):
         assert await store.get_metadata(cid, plugin_id=bridge.plugin_id) is not None
     finally:
         await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_failed_journal_blocks_queued_turn(
+    mock_context, mock_provider, native_runtime, monkeypatch
+):
+    """A queued turn must not inherit state lost in a failed commit."""
+    service = agent_session.AgentSessionService(
+        mock_context,
+        None,
+        {},
+        Principal(PrincipalType.PLUGIN, "owner/plugin"),
+        ToolRegisterService("owner.plugin", lambda _: None),
+    )
+    mock_provider.text_chat.return_value = LLMResponse(
+        role="assistant", completion_text="unsaved"
+    )
+    monkeypatch.setattr(
+        "astrbot.core.agent.conversation_events.ConversationEventWriter.finish_turn",
+        AsyncMock(side_effect=OSError("journal unavailable")),
+    )
+    try:
+        created = await service.handle("create", {"persistent": True})
+        payload = {"agent_id": created["agent_id"], "input_message": [PlainInput("hi")]}
+        first = await service.handle("run_created_turn", payload)
+        second = await service.handle("run_created_turn", payload)
+        assert (await service.handle("result", {"run_id": first})).status == "failed"
+        queued = await service.handle("result", {"run_id": second})
+        assert queued.status == "failed" and "history" in str(queued.error)
+        mock_provider.text_chat.assert_awaited_once()
+    finally:
+        await service.close()
 
 
 @pytest.mark.asyncio
@@ -187,7 +225,7 @@ async def test_disconnecting_releases_independent_turn_and_borrowed_file(
     pending = asyncio.get_running_loop().create_future()
 
     async def respond(**kwargs):
-        pending.set_result(current_message_event.get())
+        pending.set_result((current_message_event.get(), kwargs))
         await asyncio.Event().wait()
 
     mock_provider.text_chat.side_effect = respond
@@ -198,19 +236,29 @@ async def test_disconnecting_releases_independent_turn_and_borrowed_file(
                 "run_created_turn",
                 {
                     "agent_id": created["agent_id"],
-                    "input_message": [FileInput(asset, "report.txt")],
+                    "input_message": [
+                        FileInput(asset, "report.txt"),
+                        ImageInput(asset),
+                    ],
                 },
             )
         store.release(asset.id)
         try:
-            event = await pending
-            assert event.agent_principal == principal and not event.is_admin()
-            assert event._execution_active and event.targetless
-            assert event.unified_msg_origin is None
-            assert event.session is event.platform_meta is None
-            assert event.message_str == "[file] report.txt"
-            borrowed = Path(event.get_messages()[0].file)
+            event, request = await pending
+            assert event is None
+            assert "[file] report.txt" in str(request["contexts"])
+            session = service._runs[run_id].run.session
+            assert session.active_turn.input.permissions.principal == principal
+            assert not session.active_turn.input.permissions.is_admin
+            borrowed = Path(session.active_turn.input.content[-1].path)
             assert borrowed.read_bytes() == b"report"
+            # The asset is already released. Rejected steering must not resolve it.
+            assert (
+                await service.handle(
+                    "steer", {"run_id": run_id, "input_message": [ImageInput(asset)]}
+                )
+                is None
+            )
             with pytest.raises(InvalidRequest):
                 await service.handle(
                     "follow_up",
@@ -222,6 +270,6 @@ async def test_disconnecting_releases_independent_turn_and_borrowed_file(
                 )
         finally:
             await service.close()
-        assert not borrowed.exists() and not event._execution_active
+        assert not borrowed.exists() and session.closed
         with pytest.raises(NotFound):
             await service.handle("result", {"run_id": run_id})

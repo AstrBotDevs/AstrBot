@@ -63,7 +63,7 @@ import {
   type UpdateAccountRequest,
   type UpdateRequest,
 } from './generated/openapi-v1';
-import { apiV1Client, httpClient } from './http';
+import { httpClient } from './http';
 
 openApiV1Client.setConfig({
   axios: httpClient,
@@ -341,15 +341,6 @@ function providerTypeToCapabilities(providerType: string): ProviderCapability[] 
     .map((item) => item.trim())
     .filter(Boolean)
     .map((item) => PROVIDER_TYPE_TO_CAPABILITY[item] || (item as ProviderCapability));
-}
-
-function pluginExtensionPath(pluginPath: string): string {
-  return pluginPath
-    .replace(/^\/+/, '')
-    .split('/')
-    .filter(Boolean)
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
 }
 
 export const configProfileApi = {
@@ -1450,46 +1441,6 @@ export const pluginApi = {
       openApiV1.getPluginViewById({
         query: { plugin_id: pluginId, page_name: pageName },
       }) as any,
-    );
-  },
-};
-
-export const pluginExtensionApi = {
-  get<T = any>(pluginPath: string, config?: AxiosRequestConfig) {
-    return apiV1Client.get<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      config,
-    );
-  },
-  post<T = any>(
-    pluginPath: string,
-    data?: unknown,
-    config?: AxiosRequestConfig,
-  ) {
-    return apiV1Client.post<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      data,
-      config,
-    );
-  },
-  put<T = any>(pluginPath: string, data?: unknown, config?: AxiosRequestConfig) {
-    return apiV1Client.put<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      data,
-      config,
-    );
-  },
-  patch<T = any>(pluginPath: string, data?: unknown, config?: AxiosRequestConfig) {
-    return apiV1Client.patch<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      data,
-      config,
-    );
-  },
-  delete<T = any>(pluginPath: string, config?: AxiosRequestConfig) {
-    return apiV1Client.delete<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      config,
     );
   },
 };

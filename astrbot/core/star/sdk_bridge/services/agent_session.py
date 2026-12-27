@@ -17,17 +17,20 @@ from astrbot_plugin.errors import InvalidRequest, NotFound, RateLimited
 from astrbot_plugin.events import UMO, MessageType
 
 from astrbot.core.agent import input as core_input
-from astrbot.core.agent.events import OutputReady
+from astrbot.core.agent.events import OutputReady, TurnResult, TurnStatus
 from astrbot.core.agent.output import InlineMedia, PathMedia, URLMedia
-from astrbot.core.agent.runtime import AgentPermissions, AgentTurn
+from astrbot.core.agent.prompt import PromptSection
+from astrbot.core.agent.runtime import AgentInput, AgentPermissions, AgentTurn
+from astrbot.core.provider.entities import ProviderType
+from astrbot.core.provider.provider import Provider
 
 from ..convert import to_umo_string
 from .assets import _MAX_ASSET_BYTES
 
 if TYPE_CHECKING:
-    from astrbot.core.agent.runtime import InputReceipt, Principal
+    from astrbot.core.agent.runtime import AgentSession, InputReceipt, Principal
     from astrbot.core.agent_service import AgentRun
-    from astrbot.core.astr_agent_runtime.plugin_session import PluginAgentSession
+    from astrbot.core.conversation_mgr import ConversationManager
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.star.context import Context
 
@@ -43,18 +46,53 @@ _MAX_DELTA_CHARS = 512
 
 @dataclass(slots=True)
 class _CreatedAgent:
-    session: PluginAgentSession
+    session: AgentSession
+    plugin_id: str
+    system_prompt: str
+    storage: ConversationManager | None
     files: ExitStack = field(default_factory=ExitStack)
+    history_in_sync: bool = True
 
-    def keep_inputs(
-        self, content: list[core_input.InputComponent], files: ExitStack
-    ) -> None:
-        """Keep borrowed paths only when a queued turn actually uses them."""
-        if not self.session.persistent and any(
-            isinstance(part, core_input.ImageInput | core_input.FileInput) and part.path
-            for part in content
-        ):
-            self.files.enter_context(files.pop_all())
+    async def persist_turn(self, turn: AgentTurn) -> TurnResult:
+        """Settle durable history inside the session queue before the next turn.
+
+        Args:
+            turn: Admitted execution on the plugin's private session.
+
+        Returns:
+            The runtime result after the Host has committed its history.
+        """
+        if not self.history_in_sync:
+            raise RuntimeError(
+                "Agent history could not be saved. Close this Agent and create another."
+            )
+        assert self.storage is not None
+        writer = await self.storage.create_event_writer(
+            self.session.id, plugin_id=self.plugin_id, link_display=False
+        )
+        await writer.start_turn(
+            {"kind": "plugin", "source_id": self.plugin_id}, event_id=turn.id
+        )
+        status = TurnStatus.FAILED
+        try:
+            if self.system_prompt:
+                sections = (PromptSection("instructions", self.system_prompt),)
+                if change := writer.prompt.change(sections, offset=0):
+                    await writer.append(*change)
+            result = await turn.execute()
+            if result.status == TurnStatus.COMPLETED:
+                # The runtime has advanced. Until the journal acknowledges the
+                # same state, no queued turn may build on this private history.
+                self.history_in_sync = False
+                writer.stage_history(await self.session.history(), origin="system")
+            status = result.status
+        except asyncio.CancelledError:
+            status = TurnStatus.CANCELLED
+            raise
+        finally:
+            await writer.finish_turn(status.value)
+        self.history_in_sync = True
+        return result
 
     async def close(self) -> None:
         try:
@@ -88,6 +126,7 @@ class AgentSessionService:
         self._assets = assets
         self._sources = sources
         self._permissions = AgentPermissions(principal=principal)
+        self._plugin_id = principal.id
         self._tools = tools
         self._agents: dict[str, _CreatedAgent] = {}
         self._runs: dict[str, _RunState] = {}
@@ -125,35 +164,56 @@ class AgentSessionService:
         max_steps = payload.get("max_steps", 30)
         if type(max_steps) is not int or max_steps < 1:
             raise InvalidRequest("max_steps must be a positive integer")
-        tools = payload.get("tools")
-        self._tools.resolve_agent_tools(tools)
         async with self._admission:
             if len(self._agents) >= _MAX_AGENTS:
                 raise RateLimited("too many open SDK agents")
-            session = await self._context.agent._create_plugin_session(
-                permissions=self._permissions,
-                provider_id=provider_id,
-                provider_umo=to_umo_string(umo) if umo is not None else None,
-                system_prompt=prompt,
-                tools=lambda: self._tools.resolve_agent_tools(tools),
-                persistent=persistent,
-                max_steps=max_steps,
+            tools = self._tools.resolve_agent_tools(payload.get("tools"))
+            if provider_id is None:
+                provider = (
+                    await self._context.provider_manager.get_using_provider_async(
+                        provider_type=ProviderType.CHAT_COMPLETION,
+                        umo=to_umo_string(umo) if umo is not None else None,
+                    )
+                )
+                if not isinstance(provider, Provider):
+                    raise InvalidRequest("Chat provider is unavailable")
+                provider_id = provider.meta().id
+            session = await self._context.agent.open_session(
+                runtime="astrbot",
+                options={
+                    "provider_id": provider_id,
+                    "system_prompt": prompt,
+                    "tools": tools or [],
+                    "max_steps": max_steps,
+                },
             )
+            storage = self._context.conversation_manager if persistent else None
+            if storage is not None:
+                try:
+                    await storage.db.conversation_store.create(
+                        cid=session.id, plugin_id=self._plugin_id
+                    )
+                except BaseException:
+                    await session.close()
+                    raise
             agent_id = uuid4().hex
-            self._agents[agent_id] = _CreatedAgent(session)
+            self._agents[agent_id] = _CreatedAgent(
+                session, self._plugin_id, prompt, storage
+            )
             return {
                 "agent_id": agent_id,
                 "conversation_id": session.id if persistent else None,
             }
 
     async def _inputs(
-        self, values: Any, files: ExitStack | None = None
+        self, values: Any, files: ExitStack | None = None, *, independent: bool = False
     ) -> list[core_input.InputComponent]:
         """Resolve portable Runner input to validated Core components.
 
         Args:
             values: Decoded SDK input components in presentation order.
             files: Temporary session file lifetime, or None for durable history.
+            independent: Project files as labels without exposing Host paths.
 
         Returns:
             Core components with public URLs or Host-resolved asset paths.
@@ -170,6 +230,22 @@ class AgentSessionService:
                 continue
             if not isinstance(value, sdk.ImageInput | sdk.FileInput):
                 raise InvalidRequest("unknown Agent input component")
+            if independent and isinstance(value, sdk.FileInput):
+                if isinstance(value.source, sdk.AssetRef):
+                    self._assets.validate_reference(value.source)
+                    label = value.text or "attachment"
+                elif isinstance(value.source, str) and value.source.startswith(
+                    ("http://", "https://")
+                ):
+                    label = value.text or value.source
+                else:
+                    raise InvalidRequest(
+                        "Agent files require an AssetRef or HTTP(S) URL"
+                    )
+                content.append({"type": "plain", "text": f"[file] {label}"})
+                continue
+            if independent and value.text:
+                content.append({"type": "plain", "text": value.text})
             item = {"type": "image" if isinstance(value, sdk.ImageInput) else "file"}
             if isinstance(value.source, sdk.AssetRef):
                 item["path"] = str(
@@ -364,23 +440,15 @@ class AgentSessionService:
                 await run.cancel()
                 return None
             if operation == "steer":
+                # Created agents accept queued follow-ups only. Reject before
+                # materializing media that would never enter the conversation.
+                if isinstance(run, AgentTurn):
+                    return None
                 receipts = state.receipts
                 if len(receipts) >= _MAX_STEERING_RECEIPTS:
                     raise RateLimited("too many steering receipts for this turn")
-                if not isinstance(run, AgentTurn):
-                    content = await self._inputs(payload.get("input_message"))
-                    receipt = await run.steer(input_message=content)
-                else:
-                    with ExitStack() as files:
-                        agent = state.agent
-                        assert agent is not None
-                        content = await self._inputs(
-                            payload.get("input_message"),
-                            None if agent.session.persistent else files,
-                        )
-                        receipt = run.steer(agent.session.make_input(content))
-                        if receipt is not None:
-                            agent.keep_inputs(content, files)
+                content = await self._inputs(payload.get("input_message"))
+                receipt = await run.steer(input_message=content)
                 if receipt is None:
                     return None
                 receipt_id = uuid4().hex
@@ -457,9 +525,11 @@ class AgentSessionService:
         # Network reads must not serialize unrelated turns. Transfer ownership of
         # borrowed media only after admission succeeds.
         with ExitStack() as files:
-            temporary = agent is not None and not agent.session.persistent
+            temporary = agent is not None and agent.storage is None
             content = await self._inputs(
-                payload.get("input_message"), files if temporary else None
+                payload.get("input_message"),
+                files if temporary else None,
+                independent=agent is not None,
             )
             async with self._admission:
                 expired = None
@@ -472,9 +542,16 @@ class AgentSessionService:
                         raise RateLimited("too many active SDK Agent turns")
                 if agent is not None:
                     run = await agent.session.run_turn(
-                        agent.session.make_input(content)
+                        AgentInput(permissions=self._permissions, content=content),
+                        dispatch=agent.persist_turn
+                        if agent.storage is not None
+                        else None,
                     )
-                    agent.keep_inputs(content, files)
+                    if temporary and any(
+                        isinstance(item, core_input.ImageInput) and item.path
+                        for item in content
+                    ):
+                        agent.files.enter_context(files.pop_all())
                 elif parent is not None:
                     assert not isinstance(parent.run, AgentTurn)
                     run = await parent.run.follow_up(

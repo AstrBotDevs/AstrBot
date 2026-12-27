@@ -17,7 +17,7 @@ async def generate_conversation_title(
         user_prompt: Prepared text of the current user input.
         prov: Chat provider used to generate the title.
     """
-    from astrbot.core import db_helper
+    from astrbot.core.storage import db_helper
 
     chatui_session_id = event.session_id.split("!")[-1]
     session = await db_helper.get_platform_session_by_id(chatui_session_id)

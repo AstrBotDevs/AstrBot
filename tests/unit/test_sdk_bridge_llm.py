@@ -56,6 +56,14 @@ async def test_llm_and_agent_tools_are_scoped_to_the_plugin(
     assert weather is not foreign_tool
     assert weather.parameters["properties"]["city"]["type"] == "string"
     assert llm_tools.func_list == [foreign_tool, tools.get_tool("public")]
+    named = tools.get_tool("public")
+    named.active = False
+    with pytest.raises(NotFound):
+        await named.handler(None)
+    named.active = True
+    llm_tools.func_list.remove(named)
+    with pytest.raises(NotFound):
+        await named.handler(None)
     with pytest.raises(InvalidRequest, match="duplicate"):
         plugin_tools.resolve_agent_tools([private, private])
     with pytest.raises(InvalidRequest, match="handler_id"):

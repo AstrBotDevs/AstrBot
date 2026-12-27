@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -7,6 +8,8 @@ from astrbot_plugin.errors import InvalidRequest, NotFound
 from astrbot_plugin.tools import ToolDefinition, ToolParam
 
 from astrbot.core.agent.tool import ToolSet
+from astrbot.core.message.interactive_ui import ViewResult
+from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.register import llm_tools
 
 if TYPE_CHECKING:
@@ -53,6 +56,41 @@ def _runner_tool_spec(payload: dict[str, Any]) -> tuple[str, list[dict], str, st
     return definition.name, params, definition.description, handler_id
 
 
+def _runner_callback(
+    handler: Callable, registered: FunctionTool | None = None
+) -> Callable:
+    """Bind a Runner callback to its original registration or a private session.
+
+    Args:
+        handler: Runner stub accepting an optional chat event.
+        registered: Exact published tool, absent for private callbacks.
+
+    Returns:
+        A callback accepting a chat event or a session execution context.
+    """
+
+    async def invoke(event, /, **kwargs):
+        if registered is not None:
+            if llm_tools.get_func(registered.name) is not registered:
+                raise NotFound(f"Unknown or stale tool reference: {registered.name}")
+            if isinstance(event, AstrMessageEvent):
+                return await handler(event, **kwargs)
+            if not registered.active:
+                raise NotFound(f"Inactive plugin tool: {registered.name}")
+
+        # A session context is never an IM event, even inside a chat handler.
+        result = await handler(None, **kwargs)
+        if isinstance(result, ViewResult):
+            return result.text
+        return (
+            result
+            if isinstance(result, str)
+            else json.dumps(result, ensure_ascii=False)
+        )
+
+    return invoke
+
+
 class ToolRegisterService:
     """Own static tools and the current Runner's dynamic tool references."""
 
@@ -94,15 +132,7 @@ class ToolRegisterService:
             raise InvalidRequest(f"Tool name already registered: {name}")
         # add_func() would remove other owners' tools by name.
         tool = llm_tools.spec_to_func(name, params, description, handler)
-        if handler_id is not None:
-            # A running agent may retain a callable even after the Runner has
-            # re-registered a tool with the same name and handler ID.
-            async def invoke(event, **kwargs):
-                if llm_tools.get_func(name) is not tool:
-                    raise NotFound(f"Unknown or stale tool reference: {name}")
-                return await handler(event, **kwargs)
-
-            tool.handler = invoke
+        tool.handler = _runner_callback(handler, tool)
         tool.handler_module_path = self._module_path
         self._owned[name] = (handler_id, tool)
         if handler_id is None or not self._staging:
@@ -160,7 +190,10 @@ class ToolRegisterService:
                     raise InvalidRequest("invalid private tool handler_id")
                 # Private callbacks never consult or modify the global registry.
                 tool = llm_tools.spec_to_func(
-                    name, params, description, self._make_stub(handler_id)
+                    name,
+                    params,
+                    description,
+                    _runner_callback(self._make_stub(handler_id)),
                 )
                 tool.handler_module_path = self._module_path
             else:
@@ -204,6 +237,7 @@ class ToolRegisterService:
                     self.inactive_names.discard(name)
                 else:
                     self.inactive_names.add(name)
+            tool.active = False
             removed.add(id(tool))
             del self._owned[name]
         self._staging = True
@@ -237,6 +271,7 @@ class ToolRegisterService:
             owned = self._owned.get(name)
             if owned is None or owned[0] != handler_id:
                 raise NotFound(f"Unknown or stale tool reference: {name}")
+            owned[1].active = False
             del self._owned[name]
             llm_tools.func_list[:] = [
                 tool for tool in llm_tools.func_list if tool is not owned[1]

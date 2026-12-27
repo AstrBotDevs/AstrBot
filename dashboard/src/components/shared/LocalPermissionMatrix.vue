@@ -180,6 +180,11 @@
     <v-alert v-if="memberHasElevatedAccess" type="warning" variant="tonal" density="compact" class="isolation-alert">
       {{ tm('memberWarning') }}
     </v-alert>
+
+    <v-alert type="info" variant="tonal" density="compact" class="isolation-alert">
+      <div>{{ tm('mcpPluginScopeNotice') }}</div>
+      <div class="mt-2 text-body-2">{{ tm('mcpPluginScopeNoticeAction') }}</div>
+    </v-alert>
   </div>
 </template>
 
