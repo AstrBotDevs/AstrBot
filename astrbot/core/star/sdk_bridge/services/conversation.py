@@ -22,14 +22,15 @@ from astrbot.core.conversation_mgr import ConversationNotFoundError
 from astrbot.core.db.conversation import ConversationConflictError, persistent_messages
 from astrbot.core.db.po import ConversationRevision as CoreRevision
 from astrbot.core.platform.message_session import MessageSession
+from astrbot.core.utils.datetime_utils import to_utc_timestamp
 
 from ..convert import _resolve_part_source, to_umo_string
 from .assets import AssetStore
 
 if TYPE_CHECKING:
     from astrbot.core.conversation_mgr import ConversationManager
-    from astrbot.core.db.po import Conversation as ConversationPO
     from astrbot.core.db.po import ConversationEvent as StoredEvent
+    from astrbot.core.db.po import ConversationRead
     from astrbot.core.star.context import Context
 
 
@@ -52,32 +53,26 @@ _EVENT_FIELDS = {
 }
 
 
-def to_sdk_conversation(
-    conv: ConversationPO, *, include_history: bool = True
-) -> Conversation:
-    """Copy the fields in the public Core conversation snapshot.
+def to_sdk_conversation(conv: ConversationRead) -> Conversation:
+    """Convert a database result to the SDK's conversation metadata.
 
     Args:
-        conv: Core's detached conversation object.
-        include_history: Whether the caller requested the stored messages.
+        conv: Detached metadata and revision from the same database read.
 
     Returns:
-        A snapshot with history set to None when it was not loaded.
+        Public conversation fields with timestamps in Unix seconds.
     """
     return Conversation(
         platform_id=conv.platform_id,
         user_id=conv.user_id,
-        cid=conv.cid,
-        history=conv.history if include_history else None,
+        cid=conv.conversation_id,
         title=conv.title,
         persona_id=conv.persona_id,
-        created_at=conv.created_at,
-        updated_at=conv.updated_at,
+        created_at=int(to_utc_timestamp(conv.created_at) or 0),
+        updated_at=int(to_utc_timestamp(conv.updated_at) or 0),
         token_usage=conv.token_usage,
-        revision=(
-            ConversationRevision(conv.revision.head_seq, conv.revision.leaf_event_id)
-            if conv.revision is not None
-            else None
+        revision=ConversationRevision(
+            conv.revision.head_seq, conv.revision.leaf_event_id
         ),
     )
 
@@ -280,14 +275,17 @@ class ConversationReadService(ConversationServiceBase):
             create = payload.get("create_if_not_exists", False)
             if not isinstance(create, bool):
                 raise InvalidRequest("create_if_not_exists must be a boolean")
-            conv = await self._manager.get_conversation(umo, cid)
+            conv = await self._manager.db.get_conversation_by_id(
+                cid, include_history=False
+            )
             if conv is None and create:
                 if not self._allow_create:
                     raise CapabilityDenied(
                         "creating a conversation requires conversation.write"
                     )
-                conv = await self._manager.get_conversation(
-                    umo, cid, create_if_not_exists=True
+                cid = await self._manager.new_conversation(umo)
+                conv = await self._manager.db.get_conversation_by_id(
+                    cid, include_history=False
                 )
             return (
                 to_sdk_conversation(conv)
@@ -295,18 +293,12 @@ class ConversationReadService(ConversationServiceBase):
                 else None
             )
         if operation == "get_conversations":
-            include_history = payload.get("include_history", False)
-            if not isinstance(include_history, bool):
-                raise InvalidRequest("include_history must be a boolean")
-            convs = await self._manager.get_conversations(
-                umo,
+            convs = await self._manager.db.get_conversations(
+                user_id=umo,
                 platform_id=payload.get("platform_id"),
-                include_history=include_history,
+                include_history=False,
             )
-            return [
-                to_sdk_conversation(conv, include_history=include_history)
-                for conv in convs
-            ]
+            return [to_sdk_conversation(conv) for conv in convs]
         if operation == "get_events":
             return await self._get_events(umo, payload)
         raise NotFound(f"unknown conversation operation: {operation}")

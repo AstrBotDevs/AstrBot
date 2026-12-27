@@ -25,6 +25,7 @@ async def test_bridge_conversation_end_to_end(
     write_sdk_plugin(
         root,
         """
+import json
 from datetime import datetime
 
 from astrbot_plugin import MessageEvent, Star, on
@@ -43,9 +44,8 @@ class TestPlugin(Star):
         assert await conversations.get_curr_conversation_id(umo) == cid
         current = await conversations.get_conversation(umo, cid)
         (summary,) = await conversations.get_conversations()
-        assert summary.cid == cid and summary.history is None
-        (full,) = await conversations.get_conversations(include_history=True)
-        assert full.history == current.history
+        assert current == summary and summary.cid == cid and current.title == "notes"
+        assert not hasattr(current, "history") and not hasattr(summary, "history")
 
         saved = await conversations.append_plugin_event(
             "notes.saved", {"count": 1}, cid=cid
@@ -74,7 +74,8 @@ class TestPlugin(Star):
         assert first.events + rest.events == [
             item for item in earlier.events if item.type == "message.appended"
         ]
-        yield event.plain_result(current.history)
+        messages = [item.payload["message"] for item in first.events + rest.events]
+        yield event.plain_result(json.dumps(messages))
 """,
         capabilities=[{"id": "conversation.read"}, {"id": "conversation.write"}],
     )
@@ -147,24 +148,26 @@ async def test_conversation_event_storage_and_revision(database):
     fork = await reader.handle(
         "get_conversation", {**payload, "conversation_id": fork_id}
     )
-    assert [part["content"] for part in json.loads(fork.history)] == ["hello"]
+    assert fork.cid == fork_id and not hasattr(fork, "history")
+    native_fork = await context.conversation_manager.get_conversation(umo, fork_id)
+    assert [part["content"] for part in json.loads(native_fork.history)] == ["hello"]
 
     await context.conversation_manager.append_message(
         [{"type": "image_url", "image_url": {"url": "/host/existing.png"}}],
         cid=original.cid,
     )
     current = await reader.handle("get_conversation", payload)
-    history = json.loads(current.history)
+    history = (await database.conversation_store.read(original.cid)).messages
     await writer.handle(
         "update_conversation",
         {**payload, "history": history, "expected_revision": current.revision},
     )
-    updated = await reader.handle("get_conversation", payload)
+    updated = await context.conversation_manager.get_conversation(umo, original.cid)
     assert json.loads(updated.history) == history
 
 
 @pytest.mark.asyncio
-async def test_metadata_writes_skip_history(
+async def test_sdk_metadata_skips_history_and_native_reads_keep_it(
     database, monkeypatch, resource_preferences
 ):
     monkeypatch.setattr("astrbot.core.conversation_mgr.sp", resource_preferences)
@@ -179,12 +182,23 @@ async def test_metadata_writes_skip_history(
     cid = record.conversation_id
     payload = {"unified_msg_origin": umo, "conversation_id": cid}
     reader = ConversationReadService(context)
-    original = await reader.handle("get_conversation", payload)
+    native = await context.conversation_manager.get_conversation(umo, cid)
+    (listed,) = await context.conversation_manager.get_conversations(umo)
+    assert json.loads(native.history) == [{"role": "user", "content": "hello"}]
+    assert listed.history == native.history
     project = AsyncMock(wraps=store.project)
     monkeypatch.setattr(store, "project", project)
+    original = await reader.handle("get_conversation", payload)
     (summary,) = await reader.handle("get_conversations", {"unified_msg_origin": umo})
-    assert summary.history is None and summary.revision == original.revision
+    assert original == summary and not hasattr(summary, "history")
+    assert summary.revision.head_seq == native.revision.head_seq
+    assert summary.created_at == native.created_at
+    # A stale Runner cannot opt back into projecting or transferring transcripts.
+    assert await reader.handle(
+        "get_conversations", {"unified_msg_origin": umo, "include_history": True}
+    ) == [summary]
     other = {**payload, "unified_msg_origin": "webchat:FriendMessage:other"}
+    assert await reader.handle("get_conversation", other) is None
     for operation in (
         "switch_conversation",
         "update_conversation",
@@ -203,6 +217,9 @@ async def test_metadata_writes_skip_history(
         "expected_revision": original.revision,
     }
     await writer.handle("update_conversation", update)
+    updated = await reader.handle("get_conversation", payload)
+    assert updated.token_usage == 17 and updated.title == "notes"
+    assert updated.revision.head_seq > original.revision.head_seq
     with pytest.raises(Conflict):
         await writer.handle("update_conversation", update)
     events = await store.events(cid)
@@ -213,6 +230,35 @@ async def test_metadata_writes_skip_history(
     await writer.handle("delete_conversation", payload)
     assert await database.get_main_conversation_owner(cid) is None
     project.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_sdk_create_if_missing_returns_selected_metadata(
+    database, monkeypatch, resource_preferences
+):
+    monkeypatch.setattr("astrbot.core.conversation_mgr.sp", resource_preferences)
+    umo = "webchat:FriendMessage:owner"
+    manager = ConversationManager(database)
+    reader = ConversationReadService(
+        SimpleNamespace(conversation_manager=manager), allow_create=True
+    )
+    payload = {
+        "unified_msg_origin": umo,
+        "conversation_id": "missing",
+        "create_if_not_exists": True,
+    }
+    created = await reader.handle("get_conversation", payload)
+    assert created.cid == await manager.get_curr_conversation_id(umo)
+    assert created.user_id == umo and not hasattr(created, "history")
+    other = "webchat:FriendMessage:other"
+    assert (
+        await reader.handle(
+            "get_conversation",
+            {**payload, "unified_msg_origin": other, "conversation_id": created.cid},
+        )
+        is None
+    )
+    assert await manager.get_curr_conversation_id(other) is None
 
 
 @pytest.mark.asyncio
@@ -364,8 +410,6 @@ async def test_event_reads_validate_scope_and_page_arguments(database):
     ):
         with pytest.raises(NotFound):
             await reader.handle("get_events", {**payload, **inaccessible})
-    with pytest.raises(InvalidRequest):
-        await reader.handle("get_conversations", {**payload, "include_history": "no"})
     for invalid in (
         {"limit": True},
         {"limit": 101},

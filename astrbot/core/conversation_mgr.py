@@ -513,29 +513,25 @@ class ConversationManager:
         self,
         unified_msg_origin: str | None = None,
         platform_id: str | None = None,
-        *,
-        include_history: bool = False,
     ) -> list[Conversation]:
-        """List conversations, skipping message projection by default.
+        """获取对话列表.
 
         Args:
-            unified_msg_origin: Optional session address.
-            platform_id: Optional platform filter.
-            include_history: Include the full history of every conversation.
-
+            unified_msg_origin (str): 统一的消息来源字符串。格式为 platform_name:message_type:session_id，可选
+            platform_id (str): 平台 ID, 可选参数, 用于过滤对话
         Returns:
-            Conversation snapshots with the legacy empty JSON array for
-            unrequested history.
+            conversations (List[Conversation]): 对话对象列表
+
         """
         convs = await self.db.get_conversations(
             user_id=unified_msg_origin,
             platform_id=platform_id,
-            include_history=include_history,
         )
-        return [
-            self.to_legacy_conversation(conv, include_history=include_history)
-            for conv in convs
-        ]
+        convs_res = []
+        for conv in convs:
+            conv_res = self.to_legacy_conversation(conv)
+            convs_res.append(conv_res)
+        return convs_res
 
     async def get_filtered_conversations(
         self,

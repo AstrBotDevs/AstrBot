@@ -386,7 +386,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "astrbot-plugin-sdk", git = "https://github.com/AstrBotDevs/astrbot-plugin-sdk.git?rev=0d563f9e51b4b01c403dc332b286f253f91a023f" },
+    { name = "astrbot-plugin-sdk", git = "https://github.com/AstrBotDevs/astrbot-plugin-sdk.git?rev=17ebb9cfb0b6672a81b8d446b3564868c44077ca" },
     { name = "commitizen", specifier = ">=4.9.1" },
     { name = "pytest", specifier = ">=9.1.0" },
     { name = "pytest-asyncio", specifier = ">=1.1.0" },
@@ -397,7 +397,7 @@ dev = [
 [[package]]
 name = "astrbot-plugin-sdk"
 version = "0.0.1a1"
-source = { git = "https://github.com/AstrBotDevs/astrbot-plugin-sdk.git?rev=0d563f9e51b4b01c403dc332b286f253f91a023f#0d563f9e51b4b01c403dc332b286f253f91a023f" }
+source = { git = "https://github.com/AstrBotDevs/astrbot-plugin-sdk.git?rev=17ebb9cfb0b6672a81b8d446b3564868c44077ca#17ebb9cfb0b6672a81b8d446b3564868c44077ca" }
 dependencies = [
     { name = "packaging" },
     { name = "pyyaml" },

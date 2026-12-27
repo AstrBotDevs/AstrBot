@@ -6,7 +6,7 @@
 
 ## 对话管理器
 
-通过 `self.context.conversations` 创建、读取、更新、切换和删除对话。`Conversation.history` 是包含模型消息的 JSON 字符串。
+通过 `self.context.conversations` 创建、读取、更新、切换和删除对话。进程内插件调用 `get_conversation()` 和 `get_conversations()` 时，返回对象的 `history` 仍是包含模型消息的 JSON 字符串。
 
 `_no_save` 会将消息或内容片段排除在后续模型上下文之外，但不会阻止原文保存。
 
@@ -18,11 +18,11 @@
 > - 将 `update_conversation_title()` 和 `update_conversation_persona_id()` 替换为 `update_conversation(..., title=...)` 和 `update_conversation(..., persona_id=...)`。
 > - 平台历史关联中的 `llm_checkpoint_id` 改用 `turn_id` 和 `context_event_id`。
 
-### 列出对话和读取事件
+### SDK 插件读取对话元数据和事件
 
-`get_conversations()` 默认只读取对话元数据。此时 SDK 插件收到的 `history` 为 `None`，进程内插件收到占位值 `"[]"`。需要所有对话的历史时，传入 `include_history=True`。只需要一条对话的当前上下文时，用 `get_conversation(umo, cid)` 读取完整的 JSON 历史。
+使用 `astrbot-plugin-sdk` 时，`get_conversation(umo, cid)` 和 `get_conversations()` 只返回对话元数据，包括标题、时间戳、token 用量和修订版本。SDK 的 `Conversation` 没有 `history` 字段。
 
-使用 `astrbot-plugin-sdk` 的插件可凭 `conversation.read` 权限分页读取事件。在消息处理器中，下面的代码先读取最近 20 条消息追加事件，再向前翻一页。
+声明 `conversation.read` 权限后，可在消息处理器中用 `get_events()` 分页读取事件。下面的代码先读取最近 20 条消息追加事件，再向前翻一页。
 
 ```py
 chats = self.context.conversations
@@ -87,6 +87,8 @@ event_id = await conversations.append_plugin_event(
 - `create_event_writer(conversation_id, ...)`：创建绑定特定对话修订版本（支持 `expected_revision` / `snapshot` 乐观并发校验）的独立事件写入器，用于原子化追加事件。
 
 ### 获取会话当前的 LLM 对话历史 `get_conversation`
+
+以下示例适用于进程内插件。
 
 ```py
 # AstrBot v4.30.0 之前的导入方式：
