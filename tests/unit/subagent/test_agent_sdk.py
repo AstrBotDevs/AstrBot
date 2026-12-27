@@ -105,6 +105,78 @@ async def test_output_observers_do_not_change_delivery_or_history(sdk, send_to_u
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "model_calls", "turn_sends", "fallback_sends"),
+    [
+        ({}, 2, 0, 1),
+        ({"send_to_user": True}, 1, 1, 0),
+        ({"send_to_user": True, "conversation_id": "missing"}, 1, 0, 1),
+    ],
+    ids=["default", "deliver", "rejected"],
+)
+async def test_only_accepted_delivery_replaces_default_reply(
+    sdk, monkeypatch, options, model_calls, turn_sends, fallback_sends
+):
+    """Let later handlers run and keep fallback unless a turn takes over delivery."""
+    from astrbot.core.pipeline.context import PipelineContext
+    from astrbot.core.pipeline.process_stage.stage import ProcessStage
+    from astrbot.core.pipeline.respond.stage import RespondStage
+    from astrbot.core.pipeline.scheduler import PipelineScheduler
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.star.star import star_map
+    from astrbot.core.star.star_handler import StarHandlerMetadata
+
+    seen = []
+
+    async def submit(event):
+        submission = sdk.context.agent.run_turn(
+            umo=event.unified_msg_origin,
+            input_message=[PlainInput(text="Plugin turn")],
+            **options,
+        )
+        if options.get("conversation_id") == "missing":
+            with pytest.raises(ValueError, match="missing"):
+                await submission
+            return
+        run = await submission
+        assert (await run.result()).text == "Done"
+
+    async def observe(event):
+        seen.append(event)
+
+    monkeypatch.setitem(star_map, __name__, StarMetadata(name="delivery"))
+    event = AstrMessageEvent(
+        sdk.event.message_str,
+        sdk.event.message_obj,
+        sdk.event.platform_meta,
+        sdk.event.session_id,
+    )
+    event.is_at_or_wake_command = True
+    event.send = AsyncMock()
+    event.set_extra(
+        "activated_handlers",
+        [
+            StarHandlerMetadata.create(EventType.AdapterMessageEvent, handler)
+            for handler in (submit, observe)
+        ],
+    )
+    ctx = PipelineContext(
+        sdk.config, sdk.context._star_manager, "test", agent_runtimes=sdk.runtimes
+    )
+    scheduler = PipelineScheduler(ctx)
+    scheduler.stages = [ProcessStage(), RespondStage()]
+    for stage in scheduler.stages:
+        await stage.initialize(ctx)
+    await scheduler.execute(event)
+
+    assert seen == [event]
+    assert not event.is_stopped()
+    assert sdk.provider.text_chat.await_count == model_calls
+    assert sdk.platform_send.await_count == turn_sends
+    assert event.send.await_count == fallback_sends
+
+
+@pytest.mark.asyncio
 async def test_follow_up_queues_and_retains_conversation_and_output_policy(sdk):
     """Bind follow-ups to their original conversation and read newly saved history."""
     entered, release = asyncio.Queue(), asyncio.Event()

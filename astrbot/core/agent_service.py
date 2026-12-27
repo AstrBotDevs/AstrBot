@@ -677,7 +677,7 @@ class AgentService:
         *,
         umo: str,
         input_message: Sequence[InputComponent],
-        send_to_user: bool = True,
+        send_to_user: bool = False,
         source_event: AstrMessageEvent | None = None,
         conversation_id: str | None = None,
         metadata: dict[str, JsonValue] | None = None,
@@ -688,10 +688,11 @@ class AgentService:
         Args:
             umo: Target conversation source, including existing isolation.
             input_message: Portable plain, image and file content.
-            send_to_user: Automatically present runtime output and allow native
-                send_message_to_user delivery. False exposes prepared messages
-                through output.ready events instead. Explicit plugin sends are
-                unaffected. History is saved regardless of this setting.
+            send_to_user: By default, collect prepared messages via output.ready
+                without automatic delivery. True lets Core deliver replies and
+                native tool messages. Once submitted, an auto-delivered turn
+                skips the active source event's default LLM reply while other
+                handlers can still run. Both modes save conversation history.
             source_event: Caller identity; defaults to the active same-UMO event.
             conversation_id: ID of the existing conversation to run in. Omit it
                 to use the current conversation for `umo`.
@@ -806,6 +807,10 @@ class AgentService:
             run._task.cancel()
             await asyncio.gather(run._task, return_exceptions=True)
             raise
+        if send_to_user and source_event is not None and source_event._execution_active:
+            # Delivery uses a separate wakeup event. Suppress only the source
+            # event's fallback reply once the turn has been accepted.
+            source_event.should_call_llm(True)
         return run
 
     async def _execute(self, run: AgentRun, session_id: str | None) -> TurnResult:

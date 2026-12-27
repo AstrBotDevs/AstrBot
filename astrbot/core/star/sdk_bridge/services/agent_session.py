@@ -496,7 +496,7 @@ class AgentSessionService:
         return await self._context.agent._run_turn(
             umo=target,
             input_message=content,
-            send_to_user=True if delivery is None else delivery,
+            send_to_user=delivery is True,
             source_event=source,
             conversation_id=payload.get("session_id"),
             metadata=metadata,
