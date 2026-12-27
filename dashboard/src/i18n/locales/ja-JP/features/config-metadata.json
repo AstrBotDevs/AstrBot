@@ -458,6 +458,20 @@
       "local_permissions": {
         "role": "ユーザー区分",
         "execution": "コード実行を許可",
+        "shellCommands": "シェルコマンドの制限",
+        "shellEdit": "編集",
+        "shellTitle": "{role} · シェルの{mode}",
+        "shellFallback": "{role}のシェルコマンド制限の設定が無効なため、既定の拒否リストを使用しています。",
+        "invalidInactiveList": "{role}の未使用のシェル{mode}の形式が無効です。保存する前に編集してください。",
+        "shellModes": {
+          "blocklist": "拒否リスト",
+          "allowlist": "許可リスト",
+          "none": "制限なし"
+        },
+        "shellHints": {
+          "blocklist": "大文字と小文字を区別せず、登録した文字列を含むコマンドを拒否します。空の場合は制限しません。",
+          "allowlist": "大文字と小文字を区別し、完全に一致するコマンドのみ許可します。空の場合はすべてのシェルコマンドを拒否します。"
+        },
         "network": "実行環境のネットワーク接続を許可",
         "filesystem": "ファイルアクセス範囲",
         "scopes": {

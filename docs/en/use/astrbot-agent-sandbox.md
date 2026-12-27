@@ -30,6 +30,12 @@ Permissions are configured separately for members and administrators in the matr
 
 Enabling **Execute code** gives the Agent the `astrbot_execute_shell` and `astrbot_execute_python` tools to execute Shell commands and Python code in the local environment.
 
+Under **Shell commands**, select **Blocklist** or **Allowlist** for each role, click **Edit**, then confirm and save the profile. The lists are stored separately. The default blocklist matches text patterns without regard to case. An empty blocklist blocks nothing. The allowlist requires an exact, case-sensitive match of the entire command line. An empty allowlist blocks everything. Select **Unrestricted** to turn off filtering.
+
+If the mode or active list is invalid, AstrBot identifies the affected role and uses the default blocklist. If an inactive list is invalid, click **Edit** in the warning to correct it without switching modes, then save the profile.
+
+This check helps prevent mistakes when starting local shell commands. It does not cover Python, actions inside scripts, or input to existing sessions. Use a restricted workspace or an external sandbox for isolation.
+
 Enabling **Allow network during execution** permits network access during Shell/Python execution. Otherwise, network access during execution is restricted.
 
 > [!TIP]
