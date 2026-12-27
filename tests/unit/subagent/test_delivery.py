@@ -55,6 +55,8 @@ async def test_result_steers_only_the_direct_parent_and_commits_after_receipt(
     agent = await env.service.spawn(
         env.root, [{"type": "plain", "text": "Finished"}], runtime="memory"
     )
+    # A child must finish independently of its parent acknowledging delivery.
+    await asyncio.wait_for(env.service._workers[agent["agent_id"]], 5)
     await asyncio.wait_for(submitted.wait(), 1)
     assert agent["agent_id"] not in env.service._workers
     record = env.store.get(agent["agent_id"], env.scope)
@@ -96,6 +98,8 @@ async def test_unconsumed_steering_queues_results_for_the_same_parent(
     agent = await env.service.spawn(
         env.root, [{"type": "plain", "text": "Result body"}], runtime="memory"
     )
+    # A child must finish independently of its parent acknowledging delivery.
+    await asyncio.wait_for(env.service._workers[agent["agent_id"]], 5)
     await asyncio.wait_for(attempted.wait(), 1)
     assert agent["agent_id"] not in env.service._workers
     assert env.context.get_event_queue().empty()
