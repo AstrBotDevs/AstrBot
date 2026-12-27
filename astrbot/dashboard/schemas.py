@@ -324,6 +324,13 @@ class KnowledgeBaseUrlImportRequest(OpenModel):
     max_retries: int | None = None
 
 
+class KnowledgeChunkUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: str
+    content: str
+
+
 class KnowledgeBaseRetrieveRequest(OpenModel):
     query: str | None = None
     top_k: int | None = None
