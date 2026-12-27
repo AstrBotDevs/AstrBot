@@ -3,6 +3,9 @@ from __future__ import annotations
 import asyncio
 import traceback
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from apscheduler.triggers.date import DateTrigger
 
 from astrbot.core import logger
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
@@ -41,8 +44,27 @@ class CronService:
 
         payload = data.get("payload") or {}
         data["note"] = payload.get("note") or data.get("description") or ""
-        data["run_at"] = payload.get("run_at")
+        run_at = payload.get("run_at")
         data["run_once"] = data.get("run_once", False)
+        if data["run_once"] and isinstance(run_at, str):
+            try:
+                deadline = datetime.fromisoformat(run_at)
+                if deadline.tzinfo is None:
+                    # Match the scheduler before the browser applies its own timezone.
+                    name = data.get("timezone")
+                    try:
+                        zone = ZoneInfo(name) if name else None
+                    except (ZoneInfoNotFoundError, ValueError, OSError):
+                        zone = None
+                    if zone is not None:
+                        deadline = deadline.replace(tzinfo=zone)
+                    else:
+                        deadline = DateTrigger(run_date=deadline).run_date
+                    run_at = deadline.isoformat()
+            except (ValueError, OSError, OverflowError):
+                # Keep legacy jobs with unsupported dates editable.
+                pass
+        data["run_at"] = run_at
         data.pop("status", None)
         return data
 

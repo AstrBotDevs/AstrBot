@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from astrbot.core.db.po import CronJob
 from astrbot.dashboard.services.cron_service import CronService
 
 
@@ -98,3 +99,28 @@ async def test_create_job_resolves_default_timezone(
         config_manager.get_conf.assert_called_once_with(session or None)
     else:
         config_manager.get_conf.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("timezone", "run_at", "expected"),
+    [
+        ("Asia/Shanghai", "2099-01-02T09:00:00", "2099-01-02T09:00:00+08:00"),
+        ("Asia/Shanghai", "2099-01-02T01:00:00+00:00", "2099-01-02T01:00:00+00:00"),
+        # A timestamp round trip for distant dates can fail on Windows.
+        ("America/New_York", "4000-01-02T09:00:00", "4000-01-02T09:00:00-05:00"),
+    ],
+)
+def test_one_shot_run_at_includes_the_job_offset(
+    timezone: str, run_at: str, expected: str
+) -> None:
+    """The browser must see the same instant as the scheduler."""
+    job = CronJob(
+        name="Reminder",
+        job_type="active_agent",
+        run_once=True,
+        timezone=timezone,
+        payload={"run_at": run_at},
+    )
+
+    assert CronService.serialize_job(job)["run_at"] == expected
+    assert job.payload["run_at"] == run_at
