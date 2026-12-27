@@ -46,10 +46,10 @@ from astrbot_plugin.message_components import Record
 class TestPlugin(Star):
     @on.command("speech")
     async def speech(self, event: MessageEvent):
-        asset = await self.context.llm.synthesize("hello")
-        transcript = await self.context.llm.transcribe(asset)
+        asset = await self.context.models.synthesize("hello")
+        transcript = await self.context.models.transcribe(asset)
         assert transcript.text == "heard"
-        response = await self.context.llm.embed((transcript.text, "second"))
+        response = await self.context.models.embed((transcript.text, "second"))
         assert response.embeddings == ((0.1, 0.2), (0.3, 0.4))
         yield event.chain_result(Record(source=asset))
 """,

@@ -17,6 +17,7 @@ from astrbot_plugin.llm import (
 
 from astrbot.core.agent.delta_buffer import (
     DEFAULT_BATCHING,
+    Batching,
     DeltaBuffer,
     validate_batching,
 )
@@ -25,6 +26,8 @@ from astrbot.core.utils.llm_metadata import LLM_METADATAS
 from ..convert import to_core_context_message, to_umo_string
 
 if TYPE_CHECKING:
+    from astrbot.core.provider.entities import LLMResponse
+    from astrbot.core.provider.provider import Provider
     from astrbot.core.star.context import Context
 
     from .tools import ToolRegisterService
@@ -154,56 +157,49 @@ class LLMGenerateService:
                     _to_provider_info(provider) for provider in getattr(manager, insts)
                 ],
             }
-        if operation == "generate":
-            tools = self._tools.resolve(payload.get("tools"))
-            kwargs = await _text_chat_kwargs(
-                payload,
-                resolve_asset=self._store.resolve_input if self._store else None,
-            )
-            if tools is not None:
-                kwargs["func_tool"] = tools
-            provider = await self._resolve_chat_provider(payload)
-            response = await provider.text_chat(**kwargs)
-            return {
-                "response": ChatResponse(
-                    content=response.completion_text or "",
-                    reasoning_content=response.reasoning_content or None,
-                    tool_calls=tuple(
-                        ChatToolCall(
-                            id=call_id,
-                            name=name,
-                            arguments=arguments,
-                            extra_content=response.tools_call_extra_content.get(
-                                call_id
-                            ),
-                        )
-                        for call_id, name, arguments in zip(
-                            response.tools_call_ids,
-                            response.tools_call_name,
-                            response.tools_call_args,
-                            strict=True,
-                        )
-                    ),
-                ),
-            }
-        if operation == "generate_stream":
-            return self._stream(payload)
-        raise NotFound(f"unknown llm operation: {operation}")
+        if operation not in ("generate", "generate_stream"):
+            raise NotFound(f"unknown llm operation: {operation}")
 
-    async def _stream(self, payload: dict[str, Any]) -> AsyncIterator[ChatChunk]:
-        """Yield chat chunks from the provider's streaming completion."""
-        try:
-            batching = validate_batching(payload.get("batching", DEFAULT_BATCHING))
-        except ValueError as exc:
-            raise InvalidRequest(str(exc)) from exc
-        buffer = DeltaBuffer(batching)
-        provider = await self._resolve_chat_provider(payload)
-        stream = provider.text_chat_stream(
-            **await _text_chat_kwargs(
-                payload,
-                resolve_asset=self._store.resolve_input if self._store else None,
-            ),
+        tools = self._tools.resolve(payload.get("tools"))
+        kwargs = await _text_chat_kwargs(
+            payload,
+            resolve_asset=self._store.resolve_input if self._store else None,
         )
+        if tools is not None:
+            kwargs["func_tool"] = tools
+        provider = await self._resolve_chat_provider(payload)
+        if operation == "generate_stream":
+            try:
+                batching = validate_batching(payload.get("batching", DEFAULT_BATCHING))
+            except ValueError as exc:
+                raise InvalidRequest(str(exc)) from exc
+            return self._stream(provider, kwargs, batching)
+
+        response = await provider.text_chat(**kwargs)
+        return {
+            "response": ChatResponse(
+                content=response.completion_text or "",
+                reasoning_content=response.reasoning_content or None,
+                tool_calls=_chat_tool_calls(response),
+            ),
+        }
+
+    @staticmethod
+    async def _stream(
+        provider: Provider, kwargs: dict[str, Any], batching: Batching
+    ) -> AsyncIterator[ChatChunk]:
+        """Stream deltas followed by any complete tool calls.
+
+        Args:
+            provider: Chat provider selected for this request.
+            kwargs: Provider inputs including any authorized tools.
+            batching: Profile for coalescing adjacent text and reasoning.
+
+        Yields:
+            Ordered chat increments with tool calls in a separate final chunk.
+        """
+        buffer = DeltaBuffer(batching)
+        stream = provider.text_chat_stream(**kwargs)
         if inspect.isawaitable(stream):
             stream = await stream
         iterator = aiter(stream)
@@ -215,10 +211,11 @@ class LLMGenerateService:
             resume.clear()
             ready.put_nowait(ChatChunk("", text) if reasoning else ChatChunk(text))
 
-        async def produce() -> None:
+        async def produce() -> tuple[ChatToolCall, ...]:
             # Keep the provider in one task, including its async context managers.
             # A timer can deliver the pending tail during a slow upstream read.
             sent_text = sent_reasoning = False
+            calls: tuple[ChatToolCall, ...] = ()
             try:
                 async for response in iterator:
                     text = response.completion_text
@@ -227,6 +224,8 @@ class LLMGenerateService:
                         sent_text |= bool(text)
                         sent_reasoning |= bool(reasoning)
                     else:
+                        # Tool names in live deltas can be previews without arguments.
+                        calls = _chat_tool_calls(response)
                         # Providers normally finish with an aggregate response.
                         # Keep channels supplied only in that final response.
                         if sent_text:
@@ -239,6 +238,7 @@ class LLMGenerateService:
                         buffer.push(text, publish, reasoning=False)
                     # Let the RPC window control demand, including the first ACK.
                     await resume.wait()
+                return calls
             finally:
                 buffer.finish()
                 ready.put_nowait(None)
@@ -251,7 +251,9 @@ class LLMGenerateService:
                 yield chunk
                 if ready.empty():
                     resume.set()
-            await producer
+            # The producer flushes pending text before closing the queue.
+            if calls := await producer:
+                yield ChatChunk(delta="", tool_calls=calls)
         finally:
             if not producer.done():
                 producer.cancel()
@@ -267,6 +269,35 @@ class LLMGenerateService:
         if provider is None:
             raise NotFound("no chat provider available")
         return provider
+
+
+def _chat_tool_calls(response: LLMResponse) -> tuple[ChatToolCall, ...]:
+    """Convert the provider's final calls without exposing partial arguments.
+
+    Args:
+        response: Aggregated provider response for a completion.
+
+    Returns:
+        Complete calls in provider order. A truncated response or a failed
+        argument parse can leave placeholder arguments in the provider result.
+    """
+    if response.is_truncated:
+        return ()
+    return tuple(
+        ChatToolCall(
+            id=call_id,
+            name=name,
+            arguments=arguments,
+            extra_content=response.tools_call_extra_content.get(call_id),
+        )
+        for call_id, name, arguments in zip(
+            response.tools_call_ids,
+            response.tools_call_name,
+            response.tools_call_args,
+            strict=True,
+        )
+        if call_id not in response.tools_call_errors
+    )
 
 
 def _parse_kind(

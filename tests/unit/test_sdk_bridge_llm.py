@@ -34,13 +34,6 @@ async def test_llm_and_agent_tools_are_scoped_to_the_plugin(
         handler_module_path="other.plugin",
     )
     monkeypatch.setattr(llm_tools, "func_list", [foreign_tool])
-    payload = {"umo": to_sdk_event(core_event()).umo, "tools": ["foreign"]}
-    with pytest.raises(NotFound, match="active plugin tool not found"):
-        await LLMGenerateService(mock_context, plugin_tools).handle("generate", payload)
-    with pytest.raises(NotFound, match="active plugin tool not found"):
-        plugin_tools.resolve_agent_tools(payload["tools"])
-    mock_provider.text_chat.assert_not_awaited()
-
     # A private callback can have the same name without sharing the global callable.
     plugin_tools.register("public", [], "Public", lambda: None)
     private = {
@@ -58,6 +51,17 @@ async def test_llm_and_agent_tools_are_scoped_to_the_plugin(
     assert llm_tools.func_list == [foreign_tool, tools.get_tool("public")]
     named = tools.get_tool("public")
     named.active = False
+    service = LLMGenerateService(mock_context, plugin_tools)
+    for name in ("foreign", "public"):
+        payload = {"umo": to_sdk_event(core_event()).umo, "tools": [name]}
+        with pytest.raises(NotFound, match="active plugin tool not found"):
+            await service.handle("generate", payload)
+        with pytest.raises(NotFound, match="active plugin tool not found"):
+            await service.handle("generate_stream", payload)
+        with pytest.raises(NotFound, match="active plugin tool not found"):
+            plugin_tools.resolve_agent_tools(payload["tools"])
+    mock_provider.text_chat.assert_not_awaited()
+    mock_provider.text_chat_stream.assert_not_called()
     with pytest.raises(NotFound):
         await named.handler(None)
     named.active = True
@@ -132,6 +136,40 @@ async def test_stream_coalesces_live_channels_and_skips_final_replay(
 
 
 @pytest.mark.asyncio
+async def test_chat_omits_incomplete_tool_arguments(
+    monkeypatch, mock_context, mock_provider, plugin_tools
+):
+    """A parse error can leave an empty argument object that looks executable."""
+    monkeypatch.setattr(llm_tools, "func_list", [])
+    plugin_tools.register("weather", [], "Forecast", lambda: None)
+    service = LLMGenerateService(mock_context, plugin_tools)
+    payload = {"tools": ["weather"]}
+    response = LLMResponse(
+        role="tool",
+        tools_call_ids=["a", "b", "c"],
+        tools_call_name=["weather"] * 3,
+        tools_call_args=[{}, {}, {}],
+        tools_call_errors={"b": "invalid JSON"},
+    )
+    mock_provider.text_chat.return_value = response
+    result = await service.handle("generate", payload)
+    assert [call.id for call in result["response"].tool_calls] == ["a", "c"]
+
+    async def provider_stream(**kwargs):
+        yield response
+
+    mock_provider.text_chat_stream = provider_stream
+    stream = await service.handle("generate_stream", payload)
+    assert [chunk.tool_calls async for chunk in stream] == [
+        result["response"].tool_calls
+    ]
+
+    response.finish_reason = "length"
+    stream = await service.handle("generate_stream", payload)
+    assert [chunk async for chunk in stream] == []
+
+
+@pytest.mark.asyncio
 async def test_bridge_llm_end_to_end(
     tmp_path, mock_context, mock_provider, monkeypatch
 ):
@@ -155,19 +193,31 @@ async def test_bridge_llm_end_to_end(
             get_dim=lambda: 768,
         )
     ]
-    mock_provider.text_chat.return_value = LLMResponse(
-        role="tool",
-        tools_call_ids=["call-1"],
-        tools_call_name=["sdk_test_weather"],
-        tools_call_args=[{"city": "Shanghai"}],
-        tools_call_extra_content={"call-1": {"google": {"thought_signature": "c2ln"}}},
-    )
+    call = {
+        "tools_call_ids": ["call-1"],
+        "tools_call_name": ["sdk_test_weather"],
+        "tools_call_args": [{"city": "Shanghai"}],
+        "tools_call_extra_content": {
+            "call-1": {"google": {"thought_signature": "c2ln"}}
+        },
+    }
+    mock_provider.text_chat.return_value = LLMResponse(role="tool", **call)
 
     async def stream(**kwargs):
+        assert kwargs["func_tool"].names() == ["sdk_test_weather"]
+        if len(kwargs["contexts"]) == 1:
+            yield LLMResponse(role="tool", **call)
+            return
         url = kwargs["contexts"][0]["content"][0]["image_url"]["url"]
         assert Path(url).read_bytes() == b"frame"
-        for piece in ("hel", "lo"):
-            yield LLMResponse(role="assistant", completion_text=piece)
+        yield LLMResponse(role="assistant", is_chunk=True, completion_text="hel")
+        yield LLMResponse(
+            role="assistant",
+            is_chunk=True,
+            completion_text="lo",
+            tools_call_name=["sdk_test_weather"],
+        )
+        yield LLMResponse(role="tool", completion_text="hello", **call)
 
     mock_provider.text_chat_stream = stream
     root = tmp_path / "llm_bridge_e2e"
@@ -181,22 +231,31 @@ from astrbot_plugin.llm import ProviderKind
 class TestPlugin(Star):
     @on.tool("sdk_test_weather", description="Get the weather for a city")
     async def weather(self, city: str):
-        raise AssertionError("generate executed the tool")
+        raise AssertionError("chat executed the tool")
 
     @on.command("ask")
     async def ask(self, event: MessageEvent):
-        chat = await self.context.llm.current_provider(ProviderKind.CHAT)
+        chat = await self.context.models.current_provider(ProviderKind.CHAT)
         assert chat.modalities == ("image", "tool_use")
         assert (chat.max_context_tokens, chat.max_output_tokens) == (4096, 1024)
         assert chat.dimension is None
-        [embed] = await self.context.llm.list_providers(ProviderKind.EMBEDDING)
+        [embed] = await self.context.models.list_providers(ProviderKind.EMBEDDING)
         assert embed.dimension == 768 and embed.modalities == ()
-        response = await self.context.llm.generate("weather?", tools=("sdk_test_weather",))
+        tools = ("sdk_test_weather",)
+        response = await self.context.models.chat("weather?", tools=tools)
         [call] = response.tool_calls
         assert call.extra_content == {"google": {"thought_signature": "c2ln"}}
         image = Message("user", (ImagePart(event.message.chain[0].source),))
-        chunks = [chunk.delta async for chunk in self.context.llm.stream("hello", messages=(image,))]
-        yield event.plain_result(f"{call.id}:{call.name}:{call.arguments['city']}:{'|'.join(chunks)}")
+        stream = await self.context.models.chat(
+            "hello", messages=(image,), tools=tools, streaming=True,
+        )
+        *chunks, final = [chunk async for chunk in stream]
+        assert not any(chunk.tool_calls for chunk in chunks)
+        assert final.tool_calls == response.tool_calls and not final.delta
+        only = await self.context.models.chat("weather?", tools=tools, streaming=True)
+        assert [chunk async for chunk in only] == [final]
+        text = "|".join(chunk.delta for chunk in chunks)
+        yield event.plain_result(f"{call.id}:{call.name}:{call.arguments['city']}:{text}")
 """,
         capabilities=[{"id": "llm.generate"}, {"id": "llm.tool.register"}],
     )
