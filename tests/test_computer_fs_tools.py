@@ -66,7 +66,7 @@ def _make_sandbox_context(
         send=AsyncMock(),
     )
     astr_ctx = SimpleNamespace(
-        context=config_holder, event=event, send_to_user=True, _output_turn=None
+        context=config_holder, event=event, send_to_user=True, _output_chat=None
     )
     return ContextWrapper(context=astr_ctx)
 

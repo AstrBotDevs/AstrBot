@@ -14,8 +14,6 @@ from astrbot.core.provider.capabilities import supports_modality as supports_mod
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.context import Context
 
-from .config import MainAgentBuildConfig
-
 BLOCKED = {"dGZid2h2d3IuY2xvdWQuc2VhbG9zLmlv", "a291cmljaGF0"}
 
 decoded_blocked = [base64.b64decode(b).decode("utf-8") for b in BLOCKED]
@@ -66,42 +64,6 @@ async def select_chat_provider(
         logger.error("Error occurred while selecting provider: %s", exc)
         set_llm_error_message(event, "requestFailed", detail=str(exc))
         return None
-
-
-async def resolve_compression_provider(
-    config: MainAgentBuildConfig,
-    plugin_context: Context,
-    event: AstrMessageEvent | None = None,
-) -> Provider | None:
-    """Resolve the provider used for context compression.
-
-    Args:
-        config: Main agent build configuration.
-        plugin_context: Plugin context used to resolve providers.
-        event: Optional event used for session-specific fallback selection.
-
-    Returns:
-        Compression provider, or None if compression is disabled or unavailable.
-    """
-    if config.context_limit_reached_strategy != "llm_compress":
-        return None
-    if config.llm_compress_provider_id:
-        provider = plugin_context.get_provider_by_id(config.llm_compress_provider_id)
-        if provider and isinstance(provider, Provider):
-            return provider
-        logger.warning(
-            "Configured compression provider %s is unavailable.",
-            config.llm_compress_provider_id,
-        )
-    # fallback: use current chat provider for this session
-    if event:
-        try:
-            return await plugin_context.get_using_provider_async(
-                umo=event.unified_msg_origin
-            )
-        except ValueError:
-            pass
-    return None
 
 
 def resolve_fallback_providers(

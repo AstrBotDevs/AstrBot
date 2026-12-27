@@ -13,7 +13,7 @@ export interface Session {
     created_at: string;
 }
 
-export function useSessions(chatboxMode: boolean = false) {
+export function useSessions() {
     const router = useRouter();
     const sessions = ref<Session[]>([]);
     const sessionsPagination = reactive({
@@ -63,12 +63,9 @@ export function useSessions(chatboxMode: boolean = false) {
                     break;
                 }
             }
-        } catch (err: any) {
+        } catch (err) {
             if (requestId !== sessionsRequestId) return;
             sessionsPagination.error = true;
-            if (err.response?.status === 401) {
-                router.push('/auth/login?redirect=/chatbox');
-            }
             console.error(err);
         } finally {
             if (requestId === sessionsRequestId) sessionsPagination.loading = false;
@@ -94,8 +91,7 @@ export function useSessions(chatboxMode: boolean = false) {
             }
 
             // 更新 URL
-            const basePath = chatboxMode ? '/chatbox' : '/chat';
-            router.push(`${basePath}/${sessionId}`);
+            router.push(`/chat/${sessionId}`);
 
             // 确保新创建的会话被选中高亮
             selectedSessions.value = [sessionId];
@@ -222,8 +218,7 @@ export function useSessions(chatboxMode: boolean = false) {
         currSessionId.value = '';
         selectedSessions.value = [];
         
-        const basePath = chatboxMode ? '/chatbox' : '/chat';
-        const navigation = router.push(basePath);
+        const navigation = router.push('/chat');
         
         if (closeMobileSidebar) {
             closeMobileSidebar();

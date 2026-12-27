@@ -6,10 +6,10 @@ import os
 import re
 import shlex
 import shutil
-import tempfile
 import uuid
 import zipfile
 from collections import Counter
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -17,18 +17,27 @@ from urllib.parse import quote
 
 import yaml
 
-from astrbot.core import logger, sp
+from astrbot.core import logger
 from astrbot.core.resource_settings import (
     LEGACY_SKILLS_KEY,
     SETTINGS_SCOPE,
     ResourceRef,
+)
+from astrbot.core.storage import sp
+from astrbot.core.utils.archive import (
+    is_safe_path_component,
+    normalize_zip_entry,
+    path_lock,
+    replace_dir_with_rollback,
+    safe_extract_zip,
+    staging_dir,
 )
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_builtin_plugin_path,
     get_astrbot_data_path,
     get_astrbot_plugin_path,
     get_astrbot_skills_path,
-    get_astrbot_temp_path,
+    get_astrbot_temp_path,  # noqa: F401
 )
 
 SKILLS_CONFIG_FILENAME = "skills.json"
@@ -109,7 +118,7 @@ def _is_ignored_zip_entry(name: str) -> bool:
     parts = PurePosixPath(name).parts
     if not parts:
         return True
-    return parts[0] == "__MACOSX"
+    return parts[0] == "__MACOSX" or parts[-1] == ".DS_Store"
 
 
 def _normalize_skill_markdown_path(
@@ -920,165 +929,161 @@ class SkillManager:
         if not zipfile.is_zipfile(zip_path):
             raise ValueError("Uploaded file is not a valid zip archive.")
 
-        installed_skills = []
+        def _is_valid_name(name: str | None) -> bool:
+            return bool(
+                name and _SKILL_NAME_RE.fullmatch(name) and is_safe_path_component(name)
+            )
+
+        archive_skill_name = (
+            _normalize_skill_name(skill_name_hint)
+            if skill_name_hint is not None
+            else None
+        )
+        if archive_skill_name and not _is_valid_name(archive_skill_name):
+            raise ValueError("Invalid skill name.")
 
         with zipfile.ZipFile(zip_path) as zf:
-            names = [
-                name
-                for name in (entry.replace("\\", "/") for entry in zf.namelist())
-                if name and not _is_ignored_zip_entry(name)
+            file_names = [
+                norm
+                for member in zf.infolist()
+                if (norm := normalize_zip_entry(member))
+                and not _is_ignored_zip_entry(norm)
+                and not (member.is_dir() or member.filename.endswith(("/", "\\")))
             ]
-            file_names = [name for name in names if name and not name.endswith("/")]
+
             if not file_names:
                 raise ValueError("Zip archive is empty.")
 
-            has_root_skill_md = any(
-                len(parts := PurePosixPath(name).parts) == 1
-                and parts[0] in {"SKILL.md", "skill.md"}
-                for name in file_names
-            )
-            root_mode = has_root_skill_md
+            file_name_set = set(file_names)
+            root_mode = "SKILL.md" in file_name_set or "skill.md" in file_name_set
+            skills_root = Path(self.skills_root)
 
-            archive_skill_name = None
-            if skill_name_hint is not None:
-                archive_skill_name = _normalize_skill_name(skill_name_hint)
-                if archive_skill_name and (
-                    archive_skill_name in {".", ".."}
-                    or not _SKILL_NAME_RE.fullmatch(archive_skill_name)
-                ):
-                    raise ValueError("Invalid skill name.")
+            with (
+                path_lock(skills_root),
+                staging_dir(skills_root, ".skill-stage-", backup_name="backups") as (
+                    staging_root,
+                    backups_dir,
+                ),
+            ):
+                payload_dir = staging_root / "payload"
+                safe_extract_zip(
+                    zf,
+                    payload_dir,
+                    entry_filter=lambda name: not _is_ignored_zip_entry(name),
+                )
 
-            for name in names:
-                if not name:
-                    continue
-                if name.startswith("/") or re.match(r"^[A-Za-z]:", name):
-                    raise ValueError("Zip archive contains absolute paths.")
-                parts = PurePosixPath(name).parts
-                if ".." in parts:
-                    raise ValueError("Zip archive contains invalid relative paths.")
-
-            if not root_mode and not overwrite:
-                top_dirs = {PurePosixPath(n).parts[0] for n in file_names if n.strip()}
-                conflict_dirs: list[str] = []
-                for src_dir_name in top_dirs:
-                    if (
-                        f"{src_dir_name}/SKILL.md" not in file_names
-                        and f"{src_dir_name}/skill.md" not in file_names
-                    ):
-                        continue
-
-                    candidate_name = _normalize_skill_name(src_dir_name)
-                    if (
-                        not candidate_name
-                        or candidate_name in {".", ".."}
-                        or not _SKILL_NAME_RE.fullmatch(candidate_name)
-                    ):
-                        continue
-
-                    if archive_skill_name and len(top_dirs) == 1:
-                        target_name = archive_skill_name
-                    else:
-                        target_name = candidate_name
-
-                    dest_dir = Path(self.skills_root) / target_name
-                    if dest_dir.exists():
-                        conflict_dirs.append(str(dest_dir))
-
-                if conflict_dirs:
-                    raise FileExistsError(
-                        "One or more skills from the archive already exist and "
-                        "overwrite=False. No skills were installed. Conflicting "
-                        f"paths: {', '.join(conflict_dirs)}"
-                    )
-
-            with tempfile.TemporaryDirectory(dir=get_astrbot_temp_path()) as tmp_dir:
-                for member in zf.infolist():
-                    member_name = member.filename.replace("\\", "/")
-                    if not member_name or _is_ignored_zip_entry(member_name):
-                        continue
-                    zf.extract(member, tmp_dir)
-
+                plan: list[tuple[Path, str, Path]] = []
                 if root_mode:
-                    archive_hint = _normalize_skill_name(
+                    skill_name = _normalize_skill_name(
                         archive_skill_name or zip_path_obj.stem
                     )
-                    if (
-                        not archive_hint
-                        or archive_hint in {".", ".."}
-                        or not _SKILL_NAME_RE.fullmatch(archive_hint)
-                    ):
+                    if not _is_valid_name(skill_name):
                         raise ValueError("Invalid skill name.")
-                    skill_name = archive_hint
-
-                    src_dir = Path(tmp_dir)
-                    normalized_path = _normalize_skill_markdown_path(src_dir)
-                    if normalized_path is None:
+                    md_path = _normalize_skill_markdown_path(payload_dir)
+                    if md_path is None or not md_path.is_file():
                         raise ValueError(
                             "SKILL.md not found in the root of the zip archive."
                         )
-
-                    dest_dir = Path(self.skills_root) / skill_name
-                    if dest_dir.exists() and overwrite:
-                        shutil.rmtree(dest_dir)
-                    elif dest_dir.exists() and not overwrite:
-                        raise FileExistsError(f"Skill {skill_name} already exists.")
-
-                    shutil.move(str(src_dir), str(dest_dir))
-                    self.save_skill_switch(
-                        ResourceRef("skill", "local", None, skill_name), True
-                    )
-                    installed_skills.append(skill_name)
-
+                    plan.append((payload_dir, skill_name, skills_root / skill_name))
                 else:
-                    top_dirs = {
-                        PurePosixPath(n).parts[0] for n in file_names if n.strip()
-                    }
-
-                    for archive_root_name in top_dirs:
-                        archive_root_name_normalized = _normalize_skill_name(
-                            archive_root_name
-                        )
-
+                    top_dirs = sorted({name.split("/", 1)[0] for name in file_names})
+                    for root_name in top_dirs:
                         if (
-                            f"{archive_root_name}/SKILL.md" not in file_names
-                            and f"{archive_root_name}/skill.md" not in file_names
+                            f"{root_name}/SKILL.md" not in file_name_set
+                            and f"{root_name}/skill.md" not in file_name_set
                         ):
                             continue
-
-                        if archive_skill_name and len(top_dirs) == 1:
-                            skill_name = archive_skill_name
-                        else:
-                            skill_name = archive_root_name_normalized
-
-                        if skill_name in {
-                            ".",
-                            "..",
-                            "",
-                        } or not _SKILL_NAME_RE.fullmatch(skill_name):
-                            continue
-
-                        src_dir = Path(tmp_dir) / archive_root_name
-                        normalized_path = _normalize_skill_markdown_path(src_dir)
-                        if normalized_path is None:
-                            continue
-
-                        dest_dir = Path(self.skills_root) / skill_name
-                        if dest_dir.exists():
-                            if not overwrite:
-                                raise FileExistsError(
-                                    f"Skill {skill_name} already exists."
-                                )
-                            shutil.rmtree(dest_dir)
-
-                        shutil.move(str(src_dir), str(dest_dir))
-                        self.save_skill_switch(
-                            ResourceRef("skill", "local", None, skill_name), True
+                        skill_name = (
+                            archive_skill_name
+                            if archive_skill_name and len(top_dirs) == 1
+                            else _normalize_skill_name(root_name)
                         )
-                        installed_skills.append(skill_name)
+                        src_dir = payload_dir / root_name
+                        md_path = (
+                            _normalize_skill_markdown_path(src_dir)
+                            if _is_valid_name(skill_name)
+                            else None
+                        )
+                        if md_path is not None and md_path.is_file():
+                            plan.append((src_dir, skill_name, skills_root / skill_name))
 
-        if not installed_skills:
-            raise ValueError(
-                "No valid SKILL.md found in any folder of the zip archive."
-            )
+                if not plan:
+                    raise ValueError(
+                        "No valid SKILL.md found in any folder of the zip archive."
+                    )
 
-        return ", ".join(installed_skills)
+                seen_targets: set[str] = set()
+                for _, skill_name, _ in plan:
+                    key = skill_name.casefold()
+                    if key in seen_targets:
+                        raise FileExistsError(f"Skill {skill_name} already exists.")
+                    seen_targets.add(key)
+
+                if not overwrite:
+                    conflicts = [
+                        str(dest)
+                        for _, _, dest in plan
+                        if dest.exists() or dest.is_symlink()
+                    ]
+                    if conflicts:
+                        if root_mode:
+                            raise FileExistsError(f"Skill {plan[0][1]} already exists.")
+                        raise FileExistsError(
+                            "One or more skills from the archive already exist and "
+                            "overwrite=False. No skills were installed. Conflicting "
+                            f"paths: {', '.join(conflicts)}"
+                        )
+
+                for _, _, dest in plan:
+                    if (dest.exists() or dest.is_symlink()) and (
+                        dest.is_symlink() or not dest.is_dir()
+                    ):
+                        raise NotADirectoryError(
+                            f"Target path is not a directory: {dest}"
+                        )
+
+                missing = object()
+                with ExitStack() as stack:
+                    for src_dir, skill_name, dest_dir in plan:
+                        stack.enter_context(
+                            replace_dir_with_rollback(
+                                src_dir,
+                                dest_dir,
+                                backup_dir=backups_dir / skill_name
+                                if overwrite
+                                else None,
+                                label=f"Skill '{skill_name}'",
+                            )
+                        )
+                    saved: list[tuple[str, object]] = []
+                    try:
+                        for _, skill_name, _ in plan:
+                            ref = ResourceRef("skill", "local", None, skill_name)
+                            prev = sp.get(
+                                ref.key,
+                                missing,
+                                scope=SETTINGS_SCOPE,
+                                scope_id="global",
+                            )
+                            saved.append((ref.key, prev))
+                            self.save_skill_switch(ref, True)
+                    except BaseException:
+                        for key, prev in reversed(saved):
+                            try:
+                                if prev is missing:
+                                    sp.remove(
+                                        key, scope=SETTINGS_SCOPE, scope_id="global"
+                                    )
+                                else:
+                                    sp.put(
+                                        key,
+                                        prev,
+                                        scope=SETTINGS_SCOPE,
+                                        scope_id="global",
+                                    )
+                            except BaseException as exc:
+                                logger.warning(
+                                    "Failed to roll back skill switch %s: %s", key, exc
+                                )
+                        raise
+                return ", ".join(name for _, name, _ in plan)

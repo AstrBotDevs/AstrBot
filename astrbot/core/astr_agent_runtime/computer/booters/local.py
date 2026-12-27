@@ -36,6 +36,7 @@ from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
     create_process_sandbox,
 )
 from astrbot.core.astr_agent_runtime.computer.windows_job import WindowsProcessJob
+from astrbot.core.config.default import DEFAULT_SHELL_BLOCKLIST
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_root,
     get_astrbot_system_tmp_path,
@@ -46,21 +47,7 @@ from ..olayer import FileSystemComponent, PythonComponent, ShellComponent
 from .base import ComputerBooter
 from .shipyard_search_file_util import _truncate_long_lines
 
-_BLOCKED_COMMAND_PATTERNS = [
-    " rm -rf ",
-    " rm -fr ",
-    " rm -r ",
-    " mkfs",
-    " dd if=",
-    " shutdown",
-    " reboot",
-    " poweroff",
-    " halt",
-    " sudo ",
-    ":(){:|:&};:",
-    " kill -9 ",
-    " killall ",
-]
+_DEFAULT_COMMANDS = tuple(DEFAULT_SHELL_BLOCKLIST)
 _LOCAL_SANDBOX_MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 _SANDBOXED_PYTHON_RIPGREP = """
 import sys
@@ -133,6 +120,23 @@ def _basename(token: str) -> str:
     """
     name = token.replace("\\", "/").rsplit("/", 1)[-1].casefold()
     return name[:-4] if name.endswith(".exe") else name
+
+
+def _blocked_patterns(commands: tuple[str, ...]) -> tuple[str, ...]:
+    """Map configured blocklist entries to their matching patterns.
+
+    Built-in entries are matched with their original surrounding spaces while
+    custom entries are matched as written.
+
+    Args:
+        commands: Entries for the active blocklist.
+
+    Returns:
+        Case-folded patterns for the configured entries.
+    """
+    return tuple(
+        DEFAULT_SHELL_BLOCKLIST.get(item.lower(), item.lower()) for item in commands
+    )
 
 
 def _abbreviates(flag: str, option: str) -> bool:
@@ -229,7 +233,9 @@ def _split_shell_commands(command: str) -> list[tuple[str, str]] | None:
     return segments
 
 
-def _is_safe_argv(argv: list[str]) -> bool:
+def _is_safe_argv(
+    argv: list[str], commands: tuple[str, ...] = _DEFAULT_COMMANDS
+) -> bool:
     """Check one tokenised command against the blocklist.
 
     Wrappers such as 'env', 'sudo' or 'xargs' and leading 'NAME=value'
@@ -238,6 +244,7 @@ def _is_safe_argv(argv: list[str]) -> bool:
 
     Args:
         argv: Tokens of a single shell command.
+        commands: Entries for the active blocklist.
 
     Returns:
         True if the command may run, False if it matches a blocked pattern.
@@ -265,11 +272,20 @@ def _is_safe_argv(argv: list[str]) -> bool:
 
     name = _basename(argv[index])
     flags = argv[index + 1 :]
+    patterns = _blocked_patterns(commands)
 
-    if name in _UNSAFE_PROGRAMS or name.startswith("mkfs"):
+    if name in _UNSAFE_PROGRAMS:
+        # Match the program against the default entry that names it, so a
+        # blocklist without that entry still lets the command through.
+        default_pattern = DEFAULT_SHELL_BLOCKLIST.get(name, "")
+        if default_pattern and default_pattern in patterns:
+            return False
+    if name.startswith("mkfs") and " mkfs" in patterns:
         return False
 
-    if name == "rm":
+    if name == "rm" and any(
+        pattern in patterns for pattern in (" rm -r ", " rm -rf ", " rm -fr ")
+    ):
         # Any recursive removal, however the short flags are grouped and however
         # the long option is abbreviated. Everything after "--" is a filename,
         # so a file literally called "-r" does not count as a flag.
@@ -290,22 +306,39 @@ def _is_safe_argv(argv: list[str]) -> bool:
         if recursive:
             return False
 
-    if name in {"kill", "pkill"} and any(
-        flag.startswith("-9") or flag.lstrip("-").startswith("SIGKILL")
-        for flag in flags
-        if flag.startswith("-")
+    if (
+        " kill -9 " in patterns
+        and name in {"kill", "pkill"}
+        and any(
+            flag.startswith("-9") or flag.lstrip("-").startswith("SIGKILL")
+            for flag in flags
+            if flag.startswith("-")
+        )
     ):
         return False
 
-    if name == "dd" and any(flag.casefold().startswith("if=") for flag in flags):
-        return False
-
-    if name in {"rd", "rmdir"} and any(
-        flag.casefold() in {"/s", "/q"} for flag in flags
+    if (
+        " dd if=" in patterns
+        and name == "dd"
+        and any(flag.casefold().startswith("if=") for flag in flags)
     ):
         return False
 
-    if name == "del" and any(flag.casefold() == "/s" for flag in flags):
+    recursive_blocked = any(
+        pattern in patterns for pattern in (" rm -r ", " rm -rf ", " rm -fr ")
+    )
+    if (
+        recursive_blocked
+        and name in {"rd", "rmdir"}
+        and any(flag.casefold() in {"/s", "/q"} for flag in flags)
+    ):
+        return False
+
+    if (
+        recursive_blocked
+        and name == "del"
+        and any(flag.casefold() == "/s" for flag in flags)
+    ):
         return False
 
     # A shell started with -c runs whatever it is handed, so check that payload
@@ -317,7 +350,7 @@ def _is_safe_argv(argv: list[str]) -> bool:
             if flag.startswith("--") or "c" not in flag[1:]:
                 continue
             payload = " ".join(flags[position + 1 :])
-            if not payload or not _is_safe_command(payload):
+            if not payload or not _is_safe_command(payload, "blocklist", commands):
                 return False
             break
 
@@ -331,7 +364,7 @@ def _is_safe_argv(argv: list[str]) -> bool:
                 return False
             if lowered in {"-c", "-command"}:
                 payload = " ".join(flags[position + 1 :])
-                if not payload or not _is_safe_command(payload):
+                if not payload or not _is_safe_command(payload, "blocklist", commands):
                     return False
                 break
 
@@ -340,14 +373,16 @@ def _is_safe_argv(argv: list[str]) -> bool:
             if flag.casefold() not in {"/c", "/k"}:
                 continue
             payload = " ".join(flags[position + 1 :])
-            if not payload or not _is_safe_command(payload):
+            if not payload or not _is_safe_command(payload, "blocklist", commands):
                 return False
             break
 
     return True
 
 
-def _is_safe_command(command: str) -> bool:
+def _is_safe_command(
+    command: str, mode: str = "blocklist", commands: tuple[str, ...] = _DEFAULT_COMMANDS
+) -> bool:
     """Check a shell command line against the blocklist.
 
     The line is split into the individual commands it would run and each one is
@@ -358,25 +393,32 @@ def _is_safe_command(command: str) -> bool:
 
     Args:
         command: The shell command line about to be executed.
+        mode: Filter mode: 'blocklist', 'allowlist' or 'none'.
+        commands: Entries for the active filter.
 
     Returns:
         True if the command may run, False if it matches a blocked pattern or
         cannot be analysed statically.
     """
-    if ":(){" in command.replace(" ", ""):
+    if mode == "none":
+        return True
+    if mode == "allowlist":
+        return command in commands
+    if mode != "blocklist":
+        return False
+
+    patterns = _blocked_patterns(commands)
+    fork_bomb = DEFAULT_SHELL_BLOCKLIST.get(":(){:|:&};:", "")
+    if ":(){" in command.replace(" ", "") and fork_bomb and fork_bomb in patterns:
         return False
 
     segments = _split_shell_commands(command)
     if segments is None:
         return False
-
     for raw, literal in segments:
         # Re-check the literal text per segment so a separator cannot break the
         # surrounding spaces a pattern relies on.
-        if any(
-            pattern in f" {literal.strip().casefold()} "
-            for pattern in _BLOCKED_COMMAND_PATTERNS
-        ):
+        if any(pattern in f" {literal.strip().casefold()} " for pattern in patterns):
             return False
         if not raw.strip():
             continue
@@ -386,7 +428,7 @@ def _is_safe_command(command: str) -> bool:
             # Unbalanced quotes: fall back to whitespace splitting so that a
             # malformed command cannot slip through by failing tokenisation.
             argv = raw.split()
-        if argv and not _is_safe_argv(argv):
+        if argv and not _is_safe_argv(argv, commands):
             return False
 
     return True
@@ -483,8 +525,11 @@ class LocalShellComponent(ShellComponent):
         timeout: int | None = 300,
         shell: bool = True,
         background: bool = False,
+        *,
+        command_mode: str = "blocklist",
+        commands: tuple[str, ...] = _DEFAULT_COMMANDS,
     ) -> dict[str, Any]:
-        if not _is_safe_command(command):
+        if not _is_safe_command(command, command_mode, commands):
             raise PermissionError("Blocked unsafe shell command.")
 
         def _run() -> dict[str, Any]:
@@ -512,7 +557,6 @@ class LocalShellComponent(ShellComponent):
             if background:
                 # Shell commands use PowerShell 7 if available, else Windows
                 # PowerShell 5.1, on Windows and the platform shell elsewhere.
-                # Safety relies on `_is_safe_command()`.
                 proc = subprocess.Popen(  # noqa: S602  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
                     popen_command,
                     shell=popen_shell,
@@ -524,7 +568,6 @@ class LocalShellComponent(ShellComponent):
                 return {"pid": proc.pid, "stdout": "", "stderr": "", "exit_code": None}
             # Shell commands use PowerShell 7 if available, else Windows
             # PowerShell 5.1, on Windows and the platform shell elsewhere.
-            # Safety relies on `_is_safe_command()`.
             proc = subprocess.Popen(  # noqa: S602  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
                 popen_command,
                 shell=popen_shell,
@@ -575,6 +618,8 @@ class LocalShellComponent(ShellComponent):
         creator_is_admin: bool,
         sandboxed: bool,
         permission_check: Callable[[], bool],
+        command_mode: str = "blocklist",
+        commands: tuple[str, ...] = _DEFAULT_COMMANDS,
         allow_network: bool = False,
         filesystem_scope: str = "workspace",
         readable_roots: tuple[Path, ...] = (),
@@ -594,6 +639,8 @@ class LocalShellComponent(ShellComponent):
             creator_is_admin: Whether the creator was an administrator.
             sandboxed: Whether the process is isolated from the host.
             permission_check: Check that the creation permissions still apply.
+            command_mode: Shell command filter for the requesting role.
+            commands: Entries for the active filter.
             allow_network: Whether an isolated process may access the network.
             filesystem_scope: Filesystem scope applied to an isolated process.
             readable_roots: Additional directories readable by an isolated process.
@@ -612,7 +659,7 @@ class LocalShellComponent(ShellComponent):
             RuntimeError: If the requested platform sandbox is unavailable.
             ValueError: If a timing or output limit is invalid.
         """
-        if not _is_safe_command(command):
+        if not _is_safe_command(command, command_mode, commands):
             raise PermissionError("Blocked unsafe shell command.")
         if yield_time_ms < 0 or yield_time_ms > 30_000:
             raise ValueError("`yield_time_ms` must be between 0 and 30000.")

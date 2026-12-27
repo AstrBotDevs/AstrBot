@@ -16,7 +16,7 @@ from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.utils import trace as trace_module
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.trace import trace_execution
-from astrbot.core.utils.trace_store import TraceStore
+from astrbot.core.utils.trace_store import TraceConfig, TraceStore
 
 
 @pytest.fixture
@@ -34,7 +34,7 @@ def frames(monkeypatch):
     store.append.side_effect = lambda packet, **kwargs: (
         captured.append(json.loads(json.dumps(packet))) or True
     )
-    monkeypatch.setitem(trace_module.astrbot_config, "trace_enable", True)
+    monkeypatch.setattr(trace_module, "is_trace_enabled", lambda: True)
     monkeypatch.setattr(trace_module, "get_trace_store", lambda *_: store)
     monkeypatch.setattr(trace_module, "_get_log_broker", lambda: None)
     return captured
@@ -156,7 +156,7 @@ def test_event_completion_reaches_sqlite(event, frames, tmp_path, monkeypatch):
         tmp_path: Temporary database directory.
         monkeypatch: Pytest patch manager.
     """
-    store = TraceStore(tmp_path / "traces.db", {})
+    store = TraceStore(TraceConfig(db_path=tmp_path / "traces.db"))
     monkeypatch.setattr(trace_module, "get_trace_store", lambda *_: store)
     try:
         for frame in frames:
@@ -175,6 +175,31 @@ def test_event_completion_reaches_sqlite(event, frames, tmp_path, monkeypatch):
         assert root["status"]["code"] == 1
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_event_context_defers_temp_file_cleanup(event, tmp_path):
+    """Defer event temp cleanup until owned background tasks finish."""
+    f1, f2 = tmp_path / "a.wav", tmp_path / "b.wav"
+    f1.write_text("a")
+    f2.write_text("b")
+    event.track_temporary_local_file(str(f1))
+    release = asyncio.Event()
+    with event_context(event):
+        t1 = asyncio.create_task(release.wait())
+        active_event_registry.register_background_task(event, t1)
+    assert f1.exists()
+    release.set()
+    await t1
+    assert not f1.exists()
+
+    sdk_event = AstrMessageEvent("sdk", event.message_obj, event.platform_meta, "sdk")
+    sdk_event.track_temporary_local_file(str(f2))
+    t2 = asyncio.create_task(asyncio.sleep(0))
+    active_event_registry.register_background_task(sdk_event, t2)
+    await t2
+    assert f2.exists()
+    sdk_event.cleanup_temporary_local_files()
 
 
 @pytest.mark.asyncio
@@ -204,7 +229,9 @@ async def test_task_cancellation_finishes_event(event, frames):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure_at", [None, "stages", "delivery"])
+@pytest.mark.parametrize(
+    "failure_at", [None, "stages", "cancelled", "cancelled_blocked", "delivery"]
+)
 async def test_scheduler_uses_event_scope(event, frames, monkeypatch, failure_at):
     """Finish ordinary messages only after stages and closing delivery.
 
@@ -216,28 +243,40 @@ async def test_scheduler_uses_event_scope(event, frames, monkeypatch, failure_at
     """
     scheduler = object.__new__(scheduler_module.PipelineScheduler)
     scheduler.ctx = MagicMock()
-    scheduler.ctx.plugin_manager.context.astrbot_config_mgr._create_message_config.return_value = ({}, frozenset())
+    scheduler.ctx.plugin_manager.context.astrbot_config_mgr._create_message_config.return_value = (
+        {},
+        frozenset(),
+    )
+    deliver_states: list[tuple[object, str]] = []
 
     async def process(current):
         assert current is event
         assert frames[-1]["trace"]["state"] == "running"
         if failure_at == "stages":
             raise RuntimeError("stage failed")
+        if failure_at in ("cancelled", "cancelled_blocked"):
+            raise asyncio.CancelledError()
 
     async def deliver(message):
-        assert message is None
-        assert frames[-1]["trace"]["state"] == "running"
+        deliver_states.append((message, frames[-1]["trace"]["state"]))
+        if failure_at == "cancelled_blocked":
+            await asyncio.Event().wait()
         if failure_at == "delivery":
             raise RuntimeError("delivery failed")
 
     scheduler._process_stages = AsyncMock(side_effect=process)
     event.send = AsyncMock(side_effect=deliver)
     monkeypatch.setattr(scheduler_module, "WebChatMessageEvent", AstrMessageEvent)
-    if failure_at:
+    if failure_at == "cancelled_blocked":
+        monkeypatch.setattr(scheduler_module, "_UNWIND_CLOSE_TIMEOUT", 0.01)
+    if failure_at in ("cancelled", "cancelled_blocked"):
+        with pytest.raises(asyncio.CancelledError):
+            await scheduler.execute(event)
+    elif failure_at:
         with pytest.raises(RuntimeError):
             await scheduler.execute(event)
     else:
         await scheduler.execute(event)
-    assert event.send.await_count == int(failure_at != "stages")
+    assert deliver_states == [(None, "running")]
     assert frames[-1]["trace"]["state"] == "completed"
     assert frames[-1]["span"]["status"]["code"] == (2 if failure_at else 1)

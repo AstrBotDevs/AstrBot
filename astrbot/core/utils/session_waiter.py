@@ -10,6 +10,7 @@ from typing import Any
 
 import astrbot.core.message.components as Comp
 from astrbot.core.platform import AstrMessageEvent
+from astrbot.core.utils.plugin_scope import current_plugin_id, plugin_scope
 
 USER_SESSIONS: dict[str, "SessionWaiter"] = {}  # 存储 SessionWaiter 实例
 FILTERS: list["SessionFilter"] = []  # 存储 SessionFilter 实例
@@ -121,6 +122,7 @@ class SessionWaiter:
 
         self.session_controller = SessionController()
         self.record_history_chains = record_history_chains
+        self._plugin_id: str | None = None
         self._registered = False
         """是否记录历史消息链"""
 
@@ -142,6 +144,8 @@ class SessionWaiter:
             The completion future, which can be awaited after asynchronous setup.
         """
         self.handler = handler
+        # The next message may arrive in an unrelated task.
+        self._plugin_id = current_plugin_id.get()
         FILTERS.append(self.session_filter)
         self._registered = True
         USER_SESSIONS[self.session_id] = self
@@ -193,7 +197,8 @@ class SessionWaiter:
                 try:
                     # TODO: 这里使用 create_task，跟踪 task，防止超时后这里 handler 仍然在执行
                     assert session.handler is not None
-                    await session.handler(session.session_controller, event)
+                    with plugin_scope(session._plugin_id):
+                        await session.handler(session.session_controller, event)
                 except Exception as e:
                     session.session_controller.stop(e)
 

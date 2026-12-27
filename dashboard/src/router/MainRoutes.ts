@@ -3,7 +3,6 @@ import {
   EXTENSION_ROUTE_NAME
 } from './routeConstants.mjs';
 import type { RouteLocationNormalized } from 'vue-router';
-import { chatWorkspaceRoutes } from './chatNavigation';
 
 const ChatPage = () => import('@/views/ChatPage.vue');
 
@@ -273,45 +272,29 @@ const MainRoutes = {
       ]
     },
 
-    // 旧版本的知识库路由
+    // Legacy Alkaid routes were retired in favor of the native knowledge base.
     {
-      name: 'KnowledgeBase',
-      path: '/alkaid/knowledge-base',
-      component: () => import('@/views/alkaid/KnowledgeBase.vue'),
+      path: '/alkaid/:pathMatch(.*)*',
+      redirect: '/knowledge-base'
     },
-    // {
-    //   name: 'Alkaid',
-    //   path: '/alkaid',
-    //   component: () => import('@/views/AlkaidPage.vue'),
-    //   children: [
-    //     {
-    //       path: 'knowledge-base',
-    //       name: 'KnowledgeBase',
-    //       component: () => import('@/views/alkaid/KnowledgeBase.vue')
-    //     },
-    //     {
-    //       path: 'long-term-memory',
-    //       name: 'LongTermMemory',
-    //       component: () => import('@/views/alkaid/LongTermMemory.vue')
-    //     },
-    //     {
-    //       path: 'other',
-    //       name: 'OtherFeatures',
-    //       component: () => import('@/views/alkaid/Other.vue')
-    //     }
-    //   ]
-    // },
     {
       name: 'Chat',
       path: '/chat',
       component: ChatPage,
       meta: { chatWorkspace: 'chat' as const },
       children: [
-        ...chatWorkspaceRoutes.map((workspace) => ({
-          ...workspace,
-          name: `Chat${workspace.name}`,
+        {
+          path: 'models',
+          name: 'ChatModels',
           component: ChatPage,
-        })),
+          meta: { chatWorkspace: 'providers' as const }
+        },
+        {
+          path: 'onboarding',
+          name: 'ChatOnboarding',
+          component: ChatPage,
+          meta: { chatWorkspace: 'onboarding' as const }
+        },
         {
           path: ':conversationId',
           name: 'ChatDetail',

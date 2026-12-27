@@ -21,16 +21,19 @@ const GEMINI_3_REASONING_LEVELS = {
 }
 
 const GEMINI_4_DEFAULT_REASONING_LEVELS = ['auto', 'low', 'medium', 'high', 'xhigh']
+const GEMINI_HELIUM_REASONING_LEVELS = ['auto', 'minimal', 'low', 'medium', 'high', 'xhigh']
 const GEMINI_4_REASONING_LEVELS = {
   'gemini-4-carbon': ['auto', 'low', 'medium', 'high'],
   'gemini-4-argon': ['auto', 'low', 'medium', 'high'],
   'gemini-4-neon': ['auto', 'low', 'medium', 'high', 'xhigh'],
-  'gemini-4-hydrogen': ['auto', 'low', 'medium', 'high', 'xhigh']
+  'gemini-4-hydrogen': ['auto', 'low', 'medium', 'high', 'xhigh'],
+  'gemini-helium': GEMINI_HELIUM_REASONING_LEVELS,
+  'gemini-4-helium': GEMINI_HELIUM_REASONING_LEVELS
 }
 
 function geminiReasoningLevels(modelName: string) {
-  const isGemini4 = modelName.startsWith('gemini-4')
-  if (!isGemini4 && !modelName.startsWith('gemini-3') && !modelName.startsWith('gemini-3.')) return
+  const isGemini4 = modelName.startsWith('gemini-4') || modelName === 'gemini-helium'
+  if (!isGemini4 && !/^gemini-3(?:[.-]|$)/.test(modelName)) return
 
   const modelLevels = isGemini4 ? GEMINI_4_REASONING_LEVELS : GEMINI_3_REASONING_LEVELS
   return Object.entries(modelLevels).find(([modelId]) =>
@@ -78,7 +81,7 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
     const adapterType = selectedProviderSource.value?.type || providerEditData.value?.type
     if (extraBody?.template_schema) {
       extraBody.render_type = 'inline'
-      extraBody.inline_advanced_title = 'features.config.sections.advanced'
+      extraBody.inline_advanced_title = 'features.provider.providerSources.advancedConfig'
       extraBody.inline_primary_fields = ['reasoning_effort']
       const { reasoning_effort } = extraBody.template_schema
       // Older backends may still include sampling and output presets in the schema.
