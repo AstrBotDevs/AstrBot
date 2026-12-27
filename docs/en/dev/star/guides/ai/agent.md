@@ -22,6 +22,33 @@ Pass `conversation_id=cid` to target an existing conversation that belongs to `u
 
 Use `await run.cancel()` to stop execution. Cancelling a result waiter does not stop the turn.
 
+### Recheck a queued request
+
+A plugin that accepts input from a second client should authenticate the client and authorize the target before submission. The user might unlink the client or switch conversations while the turn is queued. Pass an async `admission_check` with an explicit `conversation_id` to check again before input hooks run.
+
+In this example the plugin keeps an in-memory binding per authenticated client. Capture the approved UMO, current conversation ID and unique binding ID at submission. Remove the entry on revocation and use a fresh binding ID on every reconnect.
+
+```py
+async def still_bound(umo: str, conversation_id: str) -> bool:
+    current = await self.context.conversations.get_curr_conversation_id(umo)
+    return (
+        current == conversation_id
+        and self.bindings.get(client_id) == (umo, conversation_id, binding_id)
+    )
+
+run = await self.context.agent.run_turn(
+    umo=approved_umo,
+    conversation_id=approved_cid,
+    input_message=[PlainInput(text=text)],
+    admission_check=still_bound,
+    send_to_user=False,
+)
+```
+
+Core checks conversation ownership first. Only `True` allows normal input processing to continue. A denial or a callback exception yields `(await run.result()).reason == "skipped"`. The callback runs at the head of the session queue. Keep it short and never wait for another turn in the same session. `follow_up()` inherits the check. Use it for additional input because `steer()` returns `None` on guarded runs.
+
+This check only restricts admission. It cannot grant access, change the caller's role, or turn a programmatic wakeup into a platform message. For revocation after admission, cancel the run and check the binding again before forwarding any output.
+
 ### Pass metadata to hooks
 
 Pass `metadata` to identify a plugin-triggered turn in existing hooks:

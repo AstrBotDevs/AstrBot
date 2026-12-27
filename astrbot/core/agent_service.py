@@ -85,6 +85,7 @@ class AgentRun:
         runtime_name: str,
         options: dict | None,
         content: Sequence[InputComponent],
+        admission_check: Callable[[str, str], Awaitable[bool]] | None = None,
     ) -> None:
         """Bind a submission to its runtime and Core output policy.
 
@@ -95,6 +96,7 @@ class AgentRun:
             runtime_name: Registered runtime selected for this submission.
             options: New-session configuration, or None when restoring a session.
             content: Explicit portable input, retained for execution-time admission.
+            admission_check: Additional caller policy inherited by queued follow-ups.
         """
         self._service = service
         self._event = event
@@ -102,6 +104,7 @@ class AgentRun:
         self._runtime_name = runtime_name
         self._options = options
         self._content = list(content)
+        self._admission_check = admission_check
         self._ready: asyncio.Future[AgentTurn] = (
             asyncio.get_running_loop().create_future()
         )
@@ -196,6 +199,7 @@ class AgentRun:
             send_to_user=self.send_to_user if send_to_user is None else send_to_user,
             source_event=self._event,
             conversation_id=session.id,
+            admission_check=self._admission_check,
         )
 
     async def steer(
@@ -211,7 +215,8 @@ class AgentRun:
             A durable-consumption receipt, or None when admission or steering
             rejects it. Await the returned receipt to confirm persistence.
         """
-        if self._turn.done:
+        # Steering joins an executing turn without passing through queue admission.
+        if self._turn.done or self._admission_check is not None:
             return None
         event = self._service._make_event(
             self._event.unified_msg_origin,
@@ -670,6 +675,7 @@ class AgentService:
         conversation_id: str | None = None,
         metadata: dict[str, JsonValue] | None = None,
         session_id: str | None = None,
+        admission_check: Callable[[str, str], Awaitable[bool]] | None = None,
     ) -> AgentRun:
         """Submit a configured runtime turn without waiting for model execution.
 
@@ -690,6 +696,11 @@ class AgentService:
                 model prompt or conversation history.
             session_id: Deprecated alias for `conversation_id`. Use
                 `conversation_id` in new code.
+            admission_check: Optional async predicate for a pinned conversation.
+                Receives the UMO and conversation ID at the head of the queue,
+                before input hooks. Only True admits the input to normal Core
+                checks. A denial or exception skips the turn. Follow-ups inherit
+                the check and steering is disabled for this handle.
 
         Returns:
             An SDK view of the runtime turn with independent output observation.
@@ -710,6 +721,8 @@ class AgentService:
                 stacklevel=2,
             )
             conversation_id = session_id
+        if admission_check is not None and not conversation_id:
+            raise ValueError("admission_check requires an explicit conversation_id")
         if source_event is None:
             current = current_message_event.get()
             if (
@@ -744,7 +757,9 @@ class AgentService:
         event.set_extra(
             "agent_metadata", deepcopy(metadata) if metadata is not None else {}
         )
-        run = AgentRun(self, event, send_to_user, runtime_name, options, content)
+        run = AgentRun(
+            self, event, send_to_user, runtime_name, options, content, admission_check
+        )
         self._runs.add(run)
         run._task = asyncio.create_task(self._execute(run, conversation_id))
 
@@ -802,6 +817,19 @@ class AgentService:
                     Returns:
                         Whether the runtime may prepare and execute this input.
                     """
+                    if run._admission_check is not None:
+                        try:
+                            allowed = await run._admission_check(
+                                event.unified_msg_origin, session.id
+                            )
+                        except Exception:
+                            # Runtime failures may be presented to the chat.
+                            logger.warning(
+                                "Agent admission check failed; skipping turn"
+                            )
+                            return False
+                        if allowed is not True:
+                            return False
                     prepared = await prepare_agent_input(
                         self.context, event, streaming=False, content=run._content
                     )

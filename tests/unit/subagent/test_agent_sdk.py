@@ -170,6 +170,91 @@ async def test_queued_input_rechecks_ai_admission(sdk):
 
 
 @pytest.mark.asyncio
+async def test_turn_admission_check_rechecks_queued_follow_up(sdk):
+    """Revoking a client while its input waits must prevent execution and delivery."""
+    entered, release = asyncio.Event(), asyncio.Event()
+    binding = (sdk.event.unified_msg_origin, sdk.conversation.cid)
+    decisions = []
+
+    async def still_bound(umo, cid):
+        decisions.append(binding == (umo, cid))
+        return decisions[-1]
+
+    async def respond(**kwargs):
+        entered.set()
+        await release.wait()
+        return LLMResponse(role="assistant", completion_text="Done")
+
+    sdk.provider.text_chat.side_effect = respond
+    run = await sdk.context.agent.run_turn(
+        umo=binding[0],
+        conversation_id=binding[1],
+        input_message=[PlainInput(text="First")],
+        admission_check=still_bound,
+    )
+    await asyncio.wait_for(entered.wait(), 3)
+    queued = await run.follow_up(input_message=[PlainInput(text="Queued")])
+    binding = None
+    assert await run.steer(input_message=[PlainInput(text="Interrupt")]) is None
+    release.set()
+    assert (await asyncio.wait_for(run.result(), 3)).text == "Done"
+    assert (await asyncio.wait_for(queued.result(), 3)).reason == "skipped"
+    assert decisions == [True, False]
+    assert sdk.provider.text_chat.await_count == sdk.platform_send.await_count == 1
+    assert "Queued" not in sdk.conversation.history
+    assert "Interrupt" not in sdk.conversation.history
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", [False, "yes", RuntimeError("private error")])
+async def test_turn_admission_check_fails_closed_before_hooks(sdk, monkeypatch, decision):
+    """Only an explicit approval may reach hooks, history, a model or the platform."""
+    from astrbot.core.pipeline import context_utils
+
+    async def check(umo, cid):
+        if isinstance(decision, Exception):
+            raise decision
+        return decision
+
+    hook = AsyncMock(return_value=False)
+    monkeypatch.setattr(context_utils, "call_event_hook", hook)
+    run = await sdk.context.agent.run_turn(
+        umo=sdk.event.unified_msg_origin,
+        conversation_id=sdk.conversation.cid,
+        input_message=[PlainInput(text="Unapproved")],
+        admission_check=check,
+    )
+    assert (await asyncio.wait_for(run.result(), 3)).reason == "skipped"
+    hook.assert_not_awaited()
+    sdk.provider.text_chat.assert_not_awaited()
+    sdk.platform_send.assert_not_awaited()
+    assert sdk.conversation.history == "[]"
+
+
+@pytest.mark.asyncio
+async def test_turn_admission_check_cannot_authorize_another_chat(sdk):
+    """The callback cannot create a target or override Core ownership checks."""
+    check = AsyncMock(return_value=True)
+    submit = sdk.context.agent.run_turn
+    message = [PlainInput(text="Wrong target")]
+    with pytest.raises(ValueError, match="conversation_id"):
+        await submit(
+            umo=sdk.event.unified_msg_origin, input_message=message, admission_check=check
+        )
+    other = "test:FriendMessage:bob"
+    with pytest.raises(ValueError, match="another UMO"):
+        await submit(
+            umo=other,
+            conversation_id=sdk.conversation.cid,
+            input_message=message,
+            admission_check=check,
+        )
+    check.assert_not_awaited()
+    sdk.provider.text_chat.assert_not_awaited()
+    sdk.platform_send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_disabled_automatic_output_does_not_intercept_explicit_sends(sdk, monkeypatch):
     """Keep event, tool and Context sends explicit when automatic output is off."""
 

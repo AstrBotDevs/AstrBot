@@ -22,6 +22,33 @@ result = await run.result()
 
 停止执行请使用 `await run.cancel()`。取消结果等待者不会停止 turn。
 
+### 排队后复查授权
+
+插件接收第二个客户端的输入时，应在提交前认证客户端并核准目标。用户可能在排队期间解除绑定或切换对话。显式传入 `conversation_id` 和异步回调 `admission_check`，即可在执行输入钩子前再次检查。
+
+下面的示例由插件在内存中维护已认证客户端的绑定。提交时记录获准的 UMO、当前对话 ID 和唯一的绑定 ID。撤销时移除该条记录，重新连接时分配新的绑定 ID。
+
+```py
+async def still_bound(umo: str, conversation_id: str) -> bool:
+    current = await self.context.conversations.get_curr_conversation_id(umo)
+    return (
+        current == conversation_id
+        and self.bindings.get(client_id) == (umo, conversation_id, binding_id)
+    )
+
+run = await self.context.agent.run_turn(
+    umo=approved_umo,
+    conversation_id=approved_cid,
+    input_message=[PlainInput(text=text)],
+    admission_check=still_bound,
+    send_to_user=False,
+)
+```
+
+Core 先检查对话归属。只有回调返回 `True` 才继续常规输入处理。拒绝或回调抛出普通异常时，`(await run.result()).reason == "skipped"`。轮到该输入执行时才会调用回调，请尽快返回，避免等待同一会话中的其他轮次。追加输入请用继承该检查的 `follow_up()`。启用检查后，该句柄上的 `steer()` 返回 `None`。
+
+这项检查只能收紧准入条件，无法授予访问权限、改变调用者角色或将程序唤醒变成平台消息。通过检查后若用户撤销授权，请取消执行，并在转发任何输出前再次核对绑定。
+
 ### 向 hooks 传递 metadata
 
 可以通过 `metadata` 传入业务标记，让已有 hooks 识别插件触发的这一轮：
