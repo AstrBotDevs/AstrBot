@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import Column, DateTime, Text, bindparam
+from sqlalchemy import Column, DateTime, Text, bindparam, delete
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from sqlmodel import Field, MetaData, SQLModel, col, func, select, text
@@ -50,6 +50,14 @@ class PendingVectorRestore(BaseDocModel, table=True):
     id: int = Field(primary_key=True)
     doc_id: str
     vector: bytes
+
+
+class PendingFTSRebuild(BaseDocModel, table=True):
+    """A single row records missed FTS writes across restarts."""
+
+    __tablename__ = "pending_fts_rebuild"  # type: ignore
+
+    id: int = Field(primary_key=True)
 
 
 class DocumentStorage:
@@ -112,6 +120,7 @@ class DocumentStorage:
             await conn.commit()
 
     async def _initialize_fts5(self, executor) -> None:
+        self._fts_index_ready = False
         try:
             await self._create_fts5_table(executor, if_not_exists=True)
 
@@ -506,7 +515,11 @@ class DocumentStorage:
         async with self.get_session() as session:
             doc_count = await self._count_documents_in_session(session)
             fts_count = await self._count_fts_rows(session)
-            if doc_count == fts_count:
+            # Editing text can leave stale tokens without changing either count.
+            if (
+                doc_count == fts_count
+                and await session.get(PendingFTSRebuild, 1) is None
+            ):
                 self._fts_index_ready = True
                 return True
 
@@ -525,9 +538,13 @@ class DocumentStorage:
         assert self.engine is not None, "Database connection is not initialized."
 
         async with self.get_session() as session, session.begin():
+            # Start a SQLite write transaction before the DDL so a failed rebuild
+            # rolls back both the marker removal and the index replacement.
+            await session.execute(delete(PendingFTSRebuild))
             await session.execute(text(f"DROP TABLE IF EXISTS {FTS_TABLE_NAME}"))
             await self._initialize_fts5(session)
             if not self.fts5_available:
+                await session.rollback()
                 return
 
             last_id = 0
@@ -550,7 +567,7 @@ class DocumentStorage:
                 )
                 last_id = int(documents[-1].id or last_id)
 
-        self._fts_index_ready = True
+        self._fts_index_ready = self.fts5_available
 
     async def search_sparse(
         self,
@@ -627,6 +644,13 @@ class DocumentStorage:
         count = result.scalar_one_or_none()
         return int(count or 0)
 
+    async def _mark_fts_dirty(self, session: AsyncSession) -> None:
+        """Record a skipped index write in the same transaction as the text."""
+        self._fts_index_ready = False
+        await session.execute(
+            text("INSERT OR IGNORE INTO pending_fts_rebuild (id) VALUES (1)")
+        )
+
     async def _insert_fts_row(
         self,
         session: AsyncSession,
@@ -634,6 +658,7 @@ class DocumentStorage:
         content: str,
     ) -> None:
         if not self.fts5_available:
+            await self._mark_fts_dirty(session)
             return
 
         search_text = to_fts5_search_text(content, self.stopwords)
@@ -654,6 +679,7 @@ class DocumentStorage:
         contents: list[str],
     ) -> None:
         if not self.fts5_available:
+            await self._mark_fts_dirty(session)
             return
 
         fts_params = [
@@ -684,6 +710,7 @@ class DocumentStorage:
         content: str,
     ) -> None:
         if not self.fts5_available:
+            await self._mark_fts_dirty(session)
             return
 
         if self._fts_contentless_delete:
@@ -713,6 +740,7 @@ class DocumentStorage:
         documents: list[Document],
     ) -> None:
         if not self.fts5_available:
+            await self._mark_fts_dirty(session)
             return
 
         docs_with_ids = [doc for doc in documents if doc.id is not None]

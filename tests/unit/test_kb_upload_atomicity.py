@@ -185,6 +185,34 @@ async def test_edit_chunk_preserves_identity_and_updates_both_indexes(
 
 
 @pytest.mark.asyncio
+async def test_chunk_edit_during_fts_fallback_rebuilds_on_reopen(
+    tmp_path: Path,
+) -> None:
+    """An edit can leave stale tokens even when the row counts still match."""
+    db = await _make_real_vec_db(tmp_path, dim=2)
+    try:
+        db.embedding_provider.get_embedding.return_value = [1, 0]
+        await db.insert("apricot", id="chunk")
+        store = db.document_storage
+        assert await store.search_sparse(["apricot"], 1)
+        # Simulate the fallback after a transient FTS query failure.
+        store.fts5_available = False
+        original = await store.get_document_by_doc_id("chunk")
+        await db.update_document(original, "pineapple", embedding=[0, 1])
+    finally:
+        await db.close()
+
+    reopened = await _make_real_vec_db(tmp_path, dim=2)
+    try:
+        store = reopened.document_storage
+        assert await store.search_sparse(["apricot"], 1) == []
+        matches = await store.search_sparse(["pineapple"], 1)
+        assert [row["doc_id"] for row in matches] == ["chunk"]
+    finally:
+        await reopened.close()
+
+
+@pytest.mark.asyncio
 async def test_stale_chunk_edit_cannot_overwrite_a_newer_vector(tmp_path: Path) -> None:
     """A slower embedding request must not undo a newer edit on disk or in memory."""
     db = await _make_real_vec_db(tmp_path, dim=2)
