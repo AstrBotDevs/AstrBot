@@ -209,7 +209,10 @@ def _inline_local_refs(schema: dict) -> dict:
                 if "type" in target and "type" not in siblings:
                     siblings = {"type": target["type"], **siblings}
                 return inline(siblings, chain)
-            return inline(merge(target, siblings), (*chain, ref))
+            # Only the target is inside `ref`; keywords next to the `$ref` are
+            # expanded on the caller's chain, so a sibling that points at the
+            # same definition is not mistaken for recursion.
+            return merge(inline(target, (*chain, ref)), inline(siblings, chain))
         return {key: inline(value, chain) for key, value in node.items()}
 
     root = {k: v for k, v in schema.items() if k not in ("$defs", "definitions")}

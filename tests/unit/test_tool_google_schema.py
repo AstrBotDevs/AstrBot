@@ -424,6 +424,34 @@ def test_google_schema_merges_ref_siblings_with_target():
     assert sorted(item["required"]) == ["extra", "id"]
 
 
+def test_google_schema_ref_sibling_pointing_at_same_definition_is_expanded():
+    params = _google_parameters(
+        {
+            "type": "object",
+            "properties": {
+                "office": {"$ref": "#/$defs/Address"},
+                "shipping": {
+                    "$ref": "#/$defs/Address",
+                    "properties": {"billing": {"$ref": "#/$defs/Address"}},
+                },
+            },
+            "$defs": {
+                "Address": {
+                    "type": "object",
+                    "properties": {"city": {"type": "string"}},
+                    "required": ["city"],
+                }
+            },
+        }
+    )
+
+    office = params["properties"]["office"]
+    billing = params["properties"]["shipping"]["properties"]["billing"]
+    assert billing == office
+    assert billing["properties"] == {"city": {"type": "string"}}
+    assert billing["required"] == ["city"]
+
+
 def test_google_schema_keeps_arguments_named_defs_or_definitions():
     params = _google_parameters(
         {
