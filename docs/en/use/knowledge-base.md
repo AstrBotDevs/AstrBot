@@ -83,7 +83,7 @@ Chunking splits a long document into passages suitable for retrieval.
 | Concurrent Tasks Limit | Limits concurrent processing tasks | Start with 3; lower it if the service rate-limits requests |
 | Max Retries | Retries failed tasks | Keep the default 3 |
 
-Changing a knowledge base's default chunk settings affects later uploads. It does not automatically split existing documents again. Re-upload documents when you need to change their chunking.
+Changing the default chunk settings affects future uploads. Re-upload a document to split it again, or [edit a single chunk](#edit-chunk) to correct a passage.
 
 ### Import from a web URL
 
@@ -133,6 +133,15 @@ Too few results can miss an answer; too many increase input length and noise. St
 ### Choose a knowledge base for one group or private chat
 
 Under **Config → Manage session mappings**, select knowledge bases and a retrieval count for a session. An empty list disables knowledge-base retrieval; choose **Follow profile** to restore inheritance. See [Session Overrides](./custom-rules.md).
+
+## Edit a single chunk {#edit-chunk}
+
+1. Open the knowledge base and use the view button for a document under `Documents`.
+2. Find the chunk you want to change and click the pencil icon (`Edit`).
+3. Correct the text and click `Save`. The text must contain at least one non-whitespace character.
+4. Return to `Retrieval` and search for a keyword from your edit.
+
+AstrBot calls the embedding model and updates the vector and keyword indexes for that chunk. The original file and other chunks stay unchanged. If you used overlapping chunks, check neighboring chunks for copies of the same passage.
 
 ## Maintain a knowledge base
 
