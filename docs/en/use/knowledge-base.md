@@ -65,7 +65,7 @@ The embedding model selection is locked after creation. Do not change the model 
 4. Keep the default chunking and batch settings for your first attempt, then click `Upload`.
 5. Wait for parsing, chunking, and embedding to finish. Confirm that the document list shows the documents and their chunk counts.
 
-Once the server accepts an upload, its progress appears above the saved documents. If you refresh the same browser tab, reopen **Documents** to see the current file for each active upload. This requires session storage and a running upload task on the server.
+Once the server accepts an upload, its progress appears above the saved documents. Reopening **Documents** after a refresh or in another tab automatically resumes progress for any upload task still running on the server.
 
 ![The knowledge base upload dialog](./images/knowledge-base-upload-en.png)
 
