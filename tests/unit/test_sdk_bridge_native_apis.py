@@ -119,7 +119,7 @@ def native_bridge(tmp_path, monkeypatch, database):
         plugin_root,
         SOURCE,
         capabilities=[
-            {"id": "decision.ask"},
+            {"id": "models.decision"},
             {"id": "agent.run"},
         ],
     )
