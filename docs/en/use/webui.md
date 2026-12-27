@@ -154,8 +154,6 @@ After editing, click the disk icon labeled `Save Configuration` in the lower-rig
 
 Use the `{}` icon labeled `Edit Configuration File` to edit the current profile as JSON. Select `Apply This Configuration` to stage the changes in the visual editor, close the editor, and then select `Save Configuration`.
 
-For help, click `Join Support Group` at the bottom of the configuration pane to choose a group or another support channel on the [Community page](../community.md).
-
 ### System Language
 
 In a configuration profile, open **Platforms & Messages → General → System language**, select **🇨🇳 简体中文** or **🇺🇸 English**, and save. The configuration key is `platform_settings.locale`: `zh-CN` by default, or `en-US` for English.
