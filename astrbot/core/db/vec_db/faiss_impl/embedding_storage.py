@@ -155,28 +155,41 @@ class EmbeddingStorage:
         self.index.add_with_ids(vectors, np.array(ids, dtype=np.int64))
         await self.save_index()
 
+    def get_vector(self, row_id: int) -> np.ndarray:
+        """Read a copy of one stored embedding by external ID.
+
+        Args:
+            row_id: Existing SQLite and FAISS ID.
+
+        Returns:
+            The vector from the underlying flat index.
+
+        Raises:
+            ValueError: The ID is missing or duplicated.
+        """
+        import faiss
+
+        positions = np.flatnonzero(faiss.vector_to_array(self.index.id_map) == row_id)
+        if positions.size != 1:
+            raise ValueError("文本块的向量索引缺失或重复")
+        return self.index.index.reconstruct(int(positions[0]))
+
     @asynccontextmanager
     async def replace_vector(
-        self, row_id: int, vector: np.ndarray
+        self, row_id: int, vector: np.ndarray, previous: np.ndarray
     ) -> AsyncIterator[None]:
         """Replace a vector under the caller's I/O lock and undo a failed commit.
 
         Args:
             row_id: Existing SQLite and FAISS ID.
             vector: New embedding for this row.
+            previous: Vector read under the same lock before the edit.
 
         Raises:
-            ValueError: The vector is invalid or the ID is missing or duplicated.
+            ValueError: The embedding does not fit the stored index.
         """
-        import faiss
-
-        if vector.shape != (self.dimension,) or not np.isfinite(vector).all():
-            raise ValueError("向量化失败：返回向量无效或维度与知识库索引不一致")
-        # IndexIDMap maps external IDs to positions in the underlying flat index.
-        positions = np.flatnonzero(faiss.vector_to_array(self.index.id_map) == row_id)
-        if positions.size != 1:
-            raise ValueError("文本块的向量索引缺失或重复")
-        previous = self.index.index.reconstruct(int(positions[0]))
+        if vector.shape != previous.shape:
+            raise ValueError("向量化失败：返回向量维度与知识库索引不一致")
         ids = np.array([row_id], dtype=np.int64)
 
         def persist() -> None:
