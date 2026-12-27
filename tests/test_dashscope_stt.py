@@ -1,35 +1,39 @@
 import base64
 import json
 import wave
+from functools import partial
 from pathlib import Path
 
 import httpx
 import pytest
-import pytest_asyncio
 
 from astrbot.core.provider.sources.dashscope_stt import ProviderDashScopeSTT
 
 SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "stt_health_check.wav"
 
 
-@pytest_asyncio.fixture
-async def provider():
-    instance = ProviderDashScopeSTT(
-        {
-            "api_key": "test-key",
-            "api_base": "https://workspace.example/compatible-mode/v1/",
-            "custom_headers": {"X-Route": "test", "authorization": "wrong"},
-        },
-        {},
-    )
-    try:
-        yield instance
-    finally:
-        await instance.terminate()
+@pytest.fixture
+def provider_factory(monkeypatch):
+    def make(handler):
+        monkeypatch.setattr(
+            httpx,
+            "AsyncClient",
+            partial(httpx.AsyncClient, transport=httpx.MockTransport(handler)),
+        )
+        return ProviderDashScopeSTT(
+            {
+                "api_key": "test-key",
+                "api_base": "https://workspace.example/compatible-mode/v1/",
+                "custom_headers": {"X-Route": "test", "authorization": "wrong"},
+            },
+            {},
+        )
+
+    return make
 
 
 @pytest.mark.asyncio
-async def test_dashscope_stt_sends_inline_audio_to_chat_completions(provider):
+async def test_dashscope_stt_sends_inline_audio_to_chat_completions(provider_factory):
     def transcribe(request: httpx.Request):
         assert request.method == "POST"
         assert (
@@ -51,11 +55,7 @@ async def test_dashscope_stt_sends_inline_audio_to_chat_completions(provider):
             200, json={"choices": [{"message": {"content": "  你好\n"}}]}
         )
 
-    await provider.client.aclose()
-    provider.client = httpx.AsyncClient(
-        transport=httpx.MockTransport(transcribe), headers=provider.client.headers
-    )
-    assert await provider.get_text(str(SAMPLE)) == "你好"
+    assert await provider_factory(transcribe).get_text(str(SAMPLE)) == "你好"
 
 
 @pytest.mark.asyncio
@@ -68,32 +68,36 @@ async def test_dashscope_stt_sends_inline_audio_to_chat_completions(provider):
     ],
 )
 async def test_dashscope_stt_rejects_errors_without_echoing_audio_or_keys(
-    provider, status, body, error
+    provider_factory, status, body, error
 ):
-    await provider.client.aclose()
-    provider.client = httpx.AsyncClient(
-        transport=httpx.MockTransport(lambda _: httpx.Response(status, json=body))
-    )
+    stt = provider_factory(lambda _: httpx.Response(status, json=body))
     with pytest.raises(RuntimeError, match=error) as exc:
-        await provider.get_text(str(SAMPLE))
+        await stt.get_text(str(SAMPLE))
     assert "private response" not in str(exc.value)
     assert "test-key" not in str(exc.value)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("rate", "seconds", "limit"), [(16000, 250, "10 MB"), (8000, 301, "5 minutes")]
+    ("rate", "payload_bytes", "limit"),
+    [
+        # Including the 44-byte WAV header, Base64 alone fits exactly.
+        # Adding the data URL prefix must put this over the limit.
+        (16000, 10 * 1024 * 1024 * 3 // 4 - 44, "10 MB"),
+        (8000, 8000 * 2 * 301, "5 minutes"),
+    ],
 )
 async def test_dashscope_stt_checks_encoded_size_and_duration_before_upload(
-    provider, tmp_path, rate, seconds, limit
+    provider_factory, tmp_path, rate, payload_bytes, limit
 ):
     path = tmp_path / "long.wav"
     with wave.open(str(path), "wb") as audio:
         audio.setnchannels(1)
         audio.setsampwidth(2)
         audio.setframerate(rate)
-        audio.writeframes(bytes(rate * 2 * seconds))
+        audio.writeframes(bytes(payload_bytes))
 
+    stt = provider_factory(lambda _: pytest.fail("over-limit audio must not be sent"))
     with pytest.raises(ValueError, match=limit):
-        await provider.get_text(str(path))
+        await stt.get_text(str(path))
     assert path.is_file()

@@ -27,15 +27,13 @@ class ProviderDashScopeSTT(STTProvider):
         ).rstrip("/")
         self.set_model(provider_config.get("model") or "qwen3-asr-flash")
         timeout = provider_config.get("timeout", 120)
-        self.client = httpx.AsyncClient(
-            timeout=float(timeout) if timeout else None,
-            proxy=provider_config.get("proxy") or None,
-            headers={
-                key: value
-                for key, value in self.request_headers.items()
-                if key.lower() not in {"authorization", "content-type"}
-            },
-        )
+        self.timeout = float(timeout) if timeout else None
+        self.proxy = provider_config.get("proxy") or None
+        self.headers = {
+            key: value
+            for key, value in self.request_headers.items()
+            if key.lower() not in {"authorization", "content-type"}
+        }
 
     async def get_text(self, audio_url: str) -> str:
         """Send one inline audio message to Qwen ASR.
@@ -56,28 +54,33 @@ class ProviderDashScopeSTT(STTProvider):
         async with MediaResolver(audio_url, media_type="audio").as_path(
             target_format="wav"
         ) as audio:
-            # DashScope limits the encoded input, including base64 expansion.
+            # Account for padding and the complete data URL before encoding.
             size = audio.path.stat().st_size
-            if 4 * ((size + 2) // 3) > 10 * 1024 * 1024:
+            prefix = f"data:{audio.mime_type};base64,"
+            if len(prefix) + 4 * ((size + 2) // 3) > 10 * 1024 * 1024:
                 raise ValueError("DashScope STT encoded audio exceeds 10 MB")
             with wave.open(str(audio.path), "rb") as wav:
                 if not wav.getnframes():
                     raise ValueError("DashScope STT audio is empty")
                 if wav.getnframes() > 300 * wav.getframerate():
                     raise ValueError("DashScope STT audio exceeds 5 minutes")
-            data_url = await asyncio.to_thread(audio.to_data_url)
+            data_url = prefix + await asyncio.to_thread(audio.to_base64)
 
         # Qwen ASR accepts a single input_audio part, not a Whisper file upload.
         content = [{"type": "input_audio", "input_audio": {"data": data_url}}]
         try:
-            response = await self.client.post(
-                f"{self.api_base}/chat/completions",
-                headers={"Authorization": f"Bearer {self.chosen_api_key}"},
-                json={
-                    "model": self.get_model(),
-                    "messages": [{"role": "user", "content": content}],
-                },
-            )
+            # A provider reload must not close an in-flight transcription.
+            async with httpx.AsyncClient(
+                timeout=self.timeout, proxy=self.proxy, headers=self.headers
+            ) as client:
+                response = await client.post(
+                    f"{self.api_base}/chat/completions",
+                    headers={"Authorization": f"Bearer {self.chosen_api_key}"},
+                    json={
+                        "model": self.get_model(),
+                        "messages": [{"role": "user", "content": content}],
+                    },
+                )
         except httpx.HTTPError as exc:
             raise RuntimeError("DashScope STT request failed") from exc
 
@@ -90,7 +93,3 @@ class ProviderDashScopeSTT(STTProvider):
         if not isinstance(text, str):
             raise RuntimeError("Expected text in DashScope STT message content")
         return text.strip()
-
-    async def terminate(self) -> None:
-        """Close the shared HTTP client."""
-        await self.client.aclose()
