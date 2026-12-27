@@ -115,6 +115,12 @@ class GroupChatContext:
             return False
         if event.is_at_or_wake_command:
             return False
+        if any(
+            isinstance(comp, At)
+            and str(comp.qq) not in (str(event.get_self_id()), "all")
+            for comp in event.get_messages()
+        ):
+            return False
         if cfg["ar_whitelist"] and (
             event.unified_msg_origin not in cfg["ar_whitelist"]
             and (

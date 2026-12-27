@@ -10,6 +10,7 @@ from discord.channel import DMChannel
 from astrbot import logger
 from astrbot.api.event import MessageChain
 from astrbot.api.message_components import (
+    At,
     ButtonInteraction,
     File,
     Image,
@@ -272,8 +273,20 @@ class DiscordPlatformAdapter(Platform):
             nickname=message.author.display_name,
         )
         message_chain = []
-        if abm.message_str:
-            message_chain.append(Plain(text=abm.message_str))
+        start = 0
+        if abm.type == MessageType.GROUP_MESSAGE and getattr(message, "mentions", None):
+            # Discord can include the reply recipient even without an inline mention.
+            users = {str(user.id): user for user in message.mentions}
+            for match in re.finditer(r"<@!?([0-9]+)>", content):
+                user = users.get(match[1])
+                if user is None:
+                    continue
+                if match.start() > start:
+                    message_chain.append(Plain(text=content[start : match.start()]))
+                message_chain.append(At(qq=user.id, name=user.display_name))
+                start = match.end()
+        if start < len(content):
+            message_chain.append(Plain(text=content[start:]))
         if message.attachments:
             for attachment in message.attachments:
                 if attachment.content_type and attachment.content_type.startswith(

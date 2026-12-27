@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from astrbot.api.message_components import Image, Json, Plain
+from astrbot.api.message_components import At, Image, Json, Plain
 from astrbot.api.provider import LLMResponse, Provider
 from astrbot.builtin_stars.astrbot.group_chat_context import GroupChatContext
 from astrbot.builtin_stars.astrbot.main import Main
@@ -101,6 +101,38 @@ async def test_group_image_caption_prompt(
 
     (record,) = group_chat.raw_records[event.unified_msg_origin]
     assert f"[Image: {expected_caption}]" in record
+
+
+@pytest.mark.asyncio
+async def test_other_mention_is_recorded_without_proactive_reply():
+    main = make_main_with_conversation_manager(AsyncMock())
+    main.context.get_config.return_value = {
+        **DEFAULT_CONFIG,
+        "provider_ltm_settings": {
+            **DEFAULT_CONFIG["provider_ltm_settings"],
+            "group_icl_enable": True,
+            "active_reply": {
+                "enable": True,
+                "method": "possibility_reply",
+                "possibility_reply": 1.0,
+            },
+        },
+    }
+    main.group_chat_context = GroupChatContext(MagicMock(), main.context)
+    event = make_event()
+    event.is_at_or_wake_command = False
+    event.get_message_type.return_value = MessageType.GROUP_MESSAGE
+    event.get_self_id.return_value = "100"
+    event.message_obj.sender = SimpleNamespace(nickname="Alice")
+    event.get_messages.return_value = event.message_obj.message
+
+    assert await main.group_chat_context.need_active_reply(event)
+    event.message_obj.message.append(At(qq=200, name="Bob"))
+
+    assert [item async for item in main.on_message(event)] == []
+    (record,) = main.group_chat_context.raw_records[event.unified_msg_origin]
+    assert "hello" in record
+    assert "[At: Bob]" in record
 
 
 @pytest.mark.asyncio

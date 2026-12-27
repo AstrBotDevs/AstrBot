@@ -10,6 +10,7 @@ import pytest
 
 from astrbot.api.message_components import (
     ActionRow,
+    At,
     Button,
     ButtonInteraction,
     File,
@@ -68,6 +69,36 @@ async def test_discord_formats_mentions(message, expected):
     content, *_ = await event._parse_to_discord(message)
 
     assert content == expected
+
+
+@pytest.mark.asyncio
+async def test_discord_group_mentions_follow_explicit_user_tags():
+    adapter = DiscordPlatformAdapter.__new__(DiscordPlatformAdapter)
+    adapter.bot_self_id = "1"
+    adapter.client = SimpleNamespace(user=SimpleNamespace(id=1))
+    message = SimpleNamespace(
+        id=42,
+        content="hello <@3> and <@!4> <@&5> <@6>",
+        channel=SimpleNamespace(id=123, name="general", guild=SimpleNamespace(name="Guild")),
+        author=SimpleNamespace(id=2, display_name="Alice"),
+        attachments=[],
+        mentions=[
+            SimpleNamespace(id=4, display_name="Other Bot"),
+            SimpleNamespace(id=3, display_name="Bob"),
+            SimpleNamespace(id=7, display_name="Implicit reply recipient"),
+        ],
+    )
+
+    abm = await adapter.convert_message({"message": message})
+
+    assert abm.message_str == message.content
+    assert abm.message == [
+        Plain("hello "),
+        At(qq=3, name="Bob"),
+        Plain(" and "),
+        At(qq=4, name="Other Bot"),
+        Plain(" <@&5> <@6>"),
+    ]
 
 
 @pytest.mark.asyncio

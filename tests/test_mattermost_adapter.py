@@ -36,7 +36,6 @@ def _build_adapter() -> MattermostPlatformAdapter:
     )
     adapter.bot_self_id = "bot-id"
     adapter.bot_username = "bot"
-    adapter._mention_pattern = adapter._build_mention_pattern(adapter.bot_username)
     return adapter
 
 
@@ -115,6 +114,27 @@ async def test_mattermost_convert_message_strips_leading_self_mention():
         isinstance(component, Comp.Plain) and component.text.strip() == "/help now"
         for component in result.message
     )
+
+
+@pytest.mark.asyncio
+async def test_mattermost_group_mentions_preserve_text_and_skip_broadcasts():
+    adapter = _build_adapter()
+    text = "hello @Bob.dev, ask @other_bot. @here @channel @all bob@example.org"
+
+    result = await adapter.convert_message(
+        post={"channel_id": "channel-1", "user_id": "user-1", "message": text},
+        data={"channel_type": "O"},
+    )
+
+    assert result is not None
+    assert result.message_str == text
+    assert result.message == [
+        Comp.Plain("hello "),
+        Comp.At(qq="@bob.dev", name="Bob.dev"),
+        Comp.Plain(", ask "),
+        Comp.At(qq="@other_bot", name="other_bot"),
+        Comp.Plain(". @here @channel @all bob@example.org"),
+    ]
 
 
 @pytest.mark.asyncio

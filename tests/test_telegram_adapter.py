@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import httpx
 import pytest
-from telegram import Message, MessageEntity, TextQuote
+from telegram import Message, MessageEntity, TextQuote, User
 from telegram.error import BadRequest, NetworkError, RetryAfter, TimedOut
 from telegram.ext._utils.networkloop import network_retry_loop
 from telegram.request import HTTPXRequest
@@ -692,6 +692,30 @@ async def test_telegram_mentions_use_original_utf16_offsets(
         isinstance(part, Comp.At) and part.qq == result.self_id
         for part in result.message
     )
+
+
+@pytest.mark.asyncio
+async def test_telegram_text_mention_keeps_user_id_and_display_text():
+    adapter = _load_telegram_adapter()(
+        make_platform_config("telegram"), {}, asyncio.Queue()
+    )
+    text = "😀 hello Bob!"
+    user = User(id=42, first_name="Robert", is_bot=False)
+    update = create_mock_update(
+        message_text=text,
+        chat_type="supergroup",
+        entities=[MessageEntity("text_mention", offset=9, length=3, user=user)],
+    )
+
+    result = await adapter.convert_message(update, _build_context())
+
+    assert result is not None
+    assert result.message_str == text
+    assert result.message == [
+        Comp.Plain("😀 hello "),
+        Comp.At(qq=42, name="Bob"),
+        Comp.Plain("!"),
+    ]
 
 
 @pytest.mark.asyncio
