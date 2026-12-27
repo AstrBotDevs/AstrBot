@@ -293,7 +293,9 @@ async def present_turn(
             event.trace.record("agent_tool_call", tool_name=info)
             if not emit_output:
                 continue
-            if streaming and show_tool_use:
+            if streaming and (
+                show_tool_use or event.requires_stream_break_on_tool_start
+            ):
                 yield MessageChain(chain=[], type="break")
             if event.get_platform_name() == "webchat":
                 await event.send(
