@@ -9,6 +9,22 @@
         density="compact" hide-details clearable style="max-width: 300px" />
     </div>
 
+    <v-card v-if="uploads.tasks.size" variant="outlined" class="mb-4">
+      <template v-for="[id, task] in uploads.tasks" :key="id">
+        <div v-for="(file, index) in task.files" :key="index" class="pa-3">
+          <span class="font-weight-medium">{{ file.name || t('documents.uploading') }}</span>
+          <div class="text-caption text-medium-emphasis mb-1">
+            {{ getStageText(file.progress?.stage || 'waiting') }}
+            <span v-if="file.progress?.current">
+              ({{ file.progress.current }} / {{ file.progress.total }})
+            </span>
+          </div>
+          <v-progress-linear :model-value="getUploadPercentage(file.progress)" color="primary"
+            height="4" rounded striped />
+        </div>
+      </template>
+    </v-card>
+
     <!-- 文档列表 -->
     <v-card variant="outlined">
       <v-data-table-server :headers="headers" :items="documents" :loading="loading"
@@ -22,17 +38,6 @@
             </v-icon>
             <div class="flex-grow-1" style="padding: 4px 0px;">
               <span class="font-weight-medium">{{ item.doc_name }}</span>
-              <!-- 上传进度 -->
-              <div v-if="item.uploading" class="mt-1">
-                <div class="text-caption text-medium-emphasis mb-1">
-                  {{ getStageText(item.uploadProgress?.stage || 'waiting') }}
-                  <span v-if="item.uploadProgress?.current">
-                    ({{ item.uploadProgress.current }} / {{ item.uploadProgress.total }})
-                  </span>
-                </div>
-                <v-progress-linear :model-value="getUploadPercentage(item)" color="primary" height="4" rounded
-                  striped />
-              </div>
             </div>
           </div>
         </template>
@@ -46,14 +51,12 @@
         </template>
 
         <template #item.actions="{ item }">
-          <template v-if="!item.uploading">
-            <v-btn icon="mdi-eye" variant="text" size="small" color="info" @click="viewDocument(item)" />
-            <v-btn icon="mdi-delete" variant="text" size="small" color="error" @click="confirmDelete(item)" />
-          </template>
+          <v-btn icon="mdi-eye" variant="text" size="small" color="info" @click="viewDocument(item)" />
+          <v-btn icon="mdi-delete" variant="text" size="small" color="error" @click="confirmDelete(item)" />
         </template>
 
         <template #no-data>
-          <div class="text-center py-8">
+          <div v-if="!uploads.tasks.size" class="text-center py-8">
             <v-icon size="64" color="grey-lighten-2">mdi-file-document-outline</v-icon>
             <p class="mt-4 text-medium-emphasis">{{ t('documents.empty') }}</p>
           </div>
@@ -239,6 +242,7 @@
 </template>
 
 <script setup lang="ts">
+import { createUploadTasks } from '../uploadTasks.mjs'
 import TavilyKeyDialog from './TavilyKeyDialog.vue'
 import { ref, watch, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
@@ -260,9 +264,9 @@ const emit = defineEmits(['refresh'])
 const loading = ref(false)
 const uploading = ref(false)
 const deleting = ref(false)
-const savedDocuments = ref<any[]>([])
-const uploadingDocuments = ref<any[]>([])
-const documents = computed(() => [...uploadingDocuments.value, ...savedDocuments.value])
+const documents = ref<any[]>([])
+const uploads = createUploadTasks(props.kbId)
+const progressTimers = new Map<string, number>()
 const page = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
@@ -276,8 +280,6 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const uploadMode = ref('file') // 'file' or 'url'
 const uploadUrl = ref('')
 const llmProviders = ref<any[]>([])
-const uploadTaskKey = `astrbot.kb.upload.${props.kbId}`
-const progressPollingInterval = ref<number | null>(null)
 const tavilyConfigStatus = ref('loading') // 'loading', 'configured', 'not_configured', 'error'
 const showTavilyDialog = ref(false)
 let documentsRequestId = 0
@@ -361,7 +363,7 @@ const loadDocuments = async () => {
     if (requestId !== documentsRequestId) return
     if (response.data.status === 'ok') {
       const data = response.data.data
-      savedDocuments.value = data.items || []
+      documents.value = data.items || []
       total.value = data.total || 0
     }
   } catch (error) {
@@ -461,33 +463,8 @@ const uploadFiles = async () => {
 
       showSnackbar(`正在后台上传 ${result.file_count} 个文件...`, 'info')
 
-      // 为每个文件添加占位条目到文档列表
-      const uploadingDocs = selectedFiles.value.map((file, index) => ({
-        doc_id: `uploading_${taskId}_${index}`,
-        doc_name: file.name,
-        file_type: file.name.split('.').pop() || '',
-        file_size: file.size,
-        chunk_count: 0,
-        created_at: new Date().toISOString(),
-        uploading: true,
-        taskId: taskId,
-        uploadProgress: {
-          stage: 'waiting',
-          current: 0,
-          total: 100
-        }
-      }))
-
-      // 添加到文档列表顶部
-      uploadingDocuments.value = uploadingDocs
-
-      // 关闭对话框
+      if (taskId) startProgressPolling(taskId, selectedFiles.value.map(file => file.name))
       closeUploadDialog()
-
-      // 开始轮询进度
-      if (taskId) {
-        startProgressPolling(taskId)
-      }
     } else {
       showSnackbar(response.data.message || t('documents.uploadFailed'), 'error')
     }
@@ -538,29 +515,8 @@ const uploadFromUrl = async () => {
 
       showSnackbar(`正在从 URL 后台提取内容...`, 'info')
 
-      // 添加占位条目
-      const uploadingDoc = {
-        doc_id: `uploading_${taskId}_0`,
-        doc_name: result.url,
-        file_type: 'url',
-        file_size: 0, // URL has no size
-        chunk_count: 0,
-        created_at: new Date().toISOString(),
-        uploading: true,
-        taskId: taskId,
-        uploadProgress: {
-          stage: 'waiting',
-          current: 0,
-          total: 100
-        }
-      }
-
-      uploadingDocuments.value = [uploadingDoc]
+      if (taskId) startProgressPolling(taskId, [result.url])
       closeUploadDialog()
-
-      if (taskId) {
-        startProgressPolling(taskId)
-      }
     } else {
       showSnackbar(response.data.message || t('documents.uploadFailed'), 'error')
     }
@@ -574,105 +530,51 @@ const uploadFromUrl = async () => {
 }
 
 // 开始轮询进度
-const startProgressPolling = (taskId: string, resumed = false) => {
-  // The upload request itself can finish after the user leaves the tab.
+const startProgressPolling = (taskId: string, names?: string[]) => {
+  if (names) uploads.add(taskId, names)
   if (unmounted) return
-  stopProgressPolling()
 
-  try {
-    // Keep only the ID in this tab. Fetch names and progress from the server.
-    sessionStorage.setItem(uploadTaskKey, taskId)
-  } catch {
-    // Polling still works when browser storage is disabled.
-  }
-
-  const timer = window.setInterval(async () => {
+  const poll = async () => {
     try {
-      const response = await knowledgeApi.task(taskId)
-      if (progressPollingInterval.value !== timer) return
+      const { data: response } = await knowledgeApi.task(taskId)
+      if (unmounted) return
+      uploads.update(taskId, response)
+      if (response.status !== 'ok') return
 
-      if (response.data.status === 'ok') {
-        const data = response.data.data
-        const status = data.status
-
-        if (status === 'processing' && data.progress) {
-          // 更新进度
-          const progress = data.progress
-          const fileIndex = progress.file_index || 0
-
-          if (resumed) {
-            // The progress endpoint describes only the current file of a batch.
-            uploadingDocuments.value = [{
-              doc_id: `uploading_${taskId}_${fileIndex}`,
-              doc_name: progress.file_name || t('documents.uploading'),
-              uploading: true,
-              taskId,
-              uploadProgress: progress
-            }]
-            return
-          }
-
-          const file = uploadingDocuments.value[fileIndex]
-          if (file) file.uploadProgress = progress
-        } else if (status === 'completed') {
-          // 任务完成
-          finishUpload()
-
-          const result = data.result
-          const successCount = result?.success_count || 0
-          const failedCount = result?.failed_count || 0
-
-          // Reload current page
-          await loadDocuments()
-          emit('refresh')
-
-          if (failedCount === 0) {
-            showSnackbar(`成功上传 ${successCount} 个文档`)
-          } else {
-            showSnackbar(`上传完成: ${successCount} 个成功, ${failedCount} 个失败`, 'warning')
-          }
-        } else if (status === 'failed') {
-          // 任务失败
-          finishUpload()
-
-          showSnackbar(`上传失败: ${data.error || '未知错误'}`, 'error')
+      const data = response.data
+      if (data.status === 'completed') {
+        const successCount = data.result?.success_count || 0
+        const failedCount = data.result?.failed_count || 0
+        await loadDocuments()
+        if (unmounted) return
+        emit('refresh')
+        if (failedCount === 0) {
+          showSnackbar(`成功上传 ${successCount} 个文档`)
+        } else {
+          showSnackbar(`上传完成: ${successCount} 个成功, ${failedCount} 个失败`, 'warning')
         }
-      } else {
-        // 任务不存在，停止轮询
-        finishUpload()
+      } else if (data.status === 'failed') {
+        showSnackbar(`上传失败: ${data.error || '未知错误'}`, 'error')
       }
     } catch (error) {
       console.error('Failed to fetch progress:', error)
-      // 不立即停止，允许重试
+    } finally {
+      // Never overlap requests for one task or resume a poll after unmount.
+      if (!unmounted && uploads.tasks.has(taskId)) {
+        progressTimers.set(taskId, window.setTimeout(poll, 500))
+      } else {
+        progressTimers.delete(taskId)
+      }
     }
-  }, 500) // 每500ms轮询一次
-  progressPollingInterval.value = timer
-}
-
-// 停止轮询进度
-const stopProgressPolling = () => {
-  if (progressPollingInterval.value !== null) {
-    clearInterval(progressPollingInterval.value)
-    progressPollingInterval.value = null
   }
-}
 
-const finishUpload = () => {
-  stopProgressPolling()
-  uploadingDocuments.value = []
-  try {
-    sessionStorage.removeItem(uploadTaskKey)
-  } catch {
-    // Storage may be unavailable.
-  }
+  progressTimers.set(taskId, window.setTimeout(poll, 500))
 }
 
 // 获取上传百分比
-const getUploadPercentage = (item: any) => {
-  if (!item.uploadProgress) return 0
-  const { current, total } = item.uploadProgress
-  if (!total || total === 0) return 0
-  return (current / total) * 100
+const getUploadPercentage = (progress?: { current: number, total: number }) => {
+  if (!progress?.total) return 0
+  return (progress.current / progress.total) * 100
 }
 
 // 获取阶段文本
@@ -723,7 +625,7 @@ const deleteDocument = async () => {
       showSnackbar(t('documents.deleteSuccess'))
       showDeleteDialog.value = false
       // If current page becomes empty after delete and is not the first page, go back one page
-      if (savedDocuments.value.length === 1 && page.value > 1) {
+      if (documents.value.length === 1 && page.value > 1) {
         page.value -= 1
       }
       await loadDocuments()
@@ -833,14 +735,7 @@ watch(searchQuery, (_value, _oldValue, onCleanup) => {
 })
 
 onMounted(() => {
-  try {
-    const taskId = sessionStorage.getItem(uploadTaskKey)
-    if (taskId && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(taskId)) {
-      startProgressPolling(taskId, true)
-    }
-  } catch {
-    // A fresh list is still available without session storage.
-  }
+  for (const id of uploads.tasks.keys()) startProgressPolling(id)
   loadDocuments()
   loadLlmProviders()
   checkTavilyConfig()
@@ -849,7 +744,8 @@ onMounted(() => {
 onUnmounted(() => {
   unmounted = true
   documentsRequestId += 1
-  stopProgressPolling()
+  for (const timer of progressTimers.values()) clearTimeout(timer)
+  progressTimers.clear()
 })
 </script>
 
