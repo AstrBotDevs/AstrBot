@@ -96,7 +96,8 @@ async def run_prepared_turn(
                 ChatOrigin(event.unified_msg_origin, session.id),
             )
             session.prepare(runner, max_steps)
-            outcome = await chat.execute(context=scope)
+            with turn.hooks._bind(runner.agent_hooks, runner.run_context):
+                outcome = await chat.execute(context=scope)
             status = outcome.status
             return outcome
         finally:

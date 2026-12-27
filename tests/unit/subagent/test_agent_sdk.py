@@ -313,7 +313,7 @@ async def test_metadata_reaches_hooks_without_becoming_model_input(
         EventType.OnLLMResponseEvent,
         EventType.OnAgentDoneEvent,
     ):
-        assert kind in kinds
+        assert kinds.count(kind) == 1
     for kind in (
         EventType.OnDecoratingResultEvent,
         EventType.OnAfterMessageSentEvent,
@@ -1063,3 +1063,105 @@ async def test_session_runtime_is_selected_per_call_and_chat_ownership_is_preser
     assert await service.open_chat_session(umo, "memory") is chat
     await service.close()
     assert native.closed and remote.closed and chat.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["completed", "stopped", "error", "cancelled"])
+async def test_custom_runtime_chat_hooks(sdk, monkeypatch, outcome):
+    """Exercise plugin dispatch from a foreign runtime without passing it an event.
+
+    Args:
+        sdk: Core with a registered foreign runtime.
+        monkeypatch: Fixture for installing plugin handlers and a custom loop.
+        outcome: Path through the loop, including stops and failures.
+    """
+    from mcp.types import CallToolResult
+
+    from astrbot.api.agents import AgentInput, PlainOutput, TurnResult
+    from astrbot.core.config.runtime import MessageConfig, current_message_config
+    from astrbot.core.pipeline import context_utils
+    from astrbot.core.provider.entities import ProviderRequest
+    from astrbot.core.star.star_handler import StarHandlerMetadata
+
+    agent = sdk.context.agent
+    session = await agent.open_chat_session(sdk.scope.umo, "memory")
+    scope = MessageConfig(sdk.scope.umo, sdk.config, sdk.context, frozenset())
+    entered = asyncio.Event()
+    seen = []
+    request = ProviderRequest(prompt="initial")
+    response = LLMResponse(role="assistant", completion_text="answer")
+    tool = FunctionTool(name="lookup", description="Lookup", parameters={})
+    output = CallToolResult(content=[])
+
+    def handlers(kind, **kwargs):
+        async def plugin(event, *args):
+            assert current_message_config.get() is scope
+            seen.append((kind, event, current_message_event.get(), args))
+            if kind == EventType.OnLLMRequestEvent:
+                args[0].prompt = "edited"
+                if outcome == "stopped":
+                    event.stop_event()
+            if kind == EventType.OnLLMResponseEvent:
+                args[0].completion_text = "final"
+
+        return [StarHandlerMetadata(kind, "test.plugin", "plugin", __name__, plugin, [])]
+
+    async def execute(turn):
+        assert current_message_event.get() is None
+        if await turn.hooks.on_llm_request(request):
+            return TurnResult(reason="skipped")
+        assert current_message_event.get() is None
+        assert current_message_config.get() is None
+        assert request.prompt == "edited"
+        entered.set()
+        if outcome == "error":
+            raise ValueError("runtime failed")
+        if outcome == "cancelled":
+            await asyncio.Future()
+        await turn.hooks.on_tool_start(tool, {})
+        await turn.hooks.on_tool_end(tool, {}, output)
+        await turn.hooks.on_llm_response(response)
+        assert current_message_event.get() is None
+        return TurnResult(content=(PlainOutput(text=response.completion_text),))
+
+    monkeypatch.setattr(
+        context_utils.star_handlers_registry, "get_handlers_by_event_type", handlers
+    )
+    monkeypatch.setattr(session, "execute_turn", execute)
+    token = current_message_config.set(scope)
+    try:
+        turn = await agent.start_chat_turn(
+            session,
+            AgentInput(permissions=sdk.root.permissions),
+            sdk.event,
+            admit=AsyncMock(return_value=True),
+        )
+    finally:
+        current_message_config.reset(token)
+    if outcome == "cancelled":
+        await asyncio.wait_for(entered.wait(), 2)
+        await turn.cancel()
+    result = await asyncio.wait_for(turn.result(), 2)
+    expected = [EventType.OnAgentBeginEvent, EventType.OnLLMRequestEvent]
+    if outcome == "completed":
+        expected.extend([
+            EventType.OnUsingLLMToolEvent, EventType.OnLLMToolRespondEvent,
+            EventType.OnLLMResponseEvent,
+        ])
+        assert result.text == "final"
+        assert seen[2][3] == (tool, {})
+        assert seen[3][3] == (tool, {}, output)
+    elif outcome == "stopped":
+        assert result.reason == "skipped"
+    elif outcome == "error":
+        assert result.status == TurnStatus.FAILED
+    else:
+        assert result.status == TurnStatus.CANCELLED
+    assert await turn.hooks.on_llm_request(request) is False
+    assert [entry[0] for entry in seen] == [*expected, EventType.OnAgentDoneEvent]
+    assert all(event is bound is sdk.event for _, event, bound, _ in seen)
+    wrapper, last = seen[-1][3]
+    assert wrapper is seen[0][3][0]
+    assert wrapper.run_end_reason == ("completed" if outcome == "stopped" else outcome)
+    assert wrapper.run_error == ("runtime failed" if outcome == "error" else None)
+    assert last is (response if outcome == "completed" else None)

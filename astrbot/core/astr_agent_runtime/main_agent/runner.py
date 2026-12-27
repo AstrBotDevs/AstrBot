@@ -2,18 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Iterator
-from contextlib import aclosing, contextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
-from astrbot.core.agent.tool_executor import BaseFunctionToolExecutor
-from astrbot.core.agent_chat import bind_chat_event
 from astrbot.core.astr_agent_runtime.history import ConversationHistoryObserver
-from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
-from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
+from astrbot.core.astr_agent_runtime.hooks import ChatCallbacks
 from astrbot.core.provider.provider import Provider
 
 if TYPE_CHECKING:
@@ -25,90 +19,6 @@ if TYPE_CHECKING:
 
 
 AgentRunner = ToolLoopAgentRunner[None]
-
-
-class ChatCallbacks(BaseAgentRunHooks[None], BaseFunctionToolExecutor[None]):
-    """Give legacy hooks and tools their shared Core context only during callbacks."""
-
-    def __init__(
-        self,
-        context: AstrAgentContext,
-        request: ProviderRequest,
-        observer: ConversationHistoryObserver | None,
-    ) -> None:
-        self._host = ContextWrapper(context=context)
-        self._hooks = MainAgentHooks(request, context_observer=observer)
-        if observer is not None:
-            observer.runtime_context = self._host
-
-    @contextmanager
-    def _activate(
-        self, state: ContextWrapper[None]
-    ) -> Iterator[ContextWrapper[AstrAgentContext]]:
-        """Share the loop's working state without attaching the event to the loop.
-
-        Args:
-            state: Current messages, tools and terminal state.
-
-        Yields:
-            The same mutable wrapper across callbacks, including delegated tools.
-        """
-        host = self._host
-        host.messages = state.messages
-        host.tools = state.tools
-        host.tool_call_timeout = state.tool_call_timeout
-        host.run_end_reason = state.run_end_reason
-        host.run_error = state.run_error
-        try:
-            with bind_chat_event(host.context.event):
-                yield host
-        finally:
-            # Hooks can replace the message list as well as mutate it in place.
-            state.messages = host.messages
-            state.tools = host.tools
-            state.tool_call_timeout = host.tool_call_timeout
-            state.run_end_reason = host.run_end_reason
-            state.run_error = host.run_error
-
-    async def on_agent_begin(self, run_context) -> None:
-        with self._activate(run_context) as host:
-            await self._hooks.on_agent_begin(host)
-
-    async def on_llm_response(self, run_context, llm_response) -> None:
-        with self._activate(run_context) as host:
-            await self._hooks.on_llm_response(host, llm_response)
-
-    async def on_tool_start(self, run_context, tool, tool_args) -> None:
-        with self._activate(run_context) as host:
-            await self._hooks.on_tool_start(host, tool, tool_args)
-
-    async def on_tool_end(self, run_context, tool, tool_args, tool_result) -> None:
-        with self._activate(run_context) as host:
-            await self._hooks.on_tool_end(host, tool, tool_args, tool_result)
-
-    async def on_agent_done(self, run_context, llm_response) -> None:
-        with self._activate(run_context) as host:
-            await self._hooks.on_agent_done(host, llm_response)
-
-    async def execute(
-        self, tool, run_context, **tool_args
-    ) -> AsyncGenerator[Any, None]:
-        """Run one Core tool in its own iterator task and restore the callback scope.
-
-        Args:
-            tool: Authorized function selected by the loop.
-            run_context: Current messages and available tools.
-            **tool_args: Validated arguments for the tool.
-
-        Yields:
-            Progress and results from the existing in-process tool executor.
-        """
-        with self._activate(run_context) as host:
-            async with aclosing(
-                FunctionToolExecutor.execute(tool, host, **tool_args)
-            ) as results:
-                async for result in results:
-                    yield result
 
 
 async def create_native_runner(

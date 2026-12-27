@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from astrbot import logger
+from astrbot.core.agent.hooks import AgentTurnHooks
 from astrbot.core.agent.input import InputComponent
 from astrbot.core.agent_permissions import AgentPermissions as AgentPermissions
 from astrbot.core.agent_permissions import AgentRole as AgentRole
@@ -134,6 +135,7 @@ class AgentTurn:
         self.id = uuid4().hex
         self.session = session
         self.input = input
+        self.hooks = AgentTurnHooks()
         self._events: list[RuntimeEvent | _RecordedDelta] = []
         self._pending_deltas: list[TextDelta | ReasoningDelta] = []
         self._delta_deadline = 0.0
@@ -579,6 +581,10 @@ class AgentSession(ABC):
     @abstractmethod
     async def execute_turn(self, turn: AgentTurn) -> TurnResult:
         """Execute after earlier turns have settled, including history updates.
+
+        Core handles chat lifecycle notifications. Use turn.hooks at the model
+        and tool boundaries the runtime implements. Emitting a runtime event
+        does not invoke a plugin hook.
 
         Args:
             turn: The single active turn and its output sink.

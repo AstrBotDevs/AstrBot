@@ -448,6 +448,14 @@ class AgentService:
                                 subagents=self.subagents,
                                 use_event_content=use_event_content,
                             )
+                        elif self.context is not None:
+                            from astrbot.core.astr_agent_runtime.hooks import (
+                                run_chat_with_hooks,
+                            )
+
+                            result = await run_chat_with_hooks(
+                                chat, self.context, self.subagents
+                            )
                         else:
                             result = await chat.execute()
                     chat.publish_reply(result)
