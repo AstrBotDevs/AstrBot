@@ -85,6 +85,72 @@ async def test_standalone_appends_do_not_replay_history(database, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_history_pages_cross_snapshot_and_tail_without_replaying(
+    database, monkeypatch
+):
+    """An append between pages must not shift the boundary or revive hidden rows."""
+    from astrbot.core.conversation_mgr import ConversationManager
+
+    store = database.conversation_store
+    manager = ConversationManager(database)
+    messages = [{"role": "user", "content": f"消息 {i}"} for i in range(7)]
+    hidden = [{"role": "user", "content": "temporary", "_no_save": True}] * 8
+    cid = (
+        await store.create(
+            umo="owner",
+            platform_id="p",
+            content=[*messages[:2], *hidden, *messages[2:4]],
+        )
+    ).conversation_id
+    await store.append(
+        cid,
+        [
+            {"type": "message.appended", "payload": {"message": msg}}
+            for msg in [messages[4], *hidden, *messages[5:]]
+        ],
+    )
+    await manager.append_plugin_event("notes.saved", {}, cid=cid)
+    monkeypatch.setattr(
+        store, "project", lambda *args, **kwargs: pytest.fail("unexpected full replay")
+    )
+    assert (await database.get_conversations("owner"))[0].content is None
+    assert (await manager.get_conversations("owner"))[0].history == "[]"
+    recent, cursor = await manager.get_history("owner", cid, limit=2)
+    assert recent == messages[5:] and cursor
+    await manager.append_message("newer", cid=cid)
+    middle, cursor = await manager.get_history("owner", cid, limit=2, before=cursor)
+    assert middle == messages[3:5] and cursor
+    oldest, cursor = await manager.get_history("owner", cid, limit=3, before=cursor)
+    assert cursor is None
+    assert oldest + middle + recent == messages
+
+
+@pytest.mark.asyncio
+async def test_history_cursor_scope_and_progress_at_byte_limit(database, monkeypatch):
+    """Only the current conversation and baseline may continue a bounded page."""
+    from astrbot.core.db import conversation as conversation_db
+
+    store = database.conversation_store
+    first = await store.create(umo="owner", platform_id="p")
+    cid = first.conversation_id
+    assert await store.history_page(cid, umo="owner") == ([], None)
+    history = [{"role": "user", "content": text} for text in ("earlier", "large" * 500)]
+    await store.append(cid, [], history=history)
+    other = await store.create(umo="owner", platform_id="p", content=history)
+    monkeypatch.setattr(conversation_db, "HISTORY_PAGE_BYTES", 64)
+    page, cursor = await store.history_page(cid, umo="owner")
+    assert page == history[1:] and cursor
+    older = await store.history_page(cid, umo="owner", before=cursor)
+    assert older == (history[:1], None)
+    with pytest.raises(ValueError, match="cursor"):
+        await store.history_page(other.conversation_id, umo="owner", before=cursor)
+    await store.append(cid, [], history=history[:1], origin="plugin")
+    with pytest.raises(ConversationConflictError):
+        await store.history_page(cid, umo="owner", before=cursor)
+    assert await store.history_page(cid, umo="owner") == (history[:1], None)
+
+
+@pytest.mark.asyncio
 async def test_plugin_manager_entrypoint_isolates_explicit_conversations(database):
     from astrbot.core.conversation_mgr import ConversationManager
 

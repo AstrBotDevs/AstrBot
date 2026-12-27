@@ -6,7 +6,11 @@ import re
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from astrbot_plugin.conversations import Conversation, ConversationRevision
+from astrbot_plugin.conversations import (
+    Conversation,
+    ConversationHistoryPage,
+    ConversationRevision,
+)
 from astrbot_plugin.errors import CapabilityDenied, Conflict, InvalidRequest, NotFound
 from astrbot_plugin.events import UMO
 
@@ -24,20 +28,23 @@ if TYPE_CHECKING:
     from astrbot.core.star.context import Context
 
 
-def to_sdk_conversation(conv: ConversationPO) -> Conversation:
+def to_sdk_conversation(
+    conv: ConversationPO, *, include_history: bool = True
+) -> Conversation:
     """Copy the fields in the public Core conversation snapshot.
 
     Args:
         conv: Core's detached conversation object.
+        include_history: Whether the caller requested the stored messages.
 
     Returns:
-        The same field values in the SDK's protocol DTO.
+        A snapshot with history set to None when it was not loaded.
     """
     return Conversation(
         platform_id=conv.platform_id,
         user_id=conv.user_id,
         cid=conv.cid,
-        history=conv.history,
+        history=conv.history if include_history else None,
         title=conv.title,
         persona_id=conv.persona_id,
         created_at=conv.created_at,
@@ -123,12 +130,13 @@ class ConversationReadService(ConversationServiceBase):
             payload: Runner-supplied method arguments.
 
         Returns:
-            The selected ID, a conversation, or a list of conversations.
+            The selected ID, a conversation, a conversation list, or a history page.
 
         Raises:
             CapabilityDenied: The plugin tried to create without a write grant.
+            Conflict: The context was replaced since the previous page.
             InvalidRequest: The arguments are invalid.
-            NotFound: The requested operation is unknown.
+            NotFound: The conversation or operation is inaccessible.
         """
         umo = self._umo(payload)
         if operation == "get_curr_conversation_id":
@@ -153,10 +161,38 @@ class ConversationReadService(ConversationServiceBase):
                 else None
             )
         if operation == "get_conversations":
+            include_history = payload.get("include_history", False)
+            if not isinstance(include_history, bool):
+                raise InvalidRequest("include_history must be a boolean")
             convs = await self._manager.get_conversations(
-                umo, platform_id=payload.get("platform_id")
+                umo,
+                platform_id=payload.get("platform_id"),
+                include_history=include_history,
             )
-            return [to_sdk_conversation(conv) for conv in convs]
+            return [
+                to_sdk_conversation(conv, include_history=include_history)
+                for conv in convs
+            ]
+        if operation == "get_history":
+            cid = self._cid(payload.get("cid"))
+            limit = payload.get("limit", 20)
+            before = payload.get("before")
+            if type(limit) is not int or not 1 <= limit <= 100:
+                raise InvalidRequest("limit must be an integer from 1 to 100")
+            if before is not None and (not isinstance(before, str) or not before):
+                raise InvalidRequest("before must be a non-empty cursor string")
+            try:
+                page = await self._manager.get_history(
+                    umo, cid, limit=limit, before=before
+                )
+            except ConversationConflictError as exc:
+                raise Conflict(str(exc)) from exc
+            except ValueError as exc:
+                raise InvalidRequest(str(exc)) from exc
+            if page is None:
+                raise NotFound(f"conversation not found: {cid}")
+            messages, next_cursor = page
+            return ConversationHistoryPage(messages=messages, next_cursor=next_cursor)
         raise NotFound(f"unknown conversation operation: {operation}")
 
 

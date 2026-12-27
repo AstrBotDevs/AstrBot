@@ -18,6 +18,32 @@
 > - 将 `update_conversation_title()` 和 `update_conversation_persona_id()` 替换为 `update_conversation(..., title=...)` 和 `update_conversation(..., persona_id=...)`。
 > - 平台历史关联中的 `llm_checkpoint_id` 改用 `turn_id` 和 `context_event_id`。
 
+### 分页读取对话历史
+
+进程内插件调用 `get_conversations(umo)` 时，默认跳过历史加载，`history` 保留为 `"[]"`。
+需要恢复原来的列表行为时，传入 `include_history=True`。
+`get_conversation(umo, cid)` 仍返回完整历史。
+
+只需要最近几条消息时，可以用 `get_history`。对话不存在或不属于指定会话时，返回 `None`。
+
+```py
+chats = self.context.conversations
+umo = event.unified_msg_origin
+page = await chats.get_history(umo, cid, limit=20)
+if page is not None:
+    messages, cursor = page
+    if cursor is not None:
+        older = await chats.get_history(umo, cid, limit=20, before=cursor)
+```
+
+页内消息按时间从旧到新排列。`limit` 取值为 1 到 100，消息较大时单页可能提前结束。
+游标为 `None` 表示没有更早的消息。新增消息不影响翻页。历史被重写后，如果遇到
+`ConversationConflictError`，请不带游标从第一页重新读取。
+
+使用 [SDK 对话接口](https://github.com/AstrBotDevs/astrbot-plugin-sdk/blob/main/docs/capabilities-v1.md#conversation)
+的插件可在消息处理器中直接调用 `get_history(cid, limit=20)`，通过返回对象的
+`messages`、`has_more` 和 `next_cursor` 读取结果。SDK 列表中未加载的 `history` 为 `None`。
+
 ### 追加模型消息 `append_message`
 
 ```py

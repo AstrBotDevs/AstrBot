@@ -513,25 +513,57 @@ class ConversationManager:
         self,
         unified_msg_origin: str | None = None,
         platform_id: str | None = None,
+        *,
+        include_history: bool = False,
     ) -> list[Conversation]:
-        """获取对话列表.
+        """List conversations, skipping message projection by default.
 
         Args:
-            unified_msg_origin (str): 统一的消息来源字符串。格式为 platform_name:message_type:session_id，可选
-            platform_id (str): 平台 ID, 可选参数, 用于过滤对话
-        Returns:
-            conversations (List[Conversation]): 对话对象列表
+            unified_msg_origin: Optional session address.
+            platform_id: Optional platform filter.
+            include_history: Include the full history of every conversation.
 
+        Returns:
+            Conversation snapshots with the legacy empty JSON array for
+            unrequested history.
         """
         convs = await self.db.get_conversations(
             user_id=unified_msg_origin,
             platform_id=platform_id,
+            include_history=include_history,
         )
-        convs_res = []
-        for conv in convs:
-            conv_res = self.to_legacy_conversation(conv)
-            convs_res.append(conv_res)
-        return convs_res
+        return [
+            self.to_legacy_conversation(conv, include_history=include_history)
+            for conv in convs
+        ]
+
+    async def get_history(
+        self,
+        unified_msg_origin: str,
+        cid: str,
+        *,
+        limit: int = 20,
+        before: str | None = None,
+    ) -> tuple[list[dict], str | None] | None:
+        """Read an older page of the session's current model history.
+
+        Args:
+            unified_msg_origin: Session that owns the conversation.
+            cid: Public conversation ID.
+            limit: Maximum messages per page, from 1 to 100.
+            before: Cursor returned by the previous page, or None for the latest.
+
+        Returns:
+            Chronological messages and the cursor for older messages, or None
+            if the conversation is missing or belongs to another session.
+
+        Raises:
+            ValueError: The limit or cursor is invalid.
+            ConversationConflictError: The context was replaced between pages.
+        """
+        return await self.db.conversation_store.history_page(
+            cid, umo=unified_msg_origin, limit=limit, before=before
+        )
 
     async def get_filtered_conversations(
         self,

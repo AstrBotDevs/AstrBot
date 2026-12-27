@@ -187,10 +187,18 @@ class BaseDatabase(abc.ABC):
         self,
         user_id: str | None = None,
         platform_id: str | None = None,
+        *,
+        include_history: bool = False,
     ) -> list[ConversationRead]:
-        """Get all conversations for a specific user and platform_id(optional).
+        """List conversations without projecting messages by default.
 
-        content is not included in the result.
+        Args:
+            user_id: Optional owner filter.
+            platform_id: Optional platform filter.
+            include_history: Project the current context of every result.
+
+        Returns:
+            Conversation records with content unset unless requested.
         """
         ...
 

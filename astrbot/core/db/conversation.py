@@ -4,12 +4,14 @@ import hashlib
 import json
 import uuid
 from collections import Counter, defaultdict, deque
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import aclosing
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 
 from sqlalchemy import SQLColumnExpression, insert, literal
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import col, delete, func, select, text, update
@@ -46,6 +48,7 @@ EVENT_TYPES = (
 REBASE_REASONS = {"compaction", "reset", "legacy_replace", "migration", "snapshot"}
 EVENT_INSERT_BATCH_ROWS = 100
 EVENT_INSERT_BATCH_BYTES = 4 * 1024 * 1024
+HISTORY_PAGE_BYTES = 4 * 1024 * 1024
 
 
 class ContextUnavailableError(ValueError):
@@ -1393,6 +1396,190 @@ class ConversationStore:
             ):
                 await self._prune_plugin_context(session, conv)
             return ConversationAppendResult(committed)
+
+    async def history_page(
+        self,
+        cid: str,
+        *,
+        umo: str,
+        limit: int = 20,
+        before: str | None = None,
+    ) -> tuple[list[dict], str | None] | None:
+        """Read a backwards page from the same projection as Conversation.history.
+
+        Args:
+            cid: Main conversation ID.
+            umo: Required session owner.
+            limit: Maximum messages, subject to a soft byte budget.
+            before: Exclusive cursor from a previous page.
+
+        Returns:
+            Messages in chronological order and a cursor if older messages
+            exist. Missing and inaccessible conversations both return None.
+
+        Raises:
+            ValueError: The page size or cursor is invalid.
+            ConversationConflictError: A rebase superseded the cursor.
+        """
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100")
+        async with self.db.get_db(consistent_read=True) as session:
+            events = ConversationEvent
+            latest_baseline = (
+                select(events.seq)
+                .where(
+                    events.conversation_ref == ConversationV3.id,
+                    events.type == "context.rebased",
+                )
+                .order_by(col(events.seq).desc())
+                .limit(1)
+                .scalar_subquery()
+            )
+            scope = (
+                await session.execute(
+                    select(ConversationV3.id, latest_baseline).where(
+                        ConversationV3.conversation_id == cid,
+                        ConversationV3.umo == umo,
+                        main_conversation_filter(),
+                    )
+                )
+            ).one_or_none()
+            if scope is None:
+                return None
+            owner, baseline = scope
+            # An append is one message. A rebase stores many messages in one
+            # event, so its cursor also needs the original array position.
+            upper = index = None
+            if before is not None:
+                if not isinstance(before, str):
+                    raise ValueError("Invalid history cursor")
+                offset, _, event_id = before.partition(":")
+                if not event_id or len(offset) > 18 or not offset.isdecimal():
+                    raise ValueError("Invalid history cursor")
+                position = (
+                    await session.execute(
+                        select(events.seq, events.type).where(
+                            events.conversation_ref == owner,
+                            events.event_id == event_id,
+                            col(events.type).in_(CONTEXT_TYPES),
+                        )
+                    )
+                ).one_or_none()
+                if position is None:
+                    raise ValueError("Invalid history cursor")
+                if baseline is not None and position.seq < baseline:
+                    raise ConversationConflictError(
+                        "Restart paging after history replacement"
+                    )
+                upper = position.seq
+                if position.type == "context.rebased":
+                    index = int(offset)
+                elif offset != "0":
+                    raise ValueError("Invalid history cursor")
+
+            messages, size, cursor = [], 0, None
+            # Look ahead by one *visible* message so a page of temporary
+            # records cannot cause an empty continuation or an early stop.
+            history = self._history_messages(
+                session, owner, baseline, upper, index, limit + 1
+            )
+            async with aclosing(history):
+                async for boundary, message in history:
+                    if len(messages) == limit:
+                        break
+                    size += len(json.dumps(message, ensure_ascii=False).encode())
+                    if messages and size > HISTORY_PAGE_BYTES:
+                        break
+                    messages.append(message)
+                    cursor = boundary
+                else:
+                    cursor = None
+            messages.reverse()
+            return messages, cursor
+
+    async def _history_messages(
+        self,
+        session: AsyncSession,
+        owner: int,
+        baseline: int | None,
+        upper: int | None,
+        index: int | None,
+        batch: int,
+    ) -> AsyncIterator[tuple[str, dict]]:
+        """Scan only the active append tail, then the latest baseline, newest first."""
+        events = ConversationEvent
+        if index is None:
+            # Stream an indexed keyset range. Do not prefetch a page of large
+            # media payloads before the caller can enforce the byte budget.
+            tail = (
+                select(events.event_id, events.version, events.payload)
+                .where(
+                    events.conversation_ref == owner,
+                    events.type == "message.appended",
+                    events.seq > (baseline or 0),
+                )
+                .order_by(col(events.seq).desc())
+                .execution_options(yield_per=1)
+            )
+            if upper is not None:
+                tail = tail.where(events.seq < upper)
+            rows = await session.stream(tail)
+            try:
+                async for row in rows:
+                    if row.version != 1 or row.payload is None:
+                        raise ValueError("Invalid linear context segment")
+                    if row.payload.get("include_in_context", True):
+                        for message in persistent_messages(
+                            [row.payload["message"]], detach=False
+                        ):
+                            yield f"0:{row.event_id}", message
+            finally:
+                await rows.close()
+        if baseline is None:
+            return
+
+        # Forked, migrated and compacted history is a single JSON array. Keep
+        # that blob in SQLite and decode only the requested range in Python.
+        source = (events.conversation_ref == owner, events.seq == baseline)
+        event_id, version, count = (
+            await session.execute(
+                select(
+                    events.event_id,
+                    events.version,
+                    func.json_array_length(events.payload, "$.messages"),
+                ).where(*source)
+            )
+        ).one()
+        if version != 1 or count is None:
+            raise ValueError("Invalid history baseline")
+        if index is not None and not 0 < index < count:
+            raise ValueError("Invalid history cursor")
+        stop = count if index is None else index
+        entries = func.json_each(events.payload, "$.messages").table_valued(
+            "key", "value", joins_implicitly=True
+        )
+        while stop:
+            start = max(0, stop - batch)
+            window = (
+                select(entries.c.key, entries.c.value)
+                .select_from(events)
+                .where(*source, entries.c.key >= start, entries.c.key < stop)
+                .order_by(entries.c.key.desc())
+                .execution_options(yield_per=1)
+            )
+            rows = await session.stream(window)
+            try:
+                async for key, entry in rows:
+                    for message in persistent_messages(
+                        [json.loads(entry)["message"]], detach=False
+                    ):
+                        yield f"{key}:{event_id}", message
+            finally:
+                await rows.close()
+            stop = start
+            # Long runs of temporary messages can otherwise force SQLite to
+            # parse the same snapshot once per skipped page.
+            batch *= 2
 
     async def events(
         self,

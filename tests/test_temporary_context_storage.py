@@ -70,6 +70,7 @@ async def test_raw_bodies_are_stored_once_and_filtered_on_every_projection(
     )
     recovered = await store.read(conv.conversation_id)
     assert recovered.messages == expected
+    assert await store.history_page(conv.conversation_id, umo="owner") == (expected, None)
     assert ConversationEventWriter(store, recovered).get_messages() == expected
     fork = await store.create(
         umo="owner",
@@ -77,6 +78,7 @@ async def test_raw_bodies_are_stored_once_and_filtered_on_every_projection(
         source_event_id=recovered.revision.leaf_event_id,
     )
     assert (await store.read(fork.conversation_id)).messages == expected
+    assert await store.history_page(fork.conversation_id, umo="owner") == (expected, None)
     for keyword in ["hidden-part", "hidden-message"]:
         assert (await database.get_filtered_conversations(search_query=keyword))[1] == 0
     assert (await database.get_filtered_conversations(search_query="visible-text"))[
@@ -120,6 +122,7 @@ async def test_legacy_double_records_remain_readable_and_retryable(database):
         await session.commit()
     snapshot = await store.read(conv.conversation_id)
     assert snapshot.messages == [visible]
+    assert await store.history_page(conv.conversation_id, umo="owner") == ([visible], None)
     retry = await store.append(
         conv.conversation_id,
         [

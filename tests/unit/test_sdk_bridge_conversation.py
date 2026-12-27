@@ -24,7 +24,10 @@ async def test_bridge_conversation_end_to_end(
     write_sdk_plugin(
         root,
         """
+import json
+
 from astrbot_plugin import MessageEvent, Star, on
+from astrbot_plugin.errors import Conflict
 
 class TestPlugin(Star):
     @on.command("remember")
@@ -39,6 +42,26 @@ class TestPlugin(Star):
         )
         assert await conversations.get_curr_conversation_id(umo) == cid
         current = await conversations.get_conversation(umo, cid)
+        summary, = await conversations.get_conversations()
+        assert summary.cid == cid and summary.history is None
+        full, = await conversations.get_conversations(include_history=True)
+        assert full.history == current.history
+
+        recent = await conversations.get_history(cid, limit=1)
+        assert recent.has_more and recent.next_cursor
+        older = await conversations.get_history(
+            cid, before=recent.next_cursor, unified_msg_origin=umo
+        )
+        assert not older.has_more and older.next_cursor is None
+        assert older.messages + recent.messages == json.loads(current.history)
+
+        await conversations.update_conversation(umo, cid, history=[])
+        try:
+            await conversations.get_history(cid, before=recent.next_cursor)
+        except Conflict:
+            pass
+        else:
+            raise AssertionError("history reset must invalidate the cursor")
         yield event.plain_result(current.history)
 """,
         capabilities=[{"id": "conversation.read"}, {"id": "conversation.write"}],
@@ -147,6 +170,8 @@ async def test_metadata_writes_skip_history(
     original = await reader.handle("get_conversation", payload)
     project = AsyncMock(wraps=store.project)
     monkeypatch.setattr(store, "project", project)
+    (summary,) = await reader.handle("get_conversations", {"unified_msg_origin": umo})
+    assert summary.history is None and summary.revision == original.revision
     other = {**payload, "unified_msg_origin": "webchat:FriendMessage:other"}
     for operation in (
         "switch_conversation",
@@ -176,6 +201,32 @@ async def test_metadata_writes_skip_history(
     await writer.handle("delete_conversation", payload)
     assert await database.get_main_conversation_owner(cid) is None
     project.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_history_reads_validate_scope_and_page_arguments(database):
+    """Reject cross-session history reads and malformed requests from raw Runners."""
+    umo = "webchat:FriendMessage:owner"
+    record = await database.conversation_store.create(umo=umo, platform_id="webchat")
+    reader = ConversationReadService(
+        SimpleNamespace(conversation_manager=ConversationManager(database))
+    )
+    payload = {"unified_msg_origin": umo, "cid": record.conversation_id}
+    with pytest.raises(NotFound):
+        await reader.handle(
+            "get_history",
+            {**payload, "unified_msg_origin": "webchat:FriendMessage:other"},
+        )
+    with pytest.raises(InvalidRequest):
+        await reader.handle("get_conversations", {**payload, "include_history": "no"})
+    for invalid in (
+        {"limit": True},
+        {"limit": 101},
+        {"before": 1},
+        {"before": "invalid"},
+    ):
+        with pytest.raises(InvalidRequest):
+            await reader.handle("get_history", {**payload, **invalid})
 
 
 @pytest.mark.asyncio

@@ -570,7 +570,9 @@ class SQLiteDatabase(BaseDatabase):
     # Conversation Management
     # ====
 
-    async def get_conversations(self, user_id=None, platform_id=None):
+    async def get_conversations(
+        self, user_id=None, platform_id=None, *, include_history: bool = False
+    ):
         async with self.get_db(consistent_read=True) as session:
             session: AsyncSession
             query = select(ConversationV3).where(main_conversation_filter())
@@ -584,7 +586,7 @@ class SQLiteDatabase(BaseDatabase):
             result = await session.execute(query)
 
             return await self.conversation_store.read_results(
-                session, result.scalars().all()
+                session, result.scalars().all(), include_history=include_history
             )
 
     async def get_main_conversation_owner(self, cid: str) -> str | None:
