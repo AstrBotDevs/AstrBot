@@ -332,7 +332,7 @@ When a plugin updates a section, the native agent can keep the original prompt p
 >     )
 > ```
 >
-> If the appended content should only affect the current LLM request and should not be persisted into conversation history, call `.mark_as_temp()` to mark it as temporary:
+> If the appended content should only affect the current LLM request and should not be persisted into conversation history, call `.mark_as_temp()` to mark it as temporary (`>= v4.24.0`):
 >
 > ```python
 > req.extra_user_content_parts.append(

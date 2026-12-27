@@ -14,7 +14,6 @@ from deprecated import deprecated
 if TYPE_CHECKING:
     from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 
-from astrbot.core import sp
 from astrbot.core.agent.conversation_events import ConversationEventWriter
 from astrbot.core.agent.message import (
     AssistantMessageSegment,
@@ -32,6 +31,7 @@ from astrbot.core.db.po import (
     ConversationRevision,
 )
 from astrbot.core.session_overrides import update_overrides
+from astrbot.core.storage import sp
 from astrbot.core.utils.datetime_utils import to_utc_timestamp
 from astrbot.core.utils.session_lock import SessionLockManager
 

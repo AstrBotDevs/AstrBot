@@ -409,7 +409,7 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                 event=event,
                 permissions=getattr(run_context.context, "permissions", None),
                 send_to_user=getattr(run_context.context, "send_to_user", True),
-                _output_turn=getattr(run_context.context, "_output_turn", None),
+                _output_chat=getattr(run_context.context, "_output_chat", None),
             ),
         )
         yield mcp.types.CallToolResult(

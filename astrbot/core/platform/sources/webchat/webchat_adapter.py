@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 from astrbot import logger
-from astrbot.core import db_helper
 from astrbot.core.db.po import PlatformMessageHistory
 from astrbot.core.message.components import InteractiveView
 from astrbot.core.message.interactive_ui import view_store
@@ -19,6 +18,7 @@ from astrbot.core.platform import (
     PlatformMetadata,
 )
 from astrbot.core.platform.astr_message_event import MessageSesion
+from astrbot.core.storage import db_helper
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 from ...register import register_platform_adapter

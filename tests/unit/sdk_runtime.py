@@ -13,6 +13,7 @@ from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.star.star_manager import PluginManager
+from astrbot.core.utils.pip_installer import PipInstaller
 
 
 def core_event(text: str = "greet 2", *parts) -> AstrMessageEvent:
@@ -63,7 +64,7 @@ class SDKTestPlugin:
     def __init__(self, root: Path, context) -> None:
         self.root = root
         self.context = context
-        self.manager = PluginManager(context, {})
+        self.manager = PluginManager(context, {}, PipInstaller(""))
         self.manager.plugin_store_path = str(root.parent)
         self.module_path = f"sdk_bridge.{root.name}"
 
@@ -74,7 +75,8 @@ class SDKTestPlugin:
     async def start(self) -> None:
         """Use the production discovery and startup paths, preserving exceptions."""
         manager = self.manager
-        modules = manager._get_plugin_modules(self.module_path)
+        modules, scan_errors, failures = manager._get_plugin_modules(self.module_path)
+        assert not scan_errors and not failures
         (candidate,) = manager._plan_plugin_loads(
             modules, self.module_path, None, lambda *_: False
         )

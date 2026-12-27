@@ -1417,6 +1417,21 @@ MODEL_IMAGE_MAX_BYTES = 512 * 1024
 """Model input image files must be strictly smaller than this limit."""
 
 
+def model_image_max_size(provider_settings: dict) -> int:
+    """Resolve the same size limit for input and tool images.
+
+    Args:
+        provider_settings: Effective provider settings for this request.
+
+    Returns:
+        The normalized longest edge in pixels.
+    """
+    options = provider_settings.get("image_compress_options")
+    return normalize_model_image_max_size(
+        options.get("max_size") if isinstance(options, dict) else None
+    )
+
+
 def normalize_model_image_max_size(value: object) -> int:
     """Normalize the model image longest-edge cap.
 

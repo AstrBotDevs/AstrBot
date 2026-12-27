@@ -110,6 +110,8 @@ The market is a place to discover and install community plugins. Installed plugi
 
 The market provides search and sorting. Category options come from the selected market source. Beginners can usually use the **default plugin source**. If needed, use plugin source management to add or switch custom sources. A source determines the plugin list you browse; adding a source does not install all its plugins.
 
+When browsing the [AstrBot Cloud Plugin Marketplace](https://cloud.astrbot.app), click **Install to AstrBot** to open your WebUI and confirm installation; if that plugin source has not been added yet, the WebUI prompts you to confirm adding it first.
+
 ::: warning Understand the source before installing
 Install plugins from sources you trust. Inclusion in the market does not guarantee stability or security. In-process plugins share Core's Python environment. Each local SDK group keeps its Python packages separate from Core and other groups. Plugins can still access files and networks allowed by the operating system. Agent local isolation settings apply to agent execution and do not automatically restrict plugin code.
 :::
@@ -196,6 +198,8 @@ The **Also delete plugin configuration file** and **Also delete plugin persisten
 - Local SDK plugins use `data/plugin_data/<installation-directory>/`. AstrBot moves legacy data only when it can verify the owner and the destination does not exist. If both directories contain data, AstrBot keeps both and logs a warning.
 - If a nonempty destination matches the old `author_name` pattern and has no ownership record, AstrBot stops loading that plugin. Back up the directory and move it aside, reload the plugin to create its new directory, then verify and restore only files that belong to it.
 
+If other active plugins declare a dependency on a plugin, close those dependent plugins first before closing, deleting, or updating that provider plugin to an incompatible version.
+
 ## Plugins, MCP, and Skills
 
 | Extension | Main purpose | Learn more |
@@ -220,6 +224,7 @@ The **Failed to Load Plugins** panel at the top of **Installed** lists the affec
 
 - If a **local SDK plugin** reports a missing Python package, check that AstrBot can reach the package source. Installing a package in Core's environment does not make it available to the plugin. If the author omitted a dependency, ask them to add it and reload the updated plugin.
 - If an **in-process plugin** reports a missing Python package, follow the plugin's instructions to install it in the environment running AstrBot. You can use the Pip installation option on the logs page. For Docker deployments, install it inside the container.
+- **Missing or incompatible AstrBot plugin dependency**: the plugin declares a dependency on another AstrBot plugin in `metadata.yaml`, and that dependency is missing, closed, outside the required version range, or part of a dependency cycle. Install and open a compatible version of the dependency, then reload the plugin.
 - **Missing external program or service**: configure the required program, account, or service according to the plugin documentation.
 - **Code errors or incompatible versions**: check the plugin and AstrBot versions, review known issues, and contact the author if necessary.
 

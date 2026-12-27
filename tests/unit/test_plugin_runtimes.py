@@ -29,6 +29,7 @@ from astrbot.core.star.star import PluginRuntimeKind, star_map, star_registry
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.star.star_manager import PluginDependencyError, PluginManager
 from astrbot.core.star.star_tools import StarTools
+from astrbot.core.utils.pip_installer import PipInstaller
 from tests.test_plugin_manager import resource_preferences as resource_preferences
 from tests.unit.sdk_runtime import core_event, write_sdk_plugin
 from tests.unit.test_sdk_bridge_ws import spawn_ws_runner
@@ -54,7 +55,7 @@ async def manager(temp_data_dir, monkeypatch, mock_context, resource_preferences
         AsyncMock(return_value={}),
     )
     monkeypatch.setenv("ASTRBOT_ROOT", str(temp_data_dir.parent))
-    pm = PluginManager(mock_context, {})
+    pm = PluginManager(mock_context, {}, PipInstaller(""))
     pm.plugin_store_path = str(root)
     pm.plugin_config_path = str(temp_data_dir / "config")
     pm.reserved_plugin_path = str(temp_data_dir / "builtin")
@@ -125,7 +126,10 @@ class TestPlugin(Star):
     provider, consumer = star_registry
     assert provider.runtime_kind is PluginRuntimeKind.SDK
     assert consumer.runtime_kind is PluginRuntimeKind.IN_PROCESS
-    assert consumer.skills == {"native_consumer": directory / "skills", "reports": nested}
+    assert consumer.skills == {
+        "native_consumer": directory / "skills",
+        "reports": nested,
+    }
     assert provider.skills is None
     runner = manager.get_runtime_status(provider)["runner"]
     assert runner["transport"] == "stdio"
