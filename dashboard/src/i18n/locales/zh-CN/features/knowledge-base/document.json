@@ -35,6 +35,8 @@
   "edit": {
     "title": "编辑分块",
     "content": "分块内容",
+    "hint": "保存后仅更新此分块的检索索引。",
+    "required": "分块内容不能为空。",
     "cancel": "取消",
     "save": "保存",
     "saveSuccess": "分块保存成功",
