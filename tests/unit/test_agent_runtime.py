@@ -155,6 +155,28 @@ async def test_idle_admission_exempts_next_runnable_turn_after_cancel_request():
 
 
 @pytest.mark.asyncio
+async def test_cancellation_before_runtime_entry_prevents_side_effects():
+    """A cancellation between scheduling the runtime and entering it wins."""
+    session = RecordingSession()
+    session.release.set()
+    try:
+        turn = await session.run_turn(make_input())
+        # Queue cancellation behind the dispatcher but ahead of its child task.
+        await asyncio.create_task(turn.cancel())
+        assert session.entered.empty()
+        assert (await turn.result()).status == TurnStatus.CANCELLED
+        assert [event.type async for event in turn.events()] == [
+            "turn.started",
+            "turn.finished",
+        ]
+        next_turn = await session.run_turn(make_input("next"))
+        assert (await next_turn.result()).text == "next"
+        assert session.saved == [next_turn.id]
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
 async def test_async_cancel_hook_prevents_queued_turn_from_running_after_slot_release():
     cancel_entered = asyncio.Event()
     cancel_release = asyncio.Event()

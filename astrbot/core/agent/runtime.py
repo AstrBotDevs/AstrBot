@@ -320,6 +320,7 @@ class AgentTurn:
 
         Raises:
             RuntimeError: If execution is outside the active queue slot or repeated.
+            asyncio.CancelledError: If cancelled or closed before runtime entry.
         """
         if (
             self._execution_started
@@ -327,10 +328,17 @@ class AgentTurn:
             or self._task is not asyncio.current_task()
         ):
             raise RuntimeError("Turn must execute once in its own session slot")
-        self._execution_started = True
-        self._steering_key = steering_key
+
+        async def enter_runtime() -> TurnResult:
+            # Cancellation can win after scheduling this task but before it runs.
+            if self._cancel_requested or self.session.closed:
+                raise asyncio.CancelledError
+            self._execution_started = True
+            self._steering_key = steering_key
+            return await self.session.execute_turn(self)
+
         return await asyncio.create_task(
-            self.session.execute_turn(self),
+            enter_runtime(),
             context=context if context is not None else Context(),
         )
 

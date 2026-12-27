@@ -431,7 +431,10 @@ class AgentService:
                 self._active_chats[turn.id] = chat
                 try:
                     with bind_chat_event(event):
-                        if not await admit():
+                        admitted = await admit()
+                        if turn.cancellation_requested or session.closed:
+                            raise asyncio.CancelledError
+                        if not admitted:
                             return TurnResult(reason="skipped")
                         if native:
                             from astrbot.core.astr_agent_runtime.main_agent.chat import (
