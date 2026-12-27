@@ -26,7 +26,7 @@ from astrbot.core.agent.runtime import (
 from astrbot.core.agent_service import AgentSessionStatus
 from astrbot.core.message import components, interactive_ui
 from astrbot.core.pipeline.context_utils import call_handler
-from astrbot.core.provider.entities import DecisionBooleanAnswer
+from astrbot.core.provider.entities import DecisionBooleanAnswer, DecisionChoiceAnswer
 from astrbot.core.star.star_handler import star_handlers_registry
 from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
 
@@ -41,10 +41,14 @@ from astrbot_plugin.message_components import ActionRow, Button, CallbackAction
 class TestPlugin(Star):
     @on.command("decide")
     async def decide(self, event: MessageEvent):
-        answers = await self.context.models.decide(
+        decision = self.context.models.decision
+        answers = await decision.ask(
             {"reply": DecisionBooleanQuestion("Should we reply?")},
             state={"messages": ["hi"]},
         )
+        choice = await decision.choose("Tone?", ["formal", "casual"])
+        assert choice.choice == "casual"
+        assert await decision.yes_no("Reply now?") is True
         yield event.plain_result(str(answers["reply"].probability))
 
     @on.command("run")
@@ -136,6 +140,12 @@ def native_bridge(tmp_path, monkeypatch, database):
     )
     context = MagicMock()
     context.decision.ask = AsyncMock(return_value={"reply": DecisionBooleanAnswer(0.8)})
+    context.decision.choose = AsyncMock(
+        return_value=DecisionChoiceAnswer(
+            "casual", 0.9, {"formal": 0.1, "casual": 0.9}, 0.8
+        )
+    )
+    context.decision.yes_no = AsyncMock(return_value=True)
     context.get_locale = AsyncMock(return_value="en-US")
     context.registered_web_apis = []
     return SDKTestPlugin(plugin_root, context)
