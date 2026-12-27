@@ -38,6 +38,7 @@ import {
   type GhproxyTestRequest,
   type KnowledgeBaseCreateRequest,
   type KnowledgeBaseRequest,
+  type KnowledgeChunkUpdateRequest,
   type LoginRequest,
   type ListConversationsData,
   type McpServerConfig,
@@ -1529,6 +1530,14 @@ export const knowledgeApi = {
       openApiV1.listKnowledgeChunks({
         path: { kb_id: kbId },
         query: params,
+      }),
+    );
+  },
+  updateChunk(kbId: string, chunkId: string, payload: KnowledgeChunkUpdateRequest) {
+    return typed<null>(
+      openApiV1.updateKnowledgeChunk({
+        path: { kb_id: kbId, chunk_id: chunkId },
+        body: payload,
       }),
     );
   },
