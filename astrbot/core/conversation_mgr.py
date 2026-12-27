@@ -537,34 +537,6 @@ class ConversationManager:
             for conv in convs
         ]
 
-    async def get_history(
-        self,
-        unified_msg_origin: str,
-        cid: str,
-        *,
-        limit: int = 20,
-        before: str | None = None,
-    ) -> tuple[list[dict], str | None] | None:
-        """Read an older page of the session's current model history.
-
-        Args:
-            unified_msg_origin: Session that owns the conversation.
-            cid: Public conversation ID.
-            limit: Maximum messages per page, from 1 to 100.
-            before: Cursor returned by the previous page, or None for the latest.
-
-        Returns:
-            Chronological messages and the cursor for older messages, or None
-            if the conversation is missing or belongs to another session.
-
-        Raises:
-            ValueError: The limit or cursor is invalid.
-            ConversationConflictError: The context was replaced between pages.
-        """
-        return await self.db.conversation_store.history_page(
-            cid, umo=unified_msg_origin, limit=limit, before=before
-        )
-
     async def get_filtered_conversations(
         self,
         page: int = 1,

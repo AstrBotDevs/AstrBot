@@ -18,33 +18,22 @@ Use `self.context.conversations` to create, read, update, switch, and delete con
 > - Replace `update_conversation_title()` and `update_conversation_persona_id()` with `update_conversation(..., title=...)` and `update_conversation(..., persona_id=...)`.
 > - Replace platform history links using `llm_checkpoint_id` with `turn_id` and `context_event_id`.
 
-### Reading history in pages
+### Listing Conversations and Reading Events
 
-For in-process plugins, `get_conversations(umo)` now skips history and leaves
-`history` as `"[]"`. Use `include_history=True` to restore the previous list
-behavior. `get_conversation(umo, cid)` still includes the full history.
+`get_conversations()` returns metadata by default. SDK plugins receive `history=None` and in-process plugins receive the placeholder `"[]"`. Pass `include_history=True` for all histories. For one conversation's current context, use `get_conversation(umo, cid)` to load its full JSON history.
 
-Use `get_history` to read just the newest messages. It returns `None` for a
-missing conversation or one owned by another session.
+Plugins using `astrbot-plugin-sdk` can page through events with the `conversation.read` capability. In a message handler, this example reads the latest 20 message appends and then one older page.
 
 ```py
 chats = self.context.conversations
-umo = event.unified_msg_origin
-page = await chats.get_history(umo, cid, limit=20)
-if page is not None:
-    messages, cursor = page
-    if cursor is not None:
-        older = await chats.get_history(umo, cid, limit=20, before=cursor)
+page = await chats.get_events(cid, event_type="message.appended")
+if page.has_more:
+    older = await chats.get_events(
+        cid, event_type="message.appended", before=page.next_cursor
+    )
 ```
 
-Each page is ordered from oldest to newest. The limit is 1–100 messages and
-large messages may shorten a page. A null cursor means there are no older
-messages. New messages do not shift the cursor. If a history rewrite raises
-`ConversationConflictError`, start again without a cursor.
-
-For SDK plugins, the [SDK conversation API](https://github.com/AstrBotDevs/astrbot-plugin-sdk/blob/main/docs/capabilities-v1.md#conversation)
-uses `get_history(cid, limit=20)` in a message handler. It returns a page with
-`messages`, `has_more`, and `next_cursor`. Unloaded list history is `None`.
+Each page is sorted by ascending event sequence number (`seq`). Use `after=0` to read from the beginning or `after=last_seq` for new events. Both cursors are exclusive and mutually exclusive. Earlier events may remain in the log after a context reset. System prompts, temporary messages and other plugins' custom events are hidden.
 
 ### Appending Model Messages
 

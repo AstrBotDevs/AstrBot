@@ -7,6 +7,7 @@ import pytest
 from astrbot_plugin.errors import CapabilityDenied, Conflict, InvalidRequest, NotFound
 
 from astrbot.core.conversation_mgr import ConversationManager
+from astrbot.core.db.po import ConversationEvent
 from astrbot.core.star.sdk_bridge.services.conversation import (
     ConversationReadService,
     ConversationWriteService,
@@ -24,10 +25,9 @@ async def test_bridge_conversation_end_to_end(
     write_sdk_plugin(
         root,
         """
-import json
+from datetime import datetime
 
 from astrbot_plugin import MessageEvent, Star, on
-from astrbot_plugin.errors import Conflict
 
 class TestPlugin(Star):
     @on.command("remember")
@@ -42,26 +42,38 @@ class TestPlugin(Star):
         )
         assert await conversations.get_curr_conversation_id(umo) == cid
         current = await conversations.get_conversation(umo, cid)
-        summary, = await conversations.get_conversations()
+        (summary,) = await conversations.get_conversations()
         assert summary.cid == cid and summary.history is None
-        full, = await conversations.get_conversations(include_history=True)
+        (full,) = await conversations.get_conversations(include_history=True)
         assert full.history == current.history
 
-        recent = await conversations.get_history(cid, limit=1)
-        assert recent.has_more and recent.next_cursor
-        older = await conversations.get_history(
+        saved = await conversations.append_plugin_event(
+            "notes.saved", {"count": 1}, cid=cid
+        )
+        recent = await conversations.get_events(cid, limit=1)
+        (note,) = recent.events
+        assert recent.has_more and recent.next_cursor == note.seq
+        assert note.event_id == saved and note.type == "plugin.notes.saved"
+        assert note.payload == {"count": 1} and isinstance(note.created_at, datetime)
+        notes = await conversations.get_events(cid, event_type="plugin.notes.saved")
+        assert notes.events == [note] and not notes.has_more
+
+        earlier = await conversations.get_events(
             cid, before=recent.next_cursor, unified_msg_origin=umo
         )
-        assert not older.has_more and older.next_cursor is None
-        assert older.messages + recent.messages == json.loads(current.history)
-
-        await conversations.update_conversation(umo, cid, history=[])
-        try:
-            await conversations.get_history(cid, before=recent.next_cursor)
-        except Conflict:
-            pass
-        else:
-            raise AssertionError("history reset must invalidate the cursor")
+        assert not earlier.has_more and earlier.next_cursor is None
+        assert earlier.events[-1].seq < note.seq
+        first = await conversations.get_events(
+            cid, event_type="message.appended", after=0, limit=1
+        )
+        assert first.has_more and first.next_cursor == first.events[0].seq
+        rest = await conversations.get_events(
+            cid, event_type="message.appended", after=first.next_cursor
+        )
+        assert not rest.has_more
+        assert first.events + rest.events == [
+            item for item in earlier.events if item.type == "message.appended"
+        ]
         yield event.plain_result(current.history)
 """,
         capabilities=[{"id": "conversation.read"}, {"id": "conversation.write"}],
@@ -204,29 +216,167 @@ async def test_metadata_writes_skip_history(
 
 
 @pytest.mark.asyncio
-async def test_history_reads_validate_scope_and_page_arguments(database):
-    """Reject cross-session history reads and malformed requests from raw Runners."""
+async def test_event_pages_hide_prompts_rebase_contents_and_other_plugins(database):
+    """Filter at the Host even when the caller knows a different plugin's event name."""
+    umo = "webchat:FriendMessage:owner"
+    store = database.conversation_store
+    record = await store.create(
+        umo=umo, platform_id="webchat", content=[{"role": "user", "content": "secret"}]
+    )
+    context = SimpleNamespace(conversation_manager=ConversationManager(database))
+    reader = ConversationReadService(context, plugin_id="tester/reader")
+    writer = ConversationWriteService(context, plugin_id="tester/other")
+    payload = {"unified_msg_origin": umo, "cid": record.conversation_id}
+    await store.append(
+        record.conversation_id,
+        [{"type": "system_prompt.snapshot", "payload": {"sections": []}}],
+    )
+    await writer.handle(
+        "append_plugin_event",
+        {**payload, "event_type": "private", "data": {"note": "secret"}},
+    )
+    page = await reader.handle("get_events", payload)
+    assert [event.type for event in page.events] == [
+        "conversation.created",
+        "context.rebased",
+    ]
+    assert "messages" not in (page.events[-1].payload or {})
+    filtered = await reader.handle(
+        "get_events", {**payload, "event_type": "plugin.private"}
+    )
+    assert filtered.events == [] and not filtered.has_more
+
+
+@pytest.mark.asyncio
+async def test_event_pages_cross_hidden_rows_and_concurrent_appends(
+    database, monkeypatch
+):
+    """Neither the page limit nor the lookahead should count hidden records."""
+    umo = "webchat:FriendMessage:owner"
+    store = database.conversation_store
+    record = await store.create(umo=umo, platform_id="webchat")
+    context = SimpleNamespace(conversation_manager=ConversationManager(database))
+    reader = ConversationReadService(context)
+    query = {
+        "unified_msg_origin": umo,
+        "cid": record.conversation_id,
+        "event_type": "message.appended",
+        "limit": 2,
+    }
+    # Some older conversations contain a raw row before its filtered copy.
+    async with database.get_db() as session:
+        session.add(
+            ConversationEvent(
+                conversation_ref=record.id,
+                seq=2,
+                type="message.appended",
+                payload={
+                    "message": {"role": "user", "content": "raw"},
+                    "include_in_context": False,
+                },
+            )
+        )
+        await session.commit()
+    messages = [
+        {"role": "user", "content": "first"},
+        {"role": "user", "content": "temporary", "_no_save": True},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "think", "think": "internal"},
+                {"type": "text", "text": "temporary", "_no_save": True},
+                {"type": "text", "text": "second"},
+            ],
+        },
+        {"role": "system", "content": "instructions"},
+        {"role": "user", "content": "third"},
+    ]
+    await store.append(
+        record.conversation_id,
+        [
+            {"type": "message.appended", "payload": {"message": message}}
+            for message in messages
+        ],
+    )
+    project = AsyncMock(wraps=store.project)
+    monkeypatch.setattr(store, "project", project)
+    latest = await reader.handle("get_events", query)
+    assert [event.seq for event in latest.events] == [5, 7]
+    assert latest.events[0].payload["message"]["content"] == [
+        {"type": "text", "text": "second"}
+    ]
+    assert latest.next_cursor == 5
+    await context.conversation_manager.append_message(
+        "fourth", cid=record.conversation_id
+    )
+    earlier = await reader.handle("get_events", {**query, "before": latest.next_cursor})
+    assert [event.seq for event in earlier.events] == [3]
+    assert not earlier.has_more
+    forward = await reader.handle("get_events", {**query, "after": 0})
+    assert [event.seq for event in forward.events] == [3, 5]
+    assert forward.next_cursor == 5
+    rest = await reader.handle("get_events", {**query, "after": forward.next_cursor})
+    assert [event.seq for event in rest.events] == [7, 8]
+    assert not rest.has_more
+    project.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_event_page_byte_limit_keeps_one_event_and_a_usable_cursor(
+    database, monkeypatch
+):
+    umo = "webchat:FriendMessage:owner"
+    record = await database.conversation_store.create(umo=umo, platform_id="webchat")
+    context = SimpleNamespace(conversation_manager=ConversationManager(database))
+    reader = ConversationReadService(context)
+    await context.conversation_manager.append_message(
+        "large", cid=record.conversation_id
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.services.conversation._PAGE_BYTES", 1
+    )
+    query = {"unified_msg_origin": umo, "cid": record.conversation_id}
+    page = await reader.handle("get_events", query)
+    assert [event.seq for event in page.events] == [2]
+    assert page.next_cursor == 2
+    last = await reader.handle("get_events", {**query, "before": page.next_cursor})
+    assert [event.seq for event in last.events] == [1]
+    assert not last.has_more
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.services.conversation.MAX_FRAME_BYTES", 1100
+    )
+    with pytest.raises(InvalidRequest, match="event 2 exceeds"):
+        await reader.handle("get_events", query)
+
+
+@pytest.mark.asyncio
+async def test_event_reads_validate_scope_and_page_arguments(database):
+    """Reject cross-session event reads and malformed requests from raw Runners."""
     umo = "webchat:FriendMessage:owner"
     record = await database.conversation_store.create(umo=umo, platform_id="webchat")
     reader = ConversationReadService(
         SimpleNamespace(conversation_manager=ConversationManager(database))
     )
     payload = {"unified_msg_origin": umo, "cid": record.conversation_id}
-    with pytest.raises(NotFound):
-        await reader.handle(
-            "get_history",
-            {**payload, "unified_msg_origin": "webchat:FriendMessage:other"},
-        )
+    for inaccessible in (
+        {"unified_msg_origin": "webchat:FriendMessage:other"},
+        {"cid": "missing"},
+    ):
+        with pytest.raises(NotFound):
+            await reader.handle("get_events", {**payload, **inaccessible})
     with pytest.raises(InvalidRequest):
         await reader.handle("get_conversations", {**payload, "include_history": "no"})
     for invalid in (
         {"limit": True},
         {"limit": 101},
-        {"before": 1},
-        {"before": "invalid"},
+        {"before": 0},
+        {"after": -1},
+        {"after": 2**63},
+        {"before": 2, "after": 0},
+        {"event_type": "system_prompt.snapshot"},
     ):
         with pytest.raises(InvalidRequest):
-            await reader.handle("get_history", {**payload, **invalid})
+            await reader.handle("get_events", {**payload, **invalid})
 
 
 @pytest.mark.asyncio
@@ -261,3 +411,8 @@ async def test_append_rejects_inaccessible_conversations_without_history(
     )
     with pytest.raises(NotFound):
         await writer.handle("append_message", payload)
+    reader = ConversationReadService(
+        SimpleNamespace(conversation_manager=ConversationManager(database))
+    )
+    with pytest.raises(NotFound):
+        await reader.handle("get_events", {**payload, "unified_msg_origin": umo})
