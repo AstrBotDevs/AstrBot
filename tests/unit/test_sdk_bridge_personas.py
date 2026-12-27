@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
+from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.config.runtime import MessageConfig, current_message_config
 from astrbot.core.config.snapshot import AstrBotConfigSnapshot
 from astrbot.core.i18n import get_config_locale
@@ -51,7 +52,7 @@ class TestPlugin(Star):
         capabilities=[{"id": "persona.read"}],
     )
     await database.insert_persona("default", "saved prompt", skills=[])
-    config = {"agent": {"runtime": "astrbot", "config": {}}}
+    config = AstrBotConfig(str(tmp_path / "profile.json"))
     acm = AstrBotConfigManager(config, MagicMock(), MagicMock())
     acm.abconf_data = {}
     acm.sp.get.return_value = {}
