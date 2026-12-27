@@ -437,7 +437,27 @@ async def test_invalid_rerank_index_preserves_fused_results(
         "apple", [kb_id], {kb_id: helper}, dense_weight=0.0
     )
 
+    provider.rerank.assert_awaited_once()
     assert [(r.content, r.score) for r in results] == [("apple", 1.0), ("apple pie", 0.0)]
+
+
+@pytest.mark.asyncio
+async def test_partial_rerank_accepts_integer_subclasses(helper, retrieval_manager):
+    from enum import IntEnum
+
+    from astrbot.core.provider.entities import RerankResult
+
+    class Candidate(IntEnum):
+        SECOND = 1
+
+    provider = AsyncMock()
+    provider.rerank.return_value = [RerankResult(index=Candidate.SECOND, relevance_score=0.8)]
+    helper.prov_mgr.get_provider_by_id.return_value = provider
+    kb_id = helper.kb.kb_id
+
+    results = await retrieval_manager.retrieve("apple", [kb_id], {kb_id: helper})
+
+    assert [(r.content, r.score) for r in results] == [("apple pie", 0.8)]
 
 
 @pytest.mark.asyncio

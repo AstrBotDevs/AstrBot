@@ -488,7 +488,8 @@ class RetrievalManager:
         for rerank_result in rerank_results:
             idx = rerank_result.index
             if (
-                type(idx) is not int
+                not isinstance(idx, int)
+                or isinstance(idx, bool)
                 or not 0 <= idx < len(results)
                 or idx in seen_indices
             ):
