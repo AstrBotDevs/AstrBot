@@ -142,14 +142,26 @@
             <template #item.actions="{ item }">
               <v-btn
                 icon="mdi-eye"
+                :aria-label="t('chunks.view')"
                 variant="text"
                 size="small"
                 color="info"
                 @click="viewChunk(item)"
               />
+              <v-btn
+                icon="mdi-pencil-outline"
+                :aria-label="t('chunks.edit')"
+                :title="t('chunks.edit')"
+                variant="text"
+                size="small"
+                color="primary"
+                :disabled="loadingChunks"
+                @click="editChunk(item)"
+              />
               <!-- 删除 -->
               <v-btn
                 icon="mdi-delete"
+                :aria-label="t('chunks.delete')"
                 variant="text"
                 size="small"
                 color="error"
@@ -242,6 +254,47 @@
       </v-card>
     </v-dialog>
 
+    <v-dialog v-model="showEditDialog" max-width="800px" persistent scrollable>
+      <v-card>
+        <v-card-title class="text-h3 pa-4 pb-0 pl-6">
+          {{ t('edit.title') }} #{{ (selectedChunk?.chunk_index ?? 0) + 1 }}
+        </v-card-title>
+        <v-card-text class="pa-6">
+          <v-textarea
+            v-model="draftContent"
+            :label="t('edit.content')"
+            :hint="t('edit.hint')"
+            :error-messages="emptyDraft ? [t('edit.required')] : []"
+            :readonly="savingChunk"
+            variant="outlined"
+            rows="10"
+            persistent-hint
+            counter
+            autofocus
+            @update:model-value="saveError = ''"
+          />
+          <v-alert v-if="saveError" type="error" variant="tonal" class="mt-4">
+            {{ saveError }}
+          </v-alert>
+        </v-card-text>
+        <v-card-actions class="pa-4">
+          <v-spacer />
+          <v-btn variant="text" :disabled="savingChunk" @click="showEditDialog = false">
+            {{ t('edit.cancel') }}
+          </v-btn>
+          <v-btn
+            color="primary"
+            variant="flat"
+            :loading="savingChunk"
+            :disabled="!canSaveChunk"
+            @click="saveChunk"
+          >
+            {{ t('edit.save') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <!-- 消息提示 -->
     <v-snackbar v-model="snackbar.show" :color="snackbar.color">
       {{ snackbar.text }}
@@ -252,9 +305,17 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
+import { isAxiosError } from 'axios'
 import { knowledgeApi } from '@/api/v1'
 import { useI18n, useModuleI18n } from '@/i18n/composables'
 import { askForConfirmation, useConfirmDialog } from '@/utils/confirmDialog'
+
+interface DocumentChunk {
+  chunk_id: string
+  chunk_index: number
+  content: string
+  char_count: number
+}
 
 const { tm: t } = useModuleI18n('features/knowledge-base/document')
 const { locale } = useI18n()
@@ -271,10 +332,18 @@ const loadingChunks = ref(false)
 const loadError = ref(false)
 const chunksLoadError = ref(false)
 const document = ref<any>({})
-const chunks = ref<any[]>([])
+const chunks = ref<DocumentChunk[]>([])
 const searchQuery = ref('')
 const showViewDialog = ref(false)
-const selectedChunk = ref<any>(null)
+const selectedChunk = ref<DocumentChunk | null>(null)
+const showEditDialog = ref(false)
+const draftContent = ref('')
+const savingChunk = ref(false)
+const saveError = ref('')
+const emptyDraft = computed(() => !draftContent.value.trim())
+const canSaveChunk = computed(() =>
+  !savingChunk.value && !emptyDraft.value && draftContent.value !== selectedChunk.value?.content
+)
 
 // 分页状态
 const page = ref(1)
@@ -299,7 +368,7 @@ const headers = [
   { title: t('chunks.index'), key: 'chunk_index', width: 100 },
   { title: t('chunks.content'), key: 'content', sortable: false },
   { title: t('chunks.charCount'), key: 'char_count', width: 150 },
-  { title: t('chunks.actions'), key: 'actions', sortable: false, width: 150 }
+  { title: t('chunks.actions'), key: 'actions', sortable: false, width: 160 }
 ]
 
 // 过滤分块
@@ -378,13 +447,45 @@ const handlePageSizeChange = (newPageSize: number) => {
 }
 
 // 查看分块
-const viewChunk = (chunk: any) => {
+const viewChunk = (chunk: DocumentChunk) => {
   selectedChunk.value = chunk
   showViewDialog.value = true
 }
 
+const editChunk = (chunk: DocumentChunk) => {
+  selectedChunk.value = chunk
+  draftContent.value = chunk.content
+  saveError.value = ''
+  showEditDialog.value = true
+}
+
+const saveChunk = async () => {
+  if (!canSaveChunk.value || !selectedChunk.value) return
+
+  savingChunk.value = true
+  saveError.value = ''
+  try {
+    const response = await knowledgeApi.updateChunk(kbId.value, selectedChunk.value.chunk_id, {
+      document_id: docId.value,
+      content: draftContent.value
+    })
+    if (response.data.status !== 'ok') {
+      saveError.value = response.data.message || t('edit.saveFailed')
+      return
+    }
+    showEditDialog.value = false
+    showSnackbar(t('edit.saveSuccess'))
+    await loadChunks()
+  } catch (error) {
+    const message = isAxiosError(error) ? error.response?.data?.message : null
+    saveError.value = message || t('edit.saveFailed')
+  } finally {
+    savingChunk.value = false
+  }
+}
+
 // 删除分块
-const deleteChunk = async (chunk: any) => {
+const deleteChunk = async (chunk: DocumentChunk) => {
   if (!(await askForConfirmation(t('chunks.deleteConfirm'), confirmDialog))) return
   try {
     const response = await knowledgeApi.deleteChunk(kbId.value, chunk.chunk_id, docId.value)
