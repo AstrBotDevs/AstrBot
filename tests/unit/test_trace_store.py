@@ -380,6 +380,48 @@ def test_limits_preserve_completion(capture):
     assert capture[-1]["trace"]["state"] == "completed"
 
 
+def test_truncated_trace_preserves_agent_tool_call_count(persisted, capture):
+    """Keep the exact per-agent tool call count when span limits drop tool spans."""
+    trace = TraceSpan("message")
+    with trace.context():
+        trace.record("event_received")
+        trace.record("agent_start")
+        for index in range(106):
+            trace.record("handler_start", handler_full_name=f"plugin.hook_{index}")
+            trace.record(
+                "handler_end",
+                handler_full_name=f"plugin.hook_{index}",
+                status="success",
+            )
+        for index in range(81):
+            trace.record("agent_tool_call", tool_name=f"tool_{index % 3}")
+            trace.record("agent_tool_result", status="success")
+        trace.record("agent_end", status="success")
+        trace.record("pipeline_end", status="success")
+
+    for frame in capture:
+        assert persisted.append(frame)
+    assert persisted.flush()
+
+    detail = persisted.get_trace(trace.trace_id)
+    assert detail is not None
+    assert detail["trace"]["truncated"] is True
+    assert detail["trace"]["span_count"] <= 128
+    tool_spans = [
+        span
+        for span in detail["spans"]
+        if span["attributes"].get("astrbot.kind") == "tool"
+    ]
+    agent_spans = [
+        span
+        for span in detail["spans"]
+        if span["attributes"].get("astrbot.kind") == "agent"
+    ]
+    assert len(tool_spans) == 20
+    assert len(agent_spans) == 1
+    assert agent_spans[0]["attributes"]["astrbot.tool_call_count"] == 81
+
+
 @pytest.fixture
 def persisted(tmp_path, capture):
     """Create an isolated dedicated database."""

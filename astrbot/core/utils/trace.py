@@ -90,6 +90,7 @@ class TraceSpan:
         self._events = 0
         self._span_count = 1
         self._pending: dict[str, tuple[Span, Any, str]] = {}
+        self._agent_tool_calls: dict[str, int] = {}
         self._plugins: set[str] = set()
         self._summary = {
             "trace_id": self.trace_id,
@@ -197,6 +198,7 @@ class TraceSpan:
                             "astrbot.handler_category",
                             "astrbot.handler_type",
                             "astrbot.runner_type",
+                            "astrbot.tool_call_count",
                         }
                     }
                 )
@@ -266,6 +268,18 @@ class TraceSpan:
             "agent_tool_call": "agent_tool_result",
         }
         if action in starts:
+            if action == "agent_tool_call" and enabled:
+                owner = parent
+                while owner in self._pending:
+                    owner_span, _, owner_end = self._pending[owner]
+                    if owner_end == "agent_end":
+                        count = self._agent_tool_calls.get(owner, 0) + 1
+                        self._agent_tool_calls[owner] = count
+                        owner_span.set_attribute("astrbot.tool_call_count", count)
+                        break
+                    if owner_span.parent is None:
+                        break
+                    owner = format_span_id(owner_span.parent.span_id)
             if (
                 not enabled
                 or self._span_count >= MAX_SPANS
@@ -278,6 +292,12 @@ class TraceSpan:
                 "agent_start": "agent",
                 "agent_tool_call": "tool",
             }[action]
+            span_attrs = {
+                **attrs,
+                "astrbot.kind": call_kind,
+            }
+            if action == "agent_start":
+                span_attrs["astrbot.tool_call_count"] = 0
             span = _tracer.start_span(
                 bounded_text(
                     str(
@@ -289,10 +309,7 @@ class TraceSpan:
                 ),
                 context=otel_trace.set_span_in_context(current),
                 start_time=now,
-                attributes={
-                    **attrs,
-                    "astrbot.kind": call_kind,
-                },
+                attributes=span_attrs,
             )
             span_id = format_span_id(span.context.span_id)
             token = otel_context.attach(otel_trace.set_span_in_context(span))
@@ -323,6 +340,7 @@ class TraceSpan:
                 )
             if action == "agent_start":
                 self._summary["has_models"] = True
+                self._agent_tool_calls[span_id] = 0
             self._emit(span=span)
             return
 
@@ -346,6 +364,7 @@ class TraceSpan:
             # contexts are invalidated even when an operation is cancelled.
             while parent in self._pending:
                 span, token, _ = self._pending.pop(parent)
+                self._agent_tool_calls.pop(parent, None)
                 is_target = parent == target and action != "pipeline_end"
                 if is_target:
                     span.set_attributes(
@@ -389,6 +408,7 @@ class TraceSpan:
                 self._summary["has_errors"] = True
                 self._emit(span=span, closing=True)
             self._pending.clear()
+            self._agent_tool_calls.clear()
             self._summary["state"] = "completed"
             self._summary["end_time_unix_nano"] = str(now)
             self._root.set_attributes(attrs)
