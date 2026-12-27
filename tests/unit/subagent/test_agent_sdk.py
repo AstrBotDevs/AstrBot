@@ -207,7 +207,9 @@ async def test_turn_admission_check_rechecks_queued_follow_up(sdk):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("decision", [False, "yes", RuntimeError("private error")])
-async def test_turn_admission_check_fails_closed_before_hooks(sdk, monkeypatch, decision):
+async def test_turn_admission_check_fails_closed_before_hooks(
+    sdk, monkeypatch, decision, caplog
+):
     """Only an explicit approval may reach hooks, history, a model or the platform."""
     from astrbot.core.pipeline import context_utils
 
@@ -229,6 +231,87 @@ async def test_turn_admission_check_fails_closed_before_hooks(sdk, monkeypatch, 
     sdk.provider.text_chat.assert_not_awaited()
     sdk.platform_send.assert_not_awaited()
     assert sdk.conversation.history == "[]"
+    if isinstance(decision, Exception):
+        assert "RuntimeError" in caplog.text
+        assert "private error" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_admission_timeout_releases_other_conversation(sdk, monkeypatch, caplog):
+    """A callback awaiting another turn in this UMO cannot hold both locks forever."""
+    from astrbot.core import agent_service
+
+    monkeypatch.setattr(agent_service, "_ADMISSION_TIMEOUT", 0.1)
+    sdk.conversations["other"] = copy.copy(sdk.conversation)
+    sdk.conversations["other"].cid = "other"
+    finished = asyncio.Event()
+
+    async def check(umo, cid):
+        other = await sdk.context.agent.run_turn(
+            umo=umo,
+            conversation_id="other",
+            input_message=[PlainInput(text="Other")],
+            send_to_user=False,
+        )
+        try:
+            await other.result()
+        except asyncio.CancelledError:
+            # Even a callback that suppresses cancellation cannot admit the turn.
+            await other.result()
+        finished.set()
+        return True
+
+    run = await sdk.context.agent.run_turn(
+        umo=sdk.event.unified_msg_origin,
+        conversation_id=sdk.conversation.cid,
+        input_message=[PlainInput(text="Blocked")],
+        admission_check=check,
+    )
+    assert (await asyncio.wait_for(run.result(), 3)).reason == "skipped"
+    await asyncio.wait_for(finished.wait(), 3)
+    assert "admission check timed out" in caplog.text
+    assert sdk.conversation.history == "[]"
+    assert "Other" in sdk.conversations["other"].history
+    assert sdk.provider.text_chat.await_count == 1
+    sdk.platform_send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_at", ["call", "await", "caller"])
+async def test_cancel_during_admission_stops_check(sdk, cancel_at):
+    """Explicit cancellation must not turn into a policy failure or a late approval."""
+    started, stopped = asyncio.Event(), asyncio.Event()
+
+    def check(umo, cid):
+        started.set()
+        if cancel_at == "call":
+            stopped.set()
+            raise asyncio.CancelledError("private cancellation")
+        return wait_for_policy()
+
+    async def wait_for_policy():
+        try:
+            if cancel_at == "await":
+                raise asyncio.CancelledError("private cancellation")
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    run = await sdk.context.agent.run_turn(
+        umo=sdk.event.unified_msg_origin,
+        conversation_id=sdk.conversation.cid,
+        input_message=[PlainInput(text="Cancel")],
+        admission_check=check,
+    )
+    await asyncio.wait_for(started.wait(), 3)
+    if cancel_at == "caller":
+        await asyncio.wait_for(run.cancel(), 3)
+    await asyncio.wait_for(stopped.wait(), 3)
+    result = await asyncio.wait_for(run.result(), 3)
+    assert result.status == TurnStatus.CANCELLED
+    assert "private cancellation" not in str(result.error)
+    sdk.provider.text_chat.assert_not_awaited()
+    sdk.platform_send.assert_not_awaited()
 
 
 @pytest.mark.asyncio

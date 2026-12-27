@@ -54,6 +54,8 @@ if TYPE_CHECKING:
     from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
     from astrbot.core.star.context import Context
 
+_ADMISSION_TIMEOUT = 5.0
+
 
 @dataclass(frozen=True, slots=True)
 class AgentSessionStatus:
@@ -175,6 +177,43 @@ class AgentRun:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
 
+    async def _check_admission(self, conversation_id: str) -> bool:
+        """Bound plugin work while the queue and native UMO locks are held."""
+        if self._admission_check is None:
+            return True
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _ADMISSION_TIMEOUT
+        try:
+            check = asyncio.ensure_future(
+                self._admission_check(self._event.unified_msg_origin, conversation_id)
+            )
+            try:
+                done, _ = await asyncio.wait({check}, timeout=deadline - loop.time())
+            finally:
+                # Never wait under the locks for a plugin to finish cancellation.
+                if not check.done():
+                    check.cancel()
+                    pending = self._service._cancelling_checks
+                    pending.add(check)
+                    check.add_done_callback(pending.discard)
+                check.add_done_callback(
+                    lambda task: None if task.cancelled() else task.exception()
+                )
+            if not done or loop.time() >= deadline:
+                logger.warning("Agent admission check timed out, skipping turn")
+                return False
+            return check.result() is True
+        except asyncio.CancelledError:
+            # A callback can cancel even before it returns an awaitable.
+            # Never copy its cancellation message into the public result.
+            raise asyncio.CancelledError from None
+        except Exception as exc:
+            # Exception messages and tracebacks can include client credentials.
+            logger.warning(
+                "Agent admission check failed (%s), skipping turn", type(exc).__name__
+            )
+            return False
+
     async def follow_up(
         self,
         *,
@@ -272,6 +311,7 @@ class AgentService:
         self._external_chats: dict[tuple[str, str], AgentSessionRef] = {}
         self._active_chats: dict[str, ActiveChat] = {}
         self._runs: set[AgentRun] = set()
+        self._cancelling_checks: set[asyncio.Future[bool]] = set()
         self._closed = False
 
     def register_runtime(self, name: str, runtime: AgentRuntime) -> None:
@@ -699,8 +739,9 @@ class AgentService:
             admission_check: Optional async predicate for a pinned conversation.
                 Receives the UMO and conversation ID at the head of the queue,
                 before input hooks. Only True admits the input to normal Core
-                checks. A denial or exception skips the turn. Follow-ups inherit
-                the check and steering is disabled for this handle.
+                checks. Denial, exception or a five-second timeout skips the turn.
+                Never wait for another turn in the same UMO. Follow-ups inherit the
+                check and steering is disabled for this handle.
 
         Returns:
             An SDK view of the runtime turn with independent output observation.
@@ -817,19 +858,8 @@ class AgentService:
                     Returns:
                         Whether the runtime may prepare and execute this input.
                     """
-                    if run._admission_check is not None:
-                        try:
-                            allowed = await run._admission_check(
-                                event.unified_msg_origin, session.id
-                            )
-                        except Exception:
-                            # Runtime failures may be presented to the chat.
-                            logger.warning(
-                                "Agent admission check failed; skipping turn"
-                            )
-                            return False
-                        if allowed is not True:
-                            return False
+                    if not await run._check_admission(session.id):
+                        return False
                     prepared = await prepare_agent_input(
                         self.context, event, streaming=False, content=run._content
                     )

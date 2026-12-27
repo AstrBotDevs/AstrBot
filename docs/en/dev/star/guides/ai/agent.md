@@ -45,7 +45,9 @@ run = await self.context.agent.run_turn(
 )
 ```
 
-Core checks conversation ownership first. Only `True` allows normal input processing to continue. A denial or a callback exception yields `(await run.result()).reason == "skipped"`. The callback runs at the head of the session queue. Keep it short and never wait for another turn in the same session. `follow_up()` inherits the check. Use it for additional input because `steer()` returns `None` on guarded runs.
+Core checks conversation ownership first. Only `True` allows normal input processing to continue. A denial, an ordinary exception or a five-second timeout yields `(await run.result()).reason == "skipped"`. Core logs the timeout or exception type without the exception message. `follow_up()` inherits the check. Use it for additional input because `steer()` returns `None` on guarded runs.
+
+The callback runs at the head of the session queue. The built-in runtime also holds the UMO lock, so never wait for another turn in that UMO, even in a different conversation. Keep checks read-only and nonblocking. Propagate `CancelledError` promptly. On timeout Core requests cancellation and ignores late results. It cannot interrupt code that blocks the event loop.
 
 This check only restricts admission. It cannot grant access, change the caller's role, or turn a programmatic wakeup into a platform message. For revocation after admission, cancel the run and check the binding again before forwarding any output.
 
