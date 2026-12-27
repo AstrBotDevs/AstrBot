@@ -209,3 +209,93 @@ async def test_chat_process_gets_only_admitted_content():
     finally:
         await service.close()
         await runtime.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_waiter", [False, True])
+async def test_service_close_drains_the_process_even_if_a_waiter_leaves(cancel_waiter):
+    """Every shutdown caller must see the same final process cleanup."""
+    service = AgentService(context=None, runtimes={})
+    runtime = _ProcessRuntime()
+    service.register_runtime("test", runtime)
+    session = await service.open_session(runtime="test")
+    assert isinstance(session, _ProcessSession)
+    replied = asyncio.Event()
+    cleaning = asyncio.Event()
+    release = asyncio.Event()
+
+    async def dispatch(turn):
+        result = await turn.execute()
+        replied.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaning.set()
+            await release.wait()
+        return result
+
+    first = None
+    try:
+        async with asyncio.timeout(10):
+            turn = await session.run_turn(
+                AgentInput(
+                    permissions=AgentPermissions(), content=[PlainInput(text="first")]
+                ),
+                dispatch=dispatch,
+            )
+            await replied.wait()
+            first = asyncio.create_task(service.close())
+            await cleaning.wait()
+            if cancel_waiter:
+                first.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await first
+
+            release.set()
+            await service.close()
+            assert session.process.returncode == 0
+            assert (await turn.result()).status == TurnStatus.CANCELLED
+    finally:
+        release.set()
+        if first is not None:
+            await asyncio.gather(first, return_exceptions=True)
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_service_reports_close_failure_only_after_other_sessions_drain():
+    service = AgentService(context=None, runtimes={})
+    for name in ("slow", "broken"):
+        service.register_runtime(name, _ProcessRuntime())
+    slow = await service.open_session(runtime="slow")
+    broken = await service.open_session(runtime="broken")
+    assert isinstance(slow, _ProcessSession) and isinstance(broken, _ProcessSession)
+    release = asyncio.Event()
+    failed = asyncio.Event()
+    close_slow, close_broken = slow.close, broken.close
+
+    async def drain():
+        await release.wait()
+        await close_slow()
+
+    async def fail():
+        await close_broken()
+        failed.set()
+        raise OSError("runtime cleanup failed")
+
+    slow.close = drain
+    broken.close = fail
+    closing = asyncio.create_task(service.close())
+    try:
+        await asyncio.wait_for(failed.wait(), 5)
+        done, _ = await asyncio.wait({closing}, timeout=0.05)
+        assert not done
+        release.set()
+        with pytest.raises(OSError, match="runtime cleanup failed"):
+            await asyncio.wait_for(closing, 5)
+        assert slow.process.returncode == 0
+    finally:
+        release.set()
+        await asyncio.gather(closing, return_exceptions=True)
+        await close_slow()
+        await close_broken()

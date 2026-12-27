@@ -268,6 +268,7 @@ class AgentService:
         self._active_chats: dict[str, ActiveChat] = {}
         self._runs: set[AgentRun] = set()
         self._closed = False
+        self._close_task: asyncio.Task[None] | None = None
 
     def register_runtime(self, name: str, runtime: AgentRuntime) -> None:
         """Register a runtime without exposing the mutable application registry.
@@ -851,7 +852,14 @@ class AgentService:
 
     async def close(self) -> None:
         """Stop pending calls and close live sessions before host shutdown."""
-        self._closed = True
+        if self._close_task is None:
+            self._closed = True
+            self._close_task = asyncio.create_task(self._drain())
+        # A cancelled caller must not abandon cleanup after the session
+        # registry has been cleared. Later callers join the same drain.
+        await asyncio.shield(self._close_task)
+
+    async def _drain(self) -> None:
         tasks = [run._task for run in self._runs if run._task is not None]
         for task in tasks:
             task.cancel()
@@ -859,10 +867,15 @@ class AgentService:
         sessions = [entry.handle() for entry in list(self._sessions.values())]
         self._sessions.clear()
         self._external_chats.clear()
-        await asyncio.gather(
+        results = await asyncio.gather(
             *(
                 session.close()
                 for session in sessions
                 if session is not None and not session.closed
-            )
+            ),
+            return_exceptions=True,
         )
+        # Report a failure only after every session has finished cleanup.
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
