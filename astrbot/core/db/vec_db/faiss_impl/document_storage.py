@@ -42,6 +42,16 @@ class Document(BaseDocModel, table=True):
     updated_at: datetime | None = Field(default=None, sa_type=DateTime)
 
 
+class PendingVectorRestore(BaseDocModel, table=True):
+    """Previous embedding kept until the replacement text and FTS tokens commit."""
+
+    __tablename__ = "pending_vector_restores"  # type: ignore
+
+    id: int = Field(primary_key=True)
+    doc_id: str
+    vector: bytes
+
+
 class DocumentStorage:
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
@@ -354,21 +364,35 @@ class DocumentStorage:
             return [doc.id for doc in documents]  # type: ignore
 
     async def update_document_text(
-        self, session: AsyncSession, original: dict, content: str
+        self,
+        session: AsyncSession,
+        original: dict,
+        content: str,
+        previous_vector: bytes,
     ) -> None:
-        """Stage text and FTS tokens in the caller's transaction.
+        """Journal the old vector, then stage the text and FTS replacement.
 
         Args:
             session: Session to commit once the FAISS replacement succeeds.
             original: Row snapshot taken before requesting the embedding.
             content: New document text.
+            previous_vector: Original float32 embedding for crash recovery.
 
         Raises:
             ValueError: The row was deleted or changed during embedding.
         """
-        document = await session.get(Document, original["id"])
-        if document is None or self._document_to_dict(document) != original:
-            raise ValueError("文本块已更改或删除，请刷新后重试")
+        # A crash after replacing the index must leave a committed undo record.
+        # Remove it in the same transaction that makes the new text visible.
+        async with session.begin():
+            document = await session.get(Document, original["id"])
+            if document is None or self._document_to_dict(document) != original:
+                raise ValueError("文本块已更改或删除，请刷新后重试")
+            undo = await session.merge(
+                PendingVectorRestore(
+                    id=original["id"], doc_id=document.doc_id, vector=previous_vector
+                )
+            )
+        await session.delete(undo)
         await self._delete_fts_row(session, original["id"], document.text)
         document.text = content
         document.updated_at = datetime.now()
