@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from astrbot.core.agent.message import TextPart
-from astrbot.core.message.components import At, AtAll, Plain
+from astrbot.core.message.components import At, AtAll, Face, Plain
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.utils.quoted_message.chain_parser import ReplyChainParser
 
@@ -47,6 +47,8 @@ def render_mention_body(
                     return None
                 text = text[len(prefixes.pop(0)) :].lstrip()
             parts.append(text)
+        elif isinstance(component, Face):
+            parts.append(f"[表情:{component.id}]")
         elif isinstance(component, At) and not isinstance(component, AtAll):
             label = str(component.name or "").strip() or str(component.qq or "").strip()
             if not label:
