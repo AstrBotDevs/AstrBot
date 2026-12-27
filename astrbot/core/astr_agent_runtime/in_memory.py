@@ -129,7 +129,8 @@ class InMemoryConversation:
         """Build a native request over the last successful conversation.
 
         Args:
-            turn: Explicit portable input for this execution.
+            turn: A missing tool selection inherits the session tools. An explicit
+                selection can only narrow them, including disabling all tools.
 
         Returns:
             Runner containing only the explicitly supplied tools and input.
@@ -142,7 +143,13 @@ class InMemoryConversation:
             raise ValueError(
                 "In-memory sessions require text or images and do not support files"
             )
-        tools = ToolSet([tool for tool in self._tools if tool.active])
+        allowed = turn.input.tools
+        # A same-named tool from another registration cannot authorize a pinned one.
+        tools = [
+            tool
+            for tool in self._tools
+            if tool.active and (allowed is None or allowed.get_tool(tool.name) is tool)
+        ]
         request = ProviderRequest(
             session_id=turn.session.id,
             prompt="\n".join(
@@ -152,7 +159,7 @@ class InMemoryConversation:
                 item.source for item in content if isinstance(item, ImageInput)
             ],
             system_prompt=self._system_prompt,
-            func_tool=tools if not tools.empty() else None,
+            func_tool=ToolSet(tools) if tools else None,
             contexts=self.messages,
         )
         runner = ToolLoopAgentRunner[AgentInput]()

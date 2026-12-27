@@ -69,7 +69,8 @@ class AgentInput:
         content: Portable input components supplied by the caller.
         sender_id: Optional caller identity, independent of session ownership.
         temporary_text: Optional steering reminder excluded from durable history.
-        tools: Tools authorized for this input.
+        tools: Tools authorized for this input. For a native in-memory session,
+            None inherits the pinned tools and an empty set disables them.
         skills: Skills authorized for this input.
         streaming: Requested output mode, or None to use the runtime default.
     """

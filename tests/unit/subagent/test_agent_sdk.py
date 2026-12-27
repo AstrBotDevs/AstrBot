@@ -969,6 +969,51 @@ async def test_in_memory_native_session_isolates_tools_and_history(sdk):
 
 
 @pytest.mark.asyncio
+async def test_in_memory_turn_can_only_narrow_session_tools(sdk):
+    """A model asking for a denied tool must never reach its handler.
+
+    Args:
+        sdk: Host with a native runtime and an offline model.
+    """
+    from astrbot.core.agent.runtime import AgentInput, AgentPermissions
+    from astrbot.core.agent.tool import ToolSet
+
+    write = AsyncMock(return_value="ok")
+    reader = FunctionTool(name="read", description="Read", parameters={})
+    writer = FunctionTool(name="write", description="Write", parameters={}, handler=write)
+    other = FunctionTool(name="other", description="Other", parameters={})
+    session = await sdk.context.agent.open_session(
+        runtime="astrbot", options={"tools": [reader, writer]}
+    )
+    for allowed, expected in (
+        (ToolSet(), []),
+        (ToolSet([reader, copy.copy(writer), other]), ["read"]),
+        (None, ["read", "write"]),
+    ):
+        write.reset_mock()
+        sdk.provider.text_chat.side_effect = [
+            LLMResponse(
+                role="assistant",
+                tools_call_name=["write"],
+                tools_call_ids=[f"write-{len(expected)}"],
+                tools_call_args=[{}],
+            ),
+            LLMResponse(role="assistant", completion_text="Done"),
+        ]
+        turn = await session.run_turn(
+            AgentInput(
+                permissions=AgentPermissions(),
+                content=[PlainInput(text="Try writing")],
+                tools=allowed,
+            )
+        )
+        assert (await turn.result()).text == "Done"
+        offered = sdk.provider.text_chat.await_args_list[-2].kwargs["func_tool"]
+        assert (offered.names() if offered else []) == expected
+        assert write.await_count == int("write" in expected)
+
+
+@pytest.mark.asyncio
 async def test_host_serializes_first_chat_and_rejects_unowned_targets(sdk):
     """Create once and never fall back when opening a pinned session.
 
