@@ -7439,7 +7439,7 @@
     },
     "responses": {
       "PluginInstallResult": {
-        "description": "A pending SDK installation returns status=error and data.permission_review.\nIn a batch, each pending result contains its own permission_review.\nSubmit a decision per token before treating that operation as successful.\n",
+        "description": "When an installation requires confirmation, the response includes status=error and data.permission_review.\nIn a batch, each pending result contains its own permission_review.\nSubmit a decision per token before treating that operation as successful.\n",
         "content": {
           "application/json": {
             "schema": {
@@ -7783,7 +7783,7 @@
       },
       "StagedPlugin": {
         "type": "object",
-        "description": "The package is held for ten minutes. In-process plugins have an empty SDK permission list.",
+        "description": "The package is held for ten minutes.",
         "required": [
           "permission_review"
         ],
@@ -7991,7 +7991,6 @@
           },
           "runner": {
             "type": "object",
-            "description": "Present when a supervisor exists. Version information reflects the last verified connection.",
             "required": [
               "transport",
               "protocol_version",
@@ -8021,12 +8020,10 @@
                 "type": [
                   "string",
                   "null"
-                ],
-                "description": "Version of the astrbot-plugin-sdk package reported by the Runner."
+                ]
               },
               "supported_sdk_versions": {
-                "type": "string",
-                "description": "PEP 440 range of astrbot-plugin-sdk package versions supported by Core."
+                "type": "string"
               },
               "last_heartbeat_at": {
                 "type": [
@@ -8038,8 +8035,7 @@
                 "type": "integer"
               },
               "restart_count": {
-                "type": "integer",
-                "description": "Successful restarts or redials since the first connection."
+                "type": "integer"
               },
               "next_retry_at": {
                 "type": [
@@ -8674,8 +8670,7 @@
             "type": "boolean"
           },
           "external": {
-            "type": "boolean",
-            "description": "Whether the plugin runs on an external Runner that manages its own files."
+            "type": "boolean"
           },
           "failed": {
             "type": "boolean",

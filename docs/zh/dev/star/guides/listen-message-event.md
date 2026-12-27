@@ -368,7 +368,7 @@ async def observe(self, event: AstrMessageEvent, chunk: LLMChunk) -> None:
 | `moderate`（默认） | 9 | 15 | 60 ms |
 | `heavy` | 30 | 50 | 200 ms |
 
-需要及时更新界面时可选 `light`，只需定期统计输出时可选 `heavy`。每个钩子可以独立选择，省略参数等同于 `batching="moderate"`。SDK 的 `@hooks.llm_chunk()` 和 `context.llm.stream()` 也接受相同的参数。
+需要及时更新界面时可选 `light`，只需定期统计输出时可选 `heavy`。每个钩子可以独立选择，省略参数等同于 `batching="moderate"`。
 
 非流式请求和插件直接调用模型不会触发此钩子。流结束时不会再发送一次完整回复。各观察者独立按序处理，队列满时或模型请求结束时会等待处理完成。只需要最终回复时可使用 `on_llm_response`。
 

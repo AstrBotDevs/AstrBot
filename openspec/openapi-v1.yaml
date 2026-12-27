@@ -5878,7 +5878,7 @@ components:
   responses:
     PluginInstallResult:
       description: |
-        A pending SDK installation returns status=error and data.permission_review.
+        When an installation requires confirmation, the response includes status=error and data.permission_review.
         In a batch, each pending result contains its own permission_review.
         Submit a decision per token before treating that operation as successful.
       content:
@@ -6218,7 +6218,7 @@ components:
       enum: [custom_rules, preferences, routing, cron_jobs, conversations, message_history, traces, stats]
     StagedPlugin:
       type: object
-      description: The package is held for ten minutes. In-process plugins have an empty SDK permission list.
+      description: The package is held for ten minutes.
       required: [permission_review]
       properties:
         permission_review:
@@ -6302,7 +6302,6 @@ components:
               type: string
         runner:
           type: object
-          description: Present when a supervisor exists. Version information reflects the last verified connection.
           required: [transport, protocol_version, sdk_version, supported_sdk_versions, last_heartbeat_at, missed_heartbeats, restart_count, next_retry_at, last_exit_code]
           properties:
             transport:
@@ -6312,17 +6311,14 @@ components:
               type: [integer, "null"]
             sdk_version:
               type: [string, "null"]
-              description: Version of the astrbot-plugin-sdk package reported by the Runner.
             supported_sdk_versions:
               type: string
-              description: PEP 440 range of astrbot-plugin-sdk package versions supported by Core.
             last_heartbeat_at:
               type: [number, "null"]
             missed_heartbeats:
               type: integer
             restart_count:
               type: integer
-              description: Successful restarts or redials since the first connection.
             next_retry_at:
               type: [number, "null"]
             last_exit_code:
@@ -6857,7 +6853,6 @@ components:
           type: boolean
         external:
           type: boolean
-          description: Whether the plugin runs on an external Runner that manages its own files.
         failed:
           type: boolean
           description: Whether the installed plugin failed to load. Disabled plugins can still have failed set to false.

@@ -368,7 +368,7 @@ The first increment of each part is delivered immediately. Subsequent increments
 | `moderate` (default) | 9 | 15 | 60 ms |
 | `heavy` | 30 | 50 | 200 ms |
 
-Use `light` for responsive UI updates or `heavy` for periodic statistics. Each hook can choose independently. Omitting the option selects `moderate`. The SDK's `@hooks.llm_chunk()` and `context.llm.stream()` accept the same option.
+Use `light` for responsive UI updates or `heavy` for periodic statistics. Each hook can choose independently. Omitting the option selects `moderate`.
 
 Non-streaming requests and direct model calls from plugins skip this hook. The stream never replays the complete response. Each observer processes chunks independently in order. The agent waits when a queue fills and at the end of the model request. Use `on_llm_response` if you only need the final reply.
 

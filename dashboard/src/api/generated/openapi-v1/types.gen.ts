@@ -347,9 +347,6 @@ export type InstalledPlugin = {
     name: (string) | null;
     root_dir_name: (string) | null;
     activated: boolean;
-    /**
-     * Whether the plugin runs on an external Runner that manages its own files.
-     */
     external?: boolean;
     /**
      * Whether the installed plugin failed to load. Disabled plugins can still have failed set to false.
@@ -653,25 +650,13 @@ export type PluginRuntimeStatus = {
         operation?: string;
         invocation_id?: string;
     } | null;
-    /**
-     * Present when a supervisor exists. Version information reflects the last verified connection.
-     */
     runner?: {
         transport: 'stdio' | 'websocket';
         protocol_version: (number) | null;
-        /**
-         * Version of the astrbot-plugin-sdk package reported by the Runner.
-         */
         sdk_version: (string) | null;
-        /**
-         * PEP 440 range of astrbot-plugin-sdk package versions supported by Core.
-         */
         supported_sdk_versions: string;
         last_heartbeat_at: (number) | null;
         missed_heartbeats: number;
-        /**
-         * Successful restarts or redials since the first connection.
-         */
         restart_count: number;
         next_retry_at: (number) | null;
         last_exit_code: (number) | null;
@@ -854,7 +839,7 @@ export type kind2 = 'tool' | 'skill';
 export type source = 'plugin' | 'mcp' | 'local' | 'astrbot';
 
 /**
- * The package is held for ten minutes. In-process plugins have an empty SDK permission list.
+ * The package is held for ten minutes.
  */
 export type StagedPlugin = {
     permission_review: PluginPermissionReview;
