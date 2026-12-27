@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -150,6 +154,54 @@ class EmbeddingStorage:
             )
         self.index.add_with_ids(vectors, np.array(ids, dtype=np.int64))
         await self.save_index()
+
+    @asynccontextmanager
+    async def replace_vector(
+        self, row_id: int, vector: np.ndarray
+    ) -> AsyncIterator[None]:
+        """Replace a vector under the caller's I/O lock and undo a failed commit.
+
+        Args:
+            row_id: Existing SQLite and FAISS ID.
+            vector: New embedding for this row.
+
+        Raises:
+            ValueError: The vector is invalid or the ID is missing or duplicated.
+        """
+        import faiss
+
+        if vector.shape != (self.dimension,) or not np.isfinite(vector).all():
+            raise ValueError("向量化失败：返回向量无效或维度与知识库索引不一致")
+        # IndexIDMap maps external IDs to positions in the underlying flat index.
+        positions = np.flatnonzero(faiss.vector_to_array(self.index.id_map) == row_id)
+        if positions.size != 1:
+            raise ValueError("文本块的向量索引缺失或重复")
+        previous = self.index.index.reconstruct(int(positions[0]))
+        ids = np.array([row_id], dtype=np.int64)
+
+        def persist() -> None:
+            if not self.path:
+                return
+            # Never truncate the live index on a failed or partial write.
+            path = Path(self.path)
+            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+                staged = Path(tmp) / "index.faiss"
+                self._write_index(self.index, str(staged))
+                staged.replace(path)
+
+        persisted = False
+        self.index.remove_ids(ids)
+        try:
+            self.index.add_with_ids(vector.reshape(1, -1), ids)
+            await asyncio.to_thread(persist)
+            persisted = True
+            yield
+        except BaseException:
+            self.index.remove_ids(ids)
+            self.index.add_with_ids(previous.reshape(1, -1), ids)
+            if persisted:
+                await asyncio.to_thread(persist)
+            raise
 
     async def search(self, vector: np.ndarray, k: int) -> tuple:
         """搜索向量

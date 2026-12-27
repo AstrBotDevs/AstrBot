@@ -353,6 +353,28 @@ class DocumentStorage:
             await self._insert_fts_rows_batch(session, documents, texts)
             return [doc.id for doc in documents]  # type: ignore
 
+    async def update_document_text(
+        self, session: AsyncSession, original: dict, content: str
+    ) -> None:
+        """Stage text and FTS tokens in the caller's transaction.
+
+        Args:
+            session: Session to commit once the FAISS replacement succeeds.
+            original: Row snapshot taken before requesting the embedding.
+            content: New document text.
+
+        Raises:
+            ValueError: The row was deleted or changed during embedding.
+        """
+        document = await session.get(Document, original["id"])
+        if document is None or self._document_to_dict(document) != original:
+            raise ValueError("文本块已更改或删除，请刷新后重试")
+        await self._delete_fts_row(session, original["id"], document.text)
+        document.text = content
+        document.updated_at = datetime.now()
+        await self._insert_fts_row(session, original["id"], content)
+        await session.flush()
+
     async def delete_document_by_doc_id(self, doc_id: str) -> None:
         """Delete a document by its doc_id.
 

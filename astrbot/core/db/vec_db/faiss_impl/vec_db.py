@@ -249,6 +249,39 @@ class FaissVecDB(BaseVecDB):
                 raise
             return int_ids
 
+    async def update_document(
+        self, original: dict, content: str, *, embedding_content: str
+    ) -> None:
+        """Re-embed a single chunk and preserve its SQLite and FAISS IDs.
+
+        Args:
+            original: Snapshot from DocumentStorage before editing.
+            content: Replacement text for storage and keyword search.
+            embedding_content: Text enriched with the same context as the upload.
+        """
+        embedding = await self.embedding_provider.get_embedding(embedding_content)
+        vector = np.asarray(embedding, dtype=np.float32)
+
+        async def persist() -> None:
+            async with self.document_storage.get_session() as session:
+                await self.document_storage.update_document_text(
+                    session, original, content
+                )
+                async with self.embedding_storage.replace_vector(
+                    original["id"], vector
+                ):
+                    await session.commit()
+
+        async with self.io_lock:
+            # A disconnected request must not release the lock while a background
+            # index write or SQLite commit is still in flight.
+            task = asyncio.create_task(persist())
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await task
+                raise
+
     async def retrieve(
         self,
         query: str,
@@ -281,21 +314,23 @@ class FaissVecDB(BaseVecDB):
             raise TypeError("Specify only one of top_k and k")
 
         embedding = await self.embedding_provider.get_embedding(query)
-        scores, indices = await self.embedding_storage.search(
-            vector=np.array(embedding).astype("float32"),
-            k=fetch_k if metadata_filters else top_k,
-        )
-        if len(indices[0]) == 0 or indices[0][0] == -1:
-            return []
-        # normalize scores
-        scores[0] = 1.0 - (scores[0] / 2.0)
-        fetched_docs = await self.document_storage.get_documents(
-            metadata_filters=metadata_filters or {},
-            ids=indices[0],
-            # The ids already bound the result set. Without this, the storage
-            # default limit silently drops ranked candidates when fetch_k > 100.
-            limit=None,
-        )
+        # Read scores and text from the same side of a concurrent edit.
+        async with self.io_lock:
+            scores, indices = await self.embedding_storage.search(
+                vector=np.array(embedding).astype("float32"),
+                k=fetch_k if metadata_filters else top_k,
+            )
+            if len(indices[0]) == 0 or indices[0][0] == -1:
+                return []
+            # normalize scores
+            scores[0] = 1.0 - (scores[0] / 2.0)
+            fetched_docs = await self.document_storage.get_documents(
+                metadata_filters=metadata_filters or {},
+                ids=indices[0],
+                # The ids already bound the result set. Without this, the storage
+                # default limit silently drops ranked candidates when fetch_k > 100.
+                limit=None,
+            )
         if not fetched_docs:
             return []
         result_docs: list[Result] = []
