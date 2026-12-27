@@ -89,8 +89,9 @@
             </div>
           </td>
           <td :data-label="tm('shellCommands')">
-            <div class="d-flex align-center ga-2">
+            <div class="shell-controls">
               <v-select
+                class="shell-select"
                 :model-value="shellFilters[role].mode"
                 :items="shellModes"
                 :aria-label="`${tm(`roles.${role}`)} · ${tm('shellCommands')}`"
@@ -583,12 +584,15 @@ const memberHasElevatedAccess = computed(() => {
 
 .permission-table :deep(.v-table__wrapper :is(th, td)) {
   padding: 8px 6px;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   text-align: center;
 }
 
 .permission-table :deep(thead th) {
   background: rgba(var(--v-theme-on-surface), 0.035);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  text-wrap: balance;
 }
 
 .permission-table :deep(th:first-child) {
@@ -597,23 +601,44 @@ const memberHasElevatedAccess = computed(() => {
 }
 
 .permission-table .shell-column {
-  width: 30%;
+  width: 28%;
 }
 
 .permission-table :deep(thead th:last-child) {
-  width: 25%;
+  width: 23%;
+}
+
+.shell-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.shell-select {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .permission-table :deep(.v-select .v-field) {
-  --v-field-padding-start: 9px;
-  --v-field-padding-end: 8px;
+  --v-field-padding-start: 8px;
+  --v-field-padding-end: 0px;
+}
+
+.permission-table :deep(.v-select .v-field--appended) {
+  padding-inline-end: 4px;
+}
+
+.permission-table :deep(.v-select .v-select__menu-icon) {
+  margin-inline-start: 0;
 }
 
 .permission-table :deep(.v-select__selection-text) {
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
+  line-height: 1.35;
   letter-spacing: normal;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .permission-table :deep(.v-selection-control) {
@@ -655,6 +680,10 @@ const memberHasElevatedAccess = computed(() => {
 
   .permission-table td::before {
     content: attr(data-label);
+  }
+
+  .shell-controls {
+    gap: 8px;
   }
 }
 </style>
