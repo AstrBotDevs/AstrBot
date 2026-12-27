@@ -1,7 +1,9 @@
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from apscheduler.triggers.date import DateTrigger
 
 from astrbot.core.db.po import CronJob
 from astrbot.dashboard.services.cron_service import CronService
@@ -106,6 +108,8 @@ async def test_create_job_resolves_default_timezone(
     [
         ("Asia/Shanghai", "2099-01-02T09:00:00", "2099-01-02T09:00:00+08:00"),
         ("Asia/Shanghai", "2099-01-02T01:00:00+00:00", "2099-01-02T01:00:00+00:00"),
+        # JavaScript cannot parse Kolkata's historical +05:21:10 offset.
+        ("Asia/Kolkata", "1900-01-02T09:00:00", "1900-01-02T03:38:50+00:00"),
         # A timestamp round trip for distant dates can fail on Windows.
         ("America/New_York", "4000-01-02T09:00:00", "4000-01-02T09:00:00-05:00"),
     ],
@@ -124,3 +128,17 @@ def test_one_shot_run_at_includes_the_job_offset(
 
     assert CronService.serialize_job(job)["run_at"] == expected
     assert job.payload["run_at"] == run_at
+
+
+def test_one_shot_non_text_timezone_uses_system_fallback() -> None:
+    run_at = "2099-01-02T09:00:00"
+    job = SimpleNamespace(
+        run_once=True, timezone=b"\xff", payload={"run_at": run_at}
+    )
+
+    data = CronService.serialize_job(job)
+
+    expected = DateTrigger(run_date=datetime.fromisoformat(run_at)).run_date
+    assert datetime.fromisoformat(data["run_at"]) == expected
+    assert data["timezone"] is None
+    assert job.timezone == b"\xff"

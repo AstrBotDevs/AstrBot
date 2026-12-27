@@ -28,7 +28,7 @@ class CronService:
 
     @staticmethod
     def serialize_job(job) -> dict:
-        data = job.model_dump() if hasattr(job, "model_dump") else job.__dict__
+        data = job.model_dump() if hasattr(job, "model_dump") else vars(job).copy()
         for key in [
             "created_at",
             "updated_at",
@@ -47,11 +47,14 @@ class CronService:
         run_at = payload.get("run_at")
         data["run_once"] = data.get("run_once", False)
         if data["run_once"] and isinstance(run_at, str):
+            # SQLite may return bytes that neither ZoneInfo nor JSON can handle.
+            name = data.get("timezone")
+            if name is not None and not isinstance(name, str):
+                data["timezone"] = name = None
             try:
                 deadline = datetime.fromisoformat(run_at)
                 if deadline.tzinfo is None:
                     # Match the scheduler before the browser applies its own timezone.
-                    name = data.get("timezone")
                     try:
                         zone = ZoneInfo(name) if name else None
                     except (ZoneInfoNotFoundError, ValueError, OSError):
@@ -60,6 +63,10 @@ class CronService:
                         deadline = deadline.replace(tzinfo=zone)
                     else:
                         deadline = DateTrigger(run_date=deadline).run_date
+                    # JavaScript Date cannot parse historical offsets with seconds.
+                    offset = deadline.utcoffset()
+                    if offset and offset.total_seconds() % 60:
+                        deadline = deadline.astimezone(UTC)
                     run_at = deadline.isoformat()
             except (ValueError, OSError, OverflowError):
                 # Keep legacy jobs with unsupported dates editable.
