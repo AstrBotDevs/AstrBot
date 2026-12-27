@@ -3,6 +3,7 @@ import json
 import re
 import time
 import uuid
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -184,6 +185,7 @@ class KBHelper:
     vec_db: "FaissVecDB"
     kb: KnowledgeBase
     init_error: str | None
+    retired = False
 
     def __init__(
         self,
@@ -199,7 +201,6 @@ class KBHelper:
         self.kb_root_dir = kb_root_dir
         self.chunker = chunker
         self.init_error = None
-        self._vec_db_lock = asyncio.Lock()
 
         self.kb_dir = Path(self.kb_root_dir) / self.kb.kb_id
         self.kb_medias_dir = Path(self.kb_dir) / "medias" / self.kb.kb_id
@@ -207,6 +208,11 @@ class KBHelper:
 
         self.kb_medias_dir.mkdir(parents=True, exist_ok=True)
         self.kb_files_dir.mkdir(parents=True, exist_ok=True)
+
+    @cached_property
+    def lifecycle_lock(self) -> asyncio.Lock:
+        """Serialize local chunk writes with provider and knowledge base reloads."""
+        return asyncio.Lock()
 
     async def initialize(self) -> None:
         await self._ensure_vec_db()
@@ -237,7 +243,9 @@ class KBHelper:
         return rp
 
     async def _ensure_vec_db(self) -> "FaissVecDB":
-        async with self._vec_db_lock:
+        async with self.lifecycle_lock:
+            if self.retired:
+                raise ValueError("知识库已重新加载，请刷新后重试")
             ep = await self.get_ep()
             rp: RerankProvider | None = None
             try:
@@ -287,7 +295,7 @@ class KBHelper:
             shutil.rmtree(self.kb_dir)
 
     async def terminate(self) -> None:
-        async with self._vec_db_lock:
+        async with self.lifecycle_lock:
             if hasattr(self, "vec_db"):
                 await self.vec_db.close()
                 del self.vec_db
@@ -716,7 +724,7 @@ class KBHelper:
             content: Replacement text, including any intentional whitespace.
 
         Raises:
-            ValueError: The text is blank or the document or chunk is out of scope.
+            ValueError: Invalid text, wrong owner, or a stale chunk or provider.
         """
         if not content.strip():
             raise ValueError("文本块内容不能为空")
@@ -738,11 +746,15 @@ class KBHelper:
 
         # Match upload_document: only the embedding includes the document title.
         title = Path(doc.doc_name).stem.strip()
-        await vec_db.update_document(
-            chunk,
-            content,
-            embedding_content=f"{title}\n\n{content}" if title else content,
+        embedding = await vec_db.embedding_provider.get_embedding(
+            f"{title}\n\n{content}" if title else content
         )
+        # Never hold a lifecycle lock during a remote embedding request. If a
+        # reload won the race, this embedding may belong to a different model.
+        async with self.lifecycle_lock:
+            if self.retired or getattr(self, "vec_db", None) is not vec_db:
+                raise ValueError("知识库已重新加载，请刷新后重试")
+            await vec_db.update_document(chunk, content, embedding=embedding)
 
     async def delete_chunk(self, chunk_id: str, doc_id: str) -> None:
         """删除单个文本块及其相关数据"""
