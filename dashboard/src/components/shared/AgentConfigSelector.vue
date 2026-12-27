@@ -2,10 +2,14 @@
   <div>
     <v-select
       :model-value="modelValue" :items="items" item-title="label" item-value="config_id"
-      :label="tm('selection.label')" :loading="loading" multiple chips closable-chips
+      :label="tm('selection.label')" :aria-busy="loading" multiple chips closable-chips
       variant="outlined" density="comfortable" hide-details="auto"
       @update:model-value="emit('update:modelValue', $event)"
-    />
+    >
+      <template v-if="loading" #append-inner>
+        <LoadingState variant="inline" />
+      </template>
+    </v-select>
     <v-alert v-if="error" type="error" variant="tonal" class="mt-2">{{ error }}</v-alert>
     <v-btn class="mt-1" variant="text" size="small" prepend-icon="mdi-cog-outline" @click="managerOpen = true">{{ tm('selection.manage') }}</v-btn>
     <v-dialog v-model="managerOpen" max-width="1120" height="640" scrollable @after-leave="load">
@@ -24,6 +28,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { computed, onMounted, ref } from 'vue';
 import { agentConfigApi, type AgentConfig } from '@/api/v1';
 import AgentConfigManager from '@/components/subagent/AgentConfigManager.vue';

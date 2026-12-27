@@ -1,47 +1,47 @@
 <template>
   <div class="tool-call-card" :class="{ expanded: isExpanded }">
-    <button class="tool-call-header" type="button" @click="toggleExpanded">
+    <button class="tool-call-header d-inline-flex align-center ga-2 pa-0 text-left cursor-pointer" type="button" @click="toggleExpanded">
       <component
         :is="toolCallIcon"
         :size="16"
         class="tool-call-icon"
         aria-hidden="true"
       />
-      <span class="tool-call-title">
+      <span class="tool-call-title text-truncate">
         {{ tm("actions.toolCallUsed", { name: displayToolName }) }}
       </span>
-      <span class="tool-call-duration">{{ toolCallDuration }}</span>
+      <span class="tool-call-duration flex-shrink-0">{{ toolCallDuration }}</span>
       <!-- An interrupted call has no duration; it shows this instead. -->
-      <span v-if="interrupted" class="tool-call-interrupted">
+      <span v-if="interrupted" class="tool-call-interrupted d-inline-flex align-center flex-shrink-0">
         <TriangleAlert :size="14" aria-hidden="true" />
         {{ tm("toolStatus.interrupted") }}
       </span>
       <ChevronRight
         :size="22"
-        class="tool-call-expand-icon"
+        class="tool-call-expand-icon flex-shrink-0"
         :class="{ expanded: isExpanded }"
         aria-hidden="true"
       />
     </button>
 
     <div v-if="isExpanded" class="tool-call-details">
-      <div v-if="toolCall.id" class="tool-call-detail-row">
-        <span class="detail-label">ID:</span>
-        <code class="detail-value">
+      <div v-if="toolCall.id" class="tool-call-detail-row d-flex flex-column">
+        <span class="detail-label text-uppercase">ID:</span>
+        <code class="detail-value pa-0 rounded-sm">
           {{ toolCall.id }}
         </code>
       </div>
 
-      <div class="tool-call-detail-row">
-        <span class="detail-label">Args:</span>
-        <pre class="detail-value detail-json">{{
+      <div class="tool-call-detail-row d-flex flex-column">
+        <span class="detail-label text-uppercase">Args:</span>
+        <pre class="detail-value detail-json ma-0 pa-0 rounded-sm text-pre-wrap">{{
           JSON.stringify(toolCall.args, null, 2)
         }}</pre>
       </div>
 
-      <div v-if="toolCall.result" class="tool-call-detail-row">
-        <span class="detail-label">Result:</span>
-        <pre class="detail-value detail-json detail-result">{{
+      <div v-if="toolCall.result" class="tool-call-detail-row d-flex flex-column">
+        <span class="detail-label text-uppercase">Result:</span>
+        <pre class="detail-value detail-json detail-result ma-0 pa-0 rounded-sm text-pre-wrap">{{
           formattedResult
         }}</pre>
       </div>
@@ -173,9 +173,9 @@ onUnmounted(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .tool-call-card {
-  margin: 6px 0;
+  margin: var(--astrbot-space-1-5) 0;
   max-width: 100%;
   color: rgba(var(--v-theme-on-surface), 0.7);
   font-size: inherit;
@@ -189,16 +189,10 @@ onUnmounted(() => {
 .tool-call-header {
   max-width: 100%;
   border: 0;
-  padding: 0;
   background: transparent;
   color: inherit;
-  cursor: pointer;
   user-select: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
   font: inherit;
-  text-align: left;
 }
 
 .tool-call-header:hover {
@@ -209,7 +203,6 @@ onUnmounted(() => {
   color: inherit;
   opacity: 1;
   transition: transform 0.2s ease;
-  flex-shrink: 0;
 }
 
 .tool-call-expand-icon.expanded {
@@ -223,41 +216,32 @@ onUnmounted(() => {
 
 .tool-call-title {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tool-call-interrupted {
-  display: inline-flex;
-  align-items: center;
   gap: 3px;
-  flex-shrink: 0;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   color: rgb(var(--v-theme-warning));
 }
 
 .tool-call-interrupted-detail {
-  margin-bottom: 8px;
-  font-size: 12px;
+  margin-bottom: var(--astrbot-space-2);
+  font-size: var(--astrbot-font-size-sm);
   color: rgb(var(--v-theme-warning));
 }
 
 .tool-call-duration {
-  flex-shrink: 0;
   color: rgba(var(--v-theme-on-surface), 0.48);
 }
 
 .tool-call-details {
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   padding-left: 26px;
   animation: fadeIn 0.2s ease-in-out;
 }
 
 .tool-call-detail-row {
-  display: flex;
-  flex-direction: column;
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
 }
 
 .tool-call-detail-row:last-child {
@@ -265,37 +249,40 @@ onUnmounted(() => {
 }
 
 .detail-label {
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-xs);
+  font-weight: var(--astrbot-weight-semibold);
   color: rgba(var(--v-theme-on-surface), 0.55);
-  text-transform: uppercase;
-  margin-bottom: 4px;
+  margin-bottom: var(--astrbot-space-1);
 }
 
 .detail-value {
-  font-size: 12px;
+  font-size: var(--tool-detail-font-size, var(--astrbot-font-size-sm));
   color: rgba(var(--v-theme-on-surface), 0.8);
   background-color: transparent;
-  padding: 0;
-  border-radius: 4px;
   word-break: break-all;
 }
 
 .detail-json {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  white-space: pre-wrap;
-  max-height: 200px;
-  overflow-y: auto;
-  margin: 0;
+  max-height: var(--tool-detail-max-height, 200px);
+  overflow-y: var(--tool-detail-overflow, auto);
 }
 
 .detail-result {
-  max-height: 300px;
+  max-height: var(--tool-detail-max-height, 300px);
   background-color: transparent;
 }
 
-.animate-fade-in {
-  animation: fadeIn 0.2s ease-in-out;
+.tool-call-card--compact {
+  margin: var(--astrbot-space-0-5) 0;
+
+  .tool-call-details {
+    padding-left: var(--astrbot-space-6);
+  }
+
+  .detail-label {
+    font-size: 11.5px;
+  }
 }
 
 @keyframes fadeIn {
@@ -305,16 +292,6 @@ onUnmounted(() => {
 
   to {
     opacity: 1;
-  }
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-
-  to {
-    transform: rotate(360deg);
   }
 }
 </style>

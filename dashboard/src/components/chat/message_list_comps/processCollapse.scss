@@ -1,0 +1,48 @@
+.process-toggle {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--astrbot-color-muted);
+  font: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.75;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    color: rgba(var(--v-theme-on-surface), 0.88);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--astrbot-color-primary);
+    outline-offset: 4px;
+    border-radius: var(--astrbot-radius-xs);
+  }
+}
+
+.process-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease,
+    visibility 360ms;
+
+  &.is-expanded {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    visibility: visible;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+.process-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}

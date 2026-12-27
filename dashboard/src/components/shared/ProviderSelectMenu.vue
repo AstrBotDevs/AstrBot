@@ -16,18 +16,18 @@
           type="button"
           :title="modelOnly ? (modelValue as string) || undefined : undefined"
         >
-          <span class="provider-trigger-copy">
+          <span class="provider-trigger-copy d-inline-flex align-baseline">
             <span class="provider-trigger-title">{{ triggerTitle }}</span>
           </span>
-          <v-icon class="provider-trigger-chevron" size="18">
+          <v-icon class="provider-trigger-chevron flex-0-0" size="18">
             mdi-chevron-down
           </v-icon>
         </button>
       </template>
 
       <v-card class="provider-menu-card" elevation="0">
-        <div class="provider-menu-body">
-          <div class="provider-search-row">
+        <div class="provider-menu-body position-relative">
+          <div class="d-flex align-center ga-2 mb-2">
             <v-menu
               v-if="providerSources.length > 1"
               v-model="sourceMenuOpen"
@@ -92,12 +92,7 @@
             />
           </div>
 
-          <v-progress-linear
-            v-if="loadingProviders"
-            indeterminate
-            color="primary"
-            class="provider-loading"
-          />
+          <LoadingState v-if="loadingProviders" variant="overlay" />
 
           <div
             v-if="multiple && selectedProviderIds.length > 0"
@@ -121,7 +116,7 @@
                   {{ providerId }}
                 </v-list-item-title>
                 <template #append>
-                  <div class="selected-provider-actions">
+                  <div class="selected-provider-actions d-inline-flex align-center">
                     <v-btn
                       icon="mdi-arrow-up"
                       size="x-small"
@@ -171,7 +166,7 @@
                     : sharedTm("providerSelector.defaultModel")
                 }}
               </v-list-item-title>
-              <v-list-item-subtitle class="provider-subtitle">
+              <v-list-item-subtitle class="provider-subtitle d-flex align-center">
                 {{
                   variant === "config"
                     ? sharedTm("providerSelector.clearSelectionSubtitle")
@@ -217,8 +212,8 @@
                 <v-list-item-title class="provider-item-title">
                   {{ provider.id }}
                 </v-list-item-title>
-                <v-list-item-subtitle class="provider-subtitle">
-                  <span class="model-name">
+                <v-list-item-subtitle class="provider-subtitle d-flex align-center">
+                  <span class="model-name text-truncate">
                     {{
                       provider.model || provider.type || provider.provider_type
                     }}
@@ -231,7 +226,7 @@
                         metadataForProvider(provider),
                       )
                     "
-                    class="meta-icons"
+                    class="meta-icons d-flex align-center ga-1 flex-0-0"
                   >
                     <v-tooltip
                       v-for="item in capabilityBadges(provider)"
@@ -289,7 +284,7 @@
                   </span>
                 </v-list-item-subtitle>
                 <template #append>
-                  <div class="provider-menu-actions" @click.stop>
+                  <div class="provider-menu-actions d-inline-flex align-center" @click.stop>
                     <v-tooltip location="top">
                       <template #activator="{ props: testTooltipProps }">
                         <v-btn
@@ -350,7 +345,7 @@
 
           <div
             v-if="!loadingProviders && filteredProviders.length === 0"
-            class="empty-hint"
+            class="empty-hint text-center"
           >
             {{ sharedTm("providerSelector.noProviders") }}
           </div>
@@ -404,7 +399,7 @@
     @click:outside="closeProviderDrawer"
   >
     <v-card class="provider-drawer-card" elevation="12">
-      <div class="provider-drawer-header">
+      <div class="provider-drawer-header d-flex align-center justify-space-between">
         <v-btn icon variant="text" @click="closeProviderDrawer">
           <v-icon>mdi-close</v-icon>
         </v-btn>
@@ -457,6 +452,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { useDisplay } from "vuetify";
 import { providerApi } from "@/api/v1";
@@ -922,7 +918,7 @@ watch(providerDrawer, (isOpen, wasOpen) => {
 defineExpose({ getCurrentSelection });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .provider-select-menu {
   max-width: 100%;
 }
@@ -940,10 +936,10 @@ defineExpose({ getCurrentSelection });
   min-width: 0;
   align-items: center;
   justify-content: flex-start;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   border: 0;
   background: transparent;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   cursor: pointer;
   font: inherit;
   letter-spacing: 0;
@@ -951,10 +947,8 @@ defineExpose({ getCurrentSelection });
 }
 
 .provider-trigger-copy {
-  display: inline-flex;
   min-width: 0;
-  align-items: baseline;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .provider-trigger-title {
@@ -969,8 +963,8 @@ defineExpose({ getCurrentSelection });
   min-height: 36px;
   justify-content: space-between;
   margin-left: auto;
-  padding: 6px 8px;
-  border-radius: 8px;
+  padding: var(--astrbot-space-1-5) var(--astrbot-space-2);
+  border-radius: var(--astrbot-radius-md);
 }
 
 .provider-trigger--config:hover {
@@ -979,26 +973,32 @@ defineExpose({ getCurrentSelection });
 
 .provider-trigger--config .provider-trigger-title {
   font-size: 0.88rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
+}
+
+/* The header selector shares a narrow toolbar with the conversation title. */
+.provider-select-menu--header {
+  display: flex;
+  height: 20px;
 }
 
 .provider-trigger--header {
-  height: 24px;
+  height: 100%;
   padding: 0;
 }
 
 .provider-trigger--header .provider-trigger-title {
-  font-size: 0.88rem;
+  font-size: 0.8125rem;
   font-weight: 620;
-  line-height: 24px;
+  line-height: 20px;
 }
 
 .provider-trigger--input {
   height: 40px;
   max-width: min(280px, 42vw);
-  padding: 0 12px;
+  padding: 0 var(--astrbot-space-3);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.18);
-  border-radius: 999px;
+  border-radius: var(--astrbot-radius-pill);
 }
 
 .provider-trigger--input:hover {
@@ -1007,43 +1007,31 @@ defineExpose({ getCurrentSelection });
 }
 
 .provider-trigger--input .provider-trigger-title {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .provider-trigger-chevron {
-  flex: 0 0 auto;
   opacity: 0.64;
 }
 
 .provider-menu-card,
 .provider-source-menu {
-  --astrbot-menu-shadow: 0 3px 10px rgba(0, 0, 0, 0.06);
+  --astrbot-menu-shadow: var(--astrbot-menu-shadow-compact);
 }
 
 .provider-menu-card {
   width: min(420px, calc(100vw - 24px));
   overflow: hidden;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09);
-  border-radius: 14px !important;
-  background: rgb(var(--v-theme-surface));
-  box-shadow: var(--astrbot-menu-shadow) !important;
+  background: var(--astrbot-color-surface);
 }
 
-:global(.v-overlay.v-menu .v-overlay__content > .provider-menu-card) {
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09) !important;
-  box-shadow: var(--astrbot-menu-shadow) !important;
+.v-overlay.v-menu .v-overlay__content > .provider-menu-card {
+  border: 1px solid var(--astrbot-color-divider) !important;
 }
 
 .provider-menu-body {
-  padding: 10px;
-}
-
-.provider-search-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
+  padding: var(--astrbot-space-2-5);
 }
 
 .provider-search {
@@ -1054,14 +1042,14 @@ defineExpose({ getCurrentSelection });
 .provider-source-trigger {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
   max-width: 135px;
   height: 40px;
-  padding: 0 8px;
+  padding: 0 var(--astrbot-space-2);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
   border-radius: 10px;
-  color: rgb(var(--v-theme-on-surface));
-  font-size: 12px;
+  color: var(--astrbot-color-on-surface);
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .provider-source-trigger span {
@@ -1074,8 +1062,8 @@ defineExpose({ getCurrentSelection });
   width: min(360px, calc(100vw - 24px));
   max-height: 320px;
   overflow-y: auto;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09);
-  border-radius: 12px !important;
+  border: 1px solid var(--astrbot-color-divider);
+  border-radius: var(--astrbot-radius-lg) !important;
 }
 
 .provider-search :deep(.v-field) {
@@ -1088,18 +1076,14 @@ defineExpose({ getCurrentSelection });
   color: rgba(var(--v-theme-on-surface), 0.16);
 }
 
-.provider-loading {
-  margin: 6px 0;
-}
-
 .selected-provider-section {
-  margin-bottom: 2px;
+  margin-bottom: var(--astrbot-space-0-5);
 }
 
 .selected-provider-label {
-  padding: 2px 8px 6px;
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-2) var(--astrbot-space-1-5);
   color: rgba(var(--v-theme-on-surface), 0.55);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .selected-provider-list {
@@ -1115,8 +1099,6 @@ defineExpose({ getCurrentSelection });
 }
 
 .selected-provider-actions {
-  display: inline-flex;
-  align-items: center;
   gap: 1px;
 }
 
@@ -1132,7 +1114,7 @@ defineExpose({ getCurrentSelection });
   --v-activated-opacity: 0;
   height: 54px;
   min-height: 54px !important;
-  margin: 0 0 2px !important;
+  margin: 0 0 var(--astrbot-space-0-5) !important;
   border-radius: 10px !important;
 }
 
@@ -1146,9 +1128,9 @@ defineExpose({ getCurrentSelection });
   z-index: 1;
   height: 32px;
   min-height: 32px;
-  background: rgb(var(--v-theme-surface));
-  font-size: 12px;
-  font-weight: 600;
+  background: var(--astrbot-color-surface);
+  font-size: var(--astrbot-font-size-sm);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .provider-menu-item:hover {
@@ -1156,8 +1138,8 @@ defineExpose({ getCurrentSelection });
 }
 
 .provider-menu-item.v-list-item--active {
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  color: rgb(var(--v-theme-on-surface));
+  background: var(--astrbot-color-hover);
+  color: var(--astrbot-color-on-surface);
 }
 
 .provider-menu-item.v-list-item--active:hover {
@@ -1165,33 +1147,24 @@ defineExpose({ getCurrentSelection });
 }
 
 .provider-item-title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 18px;
 }
 
 .provider-subtitle {
-  display: flex;
   min-width: 0;
-  align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .model-name {
   min-width: 0;
-  overflow: hidden;
-  color: rgba(var(--v-theme-on-surface), 0.58);
-  font-size: 12px;
+  color: var(--astrbot-color-subtle);
+  font-size: var(--astrbot-font-size-sm);
   line-height: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .meta-icons {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 4px;
   color: rgba(var(--v-theme-on-surface), 0.5);
 }
 
@@ -1210,18 +1183,16 @@ defineExpose({ getCurrentSelection });
   align-items: center;
   height: 16px;
   padding: 0 5px;
-  border-radius: 999px;
-  background: rgba(var(--v-theme-on-surface), 0.06);
+  border-radius: var(--astrbot-radius-pill);
+  background: var(--astrbot-color-hover);
   color: rgba(var(--v-theme-on-surface), 0.72);
-  font-size: 10px;
+  font-size: var(--astrbot-font-size-xxs);
   font-weight: 650;
   line-height: 16px;
 }
 
 .provider-menu-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .provider-selected-icon {
@@ -1229,14 +1200,13 @@ defineExpose({ getCurrentSelection });
 }
 
 .empty-hint {
-  padding: 16px;
+  padding: var(--astrbot-space-4);
   color: rgba(var(--v-theme-on-surface), 0.5);
-  font-size: 12px;
-  text-align: center;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .provider-menu-divider {
-  margin: 6px 0;
+  margin: var(--astrbot-space-1-5) 0;
 }
 
 .provider-create-button {
@@ -1255,15 +1225,12 @@ defineExpose({ getCurrentSelection });
   width: clamp(360px, 70vw, 1200px);
   height: calc(100vh - 32px);
   flex-direction: column;
-  margin: 16px;
+  margin: var(--astrbot-space-4);
   overflow: hidden;
 }
 
 .provider-drawer-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px 12px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-5) var(--astrbot-space-3);
 }
 
 .provider-drawer-content {
@@ -1280,7 +1247,7 @@ defineExpose({ getCurrentSelection });
   .provider-drawer-card {
     width: calc(100dvw - 24px);
     height: calc(100dvh - 24px);
-    margin: 12px;
+    margin: var(--astrbot-space-3);
   }
 }
 
@@ -1305,7 +1272,7 @@ defineExpose({ getCurrentSelection });
   }
 
   .provider-drawer-header {
-    padding: 8px 12px;
+    padding: var(--astrbot-space-2) var(--astrbot-space-3);
   }
 
   .provider-drawer-content {
@@ -1320,4 +1287,4 @@ defineExpose({ getCurrentSelection });
 }
 </style>
 
-<style scoped src="@/styles/config-form.css"></style>
+<style lang="scss" scoped src="@/styles/config-form.scss"></style>

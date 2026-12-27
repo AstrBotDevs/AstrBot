@@ -1,5 +1,5 @@
 <template>
-  <div class="base-folder-tree-node">
+  <div class="w-100">
     <div
       @click.stop="$emit('folder-click', folder.folder_id)"
       @contextmenu.prevent="handleContextMenu"
@@ -18,14 +18,14 @@
       <button
         v-if="hasChildren"
         type="button"
-        class="expand-btn"
+        class="expand-btn d-inline-flex align-center justify-center pa-0 cursor-pointer"
         @click.stop="toggleExpand"
       >
         <v-icon size="14">{{
           isExpanded ? "mdi-chevron-down" : "mdi-chevron-right"
         }}</v-icon>
       </button>
-      <span v-else class="expand-placeholder"></span>
+      <span v-else class="expand-placeholder flex-shrink-0"></span>
       <v-icon size="17" class="folder-icon">
         {{ isExpanded ? "mdi-folder-open-outline" : "mdi-folder-outline" }}
       </v-icon>
@@ -34,7 +34,7 @@
 
     <!-- 子文件夹 -->
     <v-expand-transition>
-      <div v-show="isExpanded && hasChildren" class="child-nodes">
+      <div v-show="isExpanded && hasChildren" class="child-nodes flex-column">
         <BaseFolderTreeNode
           v-for="child in folder.children"
           :key="child.folder_id"
@@ -161,16 +161,11 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
-.base-folder-tree-node {
-  width: 100%;
-}
-
+<style lang="scss" scoped>
 .child-nodes {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-top: 4px;
+  gap: var(--astrbot-space-1);
+  padding-top: var(--astrbot-space-1);
 }
 
 .folder-item {
@@ -178,10 +173,10 @@ export default defineComponent({
   align-items: center;
   width: 100%;
   min-height: 32px;
-  padding-right: 8px;
-  border-radius: 6px;
+  padding-right: var(--astrbot-space-2);
+  border-radius: var(--astrbot-radius-sm);
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   transition: none;
 }
 
@@ -196,25 +191,19 @@ export default defineComponent({
 }
 
 .expand-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 22px;
   height: 22px;
-  padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
-  cursor: pointer;
 }
 
 .expand-placeholder {
   width: 22px;
-  flex-shrink: 0;
 }
 
 .folder-icon {
-  margin-right: 8px;
+  margin-right: var(--astrbot-space-2);
   color: rgba(var(--v-theme-on-surface), 0.55);
 }
 

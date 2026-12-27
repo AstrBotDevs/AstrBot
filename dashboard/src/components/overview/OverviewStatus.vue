@@ -1,10 +1,10 @@
 <template>
   <v-btn
     :color="loadFailed ? 'warning' : issues.length ? 'error' : loaded ? 'success' : 'secondary'"
-    variant="tonal" rounded="pill" class="overview-status" aria-haspopup="dialog"
+    variant="tonal" rounded="pill" class="overview-status flex-shrink-0" aria-haspopup="dialog"
     @click="showDialog = true"
   >
-    <span class="status-dot" aria-hidden="true" />
+    <span class="status-dot rounded-circle" aria-hidden="true" />
     <span aria-live="polite">{{ statusLabel }}</span>
   </v-btn>
 
@@ -15,11 +15,11 @@
         <v-alert v-if="loadFailed" type="warning" variant="tonal" class="mb-4">
           {{ tm('health.loadFailed') }}
         </v-alert>
-        <v-progress-linear v-if="loading" indeterminate color="primary" class="mb-4" />
+        <LoadingState v-if="loading && !loaded" />
         <template v-if="loaded">
           <p class="text-medium-emphasis mb-4">{{ tm('health.description') }}</p>
           <v-alert v-if="!issues.length" type="success" variant="tonal">{{ tm('health.noIssues') }}</v-alert>
-          <article v-for="bot in issues" :key="bot.id" class="bot-issue">
+          <article v-for="bot in issues" :key="bot.id" class="bot-issue rounded-lg">
             <div class="d-flex align-center flex-wrap ga-2 mb-2">
               <v-icon color="error" size="20">mdi-alert-circle-outline</v-icon>
               <strong>{{ bot.display_name || bot.type }} · {{ bot.id }}</strong>
@@ -27,13 +27,13 @@
                 {{ tm('health.errorCount', { count: bot.error_count || 1 }) }}
               </v-chip>
             </div>
-            <p class="issue-message">{{ bot.last_error?.message || tm('health.noDetails') }}</p>
+            <p class="issue-message text-pre-wrap">{{ bot.last_error?.message || tm('health.noDetails') }}</p>
             <p v-if="bot.last_error?.timestamp" class="text-caption text-medium-emphasis mt-2">
               {{ new Date(bot.last_error.timestamp).toLocaleString(locale) }}
             </p>
             <details v-if="bot.last_error?.traceback" class="mt-3">
               <summary>{{ tm('health.traceback') }}</summary>
-              <pre class="issue-traceback">{{ bot.last_error.traceback }}</pre>
+              <pre class="issue-traceback rounded-md text-pre-wrap">{{ bot.last_error.traceback }}</pre>
             </details>
           </article>
         </template>
@@ -49,6 +49,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { botApi } from '@/api/v1';
 import { useI18n, useModuleI18n } from '@/i18n/composables';
@@ -100,11 +101,11 @@ onMounted(() => {
 onUnmounted(() => clearInterval(refreshTimer));
 </script>
 
-<style scoped>
-.overview-status { flex-shrink: 0; height: 32px; padding-inline: 14px; font-size: 13px; letter-spacing: 0; }
-.status-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin-inline-end: 9px; }
-.bot-issue { padding: 18px; border: 1px solid rgba(var(--v-theme-error), .18); border-radius: 16px; margin-top: 12px; }
-.issue-message, .issue-traceback { white-space: pre-wrap; overflow-wrap: anywhere; }
-.issue-traceback { margin-top: 12px; padding: 12px; background: rgba(var(--v-theme-on-surface), .04); border-radius: 8px; font-size: 12px; }
-summary { cursor: pointer; color: rgb(var(--v-theme-primary)); }
+<style lang="scss" scoped>
+.overview-status { height: 32px; padding-inline: var(--astrbot-space-3-5); font-size: var(--astrbot-font-size-md); letter-spacing: 0; }
+.status-dot { width: 8px; height: 8px; background: currentColor; margin-inline-end: 9px; }
+.bot-issue { padding: var(--astrbot-space-4-5); border: 1px solid rgba(var(--v-theme-error), .18); margin-top: var(--astrbot-space-3); }
+.issue-message, .issue-traceback { overflow-wrap: anywhere; }
+.issue-traceback { margin-top: var(--astrbot-space-3); padding: var(--astrbot-space-3); background: rgba(var(--v-theme-on-surface), .04); font-size: var(--astrbot-font-size-sm); }
+summary { cursor: pointer; color: var(--astrbot-color-primary); }
 </style>

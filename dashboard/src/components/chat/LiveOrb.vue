@@ -250,7 +250,7 @@ const styleVars = computed(() => {
 
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 /* 注册 CSS 变量以支持动画插值 */
 @property --c1 {
     syntax: "<color>";
@@ -391,7 +391,7 @@ const styleVars = computed(() => {
     width: 28px;
     height: 60px;
     background-color: #7d80e4;
-    border-radius: 20px;
+    border-radius: var(--astrbot-radius-card);
     opacity: 0.8;
     transition: transform 0.1s ease-in-out;
     transform-origin: center;

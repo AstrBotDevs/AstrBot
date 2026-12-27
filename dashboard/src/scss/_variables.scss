@@ -9,23 +9,7 @@ $color-pack: false;
 // Global font size and border radius
 $font-size-root: 1rem;
 $border-radius-root: 8px;
-$cjk-sans-fallback: 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Noto Sans SC' !default;
-$cjk-mono-fallback: 'PingFang SC', 'PingFang TC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei' !default;
-$code-text-color: #111827 !default;
-
-:root {
-  --astrbot-font-cjk-sans: #{$cjk-sans-fallback};
-  --astrbot-font-cjk-mono: #{$cjk-mono-fallback};
-  --astrbot-code-color: #{$code-text-color};
-  --astrbot-radius-control: 12px;
-  --astrbot-radius-navigation: 12px;
-  --astrbot-radius-menu: 16px;
-  --astrbot-radius-card: 20px;
-  --astrbot-radius-dialog: 28px;
-  --astrbot-radius-pill: 9999px;
-}
-
-$body-font-family: 'Outfit', 'Noto Sans', $cjk-sans-fallback, sans-serif !default;
+$body-font-family: var(--astrbot-font-body) !default;
 $heading-font-family: $body-font-family !default;
 $btn-font-weight: 400 !default;
 $btn-letter-spacing: 0 !default;
@@ -35,14 +19,14 @@ $rounded: () !default;
 $rounded: map-deep-merge(
   (
     0: 0,
-    'sm': $border-radius-root * 0.5,
-    null: $border-radius-root,
-    'md': $border-radius-root * 1,
-    'lg': $border-radius-root * 2,
+    'sm': var(--astrbot-radius-xs),
+    null: var(--astrbot-radius-md),
+    'md': var(--astrbot-radius-md),
+    'lg': var(--astrbot-radius-xl),
     'xl': $border-radius-root * 6,
     'control': var(--astrbot-radius-control),
     'card': var(--astrbot-radius-card),
-    'pill': 9999px,
+    'pill': var(--astrbot-radius-pill),
     'circle': 50%,
     'shaped': $border-radius-root * 6 0
   ),
@@ -54,42 +38,42 @@ $typography: map-deep-merge(
   (
     'h1': (
       'size': 2.125rem,
-      'weight': 700,
+      'weight': var(--astrbot-weight-bold),
       'line-height': 3.5rem,
       'font-family': inherit
     ),
     'h2': (
       'size': 1.5rem,
-      'weight': 700,
+      'weight': var(--astrbot-weight-bold),
       'line-height': 2.5rem,
       'font-family': inherit
     ),
     'h3': (
       'size': 1.25rem,
-      'weight': 600,
+      'weight': var(--astrbot-weight-semibold),
       'line-height': 2rem,
       'font-family': inherit
     ),
     'h4': (
       'size': 1rem,
-      'weight': 600,
+      'weight': var(--astrbot-weight-semibold),
       'line-height': 1.5rem,
       'font-family': inherit
     ),
     'h5': (
       'size': 0.875rem,
-      'weight': 500,
+      'weight': var(--astrbot-weight-medium),
       'line-height': 1.2rem,
       'font-family': inherit
     ),
     'h6': (
       'size': 0.75rem,
-      'weight': 500,
+      'weight': var(--astrbot-weight-medium),
       'font-family': inherit
     ),
     'subtitle-1': (
       'size': 0.875rem,
-      'weight': 500,
+      'weight': var(--astrbot-weight-medium),
       'line-height': 1rem,
       'font-family': inherit
     ),
@@ -111,7 +95,7 @@ $typography: map-deep-merge(
     ),
     'button': (
       'size': 0.875rem,
-      'weight': 500,
+      'weight': var(--astrbot-weight-medium),
       'font-family': inherit,
       'text-transform': uppercase
     ),
@@ -122,7 +106,7 @@ $typography: map-deep-merge(
     ),
     'overline': (
       'size': 0.75rem,
-      'weight': 500,
+      'weight': var(--astrbot-weight-medium),
       'font-family': inherit,
       'text-transform': uppercase
     )
@@ -135,8 +119,8 @@ $typography: map-deep-merge(
 $white: #fff !default;
 
 // cards
-$card-item-spacer-xy: 20px 24px !default;
-$card-text-spacer: 24px !default;
-$card-title-size: 18px !default;
+$card-item-spacer-xy: var(--astrbot-space-5) var(--astrbot-space-6) !default;
+$card-text-spacer: var(--astrbot-space-6) !default;
+$card-title-size: var(--astrbot-font-size-xl) !default;
 // Global Shadow
-$box-shadow: 1px 0 20px rgb(0 0 0 / 8%);
+$box-shadow: var(--astrbot-panel-shadow);

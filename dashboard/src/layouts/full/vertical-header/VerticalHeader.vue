@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { useChatHeaderStore } from "@/stores/chatHeader";
 import { useHeaderContextStore } from "@/stores/headerContext";
@@ -14,6 +15,7 @@ import { router } from "@/router";
 import { useRoute } from "vue-router";
 import { useDisplay, useTheme } from "vuetify";
 import StyledMenu from "@/components/shared/StyledMenu.vue";
+import StyledMenuContent from "@/components/shared/StyledMenuContent.vue";
 import { Menu } from "@lucide/vue";
 import { Minus, Square, X } from "@lucide/vue";
 import DesktopUpdateProgress from "@/components/shared/DesktopUpdateProgress.vue";
@@ -1048,7 +1050,7 @@ onMounted(async () => {
 
     <!-- Pages register their contextual toolbar content through the
          headerContext store (e.g. the chat page's model selector and title). -->
-    <div class="app-header-context">
+    <div class="app-header-context d-flex align-center ga-2 h-100">
       <component :is="headerContext.component" v-if="headerContext.component" />
     </div>
 
@@ -1069,10 +1071,10 @@ onMounted(async () => {
       </small>
     </button>
 
-    <div class="header-actions" :class="{ 'chat-header-actions': isChatPath }">
+    <div class="header-actions d-flex align-center">
       <v-btn
         v-if="isChatPath && chatHeader.projectId"
-        class="chat-action-btn workspace-files-trigger"
+        class="workspace-files-trigger"
         :class="{
           'workspace-files-trigger--active': chatHeader.workspaceFilesOpen,
         }"
@@ -1097,7 +1099,7 @@ onMounted(async () => {
       <v-btn
         v-if="!isOnboardingPath && !customizer.chatNavigationInSidebar && (!isChatPath || !$vuetify.display.smAndDown)"
         class="mode-switch-btn"
-        :class="{ 'mr-4 hidden-xs': !isChatPath }"
+        :class="{ 'hidden-xs': !isChatPath }"
         variant="text"
         size="small"
         rounded="sm"
@@ -1116,11 +1118,8 @@ onMounted(async () => {
           <v-btn
             v-bind="activatorProps"
             size="small"
-            :class="[
-              'action-btn',
-              isChatPath ? 'chat-action-btn' : 'mr-4',
-            ]"
-            :color="isChatPath ? undefined : 'var(--v-theme-surface)'"
+            class="action-btn"
+            :color="isChatPath ? undefined : 'var(--astrbot-color-surface)'"
             :variant="isChatPath ? 'text' : 'flat'"
             rounded="sm"
             icon
@@ -1143,7 +1142,7 @@ onMounted(async () => {
             )
           "
         >
-          <div class="mobile-mode-switch-wrapper">
+          <div class="mobile-mode-switch-wrapper d-flex justify-center">
             <v-btn
               class="mobile-mode-switch-btn"
               variant="text"
@@ -1196,31 +1195,24 @@ onMounted(async () => {
             </v-list-item>
           </template>
 
-          <v-card
-            class="styled-menu-card"
-            style="min-width: 180px"
-            elevation="8"
-            rounded="lg"
-          >
-            <v-list density="compact" class="styled-menu-list pa-1">
-              <v-list-item
-                v-for="lang in languages"
-                :key="lang.code"
-                :value="lang.code"
-                @click="changeLanguage(lang.code)"
-                :class="{
-                  'styled-menu-item-active': currentLocale === lang.code,
-                }"
-                class="styled-menu-item"
-                rounded="md"
-              >
-                <template v-slot:prepend>
-                  <span class="language-flag" aria-hidden="true">{{ lang.flag }}</span>
-                </template>
-                <v-list-item-title>{{ lang.name }}</v-list-item-title>
-              </v-list-item>
-            </v-list>
-          </v-card>
+          <StyledMenuContent style="min-width: 180px" elevation="8">
+            <v-list-item
+              v-for="lang in languages"
+              :key="lang.code"
+              :value="lang.code"
+              @click="changeLanguage(lang.code)"
+              :class="{
+                'styled-menu-item-active': currentLocale === lang.code,
+              }"
+              class="styled-menu-item"
+              rounded="md"
+            >
+              <template v-slot:prepend>
+                <span class="language-flag" aria-hidden="true">{{ lang.flag }}</span>
+              </template>
+              <v-list-item-title>{{ lang.name }}</v-list-item-title>
+            </v-list-item>
+          </StyledMenuContent>
         </v-menu>
 
       <!-- 主题切换分组 -->
@@ -1246,7 +1238,7 @@ onMounted(async () => {
               t("core.header.buttons.theme.title")
             }}</v-list-item-title>
             <template v-slot:append>
-              <span class="theme-group-current">
+              <span class="theme-group-current d-flex align-center">
                 <v-icon size="16">{{
                   customizer.themeMode === 'dark'
                     ? 'mdi-weather-night'
@@ -1260,30 +1252,23 @@ onMounted(async () => {
           </v-list-item>
         </template>
 
-        <v-card
-          class="styled-menu-card"
-          style="min-width: 170px"
-          elevation="8"
-          rounded="lg"
-        >
-          <v-list density="compact" class="styled-menu-list pa-1">
-            <v-list-item
-              v-for="option in themeOptions"
-              :key="option.mode"
-              @click="setThemeMode(option.mode)"
-              :class="{
-                'styled-menu-item-active': customizer.themeMode === option.mode,
-              }"
-              class="styled-menu-item"
-              rounded="md"
-            >
-              <template v-slot:prepend>
-                <v-icon size="18" class="theme-option-icon">{{ option.icon }}</v-icon>
-              </template>
-              <v-list-item-title>{{ t(option.labelKey) }}</v-list-item-title>
-            </v-list-item>
-          </v-list>
-        </v-card>
+        <StyledMenuContent style="min-width: 170px" elevation="8">
+          <v-list-item
+            v-for="option in themeOptions"
+            :key="option.mode"
+            @click="setThemeMode(option.mode)"
+            :class="{
+              'styled-menu-item-active': customizer.themeMode === option.mode,
+            }"
+            class="styled-menu-item"
+            rounded="md"
+          >
+            <template v-slot:prepend>
+              <v-icon size="18" class="theme-option-icon">{{ option.icon }}</v-icon>
+            </template>
+            <v-list-item-title>{{ t(option.labelKey) }}</v-list-item-title>
+          </v-list-item>
+        </StyledMenuContent>
       </v-menu>
 
       <!-- 更新按钮 -->
@@ -1334,7 +1319,7 @@ onMounted(async () => {
       <!-- Keep the Teleport destination mounted while ChatUI leaves or re-enters. -->
       <div v-show="isChatPath" id="chat-workbench-header" />
       <!-- Custom caption buttons on Windows, where the native title bar is disabled. -->
-      <div v-if="isWindowsDesktop" class="header-caption-btns">
+      <div v-if="isWindowsDesktop" class="header-caption-btns d-flex align-center">
         <v-btn
           class="caption-btn"
           variant="text"
@@ -1372,7 +1357,7 @@ onMounted(async () => {
       :fullscreen="$vuetify.display.xs"
     >
       <v-card>
-        <v-card-title class="text-h3 pa-4 pb-0 pl-6 mobile-card-title">
+        <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex justify-space-between align-center">
           <span>{{
             t("core.header.updateDialog.title")
           }}</span>
@@ -1387,7 +1372,7 @@ onMounted(async () => {
         </v-card-title>
         <v-card-text>
           <v-container>
-            <div class="update-summary">
+            <div class="update-summary d-flex justify-space-between ga-4">
               <div>
                 <div class="text-caption text-medium-emphasis">
                   {{ t("core.header.updateDialog.currentVersion") }}
@@ -1409,7 +1394,7 @@ onMounted(async () => {
 
             <div
               v-if="installLoading || updateProgress.status !== 'idle'"
-              class="update-progress-panel mt-5"
+              class="update-progress-panel mt-5 position-relative overflow-hidden rounded-md"
               :class="{ 'update-progress-panel--success': restartCompleted }"
             >
               <div
@@ -1443,12 +1428,7 @@ onMounted(async () => {
               </div>
 
               <div v-else-if="restartWaiting" class="update-feedback-panel">
-                <v-progress-circular
-                  indeterminate
-                  color="primary"
-                  size="42"
-                  width="4"
-                ></v-progress-circular>
+                <LoadingState />
                 <div class="text-subtitle-1 font-weight-medium">
                   {{ t("core.header.updateDialog.progress.restarting") }}
                 </div>
@@ -1488,11 +1468,11 @@ onMounted(async () => {
                   color="primary"
                 ></v-progress-linear>
 
-                <div class="update-stage-list mt-4">
+                <div class="update-stage-list mt-4 d-flex flex-column">
                   <div
                     v-for="stage in updateStageItems"
                     :key="stage.key"
-                    class="update-stage-row"
+                    class="d-flex align-start ga-3"
                   >
                     <v-icon
                       :icon="getStageStatusIcon(stage.progress.status)"
@@ -1515,7 +1495,7 @@ onMounted(async () => {
                         :color="getStageStatusColor(stage.progress.status)"
                         class="mt-2"
                       ></v-progress-linear>
-                      <div class="update-stage-meta">
+                      <div class="update-stage-meta d-flex justify-space-between ga-3">
                         <span>
                           {{ formatDownloadSize(stage.progress.downloaded) }} /
                           {{ formatDownloadSize(stage.progress.total) }}
@@ -1548,7 +1528,7 @@ onMounted(async () => {
                   {{ t("core.header.updateDialog.table.view") }}
                 </v-btn>
               </div>
-              <div class="release-message-preview">
+              <div class="release-message-preview position-relative overflow-hidden rounded-md">
                 <MarkdownContent
                   :content="releaseMessage"
                   :is-dark="isDarkTheme"
@@ -1559,7 +1539,7 @@ onMounted(async () => {
 
             <!-- 发行版 -->
             <div class="mt-5">
-              <div class="release-table-toolbar mb-3">
+              <div class="d-flex align-center justify-space-between ga-3 flex-wrap mb-3">
                 <div class="text-subtitle-1 font-weight-medium">
                   {{ t("core.header.updateDialog.releases") }}
                 </div>
@@ -1606,6 +1586,7 @@ onMounted(async () => {
               </v-alert>
 
               <v-data-table
+                class="position-relative"
                 :headers="releasesHeader"
                 :items="visibleReleases"
                 item-key="name"
@@ -1613,6 +1594,13 @@ onMounted(async () => {
                 density="comfortable"
                 :loading="releasesLoading"
               >
+                <template #loader />
+                <template v-if="!visibleReleases.length" #loading>
+                  <LoadingState />
+                </template>
+                <template v-else #top>
+                  <LoadingState v-if="releasesLoading" variant="overlay" />
+                </template>
                 <template v-slot:item.tag_name="{ item }: { item: any }">
                   <div class="d-flex align-center">
                     <span>{{ item.tag_name }}</span>
@@ -1661,7 +1649,7 @@ onMounted(async () => {
 
             <div v-if="!installLoading" class="advanced-update-settings mt-5">
               <button
-                class="advanced-settings-toggle"
+                class="advanced-settings-toggle d-inline-flex align-center ga-1 text-left cursor-pointer"
                 type="button"
                 @click="
                   showAdvancedUpdateSettings = !showAdvancedUpdateSettings
@@ -1682,7 +1670,7 @@ onMounted(async () => {
 
               <div
                 v-if="showAdvancedUpdateSettings"
-                class="dashboard-update-banner mt-3"
+                class="dashboard-update-banner mt-3 d-flex justify-space-between rounded-md"
               >
                 <div>
                   <div class="font-weight-medium">
@@ -1743,7 +1731,7 @@ onMounted(async () => {
           {{ selectedReleaseTag }}
         </v-card-title>
         <v-card-text
-          style="font-size: 14px; max-height: 400px; overflow-y: auto"
+          class="overflow-y-auto" style="font-size: var(--astrbot-font-size-body); max-height: 400px"
         >
           <MarkdownContent
             :content="selectedReleaseNotes"
@@ -1986,7 +1974,7 @@ onMounted(async () => {
     <!-- About 对话框 - 仅在 chat mode 下使用 -->
     <v-dialog v-model="aboutDialog" width="600">
       <v-card>
-        <v-card-text style="overflow-y: auto">
+        <v-card-text class="overflow-y-auto">
           <AboutPage />
         </v-card-text>
       </v-card>
@@ -1994,199 +1982,42 @@ onMounted(async () => {
   </v-app-bar>
 </template>
 
-<style>
-.account-dialog .v-card-text {
-  padding-top: 24px;
-  padding-bottom: 24px;
-}
-
-.account-dialog .v-alert {
-  margin-bottom: 20px;
-}
+<style lang="scss" scoped>
+@use "@/components/chat/workbench";
 
 .account-dialog .v-btn {
   text-transform: none;
-  font-weight: 500;
-  border-radius: 8px;
-}
-
-.account-dialog .v-avatar {
-  transition: transform 0.3s ease;
-}
-
-.account-dialog .v-avatar:hover {
-  transform: scale(1.05);
-}
-
-.account-dialog-header {
-  .theme-toggle-btn {
-    opacity: 0.85;
-
-    &:hover {
-      opacity: 1;
-    }
-  }
-}
-
-.theme-toggle-btn {
-  margin-left: 0;
-}
-
-.release-table-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  font-weight: var(--astrbot-weight-medium);
+  border-radius: var(--astrbot-radius-md);
 }
 
 .release-prerelease-switch {
   flex: 0 1 auto;
 }
 
-.top-header.chat-mode-header {
-  background: var(--astrbot-chrome-bg, #fdfcfc) !important;
-  border-bottom: 0;
-  box-shadow: none !important;
-}
-
-.top-header.chat-mode-header .v-toolbar__content {
-  padding: 0 16px 0 20px;
+.top-header.chat-mode-header :deep(.v-toolbar__content) {
+  padding: 0 var(--astrbot-space-4) 0 var(--astrbot-space-5);
   background: transparent !important;
-}
-
-.chat-mobile-sidebar-toggle {
-  width: 32px !important;
-  height: 32px !important;
-  min-width: 32px !important;
-  flex: 0 0 32px;
-  margin-right: 10px;
-  padding: 0 !important;
-  color: rgb(var(--v-theme-on-surface));
-  border-radius: 8px !important;
-  background: transparent !important;
-}
-
-.chat-mobile-sidebar-toggle .v-btn__content {
-  height: 32px;
-  align-items: center;
-}
-
-.chat-mobile-sidebar-toggle .v-btn__overlay {
-  opacity: 0;
-}
-
-.chat-header-context {
-  min-width: 0;
-  max-width: clamp(180px, calc(100vw - 600px), 460px);
-  align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 5px 18px 5px 0;
-  overflow: hidden;
-}
-
-.chat-header-context .provider-trigger--header {
-  max-width: 100%;
-}
-
-.chat-header-context .provider-trigger-copy {
-  max-width: 100%;
-}
-
-.chat-header-context .provider-trigger-title {
-  min-width: 0;
-  max-width: min(300px, 52vw);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-header-context .provider-trigger-meta {
-  max-width: 150px;
-}
-
-.chat-header-subtitle {
-  min-width: 0;
-  margin-top: 2px;
-  overflow: hidden;
-  color: rgba(var(--v-theme-on-surface), 0.5);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 14px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .header-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.chat-header-actions {
-  gap: 10px;
-  margin-right: 0;
-}
-
-.workspace-files-trigger {
-  color: rgb(var(--v-theme-on-surface));
-}
-
-/* Outranks `.top-header .header-actions .v-btn`, which clears every header
-   button's background, so an open panel's button stays highlighted. */
-.top-header .header-actions .v-btn.workspace-files-trigger--active {
-  background: rgba(var(--v-theme-on-surface), 0.08) !important;
-}
-
-.mode-switch-btn {
-  margin: 0;
-  border: 0;
-  color: rgb(var(--v-theme-on-surface));
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none;
-  box-shadow: none;
-}
-
-.mode-switch-btn {
-  min-width: 62px;
-  background: transparent !important;
-  padding: 0 6px;
-}
-
-.mode-switch-btn .v-btn__overlay {
-  opacity: 0 !important;
-}
-
-.mode-switch-btn .v-icon {
-  font-size: 19px;
-}
-
-.chat-action-btn {
-  margin-right: 0;
-  color: rgb(var(--v-theme-on-surface));
-}
-
-.action-btn {
-  margin-right: 6px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .language-flag {
-  font-size: 16px;
-  margin-right: 8px;
+  font-size: var(--astrbot-font-size-lg);
+  margin-right: var(--astrbot-space-2);
 }
 
-.language-group-trigger :deep(.v-list-item__append) {
+.language-group-trigger :deep(.v-list-item__append),
+.theme-group-trigger :deep(.v-list-item__append) {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
 }
 
 .language-group-current {
-  font-size: 16px;
+  font-size: var(--astrbot-font-size-lg);
   line-height: 1;
 }
 
@@ -2194,39 +2025,25 @@ onMounted(async () => {
   opacity: 0.7;
 }
 
-.language-submenu-card {
-  min-width: 180px;
-}
-
-.theme-group-trigger :deep(.v-list-item__append) {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .theme-group-current {
-  display: flex;
-  align-items: center;
   opacity: 0.75;
 }
 
 .theme-option-icon {
-  margin-right: 8px;
+  margin-right: var(--astrbot-space-2);
   opacity: 0.85;
 }
 
 .mobile-mode-switch-wrapper {
-  display: flex;
-  justify-content: center;
-  padding: 8px 12px 4px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-3) var(--astrbot-space-1);
 }
 
 .mobile-mode-switch-btn {
   width: 100%;
   justify-content: flex-start;
-  color: rgb(var(--v-theme-on-surface));
-  font-size: 14px;
-  font-weight: 500;
+  color: var(--astrbot-color-on-surface);
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
   letter-spacing: 0;
   text-transform: none;
 }
@@ -2235,35 +2052,22 @@ onMounted(async () => {
   font-size: 19px;
 }
 
-.mobile-mode-switch-btn .v-btn__overlay {
+.mobile-mode-switch-btn :deep(.v-btn__overlay) {
   opacity: 0 !important;
 }
 
-/* 移动端对话框标题样式 */
-.mobile-card-title {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
 .update-summary {
-  display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 16px;
 }
 
 .update-progress-panel,
 .dashboard-update-banner,
 .release-message-preview {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 8px;
-  padding: 16px;
+  padding: var(--astrbot-space-4);
 }
 
 .update-progress-panel {
-  overflow: hidden;
-  position: relative;
   transition:
     border-color 0.9s ease,
     box-shadow 0.9s ease;
@@ -2290,8 +2094,6 @@ onMounted(async () => {
 
 .release-message-preview {
   max-height: 220px;
-  overflow: hidden;
-  position: relative;
 }
 
 .release-message-preview::after {
@@ -2304,16 +2106,14 @@ onMounted(async () => {
   background: linear-gradient(
     to bottom,
     rgba(var(--v-theme-surface), 0),
-    rgb(var(--v-theme-surface))
+    var(--astrbot-color-surface)
   );
   pointer-events: none;
 }
 
 .dashboard-update-banner {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  gap: var(--astrbot-space-4);
 }
 
 .update-progress-panel--success {
@@ -2331,9 +2131,9 @@ onMounted(async () => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   min-height: 150px;
-  padding: 18px 0 22px;
+  padding: var(--astrbot-space-4-5) 0 var(--astrbot-space-5-5);
   text-align: center;
 }
 
@@ -2364,34 +2164,21 @@ onMounted(async () => {
 }
 
 .advanced-settings-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   background: transparent;
-  color: rgb(var(--v-theme-on-surface));
-  cursor: pointer;
+  color: var(--astrbot-color-on-surface);
   font: inherit;
-  font-weight: 500;
-  padding: 8px 0;
-  text-align: left;
+  font-weight: var(--astrbot-weight-medium);
+  padding: var(--astrbot-space-2) 0;
 }
 
 .advanced-settings-toggle:hover {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .update-stage-list {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.update-stage-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  gap: var(--astrbot-space-3-5);
 }
 
 .update-stage-content {
@@ -2400,61 +2187,14 @@ onMounted(async () => {
 }
 
 .update-stage-meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 6px;
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  font-size: 12px;
+  margin-top: var(--astrbot-space-1-5);
+  color: var(--astrbot-color-muted);
+  font-size: var(--astrbot-font-size-sm);
 }
 
-/* 移动端样式优化 */
 @media (max-width: 600px) {
-  .action-btn {
-    margin-right: 4px;
-    min-width: 32px !important;
-    width: 32px;
-  }
-
-  .v-card-title {
-    padding: 12px 16px;
-  }
-
-  .v-card-text {
-    padding: 16px;
-  }
-
-  .v-tabs .v-tab {
-    padding: 0 10px;
-    font-size: 0.9rem;
-  }
-
-  /* 移动端模式切换按钮样式 */
-  .v-btn-toggle {
-    margin-right: 8px;
-  }
-
-  .v-btn-toggle .v-btn {
-    font-size: 0.75rem;
-    padding: 0 8px;
-  }
-
-  .v-btn-toggle .v-icon {
-    font-size: 16px;
-  }
-
-  .chat-header-actions .chat-action-btn,
-  .chat-header-actions .mode-switch-btn {
-    margin-right: 0;
-  }
-
-  .top-header.chat-mode-header .v-toolbar__content {
-    padding: 0 12px 0 14px;
-  }
-
-  .chat-header-context {
-    max-width: calc(100vw - 92px);
-    padding-right: 8px;
+  .top-header.chat-mode-header :deep(.v-toolbar__content) {
+    padding: 0 var(--astrbot-space-3) 0 var(--astrbot-space-3-5);
   }
 
   .update-summary,
@@ -2465,8 +2205,7 @@ onMounted(async () => {
 }
 
 /* The header doubles as a slim toolbar, so its actions follow the provider tab
-   styling. On macOS desktop it also becomes the draggable window chrome.
-   This style block is NOT scoped, so plain selectors are already global here. */
+   styling. On macOS desktop it also becomes the draggable window chrome. */
 .top-header {
   user-select: none;
 }
@@ -2481,10 +2220,6 @@ onMounted(async () => {
 
 /* Mount point for page-contextual toolbar content (see the template note). */
 .app-header-context {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 100%;
   min-width: 0;
 }
 
@@ -2494,11 +2229,6 @@ onMounted(async () => {
    unobstructed. */
 .top-header.chat-mode-header .app-header-context {
   margin-left: var(--astrbot-chat-sidebar-width, 0px);
-}
-
-html {
-  /* Keep in sync with the app bar height above. */
-  --astrbot-toolbar-height: 42px;
 }
 
 .top-header,
@@ -2529,25 +2259,24 @@ html[data-astrbot-desktop-platform='macos'] .top-header.chat-mode-header.chat-mo
   width: 100% !important;
 }
 
-
-.top-header .v-toolbar__content {
-  padding-inline-end: 24px !important;
+.top-header :deep(.v-toolbar__content) {
+  padding-inline-end: var(--astrbot-space-6) !important;
 }
 
-.top-header.top-header--browser-menu .v-toolbar__content {
-  padding-inline-start: 8px;
+.top-header.top-header--browser-menu :deep(.v-toolbar__content) {
+  padding-inline-start: var(--astrbot-space-2);
 }
 
 /* On macOS the traffic lights overlay the toolbar when there is no permanent sidebar. */
-html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .v-toolbar__content {
+html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset :deep(.v-toolbar__content) {
   padding-inline-start: 74px !important;
 }
 
 .top-header .header-menu-btn {
   width: 36px;
   height: 36px;
-  border-radius: 8px !important;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  border-radius: var(--astrbot-radius-md) !important;
+  color: var(--astrbot-color-subtle);
 }
 
 .top-header .header-menu-btn:hover {
@@ -2556,86 +2285,71 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .
 
 .top-header--browser-menu .v-toolbar__content > .header-menu-btn:first-child {
   margin-inline-start: 0;
-  margin-inline-end: 12px;
+  margin-inline-end: var(--astrbot-space-3);
 }
 
 .header-toolbar-label {
   display: inline;
-  margin-inline-start: 6px;
+  margin-inline-start: var(--astrbot-space-1-5);
 }
 
-.top-header .header-actions .v-btn {
-  height: 34px;
-  padding: 0 12px;
-  border-radius: 8px;
-  background: transparent !important;
-  box-shadow: none !important;
-  color: rgba(var(--v-theme-on-surface), 0.58);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  letter-spacing: normal;
-  text-transform: none;
-}
+.top-header .header-actions {
+  .v-btn {
+    height: 34px;
+    padding: 0 var(--astrbot-space-3);
+    border-radius: var(--astrbot-radius-md);
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--astrbot-color-subtle);
+    font-size: 0.8125rem;
+    font-weight: var(--astrbot-weight-medium);
+    letter-spacing: normal;
+    text-transform: none;
 
-.top-header .header-actions .v-btn .v-btn__overlay {
-  opacity: 0 !important;
-}
+    &.workspace-files-trigger--active {
+      background: var(--astrbot-color-active) !important;
+    }
 
-/* Hover keeps a text-only affordance: no background, just a stronger label color. */
-.top-header .header-actions .v-btn:hover {
-  color: rgba(var(--v-theme-on-surface), 0.9);
-}
+    &:hover {
+      color: rgba(var(--v-theme-on-surface), 0.9);
+    }
 
-/* Normalize header action contents: identical font size and unit line-height so
-   icon+label stay mutually centered across platform font metrics (Windows
-   otherwise shows a 1-2px optical offset between the buttons). */
-.top-header .header-actions .v-btn {
-  font-size: 0.8125rem;
-}
+    :deep(.v-btn__overlay) {
+      opacity: 0 !important;
+    }
 
-.top-header .header-actions .v-btn .v-btn__content {
-  display: inline-flex;
-  align-items: center;
-  line-height: 1;
-}
+    /* Align the icons and labels across platform font metrics. */
+    :deep(.v-btn__content),
+    :deep(.v-icon),
+    .mode-switch-label,
+    .header-toolbar-label {
+      display: inline-flex;
+      align-items: center;
+      line-height: 1;
+    }
+  }
 
-.top-header .header-actions .v-btn .v-icon {
-  display: inline-flex;
-  align-items: center;
-  line-height: 1;
-}
+  .mode-switch-btn {
+    width: 66px;
+    min-width: 66px;
+    margin: 0;
+    border: 0;
 
-.top-header .header-actions .v-btn .mode-switch-label,
-.top-header .header-actions .v-btn .header-toolbar-label {
-  display: inline-flex;
-  align-items: center;
-  line-height: 1;
-}
+    .v-icon {
+      font-size: 19px;
+    }
+  }
 
-/* Keep the two header variants on the same right edge. The bot view used a
-   Vuetify mr-4 utility while chat used the action button's 6px margin, which
-   made the same controls shift by a few pixels between panels. */
-.top-header .header-actions .mode-switch-btn,
-.top-header .header-actions .action-btn {
-  margin-right: 0 !important;
-}
-
-.top-header .header-actions .mode-switch-btn {
-  width: 66px;
-  min-width: 66px;
-}
-
-.top-header .header-actions .action-btn {
-  width: 74px !important;
-  min-width: 74px !important;
-  justify-content: center;
+  .action-btn {
+    width: 74px !important;
+    min-width: 74px !important;
+    justify-content: center;
+  }
 }
 
 .header-caption-btns {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin-inline-start: 8px;
+  gap: var(--astrbot-space-0-5);
+  margin-inline-start: var(--astrbot-space-2);
 }
 
 .top-header .header-caption-btns .caption-btn {
@@ -2643,14 +2357,14 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .
   min-width: 40px;
   height: 34px;
   padding: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   background: transparent !important;
   box-shadow: none !important;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
 }
 
 .top-header .header-caption-btns .caption-btn:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08) !important;
+  background: var(--astrbot-color-active) !important;
   color: rgba(var(--v-theme-on-surface), 0.9);
 }
 
@@ -2660,9 +2374,6 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .
   color: #fff;
 }
 
-</style>
-
-<style>
 #chat-workbench-header:empty {
   display: none;
 }
@@ -2673,15 +2384,15 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .
 #chat-workbench-header:has(.workbench-launcher) {
   display: flex;
   align-items: center;
-  padding: 0 8px;
+  padding: 0 var(--astrbot-space-2);
   height: var(--astrbot-toolbar-height);
 }
 #chat-workbench-header:has(.workbench-header) {
-  width: calc(var(--astrbot-workbench-width) - var(--workbench-caption-width, 0px));
+  width: calc(var(--astrbot-active-workbench-width) - var(--workbench-caption-width, 0px));
   border-left: 1px solid rgba(var(--v-theme-on-surface), 0.1);
 }
 .top-header:has(#chat-workbench-header .workbench-header) {
-  --astrbot-active-workbench-width: var(--astrbot-workbench-width);
+  --astrbot-active-workbench-width: #{workbench.$width};
 }
 .top-header:has(#chat-workbench-header:not(:empty)) .header-actions {
   margin-right: -18px;
@@ -2690,8 +2401,8 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .
   --workbench-caption-width: 132px;
 }
 @media (min-width: 960px) and (max-width: 1400px) {
-  .top-header:has(#chat-workbench-header .workbench-header) .chat-toolbar-context-title {
-    display: none;
+  .top-header:has(#chat-workbench-header .workbench-header) {
+    --chat-toolbar-title-display: none;
   }
 }
 </style>

@@ -2,7 +2,7 @@
   <div v-if="processBlocks.length" class="message-work">
     <button
       type="button"
-      class="process-toggle"
+      class="process-toggle d-flex align-center ga-2"
       :aria-expanded="expanded"
       @click="
         expanded = !expanded;
@@ -11,13 +11,7 @@
     >
       <ThinkingIndicator v-if="isStreaming">{{ title }}</ThinkingIndicator>
       <span v-else>{{ title }}</span>
-      <ChevronRight
-        :size="18"
-        :stroke-width="1.75"
-        class="process-chevron"
-        :class="{ 'is-expanded': expanded }"
-        aria-hidden="true"
-      />
+      <ProcessChevron :size="18" :expanded="expanded" :stroke-width="1.75" />
     </button>
     <div
       class="process-collapse"
@@ -37,11 +31,10 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { ChevronRight } from "@lucide/vue";
+import ProcessChevron from "./ProcessChevron.vue";
 import ThinkingIndicator from "@/components/chat/ThinkingIndicator.vue";
 import type { MessageDisplayBlock } from "@/composables/useMessages";
 import { useModuleI18n } from "@/i18n/composables";
-import "@/components/chat/message_list_comps/processCollapse.css";
 
 const props = defineProps<{
   blocks: MessageDisplayBlock[];
@@ -148,15 +141,17 @@ const title = computed(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "./processCollapse";
+
 .message-work {
-  margin: 6px 0 12px;
+  margin: var(--astrbot-space-1-5) 0 var(--astrbot-space-3);
 }
 .message-work-content {
-  padding: 0 0 4px;
-  margin-top: 2px;
+  padding: 0 0 var(--astrbot-space-1);
+  margin-top: var(--astrbot-space-0-5);
 }
-.message-work-content > :deep(*) + :deep(*) {
-  margin-top: 12px;
+.message-work-content > :deep(* + *) {
+  margin-top: var(--astrbot-space-3);
 }
 </style>

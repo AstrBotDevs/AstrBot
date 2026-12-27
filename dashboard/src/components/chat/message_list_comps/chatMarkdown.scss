@@ -1,0 +1,85 @@
+.chat-markdown {
+  > :deep(.markstream-vue) {
+    --ms-text-body: 1rem;
+    --ms-leading-body: 1.7;
+  }
+
+  /*
+   * Disable deferred rendering for chat messages. markstream's default
+   * `content-visibility: auto` estimates off-screen messages as 800x600 and
+   * replaces that estimate with the real height on first paint, which makes
+   * Firefox jump while scrolling back through history. The message list owns
+   * its scroll position, so the virtualization saving is not worth the jump.
+   */
+  > :deep(.markstream-vue.markdown-renderer:not(.virtualized):not(.virtual-scroll-coordinated)) {
+    content-visibility: visible;
+    contain-intrinsic-size: auto;
+  }
+
+  @media (min-width: 761px) {
+    > :deep(.markstream-vue) {
+      --ms-text-body: 0.9375rem;
+      --ms-leading-body: 1.75;
+    }
+  }
+
+  /* Nested renderers (blockquote, admonition, ...) follow the chat metrics. */
+  > :deep(.markstream-vue .markstream-vue) {
+    --ms-text-body: inherit;
+    --ms-leading-body: inherit;
+  }
+
+  :deep(.paragraph-node) {
+    margin-block: var(--chat-paragraph-gap, var(--ms-flow-paragraph-y));
+  }
+
+  :deep(table.table-node) {
+    --ms-text-body: 0.875rem;
+    --ms-leading-body: 1.5;
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+
+  :deep(li.list-item) {
+    font-size: var(--ms-text-body);
+    line-height: var(--ms-leading-body);
+  }
+
+  :deep(li.list-item > p.paragraph-node) {
+    margin: 0;
+  }
+
+  :deep(li.list-item .paragraph-node:first-child) {
+    margin-top: 0;
+  }
+
+  :deep(.list-item::marker) {
+    font-size: inherit;
+    line-height: inherit;
+  }
+
+  :deep(blockquote.blockquote) {
+    padding-block: 0;
+  }
+
+  :deep(blockquote.blockquote p.paragraph-node) {
+    margin-block: 0;
+  }
+
+  :deep(hr.hr-node) {
+    margin: 1rem 0;
+    border: 0;
+    border-top: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+    opacity: 1;
+  }
+
+  :deep(.heading-node.heading-1) {
+    font-size: 1.3em;
+  }
+
+  :deep(.list-node) {
+    padding-left: var(--astrbot-space-6);
+    margin-top: var(--astrbot-space-2);
+    margin-bottom: var(--astrbot-space-2);
+  }
+}

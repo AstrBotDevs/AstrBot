@@ -4,7 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ChevronDown } from "@lucide/vue";
 import StyledMenu from "@/components/shared/StyledMenu.vue";
 import { useModuleI18n } from "@/i18n/composables";
-import ChatUILogo from "@/components/chat/ChatUILogo.vue";
+import AstrBotLogo from "@/components/shared/AstrBotLogo.vue";
 import ProviderModelMenu from "@/components/chat/ProviderModelMenu.vue";
 import { useChatHeaderStore } from "@/stores/chatHeader";
 
@@ -105,8 +105,8 @@ function onTitleMousemove(event: MouseEvent) {
     class="chat-toolbar-context"
     :class="{ 'chat-toolbar-context--onboarding': isOnboardingWorkspace }"
   >
-    <div v-if="isOnboardingWorkspace" class="chat-onboarding-brand Outfit">
-      <ChatUILogo class="chat-onboarding-brand-logo" />
+    <div v-if="isOnboardingWorkspace" class="chat-onboarding-brand Outfit d-inline-flex align-center">
+      <AstrBotLogo class="chat-onboarding-brand-logo" />
       <span class="chat-onboarding-brand-name">AstrBot</span>
     </div>
     <StyledMenu v-else-if="isProviderWorkspace" location="bottom start" :offset="8">
@@ -131,7 +131,7 @@ function onTitleMousemove(event: MouseEvent) {
       v-if="editing"
       ref="titleInput"
       v-model="draft"
-      class="chat-toolbar-context-title chat-toolbar-title-input"
+      class="chat-toolbar-context-title chat-toolbar-title-input text-truncate"
       :aria-label="tmChat('conversation.displayName')"
       @keydown="onTitleInputKeydown"
       @blur="finishRename(true)"
@@ -139,7 +139,7 @@ function onTitleMousemove(event: MouseEvent) {
     <span
       v-else-if="title"
       ref="titleEl"
-      class="chat-toolbar-context-title"
+      class="chat-toolbar-context-title text-truncate"
       :class="{ renamable }"
       :title="renamable ? `${title}\n${renameHint}` : title"
       :tabindex="renamable ? 0 : undefined"
@@ -156,13 +156,11 @@ function onTitleMousemove(event: MouseEvent) {
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .chat-onboarding-brand {
   min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: rgb(var(--v-theme-on-surface));
+  gap: var(--astrbot-space-1-5);
+  color: var(--astrbot-color-on-surface);
   line-height: 1.05;
   user-select: none;
 }
@@ -175,18 +173,18 @@ function onTitleMousemove(event: MouseEvent) {
 }
 
 .chat-onboarding-brand-name {
-  font-size: 18px;
+  font-size: var(--astrbot-font-size-xl);
   font-weight: 800;
 }
 
 .provider-type-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   height: 20px;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 0.8125rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   white-space: nowrap;
 }
 
@@ -195,45 +193,22 @@ function onTitleMousemove(event: MouseEvent) {
   min-width: 0;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
-}
-
-/* Keep the selector compact enough to stack with the title on narrow screens. */
-.chat-toolbar-context :deep(.provider-select-menu) {
-  height: 20px;
-  display: flex;
-}
-
-.chat-toolbar-context :deep(.provider-trigger--header) {
-  height: 20px;
-}
-
-.chat-toolbar-context :deep(.provider-trigger--header .provider-trigger-title) {
-  font-size: 0.8125rem;
-  line-height: 20px;
-}
-
-.chat-toolbar-context
-  :deep(.provider-trigger--header .provider-trigger-chevron) {
-  font-size: 16px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .chat-toolbar-context-title {
   max-width: 32vw;
-  color: rgba(var(--v-theme-on-surface), 0.62);
+  color: var(--astrbot-color-muted);
   font-size: 0.6875rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 @media (max-width: 959.98px) {
   .chat-toolbar-context--onboarding {
     flex-direction: row;
     align-items: center;
-    gap: 10px;
+    gap: var(--astrbot-space-2-5);
   }
 
   .chat-toolbar-context--onboarding .chat-onboarding-brand {
@@ -252,7 +227,7 @@ function onTitleMousemove(event: MouseEvent) {
 
   .chat-toolbar-context--onboarding .chat-toolbar-context-title {
     max-width: 44vw;
-    padding-left: 10px;
+    padding-left: var(--astrbot-space-2-5);
     border-left: 1px solid rgba(var(--v-theme-on-surface), 0.16);
     font-size: 0.8125rem;
     line-height: 1.2;
@@ -272,16 +247,16 @@ function onTitleMousemove(event: MouseEvent) {
 .chat-toolbar-context-title.renamable:focus-visible {
   outline: 2px solid rgba(var(--v-theme-primary), 0.6);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
 }
 
 .chat-toolbar-title-input {
   min-width: 120px;
   padding: 1px 6px;
   border: 1px solid rgba(var(--v-theme-primary), 0.6);
-  border-radius: 6px;
-  background: rgb(var(--v-theme-surface));
-  color: rgb(var(--v-theme-on-surface));
+  border-radius: var(--astrbot-radius-sm);
+  background: var(--astrbot-color-surface);
+  color: var(--astrbot-color-on-surface);
   font-family: inherit;
   outline: none;
 }
@@ -298,6 +273,7 @@ function onTitleMousemove(event: MouseEvent) {
 
   /* Center over the chat pane, independently of the model and action widths. */
   .chat-toolbar-context-title {
+    display: var(--chat-toolbar-title-display, block);
     position: absolute;
     top: 50%;
     left: calc(50% + (var(--astrbot-chat-sidebar-width, 0px) - var(--astrbot-active-workbench-width, 0px)) / 2);

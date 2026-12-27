@@ -1,7 +1,7 @@
 <template>
   <v-dialog v-model="dialog" max-width="1400px" persistent scrollable>
     <template v-slot:activator="{ props }">
-      <div class="t2i-template-editor-trigger">
+      <div class="d-flex justify-end w-100">
         <v-btn
           v-bind="props"
           variant="tonal"
@@ -20,7 +20,7 @@
       <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center justify-space-between">
         <span>{{ tm('t2iTemplateEditor.dialogTitle') }}</span>
         <v-spacer></v-spacer>
-        <div class="d-flex align-center gap-2" style="width: 60%">
+        <div class="d-flex align-center ga-2" style="width: 60%">
           <v-text-field
             v-if="isCreatingNew"
             v-model="editingName"
@@ -43,8 +43,11 @@
             hide-details
             variant="outlined"
             class="flex-grow-1"
-            :loading="loading"
+            :aria-busy="loading"
           >
+            <template v-if="loading" #append-inner>
+              <LoadingState variant="inline" />
+            </template>
             <template v-slot:item="{ props, item }">
               <v-list-item v-bind="props" :title="item.raw.name">
                 <template v-slot:append>
@@ -156,11 +159,12 @@
                 {{ tm('t2iTemplateEditor.refreshPreview') }}
               </v-btn>
             </v-toolbar>
-            <div class="flex-grow-1 preview-container">
+            <div class="flex-grow-1 preview-container position-relative">
               <iframe
                 ref="previewFrame"
                 :srcdoc="previewContent"
-                style="width: 100%; height: 100%; border: none; zoom: 0.6;"
+                class="w-100 h-100"
+                style="border: none; zoom: 0.6;"
               />
             </div>
           </v-col>
@@ -170,7 +174,7 @@
       <v-card-actions class="px-6 py-4">
         <v-row no-gutters class="align-center">
           <v-col>
-            <div class="text-caption text-grey">
+            <div class="text-caption text-medium-emphasis">
               <v-icon size="16" class="mr-1">mdi-information</v-icon>
               {{ tm('t2iTemplateEditor.syntaxHint') }}
             </div>
@@ -245,6 +249,7 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref, computed, nextTick, watch } from 'vue'
 import { LazyMonacoEditor as VueMonacoEditor } from '@/components/shared/LazyMonacoEditor';
 import { useI18n, useModuleI18n } from '@/i18n/composables'
@@ -606,13 +611,7 @@ defineExpose({
 })
 </script>
 
-<style scoped>
-.t2i-template-editor-trigger {
-  display: flex;
-  justify-content: flex-end;
-  width: 100%;
-}
-
+<style lang="scss" scoped>
 .t2i-template-editor-button {
   min-height: 36px;
   border-radius: 10px;
@@ -622,7 +621,6 @@ defineExpose({
 
 .preview-container {
   background-color: #f5f5f5;
-  position: relative;
 }
 
 .preview-container::before {
@@ -645,14 +643,12 @@ defineExpose({
 
 code {
   background-color: rgba(0,0,0,0.05);
-  padding: 2px 4px;
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-1);
   border-radius: 3px;
   font-size: 0.875em;
 }
-</style>
 
-<style>
 .v-theme--PurpleThemeDark .t2i-template-editor .preview-container {
-  background-color: rgb(var(--v-theme-surface));
+  background-color: var(--astrbot-color-surface);
 }
 </style>

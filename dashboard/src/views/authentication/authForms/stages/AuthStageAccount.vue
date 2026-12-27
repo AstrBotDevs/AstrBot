@@ -50,7 +50,7 @@ function onSubmit() {
       :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
       :type="showPassword ? 'text' : 'password'"
       @click:append-inner="showPassword = !showPassword"
-      class="pwd-input"
+      class="pwd-input position-relative"
       prepend-inner-icon="mdi-lock"
       :disabled="props.loading"
       @update:model-value="(value: string) => emit('update:password', value)"
@@ -64,13 +64,13 @@ function onSubmit() {
       type="submit"
       color="secondary"
       block
-      class="login-btn mt-8"
+      class="auth-submit mt-8"
       variant="flat"
       size="large"
       :loading="props.loading"
       :disabled="props.loading || !props.username || !props.password"
     >
-      <span class="login-btn-text">{{ t("login") }}</span>
+      <span class="auth-submit-text">{{ t("login") }}</span>
     </v-btn>
   </form>
 </template>

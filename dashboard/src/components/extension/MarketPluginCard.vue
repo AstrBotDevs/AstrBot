@@ -63,7 +63,7 @@ const counts = new Intl.NumberFormat("en", {
     <template #metadata>
       <span
         v-if="plugin.download_count != null"
-        class="stat"
+        class="stat d-inline-flex align-center ga-1"
         :title="`${tm('sort.downloads')} · ${plugin.download_count}`"
       >
         <v-icon icon="mdi-download" size="16" />
@@ -71,7 +71,7 @@ const counts = new Intl.NumberFormat("en", {
       </span>
       <span
         v-if="plugin.stars != null"
-        class="stat"
+        class="stat d-inline-flex align-center ga-1"
         :title="`${tm('sort.stars')} · ${plugin.stars}`"
       >
         <v-icon icon="mdi-star" size="16" />
@@ -135,7 +135,7 @@ const counts = new Intl.NumberFormat("en", {
   </PluginCard>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .notice {
   color: #965015;
 }
@@ -150,11 +150,5 @@ const counts = new Intl.NumberFormat("en", {
 
 .v-theme--PurpleThemeDark .installed-status {
   color: #83cfaa;
-}
-
-.stat {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 </style>

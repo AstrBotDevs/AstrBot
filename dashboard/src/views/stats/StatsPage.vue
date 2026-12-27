@@ -10,18 +10,16 @@
         {{ errorMessage }}
       </v-alert>
 
-      <div v-if="loading && !baseStats" class="loading-wrap">
-        <v-progress-circular indeterminate color="grey-darken-1" />
-      </div>
+      <LoadingState v-if="loading && !baseStats" class="loading-wrap" />
 
       <template v-else>
         <div class="overview-grid">
           <section
             v-for="card in overviewCards"
             :key="card.label"
-            class="stat-card overview-card"
+            class="stat-card overview-card position-relative overflow-hidden"
           >
-            <div class="card-icon">
+            <div class="card-icon align-center d-inline-flex justify-center">
               <v-icon size="88">{{ card.icon }}</v-icon>
             </div>
             <div class="card-label">{{ card.label }}</div>
@@ -29,16 +27,16 @@
           </section>
         </div>
 
-        <div class="section-toolbar">
+        <div class="section-toolbar d-flex ga-4">
           <div>
             <div class="section-title">{{ t('messageOverview.title') }}</div>
           </div>
-          <div class="range-switch">
+          <div class="range-switch d-inline-flex ga-2 rounded-pill">
             <button
               v-for="option in rangeOptions"
               :key="`toolbar-${option.value}`"
               type="button"
-              class="range-chip"
+              class="range-chip rounded-pill cursor-pointer"
               :class="{ active: selectedRange === option.value }"
               @click="selectedRange = option.value"
             >
@@ -47,14 +45,14 @@
           </div>
         </div>
 
-        <div class="panel-grid">
+        <div class="panel-grid align-stretch">
           <section class="stat-card chart-card chart-card-wide">
-            <div class="card-head">
+            <div class="card-head d-flex justify-space-between">
               <div>
                 <div class="section-title">{{ t('messageTrend.title') }}</div>
               </div>
-              <div class="card-head-actions">
-                <div class="section-metric">
+              <div class="card-head-actions d-flex justify-end flex-wrap">
+                <div class="d-flex flex-column align-end ga-1">
                   <span class="metric-label">{{ t('messageTrend.totalMessages') }}</span>
                   <span class="metric-value">{{ formatNumber(baseStats?.message_count ?? 0) }}</span>
                 </div>
@@ -68,8 +66,8 @@
             />
           </section>
 
-          <section class="stat-card provider-list-card">
-            <div class="card-head compact">
+          <section class="stat-card provider-list-card w-100">
+            <div class="card-head compact d-flex justify-space-between">
               <div>
                 <div class="section-title">{{ t('platformRanking.title') }}</div>
               </div>
@@ -78,14 +76,14 @@
               <div
                 v-for="platform in platformRanking"
                 :key="platform.name"
-                class="provider-row"
+                class="provider-row w-100"
               >
-                <div class="provider-identity">
+                <div class="provider-identity d-flex align-center">
                   <img
                     v-if="platform.icon"
                     :src="platform.icon"
                     alt=""
-                    class="platform-icon"
+                    class="platform-icon flex-0-0"
                   />
                   <MessageCircle v-else :size="18" aria-hidden="true" />
                   <span class="provider-name">{{ platform.name }}</span>
@@ -97,15 +95,15 @@
           </section>
         </div>
 
-        <div class="token-section-head">
+        <div class="token-section-head d-flex justify-space-between ga-4">
           <div>
             <div class="section-title">{{ t('modelCalls.title') }}</div>
           </div>
         </div>
 
-        <div class="token-grid">
+        <div class="token-grid align-stretch">
           <section class="stat-card chart-card chart-card-wide provider-trend-card">
-            <div class="card-head">
+            <div class="card-head d-flex justify-space-between">
               <div>
                 <div class="section-title">{{ t('modelTrend.title') }}</div>
               </div>
@@ -118,10 +116,10 @@
             />
           </section>
 
-          <section class="token-side-column">
-            <section class="stat-card token-total-card">
+          <section class="token-side-column w-100">
+            <section class="stat-card token-total-card d-flex flex-column justify-center w-100">
               <div class="card-label">{{ t('modelTotal.title', { range: rangeLabel }) }}</div>
-              <div class="token-total-value">{{ formatNumber(providerStats?.range_total_tokens ?? 0) }} <span style="font-size: 18px;">{{ t('units.tokens') }}</span></div>
+              <div class="token-total-value d-flex flex-wrap align-baseline ga-2">{{ formatNumber(providerStats?.range_total_tokens ?? 0) }} <span style="font-size: var(--astrbot-font-size-xl);">{{ t('units.tokens') }}</span></div>
               <div class="card-note">{{ t('modelTotal.callCount', { count: formatNumber(providerStats?.range_total_calls ?? 0) }) }}</div>
               <div class="token-meta-list">
                 <div class="token-meta-item">
@@ -147,12 +145,12 @@
               </div>
             </section>
 
-            <section class="stat-card provider-list-card">
-              <div class="card-head compact">
+            <section class="stat-card provider-list-card w-100">
+              <div class="card-head compact d-flex justify-space-between">
                 <div class="section-title">{{ t('modelRanking.title') }}</div>
               </div>
-              <div v-if="rangeProviderRanking.length" class="provider-list provider-list--scrollable">
-                <div v-for="provider in rangeProviderRanking" :key="provider.provider_id" class="provider-row">
+              <div v-if="rangeProviderRanking.length" class="provider-list provider-list--scrollable overflow-y-auto">
+                <div v-for="provider in rangeProviderRanking" :key="provider.provider_id" class="provider-row w-100">
                   <span class="provider-name">{{ provider.provider_id }}</span>
                   <strong>{{ formatNumber(provider.tokens) }}</strong>
                 </div>
@@ -162,8 +160,8 @@
           </section>
         </div>
 
-        <section class="stat-card provider-list-card">
-          <div class="card-head compact">
+        <section class="stat-card provider-list-card w-100">
+          <div class="card-head compact d-flex justify-space-between">
             <div>
               <div class="section-title">{{ t('sessionRanking.title', { range: rangeLabel }) }}</div>
             </div>
@@ -172,14 +170,14 @@
             <div
               v-for="item in rangeUmoRanking"
               :key="item.umo"
-              class="provider-row"
+              class="provider-row w-100"
             >
-              <div class="provider-identity provider-identity--umo">
+              <div class="provider-identity d-flex flex-fill align-center">
                 <img
                   v-if="item.icon"
                   :src="item.icon"
                   alt=""
-                  class="platform-icon"
+                  class="platform-icon flex-0-0"
                 />
                 <MessageCircle v-else :size="18" aria-hidden="true" />
                 <v-tooltip
@@ -247,6 +245,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue'
 import VueApexCharts from 'vue3-apexcharts'
 import type { ApexOptions } from 'apexcharts'
 import { Check, Copy, MessageCircle, MessageSquareText } from '@lucide/vue'
@@ -747,12 +746,9 @@ onBeforeUnmount(() => {
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .stats-page {
-  --stats-bg: rgb(var(--v-theme-background));
-  --stats-surface: rgb(var(--v-theme-surface));
   --stats-card: #f5f6f7;
-  --stats-text: rgb(var(--v-theme-on-surface));
   --stats-muted: rgba(var(--v-theme-on-surface), 0.68);
   --stats-subtle: rgba(var(--v-theme-on-surface), 0.56);
   --stats-border: rgba(var(--v-theme-on-surface), 0.1);
@@ -760,7 +756,7 @@ onBeforeUnmount(() => {
   --stats-soft: rgba(var(--v-theme-primary), 0.08);
   --stats-soft-strong: rgba(var(--v-theme-primary), 0.14);
   min-height: 100%;
-  background: var(--stats-bg);
+  background: var(--astrbot-color-background);
 }
 
 .stats-page.is-dark {
@@ -774,39 +770,35 @@ onBeforeUnmount(() => {
 .stats-shell {
   max-width: 1560px;
   margin: 0 auto;
-  padding-left: 12px !important;
-  padding-right: 12px !important;
-  color: var(--stats-text);
+  padding-left: var(--astrbot-space-3) !important;
+  padding-right: var(--astrbot-space-3) !important;
+  color: var(--astrbot-color-on-surface);
   font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 .stats-page.is-dark .metric-label,
-.stats-page.is-dark .section-subtitle,
 .stats-page.is-dark .card-note,
 .stats-page.is-dark .empty-state {
   color: var(--stats-muted);
 }
 
 .loading-wrap {
-  display: flex;
-  justify-content: center;
   padding: 80px 0;
 }
 
 .overview-grid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 16px;
-  margin-bottom: 20px;
+  gap: var(--astrbot-space-4);
+  margin-bottom: var(--astrbot-space-5);
 }
 
 .panel-grid,
 .token-grid {
   display: grid;
   grid-template-columns: 1.6fr 0.9fr;
-  gap: 20px;
-  margin-bottom: 20px;
-  align-items: stretch;
+  gap: var(--astrbot-space-5);
+  margin-bottom: var(--astrbot-space-5);
 }
 
 .panel-grid > *,
@@ -818,9 +810,8 @@ onBeforeUnmount(() => {
 .token-side-column {
   display: grid;
   grid-template-rows: auto 1fr;
-  gap: 20px;
+  gap: var(--astrbot-space-5);
   min-width: 0;
-  width: 100%;
 }
 
 .token-side-column > * {
@@ -829,24 +820,19 @@ onBeforeUnmount(() => {
 
 .stat-card {
   border: 0;
-  border-radius: 16px;
+  border-radius: var(--astrbot-radius-xl);
   background: var(--stats-card);
 }
 
 .overview-card {
   isolation: isolate;
-  overflow: hidden;
-  padding: 20px 20px 18px;
-  position: relative;
+  padding: var(--astrbot-space-5) var(--astrbot-space-5) var(--astrbot-space-4-5);
 }
 
 .card-icon {
-  align-items: center;
   bottom: -20px;
-  color: rgb(var(--v-theme-primary));
-  display: inline-flex;
+  color: var(--astrbot-color-primary);
   height: 96px;
-  justify-content: center;
   opacity: 0.09;
   pointer-events: none;
   position: absolute;
@@ -856,7 +842,7 @@ onBeforeUnmount(() => {
 }
 
 .stats-page.is-dark .card-icon {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
   opacity: 0.14;
 }
 
@@ -871,67 +857,57 @@ onBeforeUnmount(() => {
 }
 
 .card-label {
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   color: var(--stats-muted);
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .stats-page.is-dark .card-label,
-.stats-page.is-dark .system-row,
-.stats-page.is-dark .system-meta-item,
 .stats-page.is-dark .provider-name {
   color: var(--stats-muted);
 }
 
 .card-value {
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   font-size: clamp(24px, 2vw, 34px);
   line-height: 1.1;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
   letter-spacing: -0.03em;
 }
 
 .card-note {
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   color: var(--stats-subtle);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.5;
 }
 
 .chart-card,
-.system-card,
 .provider-list-card,
 .token-total-card {
-  padding: 22px;
+  padding: var(--astrbot-space-5-5);
 }
 
 .card-head {
-  display: flex;
-  justify-content: space-between;
   align-items: flex-start;
-  gap: 20px;
-  margin-bottom: 18px;
+  gap: var(--astrbot-space-5);
+  margin-bottom: var(--astrbot-space-4-5);
 }
 
 .section-toolbar {
-  display: flex;
   justify-content: space-between;
-  gap: 16px;
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: var(--astrbot-space-4);
 }
 
 .card-head-actions {
-  display: flex;
   align-items: flex-start;
-  justify-content: flex-end;
-  gap: 14px;
-  flex-wrap: wrap;
+  gap: var(--astrbot-space-3-5);
 }
 
 .card-head.compact {
-  margin-bottom: 14px;
+  margin-bottom: var(--astrbot-space-3-5);
 }
 
 .section-title {
@@ -942,22 +918,9 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 
-.section-subtitle {
-  margin-top: 6px;
-  color: var(--stats-muted);
-  font-size: 13px;
-}
-
-.section-metric {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
-
 .metric-label {
   color: var(--stats-subtle);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .metric-value {
@@ -965,87 +928,46 @@ onBeforeUnmount(() => {
   font-weight: 650;
 }
 
-.system-metric + .system-metric {
-  margin-top: 18px;
-}
-
-.system-row,
-.system-meta-item,
 .provider-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
 }
 
-.system-row {
-  margin-bottom: 10px;
-  color: var(--stats-muted);
-  font-size: 14px;
-}
-
-.system-meta-list {
-  margin-top: 20px;
-  border-top: 1px solid var(--stats-border);
-  padding-top: 14px;
-}
-
-.stats-page.is-dark .system-meta-list {
-  border-top-color: var(--stats-border-strong);
-}
-
-.system-meta-item {
-  padding: 10px 0;
-  color: var(--stats-muted);
-  font-size: 14px;
-}
-
-.system-meta-item + .system-meta-item {
-  border-top: 1px solid var(--stats-border);
-}
-
-.stats-page.is-dark .system-meta-item + .system-meta-item,
 .stats-page.is-dark .provider-row {
   border-color: var(--stats-border-strong);
 }
 
 .token-section-head {
-  display: flex;
-  justify-content: space-between;
   align-items: flex-end;
-  gap: 16px;
-  margin-bottom: 16px;
+  margin-bottom: var(--astrbot-space-4);
 }
 
 .range-switch {
-  display: inline-flex;
-  gap: 8px;
-  padding: 6px;
+  padding: var(--astrbot-space-1-5);
   border: 1px solid var(--stats-border);
-  border-radius: 999px;
-  background: var(--stats-surface);
+  background: var(--astrbot-color-surface);
 }
 
 .stats-page.is-dark .range-switch {
   border-color: var(--stats-border-strong);
-  background: var(--stats-surface);
+  background: var(--astrbot-color-surface);
 }
 
 .range-chip {
   border: 0;
-  border-radius: 999px;
   background: transparent;
   color: var(--stats-muted);
   padding: 9px 14px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-semibold);
   transition: background-color 0.18s ease, color 0.18s ease;
 }
 
 .range-chip.active {
   background: var(--stats-soft);
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .stats-page.is-dark .range-chip {
@@ -1054,72 +976,58 @@ onBeforeUnmount(() => {
 
 .stats-page.is-dark .range-chip.active {
   background: var(--stats-soft-strong);
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .token-total-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
   min-height: 170px;
-  width: 100%;
 }
 
 .provider-trend-card {
   min-height: 520px;
 }
 
-.provider-list-card {
-  width: 100%;
-}
-
 .token-total-value {
-  margin-top: 10px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 8px;
+  margin-top: var(--astrbot-space-2-5);
   font-size: clamp(32px, 3vw, 44px);
   line-height: 1.02;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
   overflow-wrap: anywhere;
 }
 
 .token-meta-list {
-  margin-top: 18px;
+  margin-top: var(--astrbot-space-4-5);
   border-top: 1px solid var(--stats-border);
-  padding-top: 14px;
+  padding-top: var(--astrbot-space-3-5);
   display: grid;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .token-meta-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   color: var(--stats-muted);
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
 }
 
 .provider-list {
   display: grid;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   min-width: 0;
 }
 
 .provider-list--scrollable {
   max-height: 296px;
-  overflow-y: auto;
-  padding-right: 6px;
+  padding-right: var(--astrbot-space-1-5);
 }
 
 .provider-row {
-  padding: 12px 0;
+  padding: var(--astrbot-space-3) 0;
   border-bottom: 1px solid var(--stats-border);
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
   min-width: 0;
-  width: 100%;
 }
 
 .provider-row > strong {
@@ -1131,25 +1039,18 @@ onBeforeUnmount(() => {
 }
 
 .provider-name {
-  color: var(--stats-text);
+  color: var(--astrbot-color-on-surface);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .provider-identity {
-  align-items: center;
-  display: flex;
   gap: 9px;
   min-width: 0;
 }
 
-.provider-identity--umo {
-  flex: 1 1 auto;
-}
-
 .platform-icon {
-  flex: 0 0 auto;
   height: 20px;
   object-fit: contain;
   width: 20px;
@@ -1169,7 +1070,7 @@ onBeforeUnmount(() => {
   align-items: center;
   background: transparent;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   color: var(--stats-subtle);
   cursor: pointer;
   display: inline-flex;
@@ -1185,7 +1086,7 @@ onBeforeUnmount(() => {
 .umo-copy-button:hover,
 .umo-conversation-link:hover {
   background: rgba(var(--v-theme-on-surface), 0.07);
-  color: var(--stats-text);
+  color: var(--astrbot-color-on-surface);
 }
 
 .umo-copy-button--copied {
@@ -1193,19 +1094,13 @@ onBeforeUnmount(() => {
 }
 
 .token-total-card .card-label,
-.token-total-card .card-note,
-.token-side-column .section-subtitle {
+.token-total-card .card-note {
   overflow-wrap: anywhere;
 }
 
 .empty-state {
   color: var(--stats-muted);
-  font-size: 14px;
-}
-
-.empty-state.large {
-  padding: 56px 0;
-  text-align: center;
+  font-size: var(--astrbot-font-size-body);
 }
 
 @media (max-width: 1400px) {
@@ -1250,15 +1145,14 @@ onBeforeUnmount(() => {
   }
 
   .stats-shell {
-    padding-left: 4px !important;
-    padding-right: 4px !important;
+    padding-left: var(--astrbot-space-1) !important;
+    padding-right: var(--astrbot-space-1) !important;
   }
 
   .chart-card,
-  .system-card,
   .provider-list-card,
   .token-total-card {
-    padding: 18px;
+    padding: var(--astrbot-space-4-5);
     border-radius: 14px;
   }
 }

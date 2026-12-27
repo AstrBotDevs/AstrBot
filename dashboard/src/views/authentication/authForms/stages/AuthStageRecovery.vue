@@ -38,7 +38,7 @@ function onSubmit() {
 </script>
 
 <template>
-  <div class="account-stage-header">
+  <div class="account-stage-header d-flex align-center justify-space-between">
     <div class="account-stage-user">{{ t('recovery.title') }}</div>
     <v-btn variant="text" size="small" color="primary" :disabled="props.loading" @click="emit('back')">
       {{ t('setup.totp.back') }}
@@ -68,13 +68,15 @@ function onSubmit() {
   <v-btn
     color="secondary"
     block
-    class="login-btn mt-4"
+    class="auth-submit mt-4"
     variant="flat"
     size="large"
     :loading="props.loading"
     :disabled="props.loading || !isRecoveryCodeComplete(props.code)"
     @click="onSubmit"
   >
-    <span class="login-btn-text">{{ t('recovery.submit') }}</span>
+    <span class="auth-submit-text">{{ t('recovery.submit') }}</span>
   </v-btn>
 </template>
+
+<style lang="scss" scoped src="./accountStage.scss"></style>

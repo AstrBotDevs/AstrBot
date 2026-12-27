@@ -549,7 +549,7 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .live-mode-container {
     display: flex;
     flex-direction: column;
@@ -560,8 +560,8 @@ onBeforeUnmount(() => {
 
 .header-controls {
     display: flex;
-    padding: 8px;
-    gap: 8px;
+    padding: var(--astrbot-space-2);
+    gap: var(--astrbot-space-2);
 }
 
 .live-mode-content {
@@ -590,22 +590,6 @@ onBeforeUnmount(() => {
     /* 移除绝对定位，让 Orb 自然占据空间 */
     z-index: 10;
     position: relative;
-}
-
-.orb-overlay {
-    position: absolute;
-    /* 绝对定位，覆盖在 Orb 上 */
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    z-index: 20;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    pointer-events: none;
-    width: 100%;
-    height: 100%;
 }
 
 .explosion-wave {
@@ -638,7 +622,7 @@ onBeforeUnmount(() => {
 
 .status-text {
     font-size: 24px;
-    color: var(--v-theme-on-surface);
+    color: var(--astrbot-color-on-surface);
     margin-bottom: 40px;
     font-family: 'Outfit', sans-serif;
 }
@@ -652,15 +636,15 @@ onBeforeUnmount(() => {
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--astrbot-space-3);
 }
 
 .message-item {
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     display: flex;
     align-items: flex-end;
     align-self: flex-end;
-    gap: 12px;
+    gap: var(--astrbot-space-3);
 }
 
 .message-content {
@@ -674,8 +658,8 @@ onBeforeUnmount(() => {
     left: 10px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    font-size: 12px;
+    gap: var(--astrbot-space-1);
+    font-size: var(--astrbot-font-size-sm);
     color: rgba(var(--v-theme-on-surface), 0.6);
     z-index: 100;
 }

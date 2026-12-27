@@ -1,0 +1,123 @@
+.config-form {
+  :deep(.config-row) {
+    margin: 0;
+    align-items: center;
+    min-height: 60px;
+    padding: var(--astrbot-space-3) var(--astrbot-space-4);
+    border-radius: 0;
+  }
+
+  :deep(.config-row:hover) {
+    background: transparent;
+  }
+
+  :deep(.property-info) {
+    padding: 0 var(--astrbot-space-4) 0 0;
+  }
+
+  :deep(.property-info .v-list-item) {
+    padding: 0;
+  }
+
+  :deep(.property-name) {
+    color: var(--astrbot-color-on-surface);
+    font-size: 0.88rem;
+    font-weight: var(--astrbot-weight-bold);
+    letter-spacing: 0;
+    line-height: 1.4;
+    white-space: normal;
+  }
+
+  :deep(.property-hint) {
+    margin-top: var(--astrbot-space-1);
+    color: rgba(var(--v-theme-on-surface), 0.76) !important;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    opacity: 1 !important;
+    white-space: normal;
+  }
+
+  :deep(.property-hint *) {
+    opacity: 1 !important;
+  }
+
+  :deep(.property-hint a) {
+    color: var(--astrbot-color-primary) !important;
+    text-decoration: none;
+  }
+
+  :deep(.config-input) {
+    display: flex;
+    justify-content: flex-end;
+    min-width: 0;
+    padding: 0;
+  }
+
+  :deep(.config-input > :not(.config-field--full-width)) {
+    width: 100%;
+    max-width: 270px;
+  }
+
+  :deep(.config-input .v-switch) {
+    display: flex;
+    justify-content: flex-end;
+    width: auto;
+    max-width: none;
+    margin-left: auto;
+  }
+
+  :deep(.config-input .v-switch .v-input__control) {
+    margin-left: auto;
+  }
+
+  :deep(.config-input .v-switch .v-selection-control) {
+    justify-content: flex-end;
+  }
+
+  :deep(.v-field) {
+    border-radius: var(--astrbot-radius-control);
+    background: transparent;
+  }
+
+  :deep(.config-divider) {
+    margin: 0;
+    border-color: var(--config-form-divider, var(--astrbot-color-divider));
+  }
+
+  @media (max-width: 720px) {
+    :deep(.config-row) {
+      padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
+    }
+
+    :deep(.property-info) {
+      padding-right: 0;
+    }
+
+    :deep(.config-input) {
+      justify-content: stretch;
+      padding-top: var(--astrbot-space-2-5);
+    }
+
+    :deep(.config-input > :not(.config-field--full-width)) {
+      max-width: none;
+    }
+  }
+
+  @container provider-config (max-width: 600px) {
+    :deep(.property-info),
+    :deep(.config-input) {
+      flex: 0 0 100%;
+      max-width: 100%;
+      padding-right: 0;
+    }
+
+    :deep(.config-input) {
+      justify-content: stretch;
+      padding-top: var(--astrbot-space-2-5);
+    }
+
+    :deep(.config-input > :not(.config-field--full-width)) {
+      max-width: none;
+    }
+  }
+}

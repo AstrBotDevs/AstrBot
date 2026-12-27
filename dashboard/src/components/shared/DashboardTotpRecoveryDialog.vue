@@ -23,7 +23,7 @@
           :text="tm('system_group.system.dashboard.totp.recoveryWarning')"
           hide-details
         ></v-alert>
-        <div class="totp-recovery-card">
+        <div class="totp-recovery-card rounded-md text-center">
           <code class="totp-recovery-text">{{ recoveryCode }}</code>
         </div>
         <v-checkbox
@@ -76,7 +76,7 @@ function onClose() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .totp-dialog-subtitle {
   font-size: 0.9rem;
   color: rgba(var(--v-theme-on-surface), 0.68);
@@ -84,16 +84,14 @@ function onClose() {
 
 .totp-recovery-card {
   background: rgba(var(--v-theme-on-surface), 0.04);
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 8px;
-  padding: 12px;
-  text-align: center;
-  margin: 8px 0;
+  border: 1px solid var(--astrbot-color-outline);
+  padding: var(--astrbot-space-3);
+  margin: var(--astrbot-space-2) 0;
 }
 
 .totp-recovery-text {
   font-size: 1rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   letter-spacing: 1.3px;
   word-break: keep-all;
   user-select: all;

@@ -1,9 +1,9 @@
 <template>
   <section class="sidebar-section project-list-shell">
-    <div class="sidebar-section-header">
+    <div class="sidebar-section-header d-flex align-center justify-space-between">
       <button
         type="button"
-        class="project-section-toggle"
+        class="project-section-toggle d-inline-flex align-center ga-1 cursor-pointer"
         :aria-expanded="projectsExpanded"
         @click="projectsExpanded = !projectsExpanded"
       >
@@ -28,13 +28,13 @@
       </v-btn>
     </div>
 
-    <div v-show="projectsExpanded" class="project-list-wrap">
+    <div v-show="projectsExpanded" class="project-list-wrap flex-column">
       <div v-if="!projects.length" class="project-list-empty">
         {{ tm("project.noProjects") }}
       </div>
       <div v-for="project in projects" :key="project.project_id">
         <div
-          class="project-row project-item"
+          class="project-row project-item align-center text-left cursor-pointer"
           :class="{ active: selectedProjectId === project.project_id }"
           role="button"
           tabindex="0"
@@ -42,17 +42,17 @@
           @keydown.enter="handleProjectClick(project)"
           @keydown.space.prevent="handleProjectClick(project)"
         >
-          <span class="project-emoji" aria-hidden="true">{{ project.emoji || "📁" }}</span>
-          <span class="project-title-wrap">
-            <span class="project-title">{{ project.title }}</span>
+          <span class="project-emoji d-inline-flex align-center justify-center" aria-hidden="true">{{ project.emoji || "📁" }}</span>
+          <span class="project-title-wrap d-inline-flex align-center">
+            <span class="project-title flex-0-1">{{ project.title }}</span>
             <ChevronDown
               v-if="isProjectExpanded(project.project_id)"
               :size="16"
-              class="project-chevron"
+              class="project-chevron flex-0-0"
             />
-            <ChevronRight v-else :size="16" class="project-chevron" />
+            <ChevronRight v-else :size="16" class="project-chevron flex-0-0" />
           </span>
-          <span class="project-actions" @click.stop>
+          <span class="project-actions flex-shrink-0 align-center" @click.stop>
             <v-btn
               icon
               size="x-small"
@@ -79,19 +79,20 @@
         <Transition name="project-session-fade">
           <div
             v-if="isProjectExpanded(project.project_id)"
-            class="project-session-list"
+            class="project-session-list flex-column"
           >
             <div
               v-if="loadingProjectIds.includes(project.project_id)"
               class="project-session-empty"
             >
+              <LoadingState variant="inline" class="mr-1" />
               {{ tm("project.loadingSessions") }}
             </div>
             <template v-else-if="projectSessionList(project.project_id).length">
               <div
                 v-for="session in projectSessionList(project.project_id)"
                 :key="session.session_id"
-                class="project-session-row"
+                class="project-session-row align-center text-left cursor-pointer"
                 :class="{ active: activeSessionId === session.session_id }"
                 role="button"
                 tabindex="0"
@@ -102,7 +103,7 @@
                 <span class="project-session-title">
                   {{ sessionTitle(session) }}
                 </span>
-                <span class="project-session-actions" @click.stop>
+                <span class="project-session-actions flex-shrink-0 align-center" @click.stop>
                   <v-btn
                     icon
                     size="x-small"
@@ -150,6 +151,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { chatPreferences } from "@/utils/chatPreferences";
 import { ref, watch } from "vue";
 import {
@@ -305,34 +307,27 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .project-list-shell {
-  margin-top: 2px;
+  margin-top: var(--astrbot-space-0-5);
 }
 
 .sidebar-section-header {
   min-height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 10px;
+  padding: 0 var(--astrbot-space-2-5);
   color: var(--chat-section-label);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-sm);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .project-section-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   min-height: 36px;
   color: inherit;
   font: inherit;
-  cursor: pointer;
 }
 
 .project-section-toggle:hover {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .project-section-toggle .expanded-chevron {
@@ -346,7 +341,7 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 
 .section-action-btn,
 .project-action-btn {
-  color: var(--chat-muted);
+  color: var(--astrbot-color-muted);
 }
 
 .section-action-btn :deep(svg),
@@ -364,14 +359,13 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 
 .section-action-btn:hover,
 .project-action-btn:hover {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .project-list-wrap,
 .project-session-list {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .project-row,
@@ -383,13 +377,10 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
   background: transparent;
   color: inherit;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   padding: 4px 56px 4px 10px;
   position: relative;
   box-sizing: border-box;
-  cursor: pointer;
-  text-align: left;
 }
 
 .project-row:hover,
@@ -406,17 +397,12 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 .project-emoji {
   width: 18px;
   flex: 0 0 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   font-size: 15px;
 }
 
 .project-title-wrap {
   min-width: 0;
   flex: 1;
-  display: inline-flex;
-  align-items: center;
   gap: 3px;
 }
 
@@ -426,12 +412,8 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.project-title {
-  flex: 0 1 auto;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .project-session-title {
@@ -439,16 +421,13 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 }
 
 .project-chevron {
-  flex: 0 0 auto;
-  color: var(--chat-muted);
+  color: var(--astrbot-color-muted);
 }
 
 .project-actions,
 .project-session-actions {
   display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
+  gap: var(--astrbot-space-0-5);
   opacity: 0;
   pointer-events: none;
   position: absolute;
@@ -504,7 +483,7 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
 .project-list-empty,
 .project-session-empty {
   padding: 5px 10px;
-  color: var(--chat-muted);
-  font-size: 13px;
+  color: var(--astrbot-color-muted);
+  font-size: var(--astrbot-font-size-md);
 }
 </style>

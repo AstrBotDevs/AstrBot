@@ -5,11 +5,11 @@
                 {{ isEditing ? tm('project.edit') : tm('project.create') }}
             </v-card-title>
             <v-card-text class="project-dialog-content">
-                <div class="project-name-row">
+                <div class="project-name-row d-flex align-center">
                     <EmojiPicker v-model="form.emoji" />
                     <input
                         v-model="form.title"
-                        class="project-name-input"
+                        class="project-name-input flex-fill"
                         type="text"
                         :placeholder="tm('project.name')"
                         :aria-label="tm('project.name')"
@@ -18,8 +18,8 @@
                     />
                 </div>
 
-                <div class="project-field">
-                    <label class="field-label" for="project-workspace-type">{{ tm('project.workspace.type') }}</label>
+                <div class="mt-4">
+                    <label class="field-label d-block" for="project-workspace-type">{{ tm('project.workspace.type') }}</label>
                     <v-menu location="bottom start" offset="6">
                         <template #activator="{ props: activatorProps }">
                             <button
@@ -33,11 +33,11 @@
                                 @click="syncWorkspaceMenuWidth"
                             >
                                 <span>{{ currentWorkspaceLabel }}</span>
-                                <v-icon class="select-chevron" size="18" aria-hidden="true">mdi-chevron-down</v-icon>
+                                <v-icon class="select-chevron flex-0-0" size="18" aria-hidden="true">mdi-chevron-down</v-icon>
                             </button>
                         </template>
                         <div
-                            class="project-select-menu"
+                            class="project-select-menu d-flex flex-column"
                             role="listbox"
                             :style="{ minWidth: workspaceMenuWidth ? `${workspaceMenuWidth}px` : undefined }"
                         >
@@ -46,7 +46,7 @@
                                 :key="item.value"
                                 type="button"
                                 role="option"
-                                class="project-select-option"
+                                class="project-select-option d-flex align-center justify-space-between rounded-md text-left"
                                 :class="{ 'is-selected': form.workspace_type === item.value }"
                                 :aria-selected="form.workspace_type === item.value"
                                 @click="form.workspace_type = item.value"
@@ -58,20 +58,20 @@
                     </v-menu>
                 </div>
 
-                <div v-if="form.workspace_type === 'custom'" class="project-field">
-                    <label class="field-label" for="project-workspace-path">{{ tm('project.workspace.path') }}</label>
-                    <div class="workspace-path-row">
+                <div v-if="form.workspace_type === 'custom'" class="mt-4">
+                    <label class="field-label d-block" for="project-workspace-path">{{ tm('project.workspace.path') }}</label>
+                    <div class="d-flex align-center ga-2">
                         <input
                             id="project-workspace-path"
                             v-model="form.workspace_path"
-                            class="project-path-input"
+                            class="project-path-input flex-fill"
                             type="text"
                             :aria-label="tm('project.workspace.path')"
                         />
                         <button
                             v-if="canPickWorkspaceDirectory"
                             type="button"
-                            class="folder-picker-button"
+                            class="folder-picker-button d-inline-flex align-center flex-0-0 text-no-wrap"
                             :disabled="props.saving"
                             @click.stop="handlePickWorkspaceDirectory"
                         >
@@ -84,7 +84,7 @@
                 <div class="more-settings">
                     <button
                         type="button"
-                        class="more-settings-toggle"
+                        class="more-settings-toggle d-flex align-center ga-1 pa-0 cursor-pointer"
                         :aria-expanded="moreSettingsOpen"
                         @click="moreSettingsOpen = !moreSettingsOpen"
                     >
@@ -99,7 +99,7 @@
                     <textarea
                         v-if="moreSettingsOpen"
                         v-model="form.description"
-                        class="project-description-input"
+                        class="project-description-input d-block w-100"
                         :placeholder="tm('project.description')"
                         :aria-label="tm('project.description')"
                         rows="3"
@@ -116,13 +116,13 @@
                     {{ props.errorMessage }}
                 </v-alert>
             </v-card-text>
-            <div class="project-dialog-actions">
-                <button type="button" class="dialog-action" :disabled="props.saving" @click="handleCancel">
+            <div class="project-dialog-actions d-flex justify-end ga-1">
+                <button type="button" class="dialog-action rounded-pill" :disabled="props.saving" @click="handleCancel">
                     {{ t('core.common.cancel') }}
                 </button>
                 <button
                     type="button"
-                    class="dialog-action dialog-action-save"
+                    class="dialog-action dialog-action-save rounded-pill"
                     :disabled="!canSave || props.saving"
                     :aria-busy="props.saving"
                     @click="handleSave"
@@ -301,15 +301,14 @@ function handleSave() {
 
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .project-dialog-card {
     --project-border: rgba(var(--v-theme-on-surface), 0.13);
-    --project-divider: rgba(var(--v-theme-on-surface), 0.09);
     --project-muted: rgba(var(--v-theme-on-surface), 0.64);
     overflow: hidden !important;
     border: 1px solid var(--project-border);
-    border-radius: 20px !important;
-    background: rgb(var(--v-theme-surface));
+    border-radius: var(--astrbot-radius-card) !important;
+    background: var(--astrbot-color-surface);
 }
 
 .project-dialog-title {
@@ -318,12 +317,10 @@ function handleSave() {
 }
 
 .project-dialog-content {
-    padding: 20px 24px 0 !important;
+    padding: var(--astrbot-space-5) var(--astrbot-space-6) 0 !important;
 }
 
 .project-name-row {
-    display: flex;
-    align-items: center;
     height: 40px;
     border: 1px solid var(--project-border);
     border-radius: 10px;
@@ -331,8 +328,8 @@ function handleSave() {
 }
 
 .project-name-row:focus-within {
-    border-color: rgb(var(--v-theme-primary));
-    box-shadow: 0 0 0 3px rgba(var(--v-theme-primary), 0.14);
+    border-color: var(--astrbot-color-primary);
+    box-shadow: var(--astrbot-focus-ring);
 }
 
 .project-name-row :deep(.emoji-picker-trigger) {
@@ -346,20 +343,19 @@ function handleSave() {
 
 .project-name-input,
 .project-path-input {
-    flex: 1 1 auto;
     min-width: 0;
     height: 100%;
-    padding: 0 12px;
+    padding: 0 var(--astrbot-space-3);
     border: 0;
     background: transparent;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font: inherit;
     font-size: 0.86rem;
     outline: none;
 }
 
 .project-name-input {
-    padding-left: 2px;
+    padding-left: var(--astrbot-space-0-5);
 }
 
 .project-name-input::placeholder,
@@ -368,13 +364,8 @@ function handleSave() {
     color: var(--project-muted);
 }
 
-.project-field {
-    margin-top: 16px;
-}
-
 .field-label {
-    display: block;
-    margin-bottom: 6px;
+    margin-bottom: var(--astrbot-space-1-5);
     color: var(--project-muted);
     font-size: 0.78rem;
 }
@@ -383,14 +374,14 @@ function handleSave() {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     width: 100%;
     height: 40px;
-    padding: 0 10px 0 12px;
+    padding: 0 var(--astrbot-space-2-5) 0 var(--astrbot-space-3);
     border: 1px solid var(--project-border);
     border-radius: 10px;
     background: transparent;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font: inherit;
     font-size: 0.86rem;
     text-align: left;
@@ -404,59 +395,45 @@ function handleSave() {
 }
 
 .project-select-trigger:focus-visible {
-    border-color: rgb(var(--v-theme-primary));
-    box-shadow: 0 0 0 3px rgba(var(--v-theme-primary), 0.14);
+    border-color: var(--astrbot-color-primary);
+    box-shadow: var(--astrbot-focus-ring);
 }
 
 .select-chevron {
-    flex: 0 0 auto;
     color: var(--project-muted);
 }
 
 .project-select-menu {
     --project-border: rgba(var(--v-theme-on-surface), 0.13);
     --project-muted: rgba(var(--v-theme-on-surface), 0.64);
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 4px;
+    gap: var(--astrbot-space-0-5);
+    padding: var(--astrbot-space-1);
     border: 1px solid var(--project-border);
-    border-radius: 12px;
-    background: rgb(var(--v-theme-surface));
+    border-radius: var(--astrbot-radius-lg);
+    background: var(--astrbot-color-surface);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
 }
 
 .project-select-option {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     height: 34px;
-    padding: 0 10px;
+    padding: 0 var(--astrbot-space-2-5);
     border: 0;
-    border-radius: 8px;
     background: transparent;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     cursor: pointer;
     font: inherit;
     font-size: 0.86rem;
-    text-align: left;
 }
 
 .project-select-option:hover {
-    background: rgba(var(--v-theme-on-surface), 0.06);
+    background: var(--astrbot-color-hover);
 }
 
 .project-select-option.is-selected {
     background: rgba(var(--v-theme-primary), 0.14);
-    color: rgb(var(--v-theme-primary));
-    font-weight: 600;
-}
-
-.workspace-path-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+    color: var(--astrbot-color-primary);
+    font-weight: var(--astrbot-weight-semibold);
 }
 
 .project-path-input {
@@ -467,25 +444,21 @@ function handleSave() {
 }
 
 .project-path-input:focus {
-    border-color: rgb(var(--v-theme-primary));
-    box-shadow: 0 0 0 3px rgba(var(--v-theme-primary), 0.14);
+    border-color: var(--astrbot-color-primary);
+    box-shadow: var(--astrbot-focus-ring);
 }
 
 .folder-picker-button {
-    display: inline-flex;
-    flex: 0 0 auto;
-    align-items: center;
-    gap: 6px;
+    gap: var(--astrbot-space-1-5);
     height: 40px;
-    padding: 0 12px;
+    padding: 0 var(--astrbot-space-3);
     border: 0;
     border-radius: 10px;
     background: rgba(var(--v-theme-primary), 0.14);
-    color: rgb(var(--v-theme-primary));
+    color: var(--astrbot-color-primary);
     cursor: pointer;
     font: inherit;
     font-size: 0.82rem;
-    white-space: nowrap;
 }
 
 .folder-picker-button:hover:not(:disabled) {
@@ -498,24 +471,19 @@ function handleSave() {
 }
 
 .more-settings {
-    margin-top: 14px;
+    margin-top: var(--astrbot-space-3-5);
 }
 
 .more-settings-toggle {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 0;
     border: 0;
     background: transparent;
     color: var(--project-muted);
-    cursor: pointer;
     font: inherit;
     font-size: 0.78rem;
 }
 
 .more-settings-toggle:hover {
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
 }
 
 .more-settings-chevron {
@@ -527,15 +495,13 @@ function handleSave() {
 }
 
 .project-description-input {
-    display: block;
-    width: 100%;
     min-height: 76px;
-    margin-top: 10px;
-    padding: 10px 12px;
+    margin-top: var(--astrbot-space-2-5);
+    padding: var(--astrbot-space-2-5) var(--astrbot-space-3);
     border: 1px solid var(--project-border);
     border-radius: 10px;
     background: transparent;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font: inherit;
     font-size: 0.86rem;
     line-height: 1.5;
@@ -545,37 +511,33 @@ function handleSave() {
 }
 
 .project-description-input:focus {
-    border-color: rgb(var(--v-theme-primary));
-    box-shadow: 0 0 0 3px rgba(var(--v-theme-primary), 0.14);
+    border-color: var(--astrbot-color-primary);
+    box-shadow: var(--astrbot-focus-ring);
 }
 
 .project-dialog-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 4px;
-    padding: 16px 16px 16px;
+    padding: var(--astrbot-space-4) var(--astrbot-space-6) var(--astrbot-space-6);
 }
 
 .dialog-action {
     min-width: 60px;
     height: 36px;
-    padding: 0 12px;
+    padding: 0 var(--astrbot-space-3);
     border: 0;
-    border-radius: 8px;
     background: transparent;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     cursor: pointer;
     font: inherit;
     font-size: 0.86rem;
-    font-weight: 600;
+    font-weight: var(--astrbot-weight-semibold);
 }
 
 .dialog-action-save {
-    color: rgb(var(--v-theme-primary));
+    color: var(--astrbot-color-primary);
 }
 
 .dialog-action:hover:not(:disabled) {
-    background: rgba(var(--v-theme-on-surface), 0.06);
+    background: var(--astrbot-color-hover);
 }
 
 .dialog-action:disabled {

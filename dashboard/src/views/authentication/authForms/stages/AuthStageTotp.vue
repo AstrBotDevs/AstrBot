@@ -24,7 +24,7 @@ function onSubmit() {
 </script>
 
 <template>
-  <div class="account-stage-header">
+  <div class="account-stage-header d-flex align-center justify-space-between">
     <div class="account-stage-user">{{ props.username }}</div>
     <v-btn variant="text" size="small" color="primary" :disabled="props.loading" @click="emit('back')">
       {{ t('setup.totp.back') }}
@@ -45,7 +45,7 @@ function onSubmit() {
     @keyup.enter="onSubmit"
   ></v-text-field>
 
-  <div class="totp-actions mt-1">
+  <div class="totp-actions mt-1 align-center justify-space-between">
     <v-checkbox
       :model-value="props.trustDevice"
       :label="t('totp.trustDevice')"
@@ -63,22 +63,22 @@ function onSubmit() {
   <v-btn
     color="secondary"
     block
-    class="login-btn mt-8"
+    class="auth-submit mt-8"
     variant="flat"
     size="large"
     :loading="props.loading"
     :disabled="props.loading || !props.code"
     @click="onSubmit"
   >
-    <span class="login-btn-text">{{ t('totp.verify') }}</span>
+    <span class="auth-submit-text">{{ t('totp.verify') }}</span>
   </v-btn>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "./accountStage";
+
 .totp-actions {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 </style>

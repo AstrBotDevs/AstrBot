@@ -1,5 +1,5 @@
 <template>
-  <div ref="element" class="audio-waveform" aria-hidden="true">
+  <div ref="element" class="audio-waveform overflow-hidden" aria-hidden="true">
     <canvas ref="canvas" />
   </div>
 </template>
@@ -86,11 +86,10 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .audio-waveform {
   height: 28px;
   min-width: 0;
-  overflow: hidden;
   color: rgba(var(--v-theme-on-surface), 0.55);
   mask-image: linear-gradient(
     to right,

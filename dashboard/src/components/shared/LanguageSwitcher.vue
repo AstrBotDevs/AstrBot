@@ -4,7 +4,7 @@
       <v-btn
         v-bind="activatorProps"
         :variant="props.variant === 'header' ? 'flat' : 'text'"
-        :color="props.variant === 'header' ? 'var(--v-theme-surface)' : undefined"
+        :color="props.variant === 'header' ? 'var(--astrbot-color-surface)' : undefined"
         :rounded="props.variant === 'header' ? 'sm' : undefined"
         icon
         size="small"
@@ -12,7 +12,7 @@
       >
         <v-icon 
           size="18"
-          :color="props.variant === 'default' ? 'rgb(var(--v-theme-primary))' : undefined"
+          :color="props.variant === 'default' ? 'var(--astrbot-color-primary)' : undefined"
         >
           mdi-translate
         </v-icon>
@@ -71,15 +71,15 @@ const changeLanguage = async (langCode: string) => {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .language-flag {
-  font-size: 16px;
-  margin-right: 8px;
+  font-size: var(--astrbot-font-size-lg);
+  margin-right: var(--astrbot-space-2);
 }
 
 /* 默认变体样式 - 圆形按钮用于登录页 */
 .language-switcher--default {
-  margin: 0 4px;
+  margin: 0 var(--astrbot-space-1);
   transition: all 0.3s ease;
   border-radius: 50% !important;
   min-width: 32px !important;

@@ -164,18 +164,6 @@ watch(viewMode, async (mode) => {
                 {{ tmTool('functionTools.title') }}
               </v-btn>
             </v-btn-toggle>
-            <v-progress-linear
-              v-if="viewMode === 'commands' && loading"
-              indeterminate
-              color="primary"
-              style="max-width: 220px; flex: 1;"
-            />
-            <v-progress-linear
-              v-else-if="viewMode === 'tools' && toolsLoading"
-              indeterminate
-              color="primary"
-              style="max-width: 220px; flex: 1;"
-            />
           </div>
 
           <div v-if="viewMode === 'commands'">
@@ -210,7 +198,6 @@ watch(viewMode, async (mode) => {
                 </div>
               </template>
             </CommandFilters>
-            
             <v-alert
               v-if="summary.conflicts > 0"
               type="error"

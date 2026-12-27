@@ -9,7 +9,7 @@
   >
     <v-card class="chat-settings">
       <aside class="settings-sidebar">
-        <div class="settings-sidebar-header">
+        <div class="settings-sidebar-header d-flex align-center ga-2">
           <v-btn
             icon="mdi-close"
             variant="text"
@@ -19,12 +19,12 @@
           />
           <span>{{ t("core.common.settings") }}</span>
         </div>
-        <nav class="settings-nav" :aria-label="t('core.common.settings')">
+        <nav class="settings-nav d-flex" :aria-label="t('core.common.settings')">
           <button
             v-for="section in sections"
             :key="section.id"
             type="button"
-            class="settings-nav-item"
+            class="settings-nav-item d-flex align-center rounded-md text-left"
             :class="{ active: activeSection === section.id }"
             :aria-pressed="activeSection === section.id"
             @click="activeSection = section.id"
@@ -35,13 +35,13 @@
         </nav>
       </aside>
 
-      <div class="settings-main">
-        <v-card-title class="text-h3 pa-4 pb-0 pl-6 settings-heading">
+      <div class="settings-main d-flex flex-column">
+        <v-card-title class="text-h3 pa-4 pb-0 pl-6 settings-heading flex-0-0">
           {{ tm(`settings.${activeSection}`) }}
         </v-card-title>
         <v-card-text class="settings-content">
-          <div v-if="activeSection === 'general'" class="settings-list">
-            <div class="settings-item">
+          <div v-if="activeSection === 'general'" class="settings-list overflow-hidden">
+            <div class="settings-item align-center">
               <div class="settings-item-title">
                 {{ tm("settings.appearance") }}
               </div>
@@ -55,7 +55,7 @@
                 @update:model-value="customizer.SET_THEME_MODE($event)"
               />
             </div>
-            <div class="settings-item">
+            <div class="settings-item align-center">
               <div class="settings-item-title">
                 {{ t("core.common.language") }}
               </div>
@@ -73,8 +73,8 @@
             </div>
           </div>
 
-          <div v-else class="settings-list">
-            <div class="settings-item">
+          <div v-else class="settings-list overflow-hidden">
+            <div class="settings-item align-center">
               <div class="settings-item-title">{{ tm("voice.sttModel") }}</div>
               <v-select
                 :model-value="sttProvider"
@@ -98,7 +98,7 @@
                 </template>
               </v-select>
             </div>
-            <div class="settings-item settings-item-switch">
+            <div class="settings-item settings-item-switch align-center">
               <div>
                 <div class="settings-item-title">
                   {{ tm("settings.streaming") }}
@@ -117,7 +117,7 @@
                 @update:model-value="emit('update:enableStreaming', !!$event)"
               />
             </div>
-            <div class="settings-item settings-item-switch">
+            <div class="settings-item settings-item-switch align-center">
               <div>
                 <div class="settings-item-title">
                   {{ tm("settings.reasoning") }}
@@ -136,7 +136,7 @@
                 @update:model-value="emit('update:enableReasoning', !!$event)"
               />
             </div>
-            <div class="settings-item">
+            <div class="settings-item align-center">
               <div class="settings-item-title">
                 {{ tm("shortcuts.sendKey.title") }}
               </div>
@@ -150,7 +150,7 @@
                 @update:model-value="emit('update:sendShortcut', $event)"
               />
             </div>
-            <div class="settings-item">
+            <div class="settings-item align-center">
               <div class="settings-item-title">{{ tm("transport.title") }}</div>
               <v-select
                 :model-value="transportMode"
@@ -223,52 +223,43 @@ const transportOptions = computed(() => [
 ]);
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .chat-settings {
   --settings-border: rgba(var(--v-theme-on-surface), 0.13);
-  --settings-divider: rgba(var(--v-theme-on-surface), 0.09);
   display: grid !important;
   grid-template-columns: 200px minmax(0, 1fr);
   height: 100%;
   min-height: 0;
   overflow: hidden !important;
   border: 1px solid var(--settings-border);
-  border-radius: 20px !important;
-  background: rgb(var(--v-theme-surface));
+  border-radius: var(--astrbot-radius-card) !important;
+  background: var(--astrbot-color-surface);
 }
 
 .settings-sidebar {
-  padding: 16px 12px;
-  border-right: 1px solid var(--settings-divider);
+  padding: var(--astrbot-space-4) var(--astrbot-space-3);
+  border-right: 1px solid var(--astrbot-color-divider);
 }
 
 .settings-sidebar-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 24px;
+  margin-bottom: var(--astrbot-space-6);
   font-size: 0.9rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
 }
 
 .settings-nav {
-  display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
 }
 
 .settings-nav-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   min-height: 42px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  color: rgb(var(--v-theme-on-surface));
+  padding: var(--astrbot-space-2) var(--astrbot-space-3);
+  color: var(--astrbot-color-on-surface);
   font: inherit;
   font-size: 0.88rem;
   font-weight: 680;
-  text-align: left;
 }
 
 .settings-nav-item:hover {
@@ -277,23 +268,20 @@ const transportOptions = computed(() => [
 
 .settings-nav-item.active {
   background: rgba(var(--v-theme-on-surface), 0.07);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .settings-nav-item:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 2px;
 }
 
 .settings-main {
   min-width: 0;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
 }
 
 .settings-heading {
-  flex: 0 0 auto;
   padding-top: 28px !important;
   font-weight: 780;
 }
@@ -301,23 +289,21 @@ const transportOptions = computed(() => [
 .settings-content {
   min-height: 0;
   overflow-y: auto;
-  padding: 24px !important;
+  padding: var(--astrbot-space-6) !important;
 }
 
 .settings-list {
   border: 1px solid var(--settings-border);
   border-radius: 10px;
-  overflow: hidden;
 }
 
 .settings-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(160px, 42%);
-  gap: 18px;
-  align-items: center;
+  gap: var(--astrbot-space-4-5);
   min-height: 76px;
-  padding: 16px;
-  border-bottom: 1px solid var(--settings-divider);
+  padding: var(--astrbot-space-4);
+  border-bottom: 1px solid var(--astrbot-color-divider);
 }
 
 .settings-item:last-child {
@@ -326,12 +312,12 @@ const transportOptions = computed(() => [
 
 .settings-item-title {
   font-size: 0.88rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
   line-height: 1.4;
 }
 
 .settings-item-subtitle {
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
   color: rgba(var(--v-theme-on-surface), 0.64);
   font-size: 0.78rem;
   line-height: 1.5;
@@ -358,12 +344,12 @@ const transportOptions = computed(() => [
 
   .settings-sidebar {
     border-right: 0;
-    border-bottom: 1px solid var(--settings-divider);
-    padding: 12px;
+    border-bottom: 1px solid var(--astrbot-color-divider);
+    padding: var(--astrbot-space-3);
   }
 
   .settings-sidebar-header {
-    margin-bottom: 12px;
+    margin-bottom: var(--astrbot-space-3);
   }
 
   .settings-nav {
@@ -376,11 +362,11 @@ const transportOptions = computed(() => [
 
   .settings-item:not(.settings-item-switch) {
     grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
+    gap: var(--astrbot-space-2-5);
   }
 
   .settings-content {
-    padding: 16px !important;
+    padding: var(--astrbot-space-4) !important;
   }
 }
 </style>

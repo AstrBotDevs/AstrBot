@@ -1,4 +1,4 @@
-import { createRouter, createWebHashHistory } from 'vue-router';
+import { createRouter, createWebHashHistory, isNavigationFailure, NavigationFailureType } from 'vue-router';
 import MainRoutes from './MainRoutes';
 import AuthRoutes from './AuthRoutes';
 import { useAuthStore } from '@/stores/auth';
@@ -28,8 +28,7 @@ interface AuthStore {
 
 router.beforeEach(async (to, from, next) => {
   if (from.name && from.path !== to.path) {
-    const loadingStore = useRouterLoadingStore();
-    loadingStore.start();
+    useRouterLoadingStore().start(to);
   }
 
   const publicPages = ['/auth/login', '/auth/setup'];
@@ -55,7 +54,16 @@ router.beforeEach(async (to, from, next) => {
   }
 });
 
-router.afterEach(() => {
-  const loadingStore = useRouterLoadingStore();
-  loadingStore.finish();
+router.afterEach((to, _from, failure) => {
+  // Returning to the current page supersedes a pending route even if no guard ran.
+  const loading = useRouterLoadingStore();
+  if (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated)) {
+    loading.finish();
+  } else {
+    loading.finish(to);
+  }
+});
+
+router.onError((_error, to) => {
+  useRouterLoadingStore().finish(to);
 });

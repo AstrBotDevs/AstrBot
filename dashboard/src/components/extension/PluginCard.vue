@@ -31,10 +31,10 @@ const author = computed(() => {
 
 <template>
   <v-card class="plugin-card" variant="flat" :ripple="false">
-    <div class="plugin-layout">
+    <div class="plugin-layout h-100">
       <img class="logo" :src="logo" alt="" @error="failedLogo = logo" />
       <div class="summary">
-        <div class="heading">
+        <div class="heading justify-space-between">
           <div class="identity">
             <span
               class="name"
@@ -71,7 +71,7 @@ const author = computed(() => {
       <div v-if="$slots.platforms" class="platforms">
         <slot name="platforms" />
       </div>
-      <div class="footer">
+      <div class="footer justify-space-between">
         <div class="metadata">
           <slot name="metadata" />
         </div>
@@ -83,14 +83,14 @@ const author = computed(() => {
   </v-card>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-card {
   container-type: inline-size;
   height: 100%;
   border-radius: var(--astrbot-radius-card);
   --plugin-bg: #f5f6f8;
   background-color: var(--plugin-bg);
-  color: rgb(var(--v-theme-primaryText));
+  color: var(--astrbot-color-text);
   transition: background-color 0.16s ease;
 }
 
@@ -110,9 +110,8 @@ const author = computed(() => {
   display: grid;
   grid-template-columns: 60px minmax(0, 1fr);
   grid-template-rows: 1fr auto;
-  gap: 14px;
-  padding: 16px;
-  height: 100%;
+  gap: var(--astrbot-space-3-5);
+  padding: var(--astrbot-space-4);
 }
 
 .logo {
@@ -137,12 +136,7 @@ const author = computed(() => {
 .platforms {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.heading,
-.footer {
-  justify-content: space-between;
+  gap: var(--astrbot-space-2);
 }
 
 .identity {
@@ -158,7 +152,7 @@ const author = computed(() => {
 }
 
 .name {
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
   font-size: 1.0625rem;
   line-height: 24px;
   flex-shrink: 0;
@@ -172,7 +166,7 @@ const author = computed(() => {
 .author,
 .metadata {
   font-size: 0.875rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   line-height: 20px;
   color: rgba(var(--v-theme-on-surface), 0.64);
 }
@@ -193,7 +187,7 @@ const author = computed(() => {
   line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
-  margin-top: 6px;
+  margin-top: var(--astrbot-space-1-5);
   min-height: 42px;
   font-size: 0.875rem;
   line-height: 21px;
@@ -221,11 +215,11 @@ const author = computed(() => {
 .metadata {
   flex-wrap: wrap;
   min-width: 0;
-  gap: 6px 12px;
+  gap: var(--astrbot-space-1-5) var(--astrbot-space-3);
 }
 
 .actions {
-  gap: 4px;
+  gap: var(--astrbot-space-1);
   margin-inline-start: auto;
 }
 
@@ -241,7 +235,7 @@ const author = computed(() => {
 .actions :deep(.primary-action) {
   height: 32px;
   font-size: 0.8125rem;
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
   background: rgba(var(--v-theme-primary), 0.13);
   border-radius: var(--astrbot-radius-control);
 }
@@ -253,7 +247,7 @@ const author = computed(() => {
 }
 
 .installed .plugin-layout {
-  row-gap: 8px;
+  row-gap: var(--astrbot-space-2);
 }
 
 .installed .footer,
@@ -278,8 +272,8 @@ const author = computed(() => {
 @container (max-width: 340px) {
   .plugin-layout {
     grid-template-columns: 48px minmax(0, 1fr);
-    padding: 12px;
-    gap: 10px;
+    padding: var(--astrbot-space-3);
+    gap: var(--astrbot-space-2-5);
   }
 
   .footer {
@@ -297,13 +291,13 @@ const author = computed(() => {
 
   .heading {
     flex-wrap: wrap;
-    row-gap: 6px;
+    row-gap: var(--astrbot-space-1-5);
   }
 
   .identity {
     flex-basis: 88px;
     flex-wrap: wrap;
-    gap: 0 6px;
+    gap: 0 var(--astrbot-space-1-5);
   }
 
   .name:has(+ .author) {
@@ -317,7 +311,7 @@ const author = computed(() => {
 
   .controls {
     margin-inline-start: auto;
-    gap: 2px;
+    gap: var(--astrbot-space-0-5);
   }
 }
 </style>

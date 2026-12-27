@@ -1,14 +1,12 @@
 <template>
   <div
     ref="messageListRoot"
-    class="message-list-root"
+    class="message-list-root w-100"
     :class="{ 'is-dark': isDark }"
   >
-    <div v-if="isLoadingMessages" class="center-state">
-      <v-progress-circular indeterminate size="32" width="3" />
-    </div>
+    <LoadingState v-if="isLoadingMessages" class="center-state" />
 
-    <div v-else class="messages-list">
+    <div v-else class="messages-list d-flex flex-column">
       <div
         v-for="(msg, msgIndex) in messages"
         :key="msg.id || `${msgIndex}-${msg.created_at || ''}`"
@@ -16,7 +14,7 @@
         :class="isUserMessage(msg) ? 'from-user' : 'from-bot'"
       >
         <v-avatar v-if="!isUserMessage(msg)" class="bot-avatar" size="48">
-          <span class="bot-avatar-symbol" aria-hidden="true">✦</span>
+          <span class="bot-avatar-symbol d-inline-flex align-center justify-center" aria-hidden="true">✦</span>
         </v-avatar>
 
         <div class="message-stack">
@@ -47,7 +45,7 @@
                   >
                     <button
                       v-if="part.type === 'reply'"
-                      class="reply-quote"
+                      class="reply-quote d-flex align-center w-100 text-left cursor-pointer"
                       type="button"
                       @click="scrollToMessage(part.message_id)"
                     >
@@ -59,7 +57,7 @@
 
                     <div
                       v-else-if="part.type === 'plain' && isUserMessage(msg)"
-                      class="plain-content"
+                      class="text-pre-wrap"
                     >
                       {{ part.text || "" }}
                     </div>
@@ -75,7 +73,7 @@
 
                     <button
                       v-else-if="part.type === 'image'"
-                      class="image-part"
+                      class="image-part d-block pa-0 text-left"
                       type="button"
                       @click="openImage(partUrl(part))"
                     >
@@ -87,21 +85,21 @@
 
                     <audio
                       v-else-if="part.type === 'record'"
-                      class="audio-part"
+                      class="audio-part d-block"
                       controls
                       :src="partUrl(part)"
                     />
 
                     <video
                       v-else-if="part.type === 'video'"
-                      class="video-part"
+                      class="video-part d-block rounded-md"
                       controls
                       :src="partUrl(part)"
                     />
 
                     <div
                       v-else-if="part.type === 'file'"
-                      class="file-part"
+                      class="file-part align-center rounded-md"
                       :style="{
                         '--attachment-color':
                           attachmentPresentation(part).color,
@@ -112,11 +110,11 @@
                         :icon="attachmentPresentation(part).icon"
                         size="24"
                       />
-                      <div class="file-part-meta">
-                        <span class="file-part-name">
+                      <div class="file-part-meta d-flex flex-column">
+                        <span class="file-part-name text-truncate">
                           {{ attachmentName(part) }}
                         </span>
-                        <span class="file-part-kind">
+                        <span class="file-part-kind text-truncate">
                           {{ attachmentPresentation(part).label }}
                         </span>
                       </div>
@@ -144,7 +142,7 @@
                       />
                       <div
                       v-else-if="part.type === 'tool_call'"
-                      class="tool-call-block"
+                      class="tool-call-block d-flex flex-column"
                     >
                       <template
                         v-for="tool in part.tool_calls || []"
@@ -178,7 +176,7 @@
                       </template>
                     </div>
 
-                    <div v-else class="unknown-part">
+                    <div v-else class="unknown-part overflow-x-auto rounded-md text-pre-wrap">
                       {{ formatJson(part) }}
                     </div>
                   </template>
@@ -187,7 +185,7 @@
             </MessageContentTransition>
           </div>
 
-          <div v-if="showMessageMeta(msg, msgIndex)" class="message-meta">
+          <div v-if="showMessageMeta(msg, msgIndex)" class="message-meta d-flex align-center">
             <span v-if="msg.created_at">{{ formatTime(msg.created_at) }}</span>
             <v-btn
               v-if="!isUserMessage(msg)"
@@ -208,20 +206,20 @@
               <v-card class="stats-card" elevation="4">
                 <div
                   v-if="cachedInputTokens(messageContent(msg).agentStats) > 0"
-                  class="stats-row"
+                  class="stats-row d-flex justify-space-between"
                 >
                   <span>{{ tm("stats.cachedTokens") }}</span>
                   <strong>{{
                     cachedInputTokens(messageContent(msg).agentStats)
                   }}</strong>
                 </div>
-                <div class="stats-row">
+                <div class="stats-row d-flex justify-space-between">
                   <span>{{ tm("stats.inputTokens") }}</span>
                   <strong>{{
                     inputTokens(messageContent(msg).agentStats)
                   }}</strong>
                 </div>
-                <div class="stats-row">
+                <div class="stats-row d-flex justify-space-between">
                   <span>{{ tm("stats.outputTokens") }}</span>
                   <strong>{{
                     outputTokens(messageContent(msg).agentStats)
@@ -229,14 +227,14 @@
                 </div>
                 <div
                   v-if="agentTtft(messageContent(msg).agentStats)"
-                  class="stats-row"
+                  class="stats-row d-flex justify-space-between"
                 >
                   <span>{{ tm("stats.ttft") }}</span>
                   <strong>{{
                     agentTtft(messageContent(msg).agentStats)
                   }}</strong>
                 </div>
-                <div class="stats-row">
+                <div class="stats-row d-flex justify-space-between">
                   <span>{{ tm("stats.duration") }}</span>
                   <strong>{{
                     agentDuration(messageContent(msg).agentStats)
@@ -244,7 +242,7 @@
                 </div>
               </v-card>
             </v-menu>
-            <div v-if="messageRefs(msg).length" class="message-meta-refs">
+            <div v-if="messageRefs(msg).length" class="d-flex align-center">
               <ActionRef
                 :refs="resolvedMessageRefs(msg)"
                 @open-refs="openRefsSidebar"
@@ -274,6 +272,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import PluginViewMessage from "@/components/chat/message_list_comps/PluginViewMessage.vue";
 import { CodeXml } from "@lucide/vue";
 import MessageContentTransition from "@/components/chat/MessageContentTransition.vue";
@@ -599,14 +598,18 @@ function formatDuration(seconds: number) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "./chatMessageParts";
+
 .message-list-root {
+  /* History scrolls as one pane and has no live execution status. */
+  --tool-detail-max-height: none;
+  --tool-detail-overflow: visible;
+  --tool-status-display: none;
   container: chat-messages / inline-size;
   --chat-border: rgba(var(--v-border-color), 0.16);
-  --chat-muted: rgba(var(--v-theme-on-surface), 0.62);
-  width: 100%;
   min-height: 0;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .message-list-root.is-dark {
@@ -614,21 +617,16 @@ function formatDuration(seconds: number) {
 }
 
 .center-state {
-  display: flex;
   min-height: 160px;
-  align-items: center;
-  justify-content: center;
 }
 
 .messages-list {
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
+  gap: var(--astrbot-space-5-5);
 }
 
 .message-row {
   display: flex;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   max-width: 100%;
 }
 
@@ -652,15 +650,12 @@ function formatDuration(seconds: number) {
 }
 
 .bot-avatar {
-  margin-top: 2px;
-  color: rgb(var(--v-theme-primary));
+  margin-top: var(--astrbot-space-0-5);
+  color: var(--astrbot-color-primary);
   user-select: none;
 }
 
 .bot-avatar-symbol {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   font-size: 28px;
   line-height: 0;
   margin-top: -2px;
@@ -670,15 +665,15 @@ function formatDuration(seconds: number) {
 
 .message-bubble {
   max-width: 100%;
-  border-radius: 8px;
-  padding: 10px 14px;
+  border-radius: var(--astrbot-radius-md);
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-3-5);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
 .message-bubble.user {
-  color: var(--v-theme-primaryText);
-  padding: 12px 18px;
+  color: var(--astrbot-color-text);
+  padding: var(--astrbot-space-3) var(--astrbot-space-4-5);
   font-size: 15px;
   border-radius: 1.5rem;
   background: rgba(var(--v-theme-primary), 0.12);
@@ -689,108 +684,34 @@ function formatDuration(seconds: number) {
   padding-left: 0;
 }
 
-.plain-content {
-  white-space: pre-wrap;
-}
-
 .reply-quote {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   border: 0;
-  border-left: 3px solid rgb(var(--v-theme-primary));
-  border-radius: 6px;
+  border-left: 3px solid var(--astrbot-color-primary);
+  border-radius: var(--astrbot-radius-sm);
   padding: 7px 9px;
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
   background: rgba(var(--v-theme-primary), 0.08);
   color: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.image-part {
-  display: block;
-  width: fit-content;
-  max-width: 100%;
-  border: 0;
-  padding: 0;
-  margin-top: 8px;
-  background: transparent;
-  cursor: zoom-in;
-  text-align: left;
 }
 
 .image-part img {
   max-width: min(420px, 100%);
   max-height: 360px;
-  border-radius: 8px;
-  object-fit: contain;
-}
-
-.audio-part,
-.video-part {
-  display: block;
-  max-width: 100%;
-  margin-top: 8px;
 }
 
 .video-part {
   max-height: 360px;
-  border-radius: 8px;
 }
 
 .file-part {
-  --attachment-color: #607d8b;
-  display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  width: min(420px, 100%);
-  margin-top: 8px;
   padding: 9px 8px 9px 10px;
   border: 0;
-  border-radius: 8px;
-  background: rgba(var(--v-theme-on-surface), 0.055);
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--attachment-color) 13%, transparent),
-    rgba(var(--v-theme-on-surface), 0.055) 58%
-  );
-}
-
-.file-part-icon {
-  color: var(--attachment-color);
-}
-
-.file-part-meta {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.file-part-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-}
-
-.file-part-kind {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--attachment-color);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 14px;
 }
 
 .file-part-action {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   opacity: 0.72;
 }
 
@@ -798,41 +719,15 @@ function formatDuration(seconds: number) {
   opacity: 1;
 }
 
-.tool-call-block {
-  margin: 8px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
 .tool-call-inline-status {
-  color: var(--chat-muted);
-  font-size: 12px;
-}
-
-.unknown-part {
-  max-width: 100%;
-  overflow-x: auto;
-  border-radius: 8px;
-  padding: 10px;
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  font-size: 13px;
-  line-height: 1.5;
-  white-space: pre-wrap;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .message-meta {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
   min-height: 24px;
-  color: var(--chat-muted);
-  font-size: 12px;
-}
-
-.message-meta-refs {
-  display: flex;
-  align-items: center;
+  color: var(--astrbot-color-muted);
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .from-user .message-meta {
@@ -841,25 +736,23 @@ function formatDuration(seconds: number) {
 
 .stats-card {
   min-width: 150px;
-  padding: 8px 10px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
 }
 
 .stats-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 2px 0;
-  font-size: 12px;
+  gap: var(--astrbot-space-3-5);
+  padding: var(--astrbot-space-0-5) 0;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.35;
 }
 
 .stats-row span {
-  color: var(--chat-muted);
+  color: var(--astrbot-color-muted);
 }
 
 .stats-row strong {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-sm);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .image-preview-overlay {
@@ -871,7 +764,7 @@ function formatDuration(seconds: number) {
 .preview-image {
   max-width: min(92vw, 1200px);
   max-height: 88vh;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   object-fit: contain;
 }
 
@@ -893,7 +786,7 @@ function formatDuration(seconds: number) {
 
   .message-row.from-bot {
     flex-direction: column;
-    gap: 2px;
+    gap: var(--astrbot-space-0-5);
   }
 
   .message-row.from-bot .message-stack {

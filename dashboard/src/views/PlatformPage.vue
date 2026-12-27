@@ -1,12 +1,13 @@
 <template>
-  <div class="platform-page">
+  <div class="platform-page d-flex flex-column w-100 h-100 overflow-hidden">
     <v-container fluid class="pa-0">
-      <div class="platform-content">
-        <div class="platform-workbench">
-          <aside class="platform-workbench__sidebar">
-            <div class="bot-list-panel">
-              <div class="bot-list-panel__head">
-                <h3 class="bot-list-panel__title">
+      <div class="platform-content d-flex w-100">
+        <div class="platform-workbench w-100 overflow-hidden">
+          <aside class="platform-workbench__sidebar overflow-hidden">
+            <div class="bot-list-panel d-flex flex-column overflow-hidden position-relative">
+              <LoadingState v-if="loadingPlatforms" variant="overlay" />
+              <div class="bot-list-panel__head d-flex justify-space-between flex-0-0">
+                <h3 class="bot-list-panel__title ma-0">
                   {{ tm("workspace.listTitle") }}
                 </h3>
                 <v-btn
@@ -19,18 +20,11 @@
                 >
                   {{ tm("addAdapter") }}
                 </v-btn>
-                <v-progress-linear
-                  v-if="loadingPlatforms"
-                  class="bot-list-panel__progress"
-                  color="primary"
-                  height="2"
-                  indeterminate
-                />
               </div>
 
               <div
                 v-if="platforms.length"
-                class="bot-list-panel__mobile-controls"
+                class="bot-list-panel__mobile-controls align-center"
               >
                 <v-select
                   v-model="selectedPlatformId"
@@ -44,10 +38,10 @@
                   :placeholder="tm('workspace.selectHint')"
                 >
                   <template #selection="{ item }">
-                    <div class="bot-mobile-selection">
+                    <div class="bot-mobile-selection align-center d-flex ga-2">
                       <img
                         :src="getPlatformIconFor(item.raw.platform)"
-                        class="bot-list-icon bot-list-icon--mobile"
+                        class="bot-list-icon bot-list-icon--mobile flex-0-0"
                         alt="bot logo"
                       />
                       <span>{{ item.raw.title }}</span>
@@ -61,7 +55,7 @@
                       <template #prepend>
                         <img
                           :src="getPlatformIconFor(item.raw.platform)"
-                          class="bot-list-icon bot-list-icon--mobile me-2"
+                          class="bot-list-icon bot-list-icon--mobile me-2 flex-0-0"
                           alt="bot logo"
                         />
                       </template>
@@ -79,28 +73,28 @@
                 />
               </div>
 
-              <div v-if="platforms.length" class="bot-list">
+              <div v-if="platforms.length" class="bot-list flex-column overflow-y-auto">
                 <div
                   v-for="platform in platforms"
                   :key="platform.id"
-                  class="bot-list-item"
+                  class="bot-list-item d-flex align-center"
                   :class="{
                     'bot-list-item--active': selectedPlatformId === platform.id,
                   }"
                 >
                   <button
                     type="button"
-                    class="bot-list-item__main"
+                    class="bot-list-item__main align-center d-flex text-left cursor-pointer"
                     @click="selectedPlatformId = platform.id"
                   >
                     <img
                       :src="getPlatformIconFor(platform)"
-                      class="bot-list-icon"
+                      class="bot-list-icon flex-0-0"
                       alt="bot logo"
                     />
                     <div class="bot-list-item__copy">
-                      <div class="bot-list-item__title">{{ platform.id }}</div>
-                      <div class="bot-list-item__subtitle">
+                      <div class="bot-list-item__title text-truncate">{{ platform.id }}</div>
+                      <div class="bot-list-item__subtitle text-truncate align-center d-flex ga-1">
                         <span
                           class="bot-list-item__status-dot"
                           :class="getPlatformStatusClass(platform)"
@@ -110,7 +104,7 @@
                       </div>
                     </div>
                   </button>
-                  <div class="bot-list-item__actions">
+                  <div class="bot-list-item__actions align-center d-flex flex-0-0">
                     <v-btn
                       icon="mdi-delete-outline"
                       size="small"
@@ -143,7 +137,7 @@
 
           <div class="platform-workbench__divider"></div>
 
-          <main class="platform-workbench__main">
+          <main class="platform-workbench__main d-flex overflow-hidden">
             <PlatformEditor
               v-if="selectedPlatform"
               :key="selectedPlatform.id"
@@ -295,7 +289,7 @@
               <div class="mb-2">
                 <strong>{{ tm("errorDialog.traceback") }}:</strong>
               </div>
-              <pre class="traceback-box">{{
+              <pre class="traceback-box overflow-auto rounded-md text-pre-wrap">{{
                 currentErrorPlatform.last_error.traceback
               }}</pre>
             </div>
@@ -327,6 +321,7 @@
 </template>
 
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { botApi, fileApi, systemConfigApi } from "@/api/v1";
 import AddNewPlatform from "@/components/platform/AddNewPlatform.vue";
@@ -594,16 +589,10 @@ function showError(error) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .platform-page {
   --platform-border: rgba(var(--v-theme-on-surface), 0.08);
-  --platform-surface: rgb(var(--v-theme-surface));
-  display: flex;
-  flex-direction: column;
-  height: 100%;
   min-width: 0;
-  overflow: hidden;
-  width: 100%;
 }
 
 .platform-page > .v-container {
@@ -614,79 +603,54 @@ function showError(error) {
 }
 
 .platform-content {
-  display: flex;
   flex: 1;
   margin: 0 auto;
   max-width: 1200px;
   min-height: 0;
-  padding: 16px 12px 12px;
-  width: 100%;
+  padding: var(--astrbot-space-4) var(--astrbot-space-3) var(--astrbot-space-3);
 }
 
 .platform-workbench {
-  background: var(--platform-surface);
+  background: var(--astrbot-color-surface);
   border: 1px solid var(--platform-border);
-  border-radius: 16px;
+  border-radius: var(--astrbot-radius-xl);
   display: grid;
   flex: 1;
   grid-template-columns: minmax(280px, 320px) 1px minmax(0, 1fr);
   min-height: 0;
-  overflow: hidden;
-  width: 100%;
 }
 
 .platform-workbench__sidebar,
 .platform-workbench__main {
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
 }
 
 .platform-workbench__divider {
   background: var(--platform-border);
 }
 
-.platform-workbench__main {
-  display: flex;
-}
-
 .bot-list-panel {
-  display: flex;
-  flex-direction: column;
   height: 100%;
   min-height: 0;
-  overflow: hidden;
 }
 
 .bot-list-panel__head {
   align-items: center;
-  display: flex;
-  flex: 0 0 auto;
-  gap: 12px;
-  justify-content: space-between;
-  padding: 20px 20px 12px;
-  position: relative;
-}
-
-.bot-list-panel__progress {
-  bottom: 0;
-  left: 0;
-  position: absolute;
-  right: 0;
+  gap: var(--astrbot-space-3);
+  padding: var(--astrbot-space-5) var(--astrbot-space-5) var(--astrbot-space-3);
 }
 
 .bot-list-panel__title {
-  font-size: 16px;
+  font-size: var(--astrbot-font-size-lg);
   font-weight: 650;
   line-height: 1.3;
-  margin: 0;
 }
 
 .bot-list-panel__mobile-controls {
-  align-items: center;
   display: none;
-  gap: 8px;
-  padding: 0 16px 12px;
+  gap: var(--astrbot-space-2);
+  padding: 0 var(--astrbot-space-4) var(--astrbot-space-3);
 }
 
 .bot-list-panel__mobile-controls > .v-select {
@@ -695,9 +659,6 @@ function showError(error) {
 }
 
 .bot-mobile-selection {
-  align-items: center;
-  display: flex;
-  gap: 8px;
   min-width: 0;
 }
 
@@ -710,18 +671,14 @@ function showError(error) {
 .bot-list {
   display: flex;
   flex: 1;
-  flex-direction: column;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
   min-height: 0;
-  overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 6px 12px 16px;
+  padding: var(--astrbot-space-1-5) var(--astrbot-space-3) var(--astrbot-space-4);
 }
 
 .bot-list-item {
-  align-items: center;
-  border-radius: 12px;
-  display: flex;
+  border-radius: var(--astrbot-radius-lg);
   min-width: 0;
 }
 
@@ -731,21 +688,16 @@ function showError(error) {
 }
 
 .bot-list-item__main {
-  align-items: center;
   background: transparent;
   border: 0;
   color: inherit;
-  cursor: pointer;
-  display: flex;
   flex: 1;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   min-width: 0;
-  padding: 10px 4px 10px 12px;
-  text-align: left;
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-1) var(--astrbot-space-2-5) var(--astrbot-space-3);
 }
 
 .bot-list-icon {
-  flex: 0 0 auto;
   height: 30px;
   object-fit: contain;
   width: 30px;
@@ -762,25 +714,16 @@ function showError(error) {
 }
 
 .bot-list-item__title {
-  font-size: 14px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .bot-list-item__subtitle {
-  align-items: center;
   color: rgba(var(--v-theme-on-surface), 0.54);
-  display: flex;
-  font-size: 12px;
-  gap: 4px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.4;
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .bot-list-item__status-dot {
@@ -804,11 +747,8 @@ function showError(error) {
 }
 
 .bot-list-item__actions {
-  align-items: center;
-  display: flex;
-  flex: 0 0 auto;
   opacity: 0;
-  padding-right: 4px;
+  padding-right: var(--astrbot-space-1);
 }
 
 .bot-list-item:hover .bot-list-item__actions,
@@ -823,15 +763,15 @@ function showError(error) {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
   justify-content: center;
-  padding: 24px;
+  padding: var(--astrbot-space-6);
   text-align: center;
 }
 
 .bot-list-empty p,
 .platform-empty-state p {
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   margin: 0;
 }
 
@@ -841,8 +781,8 @@ function showError(error) {
 
 .platform-qr-status {
   color: rgba(var(--v-theme-on-surface), 0.7);
-  font-size: 13px;
-  margin-bottom: 10px;
+  font-size: var(--astrbot-font-size-md);
+  margin-bottom: var(--astrbot-space-2-5);
 }
 
 .error-message {
@@ -851,14 +791,11 @@ function showError(error) {
 
 .traceback-box {
   background: #1e1e1e;
-  border-radius: 8px;
   color: #d4d4d4;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.5;
   max-height: 300px;
-  overflow: auto;
-  padding: 12px;
-  white-space: pre-wrap;
+  padding: var(--astrbot-space-3);
   word-break: break-word;
 }
 
@@ -879,8 +816,8 @@ function showError(error) {
   .bot-list-panel__head {
     align-items: stretch;
     flex-direction: column;
-    gap: 10px;
-    padding: 16px 16px 8px;
+    gap: var(--astrbot-space-2-5);
+    padding: var(--astrbot-space-4) var(--astrbot-space-4) var(--astrbot-space-2);
   }
 
   .bot-list-panel__head :deep(.v-btn) {
@@ -902,11 +839,11 @@ function showError(error) {
 
 @media (max-width: 600px) {
   .platform-content {
-    padding-inline: 4px;
+    padding-inline: var(--astrbot-space-1);
   }
 
   .platform-workbench {
-    border-radius: 12px;
+    border-radius: var(--astrbot-radius-lg);
   }
 
   .platform-empty-state {

@@ -1,6 +1,6 @@
 <template>
-  <div class="persona-manager">
-    <div class="persona-page-header">
+  <div class="h-100">
+    <div class="persona-page-header d-flex justify-space-between ga-4">
       <div>
         <h1 class="text-h2 mb-1">
           {{ t("core.navigation.persona") }}
@@ -51,7 +51,7 @@
           ref="importFileInput"
           type="file"
           accept=".json"
-          style="display: none"
+          class="d-none"
           @change="handleImportFile"
         />
       </div>
@@ -62,9 +62,9 @@
       <FolderBreadcrumb />
     </div>
 
-    <div class="manager-layout">
+    <div class="manager-layout d-flex h-100">
       <!-- 左侧边栏 - 仅桌面端显示 -->
-      <div v-if="hasFolders" class="sidebar d-none d-md-flex">
+      <div v-if="hasFolders" class="sidebar d-none d-md-flex flex-column flex-shrink-0 overflow-hidden pa-0">
         <div class="sidebar-header d-flex justify-space-between align-center">
           <span>{{ tm("folder.sidebarTitle") }}</span>
           <v-btn
@@ -89,25 +89,12 @@
           <FolderBreadcrumb />
         </div>
 
-        <!-- 加载状态 - 只有加载超过阈值才显示骨架屏 -->
-        <v-fade-transition>
-          <div v-if="showSkeleton" class="loading-container">
-            <div class="card-grid">
-              <v-skeleton-loader
-                v-for="n in 4"
-                :key="n"
-                type="card"
-                rounded="lg"
-              />
-            </div>
-          </div>
-        </v-fade-transition>
+        <LoadingState v-if="loading" />
 
-        <!-- 内容区域 -->
-        <div v-if="!loading">
+        <div v-else>
           <!-- 子文件夹区域 -->
           <div v-if="currentFolders.length > 0" class="folders-section mb-7">
-            <div class="section-heading mb-2">
+            <div class="section-heading mb-2 d-flex align-center">
               <span>{{ tm("folder.foldersTitle") }}</span>
               <span class="section-count">{{ currentFolders.length }}</span>
             </div>
@@ -128,7 +115,7 @@
 
           <!-- Persona 区域 -->
           <div v-if="currentPersonas.length > 0" class="personas-section">
-            <div v-if="currentFolders.length > 0" class="section-heading mb-2">
+            <div v-if="currentFolders.length > 0" class="section-heading mb-2 d-flex align-center">
               <span>{{ tm("persona.personasTitle") }}</span>
               <span class="section-count">{{ currentPersonas.length }}</span>
             </div>
@@ -221,14 +208,14 @@
         <v-card-text>
           <div class="mb-4">
             <h4 class="text-h6 mb-2">{{ tm("form.systemPrompt") }}</h4>
-            <pre class="system-prompt-content">{{
+            <pre class="system-prompt-content overflow-auto rounded-md text-pre-wrap">{{
               viewingPersona.system_prompt
             }}</pre>
           </div>
 
           <div v-if="viewingPersona.custom_error_message" class="mb-4">
             <h4 class="text-h6 mb-2">{{ tm("form.customErrorMessage") }}</h4>
-            <pre class="system-prompt-content">{{
+            <pre class="system-prompt-content overflow-auto rounded-md text-pre-wrap">{{
               viewingPersona.custom_error_message
             }}</pre>
           </div>
@@ -258,7 +245,7 @@
                     : tm("form.assistantMessage")
                 }}
               </v-chip>
-              <div class="dialog-content ml-2">{{ dialog }}</div>
+              <div class="dialog-content ml-2 rounded-md text-pre-wrap">{{ dialog }}</div>
             </div>
           </div>
 
@@ -451,6 +438,7 @@
 </template>
 
 <script lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { defineComponent } from "vue";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 import { usePersonaStore } from "@/stores/personaStore";
@@ -492,6 +480,7 @@ interface RenameFolderData {
 export default defineComponent({
   name: "PersonaManager",
   components: {
+    LoadingState,
     FolderTree,
     FolderBreadcrumb,
     FolderCard,
@@ -533,10 +522,6 @@ export default defineComponent({
       showMessage: false,
       message: "",
       messageType: "success" as "success" | "error",
-
-      // 骨架屏延迟显示控制
-      showSkeleton: false,
-      skeletonTimer: null as ReturnType<typeof setTimeout> | null,
     };
   },
   computed: {
@@ -569,36 +554,6 @@ export default defineComponent({
       };
       return findName(this.folderTree, this.currentFolderId);
     },
-  },
-  watch: {
-    // 监听 loading 状态变化，实现延迟显示骨架屏
-    loading: {
-      handler(newVal: boolean) {
-        if (newVal) {
-          // 加载开始时，延迟 150ms 后才显示骨架屏
-          // 如果加载在 150ms 内完成，则不显示骨架屏，避免闪烁
-          this.skeletonTimer = setTimeout(() => {
-            if (this.loading) {
-              this.showSkeleton = true;
-            }
-          }, 150);
-        } else {
-          // 加载结束，立即隐藏骨架屏并清除定时器
-          if (this.skeletonTimer) {
-            clearTimeout(this.skeletonTimer);
-            this.skeletonTimer = null;
-          }
-          this.showSkeleton = false;
-        }
-      },
-      immediate: true,
-    },
-  },
-  beforeUnmount() {
-    // 组件卸载时清除定时器
-    if (this.skeletonTimer) {
-      clearTimeout(this.skeletonTimer);
-    }
   },
   async mounted() {
     await this.initialize();
@@ -860,41 +815,28 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
-.persona-manager {
-  height: 100%;
-}
-
+<style lang="scss" scoped>
 .persona-page-header {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 0 24px;
+  padding: var(--astrbot-space-3) 0 var(--astrbot-space-6);
 }
 
 .manager-layout {
-  display: flex;
   gap: 28px;
-  height: 100%;
 }
 
 .sidebar {
   width: 232px;
-  flex-shrink: 0;
-  padding: 0;
   height: fit-content;
   max-height: calc(100vh - 200px);
-  overflow: hidden;
-  flex-direction: column;
 }
 
 .sidebar-header {
   min-height: 36px;
-  padding: 0 0 8px;
+  padding: 0 0 var(--astrbot-space-2);
   color: rgba(var(--v-theme-on-surface), 0.52);
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .main-content {
@@ -908,61 +850,50 @@ export default defineComponent({
 }
 
 .section-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   min-height: 32px;
   font-size: 0.95rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .section-count {
   color: rgba(var(--v-theme-on-surface), 0.46);
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .card-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--astrbot-space-3);
 }
 
 .system-prompt-content {
   max-height: 400px;
-  overflow: auto;
-  padding: 12px;
-  border-radius: 8px;
-  font-size: 14px;
+  padding: var(--astrbot-space-3);
+  font-size: var(--astrbot-font-size-body);
   line-height: 1.5;
-  white-space: pre-wrap;
   word-break: break-word;
   background: rgba(var(--v-theme-on-surface), 0.035);
 }
 
 .dialog-content {
   background-color: rgba(var(--v-theme-on-surface), 0.035);
-  padding: 8px 12px;
-  border-radius: 8px;
-  font-size: 14px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-3);
+  font-size: var(--astrbot-font-size-body);
   line-height: 1.4;
-  margin-bottom: 8px;
-  white-space: pre-wrap;
+  margin-bottom: var(--astrbot-space-2);
   word-break: break-word;
 }
 
 @media (max-width: 960px) {
   .manager-layout {
     flex-direction: column;
-    gap: 16px;
+    gap: var(--astrbot-space-4);
   }
 
   .sidebar {
     display: none;
-  }
-
-  .toolbar {
-    align-items: flex-start !important;
   }
 
   .toolbar-actions {

@@ -1,12 +1,12 @@
 <template>
-  <div class="project-sessions-container fade-in">
-    <section class="project-header">
-      <div class="project-title-row">
-        <span class="project-header-emoji" aria-hidden="true">
+  <div class="project-sessions-container fade-in flex-column align-center h-100 overflow-hidden">
+    <section class="project-header flex-0-0">
+      <div class="project-title-row d-flex align-center">
+        <span class="project-header-emoji flex-0-0" aria-hidden="true">
           {{ project?.emoji || "📁" }}
         </span>
         <div class="project-title-copy">
-          <h2 class="project-header-title">{{ project?.title }}</h2>
+          <h2 class="project-header-title text-truncate ma-0">{{ project?.title }}</h2>
           <p class="project-header-description" v-if="project?.description">
             {{ project.description }}
           </p>
@@ -14,7 +14,7 @@
       </div>
       <div
         v-if="workspaceSummary"
-        class="project-workspace-summary"
+        class="project-workspace-summary d-flex align-center ga-2"
         :title="workspaceSummary"
       >
         <FolderCog :size="15" />
@@ -22,16 +22,16 @@
       </div>
     </section>
 
-    <section class="project-sessions-list">
-      <div v-if="sessions.length > 0" class="project-session-list">
+    <section class="project-sessions-list overflow-y-auto">
+      <div v-if="sessions.length > 0" class="project-session-list d-flex flex-column">
         <button
           v-for="session in sessions"
           :key="session.session_id"
           type="button"
           @click="$emit('selectSession', session.session_id)"
-          class="project-session-item"
+          class="project-session-item d-flex align-center justify-space-between w-100 text-left"
         >
-          <span class="project-session-copy">
+          <span class="project-session-copy d-flex flex-column">
             <span class="project-session-title">
               {{ session.display_name || tm("conversation.newConversation") }}
             </span>
@@ -39,7 +39,7 @@
               {{ formatDate(session.updated_at) }}
             </span>
           </span>
-          <span class="session-actions">
+          <span class="session-actions d-flex flex-0-0 align-center">
             <button
               type="button"
               class="project-session-action"
@@ -65,13 +65,13 @@
           </span>
         </button>
       </div>
-      <div v-else class="no-sessions-in-project">
+      <div v-else class="no-sessions-in-project d-flex flex-column align-center justify-center">
         <MessageSquare :size="22" />
         <p>{{ tm("project.noSessions") }}</p>
       </div>
     </section>
 
-    <div class="project-input-slot">
+    <div class="project-input-slot flex-0-0 w-100">
       <slot></slot>
     </div>
   </div>
@@ -139,33 +139,25 @@ async function handleDeleteSession(session: Session) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .project-sessions-container {
-  height: 100%;
   box-sizing: border-box;
   display: flex;
-  flex-direction: column;
-  align-items: center;
   padding: clamp(44px, 8vh, 88px) 32px 24px;
-  overflow: hidden;
 }
 
 .project-header {
-  flex: 0 0 auto;
   width: var(--chat-content-width, 76%);
   max-width: var(--chat-content-max-width, 760px);
-  margin: 0 auto 18px;
+  margin: 0 auto var(--astrbot-space-4-5);
 }
 
 .project-title-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   min-width: 0;
 }
 
 .project-header-emoji {
-  flex: 0 0 auto;
   font-size: 28px;
   line-height: 1;
 }
@@ -175,31 +167,24 @@ async function handleDeleteSession(session: Session) {
 }
 
 .project-header-title {
-  margin: 0;
-  overflow: hidden;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 28px;
   font-weight: 750;
   line-height: 1.12;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .project-header-description {
   margin: 5px 0 0;
   color: rgba(var(--v-theme-on-surface), 0.56);
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
   line-height: 1.45;
 }
 
 .project-workspace-summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   max-width: 100%;
-  margin-top: 12px;
+  margin-top: var(--astrbot-space-3);
   color: rgba(var(--v-theme-on-surface), 0.52);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 18px;
 }
 
@@ -216,9 +201,7 @@ async function handleDeleteSession(session: Session) {
 }
 
 .project-input-slot {
-  flex: 0 0 auto;
-  width: 100%;
-  padding-top: 18px;
+  padding-top: var(--astrbot-space-4-5);
 }
 
 .project-sessions-list {
@@ -226,30 +209,22 @@ async function handleDeleteSession(session: Session) {
   min-height: 0;
   width: var(--chat-content-width, 76%);
   max-width: var(--chat-content-max-width, 760px);
-  overflow-y: auto;
   background-color: transparent !important;
 }
 
 .project-session-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .project-session-item {
-  width: 100%;
   min-height: 54px;
   border: 0;
   border-radius: var(--astrbot-radius-navigation);
   background: transparent !important;
-  color: rgb(var(--v-theme-on-surface));
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 8px 10px;
+  color: var(--astrbot-color-on-surface);
+  gap: var(--astrbot-space-4);
+  padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
   cursor: pointer;
-  text-align: left;
 }
 
 .project-session-item:hover {
@@ -263,10 +238,8 @@ async function handleDeleteSession(session: Session) {
 
 .project-session-copy {
   min-width: 0;
-  display: flex;
   flex: 1;
-  flex-direction: column;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
 }
 
 .project-session-title {
@@ -280,15 +253,12 @@ async function handleDeleteSession(session: Session) {
 
 .project-session-time {
   color: rgba(var(--v-theme-on-surface), 0.52);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   line-height: 18px;
 }
 
 .session-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
+  gap: var(--astrbot-space-1);
   opacity: 0;
   transition: opacity 0.14s ease;
   visibility: hidden;
@@ -298,7 +268,7 @@ async function handleDeleteSession(session: Session) {
   width: 32px;
   height: 32px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.72);
   display: inline-flex;
@@ -308,8 +278,8 @@ async function handleDeleteSession(session: Session) {
 }
 
 .project-session-action:hover {
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  color: rgb(var(--v-theme-on-surface));
+  background: var(--astrbot-color-hover);
+  color: var(--astrbot-color-on-surface);
 }
 
 .delete-session-btn {
@@ -317,17 +287,13 @@ async function handleDeleteSession(session: Session) {
 }
 
 .no-sessions-in-project {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 24px 0;
+  padding: var(--astrbot-space-6) 0;
   color: rgba(var(--v-theme-on-surface), 0.52);
 }
 
 .no-sessions-in-project p {
-  margin: 8px 0 0;
-  font-size: 14px;
+  margin: var(--astrbot-space-2) 0 0;
+  font-size: var(--astrbot-font-size-body);
 }
 
 @media (max-width: 768px) {

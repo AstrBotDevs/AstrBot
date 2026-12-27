@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import axios from "axios";
 import defaultPluginIcon from "/favicon.svg";
@@ -770,23 +771,23 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="plugin-detail-page">
+  <div class="plugin-detail-page w-100">
     <div
       ref="detailHeaderRef"
-      class="detail-header"
+      class="detail-header d-flex align-center"
       :class="{ 'detail-header--stuck': isHeaderStuck }"
     >
-      <button class="detail-back" type="button" @click="goBack">
+      <button class="detail-back d-inline-flex align-center ga-1" type="button" @click="goBack">
         <v-icon icon="mdi-chevron-left" size="20" />
         {{ backLabel }}
       </button>
     </div>
 
-    <div class="plugin-summary">
+    <div class="plugin-summary d-flex align-center">
       <img
         :src="logoSrc"
         alt=""
-        class="plugin-summary__icon"
+        class="plugin-summary__icon flex-shrink-0"
         @error="logoLoadFailed = true"
       />
       <div>
@@ -826,11 +827,7 @@ onBeforeUnmount(() => {
       :aria-labelledby="activeTab ? `plugin-tab-${activeTab}` : undefined"
       class="detail-section"
     >
-      <v-progress-linear
-        v-if="!activeTab || activeDocument?.loading"
-        indeterminate
-        color="primary"
-      />
+      <LoadingState v-if="!activeTab || activeDocument?.loading" />
       <v-alert
         v-else-if="activeDocument?.failed"
         type="warning"
@@ -859,7 +856,7 @@ onBeforeUnmount(() => {
         class="handler-groups"
       >
         <section v-for="group in groupedComponentSections" :key="group.key">
-          <h3 class="section-title">
+          <h3 class="section-title d-flex align-center">
             <v-icon :icon="group.icon" size="20" />
             {{ group.title }}
             <span class="section-count">{{ group.count }}</span>
@@ -879,7 +876,7 @@ onBeforeUnmount(() => {
               <button
                 v-if="row.childCount"
                 type="button"
-                class="handler-name command-cell__toggle"
+                class="handler-name command-cell__toggle d-flex flex-wrap align-center text-start"
                 :aria-expanded="isCommandGroupExpanded(row.key)"
                 @click="toggleCommandGroup(row.key)"
               >
@@ -892,7 +889,7 @@ onBeforeUnmount(() => {
                   size="18"
                 />
                 {{ row.name }}
-                <span class="handler-meta">{{
+                <span class="handler-meta d-inline-block">{{
                   tm("detail.subCommandsCount", { count: row.childCount })
                 }}</span>
               </button>
@@ -901,7 +898,7 @@ onBeforeUnmount(() => {
                 v-if="row.description || row.timing"
                 class="handler-description"
               >
-                <span v-if="row.timing" class="handler-meta">{{
+                <span v-if="row.timing" class="handler-meta d-inline-block">{{
                   row.timing
                 }}</span>
                 {{ row.description }}
@@ -935,7 +932,7 @@ onBeforeUnmount(() => {
             <dd>
               <a
                 v-if="row.href"
-                class="fact-link"
+                class="fact-link d-inline-flex align-center ga-1 text-decoration-none"
                 :href="row.href"
                 :title="row.href"
                 target="_blank"
@@ -973,7 +970,7 @@ onBeforeUnmount(() => {
         </dl>
 
         <section v-if="contributorsDisplay.length">
-          <h3 class="section-title">
+          <h3 class="section-title d-flex align-center">
             <v-icon icon="mdi-account-multiple-outline" size="20" />
             {{ tm("detail.info.contributors") }}
             <span class="section-count">{{ contributorsDisplay.length }}</span>
@@ -1007,11 +1004,11 @@ onBeforeUnmount(() => {
         </section>
 
         <section v-if="resourceLinks.length > 1" class="resources">
-          <h3 class="section-title">
+          <h3 class="section-title d-flex align-center">
             <v-icon icon="mdi-link-variant" size="20" />
             {{ tm("detail.info.links") }}
           </h3>
-          <div class="resource-links">
+          <div class="d-flex flex-wrap ga-2">
             <a
               v-for="link in resourceLinks"
               :key="link.label"
@@ -1019,22 +1016,22 @@ onBeforeUnmount(() => {
               :title="link.href"
               rel="noopener noreferrer"
               target="_blank"
-              class="resource-link"
+              class="resource-link d-flex align-center rounded-control"
             >
               <v-icon :icon="link.icon" size="18" />
               {{ link.label }}
-              <span class="resource-host">{{ link.host }}</span>
+              <span class="resource-host text-truncate ms-auto">{{ link.host }}</span>
               <v-icon icon="mdi-arrow-top-right" size="16" />
             </a>
           </div>
         </section>
 
         <section v-if="fundingDisplay.length" class="funding">
-          <h3 class="section-title">
+          <h3 class="section-title d-flex align-center">
             <v-icon icon="mdi-heart-outline" size="20" />
             {{ tm("detail.info.funding") }}
           </h3>
-          <div class="resource-links">
+          <div class="d-flex flex-wrap ga-2">
             <a
               v-for="(link, index) in fundingDisplay"
               :key="index"
@@ -1042,7 +1039,7 @@ onBeforeUnmount(() => {
               :title="link.href"
               rel="noopener noreferrer"
               target="_blank"
-              class="resource-link"
+              class="resource-link d-flex align-center rounded-control"
             >
               {{ link.label }}
               <v-icon icon="mdi-arrow-top-right" size="16" />
@@ -1054,28 +1051,25 @@ onBeforeUnmount(() => {
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-detail-page {
   margin: 0 auto;
   max-width: 1200px;
   padding: 16px 24px 32px;
-  width: 100%;
 }
 
 .detail-header {
-  align-items: center;
-  display: flex;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   isolation: isolate;
-  margin-bottom: 16px;
-  padding: 4px 0;
+  margin-bottom: var(--astrbot-space-4);
+  padding: var(--astrbot-space-1) 0;
   position: sticky;
   top: 0;
   z-index: 20;
 }
 
 .detail-header--stuck::before {
-  background: rgb(var(--v-theme-background));
+  background: var(--astrbot-color-background);
   box-shadow: 0 1px 0 rgba(var(--v-border-color), var(--v-border-opacity));
   content: "";
   inset: -10px calc(50% - 50vw) 0;
@@ -1084,39 +1078,33 @@ onBeforeUnmount(() => {
 }
 
 .detail-back {
-  display: inline-flex;
-  align-items: center;
   min-height: 36px;
-  gap: 4px;
   margin-inline-start: -5px;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   font-size: 0.9375rem;
   color: rgba(var(--v-theme-on-surface), 0.7);
 }
 
 .detail-back:hover {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .plugin-summary {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  margin-bottom: 20px;
+  gap: var(--astrbot-space-4-5);
+  margin-bottom: var(--astrbot-space-5);
   overflow-wrap: anywhere;
 }
 
 .plugin-summary__icon {
   width: 72px;
   height: 72px;
-  flex-shrink: 0;
   object-fit: cover;
   border-radius: var(--astrbot-radius-menu);
 }
 
 .plugin-summary__title {
   font-size: 1.5rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
   line-height: 1.3;
 }
 
@@ -1124,7 +1112,7 @@ onBeforeUnmount(() => {
   color: rgba(var(--v-theme-on-surface), 0.64);
   font-size: 0.9rem;
   line-height: 1.6;
-  margin-top: 4px;
+  margin-top: var(--astrbot-space-1);
 }
 
 .detail-tabs {
@@ -1133,14 +1121,14 @@ onBeforeUnmount(() => {
 
 .detail-tabs .detail-tab {
   min-width: 0;
-  padding-inline: 16px;
+  padding-inline: var(--astrbot-space-4);
   font-size: 1rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   letter-spacing: normal;
 }
 
 .detail-section {
-  margin-top: 20px;
+  margin-top: var(--astrbot-space-5);
   container-type: inline-size;
 }
 
@@ -1156,20 +1144,18 @@ onBeforeUnmount(() => {
 }
 
 .section-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   font-size: 1rem;
   font-weight: 650;
-  margin-bottom: 12px;
+  margin-bottom: var(--astrbot-space-3);
 }
 
 .section-title .v-icon {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .section-count {
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   font-size: 0.8125rem;
   padding: 1px 7px;
   border-radius: 10px;
@@ -1185,34 +1171,30 @@ onBeforeUnmount(() => {
 .plugin-facts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px 20px;
+  gap: var(--astrbot-space-3-5) var(--astrbot-space-5);
   background: var(--soft-bg);
   border-radius: var(--astrbot-radius-card);
-  padding: 16px 20px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-5);
 }
 
 .plugin-facts dt {
   font-size: 0.8125rem;
   color: var(--muted);
-  margin-bottom: 4px;
+  margin-bottom: var(--astrbot-space-1);
 }
 
 .plugin-facts dd {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   align-items: center;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   min-height: 26px;
   margin: 0;
 }
 
 .fact-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   color: inherit;
-  text-decoration: none;
 }
 
 .fact-tags {
@@ -1228,7 +1210,7 @@ onBeforeUnmount(() => {
 .contributors {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
-  gap: 14px 12px;
+  gap: var(--astrbot-space-3-5) var(--astrbot-space-3);
 }
 
 .contributors li,
@@ -1236,14 +1218,14 @@ onBeforeUnmount(() => {
 .email {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .contributor,
 .email,
 .resource-link {
   color: inherit;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   text-decoration: none;
 }
 
@@ -1261,7 +1243,7 @@ onBeforeUnmount(() => {
   font-size: 0.875rem;
   font-weight: 650;
   background: rgba(var(--v-theme-primary), 0.14);
-  color: color-mix(in srgb, rgb(var(--v-theme-primary)), currentColor 35%);
+  color: color-mix(in srgb, var(--astrbot-color-primary), currentColor 35%);
 }
 
 .contributors li:nth-child(3n + 2) .initial {
@@ -1274,19 +1256,10 @@ onBeforeUnmount(() => {
   color: color-mix(in srgb, rgb(var(--v-theme-warning)), currentColor 45%);
 }
 
-.resource-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .resource-link {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   max-width: 100%;
-  padding: 8px 12px;
-  border-radius: var(--astrbot-radius-control);
+  padding: var(--astrbot-space-2) var(--astrbot-space-3);
   background: var(--soft-bg);
   font-size: 0.875rem;
 }
@@ -1294,10 +1267,6 @@ onBeforeUnmount(() => {
 .resource-host {
   font-size: 0.8125rem;
   color: var(--muted);
-  margin-inline-start: auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   min-width: 0;
 }
 
@@ -1306,7 +1275,7 @@ a.contributor:hover,
 .email:hover,
 .command-cell__toggle:hover,
 .resource-link:hover {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .resource-link:hover {
@@ -1322,8 +1291,8 @@ a.contributor:hover,
 .handler-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: var(--astrbot-space-3);
+  padding: var(--astrbot-space-3-5) var(--astrbot-space-4);
 }
 
 .handler-list:not(.handler-list--compact) .handler-row + .handler-row {
@@ -1331,18 +1300,14 @@ a.contributor:hover,
 }
 
 .handler-name {
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   min-width: 0;
   flex: 0 0 min(32%, 300px);
   padding-inline-start: min(var(--indent, 0px), 14%);
 }
 
 .command-cell__toggle {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  text-align: start;
+  gap: var(--astrbot-space-1-5);
   color: inherit;
 }
 
@@ -1352,16 +1317,15 @@ a.contributor:hover,
 }
 
 .handler-meta {
-  display: inline-block;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   font-size: 0.8125rem;
   padding: 2px 7px;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   background: rgba(var(--v-theme-primary), 0.09);
   color: color-mix(
     in srgb,
-    rgb(var(--v-theme-primary)),
-    rgb(var(--v-theme-on-surface)) 35%
+    var(--astrbot-color-primary),
+    var(--astrbot-color-on-surface) 35%
   );
 }
 
@@ -1372,7 +1336,7 @@ a.contributor:hover,
 .handler-list--compact {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
 }
 
 .handler-list--compact .handler-row {
@@ -1398,8 +1362,8 @@ a.contributor:hover,
 @container (max-width: 760px) {
   .plugin-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px 12px;
-    padding: 16px;
+    gap: var(--astrbot-space-4) var(--astrbot-space-3);
+    padding: var(--astrbot-space-4);
   }
 
   .fact-platforms {
@@ -1410,7 +1374,7 @@ a.contributor:hover,
 @container (max-width: 550px) {
   .handler-row {
     flex-wrap: wrap;
-    gap: 6px 12px;
+    gap: var(--astrbot-space-1-5) var(--astrbot-space-3);
   }
 
   .handler-name {
@@ -1438,12 +1402,12 @@ a.contributor:hover,
 
 @media (max-width: 700px) {
   .plugin-detail-page {
-    padding-left: 16px;
-    padding-right: 16px;
+    padding-left: var(--astrbot-space-4);
+    padding-right: var(--astrbot-space-4);
   }
 
   .plugin-summary {
-    gap: 12px;
+    gap: var(--astrbot-space-3);
   }
 
   .plugin-summary__icon {
@@ -1457,7 +1421,7 @@ a.contributor:hover,
 
   .detail-tabs .detail-tab {
     font-size: 0.875rem;
-    padding-inline: 8px;
+    padding-inline: var(--astrbot-space-2);
   }
 }
 </style>

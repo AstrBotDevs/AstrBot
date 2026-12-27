@@ -120,12 +120,7 @@
                   />
                 </template>
               </v-text-field>
-              <v-progress-linear
-                v-if="loading"
-                indeterminate
-                color="primary"
-                class="mt-2"
-              />
+              <LoadingState v-if="loading && !suggestions.length" />
               <v-alert
                 v-if="failed"
                 type="warning"
@@ -247,6 +242,7 @@
 </template>
 
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, ref, watch } from "vue";
 import { conversationApi, sessionApi } from "@/api/v1";
 import { useI18n } from "@/i18n/composables";
@@ -406,7 +402,7 @@ function confirmSelection() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .sender-selection {
   border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
 }

@@ -298,7 +298,7 @@ onMounted(() => {
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .settings-tab {
   animation: fadeIn 0.3s ease;
 }

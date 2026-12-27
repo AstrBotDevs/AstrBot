@@ -118,11 +118,11 @@ const getTypeInfo = (type: string): TypeInfo => {
   </v-dialog>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 code {
   background-color: rgba(var(--v-theme-primary), 0.1);
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-1-5);
+  border-radius: var(--astrbot-radius-xs);
   font-size: 0.9em;
 }
 </style>

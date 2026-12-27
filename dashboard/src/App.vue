@@ -8,7 +8,7 @@
   <v-snackbar v-if="toastStore.current" :key="toastStore.current.id" v-model="snackbarShow" :color="toastStore.current.color"
     :timeout="toastStore.current.timeout" :multi-line="toastStore.current.multiLine"
     :location="toastStore.current.location" close-on-back>
-    <div class="app-snackbar-message">
+    <div class="app-snackbar-message d-flex align-center">
       <v-icon v-if="toastIcon" :icon="toastIcon" size="24" />
       <span>{{ toastStore.current.message }}</span>
     </div>
@@ -107,3 +107,14 @@ onBeforeUnmount(() => {
   }
 })
 </script>
+
+<style lang="scss" scoped>
+.app-snackbar-message {
+  gap: var(--astrbot-space-3-5);
+
+  .v-icon {
+    flex: 0 0 auto;
+    opacity: 0.95;
+  }
+}
+</style>

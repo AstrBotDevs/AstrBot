@@ -1,0 +1,5 @@
+// The panel and its teleported header resolve their own sidebar offsets.
+$width: min(
+  var(--astrbot-workbench-preferred-width, var(--astrbot-workbench-default-width)),
+  max(320px, calc(100vw - var(--astrbot-chat-sidebar-width, 0px) - 326px))
+);

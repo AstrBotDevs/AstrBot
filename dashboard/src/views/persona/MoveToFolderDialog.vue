@@ -11,7 +11,7 @@
                 </p>
 
                 <!-- 文件夹选择树 -->
-                <div class="folder-select-tree">
+                <div class="folder-select-tree overflow-y-auto rounded-md">
                     <v-list density="compact" nav class="tree-list">
                         <!-- 根目录选项 -->
                         <v-list-item :active="selectedFolderId === null" @click="selectFolder(null)" rounded="lg"
@@ -30,9 +30,7 @@
                         </template>
 
                         <!-- 加载状态 -->
-                        <div v-if="treeLoading" class="text-center pa-4">
-                            <v-progress-circular indeterminate size="24" />
-                        </div>
+                        <LoadingState v-if="treeLoading" />
                     </v-list>
                 </div>
             </v-card-text>
@@ -50,6 +48,7 @@
 </template>
 
 <script lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { defineComponent, type PropType } from 'vue';
 import { useModuleI18n } from '@/i18n/composables';
 import { usePersonaStore } from '@/stores/personaStore';
@@ -74,6 +73,7 @@ interface FolderItem {
 export default defineComponent({
     name: 'MoveToFolderDialog',
     components: {
+        LoadingState,
         MoveTargetNode
     },
     props: {
@@ -187,15 +187,13 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .folder-select-tree {
     max-height: 400px;
-    overflow-y: auto;
     border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-    border-radius: 8px;
 }
 
 .tree-list {
-    padding: 8px;
+    padding: var(--astrbot-space-2);
 }
 </style>

@@ -1,8 +1,8 @@
 <template>
-    <div class="pypi-mirror">
-        <div class="pypi-mirror__header">
-            <h5 class="pypi-mirror__title">{{ tm('network.pypiMirror.label') }}</h5>
-            <v-btn class="pypi-mirror__test-button" size="x-small" variant="tonal"
+    <div class="pypi-mirror w-100">
+        <div class="d-flex flex-wrap align-center ga-2">
+            <h5 class="pypi-mirror__title ma-0">{{ tm('network.pypiMirror.label') }}</h5>
+            <v-btn class="flex-0-0" size="x-small" variant="tonal"
                 :loading="testing" @click="onTestClick">
                 {{ tm('network.pypiMirror.testConnection') }}
                 <v-tooltip activator="parent" location="top" max-width="360">
@@ -16,7 +16,7 @@
             @update:model-value="onSelectionChange">
             <v-radio color="success" v-for="mirror in mirrors" :key="mirror.key" :value="mirror.key">
                 <template v-slot:label>
-                    <div class="pypi-mirror__option-label">
+                    <div class="pypi-mirror__option-label d-flex flex-wrap align-center">
                         <span class="pypi-mirror__name">{{ tm(`network.pypiMirror.presets.${mirror.key}`) }}</span>
                         <span class="pypi-mirror__url">{{ mirror.url }}</span>
                         <v-progress-circular v-if="testingKeys[mirror.key]" indeterminate size="14" width="2"
@@ -33,7 +33,7 @@
             </v-radio>
             <v-radio color="primary" value="custom">
                 <template v-slot:label>
-                    <div class="pypi-mirror__option-label">
+                    <div class="pypi-mirror__option-label d-flex flex-wrap align-center">
                         <span class="pypi-mirror__name">{{ tm('network.pypiMirror.custom') }}</span>
                         <v-text-field class="pypi-mirror__custom-input" density="compact" :model-value="customUrl"
                             variant="outlined" :placeholder="tm('network.pypiMirror.customPlaceholder')"
@@ -288,28 +288,15 @@ export default {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .pypi-mirror {
-    width: 100%;
     min-width: 0;
 }
 
-.pypi-mirror__header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-}
-
-.pypi-mirror__test-button {
-    flex: 0 0 auto;
-}
-
 .pypi-mirror__title {
-    margin: 0;
-    color: rgb(var(--v-theme-on-surface));
+    color: var(--astrbot-color-on-surface);
     font-size: 0.88rem;
-    font-weight: 700;
+    font-weight: var(--astrbot-weight-bold);
     line-height: 1.4;
 }
 
@@ -321,16 +308,13 @@ export default {
 }
 
 .pypi-mirror__option-label {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
     min-width: 0;
     max-width: 100%;
 }
 
 .pypi-mirror__name {
-    font-weight: 600;
+    font-weight: var(--astrbot-weight-semibold);
 }
 
 .pypi-mirror__url {

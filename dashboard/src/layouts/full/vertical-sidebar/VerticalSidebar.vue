@@ -9,7 +9,7 @@ import NavItem from './NavItem.vue';
 import { usePluginSidebarItems } from '@/composables/usePluginSidebarItems';
 import { useDisplay } from 'vuetify';
 import { ArrowLeft, ChevronDown, ChevronRight, MessageCircle, PanelLeft, Settings } from '@lucide/vue';
-import ChatUILogo from '@/components/chat/ChatUILogo.vue';
+import AstrBotLogo from '@/components/shared/AstrBotLogo.vue';
 import { useCommonStore } from '@/stores/common';
 import { resolveModeRoute } from '@/router/chatNavigation';
 
@@ -233,19 +233,23 @@ function toggleSidebar() {
     class="leftSidebar"
     :class="{ 'sidebar-page-navigation': customizer.chatNavigationInSidebar, 'navigation-rail': isRailSidebar, 'chat-navigation-rail': isChatNavigation }"
   >
-    <div class="sidebar-container">
-      <div class="dashboard-sidebar-brand" :class="{ collapsed: isRailSidebar }" data-tauri-drag-region>
-        <div class="dashboard-sidebar-brand-title Outfit">
+    <div class="sidebar-container d-flex flex-column h-100">
+      <div
+        class="dashboard-sidebar-brand d-flex flex-shrink-0 align-center position-relative overflow-hidden"
+        :class="{ collapsed: isRailSidebar }"
+        data-tauri-drag-region
+      >
+        <div class="dashboard-sidebar-brand-title Outfit d-flex align-center ga-2 flex-shrink-0">
           <button
-            class="dashboard-sidebar-logo-button"
+            class="dashboard-sidebar-logo-button pa-0"
             type="button"
             :disabled="!isRailSidebar"
             :aria-label="t(isChatNavigation ? 'core.navigation.backToNavigation' : 'core.navigation.expandSidebar')"
             @click.stop="toggleSidebar"
           >
-            <ChatUILogo class="dashboard-sidebar-brand-logo" />
+            <AstrBotLogo class="dashboard-sidebar-brand-logo" />
           </button>
-          <span class="dashboard-sidebar-brand-copy">
+          <span class="dashboard-sidebar-brand-copy d-inline-flex align-baseline">
             <span class="dashboard-sidebar-brand-name">AstrBot</span>
           </span>
         </div>
@@ -264,7 +268,7 @@ function toggleSidebar() {
         </v-btn>
       </div>
 
-      <v-list :class="['dashboard-sidebar-list', 'listitem', 'flex-grow-1', { 'hidden-scrollbar': isRailSidebar }]" v-model:opened="openedItems" :open-strategy="'multiple'">
+      <v-list :class="['dashboard-sidebar-list', 'flex-grow-1', { 'hidden-scrollbar': isRailSidebar }]" v-model:opened="openedItems" :open-strategy="'multiple'">
         <v-list-item
           v-if="customizer.chatNavigationInSidebar"
           class="dashboard-nav-item sidebar-chat-entry"
@@ -291,12 +295,12 @@ function toggleSidebar() {
             v-if="item.header"
             :inert="isRailSidebar || undefined"
             :aria-hidden="isRailSidebar"
-            class="sidebar-group-header"
+            class="sidebar-group-header d-flex flex-shrink-0 align-center justify-space-between overflow-hidden text-uppercase"
             :class="{ 'sidebar-group-header--toggle': item.collapsible }"
             @click="item.collapsible && toggleGroup(item.header)"
           >
             <span>{{ t(item.header) }}</span>
-            <span class="sidebar-group-header-actions">
+            <span class="d-inline-flex align-center ga-1">
               <v-tooltip
                 v-if="item.groupToggle"
                 location="right"
@@ -320,12 +324,12 @@ function toggleSidebar() {
               <ChevronRight
                 v-if="item.collapsible && collapsedGroups.includes(item.header)"
                 :size="14"
-                class="sidebar-group-header-chevron"
+                class="flex-0-0"
               />
               <ChevronDown
                 v-else-if="item.collapsible"
                 :size="14"
-                class="sidebar-group-header-chevron"
+                class="flex-0-0"
               />
             </span>
           </div>
@@ -340,10 +344,14 @@ function toggleSidebar() {
           />
         </template>
       </v-list>
-      <div class="sidebar-footer" :inert="isChatNavigation || undefined" :aria-hidden="isChatNavigation">
+      <div
+        class="sidebar-footer d-flex flex-column flex-0-0 align-stretch text-left"
+        :inert="isChatNavigation || undefined"
+        :aria-hidden="isChatNavigation"
+      >
         <v-btn class="sidebar-footer-btn" :class="{ 'sidebar-footer-icon-btn': isRailSidebar }"
           variant="text" to="/settings" :aria-label="t('core.navigation.settings')">
-          <Settings :size="20" class="sidebar-footer-lucide-icon" />
+          <Settings :size="20" class="sidebar-footer-lucide-icon flex-0-0" />
           <span class="sidebar-footer-label">{{ t('core.navigation.settings') }}</span>
           <v-tooltip
             v-if="isRailSidebar"
@@ -354,22 +362,29 @@ function toggleSidebar() {
             content-class="sidebar-rail-tooltip"
           />
         </v-btn>
-        <div v-if="botVersion" class="sidebar-footer-version">{{ botVersion }}</div>
+        <div v-if="botVersion" class="sidebar-footer-version text-left text-no-wrap">{{ botVersion }}</div>
       </div>
     </div>
   </v-navigation-drawer>
   
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 /* Match the shell's dynamic viewport sizing so the drawer's bottom (last nav entries
    and the Settings footer) stays above the mobile browsers' toolbar area. */
 .leftSidebar {
   top: 0 !important;
   height: 100dvh !important;
-  border-right: 0 !important;
-  background: var(--astrbot-chrome-bg, rgb(var(--v-theme-surface))) !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  background: var(--astrbot-chrome-bg, var(--astrbot-color-surface)) !important;
   user-select: none;
+}
+
+@media (min-width: 1170px) {
+  .mini-sidebar .leftSidebar:hover {
+    box-shadow: var(--astrbot-panel-shadow) !important;
+  }
 }
 
 .leftSidebar :deep(.v-navigation-drawer__content) {
@@ -379,30 +394,26 @@ function toggleSidebar() {
 }
 
 .sidebar-chat-entry :deep(.v-list-item-title) {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .sidebar-page-navigation .dashboard-sidebar-list {
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
 }
 
 .sidebar-group-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 10px 8px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-2-5) var(--astrbot-space-2);
   color: rgba(var(--v-theme-on-surface), 0.45);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-xs);
+  font-weight: var(--astrbot-weight-semibold);
   letter-spacing: 0.08em;
   line-height: 16px;
-  text-transform: uppercase;
   user-select: none;
 }
 
 .sidebar-group-header:first-child {
-  padding-top: 4px;
+  padding-top: var(--astrbot-space-1);
 }
 
 .sidebar-group-header--toggle {
@@ -413,22 +424,12 @@ function toggleSidebar() {
   color: rgba(var(--v-theme-on-surface), 0.7);
 }
 
-.sidebar-group-header-chevron {
-  flex: 0 0 auto;
-}
-
-.sidebar-group-header-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .sidebar-group-header-icon {
   display: grid;
   place-items: center;
-  padding: 2px;
+  padding: var(--astrbot-space-0-5);
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--astrbot-radius-xs);
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -442,18 +443,12 @@ function toggleSidebar() {
 }
 
 .sidebar-group-header-icon--active {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
   opacity: 1;
 }
 
-.sidebar-container {
-  display: flex;
-  height: 100%;
-  flex-direction: column;
-}
-
 /* The header draws across the whole width, above the full-height sidebar. */
-:global(.leftSidebar .sidebar-container) {
+.leftSidebar .sidebar-container {
   /* Seat the brand's top edge at the content area's top edge, fully below the toolbar. */
   padding-top: calc(var(--astrbot-toolbar-height, 42px) - 10px);
   box-sizing: border-box;
@@ -461,40 +456,38 @@ function toggleSidebar() {
 
 /* Off macOS the sidebar owns the top-left corner, so the brand sits in the toolbar
    band itself instead of clearing it. */
-:global(html:not([data-astrbot-desktop-platform='macos']) .leftSidebar .sidebar-container) {
-  padding-top: 4px;
+html:not([data-astrbot-desktop-platform='macos']) .leftSidebar .sidebar-container {
+  padding-top: var(--astrbot-space-1);
 }
 
-:global(html:not([data-astrbot-desktop-platform='macos']) .leftSidebar .dashboard-sidebar-brand) {
+html:not([data-astrbot-desktop-platform='macos']) .leftSidebar .dashboard-sidebar-brand {
   min-height: var(--astrbot-toolbar-height, 42px);
 }
 
 /* The shared tint is painted behind the sidebar; avoid stacking another layer. */
-:global(html[data-astrbot-desktop-platform='macos'] .leftSidebar) {
+html[data-astrbot-desktop-platform='macos'] .leftSidebar {
   background: transparent !important;
 }
 
 /* A temporary (mobile) drawer floats above the page, so the vibrancy
    transparency would let content bleed through; keep it opaque instead. */
-:global(html[data-astrbot-desktop-platform='macos'] .leftSidebar.v-navigation-drawer--temporary) {
-  background: var(--astrbot-chrome-bg, rgb(var(--v-theme-surface))) !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16) !important;
+html[data-astrbot-desktop-platform='macos'] .leftSidebar.v-navigation-drawer--temporary {
+  background: var(--astrbot-chrome-bg, var(--astrbot-color-surface)) !important;
+  box-shadow: var(--astrbot-drawer-shadow) !important;
   z-index: 1007 !important;
 }
 
 /* Off macOS the sidebar is opaque and owns the top-left corner: it must paint
    above the header's left zone so the brand stays visible in the toolbar band. */
-:global(html:not([data-astrbot-desktop-platform='macos']) .leftSidebar) {
+html:not([data-astrbot-desktop-platform='macos']) .leftSidebar {
   z-index: 1007 !important;
 }
 
 .dashboard-sidebar-brand {
-  display: flex;
   min-height: 50px;
-  align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 0 16px 2px 24px;
+  gap: var(--astrbot-space-2-5);
+  padding: 0 var(--astrbot-space-4) var(--astrbot-space-0-5) var(--astrbot-space-6);
 }
 
 /* Force the brand onto its own compositing layer: on the macOS vibrancy window
@@ -506,15 +499,12 @@ function toggleSidebar() {
 .dashboard-sidebar-brand.collapsed {
   width: 56px;
   justify-content: center;
-  padding: 0 0 2px;
+  padding: 0 0 var(--astrbot-space-0-5);
 }
 
 .dashboard-sidebar-brand-title {
-  display: flex;
   min-width: 0;
-  align-items: center;
-  gap: 8px;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   line-height: 1.05;
 }
 
@@ -526,14 +516,12 @@ function toggleSidebar() {
 }
 
 .dashboard-sidebar-brand-copy {
-  display: inline-flex;
   min-width: 0;
-  align-items: baseline;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
 }
 
 .dashboard-sidebar-brand-name {
-  font-size: 18px;
+  font-size: var(--astrbot-font-size-xl);
   font-weight: 800;
 }
 
@@ -563,7 +551,7 @@ function toggleSidebar() {
 
 .leftSidebar :deep(.dashboard-nav-item) {
   min-height: 36px !important;
-  margin-bottom: 2px !important;
+  margin-bottom: var(--astrbot-space-0-5) !important;
   padding-inline-start: calc(10px + var(--indent-padding) / 2) !important;
   border-radius: var(--astrbot-radius-navigation) !important;
   color: rgba(var(--v-theme-on-surface), 0.76) !important;
@@ -571,12 +559,23 @@ function toggleSidebar() {
 
 .leftSidebar :deep(.dashboard-nav-item:hover) {
   background: rgba(var(--v-theme-on-surface), 0.05) !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
+  color: var(--astrbot-color-on-surface) !important;
 }
 
 .leftSidebar :deep(.dashboard-nav-item.v-list-item--active) {
   background: rgba(var(--v-theme-primary), 0.08) !important;
-  color: rgb(var(--v-theme-primary)) !important;
+  color: var(--astrbot-color-primary) !important;
+}
+
+.v-theme--PurpleThemeDark .leftSidebar :deep(.dashboard-nav-item) {
+  &:hover,
+  &.v-list-item--active {
+    &,
+    .v-list-item-title,
+    .v-icon {
+      color: var(--astrbot-color-primary) !important;
+    }
+  }
 }
 
 /* Expandable group headers stay un-highlighted even while the group is open. */
@@ -589,7 +588,7 @@ function toggleSidebar() {
   min-width: 0;
   width: 20px;
   justify-content: center;
-  margin-inline-end: 12px;
+  margin-inline-end: var(--astrbot-space-3);
 }
 
 .leftSidebar :deep(.dashboard-nav-item .v-list-item__spacer) {
@@ -597,21 +596,17 @@ function toggleSidebar() {
 }
 
 .sidebar-footer {
-  display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
-  align-items: stretch;
+  background: inherit;
+  font-size: var(--astrbot-font-size-md);
   padding: 8px 16px 14px !important;
 }
 
 .sidebar-footer-version {
-  margin-top: 2px;
-  padding-inline: 10px;
-  text-align: left;
+  margin-top: var(--astrbot-space-0-5);
+  padding-inline: var(--astrbot-space-2-5);
   color: rgba(var(--v-theme-on-surface), 0.46);
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
+  font-size: var(--astrbot-font-size-xs);
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .sidebar-footer-btn {
@@ -620,36 +615,35 @@ function toggleSidebar() {
   min-height: 36px !important;
   justify-content: flex-start !important;
   gap: 0;
-  padding-inline: 10px !important;
+  padding-inline: var(--astrbot-space-2-5) !important;
   border-radius: var(--astrbot-radius-navigation) !important;
   color: rgba(var(--v-theme-on-surface), 0.76);
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--astrbot-font-size-body);
+  font-weight: var(--astrbot-weight-medium);
   letter-spacing: 0;
-  margin-bottom: 0 !important;
+  margin-bottom: var(--astrbot-space-2) !important;
   text-transform: none;
 }
 
 .sidebar-footer-btn:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08) !important;
-  color: rgb(var(--v-theme-on-surface));
+  background: var(--astrbot-color-active) !important;
+  color: var(--astrbot-color-on-surface);
 }
 
 /* Match the navigation items with a primary-colored active background and label. */
 .sidebar-footer-btn.v-btn--active {
   background: rgba(var(--v-theme-primary), 0.09) !important;
-  color: rgb(var(--v-theme-primary)) !important;
+  color: var(--astrbot-color-primary) !important;
 }
 
 /* Icon-to-label spacing matches the nav items above (10px); the v-btn grid
    gap stays 0 so the gear lines up with the nav icons. */
 .sidebar-footer-btn :deep(.v-btn__content) {
   justify-content: flex-start;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .sidebar-footer-lucide-icon {
-  flex: 0 0 auto;
   stroke-width: 2;
 }
 
@@ -662,30 +656,23 @@ function toggleSidebar() {
 .dashboard-sidebar-list, .sidebar-footer, .dashboard-sidebar-brand {
   transition: padding var(--navigation-motion), opacity 140ms ease, visibility 140ms;
 }
-.dashboard-sidebar-brand {
-  position: relative;
-  flex-shrink: 0;
-  overflow: hidden;
-}
 .dashboard-sidebar-brand.collapsed {
   width: auto;
   justify-content: space-between;
   padding: 0 16px 2px 17px;
 }
-.dashboard-sidebar-brand-title { flex-shrink: 0; }
 .dashboard-sidebar-logo-button {
   display: grid;
   place-items: center;
   border: 0;
   background: transparent;
   color: inherit;
-  padding: 0;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   cursor: pointer;
 }
 .dashboard-sidebar-logo-button:disabled { cursor: default; }
 .dashboard-sidebar-logo-button:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 4px;
 }
 .dashboard-sidebar-brand-toggle { position: absolute; right: 16px; }
@@ -705,8 +692,6 @@ function toggleSidebar() {
 .leftSidebar :deep(.dashboard-nav-item .v-list-item__prepend) { flex-shrink: 0; }
 .sidebar-group-header {
   height: 40px;
-  flex-shrink: 0;
-  overflow: hidden;
   white-space: nowrap;
   transition: height var(--navigation-motion), padding var(--navigation-motion), opacity 120ms ease;
 }
@@ -719,7 +704,7 @@ function toggleSidebar() {
 .is-back .sidebar-chat-symbol { opacity: 0; transform: translateX(-8px); }
 .is-back .sidebar-back-symbol { opacity: 1; transform: translateX(0); }
 .navigation-rail .dashboard-sidebar-list { padding: 2px 10px 12px !important; }
-.navigation-rail :deep(.dashboard-nav-item) { padding-inline: 8px !important; }
+.navigation-rail :deep(.dashboard-nav-item) { padding-inline: var(--astrbot-space-2) !important; }
 .navigation-rail .dashboard-sidebar-brand-copy,
 .navigation-rail .dashboard-sidebar-brand-toggle,
 .navigation-rail .sidebar-footer-label,
@@ -739,7 +724,7 @@ function toggleSidebar() {
   pointer-events: none;
 }
 .navigation-rail .sidebar-footer { padding: 8px 10px 14px !important; }
-.navigation-rail .sidebar-footer-btn { padding-inline: 8px !important; }
+.navigation-rail .sidebar-footer-btn { padding-inline: var(--astrbot-space-2) !important; }
 .sidebar-footer-btn { overflow: hidden; transition: padding var(--navigation-motion); }
 .sidebar-footer-btn :deep(.v-btn__content) { width: 100%; }
 .chat-navigation-rail .sidebar-footer {
@@ -757,11 +742,14 @@ html[data-astrbot-desktop-platform] .chat-navigation-rail::after {
   inset-block: var(--astrbot-toolbar-height, 42px) 0;
   inset-inline-end: 0;
   inline-size: 1px;
-  background: rgba(var(--v-theme-on-surface), 0.08);
+  background: var(--astrbot-color-active);
   pointer-events: none;
 }
 :global(.sidebar-rail-tooltip) { box-shadow: none !important; }
 @media (prefers-reduced-motion: reduce) {
-  .leftSidebar, .leftSidebar *, .leftSidebar :deep(*) { transition: none !important; }
+  .leftSidebar,
+  .leftSidebar :deep(*) {
+    transition: none !important;
+  }
 }
 </style>

@@ -1,24 +1,34 @@
-//
-// Light Buttons
-//
-
 .v-btn {
+  text-transform: capitalize;
+  letter-spacing: $btn-letter-spacing;
+  border-radius: var(--astrbot-radius-control);
+
   &.bg-lightsecondary {
     &:hover,
     &:active,
     &:focus {
-      background-color: rgb(var(--v-theme-secondary)) !important;
+      background-color: var(--astrbot-color-secondary) !important;
       color: $white !important;
     }
   }
 }
 
-.v-btn {
-  text-transform: capitalize;
-  letter-spacing: $btn-letter-spacing;
-  border-radius: var(--astrbot-radius-control);
-}
 .v-btn--icon.v-btn--density-default {
-  width: calc(var(--v-btn-height) + 6px);
-  height: calc(var(--v-btn-height) + 6px);
+  width: calc(var(--v-btn-height) + var(--astrbot-space-1-5));
+  height: calc(var(--v-btn-height) + var(--astrbot-space-1-5));
+}
+
+@media (max-width: 600px) {
+  .v-btn-toggle {
+    margin-right: var(--astrbot-space-2);
+
+    .v-btn {
+      font-size: 0.75rem;
+      padding: 0 var(--astrbot-space-2);
+    }
+
+    .v-icon {
+      font-size: var(--astrbot-font-size-lg);
+    }
+  }
 }

@@ -1,7 +1,7 @@
 <template>
   <div class="document-detail-page">
     <!-- 页面头部 -->
-    <div class="page-header">
+    <div class="page-header d-flex align-start mb-8">
       <v-btn
         icon="mdi-arrow-left"
         variant="text"
@@ -14,9 +14,7 @@
     </div>
 
     <!-- 加载状态 -->
-    <div v-if="loading" class="loading-container">
-      <v-progress-circular indeterminate color="primary" size="64" />
-    </div>
+    <LoadingState v-if="loading" class="loading-container" />
 
     <div v-else-if="loadError" class="loading-container">
       <v-icon size="72" color="error">mdi-alert-circle-outline</v-icon>
@@ -34,7 +32,7 @@
         <v-card-text>
           <v-row>
             <v-col cols="12" md="3">
-              <div class="info-item">
+              <div class="info-item d-flex align-start">
                 <v-icon start>mdi-label</v-icon>
                 <div>
                   <div class="text-caption text-medium-emphasis">{{ t('info.name') }}</div>
@@ -43,7 +41,7 @@
               </div>
             </v-col>
             <v-col cols="12" md="2">
-              <div class="info-item">
+              <div class="info-item d-flex align-start">
                 <v-icon start :color="getFileColor(document.file_type)">
                   {{ getFileIcon(document.file_type) }}
                 </v-icon>
@@ -54,7 +52,7 @@
               </div>
             </v-col>
             <v-col cols="12" md="2">
-              <div class="info-item">
+              <div class="info-item d-flex align-start">
                 <v-icon start>mdi-file-chart</v-icon>
                 <div>
                   <div class="text-caption text-medium-emphasis">{{ t('info.size') }}</div>
@@ -63,7 +61,7 @@
               </div>
             </v-col>
             <v-col cols="12" md="2">
-              <div class="info-item">
+              <div class="info-item d-flex align-start">
                 <v-icon start>mdi-text-box</v-icon>
                 <div>
                   <div class="text-caption text-medium-emphasis">{{ t('info.chunkCount') }}</div>
@@ -72,7 +70,7 @@
               </div>
             </v-col>
             <v-col cols="12" md="3">
-              <div class="info-item">
+              <div class="info-item d-flex align-start">
                 <v-icon start>mdi-calendar</v-icon>
                 <div>
                   <div class="text-caption text-medium-emphasis">{{ t('info.createdAt') }}</div>
@@ -115,12 +113,20 @@
           </v-alert>
           <v-data-table
             v-else
+            class="position-relative"
             :headers="headers"
             :items="filteredChunks"
             :loading="loadingChunks"
             :items-per-page="pageSize"
             hide-default-footer
           >
+            <template #loader />
+            <template v-if="!filteredChunks.length" #loading>
+              <LoadingState />
+            </template>
+            <template v-else #top>
+              <LoadingState v-if="loadingChunks" variant="overlay" />
+            </template>
             <template #item.chunk_index="{ item }">
               <v-chip size="small" variant="tonal" color="primary">
                 #{{ item.chunk_index + 1 }}
@@ -128,7 +134,7 @@
             </template>
 
             <template #item.content="{ item }">
-              <div class="chunk-content-preview">
+              <div class="chunk-content-preview text-truncate">
                 {{ item.content }}
               </div>
             </template>
@@ -171,7 +177,7 @@
             <div class="text-caption text-medium-emphasis">
               {{ t('chunks.showing') }} {{ (page - 1) * pageSize + 1 }} - {{ Math.min(page * pageSize, totalChunks) }} / {{ totalChunks }}
             </div>
-            <div class="d-flex align-center gap-2">
+            <div class="d-flex align-center ga-2">
               <v-select
                 v-model="pageSize"
                 :items="[10, 25, 50, 100]"
@@ -229,7 +235,7 @@
           </v-list>
 
           <div class="text-caption text-medium-emphasis mb-2">{{ t('view.content') }}</div>
-          <div class="chunk-content-view">
+          <div class="chunk-content-view rounded-md text-pre-wrap">
             {{ selectedChunk?.content }}
           </div>
         </v-card-text>
@@ -250,6 +256,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { knowledgeApi } from '@/api/v1'
@@ -448,16 +455,16 @@ onMounted(() => {
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .document-detail-page {
-  padding: 24px;
+  padding: var(--astrbot-space-6);
   max-width: 1040px;
   margin: 0 auto;
   animation: fadeIn 0.3s ease;
 }
 
 .document-detail-page :deep(.v-card--variant-outlined) {
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
 }
 
 @keyframes fadeIn {
@@ -472,10 +479,7 @@ onMounted(() => {
 }
 
 .page-header {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  margin-bottom: 32px;
+  gap: var(--astrbot-space-4);
 }
 
 .header-content {
@@ -506,38 +510,27 @@ onMounted(() => {
 }
 
 .info-item {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
+  gap: var(--astrbot-space-3);
 }
 
 .chunk-content-preview {
   max-width: 400px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-size: 0.875rem;
   line-height: 1.5;
 }
 
 .chunk-content-view {
-  padding: 16px;
+  padding: var(--astrbot-space-4);
   background: rgba(var(--v-theme-surface-variant), 0.3);
-  border-radius: 8px;
-  white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.6;
   font-family: 'Consolas', 'Monaco', monospace;
 }
 
-.gap-2 {
-  gap: 8px;
-}
-
 /* 响应式设计 */
 @media (max-width: 768px) {
   .document-detail-page {
-    padding: 16px;
+    padding: var(--astrbot-space-4);
   }
 }
 </style>

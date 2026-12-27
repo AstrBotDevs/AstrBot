@@ -1,10 +1,10 @@
 <template>
-  <div class="logo-container">
-    <div class="logo-content">
-      <div class="logo-image">
+  <div class="logo-container d-flex justify-start align-center w-100">
+    <div class="logo-content d-flex align-start overflow-visible">
+      <div class="logo-image d-flex justify-center align-center">
         <img width="80" src="/favicon.svg" alt="AstrBot Logo">
       </div>
-      <div class="logo-text">
+      <div class="logo-text d-flex flex-column align-start">
         <h2 
           v-html="formatTitle(title || t('core.header.logoTitle'))"
         ></h2>
@@ -38,28 +38,15 @@ const formatTitle = (title: string) => {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .logo-container {
-  display: flex;
-  justify-content: flex-start;
-  align-items: center;
-  width: 100%;
-  margin-bottom: 10px;
+  margin-bottom: var(--astrbot-space-2-5);
 }
 
 .logo-content {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  padding: 10px 0;
+  gap: var(--astrbot-space-4);
+  padding: var(--astrbot-space-2-5) 0;
   max-width: 100%;
-  overflow: visible;
-}
-
-.logo-image {
-  display: flex;
-  justify-content: center;
-  align-items: center;
 }
 
 .logo-image img {
@@ -67,18 +54,15 @@ const formatTitle = (title: string) => {
 }
 
 .logo-text {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
   min-width: 0;
   flex: 1;
 }
 
 .logo-text h2 {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   margin: 0;
   font-size: 1.8rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   letter-spacing: 0.5px;
   white-space: nowrap;
   min-width: fit-content;
@@ -93,7 +77,7 @@ const formatTitle = (title: string) => {
 
 .logo-text h4 {
   color: rgba(var(--v-theme-on-surface), 0.72);
-  margin: 4px 0 0 0;
+  margin: var(--astrbot-space-1) 0 0 0;
   font-size: 1rem;
   font-weight: 400;
   letter-spacing: 0.3px;
@@ -103,7 +87,7 @@ const formatTitle = (title: string) => {
 /* 响应式处理 */
 @media (max-width: 520px) {
   .logo-content {
-    gap: 8px;
+    gap: var(--astrbot-space-2);
   }
   
   .logo-text h2 {

@@ -99,7 +99,7 @@ async function submitRecoveryStage() {
 </script>
 
 <template>
-  <div class="mt-4 login-form">
+  <div class="mt-4 auth-form">
     <AuthStageAccount
       v-if="stage === 'account'"
       :username="username"
@@ -140,89 +140,10 @@ async function submitRecoveryStage() {
   </div>
 </template>
 
-<style lang="scss">
-.login-form {
-  .v-text-field .v-field--active input {
-    font-weight: 500;
-  }
+<style lang="scss" scoped>
+@use "./authForm";
 
-  .input-field,
-  .pwd-input {
-    .v-field__field {
-      padding-top: 5px;
-      padding-bottom: 5px;
-    }
-
-    .v-field__outline {
-      opacity: 0.7;
-    }
-
-    &:hover .v-field__outline {
-      opacity: 0.9;
-    }
-
-    .v-field--focused .v-field__outline {
-      opacity: 1;
-    }
-
-    .v-field__prepend-inner {
-      padding-right: 8px;
-      opacity: 0.7;
-    }
-  }
-
-  .pwd-input {
-    position: relative;
-
-    .v-input__append {
-      position: absolute;
-      right: 10px;
-      top: 50%;
-      transform: translateY(-50%);
-      opacity: 0.7;
-
-      &:hover {
-        opacity: 1;
-      }
-    }
-  }
-
-  .login-btn {
-    margin-top: 12px;
-    height: 48px;
-    transition: all 0.3s ease;
-    letter-spacing: 0.5px;
-    border-radius: 8px !important;
-
-    &:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 5px 15px rgba(94, 53, 177, 0.2) !important;
-    }
-
-    .login-btn-text {
-      font-size: 1.05rem;
-      font-weight: 500;
-    }
-  }
-
-  .error-container {
-    .v-alert {
-      border-left-width: 4px !important;
-    }
-  }
-
-  .account-stage-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 6px 0 4px;
-  }
-
-  .account-stage-user {
-    font-size: 0.95rem;
-    font-weight: 600;
-    color: rgba(var(--v-theme-on-surface), 0.85);
-  }
-
+.auth-form :deep(.v-text-field .v-field--active input) {
+  font-weight: var(--astrbot-weight-medium);
 }
 </style>

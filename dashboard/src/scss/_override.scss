@@ -23,18 +23,18 @@ html {
 
   .v-snackbar__wrapper {
     min-height: 52px;
-    border-radius: 8px !important;
+    border-radius: var(--astrbot-radius-md) !important;
     box-shadow: 0 10px 24px rgba(16, 24, 40, 0.16) !important;
   }
 
   .v-snackbar__content {
-    padding: 14px 18px;
+    padding: var(--astrbot-space-3-5) var(--astrbot-space-4-5);
     line-height: 1.35;
-    font-weight: 600;
+    font-weight: var(--astrbot-weight-semibold);
   }
 
   .v-snackbar__actions {
-    margin-inline-end: 6px;
+    margin-inline-end: var(--astrbot-space-1-5);
   }
 
   .v-snackbar__actions .v-btn {
@@ -47,42 +47,9 @@ html {
   }
 }
 
-.app-snackbar-message {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-
-  .v-icon {
-    flex: 0 0 auto;
-    opacity: 0.95;
-  }
-}
-
-.customizer-btn .icon {
-  animation: progress-circular-rotate 1.4s linear infinite;
-  transform-origin: center center;
-  transition: all 0.2s ease-in-out;
-}
-
-.no-spacer {
-  .v-list-item__spacer {
-    display: none !important;
-  }
-}
-
-@keyframes progress-circular-rotate {
-  100% {
-    transform: rotate(270deg);
-  }
-}
-
 pre, code, .markdown pre, .markdown code, .release-notes pre, .release-notes code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, "Roboto Mono", "Helvetica Neue", monospace;
+  font-family: var(--astrbot-font-mono);
   color: var(--astrbot-code-color);
-}
-
-:root {
-  --astrbot-menu-shadow: 0 12px 28px rgba(0, 0, 0, 0.08);
 }
 
 .v-overlay.v-menu {
@@ -106,7 +73,6 @@ pre, code, .markdown pre, .markdown code, .release-notes pre, .release-notes cod
 // Material dialog containers use extra-large corners; action buttons use full corners.
 .v-dialog {
   --astrbot-dialog-radius: var(--astrbot-radius-dialog);
-  --astrbot-dialog-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
 
   > .v-overlay__content {
     > .v-card,
@@ -119,7 +85,7 @@ pre, code, .markdown pre, .markdown code, .release-notes pre, .release-notes cod
 
       > .v-card-title,
       > .v-card-item {
-        padding-top: 24px !important;
+        padding-top: var(--astrbot-space-6) !important;
       }
 
       > .v-card-title,
@@ -127,15 +93,13 @@ pre, code, .markdown pre, .markdown code, .release-notes pre, .release-notes cod
         font-weight: 400 !important;
       }
 
-      > .v-card-actions,
-      > .project-dialog-actions {
-        padding: 16px 24px 24px !important;
+      > .v-card-actions {
+        padding: var(--astrbot-space-4) var(--astrbot-space-6) var(--astrbot-space-6) !important;
       }
     }
   }
 
-  .v-card-actions .v-btn,
-  .dialog-action {
+  .v-card-actions .v-btn {
     border-radius: var(--astrbot-radius-pill) !important;
   }
 }
@@ -147,9 +111,6 @@ pre, code, .markdown pre, .markdown code, .release-notes pre, .release-notes cod
 
 // Dark mode global overrides
 .v-theme--PurpleThemeDark {
-  // Override code text color for dark mode
-  --astrbot-code-color: rgb(var(--v-theme-on-surface-variant));
-
   // Soften flat primary buttons for dark mode
   .v-btn--variant-flat.bg-primary {
     background-color: rgba(var(--v-theme-primary), 0.85) !important;
@@ -168,18 +129,8 @@ pre, code, .markdown pre, .markdown code, .release-notes pre, .release-notes cod
 
   // Ensure dialog/card surfaces use the dark surface color
   .v-overlay__content > .v-card {
-    background-color: rgb(var(--v-theme-surface)) !important;
+    background-color: var(--astrbot-color-surface) !important;
   }
-
-  // Links inside markdown - slightly muted
-  .markdown-content a,
-  .markstream-vue a {
-    color: rgb(var(--v-theme-primary));
-  }
-}
-
-.v-theme--PurpleThemeDark .provider-icon--monochrome {
-  filter: brightness(0) invert(1);
 }
 
 // Preserve the two-tone cat details when adapting the logo to dark surfaces.

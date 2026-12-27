@@ -1,11 +1,11 @@
 <template>
-  <div class="d-flex align-center justify-space-between" style="gap: 8px;">
-    <div style="flex: 1; min-width: 0; overflow: hidden;">
+  <div class="d-flex align-center justify-space-between ga-2">
+    <div class="overflow-hidden" style="flex: 1; min-width: 0">
       <span v-if="!modelValue || (Array.isArray(modelValue) && modelValue.length === 0)" 
-            style="color: rgb(var(--v-theme-primaryText));">
+            class="text-primaryText">
         {{ tm('knowledgeBaseSelector.notSelected') }}
       </span>
-      <div v-else class="d-flex flex-wrap gap-1">
+      <div v-else class="d-flex flex-wrap ga-1">
         <v-chip 
           v-for="name in modelValue" 
           :key="name" 
@@ -15,11 +15,11 @@
           closable
           @click:close="removeKnowledgeBase(name)"
           style="max-width: 100%;">
-          <span class="text-truncate" style="max-width: 200px;">{{ name }}</span>
+          <span class="d-inline-block text-truncate" style="max-width: 200px;">{{ name }}</span>
         </v-chip>
       </div>
     </div>
-    <v-btn size="small" color="primary" variant="tonal" @click="openDialog" style="flex-shrink: 0;">
+    <v-btn size="small" color="primary" variant="tonal" @click="openDialog" class="flex-shrink-0">
       {{ buttonText || tm('knowledgeBaseSelector.buttonText') }}
     </v-btn>
   </div>
@@ -31,8 +31,8 @@
         {{ tm('knowledgeBaseSelector.dialogTitle') }}
       </v-card-title>
       
-      <v-card-text class="pa-0" style="max-height: 400px; overflow-y: auto;">
-        <v-progress-linear v-if="loading" indeterminate color="primary"></v-progress-linear>
+      <v-card-text class="pa-0 overflow-y-auto" style="max-height: 400px">
+        <LoadingState v-if="loading" />
         
         <!-- 知识库列表 -->
         <v-list v-if="!loading" density="compact">
@@ -46,7 +46,7 @@
             rounded="md"
             class="ma-1">
             <template v-slot:prepend>
-              <span class="emoji-icon" aria-hidden="true">{{ kb.emoji || '📚' }}</span>
+              <span class="emoji-icon d-flex align-center justify-center" aria-hidden="true">{{ kb.emoji || '📚' }}</span>
             </template>
             <v-list-item-title>{{ kb.kb_name }}</v-list-item-title>
             <v-list-item-subtitle>
@@ -68,7 +68,7 @@
           <!-- 当没有知识库时显示创建提示 -->
           <div v-if="knowledgeBaseList.length === 0" class="text-center py-8">
             <v-icon size="64" color="grey-lighten-1">mdi-database-off</v-icon>
-            <p class="text-grey mt-4 mb-4">{{ tm('knowledgeBaseSelector.noKnowledgeBases') }}</p>
+            <p class="text-medium-emphasis mt-4 mb-4">{{ tm('knowledgeBaseSelector.noKnowledgeBases') }}</p>
             <v-btn color="primary" variant="tonal" @click="goToKnowledgeBasePage">
               {{ tm('knowledgeBaseSelector.createKnowledgeBase') }}
             </v-btn>
@@ -77,7 +77,7 @@
       </v-card-text>
       
       <v-card-actions class="pa-4">
-        <div v-if="selectedKnowledgeBases.length > 0" class="text-caption text-grey">
+        <div v-if="selectedKnowledgeBases.length > 0" class="text-caption text-medium-emphasis">
           {{ tm('knowledgeBaseSelector.selectedCount', { count: selectedKnowledgeBases.length }) }}
         </div>
         <v-spacer></v-spacer>
@@ -94,6 +94,7 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { ref, watch } from 'vue'
 import { knowledgeApi } from '@/api/v1'
 import { useRouter } from 'vue-router'
@@ -201,7 +202,7 @@ function goToKnowledgeBasePage() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .v-list-item {
   transition: all 0.2s ease;
 }
@@ -216,21 +217,8 @@ function goToKnowledgeBasePage() {
 
 .emoji-icon {
   font-size: 20px;
-  margin-right: 8px;
+  margin-right: var(--astrbot-space-2);
   min-width: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
-.gap-1 {
-  gap: 4px;
-}
-
-.text-truncate {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  display: inline-block;
-}
 </style>

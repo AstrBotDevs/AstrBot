@@ -5,29 +5,29 @@
     :class="{ 'is-dark': isDark }"
     :style="panelStyle"
   >
-    <div class="command-suggestion-list">
+    <div class="command-suggestion-list overflow-y-auto">
       <div
         v-for="(cmd, index) in filteredCommands"
         :key="`${cmd.handler_full_name}:${cmd.effective_command}`"
-        class="command-suggestion-item"
+        class="command-suggestion-item rounded-md cursor-pointer"
         :class="{ active: index === selectedIndex }"
         @click="handleSelect(index)"
         @mouseenter="handleMouseEnter(index)"
         @mousemove="handleMouseMove"
         @mouseleave="handleMouseLeave"
       >
-        <div class="command-suggestion-main">
-          <span class="command-name">{{ cmd.effective_command }}</span>
-          <span v-if="cmd.plugin_display_name" class="command-plugin">
+        <div class="d-flex align-center justify-space-between ga-2">
+          <span class="command-name text-truncate">{{ cmd.effective_command }}</span>
+          <span v-if="cmd.plugin_display_name" class="command-plugin flex-shrink-0 rounded-sm">
             {{ cmd.plugin_display_name }}
           </span>
         </div>
-        <div v-if="cmd.description" class="command-description">
+        <div v-if="cmd.description" class="command-description text-truncate">
           {{ cmd.description }}
         </div>
       </div>
     </div>
-    <div class="command-suggestion-hint">
+    <div class="command-suggestion-hint d-flex ga-3 flex-shrink-0">
       <span>↑↓ {{ tm("commandSuggestion.navigate") }}</span>
       <span>Enter {{ tm("commandSuggestion.select") }}</span>
       <span>Esc {{ tm("commandSuggestion.close") }}</span>
@@ -149,11 +149,11 @@ function handleMouseLeave() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .command-suggestion-panel {
   background: #ffffff;
   border: 1px solid #e0e0e0;
-  border-radius: 12px;
+  border-radius: var(--astrbot-radius-lg);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
   max-height: 280px;
   width: 320px;
@@ -169,15 +169,12 @@ function handleMouseLeave() {
 }
 
 .command-suggestion-list {
-  overflow-y: auto;
   flex: 1;
-  padding: 4px;
+  padding: var(--astrbot-space-1);
 }
 
 .command-suggestion-item {
-  padding: 8px 12px;
-  border-radius: 8px;
-  cursor: pointer;
+  padding: var(--astrbot-space-2) var(--astrbot-space-3);
   transition: background-color 0.15s ease;
 }
 
@@ -191,31 +188,19 @@ function handleMouseLeave() {
   background-color: rgba(255, 255, 255, 0.08);
 }
 
-.command-suggestion-main {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .command-name {
   font-family: "Fira Code", "Consolas", monospace;
-  font-size: 13px;
-  font-weight: 600;
-  color: rgb(var(--v-theme-primary));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-semibold);
+  color: var(--astrbot-color-primary);
 }
 
 .command-plugin {
-  font-size: 11px;
+  font-size: var(--astrbot-font-size-xs);
   color: #888;
   background: rgba(0, 0, 0, 0.05);
   padding: 1px 6px;
-  border-radius: 4px;
   white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .is-dark .command-plugin {
@@ -224,12 +209,9 @@ function handleMouseLeave() {
 }
 
 .command-description {
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   color: #666;
-  margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin-top: var(--astrbot-space-0-5);
 }
 
 .is-dark .command-description {
@@ -237,13 +219,10 @@ function handleMouseLeave() {
 }
 
 .command-suggestion-hint {
-  display: flex;
-  gap: 12px;
-  padding: 6px 12px;
+  padding: var(--astrbot-space-1-5) var(--astrbot-space-3);
   border-top: 1px solid #f0f0f0;
-  font-size: 11px;
+  font-size: var(--astrbot-font-size-xs);
   color: #aaa;
-  flex-shrink: 0;
 }
 
 .is-dark .command-suggestion-hint {
@@ -254,18 +233,15 @@ function handleMouseLeave() {
 .command-suggestion-hint span {
   white-space: nowrap;
 }
-</style>
 
-<!-- 非 scoped 样式：tooltip 通过 Teleport 渲染到 body，scoped 无法生效 -->
-<style>
 .command-tooltip {
   max-width: 360px;
-  padding: 8px 12px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-3);
   background: #ffffff;
   border: 1px solid #e0e0e0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   color: #333;
   line-height: 1.5;
   word-break: break-word;

@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import axios from "axios";
 import { computed, inject, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 import { useTheme } from "vuetify";
@@ -672,13 +673,13 @@ watch(
 </script>
 
 <template>
-  <div class="plugin-view-page">
-    <div v-if="loading" class="plugin-view-state">
-      <v-progress-circular indeterminate color="primary" />
+  <div class="plugin-view-page d-flex flex-column h-100">
+    <div v-if="loading" class="plugin-view-state d-flex flex-column align-center justify-center">
+      <LoadingState />
       <span>{{ tm("status.loading") }}</span>
     </div>
 
-    <div v-else-if="errorMessage" class="plugin-view-state">
+    <div v-else-if="errorMessage" class="plugin-view-state d-flex align-center justify-center">
       <v-alert type="error" variant="tonal" class="ma-6">
         {{ errorMessage }}
       </v-alert>
@@ -688,7 +689,7 @@ watch(
       v-else
       ref="iframeRef"
       :src="iframeSrc"
-      class="plugin-view-frame"
+      class="plugin-view-frame w-100"
       :title="localizedPageTitle"
       :style="{ colorScheme: themeParam }"
       referrerpolicy="no-referrer"
@@ -698,16 +699,12 @@ watch(
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-view-page {
-  height: 100%;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
 }
 
 .plugin-view-frame {
-  width: 100%;
   flex: 1;
   border: 0;
   background: transparent;
@@ -715,9 +712,6 @@ watch(
 
 .plugin-view-state {
   flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
+  gap: var(--astrbot-space-3);
 }
 </style>

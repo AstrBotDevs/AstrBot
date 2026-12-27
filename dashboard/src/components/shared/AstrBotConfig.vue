@@ -268,7 +268,7 @@ function toggleSection() {
     v-if="showSectionHeader && iterable && metadata[metadataKey]?.type === 'object'"
   >
     <div
-      class="config-section-head"
+      class="config-section-head d-flex align-start"
       :class="{ 'config-section-head--foldable': isFoldable }"
       :role="isFoldable ? 'button' : undefined"
       :tabindex="isFoldable ? 0 : undefined"
@@ -278,7 +278,7 @@ function toggleSection() {
       @keydown.enter.prevent="toggleSection"
       @keydown.space.prevent="toggleSection"
     >
-      <v-icon v-if="isFoldable" size="18" class="config-section-head__chevron">
+      <v-icon v-if="isFoldable" size="18" class="config-section-head__chevron flex-shrink-0">
         {{ isSectionCollapsed ? 'mdi-chevron-right' : 'mdi-chevron-down' }}
       </v-icon>
       <div class="config-section-head__text">
@@ -419,7 +419,7 @@ function toggleSection() {
                 <span>{{ resolveConfigText(getItemPath(key), 'hint', getItemHint(key, metadata[metadataKey].items[key])) }}</span>
                 <a
                   v-if="fieldLinks[key]"
-                  class="property-link"
+                  class="property-link text-no-wrap"
                   :href="fieldLinks[key].href"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -529,22 +529,22 @@ function toggleSection() {
 
 
 
-<style scoped>
+<style lang="scss" scoped>
+@use "@/styles/config-fields" as config;
+
 .config-section {
-  margin-bottom: 12px;
+  margin-bottom: var(--astrbot-space-3);
   transition: margin-bottom 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .config-title {
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   font-size: 1rem;
-  color: var(--v-theme-primaryText);
+  color: var(--astrbot-color-text);
 }
 
 .config-section-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
 }
 
 /* The hover highlight is painted by a pseudo-element, so the header keeps its natural
@@ -566,7 +566,7 @@ function toggleSection() {
   /* The same block in both states: it starts at the container padding and ends a few px
      past it, which is the empty space above the first row of an expanded group. */
   inset: calc(-1 * var(--config-group-inset, 0px)) calc(-1 * var(--config-group-inset, 0px))
-    calc(-1 * (var(--config-group-inset, 0px) + 4px));
+    calc(-1 * (var(--config-group-inset, 0px) + var(--astrbot-space-1)));
   border-radius: var(--config-group-radius, 0px) var(--config-group-radius, 0px) 0 0;
   background-color: transparent;
   pointer-events: none;
@@ -589,14 +589,13 @@ function toggleSection() {
 }
 
 .config-section-head--foldable:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 2px;
 }
 
 .config-section-head__chevron {
-  margin-top: 4px;
-  color: var(--v-theme-secondaryText);
-  flex-shrink: 0;
+  margin-top: var(--astrbot-space-1);
+  color: var(--astrbot-color-text-secondary);
 }
 
 .config-section-head__text {
@@ -605,21 +604,19 @@ function toggleSection() {
 }
 
 .config-hint {
-  font-size: 0.75rem;
-  color: var(--v-theme-secondaryText);
-  margin-top: 2px;
+  @include config.hint;
 }
 
 .metadata-key, .property-key {
   color: rgba(var(--v-theme-on-surface), 0.45);
   font-size: 0.82em;
   font-weight: normal;
-  margin-left: 4px;
+  margin-left: var(--astrbot-space-1);
 }
 
 .important-hint {
   opacity: 1;
-  margin-right: 4px;
+  margin-right: var(--astrbot-space-1);
 }
 
 .object-config, .simple-config {
@@ -627,88 +624,53 @@ function toggleSection() {
 }
 
 .config-item {
-  margin-bottom: 2px;
+  margin-bottom: var(--astrbot-space-0-5);
 }
 
 .nested-object {
-  padding-left: 16px;
+  padding-left: var(--astrbot-space-4);
 }
 
 .nested-container {
   border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: 8px;
-  padding: 12px;
-  margin: 12px 0;
+  border-radius: var(--astrbot-radius-md);
+  padding: var(--config-group-inset);
+  margin: var(--astrbot-space-3) 0;
   background-color: rgba(0, 0, 0, 0.02);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--astrbot-shadow-sm);
   /* Publish the padding so nested fold headers can make their hover highlight reach
      the border, and clip that highlight to the rounded corners. */
-  --config-group-inset: 12px;
-  /* Inner radius: the 8px outer radius minus the 1px border. */
-  --config-group-radius: 7px;
+  --config-group-inset: var(--astrbot-space-3);
+  /* The inner radius excludes the border. */
+  --config-group-radius: calc(var(--astrbot-radius-md) - 1px);
   overflow: hidden;
 }
 
-
-
-
-
 .property-link {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   text-decoration: none;
-  white-space: nowrap;
 }
 
 .property-link:hover {
   text-decoration: underline;
 }
 
-
 .property-hint__content--linked {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   white-space: nowrap;
 }
-
-.type-indicator {
-  display: flex;
-  justify-content: center;
-}
-
 
 .config-field {
   margin-bottom: 0;
 }
 
-.editor-container {
-  position: relative;
-  display: flex;
-  width: 100%;
-}
-
-.editor-fullscreen-btn {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  z-index: 10;
-  background-color: rgba(0, 0, 0, 0.3);
-  border-radius: 4px;
-}
-
-.editor-fullscreen-btn:hover {
-  background-color: rgba(0, 0, 0, 0.5);
-}
-
 @media (max-width: 600px) {
   .nested-object {
-    padding-left: 8px;
-  }
-
-  .type-indicator {
-    padding: 4px;
+    padding-left: var(--astrbot-space-2);
   }
 }
 </style>

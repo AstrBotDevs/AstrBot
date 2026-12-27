@@ -37,7 +37,7 @@ function close() {
     @click:outside="close"
   >
     <v-card class="config-profile-drawer-card" elevation="12">
-      <div class="config-profile-drawer-header">
+      <div class="config-profile-drawer-header d-flex align-center justify-space-between">
         <div>
           <span class="config-profile-drawer-title">{{ tm('configProfileDrawer.title') }}</span>
         </div>
@@ -46,14 +46,14 @@ function close() {
         </v-btn>
       </div>
       <v-divider />
-      <div class="config-profile-drawer-content">
+      <div class="config-profile-drawer-content overflow-y-auto">
         <ConfigPage v-if="open && configId" :initial-config-id="configId" />
       </div>
     </v-card>
   </v-overlay>
 </template>
 
-<style>
+<style lang="scss" scoped>
 .config-profile-drawer-overlay {
   align-items: stretch;
   justify-content: flex-end;
@@ -64,25 +64,21 @@ function close() {
   width: clamp(320px, 60vw, 820px);
   height: calc(100vh - 32px);
   flex-direction: column;
-  margin: 16px;
+  margin: var(--astrbot-space-4);
 }
 
 .config-profile-drawer-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 8px 4px 20px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-2) var(--astrbot-space-1) var(--astrbot-space-5);
 }
 
 .config-profile-drawer-title {
-  font-size: 18px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-xl);
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 26px;
 }
 
 .config-profile-drawer-content {
   flex: 1;
-  overflow-y: auto;
-  padding: 16px 16px 24px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-4) var(--astrbot-space-6);
 }
 </style>

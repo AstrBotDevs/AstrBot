@@ -7,26 +7,34 @@
         :label="tm('form.personaLabel')"
         :placeholder="tm('form.inheritPersona')"
         :hint="tm('form.inheritPersona')"
-        :loading="loading"
+        :aria-busy="loading"
         variant="outlined"
         density="comfortable"
         hide-details="auto"
         persistent-hint
         clearable
-      />
+      >
+        <template v-if="loading" #append-inner>
+          <LoadingState variant="inline" />
+        </template>
+      </v-autocomplete>
       <v-autocomplete
         v-model="providerId"
         :items="providers"
         :label="tm('form.providerLabel')"
         :placeholder="tm('form.inheritProvider')"
         :hint="tm('form.inheritProvider')"
-        :loading="loading"
+        :aria-busy="loading"
         variant="outlined"
         density="comfortable"
         hide-details="auto"
         persistent-hint
         clearable
-      />
+      >
+        <template v-if="loading" #append-inner>
+          <LoadingState variant="inline" />
+        </template>
+      </v-autocomplete>
     </div>
     <p class="native-config-hint text-medium-emphasis">{{ tm('form.inheritSettings') }}</p>
     <v-alert v-if="error" type="error" variant="tonal" class="mt-3">{{ error }}</v-alert>
@@ -34,6 +42,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { computed, onMounted, ref } from 'vue';
 import { personaApi, providerApi } from '@/api/v1';
 import { useModuleI18n } from '@/i18n/composables';
@@ -76,8 +85,8 @@ onMounted(async () => {
 });
 </script>
 
-<style scoped>
-.native-config-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.native-config-hint { margin: 16px 0 0; font-size: .8125rem; line-height: 1.6; }
+<style lang="scss" scoped>
+.native-config-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--astrbot-space-4); }
+.native-config-hint { margin: var(--astrbot-space-4) 0 0; font-size: .8125rem; line-height: 1.6; }
 @media (max-width: 599px) { .native-config-fields { grid-template-columns: 1fr; } }
 </style>

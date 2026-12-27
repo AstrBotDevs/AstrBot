@@ -1,8 +1,8 @@
 <template>
-  <div class="base-move-target-node">
+  <div class="w-100">
     <button
       type="button"
-      class="folder-tree-row"
+      class="folder-tree-row d-flex align-center w-100 text-left"
       :class="{
         'folder-tree-row--active': selectedFolderId === folder.folder_id,
       }"
@@ -15,14 +15,14 @@
           {{ isExpanded ? "mdi-chevron-down" : "mdi-chevron-right" }}
         </v-icon>
       </span>
-      <v-icon size="17" class="folder-tree-icon">
+      <v-icon size="17" class="folder-tree-icon flex-0-0">
         {{
           isExpanded && hasChildren
             ? "mdi-folder-open-outline"
             : "mdi-folder-outline"
         }}
       </v-icon>
-      <span class="folder-tree-name">{{ folder.name }}</span>
+      <span class="folder-tree-name text-truncate">{{ folder.name }}</span>
     </button>
 
     <!-- 子文件夹 -->
@@ -91,25 +91,17 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
-.base-move-target-node {
-  width: 100%;
-}
-
+<style lang="scss" scoped>
 .folder-tree-row {
-  display: flex;
-  align-items: center;
-  width: 100%;
   height: 30px;
-  padding-right: 8px;
+  padding-right: var(--astrbot-space-2);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   background: transparent;
   color: inherit;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   cursor: pointer;
   font: inherit;
-  text-align: left;
 }
 
 .folder-tree-row:hover,
@@ -128,20 +120,16 @@ export default defineComponent({
   width: 16px;
   height: 18px;
   flex: 0 0 16px;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
 }
 
 .folder-tree-icon {
-  flex: 0 0 auto;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: var(--astrbot-color-subtle);
 }
 
 .folder-tree-name {
   min-width: 0;
   flex: 1;
-  overflow: hidden;
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--astrbot-font-size-md);
 }
 </style>

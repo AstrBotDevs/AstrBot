@@ -1,10 +1,10 @@
 <template>
-  <div class="html-genui-node" :class="{ 'is-dark': isDark, 'is-loading': isLoading }">
-    <div class="html-genui-header">
-      <div class="html-genui-title">{{ panelTitle }}</div>
-      <div class="html-genui-toggle" role="tablist" aria-label="HTML GenUI view">
+  <div class="html-genui-node w-100 overflow-hidden rounded-md" :class="{ 'is-dark': isDark, 'is-loading': isLoading }">
+    <div class="html-genui-header d-flex align-center justify-space-between ga-3">
+      <div class="html-genui-title text-truncate">{{ panelTitle }}</div>
+      <div class="html-genui-toggle d-inline-flex flex-0-0 overflow-hidden" role="tablist" aria-label="HTML GenUI view">
         <button
-          class="html-genui-toggle-button"
+          class="html-genui-toggle-button cursor-pointer"
           :class="{ active: viewMode === 'preview' }"
           type="button"
           role="tab"
@@ -14,7 +14,7 @@
           Preview
         </button>
         <button
-          class="html-genui-toggle-button"
+          class="html-genui-toggle-button cursor-pointer"
           :class="{ active: viewMode === 'source' }"
           type="button"
           role="tab"
@@ -28,13 +28,13 @@
 
     <iframe
       v-if="viewMode === 'preview'"
-      class="html-genui-frame"
+      class="html-genui-frame d-block w-100"
       :srcdoc="renderedSrcdoc"
       :sandbox="sandboxPolicy"
       title="Generated HTML UI preview"
       loading="lazy"
     ></iframe>
-    <pre v-else class="html-genui-source"><code>{{ htmlContent }}</code></pre>
+    <pre v-else class="html-genui-source overflow-auto ma-0 text-pre-wrap"><code>{{ htmlContent }}</code></pre>
   </div>
 </template>
 
@@ -169,14 +169,11 @@ function buildHeadExtras(dark: boolean) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .html-genui-node {
-  width: 100%;
-  margin: 12px 0;
-  overflow: hidden;
+  margin: var(--astrbot-space-3) 0;
   border: 1px solid rgba(128, 128, 128, 0.24);
-  border-radius: 8px;
-  background: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-surface);
 }
 
 .html-genui-node.is-dark {
@@ -184,33 +181,23 @@ function buildHeadExtras(dark: boolean) {
 }
 
 .html-genui-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   min-height: 42px;
-  padding: 8px 10px 8px 12px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-2-5) var(--astrbot-space-2) var(--astrbot-space-3);
   border-bottom: 1px solid rgba(128, 128, 128, 0.2);
   background: rgba(128, 128, 128, 0.04);
 }
 
 .html-genui-title {
   min-width: 0;
-  overflow: hidden;
   color: rgba(var(--v-theme-on-surface), 0.84);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-md);
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 1.3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .html-genui-toggle {
-  display: inline-flex;
-  flex: 0 0 auto;
-  overflow: hidden;
   border: 1px solid rgba(128, 128, 128, 0.22);
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   background: rgba(128, 128, 128, 0.06);
 }
 
@@ -218,13 +205,12 @@ function buildHeadExtras(dark: boolean) {
   min-width: 64px;
   border: 0;
   border-right: 1px solid rgba(128, 128, 128, 0.2);
-  padding: 4px 10px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-2-5);
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.68);
-  cursor: pointer;
   font: inherit;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-sm);
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 1.4;
 }
 
@@ -247,8 +233,6 @@ function buildHeadExtras(dark: boolean) {
 }
 
 .html-genui-frame {
-  display: block;
-  width: 100%;
   height: clamp(280px, 52vh, 620px);
   border: 0;
   background: #fff;
@@ -260,17 +244,14 @@ function buildHeadExtras(dark: boolean) {
 
 .html-genui-source {
   height: clamp(280px, 52vh, 620px);
-  margin: 0;
-  overflow: auto;
-  padding: 14px;
+  padding: var(--astrbot-space-3-5);
   background: rgba(var(--v-theme-on-surface), 0.035);
   color: rgba(var(--v-theme-on-surface), 0.86);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     "Liberation Mono", "Courier New", monospace;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 1.55;
   tab-size: 2;
-  white-space: pre-wrap;
   word-break: break-word;
 }
 </style>

@@ -1,7 +1,7 @@
 <template>
   <div class="reasoning-block" :class="{ 'reasoning-block--dark': isDark }">
     <button
-      class="reasoning-header process-toggle"
+      class="reasoning-header process-toggle d-flex align-center ga-2"
       :aria-expanded="isExpanded"
       type="button"
       @click="
@@ -9,20 +9,17 @@
         visited = true;
       "
     >
-      <span class="reasoning-title">
+      <span class="reasoning-title text-truncate">
         <ThinkingIndicator v-if="isStreaming && !hasNonReasoningContent">
           {{ reasoningTitle }}
         </ThinkingIndicator>
         <template v-else>{{ reasoningTitle }}</template>
       </span>
-      <ChevronRight
+      <ProcessChevron
         :size="20"
+        :expanded="isExpanded"
         :stroke-width="1.75"
-        aria-hidden="true"
-        class="reasoning-icon process-chevron"
-        :class="{
-          'is-expanded': isExpanded,
-        }"
+        class="align-self-center"
       />
     </button>
 
@@ -33,7 +30,7 @@
       :inert="isExpanded ? undefined : ''"
     >
       <div class="process-collapse-inner">
-        <div v-if="visited" class="reasoning-content">
+        <div v-if="visited" class="reasoning-content pa-0">
           <ReasoningTimeline
             :parts="renderParts"
             :reasoning="reasoning"
@@ -47,9 +44,8 @@
 </template>
 
 <script setup lang="ts">
-import "@/components/chat/message_list_comps/processCollapse.css";
 import { computed, ref, watch } from "vue";
-import { ChevronRight } from "@lucide/vue";
+import ProcessChevron from "./ProcessChevron.vue";
 import {
   reasoningActivityCounts,
   reasoningActivityTitle,
@@ -102,9 +98,11 @@ const reasoningTitle = computed(() =>
 );
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "./processCollapse";
+
 .reasoning-block {
-  margin: 6px 0;
+  margin: var(--astrbot-space-1-5) 0;
   max-width: 100%;
   color: rgba(var(--v-theme-on-surface), 0.7);
   font-size: inherit;
@@ -113,20 +111,10 @@ const reasoningTitle = computed(() =>
 
 .reasoning-header {
   width: fit-content;
-  max-width: 100%;
-  border: 0;
-  padding: 0;
-  background: transparent;
   color: inherit;
-  cursor: pointer;
   user-select: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font: inherit;
   font-size: 1rem;
   line-height: 1.7;
-  text-align: left;
 }
 
 @media (min-width: 761px) {
@@ -136,26 +124,12 @@ const reasoningTitle = computed(() =>
   }
 }
 
-.reasoning-header:hover {
-  color: rgba(var(--v-theme-on-surface), 0.88);
-}
-
-.reasoning-icon {
-  color: currentcolor;
-  flex-shrink: 0;
-  align-self: center;
-}
-
 .reasoning-title {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .reasoning-content {
-  margin-top: 6px;
-  padding: 0;
+  margin-top: var(--astrbot-space-1-5);
   color: rgba(var(--v-theme-on-surface), 0.72);
   font-style: normal;
 }

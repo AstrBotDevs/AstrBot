@@ -1,11 +1,11 @@
 <template>
   <div class="config-workspace">
-    <nav class="config-workspace__nav" :aria-label="tm('title')">
+    <nav class="config-workspace__nav d-flex" :aria-label="tm('title')">
       <button
         v-for="section in visibleSections"
         :key="section.key"
         type="button"
-        class="config-workspace__nav-item"
+        class="config-workspace__nav-item d-flex align-center position-relative rounded-control text-left"
         :class="{ 'config-workspace__nav-item--active': tab === section.key }"
         :aria-pressed="tab === section.key"
         @click="tab = section.key"
@@ -16,7 +16,7 @@
     </nav>
 
     <main
-      class="config-workspace__main config-form"
+      class="config-workspace__main config-form w-100"
       :class="{ 'config-workspace__main--readonly': readonly }"
     >
       <template v-for="section in visibleSections" :key="section.key">
@@ -32,7 +32,7 @@
           class="config-plugin-section"
         >
           <header class="config-standard-section__heading">
-            <h2 class="config-standard-section__title">
+            <h2 class="config-standard-section__title ma-0">
               {{ sharedTm('pluginSetSelector.title') }}
             </h2>
             <p class="config-plugin-section__subtitle">
@@ -57,7 +57,7 @@
           class="config-standard-section"
         >
           <header class="config-standard-section__heading">
-            <h2 class="config-standard-section__title">
+            <h2 class="config-standard-section__title ma-0">
               {{ tm(section.value.name) }}
             </h2>
           </header>
@@ -75,7 +75,7 @@
         </section>
       </template>
 
-      <div v-if="visibleSections.length === 0" class="config-workspace__empty">
+      <div v-if="visibleSections.length === 0" class="config-workspace__empty d-flex flex-column align-center">
         <v-icon size="34">mdi-magnify-close</v-icon>
         <span>{{ tm('search.noResult') }}</span>
       </div>
@@ -230,7 +230,9 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "@/styles/config-fields" as config;
+
 .config-workspace {
   --config-border: rgba(17, 24, 39, 0.13);
   --config-divider: rgba(17, 24, 39, 0.09);
@@ -245,22 +247,17 @@ export default {
 .config-workspace__nav {
   position: sticky;
   top: calc(var(--v-layout-top, 64px) + 52px);
-  display: flex;
   flex-direction: column;
   gap: 5px;
-  padding-top: 2px;
+  padding-top: var(--astrbot-space-0-5);
 }
 
 .config-workspace__nav-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   width: 100%;
   min-height: 34px;
   padding: 6px 9px 6px 12px;
   border: 0;
-  border-radius: var(--astrbot-radius-control);
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.64);
   cursor: pointer;
@@ -268,22 +265,20 @@ export default {
   font-size: 0.84rem;
   font-weight: 680;
   line-height: 1.25;
-  text-align: left;
 }
 
 .config-workspace__nav-item:hover {
   background: rgba(var(--v-theme-on-surface), 0.045);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .config-workspace__nav-item--active {
   background: rgba(var(--v-theme-on-surface), 0.07);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-weight: 760;
 }
 
 .config-workspace__main {
-  width: 100%;
   max-width: 680px;
   min-width: 0;
 }
@@ -294,20 +289,15 @@ export default {
 }
 
 .config-standard-section__heading {
-  margin-bottom: 22px;
+  margin-bottom: var(--astrbot-space-5-5);
 }
 
 .config-standard-section__title {
-  margin: 0;
-  color: rgb(var(--v-theme-on-surface));
-  font-size: 1.34rem;
-  font-weight: 780;
-  letter-spacing: 0;
-  line-height: 1.25;
+  @include config.section-title;
 }
 
 .config-plugin-section__subtitle {
-  margin: 6px 0 0;
+  margin: var(--astrbot-space-1-5) 0 0;
   color: rgba(var(--v-theme-on-surface), 0.6);
   font-size: 0.8rem;
   line-height: 1.45;
@@ -324,7 +314,7 @@ export default {
   overflow: hidden !important;
   border: 1px solid var(--config-border) !important;
   border-radius: var(--astrbot-radius-card) !important;
-  background: rgb(var(--v-theme-surface)) !important;
+  background: var(--astrbot-color-surface) !important;
   box-shadow: none !important;
 }
 
@@ -335,7 +325,7 @@ export default {
 
 .config-standard-section__groups :deep(.config-title),
 :deep(.config-product-groups .config-title) {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 1.04rem;
   font-weight: 760;
   line-height: 1.32;
@@ -358,12 +348,12 @@ export default {
 
 .config-standard-section__groups :deep(.config-hint a),
 :deep(.config-product-groups .config-hint a) {
-  color: rgb(var(--v-theme-primary)) !important;
+  color: var(--astrbot-color-primary) !important;
 }
 
 .config-standard-section__groups :deep(.collapsed-config-toggle-row),
 :deep(.config-product-groups .collapsed-config-toggle-row) {
-  padding: 12px 16px 14px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-4) var(--astrbot-space-3-5);
 }
 
 .config-standard-section__groups :deep(.collapsed-config-toggle),
@@ -372,39 +362,36 @@ export default {
 }
 
 .config-workspace__empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   padding: 64px 24px;
   color: rgba(var(--v-theme-on-surface), 0.54);
   font-size: 0.84rem;
 }
 
 .config-workspace__help {
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   color: rgba(var(--v-theme-on-surface), 0.56);
   font-size: 0.76rem;
   line-height: 1.5;
 }
 
 .config-workspace__help a {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
   text-decoration: none;
 }
 
 @media (max-width: 720px) {
   .config-workspace {
     grid-template-columns: 1fr;
-    gap: 22px;
+    gap: var(--astrbot-space-5-5);
   }
 
   .config-workspace__nav {
     position: static;
     flex-direction: row;
-    gap: 6px;
+    gap: var(--astrbot-space-1-5);
     overflow-x: auto;
-    padding-bottom: 2px;
+    padding-bottom: var(--astrbot-space-0-5);
   }
 
   .config-workspace__main {
@@ -415,9 +402,9 @@ export default {
     flex: 0 0 auto;
     width: auto;
     border: 1px solid var(--config-border);
-    background: rgb(var(--v-theme-surface));
+    background: var(--astrbot-color-surface);
   }
 }
 </style>
 
-<style scoped src="@/styles/config-form.css"></style>
+<style lang="scss" scoped src="@/styles/config-form.scss"></style>

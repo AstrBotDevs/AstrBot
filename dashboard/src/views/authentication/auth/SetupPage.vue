@@ -1,39 +1,19 @@
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import AuthSetup from '../authForms/AuthSetup.vue';
-import LanguageSwitcher from '@/components/shared/LanguageSwitcher.vue';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import AuthAppearanceControls from './AuthAppearanceControls.vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { useAuthStore } from '@/stores/auth';
 import { useRouter } from 'vue-router';
-import { useCustomizerStore } from '@/stores/customizer';
 import { useModuleI18n } from '@/i18n/composables';
-import { useTheme } from 'vuetify';
 import { authApi } from '@/api/v1';
 import { getPluginInstallReturnUrl } from '@/utils/pluginInstallLink.mjs';
 
 const router = useRouter();
 const ready = ref(false);
 const authStore = useAuthStore();
-const customizer = useCustomizerStore();
 const { tm: t } = useModuleI18n('features/auth');
-const theme = useTheme();
 let active = true;
-
-const themeOptions = [
-  { mode: 'light'  as const, icon: 'mdi-white-balance-sunny', labelKey: 'theme.light'  },
-  { mode: 'dark'   as const, icon: 'mdi-weather-night',       labelKey: 'theme.dark'   },
-  { mode: 'system' as const, icon: 'mdi-sync',                labelKey: 'theme.system' },
-] as const;
-
-function setThemeMode(mode: 'light' | 'dark' | 'system') {
-  customizer.SET_THEME_MODE(mode);
-  theme.global.name.value = customizer.uiTheme;
-}
-
-const currentThemeIcon = computed(() => {
-  if (customizer.themeMode === 'dark') return 'mdi-weather-night';
-  if (customizer.themeMode === 'system') return 'mdi-sync';
-  return 'mdi-white-balance-sunny';
-});
 
 onBeforeUnmount(() => {
   active = false;
@@ -61,68 +41,15 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="setup-page-container">
-    <v-progress-circular v-if="!ready" indeterminate color="primary" />
+  <div class="setup-page-container d-flex align-center justify-center w-100 position-relative">
+    <LoadingState v-if="!ready" />
     <v-card v-else class="setup-card" elevation="1">
       <v-card-title>
-        <div class="setup-header">
-          <div class="setup-brand">
+        <div class="setup-header d-flex align-start justify-space-between w-100">
+          <div class="setup-brand d-flex align-center">
             <img width="80" src="/favicon.svg" alt="AstrBot Logo">
           </div>
-          <div class="d-flex align-center gap-1 flex-shrink-0">
-            <LanguageSwitcher />
-            <v-divider vertical class="mx-1"
-              style="height: 24px !important; opacity: 0.9 !important; align-self: center !important; border-color: rgba(var(--v-theme-primary), 0.45) !important;"></v-divider>
-
-            <!-- 主题切换下拉菜单 -->
-            <v-menu
-              open-on-click
-              location="bottom center"
-              offset="6"
-            >
-              <template v-slot:activator="{ props: themeMenuProps }">
-                <v-btn
-                  v-bind="themeMenuProps"
-                  class="theme-toggle-btn"
-                  icon
-                  variant="text"
-                  size="small"
-                >
-                  <v-icon size="18" :color="'rgb(var(--v-theme-primary))'">
-                    {{ currentThemeIcon }}
-                  </v-icon>
-                  <v-tooltip activator="parent" location="top">
-                    {{ t('theme.title') }}
-                  </v-tooltip>
-                </v-btn>
-              </template>
-
-              <v-card
-                class="styled-menu-card"
-                style="min-width: 150px"
-                elevation="8"
-                rounded="lg"
-              >
-                <v-list density="compact" class="styled-menu-list pa-1">
-                  <v-list-item
-                    v-for="option in themeOptions"
-                    :key="option.mode"
-                    @click="setThemeMode(option.mode)"
-                    :class="{
-                      'styled-menu-item-active': customizer.themeMode === option.mode,
-                    }"
-                    class="styled-menu-item"
-                    rounded="md"
-                  >
-                    <template v-slot:prepend>
-                      <v-icon size="16" style="margin-right: 8px; opacity: 0.85;">{{ option.icon }}</v-icon>
-                    </template>
-                    <v-list-item-title>{{ t(option.labelKey) }}</v-list-item-title>
-                  </v-list-item>
-                </v-list>
-              </v-card>
-            </v-menu>
-          </div>
+          <AuthAppearanceControls class="flex-shrink-0" />
         </div>
         <h1 class="setup-title">{{ t('setup.title') }}</h1>
         <div class="setup-subtitle">{{ t('setup.subtitle') }}</div>
@@ -137,19 +64,14 @@ onMounted(async () => {
 <style lang="scss" scoped>
 .setup-page-container {
   background-color: rgb(var(--v-theme-containerBg));
-  position: relative;
-  width: 100%;
   min-height: 100dvh;
-  padding: 24px 16px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
+  padding: var(--astrbot-space-6) var(--astrbot-space-4);
 }
 
 .setup-card {
   width: 420px;
   max-width: 100%;
-  padding: 8px;
+  padding: var(--astrbot-space-2);
 }
 
 .setup-card .v-card-title {
@@ -157,16 +79,10 @@ onMounted(async () => {
 }
 
 .setup-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  width: 100%;
+  gap: var(--astrbot-space-4);
 }
 
 .setup-brand {
-  display: flex;
-  align-items: center;
   min-width: 0;
 }
 
@@ -175,17 +91,17 @@ onMounted(async () => {
 }
 
 .setup-title {
-  margin-top: 8px;
+  margin-top: var(--astrbot-space-2);
   color: rgba(var(--v-theme-on-surface), 0.92);
   font-size: 26px;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   line-height: 1.2;
 }
 
 .setup-subtitle {
-  margin-top: 6px;
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  font-size: 14px;
+  margin-top: var(--astrbot-space-1-5);
+  color: var(--astrbot-color-muted);
+  font-size: var(--astrbot-font-size-body);
   line-height: 1.35;
 }
 </style>

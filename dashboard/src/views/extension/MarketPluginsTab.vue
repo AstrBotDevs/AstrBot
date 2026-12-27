@@ -1,4 +1,5 @@
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import MarketPluginCard from "@/components/extension/MarketPluginCard.vue";
 import PluginSortControl from "@/components/extension/PluginSortControl.vue";
 import { computed, ref, watch } from "vue";
@@ -317,13 +318,6 @@ const openMarketPluginDetail = (plugin) => {
           v-bind="props"
           type="button"
           class="v-btn v-btn--elevated v-btn--icon v-theme--PurpleThemeDark bg-darkprimary v-btn--density-default v-btn--size-x-large v-btn--variant-elevated fab-button"
-          style="
-            position: fixed;
-            right: 52px;
-            bottom: 52px;
-            z-index: 10000;
-            border-radius: 16px;
-          "
           @click="openInstallDialog"
         >
           <span class="v-btn__overlay"></span>
@@ -340,9 +334,9 @@ const openMarketPluginDetail = (plugin) => {
     </v-tooltip>
 
     <div class="mt-4">
-      <div class="market-category-row">
+      <div class="market-category-row d-flex align-center">
         <div
-          class="market-category-chips"
+          class="market-category-chips d-flex align-center"
           :class="{ 'is-expanded': categoryChipsExpanded }"
         >
           <div
@@ -357,7 +351,7 @@ const openMarketPluginDetail = (plugin) => {
               v-for="item in marketCategoryItems"
               :key="item.value"
               type="button"
-              class="market-category-chip"
+              class="market-category-chip flex-0-0 rounded-pill cursor-pointer"
               :class="{ 'is-active': marketCategoryFilter === item.value }"
               :aria-pressed="marketCategoryFilter === item.value"
               @click="marketCategoryFilter = item.value"
@@ -371,7 +365,7 @@ const openMarketPluginDetail = (plugin) => {
             icon
             size="x-small"
             variant="text"
-            class="market-category-chips-toggle"
+            class="flex-0-0"
             aria-controls="market-category-filters"
             :aria-expanded="categoryChipsExpanded"
             :aria-label="
@@ -404,7 +398,8 @@ const openMarketPluginDetail = (plugin) => {
         </div>
       </div>
 
-      <v-row dense>
+      <LoadingState v-if="loading_ && !pluginMarketData.length" />
+      <v-row v-else dense>
         <v-col
           v-for="plugin in paginatedPlugins"
           :key="getMarketPluginKey(plugin)"
@@ -433,10 +428,7 @@ const openMarketPluginDetail = (plugin) => {
 
       <v-expand-transition>
         <div v-if="randomPlugins.length > 0">
-          <div
-            class="d-flex align-center mb-2 mt-4"
-            style="justify-content: space-between; flex-wrap: wrap; gap: 8px"
-          >
+          <div class="d-flex flex-wrap align-center justify-space-between ga-2 mt-4 mb-2">
             <h2>
               {{ tm("market.randomPlugins") }}
             </h2>
@@ -474,7 +466,14 @@ const openMarketPluginDetail = (plugin) => {
   </v-tab-item>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "@/styles/action-buttons" as actions;
+
+.fab-button {
+  @include actions.fab-position;
+  border-radius: var(--astrbot-radius-xl);
+}
+
 .plugin-view-tabs {
   background: transparent;
   flex: 0 0 auto;
@@ -485,7 +484,7 @@ const openMarketPluginDetail = (plugin) => {
   font-size: 1.25rem;
   font-weight: 650;
   min-width: 0;
-  padding: 0 10px;
+  padding: 0 var(--astrbot-space-2-5);
 }
 
 .plugin-view-tab:first-child {
@@ -503,7 +502,7 @@ const openMarketPluginDetail = (plugin) => {
 
 .market-header-row,
 .market-header-primary {
-  gap: 12px;
+  gap: var(--astrbot-space-3);
 }
 
 .market-header-primary {
@@ -521,10 +520,8 @@ const openMarketPluginDetail = (plugin) => {
 }
 
 .market-category-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: var(--astrbot-space-2);
+  margin-bottom: var(--astrbot-space-2-5);
 }
 
 .market-category-row-sort {
@@ -534,16 +531,14 @@ const openMarketPluginDetail = (plugin) => {
 
 .market-category-chips {
   flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   min-width: 0;
 }
 
 .market-category-chips-scroll {
   flex: 1 1 auto;
   display: flex;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   min-width: 0;
   overflow-x: auto;
   /* Pointer scrolling works through the wheel handler, so no scrollbar. */
@@ -567,15 +562,12 @@ const openMarketPluginDetail = (plugin) => {
 }
 
 .market-category-chip {
-  flex: 0 0 auto;
-  padding: 4px 12px;
+  padding: var(--astrbot-space-1) var(--astrbot-space-3);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
-  border-radius: 999px;
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.75);
   font-size: 0.8125rem;
   white-space: nowrap;
-  cursor: pointer;
 }
 
 .market-category-chip:hover {
@@ -583,24 +575,20 @@ const openMarketPluginDetail = (plugin) => {
 }
 
 .market-category-chip:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-on-surface));
+  outline: 2px solid var(--astrbot-color-on-surface);
   outline-offset: -2px;
 }
 
 .market-category-chip.is-active {
-  border-color: rgb(var(--v-theme-primary));
-  background: rgb(var(--v-theme-primary));
+  border-color: var(--astrbot-color-primary);
+  background: var(--astrbot-color-primary);
   color: rgb(var(--v-theme-on-primary));
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .market-category-chip-count {
-  margin-left: 2px;
+  margin-left: var(--astrbot-space-0-5);
   opacity: 0.7;
-}
-
-.market-category-chips-toggle {
-  flex: 0 0 auto;
 }
 
 @media (max-width: 700px) {
@@ -611,7 +599,7 @@ const openMarketPluginDetail = (plugin) => {
 
   .market-header-primary {
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--astrbot-space-2);
   }
 
   .market-search-field {
@@ -625,10 +613,8 @@ const openMarketPluginDetail = (plugin) => {
   /* Small screens: categories keep the first line to themselves and the sort
      control drops to a second line, keeping its natural width. */
   .market-category-row {
-    align-items: center;
     flex-wrap: wrap;
-    column-gap: 6px;
-    row-gap: 12px;
+    gap: var(--astrbot-space-3) var(--astrbot-space-1-5);
   }
 
   .market-category-chips {
@@ -646,7 +632,7 @@ const openMarketPluginDetail = (plugin) => {
 
   .plugin-view-tab {
     font-size: 1.125rem;
-    padding-inline: 8px;
+    padding-inline: var(--astrbot-space-2);
   }
 }
 </style>

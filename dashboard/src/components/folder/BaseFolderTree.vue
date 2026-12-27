@@ -1,5 +1,5 @@
 <template>
-  <div class="base-folder-tree">
+  <div class="d-flex flex-column h-100">
     <!-- 搜索框 -->
     <v-text-field
       v-if="folderTree.length > 0"
@@ -14,7 +14,7 @@
     />
 
     <!-- 根目录节点 -->
-    <div class="tree-list">
+    <div class="tree-list d-flex flex-column overflow-y-auto">
       <button
         type="button"
         @click="handleFolderClick(null)"
@@ -52,14 +52,12 @@
       </template>
 
       <!-- 加载状态 -->
-      <div v-if="treeLoading" class="text-center pa-4">
-        <v-progress-circular indeterminate size="24" />
-      </div>
+      <LoadingState v-if="treeLoading" />
 
       <!-- 空状态 -->
       <div
         v-if="!treeLoading && folderTree.length === 0"
-        class="empty-tree text-medium-emphasis"
+        class="empty-tree text-medium-emphasis text-left"
       >
         {{ labels.noFolders }}
       </div>
@@ -115,6 +113,7 @@
 </template>
 
 <script lang="ts">
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { defineComponent, type PropType } from "vue";
 import type { FolderTreeNode, ContextMenuEvent } from "./types";
 import BaseFolderTreeNode from "./BaseFolderTreeNode.vue";
@@ -162,6 +161,7 @@ const defaultLabels: DefaultLabels = {
 export default defineComponent({
   name: "BaseFolderTree",
   components: {
+    LoadingState,
     BaseFolderTreeNode,
   },
   props: {
@@ -301,20 +301,11 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
-.base-folder-tree {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
+<style lang="scss" scoped>
 .tree-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
   flex: 1;
-  overflow-y: auto;
-  padding: 2px 0;
+  padding: var(--astrbot-space-0-5) 0;
 }
 
 .root-item {
@@ -323,14 +314,14 @@ export default defineComponent({
   width: 100%;
   min-height: 32px;
   margin-bottom: 0;
-  padding: 0 8px;
+  padding: 0 var(--astrbot-space-2);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   background: transparent;
   color: inherit;
   cursor: pointer;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   text-align: left;
   transition: none;
 }
@@ -356,8 +347,7 @@ export default defineComponent({
 }
 
 .empty-tree {
-  padding: 12px 8px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-2);
   font-size: 0.78rem;
-  text-align: left;
 }
 </style>

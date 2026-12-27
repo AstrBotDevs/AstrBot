@@ -7,7 +7,7 @@ const { tm } = useModuleI18n("features/extension");
 </script>
 
 <template>
-  <div class="plugin-section-page">
+  <div class="plugin-section-page w-100">
     <div class="mb-4 pt-4 pb-4">
       <div class="d-flex flex-column" style="gap: 6px">
         <h2 class="text-h2 mb-0">{{ tm("tabs.installedMcpServers") }}</h2>
@@ -20,11 +20,10 @@ const { tm } = useModuleI18n("features/extension");
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .plugin-section-page {
   margin: 0 auto;
   max-width: 1200px;
-  padding: 0 12px;
-  width: 100%;
+  padding: 0 var(--astrbot-space-3);
 }
 </style>

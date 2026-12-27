@@ -1,7 +1,7 @@
 <template>
   <div class="dashboard-page subagent-page" :class="{ 'subagent-page--embedded': embedded }">
     <v-container fluid class="dashboard-shell pa-4 pa-md-6">
-      <header class="agent-header">
+      <header class="agent-header d-flex align-start ga-5">
         <div v-if="!embedded">
           <h1 class="dashboard-title">{{ tm('page.title') }}</h1>
           <p class="dashboard-subtitle">{{ tm('page.subtitle') }}</p>
@@ -11,17 +11,17 @@
           <v-btn variant="tonal" color="primary" prepend-icon="mdi-plus" :disabled="!runtimes.length" @click="openEditor()">{{ tm('actions.create') }}</v-btn>
         </div>
       </header>
-      <section>
-        <v-progress-linear v-if="loading" indeterminate color="primary" />
+      <section class="position-relative">
+        <LoadingState v-if="loading" :variant="agents.length ? 'overlay' : 'block'" />
         <v-alert v-if="loadError" type="error" variant="tonal" class="ma-4">{{ loadError }}</v-alert>
-        <div v-if="!loading && !agents.length" class="empty-state">
+        <div v-if="!loading && !agents.length" class="empty-state text-center">
           <v-icon size="48" color="primary">mdi-robot-outline</v-icon>
           <p class="text-medium-emphasis mt-3">{{ tm('section.empty') }}</p>
         </div>
         <div v-else class="agent-grid">
           <OutlinedActionListItem v-for="agent in agents" :key="agent.config_id" :title="agent.name" clickable @click="openEditor(agent)">
             <template #title-extra><v-chip size="x-small" variant="tonal" :color="runtimeAvailable(agent.runtime) ? 'primary' : 'warning'">{{ agent.runtime }}</v-chip></template>
-            <p class="agent-description text-body-2 text-medium-emphasis">{{ agent.description || tm('section.noDescription') }}</p>
+            <p class="agent-description text-body-2 text-medium-emphasis ma-0">{{ agent.description || tm('section.noDescription') }}</p>
             <div class="text-caption text-medium-emphasis mt-2">{{ summary(agent) }}</div>
             <div v-if="!runtimeAvailable(agent.runtime)" class="text-caption text-warning">{{ tm('status.unavailable') }}</div>
             <template #actions>
@@ -69,6 +69,7 @@
 </template>
 
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue';
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { agentConfigApi, type AgentConfig, type AgentConfigInput, type AgentRuntimeInfo } from '@/api/v1';
 import OutlinedActionListItem from '@/components/shared/OutlinedActionListItem.vue';
@@ -177,17 +178,17 @@ async function remove() {
 onMounted(load);
 </script>
 
-<style scoped>
-@import "@/styles/dashboard-shell.css";
+<style lang="scss" scoped>
+@use "@/styles/dashboard-shell";
 
 .subagent-page--embedded { min-height: auto; background: transparent; }
-.subagent-page--embedded .agent-header { justify-content: flex-end; margin-bottom: 16px; }
-.agent-editor-fields { display: grid; gap: 20px; }
+.subagent-page--embedded .agent-header { justify-content: flex-end; margin-bottom: var(--astrbot-space-4); }
+.agent-editor-fields { display: grid; gap: var(--astrbot-space-5); }
 .agent-editor { font-size: .875rem; }
-.agent-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; margin-bottom: 24px; }
-.agent-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.agent-description { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.empty-state { text-align: center; padding: 48px 20px; }
+.agent-header { justify-content: space-between; margin-bottom: var(--astrbot-space-6); }
+.agent-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--astrbot-space-3); }
+.agent-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.empty-state { padding: 48px 20px; }
 .json-editor :deep(textarea) { font-family: monospace; }
 @media (max-width: 959px) { .agent-grid { grid-template-columns: 1fr; } }
 @media (max-width: 599px) { .agent-header { flex-direction: column; } }

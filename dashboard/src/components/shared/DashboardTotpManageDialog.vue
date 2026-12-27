@@ -24,7 +24,7 @@
             alt="TOTP QR Code"
             :size="220"
           />
-          <div class="totp-current-secret-wrap mt-3">
+          <div class="totp-current-secret-wrap mt-3 rounded-md">
             <code class="totp-secret">{{ totpSecret }}</code>
           </div>
         </div>
@@ -80,7 +80,7 @@ const totpProvisioningUri = computed(() => {
 })
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .totp-dialog-subtitle {
   font-size: 0.9rem;
   color: rgba(var(--v-theme-on-surface), 0.68);
@@ -88,14 +88,13 @@ const totpProvisioningUri = computed(() => {
 
 .totp-current-secret-wrap {
   background: rgba(var(--v-theme-on-surface), 0.04);
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 8px;
-  padding: 10px;
+  border: 1px solid var(--astrbot-color-outline);
+  padding: var(--astrbot-space-2-5);
 }
 
 .totp-secret {
   word-break: break-all;
   font-size: 0.8rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 </style>

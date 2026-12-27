@@ -1,5 +1,5 @@
 <template>
-  <div class="umo-selector">
+  <div class="umo-selector w-100">
     <slot name="activator" :open="openDialog">
       <v-text-field
         :model-value="selectionText"
@@ -128,12 +128,7 @@
                     />
                   </template>
                 </v-text-field>
-                <v-progress-linear
-                  v-if="loading"
-                  indeterminate
-                  color="primary"
-                  class="mt-2"
-                />
+                <LoadingState v-if="loading && !filteredUmos.length" />
                 <v-alert
                   v-if="failed"
                   type="warning"
@@ -251,6 +246,7 @@
 </template>
 
 <script setup>
+import LoadingState from "@/components/shared/LoadingState.vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { conversationApi, sessionApi } from "@/api/v1";
 import { useI18n } from "@/i18n/composables";
@@ -461,10 +457,9 @@ function confirmSelection() {
 defineExpose({ openDialog });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .umo-selector {
   min-width: 0;
-  width: 100%;
 }
 
 .umo-selector-list {

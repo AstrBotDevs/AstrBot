@@ -1,7 +1,7 @@
 <template>
   <div v-if="!inline" v-bind="$attrs" class="d-flex align-center justify-space-between">
     <div>
-      <span v-if="!modelValue || Object.keys(modelValue).length === 0" style="color: rgb(var(--v-theme-primaryText));">
+      <span v-if="!modelValue || Object.keys(modelValue).length === 0" class="text-primaryText">
         {{ t('core.common.objectEditor.noItems') }}
       </span>
       <div v-else class="d-flex flex-wrap ga-2">
@@ -155,7 +155,7 @@
           <template v-if="fieldHint" #hint>{{ fieldHint }}</template>
           <div class="d-flex align-center justify-space-between">
             <div>
-              <span v-if="customKeys.length === 0" style="color: rgb(var(--v-theme-primaryText));">
+              <span v-if="customKeys.length === 0" class="text-primaryText">
                 {{ t('core.common.objectEditor.noItems') }}
               </span>
               <div v-else class="d-flex flex-wrap ga-2">
@@ -184,11 +184,11 @@
       </v-card-title>
 
       <v-form ref="dialogForm" @submit.prevent>
-        <v-card-text class="pa-4" style="max-height: 400px; overflow-y: auto;">
+        <v-card-text class="pa-4 overflow-y-auto" style="max-height: 400px">
           <!-- Template schema fields -->
           <div v-if="Object.keys(dialogTemplates).length" class="mt-4">
             <v-divider class="mb-3"></v-divider>
-            <div class="text-caption text-grey mb-2">{{ t('core.common.objectEditor.presets') }}</div>
+            <div class="text-caption text-medium-emphasis mb-2">{{ t('core.common.objectEditor.presets') }}</div>
             <div v-for="(template, templateKey) in dialogTemplates" :key="templateKey" class="template-field" :class="{ 'template-field-inactive': !isTemplateKeyAdded(templateKey) }">
               <ConfigFieldRow compact :label-columns="4">
                 <template #title>{{ getTemplateTitle(template, templateKey) }}</template>
@@ -261,7 +261,7 @@
 
           <!-- Regular key-value pairs (non-template) -->
           <div v-if="nonTemplatePairs.length > 0">
-            <div v-for="pair in nonTemplatePairs" :key="pair._id" class="key-value-pair">
+            <div v-for="pair in nonTemplatePairs" :key="pair._id" class="w-100">
               <ConfigFieldRow compact :label-columns="4">
                 <template #label>
                   <v-text-field
@@ -334,7 +334,7 @@
 
           <div v-if="localKeyValuePairs.length === 0 && Object.keys(dialogTemplates).length === 0" class="text-center py-8">
             <v-icon size="64" color="grey-lighten-1">mdi-code-json</v-icon>
-            <p class="text-grey mt-4">{{ t('core.common.objectEditor.noParams') }}</p>
+            <p class="text-medium-emphasis mt-4">{{ t('core.common.objectEditor.noParams') }}</p>
           </div>
         </v-card-text>
 
@@ -768,11 +768,7 @@ function resolveTemplateText(templateKey, attr, fallback) {
 }
 </script>
 
-<style scoped>
-.key-value-pair {
-  width: 100%;
-}
-
+<style lang="scss" scoped>
 .template-field {
   transition: opacity 0.2s;
 }
@@ -784,7 +780,7 @@ function resolveTemplateText(templateKey, attr, fallback) {
 .object-editor-value-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   width: 100%;
 }
 
@@ -802,15 +798,15 @@ function resolveTemplateText(templateKey, attr, fallback) {
 .object-editor-advanced > .object-editor-advanced__summary {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 12px 16px;
+  gap: var(--astrbot-space-1);
+  padding: var(--astrbot-space-3) var(--astrbot-space-4);
   border-radius: var(--astrbot-radius-control, 8px);
   cursor: pointer;
   list-style: none;
   font-size: 0.88rem;
-  font-weight: 700;
+  font-weight: var(--astrbot-weight-bold);
   line-height: 1.4;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   transition: background-color 0.2s ease;
 }
 
@@ -823,7 +819,7 @@ function resolveTemplateText(templateKey, attr, fallback) {
 }
 
 .object-editor-advanced > .object-editor-advanced__summary:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: 2px;
 }
 

@@ -36,7 +36,7 @@ function resetToDefault() {
 </script>
 
 <template>
-  <div class="config-default-reset">
+  <div class="d-flex align-center ga-1 w-100">
     <div class="config-default-reset__field">
       <slot></slot>
     </div>
@@ -46,7 +46,7 @@ function resetToDefault() {
       size="x-small"
       variant="text"
       color="primary"
-      class="config-default-reset__button"
+      class="flex-0-0"
       :title="t('core.common.restoreDefault')"
       :aria-label="t('core.common.restoreDefault')"
       @click="resetToDefault"
@@ -56,20 +56,10 @@ function resetToDefault() {
   </div>
 </template>
 
-<style scoped>
-.config-default-reset {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-}
-
+<style lang="scss" scoped>
 .config-default-reset__field {
   flex: 1;
   min-width: 0;
 }
 
-.config-default-reset__button {
-  flex: 0 0 auto;
-}
 </style>

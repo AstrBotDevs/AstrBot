@@ -1,10 +1,10 @@
 <template>
   <div
     ref="listRoot"
-    class="chat-message-list"
+    class="chat-message-list w-100"
     :class="[`variant-${variant}`, { 'is-dark': isDark }]"
   >
-    <div class="messages-list">
+    <div class="messages-list d-flex flex-column">
       <div
         v-for="(msg, msgIndex) in messages"
         :key="msg.id || `${msgIndex}-${msg.created_at || ''}`"
@@ -17,13 +17,13 @@
           class="bot-avatar"
           :size="avatarSize"
         >
-          <span class="bot-avatar-symbol" aria-hidden="true">✦</span>
+          <span class="bot-avatar-symbol d-inline-flex align-center justify-center" aria-hidden="true">✦</span>
         </v-avatar>
 
-        <div class="message-stack">
+        <div class="message-stack d-flex flex-column">
           <div
             v-if="isUserMessage(msg) && userAttachmentParts(msg).length"
-            class="sent-attachments"
+            class="sent-attachments d-flex overflow-x-auto overflow-y-hidden"
             :class="{
               'images-only': hasImageOnlyAttachments(msg),
               'has-media': userAttachmentParts(msg).some(
@@ -37,7 +37,7 @@
             >
               <button
                 v-if="part.type === 'image'"
-                class="sent-attachment-card sent-image-card"
+                class="sent-attachment-card sent-image-card pa-0"
                 type="button"
                 @click="openImage(partUrl(part))"
               >
@@ -52,7 +52,7 @@
                 }"
               >
                 <div
-                  class="sent-attachment-icon"
+                  class="sent-attachment-icon d-inline-flex flex-column flex-shrink-0 align-center justify-center"
                   :style="{
                     '--attachment-color': attachmentPresentation(part).color,
                   }"
@@ -62,11 +62,11 @@
                     :icon="attachmentPresentation(part).icon"
                     size="24"
                   />
-                  <span class="sent-attachment-ext">
+                  <span class="sent-attachment-ext text-truncate">
                     {{ attachmentPresentation(part).label }}
                   </span>
                 </div>
-                <span class="sent-attachment-name">
+                <span class="sent-attachment-name text-truncate">
                   {{ attachmentName(part) }}
                 </span>
                 <v-btn
@@ -86,14 +86,14 @@
                 />
                 <audio
                   v-if="part.type === 'record'"
-                  class="audio-part"
+                  class="audio-part d-block"
                   controls
                   preload="metadata"
                   :src="partUrl(part)"
                 />
                 <video
                   v-else-if="part.type === 'video'"
-                  class="video-part"
+                  class="video-part d-block rounded-md"
                   controls
                   preload="metadata"
                   :src="partUrl(part)"
@@ -110,10 +110,10 @@
           >
             <MessageContentTransition :loading="messageContent(msg).isLoading">
               <template v-if="isEditingMessage(msg)">
-                <div class="inline-message-editor">
+                <div class="inline-message-editor d-flex flex-column">
                   <textarea
                     :value="editDraft"
-                    class="inline-message-editor-input"
+                    class="inline-message-editor-input w-100 pa-0 text-pre-wrap"
                     rows="2"
                     autofocus
                     @input="
@@ -124,7 +124,7 @@
                     "
                     @keydown.esc="emit('cancelEdit')"
                   ></textarea>
-                  <div class="inline-message-editor-actions">
+                  <div class="inline-message-editor-actions d-flex justify-end">
                     <v-btn
                       class="inline-message-editor-action"
                       size="small"
@@ -178,7 +178,7 @@
                     >
                       <button
                         v-if="part.type === 'reply'"
-                        class="reply-quote"
+                        class="reply-quote d-flex align-center w-100 text-left cursor-pointer"
                         type="button"
                         @click="scrollToMessage(part.message_id)"
                       >
@@ -190,7 +190,7 @@
 
                       <div
                         v-else-if="part.type === 'plain' && isUserMessage(msg)"
-                        class="plain-content"
+                        class="text-pre-wrap"
                       >
                         {{ part.text || "" }}
                       </div>
@@ -230,7 +230,7 @@
 
                       <button
                         v-else-if="part.type === 'image'"
-                        class="image-part"
+                        class="image-part d-block pa-0 text-left"
                         type="button"
                         @click="openImage(partUrl(part))"
                       >
@@ -253,21 +253,21 @@
 
                       <audio
                         v-else-if="part.type === 'record'"
-                        class="audio-part"
+                        class="audio-part d-block"
                         controls
                         :src="partUrl(part)"
                       />
 
                       <video
                         v-else-if="part.type === 'video'"
-                        class="video-part"
+                        class="video-part d-block rounded-md"
                         controls
                         :src="partUrl(part)"
                       />
 
                       <div
                         v-else-if="part.type === 'file'"
-                        class="file-part"
+                        class="file-part align-center rounded-md"
                         :style="{
                           '--attachment-color':
                             attachmentPresentation(part).color,
@@ -278,11 +278,11 @@
                           :icon="attachmentPresentation(part).icon"
                           size="24"
                         />
-                        <div class="file-part-meta">
-                          <span class="file-part-name">
+                        <div class="file-part-meta d-flex flex-column">
+                          <span class="file-part-name text-truncate">
                             {{ attachmentName(part) }}
                           </span>
-                          <span class="file-part-kind">
+                          <span class="file-part-kind text-truncate">
                             {{ attachmentPresentation(part).label }}
                           </span>
                         </div>
@@ -310,7 +310,7 @@
                       />
                       <div
                         v-else-if="part.type === 'tool_call'"
-                        class="tool-call-block"
+                        class="tool-call-block d-flex flex-column"
                       >
                         <template
                           v-for="tool in part.tool_calls || []"
@@ -344,7 +344,7 @@
                         </template>
                       </div>
 
-                      <div v-else class="unknown-part">
+                      <div v-else class="unknown-part overflow-x-auto rounded-md">
                         {{ formatJson(part) }}
                       </div>
                     </template>
@@ -354,7 +354,7 @@
             </MessageContentTransition>
           </div>
 
-          <div v-if="showMessageMeta(msg, msgIndex)" class="message-meta">
+          <div v-if="showMessageMeta(msg, msgIndex)" class="message-meta d-flex align-center">
             <span v-if="isUserMessage(msg) && msg.created_at">{{
               formatTime(msg.created_at)
             }}</span>
@@ -426,20 +426,20 @@
               <v-card class="stats-card" elevation="4">
                 <div
                   v-if="cachedInputTokens(messageContent(msg).agentStats) > 0"
-                  class="stats-row"
+                  class="stats-row d-flex justify-space-between"
                 >
                   <span>{{ tm("stats.cachedTokens") }}</span>
                   <strong>{{
                     cachedInputTokens(messageContent(msg).agentStats)
                   }}</strong>
                 </div>
-                <div class="stats-row">
+                <div class="stats-row d-flex justify-space-between">
                   <span>{{ tm("stats.inputTokens") }}</span>
                   <strong>{{
                     inputTokens(messageContent(msg).agentStats)
                   }}</strong>
                 </div>
-                <div class="stats-row">
+                <div class="stats-row d-flex justify-space-between">
                   <span>{{ tm("stats.outputTokens") }}</span>
                   <strong>{{
                     outputTokens(messageContent(msg).agentStats)
@@ -447,14 +447,14 @@
                 </div>
                 <div
                   v-if="agentTtft(messageContent(msg).agentStats)"
-                  class="stats-row"
+                  class="stats-row d-flex justify-space-between"
                 >
                   <span>{{ tm("stats.ttft") }}</span>
                   <strong>{{
                     agentTtft(messageContent(msg).agentStats)
                   }}</strong>
                 </div>
-                <div class="stats-row">
+                <div class="stats-row d-flex justify-space-between">
                   <span>{{ tm("stats.duration") }}</span>
                   <strong>{{
                     agentDuration(messageContent(msg).agentStats)
@@ -495,7 +495,7 @@
                 </v-list-item-title>
               </v-list-item>
             </StyledMenu>
-            <div v-if="messageRefs(msg).length" class="message-meta-refs">
+            <div v-if="messageRefs(msg).length" class="d-flex align-center">
               <ActionRef
                 :refs="resolvedMessageRefs(msg)"
                 @open-refs="handleOpenRefs"
@@ -979,13 +979,14 @@ function formatDuration(seconds: number) {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+@use "./chatMessageParts";
+
 .chat-message-list {
   container: chat-messages / inline-size;
+  --chat-paragraph-gap: 0.25rem;
   --chat-border: rgba(var(--v-border-color), 0.16);
-  --chat-muted: rgba(var(--v-theme-on-surface), 0.62);
-  width: 100%;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .chat-message-list.is-dark {
@@ -993,14 +994,12 @@ function formatDuration(seconds: number) {
 }
 
 .messages-list {
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
+  gap: var(--chat-message-gap, var(--astrbot-space-5-5));
 }
 
 .message-row {
   display: flex;
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
   max-width: 100%;
 }
 
@@ -1009,8 +1008,6 @@ function formatDuration(seconds: number) {
 }
 
 .message-stack {
-  display: flex;
-  flex-direction: column;
   max-width: min(760px, 82%);
 }
 
@@ -1026,13 +1023,10 @@ function formatDuration(seconds: number) {
 }
 
 .sent-attachments {
-  display: flex;
   max-width: 100%;
-  gap: 10px;
-  margin-bottom: 8px;
-  padding: 2px 2px 4px;
-  overflow-x: auto;
-  overflow-y: hidden;
+  gap: var(--astrbot-space-2-5);
+  margin-bottom: var(--astrbot-space-2);
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-0-5) var(--astrbot-space-1);
   scrollbar-width: thin;
 }
 
@@ -1048,18 +1042,17 @@ function formatDuration(seconds: number) {
   flex: 0 0 auto;
   align-items: center;
   justify-content: flex-start;
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   height: 60px;
   overflow: hidden;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   background: rgba(var(--v-theme-on-surface), 0.055);
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .sent-image-card {
   width: 64px;
-  padding: 0;
   border: 0;
   cursor: zoom-in;
 }
@@ -1067,7 +1060,7 @@ function formatDuration(seconds: number) {
 .sent-image-card img {
   width: 100%;
   height: 100%;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-md);
   object-fit: cover;
 }
 
@@ -1087,7 +1080,7 @@ function formatDuration(seconds: number) {
 
 .sent-file-card {
   width: 236px;
-  padding: 8px 10px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
   background: rgba(var(--v-theme-on-surface), 0.055);
   background: linear-gradient(
     90deg,
@@ -1097,12 +1090,7 @@ function formatDuration(seconds: number) {
 }
 
 .sent-attachment-icon {
-  display: inline-flex;
-  flex-shrink: 0;
   min-width: 36px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
   gap: 1px;
   color: var(--attachment-color);
 }
@@ -1129,11 +1117,8 @@ function formatDuration(seconds: number) {
 
 .sent-attachment-ext {
   max-width: 58px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--astrbot-font-size-xxs);
+  font-weight: var(--astrbot-weight-bold);
   line-height: 12px;
   color: var(--attachment-color);
 }
@@ -1141,23 +1126,17 @@ function formatDuration(seconds: number) {
 .sent-attachment-name {
   min-width: 0;
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
   line-height: 18px;
 }
 
 .bot-avatar {
-  margin-top: 2px;
-  color: rgb(var(--v-theme-primary));
+  margin-top: var(--astrbot-space-0-5);
+  color: var(--astrbot-color-primary);
   user-select: none;
 }
 
 .bot-avatar-symbol {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   font-size: 30px;
   margin-top: -2px;
   line-height: 0;
@@ -1166,18 +1145,18 @@ function formatDuration(seconds: number) {
 }
 
 .message-bubble {
-  border-radius: 8px;
-  padding: 10px 14px;
+  border-radius: var(--astrbot-radius-md);
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-3-5);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
 .message-bubble.user {
-  color: var(--v-theme-primaryText);
-  padding: 12px 18px;
+  color: var(--astrbot-color-text);
+  padding: var(--astrbot-space-3) var(--astrbot-space-4-5);
   font-size: 15px;
   max-width: 100%;
-  border-radius: 16px;
+  border-radius: var(--astrbot-radius-xl);
   background: rgba(var(--v-theme-primary), 0.16);
 }
 
@@ -1186,22 +1165,14 @@ function formatDuration(seconds: number) {
   padding-left: 0;
 }
 
-.plain-content {
-  white-space: pre-wrap;
-}
-
 .inline-message-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   min-width: min(420px, 72vw);
 }
 
 .inline-message-editor-input {
-  width: 100%;
   min-height: 0;
   max-height: 220px;
-  padding: 0;
   border: 0;
   outline: 0;
   resize: vertical;
@@ -1209,134 +1180,47 @@ function formatDuration(seconds: number) {
   color: inherit;
   font: inherit;
   line-height: 1.65;
-  white-space: pre-wrap;
 }
 
 .inline-message-editor-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  margin-top: 2px;
+  gap: var(--astrbot-space-1-5);
+  margin-top: var(--astrbot-space-0-5);
 }
 
 .inline-message-editor-action {
   min-height: 34px;
-  padding: 0 14px;
+  padding: 0 var(--astrbot-space-3-5);
   border-radius: 14px;
 }
 
-.chat-message-list :deep(.markdown-content p) {
-  margin: 0.25rem 0;
-}
-
-.unknown-part {
-  max-width: 100%;
-  overflow-x: auto;
-  border-radius: 8px;
-  padding: 10px;
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
 .reply-quote {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   border: 0;
-  border-left: 3px solid rgb(var(--v-theme-primary));
-  border-radius: 6px;
+  border-left: 3px solid var(--astrbot-color-primary);
+  border-radius: var(--astrbot-radius-sm);
   padding: 7px 9px;
-  margin-bottom: 8px;
+  margin-bottom: var(--astrbot-space-2);
   background: rgba(var(--v-theme-primary), 0.08);
   color: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.image-part {
-  display: block;
-  width: fit-content;
-  max-width: 100%;
-  border: 0;
-  padding: 0;
-  margin-top: 8px;
-  background: transparent;
-  cursor: zoom-in;
-  text-align: left;
 }
 
 .image-part img {
   max-width: min(420px, 100%);
   max-height: 360px;
-  border-radius: 8px;
-  object-fit: contain;
-}
-
-.audio-part,
-.video-part {
-  display: block;
-  max-width: 100%;
-  margin-top: 8px;
 }
 
 .video-part {
   max-height: 360px;
-  border-radius: 8px;
 }
 
 .file-part {
-  --attachment-color: #607d8b;
-  display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  width: min(420px, 100%);
-  margin-top: 8px;
   padding: 9px 8px 9px 10px;
   border: 0;
-  border-radius: 8px;
-  background: rgba(var(--v-theme-on-surface), 0.055);
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--attachment-color) 13%, transparent),
-    rgba(var(--v-theme-on-surface), 0.055) 58%
-  );
-}
-
-.file-part-icon {
-  color: var(--attachment-color);
-}
-
-.file-part-meta {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.file-part-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-}
-
-.file-part-kind {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--attachment-color);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 14px;
 }
 
 .file-part-action {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   opacity: 0.72;
 }
 
@@ -1344,36 +1228,15 @@ function formatDuration(seconds: number) {
   opacity: 1;
 }
 
-.tool-call-block {
-  margin: 8px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.message-bubble.bot
-  > .tool-call-block:first-child
-  :deep(.tool-call-card:first-child) {
-  margin-top: 0;
-}
-
 .tool-call-inline-status {
-  color: var(--chat-muted);
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .message-meta {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+  gap: var(--astrbot-space-0-5);
   min-height: 24px;
-  color: var(--chat-muted);
-  font-size: 12px;
-}
-
-.message-meta-refs {
-  display: flex;
-  align-items: center;
+  color: var(--astrbot-color-muted);
+  font-size: var(--astrbot-font-size-sm);
 }
 
 .from-bot .message-meta :deep(> .v-btn:first-child) {
@@ -1381,27 +1244,27 @@ function formatDuration(seconds: number) {
 }
 
 .from-bot .message-time:not(:first-child) {
-  margin-inline-start: 6px;
+  margin-inline-start: var(--astrbot-space-1-5);
 }
 
 .message-thread-meta {
   min-height: 24px;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--astrbot-space-1);
   border: 0;
-  border-radius: 8px;
-  padding: 0 6px;
+  border-radius: var(--astrbot-radius-md);
+  padding: 0 var(--astrbot-space-1-5);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   line-height: 24px;
   cursor: pointer;
 }
 
 .message-thread-meta:hover {
-  background: rgba(var(--v-theme-on-surface), 0.06);
+  background: var(--astrbot-color-hover);
 }
 
 .thread-menu-item {
@@ -1413,7 +1276,7 @@ function formatDuration(seconds: number) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
 }
 
 .from-user .message-meta {
@@ -1435,28 +1298,27 @@ function formatDuration(seconds: number) {
 
 .stats-card {
   min-width: 150px;
-  padding: 8px 10px;
+  padding: var(--astrbot-space-2) var(--astrbot-space-2-5);
 }
 
 .stats-row {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 4px;
-  padding: 2px 0;
-  font-size: 13px;
+  margin-bottom: var(--astrbot-space-1);
+  padding: var(--astrbot-space-0-5) 0;
+  font-size: var(--astrbot-font-size-md);
   line-height: 1.35;
 }
 
 .stats-row span {
-  color: var(--chat-muted);
+  color: var(--astrbot-color-muted);
 }
 
 .stats-row strong {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--astrbot-font-size-sm);
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .threaded-message-content {
+  --chat-paragraph-gap: 0.5rem;
   color: inherit;
 }
 
@@ -1474,7 +1336,7 @@ function formatDuration(seconds: number) {
 }
 
 .variant-thread .messages-list {
-  gap: 14px;
+  gap: var(--astrbot-space-3-5);
 }
 
 .variant-thread .message-stack {
@@ -1500,19 +1362,19 @@ function formatDuration(seconds: number) {
 .variant-thread .message-bubble {
   padding: 9px 12px;
   border-radius: 18px;
-  font-size: 14px;
+  font-size: var(--astrbot-font-size-body);
 }
 
 .variant-thread .message-bubble.user {
   border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
-  background: rgb(var(--v-theme-on-surface));
-  color: rgb(var(--v-theme-surface));
+  background: var(--astrbot-color-on-surface);
+  color: var(--astrbot-color-surface);
 }
 
 .variant-thread .message-bubble.bot {
   border: 0;
   background: transparent;
-  padding-left: 12px;
+  padding-left: var(--astrbot-space-3);
 }
 
 @container chat-messages (max-width: 600px) {
@@ -1527,12 +1389,12 @@ function formatDuration(seconds: number) {
 
 @media (max-width: 760px) {
   .messages-list {
-    gap: 18px;
+    gap: var(--chat-message-gap, var(--astrbot-space-4-5));
   }
 
   .message-row.from-bot {
     flex-direction: column;
-    gap: 2px;
+    gap: var(--astrbot-space-0-5);
   }
 
   .message-row.from-bot .bot-avatar {
@@ -1571,7 +1433,7 @@ function formatDuration(seconds: number) {
   }
 
   .message-bubble.user {
-    padding: 10px 14px;
+    padding: var(--astrbot-space-2-5) var(--astrbot-space-3-5);
   }
 
   .inline-message-editor {
@@ -1588,7 +1450,7 @@ function formatDuration(seconds: number) {
   }
 
   .variant-thread .messages-list {
-    gap: 12px;
+    gap: var(--astrbot-space-3);
   }
 
   .variant-thread .message-stack,

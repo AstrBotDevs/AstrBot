@@ -10,7 +10,7 @@
           <v-list-item-title :class="compact ? 'text-caption font-weight-medium' : 'property-name'">
             <slot name="title" />
           </v-list-item-title>
-          <v-list-item-subtitle v-if="$slots.hint" :class="compact ? 'text-caption text-grey' : 'property-hint'">
+          <v-list-item-subtitle v-if="$slots.hint" :class="compact ? 'text-caption text-medium-emphasis' : 'property-hint'">
             <slot name="hint" />
           </v-list-item-subtitle>
         </v-list-item>
@@ -30,45 +30,18 @@ defineProps({
 })
 </script>
 
-<style scoped>
-.config-row {
-  margin: 0;
-  align-items: center;
-  padding: 4px 8px;
-  border-radius: 4px;
-}
+<style lang="scss" scoped>
+@use "@/styles/config-fields" as config;
 
-.config-row:hover {
-  background-color: rgba(0, 0, 0, 0.03);
-}
-
-.property-info {
-  padding: 0;
-}
-
-.property-name {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--v-theme-primaryText);
-}
-
-.property-hint {
-  font-size: 0.75rem;
-  color: var(--v-theme-secondaryText);
-  margin-top: 2px;
-}
-
-.config-input {
-  padding: 4px 8px;
-}
+@include config.field-row;
 
 @media (max-width: 600px) {
   .config-row {
-    padding: 8px 0;
+    padding: var(--astrbot-space-2) 0;
   }
 
   .property-info, .config-input {
-    padding: 4px;
+    padding: var(--astrbot-space-1);
   }
 
   .property-info :deep(.v-list-item) {

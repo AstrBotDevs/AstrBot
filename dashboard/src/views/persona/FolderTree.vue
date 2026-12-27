@@ -221,26 +221,10 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .folder-tree {
     height: 100%;
     display: flex;
     flex-direction: column;
-}
-
-.tree-list {
-    flex: 1;
-    overflow-y: auto;
-}
-
-.root-item {
-    margin-bottom: 4px;
-    transition: all 0.2s ease;
-}
-
-.root-item.drag-over {
-    background-color: rgba(var(--v-theme-primary), 0.15);
-    border: 2px dashed rgb(var(--v-theme-primary));
-    border-radius: 8px;
 }
 </style>

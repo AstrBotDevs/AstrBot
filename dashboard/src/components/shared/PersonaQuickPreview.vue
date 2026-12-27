@@ -1,13 +1,13 @@
 <template>
   <div class="persona-preview-card">
-    <div class="preview-header">
+    <div class="preview-header d-flex align-start justify-space-between">
       <div>
         <div class="preview-title">{{ previewTitle }}</div>
         <small v-if="editable && canEdit" class="text-medium-emphasis">
           {{ tm("personaQuickPreview.editHint") }}
         </small>
       </div>
-      <div class="preview-save-state" aria-live="polite">
+      <div class="preview-save-state d-flex align-center ga-1" aria-live="polite">
         <template v-if="savingCapability">
           <v-progress-circular indeterminate size="14" width="2" class="mr-1" />
           {{ tm("personaQuickPreview.saving") }}
@@ -19,7 +19,7 @@
       </div>
     </div>
 
-    <div v-if="loading" class="preview-loading">
+    <div v-if="loading" class="preview-loading d-flex align-center">
       <v-progress-circular
         indeterminate
         size="18"
@@ -27,17 +27,17 @@
         color="primary"
         class="mr-2"
       />
-      <small class="text-grey">{{ tm("personaQuickPreview.loading") }}</small>
+      <small class="text-medium-emphasis">{{ tm("personaQuickPreview.loading") }}</small>
     </div>
 
-    <div v-else-if="!modelValue" class="preview-empty">
-      <small class="text-grey">{{
+    <div v-else-if="!modelValue" class="preview-empty d-flex align-center">
+      <small class="text-medium-emphasis">{{
         tm("personaQuickPreview.noPersonaSelected")
       }}</small>
     </div>
 
-    <div v-else-if="!personaData" class="preview-empty">
-      <small class="text-grey">{{
+    <div v-else-if="!personaData" class="preview-empty d-flex align-center">
+      <small class="text-medium-emphasis">{{
         tm("personaQuickPreview.personaNotFound")
       }}</small>
     </div>
@@ -46,7 +46,7 @@
       <div class="section-title">
         {{ tm("personaQuickPreview.systemPromptLabel") }}
       </div>
-      <pre class="prompt-content">{{ personaData.system_prompt || "" }}</pre>
+      <pre class="prompt-content overflow-auto text-pre-wrap">{{ personaData.system_prompt || "" }}</pre>
 
       <v-alert
         v-if="saveError"
@@ -235,73 +235,63 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .persona-preview-card {
-  padding: 14px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  padding: var(--astrbot-space-3-5);
+  border: 1px solid var(--astrbot-color-outline);
   border-radius: 10px;
   background: rgba(var(--v-theme-on-surface), 0.015);
 }
 
 .preview-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
   min-height: 24px;
-  margin-bottom: 10px;
-  gap: 12px;
+  margin-bottom: var(--astrbot-space-2-5);
+  gap: var(--astrbot-space-3);
 }
 
 .preview-title {
   font-size: 0.86rem;
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 
 .preview-save-state {
-  display: flex;
-  align-items: center;
   min-height: 20px;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 0.74rem;
-  gap: 4px;
   opacity: 0.65;
 }
 
 .preview-loading,
 .preview-empty {
-  display: flex;
-  align-items: center;
   min-height: 48px;
 }
 
 .section-title {
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
   opacity: 0.7;
 }
 
 .prompt-content {
   max-height: 120px;
   padding: 9px 10px;
-  margin-top: 6px;
-  overflow: auto;
+  margin-top: var(--astrbot-space-1-5);
   border-radius: 7px;
   background: rgba(var(--v-theme-on-surface), 0.035);
   font-size: 0.78rem;
   line-height: 1.45;
-  white-space: pre-wrap;
   word-break: break-word;
 }
 
 @media (max-width: 600px) {
   .persona-preview-card {
-    padding: 12px;
+    padding: var(--astrbot-space-3);
   }
 
   .preview-header {
     flex-direction: column;
-    gap: 4px;
+    gap: var(--astrbot-space-1);
   }
 }
 </style>

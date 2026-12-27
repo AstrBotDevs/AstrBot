@@ -14,7 +14,8 @@
         </v-btn>
       </v-card-title>
       <v-divider></v-divider>
-      <v-card-text class="pa-4">
+      <v-card-text class="pa-4 position-relative">
+        <LoadingState v-if="loading || verifyingIdentity || verifying" variant="overlay" />
         <template v-if="step === 'verify'">
           <div class="totp-dialog-subtitle mb-3">
             输入当前认证器应用中的验证码以验证身份。
@@ -28,7 +29,7 @@
               class="totp-code-input"
               maxlength="6"
               :error-messages="verifyError"
-              :loading="verifyingIdentity"
+              :disabled="verifyingIdentity"
               hide-details="auto"
               prepend-inner-icon="mdi-shield-key"
               @keyup.enter="verifyIdentity"
@@ -45,8 +46,7 @@
             <v-btn
               color="primary"
               variant="tonal"
-              :loading="verifyingIdentity"
-              :disabled="!verifyCode || verifyCode.length < 6"
+              :disabled="verifyingIdentity || !verifyCode || verifyCode.length < 6"
               @click="verifyIdentity"
             >
               验证
@@ -72,7 +72,7 @@
                 alt="TOTP QR Code"
                 :size="220"
               />
-              <div class="totp-new-secret-wrap mt-3">
+              <div class="totp-new-secret-wrap mt-3 rounded-md">
                 <code class="totp-secret">{{ newSecret }}</code>
               </div>
               <v-text-field
@@ -83,7 +83,7 @@
                 class="totp-code-input mt-3"
                 maxlength="6"
                 :error-messages="codeError"
-                :loading="verifying"
+                :disabled="loading || verifying"
                 hide-details="auto"
                 prepend-inner-icon="mdi-shield-key"
                 @keyup.enter="confirmSetup"
@@ -100,8 +100,7 @@
               <v-btn
                 color="primary"
                 variant="tonal"
-                :loading="verifying"
-                :disabled="!code || code.length < 6"
+                :disabled="loading || verifying || !code || code.length < 6"
                 @click="confirmSetup"
               >
                 {{ confirmLabel }}
@@ -114,6 +113,7 @@
 </template>
 
 <script setup>
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { computed, ref, watch } from 'vue'
 import { authApi } from '@/api/v1'
 import QrCodeViewer from './QrCodeViewer.vue'
@@ -283,7 +283,7 @@ async function confirmSetup() {
 }
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
 .totp-dialog-subtitle {
   font-size: 0.9rem;
   color: rgba(var(--v-theme-on-surface), 0.68);
@@ -291,15 +291,14 @@ async function confirmSetup() {
 
 .totp-new-secret-wrap {
   background: rgba(var(--v-theme-on-surface), 0.04);
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 8px;
-  padding: 10px;
+  border: 1px solid var(--astrbot-color-outline);
+  padding: var(--astrbot-space-2-5);
 }
 
 .totp-secret {
   word-break: break-all;
   font-size: 0.8rem;
-  font-weight: 500;
+  font-weight: var(--astrbot-weight-medium);
 }
 
 .totp-code-input {

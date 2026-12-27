@@ -167,10 +167,10 @@ const records = computed(() =>
 
 <template>
   <div
-    class="history-preview"
+    class="history-preview flex-column"
     :style="{ '--preview-font-size': `${fontSize}px` }"
   >
-    <div class="reading-toolbar">
+    <div class="reading-toolbar flex-wrap flex-0-0 justify-space-between">
       <span class="record-count">{{
         tm("workspace.preview.messageCount", { count: props.messages.length })
       }}</span>
@@ -184,11 +184,11 @@ const records = computed(() =>
           :title="tm('workspace.preview.markdown')"
           @click="markdownEnabled = !markdownEnabled"
         >
-          <span class="toggle-indicator" aria-hidden="true" />
+          <span class="toggle-indicator rounded-circle" aria-hidden="true" />
           Markdown
         </button>
         <div
-          class="font-controls"
+          class="font-controls overflow-hidden"
           role="group"
           :aria-label="tm('workspace.preview.fontSize')"
         >
@@ -220,18 +220,18 @@ const records = computed(() =>
     </div>
 
     <div
-      class="history-records"
+      class="history-records overflow-auto"
       tabindex="0"
       role="region"
       :aria-label="tm('workspace.preview.title')"
     >
-      <div v-if="!records.length" class="history-empty">
+      <div v-if="!records.length" class="history-empty text-center">
         {{ tm("workspace.preview.empty") }}
       </div>
       <button
         v-if="windowStart > 0"
         type="button"
-        class="show-earlier"
+        class="show-earlier text-center"
         @click="visibleLimit += PREVIEW_PAGE_SIZE"
       >
         {{ tm("workspace.preview.showEarlier", { count: earlierCount }) }}
@@ -247,14 +247,14 @@ const records = computed(() =>
             String(windowStart + index + 1).padStart(2, "0")
           }}</span>
           <span
-            class="record-role"
+            class="record-role flex-shrink-0"
             :class="{ 'record-role--assistant': record.role === 'assistant' }"
             >{{ record.label }}</span
           >
           <span v-if="record.name" class="record-name">{{ record.name }}</span>
           <span
             v-if="record.toolCallId"
-            class="record-call-id"
+            class="record-call-id ml-auto text-mono"
             :title="record.toolCallId"
             >{{ record.toolCallId }}</span
           >
@@ -284,7 +284,7 @@ const records = computed(() =>
               loading="lazy"
               referrerpolicy="no-referrer"
             />
-            <details v-else class="record-data">
+            <details v-else class="record-data overflow-hidden">
               <summary>
                 <ChevronRight :size="13" aria-hidden="true" />{{
                   part.label || tm("workspace.preview.structuredData")
@@ -299,14 +299,13 @@ const records = computed(() =>
   </div>
 </template>
 
-<style scoped>
+<style lang="scss" scoped>
 .history-preview {
   display: flex;
   flex: 1;
-  flex-direction: column;
   min-height: 0;
   min-width: 0;
-  color: rgb(var(--v-theme-on-surface));
+  color: var(--astrbot-color-on-surface);
 }
 
 .reading-toolbar,
@@ -319,13 +318,10 @@ const records = computed(() =>
 }
 
 .reading-toolbar {
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 16px;
+  gap: var(--astrbot-space-2);
+  padding: var(--astrbot-space-2) var(--astrbot-space-4);
   border-block: 1px solid rgba(var(--v-theme-on-surface), 0.07);
-  font-size: 11px;
+  font-size: var(--astrbot-font-size-xs);
 }
 
 .record-count,
@@ -337,25 +333,24 @@ const records = computed(() =>
 }
 
 .reading-controls {
-  gap: 10px;
+  gap: var(--astrbot-space-2-5);
 }
 
 .markdown-toggle {
-  gap: 6px;
+  gap: var(--astrbot-space-1-5);
   min-height: 30px;
   padding: 0 7px;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
   color: rgba(var(--v-theme-on-surface), 0.6);
 }
 
 .markdown-toggle--active {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 
 .toggle-indicator {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
   background: currentColor;
   opacity: 0.4;
 }
@@ -365,9 +360,8 @@ const records = computed(() =>
 }
 
 .font-controls {
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  border-radius: 6px;
-  overflow: hidden;
+  border: 1px solid var(--astrbot-color-outline);
+  border-radius: var(--astrbot-radius-sm);
 }
 
 .font-controls button {
@@ -391,42 +385,39 @@ const records = computed(() =>
 }
 .reading-controls button:focus-visible,
 .record-data summary:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: -2px;
 }
 
 .history-records {
   flex: 1;
   min-height: 0;
-  overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
 
 .history-empty {
   padding: 48px 16px;
-  text-align: center;
-  font-size: 13px;
+  font-size: var(--astrbot-font-size-md);
 }
 .show-earlier {
   display: block;
   width: 100%;
-  padding: 12px 18px;
+  padding: var(--astrbot-space-3) var(--astrbot-space-4-5);
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.07);
-  color: rgb(var(--v-theme-primary));
-  font-size: 12px;
-  text-align: center;
+  color: var(--astrbot-color-primary);
+  font-size: var(--astrbot-font-size-sm);
   cursor: pointer;
 }
 .show-earlier:hover {
   background: rgba(var(--v-theme-on-surface), 0.05);
 }
 .show-earlier:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--astrbot-color-primary);
   outline-offset: -2px;
 }
 .history-record {
-  padding: 16px 18px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-4-5);
 }
 .history-record--user {
   background: rgba(var(--v-theme-on-surface), 0.055);
@@ -435,21 +426,20 @@ const records = computed(() =>
   border-top: 1px solid rgba(var(--v-theme-on-surface), 0.07);
 }
 .record-header {
-  gap: 8px;
+  gap: var(--astrbot-space-2);
   margin-bottom: 9px;
-  font-size: 11px;
+  font-size: var(--astrbot-font-size-xs);
   min-width: 0;
 }
 .record-index {
   font-variant-numeric: tabular-nums;
-  font-size: 10px;
+  font-size: var(--astrbot-font-size-xxs);
 }
 .record-role {
   font-weight: 650;
-  flex-shrink: 0;
 }
 .record-role--assistant {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
 }
 .record-name,
 .record-call-id {
@@ -458,9 +448,7 @@ const records = computed(() =>
   white-space: nowrap;
 }
 .record-call-id {
-  margin-left: auto;
-  font-family: monospace;
-  font-size: 10px;
+  font-size: var(--astrbot-font-size-xxs);
 }
 .record-body {
   font-size: var(--preview-font-size);
@@ -468,7 +456,7 @@ const records = computed(() =>
   overflow-wrap: anywhere;
 }
 .record-body > * + * {
-  margin-top: 10px;
+  margin-top: var(--astrbot-space-2-5);
 }
 .record-text {
   white-space: pre-wrap;
@@ -480,16 +468,15 @@ const records = computed(() =>
   display: inline-block;
   max-width: min(100%, 144px);
   max-height: 104px;
-  margin: 4px 6px 4px 0;
+  margin: var(--astrbot-space-1) var(--astrbot-space-1-5) var(--astrbot-space-1) 0;
   object-fit: contain;
   vertical-align: top;
-  border-radius: 6px;
+  border-radius: var(--astrbot-radius-sm);
 }
 
 .record-data {
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09);
+  border: 1px solid var(--astrbot-color-divider);
   border-radius: 7px;
-  overflow: hidden;
 }
 
 .record-data summary {
@@ -515,7 +502,7 @@ const records = computed(() =>
 }
 .record-data pre {
   margin: 0;
-  padding: 10px;
+  padding: var(--astrbot-space-2-5);
   overflow: auto;
   max-height: 360px;
   white-space: pre-wrap;
@@ -559,8 +546,8 @@ const records = computed(() =>
 }
 .record-markdown :deep(pre) {
   overflow-x: auto;
-  padding: 10px 12px;
-  border-radius: 6px;
+  padding: var(--astrbot-space-2-5) var(--astrbot-space-3);
+  border-radius: var(--astrbot-radius-sm);
   background: rgba(var(--v-theme-on-surface), 0.045);
   margin-bottom: 0.7em;
 }
@@ -576,7 +563,7 @@ const records = computed(() =>
 }
 .record-markdown :deep(blockquote) {
   margin: 0 0 0.7em;
-  padding: 2px 12px;
+  padding: var(--astrbot-space-0-5) var(--astrbot-space-3);
   border-left: 3px solid rgba(var(--v-theme-on-surface), 0.18);
   color: rgba(var(--v-theme-on-surface), 0.68);
 }
@@ -589,28 +576,28 @@ const records = computed(() =>
 .record-markdown :deep(th),
 .record-markdown :deep(td) {
   padding: 5px 9px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border: 1px solid var(--astrbot-color-outline);
 }
 .record-markdown :deep(th) {
   background: rgba(var(--v-theme-on-surface), 0.04);
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
 }
 .record-markdown :deep(a) {
-  color: rgb(var(--v-theme-primary));
+  color: var(--astrbot-color-primary);
   text-decoration: underline;
 }
 .record-markdown :deep(hr) {
   border: 0;
-  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-top: 1px solid var(--astrbot-color-outline);
   margin: 1em 0;
 }
 
 @media (max-width: 600px) {
   .history-record {
-    padding: 14px;
+    padding: var(--astrbot-space-3-5);
   }
   .reading-toolbar {
-    padding-inline: 12px;
+    padding-inline: var(--astrbot-space-3);
   }
 }
 </style>

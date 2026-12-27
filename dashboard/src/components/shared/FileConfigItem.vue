@@ -1,6 +1,6 @@
 <template>
-  <div class="file-config-item">
-    <div class="d-flex align-center gap-2">
+  <div class="w-100">
+    <div class="d-flex align-center ga-2">
       <v-btn size="small" color="primary" variant="tonal" @click="dialog = true">
         {{ tm('fileUpload.button') }}
       </v-btn>
@@ -31,7 +31,7 @@
                 {{ getDisplayName(item.path) }}
               </v-list-item-title>
               <template #append>
-                <div class="d-flex align-center gap-1">
+                <div class="d-flex align-center ga-1">
                   <v-chip v-if="item.status !== 'ok'" size="x-small" :color="getStatusColor(item.status)"
                     variant="tonal">
                     {{ getStatusText(item.status) }}
@@ -348,11 +348,7 @@ watch(
 )
 </script>
 
-<style scoped>
-.file-config-item {
-  width: 100%;
-}
-
+<style lang="scss" scoped>
 .file-dialog-card {
   height: 70vh;
   box-shadow: none;
@@ -364,21 +360,21 @@ watch(
 }
 
 .file-dialog-actions {
-  padding: 16px 24px 20px;
+  padding: var(--astrbot-space-4) var(--astrbot-space-6) var(--astrbot-space-5);
 }
 
 .upload-hint {
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   color: rgba(var(--v-theme-on-surface), 0.5);
 }
 
 .empty-text {
-  font-size: 12px;
+  font-size: var(--astrbot-font-size-sm);
   color: rgba(var(--v-theme-on-surface), 0.5);
 }
 
 .file-name {
-  font-weight: 600;
+  font-weight: var(--astrbot-weight-semibold);
   word-break: break-word;
 }
 
