@@ -196,9 +196,30 @@ class SubAgentStore:
             agent: Session to insert or update.
         """
         async with self._write_lock:
-            await self.db.insert_preference_or_update(
-                "subagent_session", agent.scope.umo, agent.agent_id, asdict(agent)
-            )
+            await self._write(agent)
+
+    async def _write(self, agent: AgentRecord) -> None:
+        await self.db.insert_preference_or_update(
+            "subagent_session", agent.scope.umo, agent.agent_id, asdict(agent)
+        )
+
+    async def save_follow_up(
+        self, pending: AgentRecord
+    ) -> asyncio.CancelledError | None:
+        """Defer cancellation until publication only if the new turn committed."""
+        async with self._write_lock:
+            try:
+                await self._write(pending)
+            except asyncio.CancelledError as cancelled:
+                # A cancellation can reach the caller after COMMIT. Check before
+                # the driver can write the previous turn over the new record.
+                row = await self.db.get_preference(
+                    "subagent_session", pending.scope.umo, pending.agent_id
+                )
+                if row is None or row.value.get("next_turn_id") != pending.next_turn_id:
+                    raise
+                return cancelled
+        return None
 
     async def remove(self, agent: AgentRecord) -> None:
         """Remove a delegated session registration from memory and storage.

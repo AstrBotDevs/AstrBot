@@ -357,7 +357,7 @@ class SubAgentService:
                 turns=[*agent.turns, turn],
                 owner=caller.owner_metadata(),
             )
-            await self.store.save(pending)
+            cancelled = await self.store.save_follow_up(pending)
             agent.next_turn_id = pending.next_turn_id
             agent.turns.append(turn)
             agent.owner = pending.owner
@@ -375,6 +375,8 @@ class SubAgentService:
                     )
                     self._deliveries.setdefault(agent.agent_id, set()).add(task)
             self._schedule(agent, caller)
+            if cancelled is not None:
+                raise cancelled
             return {**agent.describe(), "accepted": True}
 
     async def _confirm_follow_up(
@@ -389,9 +391,11 @@ class SubAgentService:
         """
         try:
             if await receipt:
-                agent.turns.remove(turn)
-                self._task_callers.pop((agent.agent_id, turn.turn_id), None)
-                await self.store.save(agent)
+                # Serialize removal with the snapshot built by send().
+                async with self._lifecycle_lock:
+                    agent.turns.remove(turn)
+                    self._task_callers.pop((agent.agent_id, turn.turn_id), None)
+                    await self.store.save(agent)
         finally:
             current = asyncio.current_task()
             if current is not None:

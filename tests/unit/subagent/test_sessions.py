@@ -332,6 +332,44 @@ async def test_failed_follow_up_is_not_replayed_when_current_turn_finishes(
 
 
 @pytest.mark.asyncio
+async def test_cancel_after_follow_up_commit_still_runs_the_accepted_turn(environment):
+    env = environment
+    reply = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "First"}], runtime="memory"
+    )
+    agent_id = reply["agent_id"]
+    await env.service._workers[agent_id]
+    committed = asyncio.Event()
+    write = env.db.insert_preference_or_update
+
+    async def pause_after_commit(scope, scope_id, key, value):
+        await write(scope, scope_id, key, value)
+        if key == agent_id and value["next_turn_id"] == 3 and not committed.is_set():
+            committed.set()
+            await asyncio.Event().wait()
+
+    with patch.object(env.db, "insert_preference_or_update", pause_after_commit):
+        sending = asyncio.create_task(
+            env.service.send(env.root, agent_id, [{"type": "plain", "text": "Second"}])
+        )
+        await asyncio.wait_for(committed.wait(), 2)
+        sending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sending
+
+    record = env.store.get(agent_id, env.scope)
+    assert record.next_turn_id == 3
+    result = await env.service.wait(env.root, [agent_id], 2000, "all")
+    assert result["agents"][0]["result"] == "Second"
+    restored = SubAgentStore(env.db)
+    await restored.load()
+    assert [turn.result for turn in restored.get(agent_id, env.scope).turns] == [
+        "First",
+        "Second",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_runner_cannot_reuse_an_existing_agents_conversation(environment):
     env = environment
     agent = await env.service.spawn(
