@@ -151,7 +151,7 @@
 
         <!-- 设置 -->
         <v-window-item value="settings">
-          <SettingsTab :kb="kb" @updated="loadKB('full')" />
+          <SettingsTab :kb="kb" @updated="onSettingsUpdated" />
         </v-window-item>
       </v-window>
     </div>
@@ -166,7 +166,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { knowledgeApi } from '@/api/v1'
+import { knowledgeApi, type OpenConfig } from '@/api/v1'
 import { useI18n, useModuleI18n } from '@/i18n/composables'
 import DocumentsTab from './components/DocumentsTab.vue'
 import RetrievalTab from './components/RetrievalTab.vue'
@@ -201,7 +201,7 @@ const showSnackbar = (text: string, color: string = 'success') => {
 let kbRequestId = 0
 
 // 加载知识库详情
-const loadKB = async (mode: 'initial' | 'stats' | 'full' = 'initial') => {
+const loadKB = async (mode: 'initial' | 'stats' = 'initial') => {
   const background = mode !== 'initial'
   if (background && loading.value) return
   const requestId = ++kbRequestId
@@ -238,6 +238,12 @@ const loadKB = async (mode: 'initial' | 'stats' | 'full' = 'initial') => {
       loading.value = false
     }
   }
+}
+
+const onSettingsUpdated = (saved: OpenConfig) => {
+  // A concurrent upload can supersede the refresh. Apply the saved settings now.
+  kb.value = saved
+  void loadKB('stats')
 }
 
 // 格式化日期
