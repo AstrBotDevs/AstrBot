@@ -93,7 +93,6 @@
               <v-select
                 :model-value="shellFilters[role].mode"
                 :items="shellModes"
-                :disabled="shellFilters[role].disabled"
                 :aria-label="`${tm(`roles.${role}`)} · ${tm('shellCommands')}`"
                 variant="outlined"
                 density="compact"
@@ -104,7 +103,7 @@
                 v-if="shellFilters[role].mode !== 'none'"
                 :key="shellFilters[role].mode"
                 button-only
-                :disabled="shellFilters[role].disabled || !shellFilters[role].entries"
+                :disabled="!shellFilters[role].entries"
                 :button-text="tm('shellEdit')"
                 :model-value="shellFilters[role].entries"
                 :dialog-title="shellFilters[role].title"
@@ -310,7 +309,7 @@ const shellModes = computed(() => shellModeValues.map(value => ({
   title: tm(`shellModes.${value}`), value
 })))
 const shellFilters = computed(() => Object.fromEntries(roles.map(role => {
-  const current = policy(role)
+  const current = policy(role, false)
   const { shell_command_mode: selected = 'blocklist' } = current
   const listDefaults = { blocklist: props.defaultBlocklist, allowlist: [] }
   const validMode = shellModeValues.includes(selected)
@@ -322,7 +321,7 @@ const shellFilters = computed(() => Object.fromEntries(roles.map(role => {
     if (list === undefined) continue
     const entries = Array.isArray(list) ? list.filter(item => typeof item === 'string' && item.trim()) : []
     if (Array.isArray(list) && entries.length === list.length) continue
-    if (!validMode || name === selected) {
+    if (name === selected || (!validMode && name === 'blocklist')) {
       repairs[key] = fallback
     } else {
       invalidInactiveLists.push({ key, mode: name, entries: entries.length ? entries : fallback })
@@ -335,7 +334,6 @@ const shellFilters = computed(() => Object.fromEntries(roles.map(role => {
     mode, key, invalid,
     repairs, invalidInactiveLists,
     entries: invalid ? props.defaultBlocklist : current[key] ?? listDefaults[mode],
-    disabled: !runtime.value || !current.allow_execution,
     title: tm('shellTitle', { role: tm(`roles.${role}`), mode: tm(`shellModes.${mode}`) })
   }]
 })))
