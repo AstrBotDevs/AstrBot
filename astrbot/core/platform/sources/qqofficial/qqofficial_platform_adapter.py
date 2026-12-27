@@ -233,18 +233,33 @@ class ManagedBotWebSocket(BotWebSocket):
             )
             self._can_reconnect = False
             self._reset_session()
-            self._requeue_once()
-            await ws.close()
+            try:
+                await ws.close()
+            finally:
+                self._requeue_once()
             return True
         return await super()._is_system_event(message_event, ws)
 
     async def on_error(self, exception: BaseException):
+        """Log a WebSocket error and requeue the session for reconnection.
+
+        Args:
+            exception: The error raised by the WebSocket connection.
+        """
         logger.warning("[QQOfficial] Websocket error: %s", exception)
+        if self._requeued:
+            return
         if not self._can_reconnect:
             self._reset_session()
         self._requeue_once()
 
     async def on_closed(self, close_status_code, close_msg):
+        """Log a WebSocket close and requeue the session for reconnection.
+
+        Args:
+            close_status_code: WebSocket close status code, if available.
+            close_msg: WebSocket close message, if available.
+        """
         if self._client.is_shutting_down:
             logger.debug("[QQOfficial] Ignore websocket reconnect during shutdown.")
             return
@@ -253,6 +268,8 @@ class ManagedBotWebSocket(BotWebSocket):
             close_status_code,
             close_msg,
         )
+        if self._requeued:
+            return
         if close_status_code in self._AUTH_FAIL_CODE:
             logger.info(
                 "[QQOfficial] Websocket authentication failed, resetting token."

@@ -129,6 +129,10 @@ async def test_qq_invalid_session_reconnects_with_identify(adapter):
     websocket, session, connection = _make_websocket(adapter)
     ws = _FakeWebSocket()
 
+    async def close_while_not_requeued():
+        assert connection.sessions == []
+
+    ws.close = AsyncMock(side_effect=close_while_not_requeued)
     await websocket.on_message(ws, json.dumps({"op": 9}))
 
     assert websocket._can_reconnect is False
@@ -190,10 +194,51 @@ async def test_qq_normal_close_preserves_session_for_resume(adapter):
 
 
 @pytest.mark.asyncio
+async def test_qq_normal_error_preserves_session_for_resume(adapter):
+    websocket, session, connection = _make_websocket(adapter)
+
+    await websocket.on_error(RuntimeError("transient failure"))
+
+    assert session["session_id"] == "old-session"
+    assert session["last_seq"] == 42
+    assert connection.sessions == [session]
+
+
+@pytest.mark.asyncio
 async def test_qq_auth_failure_close_resets_token(adapter):
     websocket, session, connection = _make_websocket(adapter)
 
     await websocket.on_closed(4004, "authentication failed")
 
     assert session["token"].access_token is None
+    assert connection.sessions == [session]
+
+
+@pytest.mark.asyncio
+async def test_qq_invalid_session_requeues_when_close_fails(adapter):
+    websocket, session, connection = _make_websocket(adapter)
+    ws = _FakeWebSocket()
+    ws.close = AsyncMock(side_effect=RuntimeError("close failed"))
+
+    with pytest.raises(RuntimeError, match="close failed"):
+        await websocket.on_message(ws, json.dumps({"op": 9}))
+
+    assert session["session_id"] == ""
+    assert connection.sessions == [session]
+    await websocket.on_error(RuntimeError("close failed"))
+    assert connection.sessions == [session]
+
+
+@pytest.mark.asyncio
+async def test_qq_requeued_socket_ignores_late_callbacks(adapter):
+    websocket, session, connection = _make_websocket(adapter)
+    await websocket.on_message(_FakeWebSocket(), json.dumps({"op": 9}))
+    session["session_id"] = "new-session"
+    session["last_seq"] = 7
+
+    await websocket.on_closed(1006, "late close")
+    await websocket.on_error(RuntimeError("late error"))
+
+    assert session["session_id"] == "new-session"
+    assert session["last_seq"] == 7
     assert connection.sessions == [session]
