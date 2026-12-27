@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from astrbot_plugin.capabilities import CapabilitySet
 from astrbot_plugin.errors import CapabilityDenied, InvalidRequest
+from astrbot_plugin.protocol import PROTOCOL_VERSION
 from astrbot_plugin.runtime.client import PluginHandshake
 
 from astrbot.core.star.plugin_service import PluginServiceRegistry
@@ -31,7 +32,7 @@ def registration():
         reload_plugin=AsyncMock(),
     )
     handshake = PluginHandshake(
-        protocol_version=1,
+        protocol_version=PROTOCOL_VERSION,
         sdk_version="0.0.1a1",
         plugin_id=owner.plugin_id,
         name=owner.name,

@@ -139,6 +139,8 @@ The following settings control different things:
 
 Open a plugin under **Plugins → Installed** and select **Info**. The **Runtime** row is collapsed by default and refreshes every five seconds. Expand it to view call counts and recent errors or to refresh manually.
 
+Core requires **RPC v2**. If your external Runner still uses v1, upgrade `astrbot-plugin-sdk` in its environment and restart the Runner. A v1 Runner fails the handshake even if its package version falls within the supported range.
+
 ### Update, reload, close, or delete
 
 On the **Installed** page, you can:

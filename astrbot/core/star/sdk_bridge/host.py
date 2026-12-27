@@ -227,8 +227,8 @@ class PluginHost:
             self._sources.pop(token, None)
             self._message_configs.pop(token, None)
             self.assets.abort_all_pending(token)
-            # Only terminal success frames carry writes. Keep public keys
-            # separate from AstrBot's internal event extras.
+            # The SDK stages writes from successful callback results. Keep
+            # public keys separate from AstrBot's internal event extras.
             if sdk_event._extra_writes:
                 event.set_extra(
                     SDK_EVENT_EXTRA_KEY,
