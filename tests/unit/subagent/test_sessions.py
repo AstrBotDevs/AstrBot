@@ -159,7 +159,7 @@ async def test_group_members_share_agents_but_keep_each_inputs_caller(environmen
                 plugin_tools=env.root.plugin_tools,
                 plugin_skills=env.root.plugin_skills,
                 agent_session=env.root.agent_session,
-                _runtime=env.native,
+                _subagents=env.service,
             )
         )
         await subagent.begin_main_agent(
@@ -185,9 +185,9 @@ async def test_group_members_share_agents_but_keep_each_inputs_caller(environmen
         ("carol", AgentRole.ADMIN),
     ]
     assert all(
-        input.plugin_tools.names() == ["plugin_tool"] for input in env.memory.inputs
+        input.tools.names() == ["plugin_tool"] for input in env.memory.inputs
     )
-    assert all(input.plugin_skills == [] for input in env.memory.inputs)
+    assert all(input.skills == [] for input in env.memory.inputs)
     assert (await env.service.result(wrappers[0].context, agent["agent_id"]))[
         "result"
     ] == "carol"

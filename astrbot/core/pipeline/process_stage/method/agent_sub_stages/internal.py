@@ -9,7 +9,6 @@ from astrbot import logger
 from astrbot.core.agent.input import PlainInput
 from astrbot.core.agent.runtime import TurnStatus
 from astrbot.core.agent_input import (
-    ChatTurnHost,
     admit_agent_input,
     prepare_agent_input,
 )
@@ -107,22 +106,18 @@ class InternalAgentSubStage(Stage):
             if not has_input and event.get_extra("provider_request") is None:
                 return
             # Wakeups queue their own turns, including when they use the selected session.
-            active = (
-                await service.active_chat_turn(event, runtime_name)
+            chat = (
+                await service.find_active_chat(event, runtime_name)
                 if not is_wakeup and follow_up_mode != "queue"
                 else None
             )
-            capture = try_capture_follow_up(event, active)
+            capture = try_capture_follow_up(event, chat)
             if capture is not None:
                 consumed, activated = await prepare_follow_up_capture(capture)
                 if consumed:
                     follow_up = {"target_run_id": capture.target_run_id}
-                    if (
-                        active is not None
-                        and isinstance(active.host, ChatTurnHost)
-                        and event.get_platform_name() == "webchat"
-                    ):
-                        target = active.host.event
+                    if chat is not None and event.get_platform_name() == "webchat":
+                        target = chat.event
                         # The WebChat request and agent runtime use different IDs.
                         follow_up["target_run_id"] = str(target.message_obj.message_id)
                         follow_up["_target_turn_id"] = target.get_extra("turn_id")
@@ -165,12 +160,13 @@ class InternalAgentSubStage(Stage):
                 else None,
             )
             request = event.get_extra("provider_request")
-            host = ChatTurnHost(event, use_event_content=target is None)
             with plugin_scope(getattr(request, "_plugin_id", None)):
                 try:
-                    turn = await session.run_turn(
+                    turn = await service.start_chat_turn(
+                        session,
                         input,
-                        host=host,
+                        event,
+                        use_event_content=target is None,
                         admit=partial(
                             admit_agent_input,
                             self.ctx.plugin_manager.context,

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from astrbot.core.agent.runtime import AgentSessionRef, InputReceipt, TurnResult
-from astrbot.core.agent_input import ChatTurnHost
+from astrbot.core.agent_chat import ActiveChat
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
 from astrbot.core.astr_agent_runtime.main_agent import subagent
 from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
@@ -28,8 +28,8 @@ async def test_result_steers_only_the_direct_parent_and_commits_after_receipt(
     receipt = InputReceipt()
     submitted = asyncio.Event()
 
-    def steer(input, *, host):
-        assert host.event is env.event
+    def steer(input, *, key):
+        assert env.context.agent.chat_for(parent.active_turn).event is env.event
         assert input.sender_id == env.event.get_sender_id()
         submitted.set()
         assert input.content[0].type == "plain"
@@ -43,13 +43,14 @@ async def test_result_steers_only_the_direct_parent_and_commits_after_receipt(
     parent.active_turn = SimpleNamespace(
         steer=MagicMock(side_effect=steer),
         result=settled,
-        host=ChatTurnHost(env.event),
+        id="parent",
     )
+    env.context.agent._active_chats["parent"] = ActiveChat(parent.active_turn, env.event, True)
     env.context.conversation_manager.get_curr_conversation_id.return_value = "other"
     other = await env.context.agent.open_chat_session(env.scope.umo, "astrbot")
     other.active_turn = SimpleNamespace(
         steer=MagicMock(side_effect=AssertionError("Wrong parent")),
-        host=ChatTurnHost(env.event),
+        id="other",
     )
     agent = await env.service.spawn(
         env.root, [{"type": "plain", "text": "Finished"}], runtime="memory"
@@ -79,7 +80,7 @@ async def test_unconsumed_steering_queues_results_for_the_same_parent(
     receipt = InputReceipt()
     attempted, release = asyncio.Event(), asyncio.Event()
 
-    def steer(input, *, host):
+    def steer(input, *, key):
         attempted.set()
         return receipt if accepted else None
 
@@ -89,8 +90,9 @@ async def test_unconsumed_steering_queues_results_for_the_same_parent(
         return TurnResult()
 
     parent.active_turn = SimpleNamespace(
-        steer=steer, result=settled, host=ChatTurnHost(env.event)
+        steer=steer, result=settled, id="parent"
     )
+    env.context.agent._active_chats["parent"] = ActiveChat(parent.active_turn, env.event, True)
     agent = await env.service.spawn(
         env.root, [{"type": "plain", "text": "Result body"}], runtime="memory"
     )
@@ -120,12 +122,11 @@ async def _restart_service(env) -> SubAgentService:
     Returns:
         A restarted delegation service with the persisted records reloaded.
     """
-    restarted = SubAgentService(SubAgentStore(env.db), env.runtimes)
-    native = AstrAgentRuntime(
-        env.context, agent_configs=env.agent_configs, subagents=restarted
-    )
+    restarted = SubAgentService(SubAgentStore(env.db), env.runtimes, env.agent_configs)
+    env.context.agent.subagents = restarted
+    native = AstrAgentRuntime(env.context)
     env.runtimes["astrbot"] = native
-    env.root._runtime = native
+    env.root._subagents = restarted
     await restarted.start(env.context)
     return restarted
 
@@ -248,17 +249,15 @@ async def test_native_parent_receives_child_result_with_pending_tool(
     environment, monkeypatch, read_result
 ):
     from astrbot.core.agent.run_context import ContextWrapper
-    from astrbot.core.agent.runtime import AgentPermissions
+    from astrbot.core.agent.runtime import AgentInput, AgentPermissions
     from astrbot.core.agent.tool import FunctionTool, ToolSet
-    from astrbot.core.astr_agent_runtime import session as native_session
     from astrbot.core.astr_agent_runtime.context import AstrAgentContext
     from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
     from astrbot.core.astr_agent_runtime.main_agent import (
-        MainAgentBuildConfig,
         MainAgentBuildResult,
         builder,
+        settlement,
     )
-    from astrbot.core.astr_agent_runtime.main_session import MainAgentInput
     from astrbot.core.astr_agent_runtime.runner import AgentRunner
     from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
     from astrbot.core.provider.entities import LLMResponse
@@ -304,7 +303,7 @@ async def test_native_parent_receives_child_result_with_pending_tool(
             provider=env.provider,
             request=req,
             run_context=ContextWrapper(
-                context=AstrAgentContext(context=env.context, event=env.event)
+                context=AstrAgentContext(context=env.context, event=env.event, _subagents=env.service, agent_session=env.root.agent_session)
             ),
             tool_executor=FunctionToolExecutor(),
             agent_hooks=MainAgentHooks(req),
@@ -326,19 +325,19 @@ async def test_native_parent_receives_child_result_with_pending_tool(
         LLMResponse(role="assistant", completion_text="Finished parent"),
     ]
     monkeypatch.setattr(builder, "build_main_agent", build)
-    monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
-    turn = await parent.run_turn(
-        MainAgentInput(
+    monkeypatch.setattr(settlement.Metric, "upload", AsyncMock())
+    env.event.set_extra(
+        "provider_request", ProviderRequest(prompt="Parent task", conversation=env.conversation)
+    )
+    turn = await env.context.agent.start_chat_turn(
+        parent,
+        AgentInput(
             permissions=AgentPermissions.from_event(env.event),
             sender_id=env.event.get_sender_id(),
-            request=ProviderRequest(
-                prompt="Parent task", conversation=env.conversation
-            ),
-            build_config=MainAgentBuildConfig(
-                tool_call_timeout=5, streaming_response=False
-            ),
+            streaming=False,
         ),
-        host=ChatTurnHost(env.event),
+        env.event,
+        admit=AsyncMock(return_value=True),
     )
     await asyncio.wait_for(child_done.wait(), 2)
     try:
@@ -364,10 +363,13 @@ async def test_idle_result_runs_through_pipeline_once_and_commits_to_parent(
     import copy
 
     from astrbot.core.agent.run_context import ContextWrapper
-    from astrbot.core.astr_agent_runtime import session as native_session
     from astrbot.core.astr_agent_runtime.context import AstrAgentContext
     from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
-    from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildResult, builder
+    from astrbot.core.astr_agent_runtime.main_agent import (
+        MainAgentBuildResult,
+        builder,
+        settlement,
+    )
     from astrbot.core.astr_agent_runtime.main_agent.request import prepare_request
     from astrbot.core.astr_agent_runtime.runner import AgentRunner
     from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
@@ -406,7 +408,7 @@ async def test_idle_result_runs_through_pipeline_once_and_commits_to_parent(
             event, env.context, config, env.provider, req, collected_input
         )
         if not await subagent.apply_subagents(
-            prepared.request, env.context, event, runtime=env.native
+            prepared.request, env.context, event, service=env.service
         ):
             return None
         runner = AgentRunner()
@@ -414,7 +416,7 @@ async def test_idle_result_runs_through_pipeline_once_and_commits_to_parent(
             provider=env.provider,
             request=prepared.request,
             run_context=ContextWrapper(
-                context=AstrAgentContext(context=env.context, event=event)
+                context=AstrAgentContext(context=env.context, event=event, _subagents=env.service, agent_session=env.root.agent_session)
             ),
             tool_executor=FunctionToolExecutor(),
             agent_hooks=MainAgentHooks(prepared.request),
@@ -424,7 +426,7 @@ async def test_idle_result_runs_through_pipeline_once_and_commits_to_parent(
 
     env.context.conversation_manager.update_conversation.side_effect = save
     monkeypatch.setattr(builder, "build_main_agent", build)
-    monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
+    monkeypatch.setattr(settlement.Metric, "upload", AsyncMock())
     scheduler = PipelineScheduler(
         PipelineContext(
             config,

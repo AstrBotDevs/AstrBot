@@ -18,9 +18,8 @@ from astrbot.api.agents import (
 )
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import FunctionTool
-from astrbot.core.agent_input import ChatTurnHost
-from astrbot.core.astr_agent_runtime import session as native_session
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
+from astrbot.core.astr_agent_runtime.main_agent import settlement
 from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.message.components import Image
@@ -73,7 +72,7 @@ async def sdk(environment, monkeypatch):
     env.context.conversation_manager.update_conversation.side_effect = save
     env.platform_send = AsyncMock()
     env.context.platform_manager.platform_insts[0].send_by_session = env.platform_send
-    monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
+    monkeypatch.setattr(settlement.Metric, "upload", AsyncMock())
     try:
         yield env
     finally:
@@ -171,13 +170,15 @@ async def test_queued_input_rechecks_ai_admission(sdk):
 
 
 @pytest.mark.asyncio
-async def test_disabled_automatic_output_does_not_intercept_explicit_sends(sdk):
+async def test_disabled_automatic_output_does_not_intercept_explicit_sends(sdk, monkeypatch):
     """Keep event, tool and Context sends explicit when automatic output is off."""
 
-    async def respond(**kwargs):
-        from astrbot.core.platform.astr_message_event import current_message_event
+    from astrbot.core.astr_agent_runtime import hooks
 
-        event = current_message_event.get()
+    async def send_at_begin(event, kind, *args, **kwargs):
+        if kind != EventType.OnAgentBeginEvent:
+            return False
+        assert current_message_event.get() is event
         wrapper = ContextWrapper(
             context=AstrAgentContext(context=sdk.context, event=event)
         )
@@ -191,9 +192,10 @@ async def test_disabled_automatic_output_does_not_intercept_explicit_sends(sdk):
         assert await sdk.context.send_message(
             event.unified_msg_origin, MessageChain().message("Explicit plugin message")
         )
-        return LLMResponse(role="assistant", completion_text="Final reply")
+        return False
 
-    sdk.provider.text_chat.side_effect = respond
+    monkeypatch.setattr(hooks, "call_event_hook", send_at_begin)
+    sdk.provider.text_chat.return_value = LLMResponse(role="assistant", completion_text="Final reply")
     run = await sdk.context.agent.run_turn(
         umo=sdk.event.unified_msg_origin,
         input_message=[PlainInput(text="Deliver results")],
@@ -387,14 +389,27 @@ async def test_queued_metadata_is_isolated_and_follow_up_starts_empty(sdk, monke
 
 
 @pytest.mark.asyncio
-async def test_source_permissions_and_shutdown_cancellation(sdk):
+async def test_source_permissions_and_shutdown_cancellation(sdk, monkeypatch):
     """Inherit trusted caller identity and stop active SDK work on shutdown."""
     entered = asyncio.Event()
 
     observed = []
 
+    from astrbot.core.astr_agent_runtime import hooks
+    from astrbot.core.provider.sources.chat_request import current_chat_origin
+
+    async def observe(event, kind, *args, **kwargs):
+        if kind == EventType.OnAgentBeginEvent:
+            assert args[0].context.event is event
+            observed.append(current_message_event.get())
+        return False
+
+    monkeypatch.setattr(hooks, "call_event_hook", observe)
+
     async def respond(**kwargs):
-        observed.append(current_message_event.get())
+        assert current_message_event.get() is None
+        assert current_chat_origin.get().umo == sdk.scope.umo
+        assert current_chat_origin.get().conversation_id == sdk.conversation.cid
         entered.set()
         await asyncio.Event().wait()
 
@@ -570,12 +585,15 @@ async def test_portable_media_uses_the_normal_input_preprocessor(sdk, tmp_path):
 @pytest.mark.parametrize("delegated", [False, True])
 async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, delegated):
     """Event-backed main sessions commit messages before the next model request."""
+    from astrbot.core.agent.runtime import AgentInput
     from astrbot.core.agent.tool import FunctionTool, ToolSet
-    from astrbot.core.astr_agent_runtime.main_session import MainAgentInput
     from astrbot.core.conversation_mgr import ConversationManager
+
+    seen = []
 
     class EchoTool(FunctionTool):
         async def call(self, context):
+            seen.append((current_message_event.get(), context.context.event))
             return "tool output"
 
     tool = EchoTool(name="echo", description="Echo", parameters={})
@@ -587,6 +605,7 @@ async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, de
 
     async def respond(**kwargs):
         nonlocal calls
+        assert current_message_event.get() is None
         calls += 1
         if calls == 1:
             return LLMResponse(
@@ -601,7 +620,7 @@ async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, de
 
     sdk.provider.text_chat.side_effect = respond
     if delegated:
-        agent = await sdk.native.spawn_agent(
+        agent = await sdk.service.spawn_configured(
             sdk.root, [{"type": "plain", "text": "Initial"}]
         )
         session = await sdk.native.open_session(
@@ -617,15 +636,20 @@ async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, de
             sdk.scope.umo, "astrbot", session_id=conversation.conversation_id
         )
         sdk.event.set_extra("turn_id", "webchat-turn")
-        turn = await session.run_turn(
-            MainAgentInput(
+        turn = await sdk.context.agent.start_chat_turn(
+            session,
+            AgentInput(
                 permissions=sdk.root.permissions,
                 content=[PlainInput(text="Initial")],
             ),
-            host=ChatTurnHost(sdk.event),
+            sdk.event,
+            admit=AsyncMock(return_value=True),
         )
     try:
         await asyncio.wait_for(entered.wait(), 3)
+        assert len(seen) == 1
+        bound, source = seen[0]
+        assert bound is source and source.unified_msg_origin == sdk.scope.umo
         history_before_reply = await session.history()
         if delegated:
             assert history_before_reply == []
@@ -739,7 +763,7 @@ async def test_registered_runtime_runs_without_native_request_construction(
     result = await run.result()
     assert result.text == "External reply"
     assert type(sdk.memory.inputs[0]) is AgentInput
-    assert sdk.memory.inputs[0].plugin_tools is not None
+    assert sdk.memory.inputs[0].tools is not None
     assert sdk.memory.open_session.call_args.kwargs["options"] == {
         "config": {"model": "external"}
     }
@@ -867,12 +891,12 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
         send_to_user=False,
     )
     await asyncio.wait_for(sdk.memory.started.get(), 2)
-    assert sdk.memory.inputs[0].plugin_tools.get_tool("scoped_tool") is not None
+    assert sdk.memory.inputs[0].tools.get_tool("scoped_tool") is not None
     assert (
-        sdk.memory.inputs[0].plugin_tools.get_tool("scoped_tool").resource_ref.source_id
+        sdk.memory.inputs[0].tools.get_tool("scoped_tool").resource_ref.source_id
         == plugin.plugin_id
     )
-    assert [entry.name for entry in sdk.memory.inputs[0].plugin_skills] == [
+    assert [entry.name for entry in sdk.memory.inputs[0].skills] == [
         "scoped_skill"
     ]
     queued = await first.follow_up(input_message=[PlainInput(text="Second")])
@@ -880,8 +904,8 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
     sdk.memory.release.set()
     await first.result()
     assert (await queued.result()).status == TurnStatus.COMPLETED
-    assert sdk.memory.inputs[1].plugin_tools.get_tool("scoped_tool") is None
-    assert sdk.memory.inputs[1].plugin_skills == []
+    assert sdk.memory.inputs[1].tools.get_tool("scoped_tool") is None
+    assert sdk.memory.inputs[1].skills == []
 
 
 @pytest.mark.asyncio

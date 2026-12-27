@@ -26,7 +26,7 @@ from astrbot.core.provider.entities import (
 
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
-from .chat_request import ChatAttempt, chat_request
+from .chat_request import ChatAttempt, chat_request, current_chat_origin
 from .openai_source import ProviderOpenAIOfficial
 
 
@@ -349,7 +349,10 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
     ) -> str:
         """Build a stable hashed prompt_cache_key without leaking raw identifiers."""
         if not conversation_id:
-            session = getattr(current_message_event.get(), "agent_session", None)
+            event = current_message_event.get()
+            if event is None and (origin := current_chat_origin.get()) is not None:
+                conversation_id = origin.conversation_id
+            session = getattr(event, "agent_session", None)
             session_id = getattr(session, "session_id", None)
             if isinstance(session_id, str):
                 conversation_id = session_id.strip()

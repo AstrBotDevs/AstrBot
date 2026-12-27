@@ -1,7 +1,7 @@
 """Protocol boundaries: typed snapshots, media round trips and presentation."""
 
 import asyncio
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
 import pytest
@@ -25,9 +25,9 @@ from astrbot.core.agent.runtime import (
     AgentSession,
     AgentTurn,
 )
-from astrbot.core.agent_input import ChatTurnHost
 from astrbot.core.agent_output import present_turn
 from astrbot.core.agent_output_content import chain_from_content, content_from_chain
+from astrbot.core.agent_service import AgentService
 from astrbot.core.message import components as Comp
 from astrbot.core.message.message_event_result import MessageChain
 
@@ -63,7 +63,10 @@ def make_input():
 async def test_runtime_events_are_replayable_detached_and_json_serializable():
     session = OutputSession("session", runtime_name="test")
     source = MagicMock(unified_msg_origin="test:FriendMessage:user")
-    turn = await session.run_turn(make_input(), host=ChatTurnHost(source))
+    service = AgentService(context=None, runtimes={})
+    turn = await service.start_chat_turn(
+        session, make_input(), source, admit=AsyncMock(return_value=True)
+    )
     result = await turn.result()  # Execution and settlement need no subscriber.
     first = [event async for event in turn.events()]
     first[1].payload.arguments["nested"]["value"] = 42

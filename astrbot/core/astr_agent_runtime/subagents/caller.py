@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from astrbot.core.agent.runtime import AgentInput, AgentPermissions
-from astrbot.core.agent_input import ChatTurnHost
 
 if TYPE_CHECKING:
     from astrbot.core.agent.input import InputComponent
@@ -21,7 +20,7 @@ if TYPE_CHECKING:
 
 @dataclass
 class AgentCaller:
-    """Current owner, services, and permissions supplied to an agent runtime."""
+    """Host-side owner and services for a delegated input."""
 
     context: Context
     event: AstrMessageEvent
@@ -50,8 +49,8 @@ class AgentCaller:
             or self.agent_context.permissions
             or AgentPermissions.from_event(self.event),
             content=content,
-            plugin_tools=self.agent_context.plugin_tools,
-            plugin_skills=self.agent_context.plugin_skills,
+            tools=self.agent_context.plugin_tools,
+            skills=self.agent_context.plugin_skills,
         )
 
     def owner_metadata(self) -> dict:
@@ -70,11 +69,3 @@ class AgentCaller:
                 or AgentPermissions.from_event(self.event)
             ).is_admin,
         }
-
-
-@dataclass(frozen=True, kw_only=True)
-class DelegatedTurnHost(ChatTurnHost):
-    """Host services and ownership for one accepted delegated turn."""
-
-    caller: AgentCaller
-    sequence: int = 1

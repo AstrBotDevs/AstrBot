@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,7 +24,9 @@ from astrbot.core.agent.runtime import (
     AgentSession,
     AgentTurn,
 )
+from astrbot.core.agent_chat import bind_chat_event
 from astrbot.core.agent_service import AgentService
+from astrbot.core.platform.astr_message_event import current_message_event
 
 # Complete the first reply, then exit mid-reply on the same connection.
 _CHILD = """
@@ -53,6 +56,8 @@ class _ProcessSession(AgentSession):
         Raises:
             RuntimeExecutionError: If the child exits before marking the reply done.
         """
+        assert current_message_event.get() is None
+        assert not hasattr(turn, "host")
         reader, writer = self.process.stdout, self.process.stdin
         assert reader and writer and turn.input.content
         writer.write(turn.input.content[0].model_dump_json().encode() + b"\n")
@@ -93,6 +98,7 @@ class _ProcessRuntime(AgentRuntime):
         Returns:
             The session owning both pipes.
         """
+        assert current_message_event.get() is None
         if session_id is not None:
             if not self.session or self.session.id != session_id or self.session.closed:
                 raise ValueError("Unknown worker session")
@@ -165,3 +171,41 @@ async def test_standalone_process_disconnect_preserves_partial_reply_and_finishe
         await service.close()
         await runtime.close()
     assert runtime.session and runtime.session.process.returncode == 0
+
+
+@pytest.mark.asyncio
+async def test_chat_process_gets_only_admitted_content():
+    """Core retains the live event across admission, execution and presentation."""
+    service = AgentService(context=None, runtimes={})
+    runtime = _ProcessRuntime()
+    service.register_runtime("test", runtime)
+    event = SimpleNamespace(
+        unified_msg_origin="im:FriendMessage:alice", get_extra=lambda key: None
+    )
+    data = AgentInput(permissions=AgentPermissions())
+
+    async def admit():
+        assert current_message_event.get() is event
+        data.content = [PlainInput(text="admitted")]
+        return True
+
+    try:
+        async with asyncio.timeout(10):
+            with bind_chat_event(event):
+                session = await service.open_chat_session(
+                    event.unified_msg_origin, "test", event=event
+                )
+                turn = await service.start_chat_turn(session, data, event, admit=admit)
+                assert (await turn.result()).text == "echo: admitted"
+                assert current_message_event.get() is event
+            assert service.chat_for(turn) is None
+            replies = [
+                item.payload
+                async for item in turn.events()
+                if item.type == "output.ready"
+            ]
+            assert len(replies) == 1
+            assert replies[0].target_umo == event.unified_msg_origin
+    finally:
+        await service.close()
+        await runtime.close()

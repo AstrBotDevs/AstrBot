@@ -18,13 +18,15 @@ from astrbot.core.agent.runtime import (
     AgentRuntime,
     AgentTurn,
     InputReceipt,
+    TurnResult,
     TurnStatus,
 )
+from astrbot.core.agent_chat import ActiveChat, bind_chat_event
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.config_number import coerce_int_config
+from astrbot.core.utils.session_lock import session_lock_manager
 
-from .caller import AgentCaller, DelegatedTurnHost
-from .context import SubAgentContext
+from .caller import AgentCaller
 from .delivery import AgentResultDelivery
 from .store import (
     AgentRecord,
@@ -36,16 +38,25 @@ from .store import (
 )
 
 if TYPE_CHECKING:
+    from astrbot.core.agent.config_store import AgentConfigStore
     from astrbot.core.star.context import Context
+
+    from .context import SubAgentContext
 
 
 class SubAgentService:
     """Expose one session API while agent runtimes own their execution details."""
 
-    def __init__(self, store: SubAgentStore, runtimes: dict[str, AgentRuntime]) -> None:
+    def __init__(
+        self,
+        store: SubAgentStore,
+        runtimes: dict[str, AgentRuntime],
+        agent_configs: AgentConfigStore,
+    ) -> None:
+        self.agent_configs = agent_configs
         self.store = store
         self.runtimes = runtimes
-        self._turn_handles: dict[str, AgentTurn] = {}
+        self._active: dict[str, ActiveChat] = {}
         self._workers: dict[str, asyncio.Task[None]] = {}
         self._deliveries: dict[str, set[asyncio.Task[None]]] = {}
         self._callers: dict[AgentScope, AgentCaller] = {}
@@ -109,6 +120,8 @@ class SubAgentService:
         Raises:
             ValueError: If delegation is unavailable for this execution.
         """
+        from .context import SubAgentContext
+
         if self._closing:
             raise ValueError("Cannot use subagents while AstrBot is shutting down")
         if not isinstance(context, SubAgentContext) or context.subagent_scope is None:
@@ -130,6 +143,64 @@ class SubAgentService:
         )
         self._callers[caller.scope] = caller
         return caller
+
+    async def spawn_configured(
+        self,
+        context: SubAgentContext,
+        messages: list[dict],
+        *,
+        config_id: str | None = None,
+        name: str | None = None,
+    ) -> dict:
+        """Resolve the chat's delegation policy before opening another agent.
+
+        Args:
+            context: Bound native parent execution and authorized capabilities.
+            messages: Explicit structured task input.
+            config_id: Optional reusable agent selected by the parent.
+            name: Optional session display name.
+
+        Returns:
+            Public session identity and initial execution state.
+
+        Raises:
+            ValueError: If delegation, the agent_config, or its runtime is unavailable.
+        """
+        config = (
+            context.context.get_config(umo=context.event.unified_msg_origin)
+            .get("agent", {})
+            .get("config", {})
+        )
+        policy = config.get("subagents", {})
+        if not policy.get("enabled", False):
+            raise ValueError("Subagents are disabled for this configuration profile")
+        selected_runtime = "astrbot"
+        selected_config = {}
+        if config_id is not None:
+            if config_id not in policy.get("config_ids", []):
+                raise ValueError(
+                    f"Agent configuration is not selected by this profile: {config_id}"
+                )
+            agent_config = await self.agent_configs.get(config_id)
+            if not agent_config.enabled:
+                raise ValueError(f"Agent configuration is disabled: {config_id}")
+            selected_runtime, selected_config = (
+                agent_config.runtime,
+                agent_config.config,
+            )
+            name = name or agent_config.name
+        runtime = self.runtimes.get(selected_runtime)
+        if runtime is None:
+            raise ValueError(f"Agent runtime unavailable: {selected_runtime}")
+        selected_config = runtime.normalize_config(selected_config, delegated=True)
+        return await self.spawn(
+            context,
+            messages,
+            runtime=selected_runtime,
+            config=selected_config,
+            config_id=config_id,
+            name=name,
+        )
 
     async def spawn(
         self,
@@ -175,11 +246,17 @@ class SubAgentService:
             caller.event
         )
         send_to_user = caller.agent_context.send_to_user
-        session_options = {"profile": "subagent", **options}
         if runtime == "astrbot":
-            # Keep the native caller out of persisted and foreign runtime options.
-            session_options["caller"] = caller
-        session = await self.runtimes[runtime].open_session(options=session_options)
+            from .native import open_native_child
+
+            session = await open_native_child(
+                self, caller, initial_config=options["config"]
+            )
+        else:
+            with bind_chat_event(None):
+                session = await self.runtimes[runtime].open_session(
+                    options={"profile": "subagent", **options}
+                )
         conversation_id = session.id
         async with self._lifecycle_lock:
             if not isinstance(conversation_id, str) or not conversation_id:
@@ -276,22 +353,12 @@ class SubAgentService:
             agent.owner = caller.owner_metadata()
             await self.store.save(agent)
             self._task_callers[(agent.agent_id, turn.turn_id)] = caller
-            handle = self._turn_handles.get(agent.agent_id)
-            if handle is not None and (
-                turn.send_to_user
-                or (
-                    isinstance(handle.host, DelegatedTurnHost)
-                    and handle.host.event is caller.event
-                )
-            ):
-                receipt = handle.steer(
+            chat = self._active.get(agent.agent_id)
+            if chat is not None and (turn.send_to_user or chat.event is caller.event):
+                receipt = chat.steer(
                     caller.build_input(content, turn.permissions),
-                    host=DelegatedTurnHost(
-                        event=caller.event,
-                        caller=caller,
-                        send_to_user=turn.send_to_user,
-                        sequence=turn.turn_id,
-                    ),
+                    caller.event,
+                    send_to_user=turn.send_to_user,
                 )
                 if receipt is not None:
                     task = asyncio.create_task(
@@ -427,9 +494,9 @@ class SubAgentService:
         """
         caller = self._caller(context)
         agent = self.store.get(agent_id, caller.scope)
-        handle = self._turn_handles.get(agent.agent_id)
-        if handle is not None:
-            await handle.cancel()
+        active = self._active.get(agent.agent_id)
+        if active is not None:
+            await active.turn.cancel()
         task = self._workers.get(agent_id)
         if task is not None:
             active_event_registry.cancel_background_task(task)
@@ -542,27 +609,45 @@ class SubAgentService:
         async with self._slot(agent.scope.umo, limit):
             turn.state, turn.started_at = AgentState.RUNNING, time()
             await self.store.save(agent)
-            options: dict[str, Any] = {"profile": "subagent"}
             if agent.runtime == "astrbot":
-                options["caller"] = caller
-            session = await self.runtimes[agent.runtime].open_session(
-                session_id=agent.conversation_id, options=options
-            )
+                from .native import open_native_child
+
+                session = await open_native_child(
+                    self, caller, session_id=agent.conversation_id
+                )
+            else:
+                with bind_chat_event(None):
+                    session = await self.runtimes[agent.runtime].open_session(
+                        session_id=agent.conversation_id,
+                        options={"profile": "subagent"},
+                    )
             if session.id != agent.conversation_id:
                 raise ValueError("Agent runtime returned a different session")
             session.runtime_name = agent.runtime
-            handle = await session.run_turn(
-                caller.build_input(
-                    parse_input_content(turn.messages), turn.permissions
-                ),
-                host=DelegatedTurnHost(
-                    event=caller.event,
-                    caller=caller,
-                    send_to_user=turn.send_to_user,
-                    sequence=turn.turn_id,
-                ),
-            )
-            self._turn_handles[agent.agent_id] = handle
+
+            async def dispatch(handle: AgentTurn) -> TurnResult:
+                chat = ActiveChat(handle, caller.event, turn.send_to_user)
+                self._active[agent.agent_id] = chat
+                try:
+                    if agent.runtime != "astrbot":
+                        return await chat.execute()
+                    from .native import run_native_child
+
+                    async with session_lock_manager.acquire_lock(session.id):
+                        with bind_chat_event(caller.event):
+                            return await run_native_child(
+                                session, caller, chat, turn.turn_id
+                            )
+                finally:
+                    self._active.pop(agent.agent_id, None)
+
+            with bind_chat_event(None):
+                handle = await session.run_turn(
+                    caller.build_input(
+                        parse_input_content(turn.messages), turn.permissions
+                    ),
+                    dispatch=dispatch,
+                )
 
             async def observe_progress() -> None:
                 async for event in handle.events():
@@ -602,9 +687,6 @@ class SubAgentService:
                 await asyncio.gather(progress, return_exceptions=True)
                 await handle.cancel()
                 raise
-            finally:
-                if self._turn_handles.get(agent.agent_id) is handle:
-                    self._turn_handles.pop(agent.agent_id)
 
     async def _drive(self, agent: AgentRecord, caller: AgentCaller) -> None:
         """Own all execution transitions and route every outcome through one exit path.
@@ -647,9 +729,9 @@ class SubAgentService:
                         AgentState.TIMED_OUT,
                         "Agent task timed out, including queue time",
                     )
-                    handle = self._turn_handles.get(agent.agent_id)
-                    if handle is not None:
-                        await handle.cancel()
+                    active = self._active.get(agent.agent_id)
+                    if active is not None:
+                        await active.turn.cancel()
                 except asyncio.CancelledError:
                     stopped = True
                     outcome = (
@@ -662,9 +744,9 @@ class SubAgentService:
                         if self._closing
                         else "Agent execution was cancelled"
                     )
-                    handle = self._turn_handles.get(agent.agent_id)
-                    if handle is not None:
-                        await handle.cancel()
+                    active = self._active.get(agent.agent_id)
+                    if active is not None:
+                        await active.turn.cancel()
                     raise
                 except Exception as exc:
                     error = str(exc) or type(exc).__name__

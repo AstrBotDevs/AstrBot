@@ -2,6 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -18,7 +19,12 @@ from astrbot.core.agent.runtime import (
     TurnStatus,
     get_agent_permissions,
 )
-from astrbot.core.agent_input import ChatTurnHost
+from astrbot.core.agent_chat import bind_chat_event
+from astrbot.core.agent_service import AgentService
+from astrbot.core.platform.astr_message_event import (
+    current_message_event,
+    streaming_response_event,
+)
 
 
 class RecordingSession(AgentSession):
@@ -203,34 +209,48 @@ async def test_steering_allows_other_senders_within_session_permissions():
         get_sender_id=lambda: "alice",
         plugins_name=None,
     )
-    turn = await session.run_turn(make_input(), host=ChatTurnHost(event))
+    service = AgentService(context=None, runtimes={})
+    turn = await service.start_chat_turn(
+        session, make_input(), event, admit=AsyncMock(return_value=True)
+    )
     await session.entered.get()
-    session.steer_turn = lambda target, input: (
-        asyncio.get_running_loop().create_future()
-    )
+
+    def handle_steering(target, input):
+        assert target is turn and input.sender_id == "bob"
+        assert current_message_event.get() is None
+        assert streaming_response_event.get() is None
+        return InputReceipt()
+
+    session.steer_turn = handle_steering
+    chat = service.chat_for(turn)
+    assert chat is not None and not hasattr(turn, "host")
     assert turn.steer(make_input()) is None
-    assert (
-        turn.steer(make_input(), host=ChatTurnHost(event, send_to_user=False)) is None
-    )
-    assert (
-        turn.steer(make_input(role=AgentRole.ADMIN), host=ChatTurnHost(event)) is None
-    )
+    assert chat.steer(make_input(), event, send_to_user=False) is None
+    assert chat.steer(make_input(role=AgentRole.ADMIN), event) is None
     other = SimpleNamespace(
         unified_msg_origin="test:GroupMessage:other",
         get_sender_id=lambda: "bob",
         plugins_name=None,
     )
-    assert turn.steer(make_input(sender="bob"), host=ChatTurnHost(other)) is None
+    assert chat.steer(make_input(sender="bob"), other) is None
     other.unified_msg_origin = event.unified_msg_origin
     other.plugins_name = ["other_plugin"]
-    assert turn.steer(make_input(sender="bob"), host=ChatTurnHost(other)) is None
+    assert chat.steer(make_input(sender="bob"), other) is None
     other.plugins_name = None
-    receipt = turn.steer(make_input(sender="bob"), host=ChatTurnHost(other))
+    token = streaming_response_event.set(other)
+    try:
+        with bind_chat_event(other):
+            receipt = chat.steer(make_input(sender="bob"), other)
+            assert current_message_event.get() is other
+            assert streaming_response_event.get() is other
+    finally:
+        streaming_response_event.reset(token)
     assert receipt is not None
-    receipt.set_result(False)
+    receipt.resolve(False)
     session.release.set()
     await turn.result()
-    assert turn.steer(make_input(), host=ChatTurnHost(event)) is None
+    assert service.chat_for(turn) is None
+    assert chat.steer(make_input(), event) is None
     await session.close()
 
 

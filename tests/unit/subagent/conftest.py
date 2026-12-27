@@ -28,6 +28,10 @@ from astrbot.core.astr_agent_runtime.subagents.messages import format_agent_mess
 from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.astr_agent_runtime.subagents.store import SubAgentStore
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+from astrbot.core.platform.astr_message_event import (
+    current_message_event,
+    streaming_response_event,
+)
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import LLMResponse
@@ -44,6 +48,9 @@ class MemorySession(AgentSession):
         self.runtime = runtime
 
     async def execute_turn(self, turn):
+        assert current_message_event.get() is None
+        assert streaming_response_event.get() is None
+        assert not hasattr(turn, "host")
         self.runtime.inputs.append(turn.input)
         content = turn.input.content
         messages = [item.model_dump(exclude_none=True) for item in content]
@@ -60,6 +67,7 @@ class MemorySession(AgentSession):
         )
 
     async def history(self):
+        assert current_message_event.get() is None
         return [
             {"role": "user", "content": format_agent_messages(messages)}
             for messages in self.runtime.sessions[self.id]
@@ -90,6 +98,9 @@ class MemoryAgentRuntime(AgentRuntime):
         Raises:
             ValueError: If the requested session does not exist.
         """
+        assert current_message_event.get() is None
+        assert streaming_response_event.get() is None
+        assert "caller" not in (options or {})
         if session_id is None:
             session_id = "remote-" + uuid4().hex
             self.sessions[session_id] = []
@@ -121,7 +132,7 @@ async def environment(database, request):
     )
     runtimes = {}
     agent_configs = AgentConfigStore(database)
-    service = SubAgentService(SubAgentStore(database), runtimes)
+    service = SubAgentService(SubAgentStore(database), runtimes, agent_configs)
     context = Context(
         asyncio.Queue(),
         {},
@@ -141,11 +152,12 @@ async def environment(database, request):
         agent_runtimes=runtimes,
     )
 
-    async def read_history(cid):
+    async def read_history(cid, *, main_only=False):
         """Read structured data from the fixture's mutable conversation records.
 
         Args:
             cid: Public conversation identity.
+            main_only: The fixture only exposes main conversations.
 
         Returns:
             Detached structured record, or None if it was deleted.
@@ -211,7 +223,8 @@ async def environment(database, request):
         prompt="Main task",
     )
     event.message_obj.sender.user_id = "alice"
-    native = AstrAgentRuntime(context, agent_configs=agent_configs, subagents=service)
+    context.agent.subagents = service
+    native = AstrAgentRuntime(context)
     memory = MemoryAgentRuntime()
     context.agent.register_runtime("astrbot", native)
     context.agent.register_runtime("memory", memory)
@@ -221,7 +234,7 @@ async def environment(database, request):
             context=context,
             event=event,
             agent_session=AgentSessionRef("astrbot", conversation.cid),
-            _runtime=native,
+            _subagents=service,
         )
     )
     await subagent.begin_main_agent(

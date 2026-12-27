@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from astrbot.core.agent_input import ChatTurnHost
+from astrbot.core.agent_chat import ActiveChat
 from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
 from astrbot.core.message.message_event_result import MessageEventResult
 from astrbot.core.pipeline.respond.stage import RespondStage
@@ -43,7 +43,7 @@ def _make_context(
         context=SimpleNamespace(
             event=event,
             send_to_user=True,
-            _output_turn=None,
+            _output_chat=None,
             context=SimpleNamespace(
                 get_config=lambda umo: cfg,
                 send_message=AsyncMock(),
@@ -152,14 +152,13 @@ async def test_send_message_defaults_to_current_session(send_to_user):
     ctx = _make_context(current_session="feishu:GroupMessage:oc_xxx")
     # A mutable context cannot override the host delivery policy.
     ctx.context.send_to_user = True
-    ctx.context._output_turn = SimpleNamespace(
-        done=False, emit=MagicMock(), host=ChatTurnHost(ctx.context.event, send_to_user)
-    )
+    output = SimpleNamespace(done=False, emit=MagicMock())
+    ctx.context._output_chat = ActiveChat(output, ctx.context.event, send_to_user)
     result = await tool.call(
         ctx,
         messages=[{"type": "plain", "text": "hello"}],
     )
-    output = ctx.context._output_turn.emit.call_args.args[0]
+    output = output.emit.call_args.args[0]
     assert output.target_umo == "feishu:GroupMessage:oc_xxx"
     assert output.content[0].text == "hello"
     if not send_to_user:

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from astrbot import logger
 from astrbot.core.agent.input import PlainInput
 from astrbot.core.agent.runtime import AgentSessionRef
-from astrbot.core.agent_input import ChatTurnHost
+from astrbot.core.agent_chat import bind_chat_event
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.utils.active_event_registry import active_event_registry
@@ -146,7 +146,8 @@ class AgentResultDelivery:
                 ):
                     return
                 active = session.active_turn
-                history = json.dumps(await session.history(), ensure_ascii=False)
+                with bind_chat_event(None):
+                    history = json.dumps(await session.history(), ensure_ascii=False)
                 await self.reconcile(
                     scope, parent, history, reset_unconfirmed=active is None
                 )
@@ -161,19 +162,16 @@ class AgentResultDelivery:
                     and f"[subagent-result:{agent.agent_id}:{turn.turn_id}]"
                     not in attempted
                 ]
-                if (
-                    active is not None
-                    and isinstance(active.host, ChatTurnHost)
-                    and active.host.event.get_extra("_subagent_wakeup")
-                ):
+                chat = context.agent.chat_for(active)
+                if chat is not None and chat.event.get_extra("_subagent_wakeup"):
                     # Observe an already queued delivery; never steer its own input back into it.
-                    body = active.host.event.message_str
+                    body = chat.event.message_str
                     attempted.update(
                         f"[subagent-result:{agent.agent_id}:{turn.turn_id}]"
                         for agent, turn in records
                         if f"[subagent-result:{agent.agent_id}:{turn.turn_id}]" in body
                     )
-                    await active.result()
+                    await chat.turn.result()
                     continue
                 if not records:
                     if active is not None:
@@ -190,11 +188,11 @@ class AgentResultDelivery:
                 )
                 if active is not None:
                     receipt = (
-                        active.steer(
+                        chat.steer(
                             caller.build_input([PlainInput(text=prompt)]),
-                            host=ChatTurnHost(caller.event),
+                            caller.event,
                         )
-                        if caller is not None
+                        if caller is not None and chat is not None
                         else None
                     )
                     if receipt is not None and await receipt:

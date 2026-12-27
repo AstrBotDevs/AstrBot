@@ -5,13 +5,12 @@ from __future__ import annotations
 import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator
-from contextlib import AbstractAsyncContextManager, nullcontext
 from contextvars import Context
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from time import monotonic
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from astrbot import logger
@@ -24,7 +23,6 @@ from astrbot.core.agent_permissions import (
 
 from .events import (
     AgentSessionRef,
-    OutputReady,
     ReasoningDelta,
     RuntimeErrorInfo,
     RuntimeEvent,
@@ -71,8 +69,8 @@ class AgentInput:
         content: Portable input components supplied by the caller.
         sender_id: Optional caller identity, independent of session ownership.
         temporary_text: Optional steering reminder excluded from durable history.
-        plugin_tools: Authorized plugin tool contributions before runtime filtering.
-        plugin_skills: Authorized plugin skill contributions before runtime filtering.
+        tools: Tools authorized for this input.
+        skills: Skills authorized for this input.
         streaming: Requested output mode, or None to use the runtime default.
     """
 
@@ -80,33 +78,9 @@ class AgentInput:
     content: list[InputComponent] = field(default_factory=list)
     sender_id: str | None = None
     temporary_text: str | None = None
-    plugin_tools: ToolSet | None = None
-    plugin_skills: list[SkillInfo] | None = None
+    tools: ToolSet | None = None
+    skills: list[SkillInfo] | None = None
     streaming: bool | None = None
-
-
-class TurnHost(Protocol):
-    """Optional local policy and callbacks outside the runtime input."""
-
-    def accepts_steering(self, source: TurnHost) -> bool:
-        """Check the local authorization boundary for an additional input.
-
-        Args:
-            source: New input's host policy.
-
-        Returns:
-            Whether the new input may join this execution.
-        """
-
-    def prepare_reply(self, result: TurnResult) -> OutputReady | None:
-        """Project a completed result into a caller-facing output.
-
-        Args:
-            result: Successful terminal result.
-
-        Returns:
-            Optional output event to record before turn.finished.
-        """
 
 
 class InputReceipt:
@@ -155,13 +129,10 @@ class AgentTurn:
     from each other, and result() also works without any events() subscriber.
     """
 
-    def __init__(
-        self, session: AgentSession, input: AgentInput, *, host: TurnHost | None = None
-    ) -> None:
+    def __init__(self, session: AgentSession, input: AgentInput) -> None:
         self.id = uuid4().hex
         self.session = session
         self.input = input
-        self.host = host
         self._events: list[RuntimeEvent | _RecordedDelta] = []
         self._pending_deltas: list[TextDelta | ReasoningDelta] = []
         self._delta_deadline = 0.0
@@ -170,6 +141,7 @@ class AgentTurn:
         self._task: asyncio.Task[TurnResult] | None = None
         self._stop_task: asyncio.Task[None] | None = None
         self._execution_started = False
+        self._steering_key: object | None = None
         self._cancel_requested = False
 
     @property
@@ -334,6 +306,34 @@ class AgentTurn:
                 return TurnResult(status=TurnStatus.CANCELLED, reason="cancelled")
             raise
 
+    async def execute(
+        self, *, context: Context | None = None, steering_key: object | None = None
+    ) -> TurnResult:
+        """Enter the runtime once after queued admission.
+
+        Args:
+            context: Explicit execution scope, empty for independent runtimes.
+            steering_key: Optional identity required to submit additional input.
+
+        Returns:
+            The runtime outcome before host settlement and presentation.
+
+        Raises:
+            RuntimeError: If execution is outside the active queue slot or repeated.
+        """
+        if (
+            self._execution_started
+            or self.session.active_turn is not self
+            or self._task is not asyncio.current_task()
+        ):
+            raise RuntimeError("Turn must execute once in its own session slot")
+        self._execution_started = True
+        self._steering_key = steering_key
+        return await asyncio.create_task(
+            self.session.execute_turn(self),
+            context=context if context is not None else Context(),
+        )
+
     def request_stop(self) -> None:
         """Request a stop once, allowing active execution to settle its history."""
         if self.done or self._cancel_requested or self._stop_task is not None:
@@ -362,7 +362,7 @@ class AgentTurn:
                     "Unable to cancel turn %s after a stop request", self.id
                 )
 
-        self._stop_task = asyncio.create_task(stop())
+        self._stop_task = asyncio.create_task(stop(), context=Context())
 
     async def cancel(self) -> None:
         """Cancel this turn while leaving its session and other turns reusable."""
@@ -371,7 +371,9 @@ class AgentTurn:
         if not self._cancel_requested:
             self._cancel_requested = True
             try:
-                await self.session.cancel_turn(self)
+                await asyncio.create_task(
+                    self.session.cancel_turn(self), context=Context()
+                )
             finally:
                 if self._task is not None:
                     self._task.cancel()
@@ -390,13 +392,13 @@ class AgentTurn:
         return await self.session.run_turn(input)
 
     def steer(
-        self, input: AgentInput, *, host: TurnHost | None = None
+        self, input: AgentInput, *, key: object | None = None
     ) -> InputReceipt | None:
         """Submit steering to this exact active turn at a safe execution boundary.
 
         Args:
             input: Additional input with independently resolved authorization.
-            host: Local policy for the new input, if hosted.
+            key: The same identity the dispatcher supplied at execution.
 
         Returns:
             A receipt confirming durable consumption, or None when not accepted.
@@ -409,12 +411,7 @@ class AgentTurn:
             or self.session.active_turn is not self
         ):
             return None
-        if input.permissions != self.input.permissions:
-            return None
-        if self.host is None:
-            if host is not None:
-                return None
-        elif host is None or not self.host.accepts_steering(host):
+        if key is not self._steering_key or input.permissions != self.input.permissions:
             return None
         return self.session.steer_turn(self, input)
 
@@ -463,16 +460,15 @@ class AgentSession(ABC):
         self,
         input: AgentInput,
         *,
-        host: TurnHost | None = None,
-        admit: Callable[[], Awaitable[bool]] | None = None,
+        dispatch: Callable[[AgentTurn], Awaitable[TurnResult]] | None = None,
         max_pending_turns: int | None = None,
     ) -> AgentTurn:
         """Accept an independent turn, queuing behind earlier accepted turns.
 
         Args:
             input: Input and caller capabilities belonging to this turn.
-            host: Optional local policy, kept separate from runtime input.
-            admit: Core admission check, run after acquiring execution guards.
+            dispatch: Optional admission and settlement around turn.execute().
+                Runs in the submitter's scope after earlier turns have settled.
             max_pending_turns: Optional limit on waiting turns for this admission.
 
         Returns:
@@ -492,10 +488,12 @@ class AgentSession(ABC):
             capacity = max_pending_turns + int(self.active_turn is None)
             if self.pending_turn_count >= capacity:
                 raise asyncio.QueueFull
-        turn = AgentTurn(self, input, host=host)
+        turn = AgentTurn(self, input)
         self._turns.add(turn)
 
         async def execute() -> TurnResult:
+            # Eager task factories may enter this coroutine before create_task returns.
+            turn._task = asyncio.current_task()
             result = TurnResult(status=TurnStatus.CANCELLED, reason="cancelled")
             try:
                 async with self._execution_lock:
@@ -503,19 +501,10 @@ class AgentSession(ABC):
                         return result
                     self.active_turn = turn
                     turn.emit(TurnStarted())
-                    async with self._execution_scope():
-                        if admit is not None and not await admit():
-                            result = TurnResult(reason="skipped")
-                        else:
-                            turn._execution_started = True
-                            result = await self.execute_turn(turn)
-                            if (
-                                host is not None
-                                and result.status == TurnStatus.COMPLETED
-                            ):
-                                reply = host.prepare_reply(result)
-                                if reply is not None:
-                                    turn.emit(reply)
+                    if dispatch is None:
+                        result = await turn.execute()
+                    else:
+                        result = await dispatch(turn)
             except asyncio.CancelledError as exc:
                 result = TurnResult(
                     status=TurnStatus.CANCELLED,
@@ -556,10 +545,8 @@ class AgentSession(ABC):
                 self._turns.discard(turn)
             return result
 
-        # Unhosted work must not inherit the caller's ambient identity or
-        # message-scoped hooks. Hosted executions retain their tracing scopes.
         task = asyncio.create_task(
-            execute(), context=Context() if host is None else None
+            execute(), context=Context() if dispatch is None else None
         )
         turn._task = task
         _RUNNING_TURNS.add(task)
@@ -579,14 +566,6 @@ class AgentSession(ABC):
 
         task.add_done_callback(completed)
         return turn
-
-    def _execution_scope(self) -> AbstractAsyncContextManager[object]:
-        """Acquire implementation-owned guards before Core's queued admission.
-
-        Returns:
-            Additional serialization scope, empty for independently owned sessions.
-        """
-        return nullcontext()
 
     @abstractmethod
     async def execute_turn(self, turn: AgentTurn) -> TurnResult:

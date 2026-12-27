@@ -5,25 +5,19 @@ from __future__ import annotations
 import asyncio
 import inspect
 from collections.abc import AsyncGenerator
-from copy import deepcopy
 from typing import TYPE_CHECKING, Self
-from uuid import uuid4
 
 from mcp.types import CallToolResult, TextContent
 
-from astrbot.core.agent.events import TurnResult, TurnStatus
 from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.input import FileInput, ImageInput, PlainInput
-from astrbot.core.agent.message import dump_messages
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
-from astrbot.core.agent.runtime import AgentInput, AgentSession, AgentTurn
+from astrbot.core.agent.runtime import AgentInput, AgentTurn
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.agent.tool_executor import BaseFunctionToolExecutor
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.provider.provider import Provider
-
-from .execution import execute_native_loop
 
 if TYPE_CHECKING:
     from astrbot.core.star.context import Context
@@ -62,14 +56,14 @@ class _StandaloneToolExecutor(BaseFunctionToolExecutor[AgentInput]):
         yield result
 
 
-class StandaloneAgentSession(AgentSession):
+class InMemoryConversation:
     """A native conversation whose messages live only until close."""
 
     _provider: Provider
     _system_prompt: str
     _tools: list[FunctionTool]
-    _max_steps: int
-    _history: list[dict]
+    max_steps: int
+    messages: list[dict]
 
     @classmethod
     async def create(cls, context: Context, options: dict) -> Self:
@@ -123,22 +117,22 @@ class StandaloneAgentSession(AgentSession):
         if not isinstance(provider, Provider):
             raise ValueError("Standalone chat provider is unavailable")
 
-        session = cls(uuid4().hex)
+        session = cls()
         session._provider = provider
         session._system_prompt = prompt
-        session._max_steps = steps
+        session.max_steps = steps
         session._tools = [tool for tool in tools if tool.active]
-        session._history = []
+        session.messages = []
         return session
 
-    async def execute_turn(self, turn: AgentTurn) -> TurnResult:
-        """Run a fresh native loop over the last successful conversation.
+    async def prepare(self, turn: AgentTurn) -> ToolLoopAgentRunner[AgentInput]:
+        """Build a native request over the last successful conversation.
 
         Args:
             turn: Explicit portable input for this execution.
 
         Returns:
-            Final outcome after committing successful messages in memory.
+            Runner containing only the explicitly supplied tools and input.
 
         Raises:
             ValueError: If input is empty or contains unsupported file references.
@@ -150,7 +144,7 @@ class StandaloneAgentSession(AgentSession):
             )
         tools = ToolSet([tool for tool in self._tools if tool.active])
         request = ProviderRequest(
-            session_id=self.id,
+            session_id=turn.session.id,
             prompt="\n".join(
                 item.text for item in content if isinstance(item, PlainInput)
             ),
@@ -159,7 +153,7 @@ class StandaloneAgentSession(AgentSession):
             ],
             system_prompt=self._system_prompt,
             func_tool=tools if not tools.empty() else None,
-            contexts=self._history,
+            contexts=self.messages,
         )
         runner = ToolLoopAgentRunner[AgentInput]()
         await runner.reset(
@@ -170,27 +164,4 @@ class StandaloneAgentSession(AgentSession):
             agent_hooks=BaseAgentRunHooks(),
             streaming=bool(turn.input.streaming),
         )
-        result = await execute_native_loop(runner, turn, self._max_steps)
-        if result.status == TurnStatus.COMPLETED:
-            messages = runner.run_context.messages
-            if messages and messages[0].role == "system":
-                messages = messages[1:]
-            self._history = dump_messages(
-                [message for message in messages if not message._no_save]
-            )
-        return result
-
-    async def history(self) -> list[dict]:
-        """Read committed messages.
-
-        Returns:
-            A detached snapshot of the current in-memory conversation.
-        """
-        return deepcopy(self._history)
-
-    async def close(self) -> None:
-        """Stop pending work before dropping messages and authorized tools."""
-        await super().close()
-        self._history.clear()
-        self._tools.clear()
-        self._system_prompt = ""
+        return runner

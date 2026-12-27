@@ -10,9 +10,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from astrbot.core import logger
-from astrbot.core.agent.events import OutputReady, TurnResult
 from astrbot.core.agent.message import TextPart
-from astrbot.core.agent.output import ReasoningOutput
 from astrbot.core.message.components import File, Image, Reply
 from astrbot.core.message.mention_render import supplement_mention_display
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
@@ -23,59 +21,16 @@ from astrbot.core.utils.file_extract import extract_file_moonshotai
 from astrbot.core.utils.image_input import prepare_request_images
 from astrbot.core.utils.media_utils import (
     IMAGE_COMPRESS_DEFAULT_MAX_SIZE,
-    normalize_model_image_max_size,
+    model_image_max_size,
 )
 from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 
 if TYPE_CHECKING:
     from astrbot.core.agent.input import InputComponent
-    from astrbot.core.agent.runtime import AgentInput, TurnHost
+    from astrbot.core.agent.runtime import AgentInput
     from astrbot.core.agent.tool import ToolSet
     from astrbot.core.skills.skill_manager import SkillInfo
     from astrbot.core.star.context import Context
-
-
-@dataclass(frozen=True)
-class ChatTurnHost:
-    """Keep the live event and delivery policy on the host for one turn."""
-
-    event: AstrMessageEvent
-    send_to_user: bool = True
-    use_event_content: bool = False
-
-    def accepts_steering(self, source: TurnHost) -> bool:
-        """Check the source after the turn has verified caller permissions.
-
-        Args:
-            source: Host scope of a prospective follow-up.
-
-        Returns:
-            Whether both inputs share a chat, plugin selection and output policy.
-        """
-        return (
-            isinstance(source, ChatTurnHost)
-            and self.event.unified_msg_origin == source.event.unified_msg_origin
-            and self.send_to_user == source.send_to_user
-            and self.event.plugins_name == source.event.plugins_name
-        )
-
-    def prepare_reply(self, result: TurnResult) -> OutputReady | None:
-        """Record visible reply content once, independent of delivery or replay.
-
-        Args:
-            result: Successful outcome after history settlement.
-
-        Returns:
-            A prepared reply when the result contains visible content.
-        """
-        content = tuple(
-            part for part in result.content if not isinstance(part, ReasoningOutput)
-        )
-        if not content:
-            return None
-        return OutputReady(
-            target_umo=self.event.unified_msg_origin, source="reply", content=content
-        )
 
 
 class InputProcessingSettings(Protocol):
@@ -298,10 +253,7 @@ async def prepare_input_content(
         return None
 
     cfg = config.provider_settings
-    options = cfg.get("image_compress_options", {})
-    max_size = normalize_model_image_max_size(
-        options.get("max_size") if isinstance(options, dict) else None
-    )
+    max_size = model_image_max_size(cfg)
     prepared_images: dict[str, dict] = {}
     supports_image = providers.supports_modality(provider, "image")
     caption_provider_id = cfg.get("default_image_caption_provider_id") or ""
@@ -575,7 +527,5 @@ async def admit_agent_input(
         ]
     event.plugins_name = None if enabled == ["*"] else list(enabled)
     input.permissions = AgentPermissions.from_event(event)
-    input.plugin_tools, input.plugin_skills = collect_plugin_capabilities(
-        context, event
-    )
+    input.tools, input.skills = collect_plugin_capabilities(context, event)
     return True

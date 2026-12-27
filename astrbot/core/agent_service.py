@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import warnings
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -33,7 +34,8 @@ from astrbot.core.agent.runtime import (
     SessionState,
     TurnResult,
 )
-from astrbot.core.agent_input import ChatTurnHost, prepare_agent_input
+from astrbot.core.agent_chat import ActiveChat, bind_chat_event
+from astrbot.core.agent_input import prepare_agent_input
 from astrbot.core.agent_output import deliver_agent_turn
 from astrbot.core.log import log_context
 from astrbot.core.message import components as Comp
@@ -45,10 +47,11 @@ from astrbot.core.platform.astr_message_event import (
 )
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.utils.active_event_registry import active_event_registry
-from astrbot.core.utils.session_lock import SessionLockManager
+from astrbot.core.utils.session_lock import SessionLockManager, session_lock_manager
 from astrbot.core.utils.trace import trace_execution
 
 if TYPE_CHECKING:
+    from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
     from astrbot.core.star.context import Context
 
 
@@ -228,7 +231,10 @@ class AgentRun:
             )
             if input is None:
                 return None
-            return self._turn.steer(input, host=ChatTurnHost(event, self.send_to_user))
+            chat = self._service.chat_for(self._turn)
+            if chat is None:
+                return None
+            return chat.steer(input, event, send_to_user=self.send_to_user)
 
 
 class AgentService:
@@ -250,6 +256,7 @@ class AgentService:
         """
         self.context = context
         self._runtimes = runtimes
+        self.subagents: SubAgentService | None = None
         self._standalone_runtime = standalone_runtime
         self._standalone: WeakValueDictionary[AgentSessionRef, AgentSession] = (
             WeakValueDictionary()
@@ -259,6 +266,7 @@ class AgentService:
             WeakValueDictionary()
         )
         self._external_chats: dict[tuple[str, str], AgentSessionRef] = {}
+        self._active_chats: dict[str, ActiveChat] = {}
         self._runs: set[AgentRun] = set()
         self._closed = False
 
@@ -320,9 +328,85 @@ class AgentService:
         self._standalone[ref] = session
         return session
 
-    async def active_chat_turn(
+    def chat_for(self, turn: AgentTurn | None) -> ActiveChat | None:
+        """Find the chat for an executing turn without retaining settled events.
+
+        Args:
+            turn: Exact handle selected by the session scheduler.
+
+        Returns:
+            Core's active chat binding, if this is a running chat turn.
+        """
+        return self._active_chats.get(turn.id) if turn is not None else None
+
+    async def start_chat_turn(
+        self,
+        session: AgentSession,
+        input: AgentInput,
+        event: AstrMessageEvent,
+        *,
+        admit: Callable[[], Awaitable[bool]],
+        send_to_user: bool = True,
+        use_event_content: bool = False,
+        max_pending_turns: int | None = None,
+    ) -> AgentTurn:
+        """Queue one chat request and settle its output under the same lock.
+
+        Args:
+            session: The session already selected and checked by Core.
+            input: Initial content and permissions for this turn.
+            event: Source retained by Core for hooks and presentation.
+            admit: Refresh authorization when the turn reaches the queue head.
+            send_to_user: Whether to deliver the prepared result automatically.
+            use_event_content: Collect the full original message including quotes.
+            max_pending_turns: Optional upper bound on waiting requests.
+
+        Returns:
+            The runtime handle, which has no reference to the source event.
+        """
+        from astrbot.core.astr_agent_runtime.session import NativeAgentSession
+
+        async def dispatch(turn: AgentTurn) -> TurnResult:
+            native = isinstance(session, NativeAgentSession)
+            lock = (
+                session_lock_manager.acquire_lock(event.unified_msg_origin)
+                if native
+                else nullcontext()
+            )
+            async with lock:
+                chat = ActiveChat(turn, event, send_to_user)
+                self._active_chats[turn.id] = chat
+                try:
+                    with bind_chat_event(event):
+                        if not await admit():
+                            return TurnResult(reason="skipped")
+                        if native:
+                            from astrbot.core.astr_agent_runtime.main_agent.chat import (
+                                run_native_chat,
+                            )
+
+                            result = await run_native_chat(
+                                self.context,
+                                session,
+                                chat,
+                                subagents=self.subagents,
+                                use_event_content=use_event_content,
+                            )
+                        else:
+                            result = await chat.execute()
+                    chat.publish_reply(result)
+                    return result
+                finally:
+                    self._active_chats.pop(turn.id, None)
+
+        with bind_chat_event(None):
+            return await session.run_turn(
+                input, dispatch=dispatch, max_pending_turns=max_pending_turns
+            )
+
+    async def find_active_chat(
         self, event: AstrMessageEvent, runtime_name: str
-    ) -> AgentTurn | None:
+    ) -> ActiveChat | None:
         """Find a live turn of the selected chat without creating a session.
 
         Args:
@@ -351,13 +435,9 @@ class AgentService:
         session = self._chat_sessions.get(AgentSessionRef(runtime_name, session_id))
         if session is None or session.closed:
             return None
-        active = session.active_turn
-        if (
-            active is not None
-            and isinstance(active.host, ChatTurnHost)
-            and active.host.event.unified_msg_origin == umo
-        ):
-            return active
+        chat = self.chat_for(session.active_turn)
+        if chat is not None and chat.event.unified_msg_origin == umo:
+            return chat
         return None
 
     async def open_chat_session(
@@ -408,7 +488,9 @@ class AgentService:
                 if select_current:
                     session_id = await manager.get_curr_conversation_id(umo)
                 record = (
-                    await manager.db.conversation_store.get_metadata(session_id)
+                    await manager.db.conversation_store.get_metadata(
+                        session_id, main_only=True
+                    )
                     if session_id is not None
                     else None
                 )
@@ -432,9 +514,11 @@ class AgentService:
                     )
                 session_id = current.session_id if current else None
 
-            session = await runtime.open_session(
-                session_id=session_id, options=options if session_id is None else None
-            )
+            with bind_chat_event(None):
+                session = await runtime.open_session(
+                    session_id=session_id,
+                    options=options if session_id is None else None,
+                )
             if not isinstance(session.id, str) or not session.id or session.closed:
                 raise ValueError("Agent runtime returned an invalid session")
             if session_id is not None and session.id != session_id:
@@ -677,8 +761,8 @@ class AgentService:
                         return False
                     input.content = prepared.content
                     input.permissions = prepared.permissions
-                    input.plugin_tools = prepared.plugin_tools
-                    input.plugin_skills = prepared.plugin_skills
+                    input.tools = prepared.tools
+                    input.skills = prepared.skills
                     return True
 
                 session = await self.open_chat_session(
@@ -689,8 +773,8 @@ class AgentService:
                     options=run._options,
                 )
                 event.agent_session = AgentSessionRef(run._runtime_name, session.id)
-                turn = await session.run_turn(
-                    input, host=ChatTurnHost(event, run.send_to_user), admit=admit
+                turn = await self.start_chat_turn(
+                    session, input, event, send_to_user=run.send_to_user, admit=admit
                 )
                 active_event_registry.register_agent_stop_callback(
                     event, turn.request_stop
