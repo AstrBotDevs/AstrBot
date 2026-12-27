@@ -137,6 +137,7 @@ async def test_native_subagent_journal_is_scoped_to_umo(environment):
     cid = agent["conversation_id"]
 
     assert await env.db.get_conversation_by_id(cid) is None
+    assert [e async for e in store.iter_events(cid, main_umo=env.scope.umo)] == []
     assert [
         conv.conversation_id for conv in await env.db.get_conversations(env.scope.umo)
     ] == [main.conversation_id]

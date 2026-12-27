@@ -3,50 +3,76 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from contextlib import aclosing
+from datetime import UTC
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from astrbot_plugin.conversations import Conversation, ConversationRevision
+from astrbot_plugin.conversations import (
+    Conversation,
+    ConversationEvent,
+    ConversationEventPage,
+    ConversationRevision,
+)
 from astrbot_plugin.errors import CapabilityDenied, Conflict, InvalidRequest, NotFound
 from astrbot_plugin.events import UMO
+from astrbot_plugin.protocol import MAX_FRAME_BYTES, encode_value
 
 from astrbot.core.conversation_mgr import ConversationNotFoundError
-from astrbot.core.db.conversation import ConversationConflictError
+from astrbot.core.db.conversation import ConversationConflictError, persistent_messages
 from astrbot.core.db.po import ConversationRevision as CoreRevision
 from astrbot.core.platform.message_session import MessageSession
+from astrbot.core.utils.datetime_utils import to_utc_timestamp
 
 from ..convert import _resolve_part_source, to_umo_string
 from .assets import AssetStore
 
 if TYPE_CHECKING:
     from astrbot.core.conversation_mgr import ConversationManager
-    from astrbot.core.db.po import Conversation as ConversationPO
+    from astrbot.core.db.po import ConversationEvent as StoredEvent
+    from astrbot.core.db.po import ConversationRead
     from astrbot.core.star.context import Context
 
 
-def to_sdk_conversation(conv: ConversationPO) -> Conversation:
-    """Copy the fields in the public Core conversation snapshot.
+_PLUGIN_EVENT_NAME = re.compile(r"[a-zA-Z0-9_.-]{1,128}")
+_PAGE_BYTES = MAX_FRAME_BYTES // 2
+# New journal fields are private until explicitly exposed to plugins.
+_EVENT_FIELDS = {
+    "conversation.created": (
+        "umo",
+        "platform_id",
+        "title",
+        "persona_id",
+        "forked_from_event_id",
+    ),
+    "conversation.updated": ("changes", "token_usage"),
+    "message.appended": ("turn_id", "status", "usage"),
+    "turn.started": ("base_leaf_event_id",),
+    "turn.finished": ("turn_id", "status"),
+    "context.rebased": ("reason", "origin", "turn_id", "source_event_id"),
+}
+
+
+def to_sdk_conversation(conv: ConversationRead) -> Conversation:
+    """Convert a database result to the SDK's conversation metadata.
 
     Args:
-        conv: Core's detached conversation object.
+        conv: Detached metadata and revision from the same database read.
 
     Returns:
-        The same field values in the SDK's protocol DTO.
+        Public conversation fields with timestamps in Unix seconds.
     """
     return Conversation(
         platform_id=conv.platform_id,
         user_id=conv.user_id,
-        cid=conv.cid,
-        history=conv.history,
+        cid=conv.conversation_id,
         title=conv.title,
         persona_id=conv.persona_id,
-        created_at=conv.created_at,
-        updated_at=conv.updated_at,
+        created_at=int(to_utc_timestamp(conv.created_at) or 0),
+        updated_at=int(to_utc_timestamp(conv.updated_at) or 0),
         token_usage=conv.token_usage,
-        revision=(
-            ConversationRevision(conv.revision.head_seq, conv.revision.leaf_event_id)
-            if conv.revision is not None
-            else None
+        revision=ConversationRevision(
+            conv.revision.head_seq, conv.revision.leaf_event_id
         ),
     )
 
@@ -54,8 +80,9 @@ def to_sdk_conversation(conv: ConversationPO) -> Conversation:
 class ConversationServiceBase:
     """Shared boundaries for conversation capability calls."""
 
-    def __init__(self, context: Context) -> None:
+    def __init__(self, context: Context, plugin_id: str) -> None:
         self._context = context
+        self._event_namespace = hashlib.sha256(plugin_id.encode()).hexdigest()
 
     @property
     def _manager(self) -> ConversationManager:
@@ -111,9 +138,119 @@ class ConversationReadService(ConversationServiceBase):
 
     capability_id = "conversation.read"
 
-    def __init__(self, context: Context, *, allow_create: bool = False) -> None:
-        super().__init__(context)
+    def __init__(
+        self, context: Context, plugin_id: str = "", *, allow_create: bool = False
+    ) -> None:
+        super().__init__(context, plugin_id)
         self._allow_create = allow_create
+        self._event_prefix = f"plugin.{self._event_namespace}."
+
+    def _public_event(self, row: StoredEvent) -> ConversationEvent | None:
+        """Expose only persistent messages, public metadata and this plugin's data."""
+        kind = row.type
+        payload = row.payload
+        if kind.startswith(self._event_prefix):
+            kind = "plugin." + kind.removeprefix(self._event_prefix)
+        elif kind not in _EVENT_FIELDS:
+            return None
+        elif payload is not None:
+            data = payload
+            payload = {key: data[key] for key in _EVENT_FIELDS[kind] if key in data}
+            if kind == "message.appended":
+                message = data.get("message")
+                if (
+                    not data.get("include_in_context", True)
+                    or not isinstance(message, dict)
+                    or message.get("role") not in ("user", "assistant", "tool")
+                ):
+                    return None
+                visible = persistent_messages([message], detach=False)
+                if not visible:
+                    return None
+                public_message = {
+                    key: visible[0][key]
+                    for key in ("role", "content", "tool_calls", "tool_call_id", "name")
+                    if key in visible[0]
+                }
+                content = public_message.get("content")
+                if isinstance(content, list):
+                    public_message["content"] = [
+                        part
+                        for part in content
+                        if not isinstance(part, dict) or part.get("type") != "think"
+                    ]
+                payload["message"] = public_message
+        return ConversationEvent(
+            event_id=row.event_id,
+            seq=row.seq,
+            type=kind,
+            version=row.version,
+            payload=payload,
+            created_at=row.created_at.replace(tzinfo=UTC),
+        )
+
+    async def _get_events(
+        self, umo: str, payload: dict[str, Any]
+    ) -> ConversationEventPage:
+        """Page by sequence number, counting only events visible to this plugin."""
+        cid = self._cid(payload.get("cid"))
+        limit = payload.get("limit", 20)
+        before, after = payload.get("before"), payload.get("after")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise InvalidRequest("limit must be an integer from 1 to 100")
+        if before is not None and after is not None:
+            raise InvalidRequest("before and after are mutually exclusive")
+        if before is not None and (type(before) is not int or not 1 <= before < 2**63):
+            raise InvalidRequest("before must be a positive signed 64-bit integer")
+        if after is not None and (type(after) is not int or not 0 <= after < 2**63):
+            raise InvalidRequest("after must be a nonnegative signed 64-bit integer")
+        kind = payload.get("event_type")
+        if kind is not None:
+            if not isinstance(kind, str):
+                raise InvalidRequest("event_type must be a string")
+            if kind.startswith("plugin."):
+                name = kind.removeprefix("plugin.")
+                if not _PLUGIN_EVENT_NAME.fullmatch(name):
+                    raise InvalidRequest("invalid plugin event_type")
+                kind = self._event_prefix + name
+            elif kind not in _EVENT_FIELDS:
+                raise InvalidRequest("unsupported conversation event_type")
+
+        if await self._manager.db.get_main_conversation_owner(cid) != umo:
+            raise NotFound(f"conversation not found: {cid}")
+        rows = self._manager.db.conversation_store.iter_events(
+            cid,
+            main_umo=umo,
+            after_seq=after or 0,
+            before_seq=before,
+            event_type=kind,
+            descending=after is None,
+        )
+        events: list[ConversationEvent] = []
+        size = 0
+        next_cursor = None
+        async with aclosing(rows):
+            async for row in rows:
+                event = self._public_event(row)
+                if event is None:
+                    continue
+                size += len(
+                    json.dumps(
+                        encode_value(event), ensure_ascii=False, separators=(",", ":")
+                    ).encode()
+                )
+                if len(events) == limit or (events and size > _PAGE_BYTES):
+                    next_cursor = events[-1].seq
+                    break
+                # Keep room for the page and the response envelope.
+                if size > MAX_FRAME_BYTES - 1024:
+                    raise InvalidRequest(
+                        f"event {event.seq} exceeds the protocol frame limit"
+                    )
+                events.append(event)
+        if after is None:
+            events.reverse()
+        return ConversationEventPage(events=events, next_cursor=next_cursor)
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
         """Dispatch Core-shaped conversation queries.
@@ -123,12 +260,12 @@ class ConversationReadService(ConversationServiceBase):
             payload: Runner-supplied method arguments.
 
         Returns:
-            The selected ID, a conversation, or a list of conversations.
+            The selected ID, a conversation, a conversation list, or an event page.
 
         Raises:
             CapabilityDenied: The plugin tried to create without a write grant.
             InvalidRequest: The arguments are invalid.
-            NotFound: The requested operation is unknown.
+            NotFound: The conversation or operation is inaccessible.
         """
         umo = self._umo(payload)
         if operation == "get_curr_conversation_id":
@@ -138,14 +275,17 @@ class ConversationReadService(ConversationServiceBase):
             create = payload.get("create_if_not_exists", False)
             if not isinstance(create, bool):
                 raise InvalidRequest("create_if_not_exists must be a boolean")
-            conv = await self._manager.get_conversation(umo, cid)
+            conv = await self._manager.db.get_conversation_by_id(
+                cid, include_history=False
+            )
             if conv is None and create:
                 if not self._allow_create:
                     raise CapabilityDenied(
                         "creating a conversation requires conversation.write"
                     )
-                conv = await self._manager.get_conversation(
-                    umo, cid, create_if_not_exists=True
+                cid = await self._manager.new_conversation(umo)
+                conv = await self._manager.db.get_conversation_by_id(
+                    cid, include_history=False
                 )
             return (
                 to_sdk_conversation(conv)
@@ -153,10 +293,14 @@ class ConversationReadService(ConversationServiceBase):
                 else None
             )
         if operation == "get_conversations":
-            convs = await self._manager.get_conversations(
-                umo, platform_id=payload.get("platform_id")
+            convs = await self._manager.db.get_conversations(
+                user_id=umo,
+                platform_id=payload.get("platform_id"),
+                include_history=False,
             )
             return [to_sdk_conversation(conv) for conv in convs]
+        if operation == "get_events":
+            return await self._get_events(umo, payload)
         raise NotFound(f"unknown conversation operation: {operation}")
 
 
@@ -168,8 +312,7 @@ class ConversationWriteService(ConversationServiceBase):
     def __init__(
         self, context: Context, plugin_id: str = "", store: AssetStore | None = None
     ) -> None:
-        super().__init__(context)
-        self._event_namespace = hashlib.sha256(plugin_id.encode()).hexdigest()
+        super().__init__(context, plugin_id)
         self._resolve_asset = (
             partial(store.resolve_input, retain=True) if store is not None else None
         )
@@ -298,9 +441,7 @@ class ConversationWriteService(ConversationServiceBase):
                         message_id=payload.get("message_id"),
                     )
                 name = payload.get("event_type")
-                if not isinstance(name, str) or not re.fullmatch(
-                    r"[a-zA-Z0-9_.-]{1,128}", name
-                ):
+                if not isinstance(name, str) or not _PLUGIN_EVENT_NAME.fullmatch(name):
                     raise InvalidRequest("invalid plugin event_type")
                 return await self._manager.append_plugin_event(
                     f"{self._event_namespace}.{name}",

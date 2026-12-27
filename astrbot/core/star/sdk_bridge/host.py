@@ -83,7 +83,9 @@ class PluginHost:
             StorageService(self.plugin_id),
             MessageSendService(self.context, self.assets, self._sources),
             ConversationReadService(
-                self.context, allow_create=self.grants.has("conversation.write")
+                self.context,
+                self.plugin_id,
+                allow_create=self.grants.has("conversation.write"),
             ),
             ConversationWriteService(self.context, self.plugin_id, self.assets),
             PersonaReadService(self.context),

@@ -6,7 +6,7 @@ To wait for a user's next message, see [Session Control](../session-control.md).
 
 ## Conversation Manager
 
-Use `self.context.conversations` to create, read, update, switch, and delete conversations. `Conversation.history` is a JSON string containing model messages.
+Use `self.context.conversations` to create, read, update, switch, and delete conversations. For in-process plugins, `get_conversation()` and `get_conversations()` still return `Conversation.history` as a JSON string containing model messages.
 
 `_no_save` excludes a message or content part from future model context, but does not prevent its raw content from being stored.
 
@@ -17,6 +17,23 @@ Use `self.context.conversations` to create, read, update, switch, and delete con
 > - Replace `event.conversation_events` and `get_conversation_events()` with `append_message()` or `append_plugin_event()`.
 > - Replace `update_conversation_title()` and `update_conversation_persona_id()` with `update_conversation(..., title=...)` and `update_conversation(..., persona_id=...)`.
 > - Replace platform history links using `llm_checkpoint_id` with `turn_id` and `context_event_id`.
+
+### Reading Conversation Metadata and Events in SDK Plugins
+
+With `astrbot-plugin-sdk`, `get_conversation(umo, cid)` and `get_conversations()` return only metadata, including the title, timestamps, token usage and revision. The SDK's `Conversation` has no `history` field.
+
+Use `get_events()` with the `conversation.read` capability to page through events. In a message handler, this example reads the latest 20 message appends and then one older page.
+
+```py
+chats = self.context.conversations
+page = await chats.get_events(cid, event_type="message.appended")
+if page.has_more:
+    older = await chats.get_events(
+        cid, event_type="message.appended", before=page.next_cursor
+    )
+```
+
+Each page is sorted by ascending event sequence number (`seq`). Use `after=0` to read from the beginning or `after=last_seq` for new events. Both cursors are exclusive and mutually exclusive. Earlier events may remain in the log after a context reset. System prompts, temporary messages and other plugins' custom events are hidden.
 
 ### Appending Model Messages
 
@@ -70,6 +87,8 @@ For branching or revision-checked writes, `conversations` also provides two adva
 - `create_event_writer(conversation_id, ...)`: Creates an independent event writer bound to a conversation revision (supporting `expected_revision` / `snapshot` optimistic concurrency checks).
 
 ### Getting the Current LLM Conversation History for a Session
+
+The following example is for in-process plugins.
 
 ```py
 # Before AstrBot v4.30.0:

@@ -187,10 +187,18 @@ class BaseDatabase(abc.ABC):
         self,
         user_id: str | None = None,
         platform_id: str | None = None,
+        *,
+        include_history: bool = True,
     ) -> list[ConversationRead]:
-        """Get all conversations for a specific user and platform_id(optional).
+        """List main conversations, optionally skipping message projection.
 
-        content is not included in the result.
+        Args:
+            user_id: Optional owner filter.
+            platform_id: Optional platform filter.
+            include_history: Project the current context of every result.
+
+        Returns:
+            Conversation records with content unset when projection is skipped.
         """
         ...
 
@@ -207,8 +215,18 @@ class BaseDatabase(abc.ABC):
         ...
 
     @abc.abstractmethod
-    async def get_conversation_by_id(self, cid: str) -> ConversationRead | None:
-        """Get a specific conversation by its ID."""
+    async def get_conversation_by_id(
+        self, cid: str, *, include_history: bool = True
+    ) -> ConversationRead | None:
+        """Read a main conversation and its revision.
+
+        Args:
+            cid: Public conversation ID.
+            include_history: Whether to project the current model messages.
+
+        Returns:
+            The requested conversation, or None if missing or inaccessible.
+        """
         ...
 
     @abc.abstractmethod

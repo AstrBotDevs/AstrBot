@@ -4,7 +4,8 @@ import hashlib
 import json
 import uuid
 from collections import Counter, defaultdict, deque
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -1423,6 +1424,52 @@ class ConversationStore:
         """
         if not 1 <= limit <= 1000 or max_bytes <= 0:
             raise ValueError("Invalid event page budget")
+        result, size = [], 0
+        rows = self.iter_events(
+            cid,
+            plugin_id=plugin_id,
+            after_seq=after_seq,
+            before_seq=before_seq,
+            event_type=event_type,
+            descending=descending,
+            limit=limit,
+        )
+        async with aclosing(rows):
+            async for event in rows:
+                weight = len(json.dumps(event.payload, ensure_ascii=False).encode())
+                if result and size + weight > max_bytes:
+                    break
+                result.append(ConversationEvent(**deepcopy(event.model_dump())))
+                size += weight
+        return result
+
+    async def iter_events(
+        self,
+        cid: str,
+        *,
+        plugin_id: str | None = None,
+        main_umo: str | None = None,
+        after_seq: int = 0,
+        before_seq: int | None = None,
+        event_type: str | None = None,
+        descending: bool = False,
+        limit: int | None = None,
+    ) -> AsyncGenerator[ConversationEvent, None]:
+        """Stream an indexed range so callers can count only visible events.
+
+        Args:
+            cid: Public conversation ID.
+            plugin_id: Owner of an independent plugin agent, if applicable.
+            main_umo: Restrict the read to this session's main conversations.
+            after_seq: Exclusive lower bound.
+            before_seq: Exclusive upper bound.
+            event_type: Exact stored event type, or all types.
+            descending: Read backwards from the upper bound.
+            limit: Optional maximum number of raw rows.
+
+        Yields:
+            Raw rows for internal use. Close the iterator on early exit.
+        """
         async with self.db.get_db() as session:
             query = (
                 select(ConversationEvent)
@@ -1436,6 +1483,10 @@ class ConversationStore:
                     ConversationEvent.seq > after_seq,
                 )
             )
+            if main_umo is not None:
+                query = query.where(
+                    ConversationV3.umo == main_umo, main_conversation_filter()
+                )
             if before_seq is not None:
                 query = query.where(ConversationEvent.seq < before_seq)
             if event_type is not None:
@@ -1445,18 +1496,12 @@ class ConversationStore:
                 if descending
                 else col(ConversationEvent.seq).asc()
             ).limit(limit)
-            result, size = [], 0
             stream = await session.stream_scalars(query.execution_options(yield_per=1))
             try:
                 async for event in stream:
-                    weight = len(json.dumps(event.payload, ensure_ascii=False).encode())
-                    if result and size + weight > max_bytes:
-                        break
-                    result.append(ConversationEvent(**deepcopy(event.model_dump())))
-                    size += weight
+                    yield event
             finally:
                 await stream.close()
-            return result
 
     async def read_request_context(self, cid: str, request_id: str) -> dict | None:
         """Restore the provider-facing context captured for a request attempt.
