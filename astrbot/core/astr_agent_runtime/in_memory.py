@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from astrbot.core.star.context import Context
 
 
-class _StandaloneToolExecutor(BaseFunctionToolExecutor[AgentInput]):
+class _SessionToolExecutor(BaseFunctionToolExecutor[AgentInput]):
     @classmethod
     async def execute(
         cls, tool: FunctionTool, run_context: ContextWrapper[AgentInput], **tool_args
@@ -47,12 +47,12 @@ class _StandaloneToolExecutor(BaseFunctionToolExecutor[AgentInput]):
         ):
             pending = call(run_context, **tool_args)
             if not inspect.isawaitable(pending):
-                raise TypeError("Standalone tools must return an awaitable")
+                raise TypeError("Session tools must return an awaitable")
             result = await pending
         if isinstance(result, str):
             result = CallToolResult(content=[TextContent(type="text", text=result)])
         if not isinstance(result, CallToolResult):
-            raise TypeError("Standalone tools must return text or CallToolResult")
+            raise TypeError("Session tools must return text or CallToolResult")
         yield result
 
 
@@ -89,10 +89,10 @@ class InMemoryConversation:
         }
         if unknown:
             raise ValueError(
-                f"Unsupported standalone session options: {sorted(unknown)}"
+                f"Unsupported in-memory session options: {sorted(unknown)}"
             )
         if options.get("persistent", False) is not False:
-            raise ValueError("Standalone sessions require persistent=False")
+            raise ValueError("In-memory sessions require persistent=False")
         prompt = options.get("system_prompt", "")
         if not isinstance(prompt, str):
             raise ValueError("system_prompt must be a string")
@@ -105,7 +105,7 @@ class InMemoryConversation:
         ):
             raise ValueError("tools must be a ToolSet or a list of function tools")
         if any(tool.is_background_task for tool in tools):
-            raise ValueError("Standalone sessions do not support background tools")
+            raise ValueError("In-memory sessions do not support background tools")
 
         if "provider_id" in options:
             provider_id = options["provider_id"]
@@ -115,7 +115,7 @@ class InMemoryConversation:
         else:
             provider = await context.get_using_provider_async()
         if not isinstance(provider, Provider):
-            raise ValueError("Standalone chat provider is unavailable")
+            raise ValueError("Chat provider is unavailable")
 
         session = cls()
         session._provider = provider
@@ -140,7 +140,7 @@ class InMemoryConversation:
         content = turn.input.content
         if not content or any(isinstance(item, FileInput) for item in content):
             raise ValueError(
-                "Standalone sessions require text or images and do not support files"
+                "In-memory sessions require text or images and do not support files"
             )
         tools = ToolSet([tool for tool in self._tools if tool.active])
         request = ProviderRequest(
@@ -160,7 +160,7 @@ class InMemoryConversation:
             provider=self._provider,
             request=request,
             run_context=ContextWrapper(context=turn.input),
-            tool_executor=_StandaloneToolExecutor(),
+            tool_executor=_SessionToolExecutor(),
             agent_hooks=BaseAgentRunHooks(),
             streaming=bool(turn.input.streaming),
         )

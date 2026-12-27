@@ -10,7 +10,7 @@ from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
-from weakref import WeakValueDictionary
+from weakref import ref
 
 from pydantic import JsonValue
 
@@ -237,6 +237,14 @@ class AgentRun:
             return chat.steer(input, event, send_to_user=self.send_to_user)
 
 
+@dataclass(frozen=True, slots=True)
+class _SessionBinding:
+    """Keep chat ownership in Core without extending a runtime session's lifetime."""
+
+    umo: str | None
+    handle: ref[AgentSession]
+
+
 class AgentService:
     """Core integration shared by programmatic agent callers."""
 
@@ -244,27 +252,18 @@ class AgentService:
         self,
         context: Context,
         runtimes: dict[str, AgentRuntime],
-        *,
-        standalone_runtime: str = "astrbot",
     ) -> None:
         """Bind plugin-facing agent operations to lifecycle-owned runtime instances.
 
         Args:
             context: Core input preparation and platform delivery services.
             runtimes: Registry shared with execution and configuration management.
-            standalone_runtime: Host choice for sessions without a chat profile.
         """
         self.context = context
         self._runtimes = runtimes
         self.subagents: SubAgentService | None = None
-        self._standalone_runtime = standalone_runtime
-        self._standalone: WeakValueDictionary[AgentSessionRef, AgentSession] = (
-            WeakValueDictionary()
-        )
         self._opening = SessionLockManager()
-        self._chat_sessions: WeakValueDictionary[AgentSessionRef, AgentSession] = (
-            WeakValueDictionary()
-        )
+        self._sessions: dict[AgentSessionRef, _SessionBinding] = {}
         self._external_chats: dict[tuple[str, str], AgentSessionRef] = {}
         self._active_chats: dict[str, ActiveChat] = {}
         self._runs: set[AgentRun] = set()
@@ -295,37 +294,91 @@ class AgentService:
             raise TypeError("runtime must implement AgentRuntime")
         self._runtimes[name] = runtime
 
-    async def open_session(self, *, options: dict | None = None) -> AgentSession:
-        """Create an independent session on the host-selected runtime.
+    async def open_session(
+        self, *, runtime: str, options: dict | None = None
+    ) -> AgentSession:
+        """Create a session on the runtime selected by the caller.
 
         Args:
-            options: Explicit standalone settings, never inherited from a chat.
+            runtime: Registered runtime name chosen by the host for this call.
+            options: Explicit session settings, without inherited chat state.
 
         Returns:
             A new session without a delivery target or ambient user authorization.
 
         Raises:
-            RuntimeError: If the service or configured runtime is unavailable.
+            RuntimeError: If the service or selected runtime is unavailable.
             ValueError: If the requested settings cannot be honored.
         """
-        runtime = self._runtimes.get(self._standalone_runtime)
-        if self._closed or runtime is None:
-            raise RuntimeError(f"Agent runtime unavailable: {self._standalone_runtime}")
         if options and "profile" in options:
-            raise ValueError("Independent sessions cannot select a chat profile")
-        session = await asyncio.create_task(
-            runtime.open_session(options=options), context=contextvars.Context()
+            raise ValueError("Cannot select a chat profile when creating a session")
+        return await asyncio.create_task(
+            self._open_session(runtime, options=options), context=contextvars.Context()
+        )
+
+    async def _open_session(
+        self,
+        runtime_name: str,
+        *,
+        session_id: str | None = None,
+        options: dict | None = None,
+        umo: str | None = None,
+    ) -> AgentSession:
+        """Open a new or already authorized session and track its live handle.
+
+        Args:
+            runtime_name: Registered runtime chosen at the call site.
+            session_id: Exact identity validated by open_chat_session, if any.
+            options: Creation options. Existing sessions keep their settings.
+            umo: Authorized chat origin, if this session has a delivery target.
+
+        Returns:
+            The live session for this identity.
+
+        Raises:
+            RuntimeError: If the service or runtime is unavailable.
+            ValueError: If the runtime changes or reuses a session identity.
+        """
+        runtime = self._runtimes.get(runtime_name)
+        if self._closed or runtime is None:
+            raise RuntimeError(f"Agent runtime unavailable: {runtime_name}")
+        session = await runtime.open_session(
+            session_id=session_id, options=options if session_id is None else None
         )
         if self._closed:
             await session.close()
             raise RuntimeError("Agent service is unavailable")
         if not isinstance(session.id, str) or not session.id or session.closed:
             raise ValueError("Agent runtime returned an invalid session")
-        ref = AgentSessionRef(self._standalone_runtime, session.id)
-        if ref in self._standalone or ref in self._chat_sessions:
-            raise ValueError("Agent runtime reused an existing session")
-        session.runtime_name = self._standalone_runtime
-        self._standalone[ref] = session
+        if session_id is not None and session.id != session_id:
+            raise ValueError("Agent runtime returned a different session")
+
+        address = AgentSessionRef(runtime_name, session.id)
+        previous = self._sessions.get(address)
+        if previous is not None:
+            current = previous.handle()
+            if current is not None and not current.closed:
+                if session_id is None or previous.umo != umo or current is not session:
+                    raise ValueError("Agent runtime reused an existing session")
+                return current
+        if session_id is None:
+            # An external chat keeps its ID even after its live handle is collected.
+            if (
+                not runtime.uses_conversation_store
+                and address in self._external_chats.values()
+            ):
+                raise ValueError("Agent runtime reused an existing chat ID")
+            if umo is not None:
+                self._external_chats[(runtime_name, umo)] = address
+
+        def forget(handle: ref[AgentSession]) -> None:
+            # Collecting an old handle must not evict a reopened session.
+            entry = self._sessions.get(address)
+            if entry is not None and entry.handle is handle:
+                del self._sessions[address]
+
+        session.runtime_name = runtime_name
+        self._sessions[address] = _SessionBinding(umo, ref(session, forget))
         return session
 
     def chat_for(self, turn: AgentTurn | None) -> ActiveChat | None:
@@ -417,7 +470,7 @@ class AgentService:
             The exact active chat turn, if any.
         """
         runtime = self._runtimes.get(runtime_name)
-        if self._closed or runtime is None or not self._chat_sessions:
+        if self._closed or runtime is None or not self._active_chats:
             return None
         umo = event.unified_msg_origin
         request = event.get_extra("provider_request")
@@ -432,7 +485,10 @@ class AgentService:
             session_id = current.session_id if current else None
         if session_id is None:
             return None
-        session = self._chat_sessions.get(AgentSessionRef(runtime_name, session_id))
+        entry = self._sessions.get(AgentSessionRef(runtime_name, session_id))
+        if entry is None or entry.umo != umo:
+            return None
+        session = entry.handle()
         if session is None or session.closed:
             return None
         chat = self.chat_for(session.active_turn)
@@ -515,28 +571,9 @@ class AgentService:
                 session_id = current.session_id if current else None
 
             with bind_chat_event(None):
-                session = await runtime.open_session(
-                    session_id=session_id,
-                    options=options if session_id is None else None,
+                return await self._open_session(
+                    runtime_name, session_id=session_id, options=options, umo=umo
                 )
-            if not isinstance(session.id, str) or not session.id or session.closed:
-                raise ValueError("Agent runtime returned an invalid session")
-            if session_id is not None and session.id != session_id:
-                raise ValueError("Agent runtime returned a different session")
-            if self._closed:
-                await session.close()
-                raise RuntimeError("Agent service is unavailable")
-            ref = AgentSessionRef(runtime_name, session.id)
-            if ref in self._standalone:
-                raise ValueError("Agent runtime reused an independent session")
-            if session_id is None:
-                # Keep ownership even if the live handle is later discarded.
-                if ref in self._external_chats.values():
-                    raise ValueError("Agent runtime reused another chat's session")
-                self._external_chats[(runtime_name, umo)] = ref
-            session.runtime_name = runtime_name
-            self._chat_sessions[ref] = session
-            return session
 
     def _make_event(
         self,
@@ -802,15 +839,19 @@ class AgentService:
             self._runs.discard(run)
 
     async def close(self) -> None:
-        """Stop accepted SDK calls and output handlers before host shutdown."""
+        """Stop pending calls and close live sessions before host shutdown."""
         self._closed = True
         tasks = [run._task for run in self._runs if run._task is not None]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        await asyncio.gather(
-            *(session.close() for session in list(self._standalone.values()))
-        )
-        self._standalone.clear()
-        self._chat_sessions.clear()
+        sessions = [entry.handle() for entry in list(self._sessions.values())]
+        self._sessions.clear()
         self._external_chats.clear()
+        await asyncio.gather(
+            *(
+                session.close()
+                for session in sessions
+                if session is not None and not session.closed
+            )
+        )

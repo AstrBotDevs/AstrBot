@@ -331,7 +331,7 @@ async def test_shutdown_during_session_creation_never_starts_work(environment):
 
 
 @pytest.mark.asyncio
-async def test_standalone_memory_session_keeps_follow_up_after_cancellation(
+async def test_memory_session_keeps_follow_up_after_cancellation(
     environment,
 ):
     """A headless runtime can queue, cancel, and replay turns without chat delivery."""
@@ -339,12 +339,10 @@ async def test_standalone_memory_session_keeps_follow_up_after_cancellation(
     from astrbot.core.agent_service import AgentService
 
     memory = environment.memory
-    service = AgentService(
-        context=None, runtimes={"memory": memory}, standalone_runtime="memory"
-    )
+    service = AgentService(context=None, runtimes={"memory": memory})
     memory.release = asyncio.Event()
     try:
-        session = await service.open_session()
+        session = await service.open_session(runtime="memory")
         first = await session.run_turn(
             AgentInput(
                 permissions=AgentPermissions(), content=[PlainInput(text="First")]

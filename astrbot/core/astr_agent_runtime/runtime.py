@@ -86,7 +86,7 @@ class AstrAgentRuntime(AgentRuntime):
 
         Args:
             session_id: Persisted identity already selected by the host.
-            options: Explicit worker or standalone configuration.
+            options: Explicit worker or in-memory conversation settings.
 
         Returns:
             The live owner of the requested native conversation.
@@ -99,7 +99,7 @@ class AstrAgentRuntime(AgentRuntime):
         options = options or {}
         profile = options.get("profile", "main")
         if profile == "main" and session_id is None:
-            from .standalone import InMemoryConversation
+            from .in_memory import InMemoryConversation
 
             memory = await InMemoryConversation.create(self.context, options)
             session = NativeAgentSession(uuid4().hex, memory=memory)

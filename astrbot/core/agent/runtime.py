@@ -46,7 +46,7 @@ _REASONING_DELTA_BATCH_SIZE = 5
 _DELTA_MAX_WAIT = 0.020
 _DELTA_MAX_CHARS = 1024
 
-# asyncio holds only weak task references. A caller may discard a standalone
+# asyncio holds only weak task references. A caller may discard a turn
 # handle while a tool is suspended on an otherwise unreferenced future.
 _RUNNING_TURNS: set[asyncio.Task[TurnResult]] = set()
 

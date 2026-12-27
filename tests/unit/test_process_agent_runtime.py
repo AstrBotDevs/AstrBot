@@ -124,14 +124,14 @@ class _ProcessRuntime(AgentRuntime):
 
 
 @pytest.mark.asyncio
-async def test_standalone_process_disconnect_preserves_partial_reply_and_finishes_once():
+async def test_process_disconnect_preserves_partial_reply_and_finishes_once():
     """A broken connection must settle the follow-up and preserve replay."""
-    service = AgentService(context=None, runtimes={}, standalone_runtime="test")
+    service = AgentService(context=None, runtimes={})
     runtime = _ProcessRuntime()
     service.register_runtime("test", runtime)
     try:
         async with asyncio.timeout(10):
-            session = await service.open_session()
+            session = await service.open_session(runtime="test")
             first = await session.run_turn(
                 AgentInput(
                     permissions=AgentPermissions(), content=[PlainInput(text="first")]

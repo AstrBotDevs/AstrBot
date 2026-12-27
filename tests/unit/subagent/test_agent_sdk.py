@@ -909,7 +909,7 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
 
 
 @pytest.mark.asyncio
-async def test_standalone_native_session_isolates_tools_and_history(sdk):
+async def test_in_memory_native_session_isolates_tools_and_history(sdk):
     """Explicitly empty tools and private history survive a follow-up.
 
     Args:
@@ -927,6 +927,7 @@ async def test_standalone_native_session_isolates_tools_and_history(sdk):
     sdk.manager.func_list.append(ambient)
     tools = ToolSet()
     session = await sdk.context.agent.open_session(
+        runtime="astrbot",
         options={
             "provider_id": "model",
             "system_prompt": "Private instructions",
@@ -962,7 +963,9 @@ async def test_standalone_native_session_isolates_tools_and_history(sdk):
     await session.close()
     assert await session.history() == []
     with pytest.raises(ValueError, match="persistent"):
-        await sdk.context.agent.open_session(options={"persistent": True})
+        await sdk.context.agent.open_session(
+            runtime="astrbot", options={"persistent": True}
+        )
 
 
 @pytest.mark.asyncio
@@ -993,3 +996,25 @@ async def test_host_serializes_first_chat_and_rejects_unowned_targets(sdk):
         with pytest.raises(ValueError, match="missing"):
             await agent.open_chat_session(umo, name, session_id="missing")
     manager.new_conversation.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_session_runtime_is_selected_per_call_and_chat_ownership_is_preserved(sdk):
+    """Creating sessions on the same host must not make them chat targets.
+
+    Args:
+        sdk: Host with two runtimes and a pre-existing chat.
+    """
+    service = sdk.context.agent
+    umo = sdk.event.unified_msg_origin
+    with event_context(sdk.event):
+        native = await service.open_session(runtime="astrbot")
+        remote = await service.open_session(runtime="memory")
+    chat = await service.open_chat_session(umo, "memory")
+    assert native.runtime_name == "astrbot"
+    assert remote.runtime_name == "memory"
+    with pytest.raises(ValueError, match="another UMO"):
+        await service.open_chat_session(umo, "memory", session_id=remote.id)
+    assert await service.open_chat_session(umo, "memory") is chat
+    await service.close()
+    assert native.closed and remote.closed and chat.closed

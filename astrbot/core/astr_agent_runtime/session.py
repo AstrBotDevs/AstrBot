@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     )
     from astrbot.core.db import BaseDatabase
 
-    from .standalone import InMemoryConversation
+    from .in_memory import InMemoryConversation
 
 
 class NativeAgentSession(AgentSession):
