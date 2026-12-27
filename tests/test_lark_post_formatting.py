@@ -7,7 +7,7 @@ import pytest_asyncio
 
 from astrbot.core.agent_media import append_quoted_content
 from astrbot.core.astr_agent_runtime.main_agent.request import collect_initial_request
-from astrbot.core.message.components import AtAll, Reply
+from astrbot.core.message.components import At, AtAll, Reply
 from astrbot.core.pipeline.process_stage.method.agent_sub_stages import third_party
 from astrbot.core.pipeline.waking_check import stage as waking
 from astrbot.core.platform.sources.lark.lark_adapter import LarkPlatformAdapter
@@ -327,6 +327,81 @@ async def test_lark_convert_msg_at_all_maps_to_at_all(
     assert "@_all" not in handled[0].message_str
     assert "hello" in handled[0].message_str
     assert all("@_all" not in getattr(part, "text", "") for part in handled[0].message)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("user_id", "mentions"),
+    [
+        (
+            "@_all",
+            [
+                SimpleNamespace(
+                    key="@_user_1",
+                    id=SimpleNamespace(open_id="ou_tasks"),
+                    name="任务助手",
+                )
+            ],
+        ),
+        (
+            "all",
+            [
+                SimpleNamespace(
+                    key="@_user_1",
+                    id=SimpleNamespace(open_id="ou_tasks"),
+                    name="任务助手",
+                )
+            ],
+        ),
+        ("@_all", None),
+    ],
+)
+async def test_lark_convert_msg_post_at_all_maps_to_at_all(
+    lark_message, monkeypatch, user_id, mentions
+):
+    adapter, event, _parent = lark_message
+    event.event.message.message_type = "post"
+    event.event.message.content = json.dumps(
+        {
+            "title": "",
+            "content": [
+                [
+                    {"tag": "text", "text": "sad红啊", "style": []},
+                    {"tag": "at", "user_id": user_id, "user_name": "All", "style": []},
+                ],
+                [
+                    {
+                        "tag": "at",
+                        "user_id": "@_user_1",
+                        "user_name": "任务助手",
+                        "style": [],
+                    }
+                ],
+            ],
+        }
+    )
+    event.event.message.mentions = mentions
+    handled = []
+
+    async def handle_msg(abm, **kwargs):
+        handled.append(abm)
+
+    monkeypatch.setattr(adapter, "handle_msg", handle_msg)
+
+    await adapter.convert_msg(event)
+
+    msg = handled[0]
+    assert any(isinstance(part, AtAll) for part in msg.message)
+    if mentions:
+        assert any(
+            isinstance(part, At)
+            and not isinstance(part, AtAll)
+            and part.qq == "ou_tasks"
+            for part in msg.message
+        )
+    assert "@all" in msg.message_str
+    assert "@_all" not in msg.message_str
+    assert all("@_all" not in getattr(part, "text", "") for part in msg.message)
 
 
 @pytest.mark.asyncio
