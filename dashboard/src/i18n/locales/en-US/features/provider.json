@@ -40,6 +40,10 @@
     "deepseekTtsHints": {
       "apiBase": "DeepSeek TTS API base URL, https://api.deepseek.com/v1 by default. /tools/tts is appended automatically; do not add another /v1."
     },
+    "dashscopeSttHints": {
+      "model": "Qwen speech recognition model ID. Defaults to qwen3-asr-flash.",
+      "apiBase": "Use the Model Studio base URL for your API key ending in /compatible-mode/v1. AstrBot appends /chat/completions automatically."
+    },
     "deepseekSttHints": {
       "apiBase": "DeepSeek STT API base URL, https://api.deepseek.com/v1 by default. /tools/asr is appended automatically; do not add another /v1."
     },

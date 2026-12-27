@@ -40,6 +40,10 @@
     "deepseekTtsHints": {
       "apiBase": "DeepSeek TTS API のベース URL（既定は https://api.deepseek.com/v1）。/tools/tts は自動で追加されるため、/v1 を重複して追加しないでください。"
     },
+    "dashscopeSttHints": {
+      "model": "Qwen 音声認識モデルの ID。デフォルトは qwen3-asr-flash です。",
+      "apiBase": "API キーに対応する Model Studio のベース URL（末尾は /compatible-mode/v1）を入力してください。AstrBot が /chat/completions を自動で追加します。"
+    },
     "deepseekSttHints": {
       "apiBase": "DeepSeek STT API のベース URL（既定は https://api.deepseek.com/v1）。/tools/asr は自動で追加されるため、/v1 を重複して追加しないでください。"
     },

@@ -510,6 +510,10 @@ class ProviderManager:
                 from .sources.whisper_api_source import (
                     ProviderOpenAIWhisperAPI as ProviderOpenAIWhisperAPI,
                 )
+            case "dashscope_stt":
+                from .sources.dashscope_stt import (
+                    ProviderDashScopeSTT as ProviderDashScopeSTT,
+                )
             case "mimo_stt_api":
                 from .sources.mimo_stt_api_source import (
                     ProviderMiMoSTTAPI as ProviderMiMoSTTAPI,

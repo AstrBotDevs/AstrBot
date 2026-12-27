@@ -417,6 +417,7 @@ const decisionHintKeys = {
 }
 
 const speechHintKeys = {
+  dashscope_stt: 'dashscopeSttHints',
   deepseek_tts_api: 'deepseekTtsHints',
   deepseek_stt_api: 'deepseekSttHints',
   stepfun_tts_api: 'stepfunTtsHints'
@@ -460,8 +461,8 @@ const legacyConfigSchema = computed(() => {
   if (speechHintKey && items.api_base) {
     items.api_base.hint = tm(`providers.${speechHintKey}.apiBase`)
   }
-  if (providerType === 'stepfun_tts_api' && items.model) {
-    items.model.hint = tm('providers.stepfunTtsHints.model')
+  if ((providerType === 'dashscope_stt' || providerType === 'stepfun_tts_api') && items.model) {
+    items.model.hint = tm(`providers.${speechHintKey}.model`)
   }
   return schema
 })

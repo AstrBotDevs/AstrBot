@@ -40,6 +40,10 @@
         "deepseekTtsHints": {
             "apiBase": "Базовый URL DeepSeek TTS API, по умолчанию https://api.deepseek.com/v1. Путь /tools/tts добавляется автоматически; не добавляйте ещё один /v1."
         },
+        "dashscopeSttHints": {
+            "model": "Идентификатор модели распознавания речи Qwen. По умолчанию используется qwen3-asr-flash.",
+            "apiBase": "Укажите базовый URL Model Studio для вашего ключа API с окончанием /compatible-mode/v1. AstrBot автоматически добавит /chat/completions."
+        },
         "deepseekSttHints": {
             "apiBase": "Базовый URL DeepSeek STT API, по умолчанию https://api.deepseek.com/v1. Путь /tools/asr добавляется автоматически; не добавляйте ещё один /v1."
         },
