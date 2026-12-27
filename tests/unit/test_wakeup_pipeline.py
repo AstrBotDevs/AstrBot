@@ -462,6 +462,51 @@ async def test_wakeup_queues_while_a_user_message_steers(runtime, follow_up):
 
 
 @pytest.mark.asyncio
+async def test_stop_cancels_waiting_steered_fallback_without_typing(runtime):
+    """/stop while a steered follow-up waits on its receipt cancels its fallback before send_typing."""
+    from astrbot.core.utils.active_event_registry import active_event_registry
+
+    runtime.gate.clear()
+    msg = AstrBotMessage()
+    msg.type = MessageType.FRIEND_MESSAGE
+    msg.self_id = "bot"
+    msg.sender = MessageMember(user_id="alice")
+    msg.message = []
+    first = AstrMessageEvent(
+        "/llm First",
+        msg,
+        PlatformMetadata(id="target", name="aiocqhttp", description="Target"),
+        "user",
+    )
+    await runtime.context.get_event_queue().put(first)
+    await asyncio.wait_for(runtime.started.wait(), 1)
+    active = runtime.native.active_turn(first.unified_msg_origin)
+    assert active is not None
+
+    second = AstrMessageEvent(
+        "/llm Second", copy.deepcopy(msg), first.platform_meta, "user"
+    )
+    second.send_typing = AsyncMock()
+    await runtime.context.get_event_queue().put(second)
+    for _ in range(1000):
+        steered_fallback = next(
+            (t for t in active.session._turns if t._steer_receipt is not None), None
+        )
+        if steered_fallback is not None:
+            break
+        await asyncio.sleep(0)
+    else:
+        pytest.fail("Steered fallback turn was not queued")
+    assert not steered_fallback._steer_receipt.done()
+
+    active_event_registry.request_agent_stop_all(first.unified_msg_origin)
+    runtime.gate.set()
+    await asyncio.wait_for(runtime.drain(), 2)
+    second.send_typing.assert_not_awaited()
+    assert len(runtime.requests) == 1
+
+
+@pytest.mark.asyncio
 async def test_follow_up_mode_queue_does_not_steer_the_active_turn(runtime, monkeypatch):
     """Use the UMO's queue mode and do not run inputs above its waiting limit."""
     monkeypatch.setattr(internal, "_MAX_PENDING_QUEUE_TURNS", 1)
@@ -515,14 +560,23 @@ async def test_follow_up_mode_queue_does_not_steer_the_active_turn(runtime, monk
     assert not runtime.cleaned.is_set()
     assert active.session.pending_turn_count == 1
 
+    before_overflow = set(runtime.bus._pending_tasks)
     overflow = AstrMessageEvent(
         "/llm Overflow", copy.deepcopy(message), first.platform_meta, "user"
     )
-    overflow_finished = asyncio.Event()
-    overflow.stop_typing = AsyncMock(side_effect=overflow_finished.set)
+    overflow.send_typing = AsyncMock()
     overflow.send = AsyncMock()
     await runtime.context.get_event_queue().put(overflow)
-    await asyncio.wait_for(overflow_finished.wait(), 1)
+    for _ in range(1000):
+        if (
+            runtime.context.get_event_queue().empty()
+            and set(runtime.bus._pending_tasks) <= before_overflow
+        ):
+            break
+        await asyncio.sleep(0)
+    else:
+        pytest.fail("The overflow input did not finish")
+    overflow.send_typing.assert_not_awaited()
     overflow.send.assert_not_awaited()
     assert active.session.pending_turn_count == 1
     steer.assert_not_called()

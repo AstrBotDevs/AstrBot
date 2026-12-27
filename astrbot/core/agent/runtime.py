@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from abc import ABC, abstractmethod
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass
@@ -112,6 +113,30 @@ class SessionState(str, Enum):
     CLOSED = "closed"
 
 
+class DeliveryMode(str, Enum):
+    """How a session handles input arriving while another turn is active."""
+
+    QUEUE = "queue"
+    STEER = "steer"
+
+
+def _is_private_chat(event: AstrMessageEvent) -> bool:
+    """Return whether an event comes from a single-user private conversation."""
+    if hasattr(event, "is_private_chat"):
+        return bool(event.is_private_chat())
+    return ":FriendMessage:" in event.unified_msg_origin
+
+
+def _same_reply_owner(original: AstrMessageEvent, incoming: AstrMessageEvent) -> bool:
+    """Return whether two events may safely share one implicit reply envelope."""
+    if original is incoming:
+        return True
+    if _is_private_chat(original) and _is_private_chat(incoming):
+        return True
+    orig_sender = str(original.get_sender_id() or "")
+    return bool(orig_sender) and orig_sender == str(incoming.get_sender_id() or "")
+
+
 @dataclass
 class AgentInput:
     """An input with Core authorization, independent of native model requests.
@@ -134,6 +159,11 @@ class AgentInput:
     plugin_skills: list[SkillInfo] | None = None
     streaming: bool | None = None
     send_to_user: bool = True
+    from_platform_event: bool = False
+
+    def __post_init__(self) -> None:
+        if self.content is None:
+            self.from_platform_event = True
 
 
 class InputReceipt:
@@ -148,6 +178,15 @@ class InputReceipt:
     def done(self) -> bool:
         """Whether consumption or rejection has been confirmed."""
         return self._future.done()
+
+    @property
+    def consumed(self) -> bool:
+        """Whether durable consumption has been confirmed.
+
+        Returns:
+            True once the receipt has resolved as durably consumed.
+        """
+        return self._future.done() and bool(self._future.result())
 
     def resolve(self, consumed: bool) -> None:
         """Acknowledge consumption after persistence, or release input for retry.
@@ -174,6 +213,22 @@ class _RecordedDelta:
     text: str
 
 
+@dataclass(slots=True)
+class SteerOffer:
+    """An active turn offered steering together with its settlement receipt."""
+
+    target: AgentTurn
+    receipt: InputReceipt
+
+
+@dataclass(slots=True)
+class Submission:
+    """Ordered admission result returned by ``AgentSession.submit``."""
+
+    turn: AgentTurn
+    steer: SteerOffer | None = None
+
+
 class AgentTurn:
     """A handle onto one execution; consuming output never drives execution.
 
@@ -182,7 +237,13 @@ class AgentTurn:
     from each other, and result() also works without any events() subscriber.
     """
 
-    def __init__(self, session: AgentSession, input: AgentInput) -> None:
+    def __init__(
+        self,
+        session: AgentSession,
+        input: AgentInput,
+        *,
+        steer_receipt: InputReceipt | None = None,
+    ) -> None:
         self.id = uuid4().hex
         self.session = session
         self.input = input
@@ -195,6 +256,14 @@ class AgentTurn:
         self._stop_task: asyncio.Task[None] | None = None
         self._execution_started = False
         self._cancel_requested = False
+        self._steer_receipt = steer_receipt
+
+    @property
+    def _is_pending_steer(self) -> bool:
+        """Whether this turn is a dormant fallback for an in-flight steer."""
+        return self._steer_receipt is not None and (
+            not self._steer_receipt.done() or self._steer_receipt.consumed
+        )
 
     @property
     def done(self) -> bool:
@@ -413,6 +482,24 @@ class AgentTurn:
         """
         return await self.session.run_turn(input)
 
+    def can_steer_event(self, event: AstrMessageEvent) -> bool:
+        """Return whether an incoming event belongs to this turn's reply owner.
+
+        Args:
+            event: Incoming event to check against this active turn.
+
+        Returns:
+            True if this turn is active and shares a compatible reply envelope.
+        """
+        return (
+            not self.done
+            and not self._cancel_requested
+            and self._stop_task is None
+            and self.session.active_turn is self
+            and event.unified_msg_origin == self.session.umo
+            and _same_reply_owner(self.input.event, event)
+        )
+
     def steer(self, input: AgentInput) -> InputReceipt | None:
         """Submit steering to this exact active turn at a safe execution boundary.
 
@@ -422,17 +509,11 @@ class AgentTurn:
         Returns:
             A receipt confirming durable consumption, or None when not accepted.
         """
-        if (
-            self.done
-            or self._cancel_requested
-            or self._stop_task is not None
-            or self.session.active_turn is not self
-        ):
+        if not self.can_steer_event(input.event):
             return None
         original = self.input
         if (
-            input.event.unified_msg_origin != self.session.umo
-            or input.permissions != original.permissions
+            input.permissions != original.permissions
             or input.send_to_user != original.send_to_user
             or input.event.plugins_name != original.event.plugins_name
         ):
@@ -453,6 +534,7 @@ class AgentSession(ABC):
         self.umo = umo
         self.active_turn: AgentTurn | None = None
         self._turns: set[AgentTurn] = set()
+        self._queue: deque[asyncio.Event] = deque()
         self._execution_lock = asyncio.Lock()
         self._closed = False
         self._close_waiter: asyncio.Future[list[None]] | None = None
@@ -469,6 +551,7 @@ class AgentSession(ABC):
             turn is not self.active_turn
             and not turn.done
             and not turn.cancellation_requested
+            and not turn._is_pending_steer
             for turn in self._turns
         )
 
@@ -482,6 +565,64 @@ class AgentSession(ABC):
         if self.pending_turn_count:
             return SessionState.QUEUED
         return SessionState.IDLE
+
+    def _release_gate(self, gate: asyncio.Event) -> None:
+        """Remove a FIFO turn gate and wake the next queued turn if head."""
+        if gate not in self._queue:
+            return
+        is_head = self._queue[0] is gate
+        self._queue.remove(gate)
+        if is_head and self._queue:
+            self._queue[0].set()
+
+    def _validate_input(self, input: AgentInput) -> None:
+        if self._closed:
+            raise ValueError("Agent session is closed")
+        if input.event.unified_msg_origin != self.umo:
+            raise ValueError("Agent input belongs to another UMO")
+
+    async def submit(
+        self,
+        input: AgentInput,
+        *,
+        mode: DeliveryMode = DeliveryMode.STEER,
+        admit: Callable[[], Awaitable[bool]] | None = None,
+        max_pending_turns: int | None = None,
+    ) -> Submission:
+        """Atomically steer an eligible active turn or queue a FIFO turn.
+
+        When steering is accepted, a dormant fallback turn is still placed in
+        the session's FIFO queue so unconsumed steers resume in exact arrival
+        order without an external ordering state machine.
+
+        Args:
+            input: Input and caller capabilities belonging to this submission.
+            mode: Whether to attempt steering an active turn or always queue.
+            admit: Core admission check, run after acquiring execution guards.
+            max_pending_turns: Optional waiting-turn limit when queuing.
+
+        Returns:
+            A submission handle containing the scheduled turn and any steer offer.
+
+        Raises:
+            ValueError: If this session is closed or the event belongs elsewhere.
+            asyncio.QueueFull: If the queued pending turn limit has been reached.
+        """
+        self._validate_input(input)
+        active = self.active_turn
+        if mode == DeliveryMode.STEER and active is not None:
+            receipt = active.steer(input)
+            if receipt is not None:
+                fallback = await self._enqueue_turn(
+                    input, admit=admit, steer_receipt=receipt
+                )
+                return Submission(
+                    turn=fallback, steer=SteerOffer(target=active, receipt=receipt)
+                )
+        turn = await self._enqueue_turn(
+            input, admit=admit, max_pending_turns=max_pending_turns
+        )
+        return Submission(turn=turn)
 
     async def run_turn(
         self,
@@ -504,10 +645,19 @@ class AgentSession(ABC):
             ValueError: If this session is closed or the event belongs elsewhere.
             asyncio.QueueFull: If the pending turn limit has been reached.
         """
-        if self._closed:
-            raise ValueError("Agent session is closed")
-        if input.event.unified_msg_origin != self.umo:
-            raise ValueError("Agent input belongs to another UMO")
+        self._validate_input(input)
+        return await self._enqueue_turn(
+            input, admit=admit, max_pending_turns=max_pending_turns
+        )
+
+    async def _enqueue_turn(
+        self,
+        input: AgentInput,
+        *,
+        admit: Callable[[], Awaitable[bool]] | None = None,
+        max_pending_turns: int | None = None,
+        steer_receipt: InputReceipt | None = None,
+    ) -> AgentTurn:
         # Check and retain the turn without yielding to another admission.
         if max_pending_turns is not None:
             # Reserve one slot for the upcoming execution when idle, so a burst
@@ -516,12 +666,20 @@ class AgentSession(ABC):
             capacity = max_pending_turns + int(self.active_turn is None)
             if self.pending_turn_count >= capacity:
                 raise asyncio.QueueFull
-        turn = AgentTurn(self, input)
+        turn = AgentTurn(self, input, steer_receipt=steer_receipt)
         self._turns.add(turn)
+        gate = asyncio.Event()
+        if not self._queue:
+            gate.set()
+        self._queue.append(gate)
 
         async def execute() -> TurnResult:
             result = TurnResult(status=TurnStatus.CANCELLED, reason="cancelled")
             try:
+                await gate.wait()
+                if steer_receipt is not None and await steer_receipt:
+                    result = TurnResult(status=TurnStatus.COMPLETED, reason="steered")
+                    return result
                 async with self._execution_lock:
                     if self._closed or turn.cancellation_requested:
                         return result
@@ -583,10 +741,19 @@ class AgentSession(ABC):
                         )
                 turn.emit(TurnFinished(result=result))
                 self._turns.discard(turn)
+                self._release_gate(gate)
             return result
 
         task = asyncio.create_task(execute())
         turn._task = task
+
+        if steer_receipt is not None:
+
+            def _discard_if_consumed(_fut: asyncio.Future[bool]) -> None:
+                if steer_receipt.consumed and not task.done():
+                    task.cancel()
+
+            steer_receipt._future.add_done_callback(_discard_if_consumed)
 
         def completed(done: asyncio.Task[TurnResult]) -> None:
             # A task cancelled before coroutine entry cannot run its finally.
@@ -599,6 +766,7 @@ class AgentSession(ABC):
                     )
                 )
                 self._turns.discard(turn)
+                self._release_gate(gate)
 
         task.add_done_callback(completed)
         return turn

@@ -436,6 +436,7 @@ async def prepare_agent_input(
         event, provider_wake_prefix
     ):
         return None
+    from_platform_event = content is None
     if content is not None and event.get_extra("_consumed_provider_prefix"):
         event.set_extra("_consumed_provider_prefix", None)
     if (
@@ -467,6 +468,7 @@ async def prepare_agent_input(
         permissions=AgentPermissions.from_event(event),
         content=content,
         streaming=streaming,
+        from_platform_event=from_platform_event,
     )
     if not await admit_agent_input(context, input):
         return None
