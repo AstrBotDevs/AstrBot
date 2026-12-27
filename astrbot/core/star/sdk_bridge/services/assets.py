@@ -31,7 +31,7 @@ from astrbot_plugin.errors import (
     RateLimited,
 )
 from astrbot_plugin.events import MessageEvent
-from astrbot_plugin.file_transfer import FileTicket, TransferDirectory
+from astrbot_plugin.file_transfer import FileTicket, TransferDirectory, snapshot_file
 
 from astrbot.core import logger
 from astrbot.core.platform.astr_message_event import (
@@ -749,7 +749,7 @@ class AssetStore:
         self._check_quota(size)
         upload_id = f"up_{uuid.uuid4().hex[:16]}"
         part = self._pending_dir / f"{upload_id}_{_HOST_ID}.part"
-        if meta.get("ticket") is None:
+        if meta.get("ticket") is None and "retain_id" not in meta:
             part.touch(exist_ok=False)
         self._pending[upload_id] = {**meta, "seq": 0, "part": part}
         try:
@@ -768,7 +768,8 @@ class AssetStore:
             raise NotFound(f"unknown upload: {upload_id}")
         part = meta["part"]
         if (
-            meta.get("ticket") is not None
+            meta.get("committing")
+            or meta.get("ticket") is not None
             or seq != meta["seq"]
             or not 0 < len(data) <= _CHUNK_BYTES
             or part.stat().st_size + len(data) > meta["size"]
@@ -791,8 +792,18 @@ class AssetStore:
                 # Keep the reservation while copying. The event or connection
                 # may expire before the private snapshot finishes.
                 await ticket.snapshot(part, meta["size"])
-                if self._pending.get(upload_id) is not meta:
-                    raise NotFound("upload expired during handoff")
+            elif source_id := meta.get("retain_id"):
+                # A platform may overwrite its file after delivery. Snapshot the
+                # validated reader instead of moving or hard-linking the source.
+                path, _ = self._lookup(source_id)
+                expected = path.lstat()
+                with path.open("rb") as reader:
+                    if not os.path.samestat(expected, os.fstat(reader.fileno())):
+                        raise InvalidRequest("media file has changed")
+                    await snapshot_file(reader, part, meta["size"])
+                self._lookup(source_id)  # Recheck ownership and expiry after I/O.
+            if self._pending.get(upload_id) is not meta:
+                raise NotFound("upload expired during handoff")
             if part.stat().st_size != meta["size"]:
                 raise InvalidRequest("uploaded size does not match declaration")
             self._pending.pop(upload_id)
@@ -915,6 +926,7 @@ class AssetTransferService:
             "upload_begin",
             "upload_scoped",
             "upload_begin_scoped",
+            "retain",
             "release",
         }:
             token = payload.get("source_token")
@@ -926,16 +938,33 @@ class AssetTransferService:
                 return {}
             if token is not None and event is None:
                 raise InvalidRequest("missing or expired asset source")
-            if operation.endswith("_scoped"):
-                if (event is None) == (ttl is None):
-                    raise InvalidRequest("expected one asset lifetime")
-                if ttl is not None and (
-                    type(ttl) not in (int, float)
-                    or not 0 < ttl <= timedelta.max.total_seconds()
-                ):
-                    raise InvalidRequest("invalid asset lifetime")
-            elif event is not None or ttl is not None:
+            scoped = event is not None or ttl is not None
+            if scoped and operation in {"upload", "upload_begin"}:
                 raise InvalidRequest("use a scoped upload for temporary assets")
+            if (event is not None and ttl is not None) or (
+                operation.endswith("_scoped") and not scoped
+            ):
+                raise InvalidRequest("expected one asset lifetime")
+            if ttl is not None and (
+                type(ttl) not in (int, float)
+                or not 0 < ttl <= timedelta.max.total_seconds()
+            ):
+                raise InvalidRequest("invalid asset lifetime")
+            if operation == "retain":
+                asset_id = str(payload["asset_id"])
+                await self._store.materialize(asset_id)
+                if token is not None and self._sources.get(token) is not event:
+                    raise InvalidRequest("expired asset source")
+                upload_id = self._store.begin_pending(
+                    {
+                        **self._store.stat(asset_id),
+                        "retain_id": asset_id,
+                        "source_token": token,
+                        "event": event,
+                        "ttl_seconds": ttl,
+                    }
+                )
+                return {"asset": await self._store.commit_pending(upload_id)}
             metadata = {
                 "filename": payload.get("filename"),
                 "media_type": payload.get("media_type"),

@@ -217,6 +217,67 @@ async def test_asset_cleanup_respects_delivery_and_history(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_retain_takes_an_independent_snapshot_with_upload_lifetimes(tmp_path):
+    store = AssetStore(tmp_path, "author/plugin")
+    event = core_event()
+    service = AssetTransferService(store, {"live": event})
+    original = tmp_path / "report.txt"
+    original.write_bytes(b"original")
+    with event_context(event):
+        ref = store.lazy_media(
+            event, original, trusted_local=True, media_type="text/plain"
+        )
+        saved = (await service.handle("retain", {"asset_id": ref.id}))["asset"]
+        assert saved.id != ref.id
+        assert (saved.filename, saved.media_type, saved.size) == (
+            "report.txt",
+            "text/plain",
+            8,
+        )
+        assert store.resolve(ref) == original.resolve()
+        original.write_bytes(b"modified")
+        scoped = (
+            await service.handle(
+                "retain", {"asset_id": saved.id, "source_token": "live"}
+            )
+        )["asset"]
+        assert store.read(scoped.id, 0, 8) == b"original"
+    with pytest.raises(CapabilityDenied):
+        store.resolve(scoped)
+    assert store.read(saved.id, 0, 8) == b"original"
+    timed = (
+        await service.handle("retain", {"asset_id": saved.id, "ttl_seconds": 0.05})
+    )["asset"]
+    store.release(saved.id)
+    assert store.read(timed.id, 0, 8) == b"original"
+    await asyncio.sleep(0.1)
+    with pytest.raises(CapabilityDenied):
+        store.resolve(timed)
+
+
+@pytest.mark.asyncio
+async def test_retain_enforces_source_access_and_quota(tmp_path, monkeypatch):
+    store = AssetStore(tmp_path, "author/plugin")
+    service = AssetTransferService(store, {})
+    other = AssetStore(tmp_path, "other/plugin").put(
+        b"foreign", filename=None, media_type=None
+    )
+    event = core_event()
+    with event_context(event):
+        ref = store.lazy_media(event, "base64://YQ==")
+        monkeypatch.setattr(
+            "astrbot.core.star.sdk_bridge.services.assets._MAX_TOTAL_BYTES", 0
+        )
+        with pytest.raises(RateLimited):
+            await service.handle("retain", {"asset_id": ref.id})
+        assert store.read(ref.id, 0, 1) == b"a"
+    for source in (ref, other):
+        with pytest.raises(CapabilityDenied):
+            await service.handle("retain", {"asset_id": source.id})
+    assert not list((tmp_path / "author").rglob("*.bin"))
+
+
+@pytest.mark.asyncio
 async def test_uninstall_assets_respects_owner_and_legacy_history(tmp_path):
     root = tmp_path / "assets"
     AssetStore.cleanup_plugin_assets(root, "a_b/c")
@@ -410,5 +471,41 @@ class TestPlugin(Star):
         with event_context(other):
             await bridge.invoke("echo", other)
             assert other.get_result().chain[0].text == "expired"
+    finally:
+        await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_stdio_retain_and_replay_in_a_later_event(tmp_path, monkeypatch):
+    assets = tmp_path / "assets"
+    monkeypatch.setattr("astrbot.core.star.runtime.sdk._asset_root", lambda: assets)
+    root = tmp_path / "media_replay"
+    write_sdk_plugin(
+        root,
+        """
+from astrbot_plugin import MessageEvent, Star, on
+
+class TestPlugin(Star):
+    @on.command("save")
+    async def save(self, event: MessageEvent):
+        self.saved = await self.context.assets.retain(event.message.chain[0].source)
+
+    @on.command("replay")
+    async def replay(self, event: MessageEvent):
+        yield event.image_result(self.saved)
+        await self.context.assets.release(self.saved)
+""",
+    )
+    bridge = SDKTestPlugin(root, MagicMock())
+    try:
+        await bridge.start()
+        event = core_event("save", components.Image.fromBytes(b"image"))
+        with event_context(event):
+            await bridge.invoke("save", event)
+        replay = core_event("replay")
+        with event_context(replay):
+            await bridge.invoke("replay", replay)
+            assert Path(replay.get_result().chain[0].path).read_bytes() == b"image"
+        assert not list(assets.rglob("ast_*"))
     finally:
         await bridge.stop()
