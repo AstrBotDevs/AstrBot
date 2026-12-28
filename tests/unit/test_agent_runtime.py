@@ -14,6 +14,8 @@ from astrbot.core.agent.runtime import (
     AgentRole,
     AgentSession,
     InputReceipt,
+    Principal,
+    PrincipalType,
     SessionState,
     TurnResult,
     TurnStatus,
@@ -251,6 +253,11 @@ async def test_steering_allows_other_senders_within_session_permissions():
     assert turn.steer(make_input()) is None
     assert chat.steer(make_input(), event, send_to_user=False) is None
     assert chat.steer(make_input(role=AgentRole.ADMIN), event) is None
+    plugin = make_input()
+    plugin.permissions = AgentPermissions(
+        principal=Principal(PrincipalType.PLUGIN, "test/weather")
+    )
+    assert chat.steer(plugin, event) is None
     other = SimpleNamespace(
         unified_msg_origin="test:GroupMessage:other",
         get_sender_id=lambda: "bob",
