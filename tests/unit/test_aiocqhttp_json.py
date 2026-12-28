@@ -40,4 +40,5 @@ async def test_json_card_in_a_forwarded_node_is_encoded_once():
     forwarded = bot.call_action.await_args.kwargs["messages"]
     text, message = forwarded[0]["data"]["content"]
     assert text == {"type": "text", "data": {"text": "Listen"}}
+    assert isinstance(message["data"]["data"], str)
     assert json.loads(message["data"]["data"]) == card
