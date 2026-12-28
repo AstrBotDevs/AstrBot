@@ -274,17 +274,27 @@ class TestSecurityRestrictions:
         blocked = [
             ("'curl' http://example.com", ("curl",)),
             ("curl http://example.com", ("curl",)),
-            ("echo 'EXAMPLE'", ("EXAMPLE",)),
+            ("/usr/bin/curl http://example.com", ("curl",)),
             ("sh -c \"'curl' http://example.com\"", ("curl",)),
         ]
         for cmd, commands in blocked:
             assert _is_safe_command(cmd, "blocklist", commands) is False, (
                 f"Command '{cmd}' with {commands} should be blocked"
             )
-        # Quoted data must not trip a custom entry either.
-        assert (
-            _is_safe_command("grep -r 'curl' docs/", "blocklist", ("rm -rf",)) is True
-        )
+        # Custom entries only match the command position, so quoted data and
+        # arguments that merely mention the entry stay allowed.
+        allowed = [
+            ("grep -r 'curl' docs/", ("curl",)),
+            ("echo 'curl'", ("curl",)),
+            ("cat 'curl'", ("curl",)),
+            ("echo 'EXAMPLE'", ("EXAMPLE",)),
+            ("echo 'my prog'", ("my prog",)),
+            ("grep -r 'rm -rf' docs/", ("rm -rf",)),
+        ]
+        for cmd, commands in allowed:
+            assert _is_safe_command(cmd, "blocklist", commands) is True, (
+                f"Command '{cmd}' with {commands} should be allowed"
+            )
 
     def test_is_safe_command_uses_configured_entry_granularity(self):
         """Test each configured entry blocks only the commands it names."""
@@ -294,7 +304,8 @@ class TestSecurityRestrictions:
         assert _is_safe_command("rm -rf /home", "blocklist", ("rm -rf",)) is False
         assert _is_safe_command("rd /s /q C:/tmp", "blocklist", ("rm -r",)) is True
         assert _is_safe_command("del /s /q C:/tmp", "blocklist", ("rm -r",)) is True
-        assert _is_safe_command("kill -SIGKILL 1", "blocklist", ("kill -9",)) is True
+        assert _is_safe_command("kill -SIGKILL 1", "blocklist", ("kill -9",)) is False
+        assert _is_safe_command("pkill -SIGKILL x", "blocklist", ("kill -9",)) is False
         assert _is_safe_command("kill -9 1", "blocklist", ("kill -9",)) is False
 
     def test_is_safe_command_empty_blocklist_fails_closed(self):
@@ -309,12 +320,22 @@ class TestSecurityRestrictions:
             "env --split-string='rm -rf /'",
             "env -S'rm -rf /'",
             "env --split-string 'shutdown now'",
+            "env -iS 'rm -rf /'",
+            "env -vS 'rm -rf /'",
+            "env -iS'rm -rf /'",
+            "env --split='rm -rf /'",
+            "env --split-str='rm -rf /'",
+            "env -S \"-i 'rm' -rf /\"",
+            "env -S \"-- 'rm' -rf /\"",
+            "env -S \"-u FOO 'rm' -rf /\"",
         ]
         for cmd in blocked:
             assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
         allowed = [
             "env -S 'echo hi'",
             "env --split-string='echo hi'",
+            "env -iS 'echo hi'",
+            "env --split='echo hi'",
         ]
         for cmd in allowed:
             assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"

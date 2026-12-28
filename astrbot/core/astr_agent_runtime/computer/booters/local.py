@@ -158,21 +158,24 @@ def _custom_entries(commands: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def _matches_custom_entries(argv: list[str], entries: tuple[str, ...]) -> bool:
-    """Check tokenised argv against custom blocklist entries.
+    """Check a command position against custom blocklist entries.
 
     Built-in entries are matched against literal command text with surrounding
     spaces, but a custom entry such as 'curl' must still match when quoting
-    hides it from that check. Single-token entries match any token or program
-    basename; multi-token entries match a contiguous token sequence.
+    hides it from that check. Entries only match at the command position, not
+    arbitrary arguments, so quoted data such as 'grep -r \'curl\' docs/' is
+    allowed. A single-token entry matches the program name (or its basename);
+    a multi-token entry matches that many contiguous tokens starting at the
+    command position.
 
     Args:
-        argv: Tokens of a single shell command.
+        argv: Tokens of a single shell command, starting at the command.
         entries: Case-folded custom blocklist entries.
 
     Returns:
         True if a custom entry matches the tokenised command.
     """
-    if not entries:
+    if not entries or not argv:
         return False
     lowered = [token.casefold() for token in argv]
     basenames = [_basename(token) for token in argv]
@@ -182,20 +185,111 @@ def _matches_custom_entries(argv: list[str], entries: tuple[str, ...]) -> bool:
             continue
         if len(entry_tokens) == 1:
             target = entry_tokens[0]
-            if target in lowered or target in basenames:
+            if lowered[0] == target or basenames[0] == _basename(target):
                 return True
             continue
-        if entry in lowered:
+        if len(argv) < len(entry_tokens):
+            continue
+        if all(
+            lowered[offset] == entry_tokens[offset]
+            or (offset == 0 and basenames[0] == _basename(entry_tokens[0]))
+            for offset in range(len(entry_tokens))
+        ):
             return True
-        length = len(entry_tokens)
-        for start in range(len(argv) - length + 1):
-            if all(
-                lowered[start + offset] == entry_tokens[offset]
-                or (offset == 0 and basenames[start] == entry_tokens[0])
-                for offset in range(length)
-            ):
-                return True
     return False
+
+
+def _split_env_payload(payload: str, commands: tuple[str, ...]) -> list[str] | None:
+    """Validate and tokenise one env -S payload.
+
+    Args:
+        payload: Value passed to -S/--split-string.
+        commands: Entries for the active blocklist.
+
+    Returns:
+        Tokens env parses from the payload, or None when the payload is empty
+        or cannot be analysed safely.
+    """
+    if not payload or not _is_safe_command(payload, "blocklist", commands):
+        return None
+    try:
+        return shlex.split(payload, posix=True)
+    except ValueError:
+        return None
+
+
+def _parse_env_arguments(
+    argv: list[str], commands: tuple[str, ...]
+) -> list[str] | None:
+    """Parse env arguments and return the command env would run.
+
+    Handles option clusters such as -iS, short options with values, and
+    -S/--split-string including unambiguous long-option prefixes. A split
+    payload is inserted before the remaining arguments and parsed again,
+    because env continues parsing options from the split string.
+
+    Args:
+        argv: Arguments to env after the program name.
+        commands: Entries for the active blocklist.
+
+    Returns:
+        Tokens of the command env runs, or None when a payload is unsafe.
+    """
+    tokens = list(argv)
+    while tokens:
+        token = tokens[0]
+        if token == "--":
+            return tokens[1:]
+        if _ASSIGNMENT.match(token):
+            tokens.pop(0)
+            continue
+        if not token.startswith("-") or token == "-":
+            return tokens
+        tokens.pop(0)
+        if token.startswith("--"):
+            name, equals, value = token.partition("=")
+            option = name[2:]
+            if _abbreviates(option, "split-string"):
+                if equals:
+                    payload = value
+                elif tokens:
+                    payload = tokens.pop(0)
+                else:
+                    return None
+                payload_tokens = _split_env_payload(payload, commands)
+                if payload_tokens is None:
+                    return None
+                tokens = payload_tokens + tokens
+                continue
+            if option in {"unset", "chdir", "argv0"} or (
+                len(option) >= 3
+                and any(full.startswith(option) for full in ("unset", "chdir", "argv0"))
+            ):
+                if not equals and tokens:
+                    tokens.pop(0)
+            continue
+        cluster = token[1:]
+        while cluster:
+            option = cluster[0]
+            rest = cluster[1:]
+            if option == "S":
+                if rest:
+                    payload = rest
+                elif tokens:
+                    payload = tokens.pop(0)
+                else:
+                    return None
+                payload_tokens = _split_env_payload(payload, commands)
+                if payload_tokens is None:
+                    return None
+                tokens = payload_tokens + tokens
+                break
+            if option in {"u", "C"}:
+                if not rest and tokens:
+                    tokens.pop(0)
+                break
+            cluster = rest
+    return []
 
 
 def _abbreviates(flag: str, option: str) -> bool:
@@ -317,34 +411,17 @@ def _is_safe_argv(
         wrapper = _basename(token)
         if wrapper not in _WRAPPERS:
             break
+        if wrapper == "env":
+            env_command = _parse_env_arguments(argv[index + 1 :], commands)
+            if env_command is None:
+                return False
+            argv = env_command
+            index = 0
+            continue
         index += 1
         while index < len(argv) and argv[index].startswith("-"):
             flag = argv[index]
             index += 1
-            if wrapper == "env":
-                split_payload = None
-                if flag in {"-S", "--split-string"}:
-                    if index < len(argv):
-                        split_payload = argv[index]
-                        index += 1
-                    else:
-                        return False
-                elif flag.startswith("--split-string="):
-                    split_payload = flag.split("=", 1)[1]
-                elif flag.startswith("-S") and len(flag) > 2:
-                    split_payload = flag[2:]
-                if split_payload is not None:
-                    # env -S splits its value into the command and arguments,
-                    # so check that payload like any other command line.
-                    if not split_payload or not _is_safe_command(
-                        split_payload, "blocklist", commands
-                    ):
-                        return False
-                    try:
-                        payload_argv = shlex.split(split_payload, posix=True)
-                    except ValueError:
-                        payload_argv = split_payload.split()
-                    return _is_safe_argv(payload_argv + argv[index:], commands)
             if flag in _WRAPPER_VALUE_FLAGS:
                 index += 1
         if wrapper == "timeout" and index < len(argv):
@@ -352,6 +429,9 @@ def _is_safe_argv(
 
     if index >= len(argv):
         return True
+
+    if _matches_custom_entries(argv[index:], _custom_entries(commands)):
+        return False
 
     name = _basename(argv[index])
     flags = argv[index + 1 :]
@@ -400,7 +480,11 @@ def _is_safe_argv(
     if (
         " kill -9 " in patterns
         and name in {"kill", "pkill"}
-        and any(flag.startswith("-9") for flag in flags if flag.startswith("-"))
+        and any(
+            flag.startswith("-9") or flag.lstrip("-").startswith("SIGKILL")
+            for flag in flags
+            if flag.startswith("-")
+        )
     ):
         return False
 
