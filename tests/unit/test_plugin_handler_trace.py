@@ -130,7 +130,7 @@ async def test_nested_command_details_preserve_handler_identity(monkeypatch):
     monkeypatch.setattr(
         context_utils.star_handlers_registry, "star_handlers_map", handlers
     )
-    service = PluginService(MagicMock(), MagicMock())
+    service = PluginService(MagicMock(), MagicMock(), demo_mode=False)
     components = await service.get_plugin_handler_components(list(handlers))
 
     assert len(components) == 1

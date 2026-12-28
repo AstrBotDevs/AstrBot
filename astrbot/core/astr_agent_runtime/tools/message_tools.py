@@ -5,7 +5,6 @@ import os
 import shlex
 import uuid
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 
 from pydantic import Field
 from pydantic.dataclasses import dataclass
@@ -238,6 +237,15 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
             else:
                 return f"error: invalid session: {session}"
 
+        if (
+            getattr(context.context.event, "targetless", False) is True
+            and str(target_session) == current_session
+        ):
+            return (
+                "error: this scheduled task has no default delivery target; "
+                "specify an explicit target session UMO to send a message."
+            )
+
         # Security: only AstrBot admins can send messages to other sessions.
         # Non-admin users are always restricted to their own session.
         # See https://github.com/AstrBotDevs/AstrBot/issues/7822
@@ -316,8 +324,7 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                         name = _remote_basename(path) or "file"
                         components.append(Comp.File(name=name, file=local_path))
                     elif url:
-                        name = os.path.basename(unquote(urlsplit(url).path)) or "file"
-                        components.append(Comp.File(name=name, url=url))
+                        components.append(Comp.File.fromURL(url=url))
                     else:
                         return f"error: messages[{idx}] must include path or url for file component."
                 elif msg_type == "mention_user":

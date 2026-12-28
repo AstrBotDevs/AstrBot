@@ -1,3 +1,4 @@
+import asyncio
 import sys
 import time
 from datetime import datetime, timedelta
@@ -12,6 +13,12 @@ from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
     SandboxRunResult,
     SandboxTimeoutError,
 )
+from astrbot.core.message.message_event_result import MessageChain
+from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
+from astrbot.core.platform.message_type import MessageType
+from astrbot.core.platform.platform_metadata import PlatformMetadata
+from astrbot.core.utils import metrics
 from astrbot.dashboard.services.stat_service import StatService
 
 
@@ -29,7 +36,9 @@ def _make_service(db) -> StatService:
     core_lifecycle.star_context.get_all_stars.return_value = []
     core_lifecycle.platform_manager.get_insts.return_value = []
     core_lifecycle.start_time = int(time.time()) - 100
-    return StatService(db_helper=db, core_lifecycle=core_lifecycle, config={})
+    return StatService(
+        db_helper=db, core_lifecycle=core_lifecycle, config={}, demo_mode=False
+    )
 
 
 @pytest.mark.parametrize(
@@ -219,6 +228,69 @@ async def test_get_stat_aggregates_platform_stats(temp_db):
         "start_time",
         "daily_usage",
         "system",
+    }
+
+
+@pytest.mark.asyncio
+async def test_metric_uploads_require_startup_and_respect_environment(monkeypatch):
+    """Keep usage data local before startup and when uploads are disabled."""
+    uploads = asyncio.Queue()
+    monkeypatch.setattr(metrics.Metric, "_disabled", True)
+    monkeypatch.setattr(metrics.Metric, "_add_pending_metrics", uploads.put)
+    monkeypatch.delenv("ASTRBOT_DISABLE_METRICS", raising=False)
+
+    await metrics.Metric.upload(et="standalone")
+    metrics.Metric.configure(disabled=True)
+    await metrics.Metric.upload(et="disabled")
+    metrics.Metric.configure(disabled=False)
+    await metrics.Metric.upload(et="enabled")
+    monkeypatch.setenv("ASTRBOT_DISABLE_METRICS", "1")
+    await metrics.Metric.upload(et="environment")
+    monkeypatch.delenv("ASTRBOT_DISABLE_METRICS")
+    metrics.Metric.configure(disabled=True)
+    await metrics.Metric.upload(et="shutdown")
+
+    assert uploads.get_nowait() == {"et": "enabled"}
+    assert uploads.empty()
+
+
+@pytest.mark.asyncio
+async def test_platform_ranking_uses_the_instance_id_recorded_by_message_events(
+    temp_db, monkeypatch
+):
+    """Keep same-type instances separate and preserve existing type-level totals."""
+    pending_uploads: asyncio.Queue[dict[str, object]] = asyncio.Queue()
+    monkeypatch.setattr(metrics, "db_helper", temp_db)
+    monkeypatch.setattr(metrics.Metric, "_is_disabled", lambda: False)
+    monkeypatch.setattr(metrics.Metric, "_add_pending_metrics", pending_uploads.put)
+    await temp_db.insert_platform_stats("minecraft", "unknown", 4)
+
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    message.sender = MessageMember(user_id="sender")
+    message.message = []
+    for adapter_id in ("minecraft-bot", "minecraft-backup", "minecraft-bot"):
+        event = AstrMessageEvent(
+            message_str="Hello",
+            message_obj=message,
+            platform_meta=PlatformMetadata("minecraft", "Minecraft", adapter_id),
+            session_id="session",
+        )
+        await event.send(MessageChain().message("Reply"))
+        payload = await asyncio.wait_for(pending_uploads.get(), timeout=2)
+        assert payload["adapter_name"] == "minecraft"
+        assert "adapter_id" not in payload
+
+    result = await _make_service(temp_db).get_stat(86400, sections="messages")
+
+    assert result["message_count"] == 7
+    assert {
+        entry["name"]: (entry["platform_type"], entry["count"])
+        for entry in result["platform"]
+    } == {
+        "minecraft": ("unknown", 4),
+        "minecraft-bot": ("minecraft", 2),
+        "minecraft-backup": ("minecraft", 1),
     }
 
 

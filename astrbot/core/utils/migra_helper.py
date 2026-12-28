@@ -174,9 +174,14 @@ def _migrate_agent_runner_config(
         "runner_type": "local",
         "config": get_agent_runner_config_default("local"),
     }
+    historical_default = copy.deepcopy(default_local_agent_runner)
+    historical_default["config"]["misc"].pop("follow_up_mode", None)
+    historical_default["config"]["compression"].update(
+        max_turns=-1, trim_turns=1, overflow_strategy="llm_compress"
+    )
     default_root_inserted_before_migration = (
         legacy_version
-        and existing_agent_runner == default_local_agent_runner
+        and existing_agent_runner in (default_local_agent_runner, historical_default)
         and any(key in provider_settings for key in _LEGACY_AGENT_RUNNER_SETTING_KEYS)
     )
 
@@ -222,11 +227,6 @@ def _migrate_agent_runner_config(
                 ),
             }
             runner_config["compression"] = {
-                "max_turns": provider_settings.get("max_context_length", -1),
-                "trim_turns": provider_settings.get("dequeue_context_length", 1),
-                "overflow_strategy": provider_settings.get(
-                    "context_limit_reached_strategy", "llm_compress"
-                ),
                 "instruction": provider_settings.get("llm_compress_instruction", ""),
                 "keep_recent_ratio": provider_settings.get(
                     "llm_compress_keep_recent_ratio", 0.15

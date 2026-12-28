@@ -14,11 +14,11 @@ from deprecated import deprecated
 if TYPE_CHECKING:
     from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 
-from astrbot.core import sp
 from astrbot.core.agent.conversation_events import ConversationEventWriter
 from astrbot.core.agent.message import (
     AssistantMessageSegment,
     ContentPart,
+    Message,
     UserMessageSegment,
     dump_messages,
 )
@@ -31,6 +31,7 @@ from astrbot.core.db.po import (
     ConversationRevision,
 )
 from astrbot.core.session_overrides import update_overrides
+from astrbot.core.storage import sp
 from astrbot.core.utils.datetime_utils import to_utc_timestamp
 from astrbot.core.utils.session_lock import SessionLockManager
 
@@ -65,6 +66,7 @@ class ConversationManager:
         expected_revision: ConversationRevision | None = None,
         snapshot: ConversationSnapshot | None = None,
         link_display: bool = True,
+        include_history: bool = True,
     ) -> ConversationEventWriter:
         """Create a writer for an explicitly selected conversation revision.
 
@@ -75,6 +77,8 @@ class ConversationManager:
             snapshot: Optional projection already loaded for this execution.
                 Its current position is checked without replaying message bodies.
             link_display: Whether the host maintains display rows for this run.
+            include_history: Load the existing messages for a live turn. Standalone
+                appends only need the current revision and the committed event ID.
 
         Returns:
             A new writer owned by the caller, independent of other executions.
@@ -86,7 +90,9 @@ class ConversationManager:
         if not isinstance(conversation_id, str) or not conversation_id:
             raise ValueError("Provide a nonempty cid explicitly")
         if snapshot is None:
-            snapshot = await self.db.conversation_store.read(conversation_id)
+            snapshot = await self.db.conversation_store.read(
+                conversation_id, include_history=include_history
+            )
         else:
             current = await self.db.conversation_store.read(
                 conversation_id, include_history=False
@@ -107,7 +113,10 @@ class ConversationManager:
         ):
             raise ValueError("Conversation is not accessible")
         writer = ConversationEventWriter(
-            self.db.conversation_store, snapshot, link_display=link_display
+            self.db.conversation_store,
+            snapshot,
+            link_display=link_display,
+            include_history=include_history,
         )
         if (
             expected_revision is not None
@@ -149,7 +158,7 @@ class ConversationManager:
             raise ValueError("content must be text or a list of content parts")
         message = UserMessageSegment(content=content)
         serialized = dump_messages([message], include_temporary=True)[0]
-        writer = await self.create_event_writer(conversation_id=cid)
+        writer = await self.create_event_writer(cid, include_history=False)
         saved = await writer.append_message(serialized, event_id=message_id)
         return saved.event_id
 
@@ -190,7 +199,7 @@ class ConversationManager:
             raise ValueError("data must be a JSON object")
         if event_id is not None and (not isinstance(event_id, str) or not event_id):
             raise ValueError("event_id must be a nonempty string")
-        writer = await self.create_event_writer(conversation_id=cid)
+        writer = await self.create_event_writer(cid, include_history=False)
         saved = await writer.append(f"plugin.{event_type}", data, event_id=event_id)
         return saved.event_id
 
@@ -267,7 +276,9 @@ class ConversationManager:
             platform_id=record.platform_id,
             user_id=record.user_id,
             cid=record.conversation_id,
-            history=json.dumps(record.content or []) if include_history else "[]",
+            history=json.dumps(record.content or [], ensure_ascii=False)
+            if include_history
+            else "[]",
             title=record.title,
             persona_id=record.persona_id,
             created_at=created_at,
@@ -649,11 +660,13 @@ class ConversationManager:
         Raises:
             Exception: If the conversation with the given ID is not found
         """
-        snapshot = await self.db.conversation_store.read(cid)
+        snapshot = await self.db.conversation_store.read(cid, include_history=False)
         if snapshot is None:
             raise ValueError(f"Conversation with id {cid} not found")
         messages = [
-            m.model_dump() if hasattr(m, "model_dump") else m
+            dump_messages([m], include_temporary=True)[0]
+            if isinstance(m, Message)
+            else m
             for m in (user_message, assistant_message)
         ]
         await self.db.conversation_store.append(

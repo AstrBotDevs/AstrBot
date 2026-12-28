@@ -12,8 +12,8 @@ const route = useRoute();
 const router = useRouter();
 const { tm } = useModuleI18n("features/provider");
 const { tm: tmChat } = useModuleI18n("features/chat");
-const isProviderWorkspace = computed(() => route.params.conversationId === "models");
-const isOnboardingWorkspace = computed(() => route.params.conversationId === "onboarding");
+const isProviderWorkspace = computed(() => route.meta.chatWorkspace === "providers");
+const isOnboardingWorkspace = computed(() => route.meta.chatWorkspace === "onboarding");
 const providerTypes = computed(() => [
   { value: "chat_completion", label: tm("providers.tabs.chatCompletion") },
   { value: "speech_to_text", label: tm("providers.tabs.speechToText") },
