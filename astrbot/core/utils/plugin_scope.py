@@ -26,14 +26,20 @@ def plugin_id_for_callback(callback: Any, module_path: str | None = None) -> str
     owner_id = getattr(getattr(callback, "__self__", None), "plugin_id", None)
     if isinstance(owner_id, str):
         return owner_id
-    module = module_path or getattr(callback, "__module__", "")
-    if plugin := star_map.get(module):
-        return plugin.plugin_id
-    if module.startswith(("data.plugins.", "astrbot.builtin_stars.")):
-        package = ".".join(module.split(".")[:3]) + "."
-        for main, plugin in star_map.items():
-            if main.startswith(package):
-                return plugin.plugin_id
+    modules = []
+    if module_path:
+        modules.append(module_path)
+    callback_module = getattr(callback, "__module__", "")
+    if callback_module and callback_module not in modules:
+        modules.append(callback_module)
+    for module in modules:
+        if plugin := star_map.get(module):
+            return plugin.plugin_id
+        if module.startswith(("data.plugins.", "astrbot.builtin_stars.")):
+            package = ".".join(module.split(".")[:3]) + "."
+            for main, plugin in star_map.items():
+                if main.startswith(package):
+                    return plugin.plugin_id
     return None
 
 
