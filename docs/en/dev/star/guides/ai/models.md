@@ -105,6 +105,6 @@ The same `state` works with `ask()` and `choose()`. Each `DecisionMedia` require
 | `video` | `video/mp4` | Base64 `data` or HTTPS `uri` |
 | `document` | `application/pdf` | Base64 `data` or HTTPS `uri` |
 
-Gemini accepts public/signed HTTPS URLs (up to 15 MB per external URL) and HTTPS URIs returned by its Files API. YouTube URLs and direct `gs://` URIs are unsupported. Optional `resolution` supports `low`, `medium`, or `high` for images and video, plus `ultra_high` for images only; omit it for audio and PDF. See the [official input reference](https://aistudio.google.com/docs/decisions-api#input) for supported formats and size limits. Google checks the actual file format, availability, and request/media limits.
+Gemini accepts public/signed HTTPS URLs (up to 15 MB per external URL) and HTTPS URIs returned by its Files API. Videos also accept public YouTube URLs. Direct `gs://` URIs are unsupported. Images, videos, and PDFs accept an optional `resolution` of `low`, `medium`, or `high`. Only images support `ultra_high`. Omit `resolution` for audio. See the [official input reference](https://aistudio.google.com/docs/decisions-api#input) for supported formats and size limits. Google checks the actual file format, availability, and request/media limits.
 
 Malformed explicit input is rejected with `ValueError` before sending; API failures raise `DecisionError`. Tool-call, thought, and conversation-history blocks are not accepted as media content. The current OpenAI adapter explicitly rejects `DecisionInput` with `ValueError`; use text/business JSON there.

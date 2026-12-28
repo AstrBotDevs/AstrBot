@@ -105,6 +105,6 @@ has_damage = await self.context.decision.yes_no(
 | `video` | `video/mp4` | base64 `data` 或 HTTPS `uri` |
 | `document` | `application/pdf` | base64 `data` 或 HTTPS `uri` |
 
-Gemini 接受公开或签名 HTTPS URL（每个外部 URL 最多 15 MB），以及 Files API 返回的 HTTPS URI；不支持 YouTube URL 或直接使用 `gs://` URI。图片和视频可选 `resolution="low"`、`"medium"` 或 `"high"`，图片还支持 `"ultra_high"`；音频和 PDF 不设置此字段。完整格式和大小限制见[官方输入说明](https://aistudio.google.com/docs/decisions-api#input)，实际文件格式、可访问性及请求和媒体大小限制由 Google 校验。
+Gemini 接受公开或签名 HTTPS URL（每个外部 URL 最多 15 MB），以及 Files API 返回的 HTTPS URI；视频还支持公开的 YouTube 链接。不支持直接使用 `gs://` URI。图片、视频和 PDF 可选 `resolution="low"`、`"medium"` 或 `"high"`。仅图片支持 `"ultra_high"`。音频不支持此字段。完整格式和大小限制见[官方输入说明](https://aistudio.google.com/docs/decisions-api#input)，实际文件格式、可访问性及请求和媒体大小限制由 Google 校验。
 
 显式输入结构不合法时，会在发送前抛出 `ValueError`；接口请求失败时抛出 `DecisionError`。媒体内容不接受工具调用、思考或对话历史块。当前 OpenAI 适配器会明确以 `ValueError` 拒绝 `DecisionInput`，仍应传入文本或业务 JSON。

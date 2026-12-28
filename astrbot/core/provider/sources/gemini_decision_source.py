@@ -129,8 +129,9 @@ def _build_input(state: DecisionState | None) -> str | list[dict[str, Any]]:
             block["uri"] = part.uri
         if part.resolution is not None:
             if (
-                part.type not in ("image", "video")
+                part.type == "audio"
                 or part.resolution not in _MEDIA_RESOLUTIONS
+                or (part.resolution == "ultra_high" and part.type != "image")
             ):
                 raise ValueError("Unsupported Gemini decision media resolution")
             block["resolution"] = part.resolution

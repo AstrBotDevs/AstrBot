@@ -677,8 +677,13 @@ async def test_template_config_save_manager_reload_and_test(monkeypatch):
             },
         ),
         (
-            DecisionMedia("document", "application/pdf", data="AA=="),
-            {"type": "document", "mime_type": "application/pdf", "data": "AA=="},
+            DecisionMedia("document", "application/pdf", data="AA==", resolution="low"),
+            {
+                "type": "document",
+                "mime_type": "application/pdf",
+                "data": "AA==",
+                "resolution": "low",
+            },
         ),
     ],
 )
@@ -762,6 +767,12 @@ async def test_explicit_media_preserves_wire_blocks_and_order(
         (
             DecisionInput(
                 [DecisionMedia("audio", "audio/wav", data="AA==", resolution="low")]
+            ),
+            "media resolution",
+        ),
+        (
+            DecisionInput(
+                [DecisionMedia("video", "video/mp4", data="AA==", resolution="ultra_high")]
             ),
             "media resolution",
         ),

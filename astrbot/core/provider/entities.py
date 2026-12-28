@@ -95,7 +95,8 @@ class DecisionMedia:
         mime_type: Actual media MIME type, such as image/png or application/pdf.
         data: Base64-encoded media bytes. Supply exactly one of data or uri.
         uri: Media URI accepted by the provider, not a local filesystem path.
-        resolution: Optional image/video resolution supported by the provider.
+        resolution: Optional resolution for images, videos, or PDFs.
+            Only images support ultra_high.
     """
 
     type: Literal["image", "audio", "video", "document"]
