@@ -422,6 +422,35 @@ def test_truncated_trace_preserves_agent_tool_call_count(persisted, capture):
     assert agent_spans[0]["attributes"]["astrbot.tool_call_count"] == 81
 
 
+def test_agent_tool_call_count_updates_live_and_while_paused(persisted, capture):
+    """Persist exact tool counts before agent close and when paused mid-run."""
+    trace = TraceSpan("message")
+    with trace.context():
+        trace.record("event_received")
+        trace.record("agent_start")
+        trace.record("agent_tool_call", tool_name="first")
+        trace.record("agent_tool_result", status="success")
+        storage_module.set_trace_enabled(False)
+        trace.record("agent_tool_call", tool_name="during_pause")
+
+        for frame in capture:
+            assert persisted.append(frame)
+        assert persisted.flush()
+
+        live_detail = persisted.get_trace(trace.trace_id)
+        assert live_detail is not None
+        live_agent = next(
+            s
+            for s in live_detail["spans"]
+            if s["attributes"].get("astrbot.kind") == "agent"
+        )
+        assert live_agent["attributes"]["astrbot.tool_call_count"] == 2
+        assert live_agent["end_time_unix_nano"] is None
+
+        trace.record("agent_end", status="success")
+        trace.record("pipeline_end", status="success")
+
+
 @pytest.fixture
 def persisted(tmp_path, capture):
     """Create an isolated dedicated database."""
@@ -512,7 +541,10 @@ async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute)
     assert root["attributes"]["astrbot.config_name"] == "Missing profile"
     stored_healthy = persisted.get_trace(healthy.trace.trace_id)
     assert stored_healthy is not None
-    assert stored_healthy["trace"]["attributes"]["astrbot.config_name"] == "Healthy profile"
+    assert (
+        stored_healthy["trace"]["attributes"]["astrbot.config_name"]
+        == "Healthy profile"
+    )
 
 
 def test_trace_cleanup_matches_exact_adapter(persisted, capture):

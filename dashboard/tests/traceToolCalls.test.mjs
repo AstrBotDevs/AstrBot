@@ -161,4 +161,12 @@ test("agent tool call chip distinguishes exact totals, truncated details, and le
     labelFor({ truncated: false, reportedTotal: 0, recordedTools: 0 }),
     "",
   );
+
+  // Verify live monotonic span_patch handling in processNewTraces.
+  const vueSrc = readFileSync(
+    new URL("../src/components/shared/TraceDisplayer.vue", import.meta.url),
+    "utf8",
+  );
+  assert.match(vueSrc, /const spanPatch = packet\?\.span_patch;/);
+  assert.match(vueSrc, /if \(spanPatch\.tool_call_count > prev\)/);
 });

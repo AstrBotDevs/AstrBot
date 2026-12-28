@@ -137,6 +137,7 @@ class TraceSpan:
         *,
         span: Span | None = None,
         event: dict | None = None,
+        span_patch: dict[str, Any] | None = None,
         closing: bool = False,
     ) -> None:
         """Queue a bounded snapshot and separately notify live subscribers.
@@ -144,6 +145,7 @@ class TraceSpan:
         Args:
             span: Standard span update.
             event: Standard event associated with a span.
+            span_patch: Minimal monotonic counter update for an active span.
             closing: Whether completion must survive the trace payload limit.
         """
         payload = {
@@ -175,34 +177,37 @@ class TraceSpan:
             }
         if event is not None:
             payload["event"] = event
+        if span_patch is not None:
+            payload["span_patch"] = span_patch
         size = len(json.dumps(payload, ensure_ascii=False).encode())
-        if self._bytes + size > MAX_TRACE_BYTES:
-            self._summary["truncated"] = True
-            self._bytes = MAX_TRACE_BYTES
-            if not closing:
-                return
-            if span is not None:
-                payload["span"]["attributes"] = bounded_attributes(
-                    {
-                        key: bounded_text(value, 256)
-                        if isinstance(value, str)
-                        else value
-                        for key, value in payload["span"]["attributes"].items()
-                        if key
-                        in {
-                            "astrbot.kind",
-                            "astrbot.config_name",
-                            "astrbot.plugin",
-                            "astrbot.handler",
-                            "astrbot.handler_full_name",
-                            "astrbot.handler_category",
-                            "astrbot.handler_type",
-                            "astrbot.runner_type",
-                            "astrbot.tool_call_count",
+        if span_patch is None:
+            if self._bytes + size > MAX_TRACE_BYTES:
+                self._summary["truncated"] = True
+                self._bytes = MAX_TRACE_BYTES
+                if not closing:
+                    return
+                if span is not None:
+                    payload["span"]["attributes"] = bounded_attributes(
+                        {
+                            key: bounded_text(value, 256)
+                            if isinstance(value, str)
+                            else value
+                            for key, value in payload["span"]["attributes"].items()
+                            if key
+                            in {
+                                "astrbot.kind",
+                                "astrbot.config_name",
+                                "astrbot.plugin",
+                                "astrbot.handler",
+                                "astrbot.handler_full_name",
+                                "astrbot.handler_category",
+                                "astrbot.handler_type",
+                                "astrbot.runner_type",
+                                "astrbot.tool_call_count",
+                            }
                         }
-                    }
-                )
-        self._bytes += size
+                    )
+            self._bytes += size
         try:
             accepted = get_trace_store().append(payload, owner=self)
         except Exception:
@@ -268,7 +273,7 @@ class TraceSpan:
             "agent_tool_call": "agent_tool_result",
         }
         if action in starts:
-            if action == "agent_tool_call" and enabled:
+            if action == "agent_tool_call":
                 owner = parent
                 while owner in self._pending:
                     owner_span, _, owner_end = self._pending[owner]
@@ -276,6 +281,10 @@ class TraceSpan:
                         count = self._agent_tool_calls.get(owner, 0) + 1
                         self._agent_tool_calls[owner] = count
                         owner_span.set_attribute("astrbot.tool_call_count", count)
+                        self._emit(
+                            span_patch={"span_id": owner, "tool_call_count": count},
+                            closing=True,
+                        )
                         break
                     if owner_span.parent is None:
                         break

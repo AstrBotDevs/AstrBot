@@ -540,6 +540,16 @@ function processNewTraces(newTraces) {
         else if (record.action === "pipeline_end") event.status = event.status === "error" ? "error" : "success";
       }
     }
+    const spanPatch = packet?.span_patch;
+    if (spanPatch?.span_id && Number.isSafeInteger(spanPatch.tool_call_count) && spanPatch.tool_call_count >= 0) {
+      for (const record of event.records) {
+        if (record.operation_span_id !== spanPatch.span_id) continue;
+        const prev = Number.isSafeInteger(record.fields?.tool_call_count) ? record.fields.tool_call_count : 0;
+        if (spanPatch.tool_call_count > prev) {
+          record.fields = { ...record.fields, tool_call_count: spanPatch.tool_call_count };
+        }
+      }
+    }
     event.records.sort((a, b) => (a.time || 0) - (b.time || 0));
   }
   events.value.sort((a, b) => b.first_time - a.first_time);
