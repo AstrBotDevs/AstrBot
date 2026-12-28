@@ -212,12 +212,14 @@ class TelegramPlatformAdapter(Platform):
         def budget() -> float:
             return 2.0 if deadline is None else max(deadline - loop.time(), 0.0)
 
-        if not self._application_initialized and hasattr(self.client, "shutdown"):
+        if hasattr(self.client, "shutdown"):
             await self._await_bounded(self.client.shutdown(), budget())
         for req in (self._polling_request, self._api_request):
             await self._await_bounded(req.shutdown(), budget())
 
-    async def _run_cancellable[T](self, coro: Coroutine[Any, Any, T]) -> T:
+    async def _run_cancellable[T](
+        self, coro: Coroutine[Any, Any, T], *, timeout: float | None = None
+    ) -> T:
         if self._terminating:
             coro.close()
             raise asyncio.CancelledError
@@ -227,13 +229,15 @@ class TelegramPlatformAdapter(Platform):
         self._active_poll_task = task
         try:
             done, _ = await asyncio.wait(
-                {task, stop_wait}, return_when=asyncio.FIRST_COMPLETED
+                {task, stop_wait}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
             )
             if task in done:
                 return task.result()
             task.cancel()
             await asyncio.wait({task}, timeout=min(1.0, self._SHUTDOWN_BUDGET * 0.2))
-            raise asyncio.CancelledError
+            if stop_wait in done or self._terminating:
+                raise asyncio.CancelledError
+            raise TimeoutError
         except asyncio.CancelledError:
             if not task.done():
                 task.cancel()
@@ -316,10 +320,9 @@ class TelegramPlatformAdapter(Platform):
                     self.client.delete_my_commands(), min(1.0, remaining() - 1.5)
                 )
 
-        if self._application_initialized:
-            self._application_initialized = False
-            if hasattr(self.application, "shutdown"):
-                await self._await_bounded(self.application.shutdown(), remaining())
+        self._application_initialized = False
+        if hasattr(self.application, "shutdown"):
+            await self._await_bounded(self.application.shutdown(), remaining())
         await self._close_clients(deadline)
 
     def _start_command_scheduler(self) -> None:
@@ -367,11 +370,11 @@ class TelegramPlatformAdapter(Platform):
                 try:
                     if not self._application_initialized:
                         await self._run_cancellable(
-                            asyncio.wait_for(
-                                self.application.initialize(),
-                                timeout=self._BOOTSTRAP_TIMEOUT,
-                            )
+                            self.application.initialize(),
+                            timeout=self._BOOTSTRAP_TIMEOUT,
                         )
+                        if self._terminating:
+                            break
                         self._application_initialized = True
                     if not self._application_started:
                         if self._terminating:
@@ -385,10 +388,8 @@ class TelegramPlatformAdapter(Platform):
                         self._start_command_scheduler()
                     if not self._webhook_deleted:
                         await self._run_cancellable(
-                            asyncio.wait_for(
-                                self.client.delete_webhook(drop_pending_updates=False),
-                                timeout=self._BOOTSTRAP_TIMEOUT,
-                            )
+                            self.client.delete_webhook(drop_pending_updates=False),
+                            timeout=self._BOOTSTRAP_TIMEOUT,
                         )
                         self._webhook_deleted = True
                         logger.info("Telegram Platform Adapter is running.")
@@ -397,13 +398,11 @@ class TelegramPlatformAdapter(Platform):
                         break
                     await self._polling_request.initialize()
                     updates = await self._run_cancellable(
-                        asyncio.wait_for(
-                            self.client.get_updates(
-                                offset=self._next_update_id,
-                                timeout=self._POLL_TIMEOUT,
-                            ),
-                            timeout=self._POLL_WATCHDOG_TIMEOUT,
-                        )
+                        self.client.get_updates(
+                            offset=self._next_update_id,
+                            timeout=self._POLL_TIMEOUT,
+                        ),
+                        timeout=self._POLL_WATCHDOG_TIMEOUT,
                     )
                 except asyncio.CancelledError:
                     if self._terminating:
