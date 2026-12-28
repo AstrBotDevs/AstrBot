@@ -35,7 +35,11 @@ async def test_message_handler_trace_category(monkeypatch, event_filter, categor
     monkeypatch.setitem(
         star_request.star_map,
         "test_plugin",
-        SimpleNamespace(name="test_plugin", display_name="Test Plugin"),
+        SimpleNamespace(
+            name="test_plugin",
+            display_name="Test Plugin",
+            plugin_id="author/test_plugin",
+        ),
     )
     extras = {"activated_handlers": [handler], "handlers_parsed_params": {}}
     event = MagicMock()
@@ -82,7 +86,11 @@ async def test_event_hook_trace_category(monkeypatch, hook_type, category, fails
     monkeypatch.setitem(
         context_utils.star_map,
         "test_plugin",
-        SimpleNamespace(name="test_plugin", display_name="Test Plugin"),
+        SimpleNamespace(
+            name="test_plugin",
+            display_name="Test Plugin",
+            plugin_id="author/test_plugin",
+        ),
     )
     extras = {}
     event = MagicMock()
@@ -122,7 +130,7 @@ async def test_nested_command_details_preserve_handler_identity(monkeypatch):
     monkeypatch.setattr(
         context_utils.star_handlers_registry, "star_handlers_map", handlers
     )
-    service = PluginService(MagicMock(), MagicMock())
+    service = PluginService(MagicMock(), MagicMock(), demo_mode=False)
     components = await service.get_plugin_handler_components(list(handlers))
 
     assert len(components) == 1

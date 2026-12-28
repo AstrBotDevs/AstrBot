@@ -438,7 +438,7 @@ astrbot_plugin_view_demo/
 
 每种语言分别写入对应的 locale 文件，例如英文写入 `.astrbot-plugin/i18n/en-US.json`。推荐使用 `views`；旧的 `pages` 键仅作为兼容别名保留。修改 locale 文件后需要重载插件，才能确保 WebUI 获取到最新元数据。
 
-当前语言未提供 `title` 时，未分组的侧边栏显示插件名称；按插件分组后显示视图目录名，因为分组标题已经显示了插件名称。视图内部使用 `bridge.t()` 渲染其他文案，并通过 `onContext()` 响应语言切换：
+WebUI 查找视图标题翻译时，会依次检查当前语言、`zh-CN` 和 `en-US`。独立页面的侧栏标题回退规则见[独立插件页面](./plugin-page.md#注册页面)。视图内部使用 `bridge.t()` 渲染其他文案，并通过 `onContext()` 响应语言切换。
 
 ```js
 function render() {

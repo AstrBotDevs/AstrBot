@@ -127,7 +127,9 @@ async def test_active_reply_waits_for_listeners(
         "astrbot.core.platform.astr_message_event.Metric.upload", AsyncMock()
     )
     monkeypatch.setitem(
-        star_map, __name__, SimpleNamespace(name="test", display_name="Test")
+        star_map,
+        __name__,
+        SimpleNamespace(name="test", display_name="Test", plugin_id="test"),
     )
     # WakingCheckStage supplies handlers in descending priority order.
     event.set_extra(

@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any
 
 from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.astr_agent_runtime.subagents.messages import SUBAGENT_MESSAGES_SCHEMA
-from astrbot.core.astr_agent_runtime.tools.registry import builtin_tool
 
 if TYPE_CHECKING:
     from astrbot.core.agent.run_context import ContextWrapper
@@ -41,15 +40,12 @@ def get_subagent_service(context: ContextWrapper[SubAgentContext]) -> SubAgentSe
     Raises:
         ValueError: If application subagents have not been initialized.
     """
-    from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
-
-    runtime = context.context._runtime
-    if not isinstance(runtime, AstrAgentRuntime):
+    service = context.context._subagents
+    if service is None:
         raise ValueError("Subagent service is not initialized")
-    return runtime.subagents
+    return service
 
 
-@builtin_tool(config={"agent.config.subagents.enabled": True})
 class SpawnAgentTool(FunctionTool):
     name = "spawn_agent"
 
@@ -111,20 +107,15 @@ class SpawnAgentTool(FunctionTool):
             raise TypeError(
                 "spawn_agent requires messages and accepts only schema arguments"
             )
-        from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
-
-        native = context.context._runtime
-        if not isinstance(native, AstrAgentRuntime):
-            raise ValueError("AstrBot agent runtime is unavailable")
+        service = get_subagent_service(context)
         return json.dumps(
-            await native.spawn_agent(
+            await service.spawn_configured(
                 context.context, messages, config_id=config_id, name=name
             ),
             ensure_ascii=False,
         )
 
 
-@builtin_tool(config={"agent.config.subagents.enabled": True})
 class ListAgentsTool(FunctionTool):
     name = "list_agents"
 
@@ -151,7 +142,6 @@ class ListAgentsTool(FunctionTool):
         )
 
 
-@builtin_tool(config={"agent.config.subagents.enabled": True})
 class GetAgentResultTool(FunctionTool):
     name = "get_agent_result"
 
@@ -182,7 +172,6 @@ class GetAgentResultTool(FunctionTool):
         )
 
 
-@builtin_tool(config={"agent.config.subagents.enabled": True})
 class WaitAgentTool(FunctionTool):
     name = "wait_agent"
 
@@ -237,7 +226,6 @@ class WaitAgentTool(FunctionTool):
         )
 
 
-@builtin_tool(config={"agent.config.subagents.enabled": True})
 class SendAgentMessageTool(FunctionTool):
     name = "send_message"
 
@@ -278,7 +266,6 @@ class SendAgentMessageTool(FunctionTool):
         )
 
 
-@builtin_tool(config={"agent.config.subagents.enabled": True})
 class CancelAgentTool(FunctionTool):
     name = "cancel_agent"
 

@@ -93,3 +93,12 @@ async def get_weather(
 >
 > 此外，装饰器**不支持**通过 `parameters=...` 显式传入参数 schema，该写法会被忽略。如需手动控制 schema，请使用上方的 `@dataclass` + `add_llm_tools()` 方式。
 
+## 运行时启用与停用 Tool
+
+在异步方法或协程中动态控制已注册工具的启用状态时，请使用异步方法（同步方法 `activate_llm_tool()` 与 `deactivate_llm_tool()` 已标记为弃用）：
+
+```py
+activated = await self.context.activate_llm_tool_async("get_weather")
+deactivated = await self.context.deactivate_llm_tool_async("get_weather")
+```
+

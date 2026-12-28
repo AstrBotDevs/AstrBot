@@ -16,21 +16,15 @@ from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.output import prepare_tool_output
 from astrbot.core.message.message_event_result import MessageChain
 
-from ..registry import builtin_tool
 from .fs import _read_allowed_roots, _write_allowed_roots
 from .util import (
+    LOCAL_NETWORK_POLICY_NOTICE,
     check_admin_permission,
     check_local_execution_permission,
     workspace_root_for_context,
 )
 
 _OS_NAME = platform.system()
-_SANDBOX_PYTHON_TOOL_CONFIG = {
-    "provider_settings.computer_use_runtime": "sandbox",
-}
-_LOCAL_PYTHON_TOOL_CONFIG = {
-    "provider_settings.computer_use_runtime": "local",
-}
 
 param_schema = {
     "type": "object",
@@ -106,7 +100,6 @@ async def handle_result(
     return resp
 
 
-@builtin_tool(config=_SANDBOX_PYTHON_TOOL_CONFIG)
 @dataclass
 class PythonTool(FunctionTool):
     name: str = "astrbot_execute_ipython"
@@ -142,7 +135,6 @@ class PythonTool(FunctionTool):
             return f"Error executing code: {str(e)}"
 
 
-@builtin_tool(config=_LOCAL_PYTHON_TOOL_CONFIG)
 @dataclass
 class LocalPythonTool(FunctionTool):
     name: str = "astrbot_execute_python"
@@ -205,6 +197,19 @@ class LocalPythonTool(FunctionTool):
                 filesystem_scope=local_policy.filesystem_scope,
                 **sandbox_roots,
             )
-            return await handle_result(result, context.context)
+            response = await handle_result(result, context.context)
+            if not local_policy.allow_network and result.get("data", {}).get("error"):
+                response.content.insert(
+                    0,
+                    mcp.types.TextContent(
+                        type="text", text=LOCAL_NETWORK_POLICY_NOTICE
+                    ),
+                )
+            return response
         except Exception as e:
-            return f"Error executing code: {str(e)}"
+            suffix = (
+                f"\n{LOCAL_NETWORK_POLICY_NOTICE}"
+                if not local_policy.allow_network
+                else ""
+            )
+            return f"Error executing code: {str(e)}{suffix}"

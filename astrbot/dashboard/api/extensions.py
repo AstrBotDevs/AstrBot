@@ -24,7 +24,7 @@ legacy_router = APIRouter(
 )
 
 
-def get_command_service(request: Request) -> CommandService:
+async def get_command_service(request: Request) -> CommandService:
     return request.app.state.services.commands
 
 
