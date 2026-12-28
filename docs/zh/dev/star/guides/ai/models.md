@@ -66,7 +66,7 @@ print(strategy.choice)
 
 `yes_no()` 返回 `bool`，当肯定概率达到 `threshold` 时为 `True`；`choose()` 返回 `DecisionChoiceAnswer`，通过 `.choice` 读取选项值。
 
-`state` 提供判断所需的上下文，支持文本、列表或字典。Gemini 还支持显式多模态 `DecisionInput`，普通 JSON 仍按业务数据处理。默认使用当前判断提供商，也可传入 `provider_id` 指定。
+`state` 提供判断所需的上下文，支持文本、列表或字典。Gemini 和 OpenAI 还支持显式 `DecisionInput`，具体媒体类型取决于提供商，普通 JSON 仍按业务数据处理。默认使用当前判断提供商，也可传入 `provider_id` 指定。
 
 需要一次回答多个问题时，调用 `ask({问题名: 问题对象}, state=...)`，结果按问题名返回。以下类型从 `astrbot.api.provider` 导入：
 
@@ -77,6 +77,49 @@ print(strategy.choice)
 | `DecisionScoreQuestion` | `instructions` 和 `criteria`：由低到高的等级描述：Gemini 支持 2～255 档，OpenAI 和 System One 支持 2～10 档。 | `DecisionScoreAnswer.score`：从 0 到等级数减 1 的评分，可为小数。 |
 
 提供商不可用、请求失败或返回结果无效时抛出 `DecisionError`。`yes_no()` 可通过 `default=False` 在这类错误发生时返回默认值。
+
+### 在 OpenAI Decisions 中使用图片
+
+在 WebUI「模型提供商」→「判断」中新增「OpenAI Decisions」模板，配置 API Key、接口基础地址（默认为 `https://api.openai.com/v1`）和模型。调用判断服务时指定 `provider_id="openai_decision"`。
+
+`DecisionInput` 作为一条 user 消息发送，文本块转为 `input_text`，图片转为 `input_image`，保持原有顺序。普通文本和业务 JSON 的处理方式不变。
+
+#### 显式图片输入
+
+共享 `state` 可以使用 `DecisionInput` 让文本与多张图片交错排列，用法与下方 Gemini 示例相同，只需传入 `provider_id="openai_decision"`。OpenAI 不会在相邻文本块之间插入分隔符，请自行添加空格或换行。
+
+```py
+from astrbot.api.provider import DecisionBooleanQuestion, DecisionInput, DecisionMedia
+
+state = DecisionInput(content=[
+    "Reference:\n",
+    DecisionMedia(type="image", mime_type="image/png", uri="https://example.com/ref.png"),
+    "\nCandidate:\n",
+    DecisionMedia(type="image", mime_type="image/jpeg", data=jpeg_base64),
+])
+```
+
+- 仅支持 `type="image"`，`mime_type` 须为图片的实际 `image/*` 类型，其他媒体类型会被拒绝。官方 Decisions 文档未列出支持的图片格式，具体格式由 OpenAI 服务端校验。
+- `uri` 和 `data` 必须且只能提供一个。`uri` 需为可公开访问的 HTTP(S) 图片地址；`data` 为不带前缀的 Base64，适配器会按 `mime_type` 组装成 `data:` URL。不支持 `file_id`、本地路径和 `data:` 形式的 `uri`。
+- 不支持 `resolution`：传入任何值都会抛出 `ValueError`，不会映射为 OpenAI 的 `detail`。图片 `detail` 使用接口默认值 `auto`。
+- 组装后的单个图片 URL 不超过 1 GiB（接口 schema 上限）。官方 Decisions 文档未单独列出图片大小与数量限制，可访问性、总请求大小与图片数量由 OpenAI 服务端校验。
+
+三种问题的 `instructions` 也可以传入 `DecisionInput`，为每个问题单独提供图片，例如共享参考图放在 `state`，每题放不同的候选图。转换与校验规则同上，问题中的图片与 `state` 中的图片共享请求的图片额度。纯文本 `instructions` 仍可直接传字符串；`yes_no()` 和 `choose()` 只接受文本问题，需要图片时请使用 `ask()`。
+
+```py
+answers = await self.context.decision.ask(
+    {
+        "match_a": DecisionBooleanQuestion(DecisionInput(content=[
+            "Does this candidate match the reference?\n",
+            DecisionMedia(type="image", mime_type="image/png", uri="https://example.com/a.png"),
+        ])),
+    },
+    state=DecisionInput(content=["Reference:\n", reference_image]),
+    provider_id="openai_decision",
+)
+```
+
+不支持消息/工具调用历史、提示缓存控制与 `safety_identifier`。模型对任一问题拒答（`refusal`）时，整批 `ask()` 抛出 `DecisionError`，不会当作否定、零分或空结果；`yes_no(default=...)` 的降级行为保持不变。
 
 ### 使用 Gemini Decisions
 
@@ -131,4 +174,4 @@ has_damage = await self.context.decision.yes_no(
 
 Gemini 接受公开或签名 HTTPS URL（每个外部 URL 最多 15 MB），以及 Files API 返回的 HTTPS URI；视频还支持公开的 YouTube 链接。不支持直接使用 `gs://` URI。图片、视频和 PDF 可选 `resolution="low"`、`"medium"` 或 `"high"`。仅图片支持 `"ultra_high"`。音频不支持此字段。完整格式和大小限制见[官方输入说明](https://aistudio.google.com/docs/decisions-api#input)，实际文件格式、可访问性及请求和媒体大小限制由 Google 校验。
 
-显式输入结构不合法时，会在发送前抛出 `ValueError`；接口请求失败时抛出 `DecisionError`。媒体内容不接受工具调用、思考或对话历史块。当前 OpenAI 适配器会明确以 `ValueError` 拒绝 `DecisionInput`，仍应传入文本或业务 JSON。
+显式输入结构不合法时，会在发送前抛出 `ValueError`；接口请求失败时抛出 `DecisionError`。媒体内容不接受工具调用、思考或对话历史块。OpenAI 适配器只接受其中的图片，限制见上文“显式图片输入”。
