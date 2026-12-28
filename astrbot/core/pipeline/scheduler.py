@@ -17,7 +17,7 @@ from astrbot.core.platform.sources.wecom_ai_bot.wecomai_event import (
 from astrbot.core.utils.trace import trace_execution
 
 from .bootstrap import ensure_builtin_stages_registered
-from .bot_loop_guard import BotLoopGuard
+from .bot_loop_guard import loop_guard
 from .context import PipelineContext
 from .stage import Stage, registered_stages
 from .stage_order import STAGES_ORDER
@@ -60,7 +60,6 @@ class PipelineScheduler:
         )  # 按照顺序排序
         self.ctx = context  # 上下文对象
         self.stages: list[Stage] = []  # 存储阶段实例
-        self._bot_loop_guard = BotLoopGuard(context)
 
     async def initialize(self) -> None:
         """初始化管道调度器时, 初始化所有阶段"""
@@ -146,14 +145,10 @@ class PipelineScheduler:
             ):
                 unwinding = False
                 try:
-                    if self._bot_loop_guard.is_paused(event):
-                        logger.debug("Sender paused by the bot loop guard.")
-                        event.stop_event()
-                    else:
-                        try:
-                            await self._process_stages(event)
-                        finally:
-                            self._bot_loop_guard.record(event)
+                    try:
+                        await self._process_stages(event)
+                    finally:
+                        loop_guard.record(self.ctx.astrbot_config, event)
                 except BaseException:
                     unwinding = True
                     raise

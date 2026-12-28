@@ -22,6 +22,7 @@ from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
 from astrbot.core.utils.session_waiter import FILTERS, USER_SESSIONS
 
+from ..bot_loop_guard import loop_guard
 from ..context import PipelineContext
 from ..stage import Stage, register_stage
 from .umo_auto_name import UmoAutoNameRecorder
@@ -321,6 +322,11 @@ class WakingCheckStage(Stage):
                     is_wake = True
                     event.is_wake = True
                     break
+
+        # Check the guard after the sender role is known, so admins are never paused.
+        if is_wake and not loop_guard.admit(self.ctx.astrbot_config, event):
+            logger.debug("Sender paused by the bot loop guard.")
+            is_wake = False
 
         if is_wake:
             self._umo_auto_name_recorder.schedule(event)

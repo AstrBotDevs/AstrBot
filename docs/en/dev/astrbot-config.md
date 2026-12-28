@@ -321,8 +321,10 @@ Stops two bots in a group from replying to each other forever.
 
 - `enable`: Whether to enable the guard. Default is `false`.
 - `time`: Length of the detection window in seconds. Default is `120`.
-- `count`: Number of replies to one sender within the window that triggers the guard. Default is `8`. A `time` or `count` of `0` or less disables the guard.
+- `count`: Number of replies to one sender within the window that triggers the guard. Default is `8`.
 - `cooldown`: How long to ignore that sender in seconds. Default is `300`.
+
+`time`, `count`, and `cooldown` must be positive integers. If one of them is not, the guard stays off and AstrBot writes a warning to the log.
 
 Many platforms do not mark messages that come from bots, so the guard counts the replies AstrBot sends to each sender in each group session. During the cooldown, AstrBot drops all messages from that sender in that session, including commands and messages for plugins. Other members are not affected. The guard does not apply to AstrBot admins or private chats.
 
