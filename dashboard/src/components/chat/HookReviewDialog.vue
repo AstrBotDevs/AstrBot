@@ -90,7 +90,8 @@
                         ? "hookReview.builtin"
                         : "hookReview.external",
                     )
-                  }}<template v-if="!item.available">
+                  }}<template v-if="item.runtime_kind === 'sdk'"> · SDK</template
+                  ><template v-if="!item.available">
                     · {{ tm("hookReview.unavailable") }}</template
                   ><template v-if="item.description">
                     · {{ item.description }}</template
@@ -220,6 +221,7 @@ const groups = computed(() => {
   for (const hook of hooks.value) {
     const fields = [
       hook.owner,
+      hook.runtime_kind,
       hook.plugin.replace(/^astrbot_plugin_/i, ""),
       hook.handler,
       hook.event,
@@ -313,7 +315,7 @@ watch(open, (value, _, onCleanup) => {
 }
 .hook-group {
   --group-line: rgba(var(--v-theme-on-surface), 0.13);
-  --time-width: 82px;
+  --time-width: 110px;
   --switch-width: 42px;
   --row-gap: 14px;
   overflow: hidden;

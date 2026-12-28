@@ -341,6 +341,7 @@
     "events": {
       "AdapterMessageEvent": "Входящее сообщение",
       "OnLLMRequestEvent": "Запрос к LLM",
+      "OnLLMChunkEvent": "Фрагмент потока LLM",
       "OnLLMResponseEvent": "Ответ LLM",
       "OnAgentBeginEvent": "Начало работы агента",
       "OnAgentDoneEvent": "Завершение работы агента",

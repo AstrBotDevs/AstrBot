@@ -342,6 +342,7 @@
     "events": {
       "AdapterMessageEvent": "メッセージ受信時",
       "OnLLMRequestEvent": "LLM リクエスト時",
+      "OnLLMChunkEvent": "LLM ストリームのチャンク",
       "OnLLMResponseEvent": "LLM 応答後",
       "OnAgentBeginEvent": "エージェント開始時",
       "OnAgentDoneEvent": "エージェント終了後",

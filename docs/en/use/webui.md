@@ -325,6 +325,10 @@ ChatUI uses one `astrbot.chat.preferences` localStorage record, containing globa
 
 Select the hook icon beside the microphone to open **Manage hooks** and see which built-in and community plugin handlers are registered for each event. The search field stays in view as you scroll. Search by event, plugin, or handler. Combine keywords with spaces, such as a plugin name and part of an event name. Chinese names also support pinyin and initials. Each event lists the plugin name and handler side by side in dispatch order. Each switch controls future dispatch of that handler across this instance and survives a restart. Plugin activation and other handlers keep their own settings.
 
+When the SDK runtime is enabled, search for `SDK` to find callbacks registered by SDK plugins. Their average duration includes the round trip to the plugin process. Internal message interceptors are hidden.
+
+![Manage hooks with sample plugins](images/chat-hook-review.png)
+
 This includes callbacks that run before or after a tool call. To enable or disable a tool itself, open **Extensions → Handlers → Function Tools**.
 
 The backend keeps a running average for each registered handler, including lifecycle callbacks, even when message tracing is off. Each invocation contributes once when it ends. Incoming message timing includes cleanup that the dispatcher waits for and pauses while downstream stages run. A handler with no samples shows `-- ms`. Reloading the same hook preserves its average. Restarting the backend clears timing statistics and preserves the saved switches.

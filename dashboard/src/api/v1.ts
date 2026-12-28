@@ -1259,6 +1259,7 @@ export const logApi = {
 };
 
 export interface EventHook {
+  runtime_kind: string;
   full_name: string;
   handler: string;
   event: string;

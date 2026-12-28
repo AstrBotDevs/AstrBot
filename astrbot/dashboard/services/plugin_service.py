@@ -778,6 +778,9 @@ class PluginService:
 
         Args:
             include_timing: Whether the caller has access to system metrics.
+
+        Returns:
+            Plugin callbacks with their dispatch switches and optional timings.
         """
         return [
             {
@@ -789,7 +792,12 @@ class PluginService:
                 or owner.name
                 or handler.handler_module_path,
                 "reserved": owner.reserved,
-                "available": bool(owner.activated and handler.enabled),
+                "runtime_kind": getattr(owner, "runtime_kind", "in_process"),
+                "available": bool(
+                    owner.activated
+                    and handler.enabled
+                    and not getattr(owner, "startup_state", None)
+                ),
                 "enabled": enabled,
                 "description": handler.desc or "",
                 "average_ms": timing.average_ms

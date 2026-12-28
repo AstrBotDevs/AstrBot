@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import bisect
 import enum
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Generic, Literal, TypeVar, overload
 
 from .filter import HandlerFilter
-from .hook_timing import HookTiming
+from .hook_timing import HookTiming, hook_timing
 from .star import star_map
 
 T = TypeVar("T", bound="StarHandlerMetadata")
@@ -18,6 +19,24 @@ class StarHandlerRegistry(Generic[T]):
         self.star_handlers_map: dict[str, StarHandlerMetadata] = {}
         self._handlers: list[StarHandlerMetadata] = []
         self.disabled_hooks: frozenset[str] = frozenset()
+        self._reloading: dict[tuple[EventType, str], HookTiming] = {}
+
+    @asynccontextmanager
+    async def preserve_hook_timings(self) -> AsyncIterator[None]:
+        """Keep in-flight samples across a locked plugin replacement or rollback.
+
+        Yields:
+            Control to the plugin manager while registrations are being replaced.
+        """
+        self._reloading = {
+            (h.event_type, h.handler_full_name): hook_timing(h)
+            for h in self._handlers
+            if h.event_type != EventType.OnCallingFuncToolEvent
+        }
+        try:
+            yield
+        finally:
+            self._reloading.clear()
 
     def append(self, handler: StarHandlerMetadata) -> None:
         """Register handlers in descending priority, preserving order for ties.
@@ -27,6 +46,11 @@ class StarHandlerRegistry(Generic[T]):
         """
         priority = handler.extras_configs.setdefault("priority", 0)
 
+        # Bind before publication, even when a runtime registers a proxy directly.
+        if timing := self._reloading.get(
+            (handler.event_type, handler.handler_full_name)
+        ):
+            handler.timing = timing
         self.star_handlers_map[handler.handler_full_name] = handler
         if (
             not self._handlers
@@ -176,7 +200,12 @@ class StarHandlerRegistry(Generic[T]):
             # 过滤事件类型
             if handler.event_type != event_type:
                 continue
-            if not handler.enabled or handler.handler_full_name in self.disabled_hooks:
+            if not handler.enabled:
+                continue
+            if (
+                event_type != EventType.OnCallingFuncToolEvent
+                and handler.handler_full_name in self.disabled_hooks
+            ):
                 continue
             # 过滤启用状态
             if only_activated:
@@ -221,8 +250,14 @@ class StarHandlerRegistry(Generic[T]):
         self._handlers.clear()
 
     def remove(self, handler: StarHandlerMetadata) -> None:
-        self.star_handlers_map.pop(handler.handler_full_name, None)
-        self._handlers = [h for h in self._handlers if h != handler]
+        """Remove a specific registration without evicting a later replacement.
+
+        Args:
+            handler: The exact instance previously appended by this owner.
+        """
+        if self.star_handlers_map.get(handler.handler_full_name) is handler:
+            del self.star_handlers_map[handler.handler_full_name]
+        self._handlers = [h for h in self._handlers if h is not handler]
 
     def __iter__(self):
         return iter(self._handlers)

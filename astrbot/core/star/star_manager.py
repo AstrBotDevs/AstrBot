@@ -61,7 +61,7 @@ from .command_management import sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES, PermissionTypeFilter
-from .hook_timing import hook_timing, preserve_hook_timings, remember_hook_timing
+from .hook_timing import hook_timing
 from .service_contract import discover_service_names
 from .star import PluginContributor, PluginFunding, star_map, star_registry
 from .star_handler import EventType, StarHandlerMetadata, star_handlers_registry
@@ -1172,7 +1172,6 @@ class PluginManager:
         # 清理 handlers
         for handler in list(star_handlers_registry):
             if self._is_plugin_module_path(handler.handler_module_path, module_prefix):
-                remember_hook_timing(handler)
                 star_handlers_registry.remove(handler)
                 logger.info(f"Removed handler: {handler.handler_name}")
 
@@ -1365,12 +1364,15 @@ class PluginManager:
             Handlers in dispatch order with their owner and individual switch state.
         """
         async with self._pm_lock:
+            # Core-only interceptors can have a dispatch identity without an installation.
+            installed = {plugin.module_path: plugin for plugin in star_registry}
             disabled = star_handlers_registry.disabled_hooks
             return [
                 (handler, owner, handler.handler_full_name not in disabled)
                 for handler in star_handlers_registry
                 if handler.event_type != EventType.OnCallingFuncToolEvent
-                and (owner := star_map.get(handler.handler_module_path)) is not None
+                and (owner := installed.get(handler.handler_module_path)) is not None
+                and star_map.get(handler.handler_module_path) is owner
             ]
 
     async def set_event_hook_enabled(self, full_name: str, enabled: bool) -> None:
@@ -1379,13 +1381,17 @@ class PluginManager:
         Args:
             full_name: Registered event handler identity.
             enabled: Whether the callback may participate in dispatch.
+
+        Raises:
+            ValueError: If the handler is not an installed plugin callback.
         """
         async with self._pm_lock:
             handler = star_handlers_registry.get_handler_by_full_name(full_name)
             if (
                 handler is None
                 or handler.event_type == EventType.OnCallingFuncToolEvent
-                or handler.handler_module_path not in star_map
+                or (owner := star_map.get(handler.handler_module_path)) is None
+                or not any(plugin is owner for plugin in star_registry)
             ):
                 raise ValueError("Unknown event hook.")
             current = star_handlers_registry.disabled_hooks
@@ -1420,7 +1426,7 @@ class PluginManager:
                 - error_message (str|None): 错误信息，成功时为 None
         """
 
-        async with self._pm_lock, preserve_hook_timings(star_handlers_registry):
+        async with self._pm_lock, star_handlers_registry.preserve_hook_timings():
             if dir_name not in self.failed_plugin_dict:
                 return False, "插件不存在于失败列表中"
 
@@ -1461,9 +1467,9 @@ class PluginManager:
                 - error_message (str|None): 错误信息，成功时为 None
 
         """
-        async with self._pm_lock, preserve_hook_timings(star_handlers_registry):
+        async with self._pm_lock, star_handlers_registry.preserve_hook_timings():
             specified_module_path = None
-            if specified_plugin_name is not None:
+            if specified_plugin_name:
                 for smd in star_registry:
                     if smd.name == specified_plugin_name:
                         specified_module_path = smd.module_path
@@ -1526,8 +1532,6 @@ class PluginManager:
                     if smd.name and smd.module_path:
                         await self._unbind_plugin(smd.name, smd.module_path)
 
-                for handler in star_handlers_registry:
-                    remember_hook_timing(handler)
                 star_handlers_registry.clear()
                 star_map.clear()
                 star_registry.clear()
@@ -2299,7 +2303,7 @@ class PluginManager:
         """
         if failed_dir_name is None and expected_plugin is None:
             asyncio.create_task(Metric.upload(et="install_star", repo=repo_url))
-        async with self._pm_lock, preserve_hook_timings(star_handlers_registry):
+        async with self._pm_lock, star_handlers_registry.preserve_hook_timings():
             if expected_plugin is not None and (
                 not expected_plugin.name
                 or self.context.get_registered_star(expected_plugin.name)
@@ -2508,7 +2512,6 @@ class PluginManager:
                 f"Removed handler {handler.handler_name} from plugin {plugin_name} "
                 f"({len(star_handlers_registry)})",
             )
-            remember_hook_timing(handler)
             star_handlers_registry.remove(handler)
 
         for k in [
@@ -2728,7 +2731,7 @@ class PluginManager:
         Raises:
             Exception: If validation, dependency installation, or loading fails.
         """
-        async with self._pm_lock, preserve_hook_timings(star_handlers_registry):
+        async with self._pm_lock, star_handlers_registry.preserve_hook_timings():
             temp_root = Path(get_astrbot_system_tmp_path())
             temp_root.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(

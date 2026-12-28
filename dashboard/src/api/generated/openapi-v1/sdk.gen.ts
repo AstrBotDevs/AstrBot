@@ -1511,7 +1511,7 @@ export const validatePluginRepo = <ThrowOnError extends boolean = false>(options
 
 /**
  * List registered event hooks and dispatch switches
- * Dashboard sessions receive average_ms after the first call. For API keys or unsampled hooks the value is null.
+ * Lists installed plugin callbacks in dispatch order. runtime_kind identifies the plugin runtime (in_process or sdk). Dashboard sessions receive average_ms after the first call. For API keys or unsampled hooks the value is null.
  */
 export const listEventHooks = <ThrowOnError extends boolean = false>(options?: OptionsLegacyParser<unknown, ThrowOnError>) => {
     return (options?.client ?? client).get<ListEventHooksResponse, ListEventHooksError, ThrowOnError>({

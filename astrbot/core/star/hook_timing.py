@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from time import perf_counter_ns
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .star_handler import EventType, StarHandlerMetadata, StarHandlerRegistry
+    from .star_handler import StarHandlerMetadata
 
 
 @dataclass(slots=True)
@@ -47,51 +47,5 @@ def hook_timing(handler: StarHandlerMetadata) -> HookTiming:
     """
     timing = getattr(handler, "timing", None)
     if timing is None:
-        if _replacements is not None:
-            timing = _replacements.get((handler.event_type, handler.handler_full_name))
-        if timing is None:
-            timing = HookTiming()
-        handler.timing = timing
+        timing = handler.timing = HookTiming()
     return timing
-
-
-_replacements: dict[tuple[EventType, str], HookTiming] | None = None
-
-
-def remember_hook_timing(handler: StarHandlerMetadata) -> None:
-    """Keep an outgoing callback's accumulator until the locked replacement ends.
-
-    Args:
-        handler: Registration being removed by the plugin manager.
-    """
-    if _replacements is None:
-        return
-
-    from .star_handler import EventType
-
-    if handler.event_type != EventType.OnCallingFuncToolEvent:
-        # A dispatch may already hold this registration but not have started it yet.
-        _replacements[(handler.event_type, handler.handler_full_name)] = hook_timing(
-            handler
-        )
-
-
-@asynccontextmanager
-async def preserve_hook_timings(registry: StarHandlerRegistry) -> AsyncIterator[None]:
-    """Reattach surviving callback timers after a plugin replacement or rollback.
-
-    Args:
-        registry: Handler registry under the plugin manager's lifecycle lock.
-    """
-    global _replacements
-    saved: dict[tuple[EventType, str], HookTiming] = {}
-    _replacements = saved
-    try:
-        yield
-    finally:
-        _replacements = None
-        if saved:
-            for handler in registry:
-                timing = saved.get((handler.event_type, handler.handler_full_name))
-                if timing is not None:
-                    handler.timing = timing

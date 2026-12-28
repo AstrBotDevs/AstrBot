@@ -342,6 +342,7 @@
     "events": {
       "AdapterMessageEvent": "Incoming platform message",
       "OnLLMRequestEvent": "LLM request",
+      "OnLLMChunkEvent": "LLM stream chunk",
       "OnLLMResponseEvent": "LLM response",
       "OnAgentBeginEvent": "Agent started",
       "OnAgentDoneEvent": "Agent finished",
