@@ -506,7 +506,9 @@ class StatService:
             trend_by_provider: dict[str, dict[int, int]] = defaultdict(
                 lambda: defaultdict(int)
             )
-            total_by_provider: dict[str, int] = defaultdict(int)
+            trend_by_model: dict[str, dict[int, int]] = defaultdict(
+                lambda: defaultdict(int)
+            )
             total_by_umo: dict[str, int] = defaultdict(int)
             total_by_plugin: dict[str, int] = defaultdict(int)
             calls_by_plugin: dict[str, int] = defaultdict(int)
@@ -542,7 +544,7 @@ class StatService:
                     )
                     bucket_ts = int(bucket_local.timestamp() * 1000)
                     trend_by_provider[provider_id][bucket_ts] += token_total
-                    total_by_provider[provider_id] += token_total
+                    trend_by_model[provider_model][bucket_ts] += token_total
                     if record.umo:
                         total_by_umo[record.umo] += token_total
                     total_by_bucket[bucket_ts] += token_total
@@ -575,23 +577,20 @@ class StatService:
                     today_by_model[provider_model] += token_total
                     today_by_provider[provider_id] += token_total
 
-            sorted_provider_ids = sorted(
-                total_by_provider.keys(),
-                key=lambda item: total_by_provider[item],
-                reverse=True,
-            )
+            def build_series(trends: dict[str, dict[int, int]]) -> list[dict]:
+                series = [
+                    {
+                        "name": name,
+                        "data": [[ts, buckets.get(ts, 0)] for ts in bucket_timestamps],
+                        "total_tokens": sum(buckets.values()),
+                    }
+                    for name, buckets in trends.items()
+                ]
+                return sorted(
+                    series, key=lambda item: item["total_tokens"], reverse=True
+                )
 
-            series = [
-                {
-                    "name": provider_id,
-                    "data": [
-                        [bucket_ts, trend_by_provider[provider_id].get(bucket_ts, 0)]
-                        for bucket_ts in bucket_timestamps
-                    ],
-                    "total_tokens": total_by_provider[provider_id],
-                }
-                for provider_id in sorted_provider_ids
-            ]
+            provider_series = build_series(trend_by_provider)
 
             total_series = [
                 [bucket_ts, total_by_bucket.get(bucket_ts, 0)]
@@ -615,12 +614,8 @@ class StatService:
                 )
             ]
             range_by_provider_data = [
-                {"provider_id": provider_id, "tokens": tokens}
-                for provider_id, tokens in sorted(
-                    total_by_provider.items(),
-                    key=lambda item: item[1],
-                    reverse=True,
-                )
+                {"provider_id": item["name"], "tokens": item["total_tokens"]}
+                for item in provider_series
             ]
             platform_type_by_id = {"webchat": "webchat"}
             for platform_config in self.config.get("platform", []):
@@ -653,7 +648,8 @@ class StatService:
             return {
                 "days": days,
                 "trend": {
-                    "series": series,
+                    "series": provider_series,
+                    "model_series": build_series(trend_by_model),
                     "total_series": total_series,
                 },
                 "range_total_tokens": range_total_tokens,

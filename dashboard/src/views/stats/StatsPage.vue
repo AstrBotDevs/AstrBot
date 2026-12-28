@@ -114,7 +114,7 @@
               type="bar"
               height="420"
               :options="providerChartOptions"
-              :series="providerTrendSeries"
+              :series="modelTrendSeries"
             />
           </section>
 
@@ -151,10 +151,10 @@
               <div class="card-head compact">
                 <div class="section-title">{{ t('modelRanking.title') }}</div>
               </div>
-              <div v-if="rangeProviderRanking.length" class="provider-list provider-list--scrollable">
-                <div v-for="provider in rangeProviderRanking" :key="provider.provider_id" class="provider-row">
-                  <span class="provider-name">{{ provider.provider_id }}</span>
-                  <strong>{{ formatNumber(provider.tokens) }}</strong>
+              <div v-if="rangeModelRanking.length" class="provider-list provider-list--scrollable">
+                <div v-for="model in rangeModelRanking" :key="model.name" class="provider-row">
+                  <span class="provider-name">{{ model.name }}</span>
+                  <strong>{{ formatNumber(model.total_tokens) }}</strong>
                 </div>
               </div>
               <div v-else class="empty-state">{{ t('empty.modelCalls', { range: rangeLabel }) }}</div>
@@ -312,6 +312,7 @@ interface ProviderTokenStatsResponse {
   days: TokenRange
   trend: {
     series: ProviderTrendItem[]
+    model_series: ProviderTrendItem[]
     total_series: Array<[number, number]>
   }
   range_total_tokens: number
@@ -540,14 +541,14 @@ const messageChartSeries = computed<ChartSeries>(() => [
   }
 ])
 
-const providerTrendSeries = computed<ChartSeries>(() =>
-  aggregateOverflowSeries(providerStats.value?.trend.series ?? []).map((item) => ({
+const rangeModelRanking = computed(() => providerStats.value?.trend.model_series ?? [])
+
+const modelTrendSeries = computed<ChartSeries>(() =>
+  aggregateOverflowSeries(rangeModelRanking.value).map((item) => ({
     name: item.name,
     data: item.data
   }))
 )
-
-const rangeProviderRanking = computed(() => providerStats.value?.range_by_provider ?? [])
 
 const rangeUmoRanking = computed(() =>
   (providerStats.value?.range_by_umo ?? []).slice(0, 10).map((item) => ({
