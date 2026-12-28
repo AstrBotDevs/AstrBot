@@ -22,7 +22,13 @@ async def test_lark_socket_acknowledges_reactions_without_dispatching_messages(a
         "event": {"message_id": "om_test", "reaction_type": {"emoji_type": "OK"}},
     }
 
-    result = adapter.event_handler.do_without_validation(json.dumps(payload).encode())
+    # Follow the SDK's WebSocket dispatch path across the lark-oapi method rename.
+    handler = adapter.event_handler
+    dispatch = (
+        getattr(handler, "_do_without_validation", None)
+        or handler.do_without_validation
+    )
+    result = dispatch(json.dumps(payload).encode())
     await asyncio.sleep(0)
 
     assert result is None
