@@ -4,7 +4,11 @@ from unittest.mock import Mock
 import pytest
 
 from astrbot.core.message.components import Plain, Reply
-from astrbot.core.pipeline.content_safety_check.stage import ContentSafetyCheckStage
+from astrbot.core.pipeline.content_safety_check.stage import (
+    BLOCKED_MESSAGE,
+    ContentSafetyCheckStage,
+)
+from astrbot.core.pipeline.scheduler import PipelineScheduler
 from astrbot.core.pipeline.content_safety_check.strategies.strategy import (
     StrategySelector,
 )
@@ -133,7 +137,7 @@ async def test_blocked_inbound_message_never_reaches_later_stages():
     assert downstream_ran is False
     assert calls == ["stop_event", "send"]
     assert len(sent) == 1
-    assert "blocked" in sent[0].chain[0].text
+    assert sent[0].chain[0].text == BLOCKED_MESSAGE
 
 
 @pytest.mark.asyncio
@@ -165,11 +169,55 @@ async def test_blocked_model_response_still_yields_refusal_for_respond_stage():
     )
     stage = ContentSafetyCheckStage()
     stage.strategy_selector = SimpleNamespace(
-        check=Mock(return_value=(False, "keyword matched"))
+        check=Mock(
+            side_effect=lambda text: (
+                (False, "keyword matched")
+                if text == "blocked model response"
+                else (True, "")
+            )
+        )
     )
 
     async for _ in stage.process(event, check_text="blocked model response"):
         calls.append("downstream")
 
     assert calls == ["set_result", "downstream", "stop_event"]
-    assert "blocked" in results[0].chain[0].text
+    stage.strategy_selector.check.assert_called_once_with("blocked model response")
+    assert results[0].chain[0].text == BLOCKED_MESSAGE
+
+
+@pytest.mark.asyncio
+async def test_scheduler_does_not_advance_after_blocked_inbound():
+    stopped = False
+    later_ran = False
+
+    def stop_event() -> None:
+        nonlocal stopped
+        stopped = True
+
+    async def send(chain) -> None:
+        pass
+
+    event = SimpleNamespace(
+        is_at_or_wake_command=True,
+        get_message_str=lambda: "blocked text",
+        get_messages=list,
+        stop_event=stop_event,
+        is_stopped=lambda: stopped,
+        send=send,
+    )
+    stage = ContentSafetyCheckStage()
+    stage.strategy_selector = SimpleNamespace(
+        check=Mock(return_value=(False, "keyword matched"))
+    )
+
+    class LaterStage:
+        async def process(self, event):
+            nonlocal later_ran
+            later_ran = True
+            yield
+
+    scheduler = PipelineScheduler.__new__(PipelineScheduler)
+    scheduler.stages = [stage, LaterStage()]
+    await scheduler._process_stages(event)
+    assert later_ran is False
