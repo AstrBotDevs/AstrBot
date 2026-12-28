@@ -25,6 +25,7 @@ from astrbot.core.utils.astrbot_path import (
     get_astrbot_config_path,
     get_astrbot_data_path,
 )
+from astrbot.core.utils.console_sink import BoundedConsoleSink
 from astrbot.core.utils.telemetry import (
     bounded_attributes,
     bounded_text,
@@ -101,10 +102,20 @@ class _RecordEnricherFilter(logging.Filter):
             record.source = "plugin"
             record.plugin_name = plugin_name
         else:
+            # Framework code sometimes reports on behalf of a plugin: for
+            # example, the plugin loader logs why a plugin failed to load.
+            # Such call sites pass ``extra={"plugin_name": ...}`` so the WebUI
+            # can list the plugin in the log filter and tag the line with it.
+            explicit_plugin_name = getattr(record, "plugin_name", None)
             is_plugin = _is_plugin_path(record.pathname)
-            record.plugin_tag = "[Plug]" if is_plugin else "[Core]"
-            record.source = "plugin" if is_plugin else "core"
-            record.plugin_name = None
+            if explicit_plugin_name:
+                record.plugin_tag = f"[{explicit_plugin_name}]"
+                record.source = "plugin"
+                record.plugin_name = explicit_plugin_name
+            else:
+                record.plugin_tag = "[Plug]" if is_plugin else "[Core]"
+                record.source = "plugin" if is_plugin else "core"
+                record.plugin_name = None
         record.short_levelname = _get_short_level_name(record.levelname)
         record.astrbot_version_tag = (
             f" [v{VERSION}]" if record.levelno >= logging.WARNING else ""
@@ -114,12 +125,13 @@ class _RecordEnricherFilter(logging.Filter):
         record.is_trace = record.name == "astrbot.trace"
         record.category = getattr(record, "category", None) or "system"
         context = _log_context.get()
-        context_is_active = context is not None and context.active
+        if context is not None and not context.active:
+            context = None
         record.platform_id = getattr(record, "platform_id", None) or (
-            context.platform_id if context_is_active else None
+            context.platform_id if context is not None else None
         )
         record.platform_type = getattr(record, "platform_type", None) or (
-            context.platform_type if context_is_active else None
+            context.platform_type if context is not None else None
         )
         span = get_current_span()
         # Copied task contexts can still reference a span after its execution ends.
@@ -154,15 +166,17 @@ def _is_plugin_path(pathname: str | None) -> bool:
     return ("data/plugins" in norm_path) or ("astrbot/builtin_stars/" in norm_path)
 
 
+_SHORT_LEVEL_NAMES = {
+    "DEBUG": "DBUG",
+    "INFO": "INFO",
+    "WARNING": "WARN",
+    "ERROR": "ERRO",
+    "CRITICAL": "CRIT",
+}
+
+
 def _get_short_level_name(level_name: str) -> str:
-    level_map = {
-        "DEBUG": "DBUG",
-        "INFO": "INFO",
-        "WARNING": "WARN",
-        "ERROR": "ERRO",
-        "CRITICAL": "CRIT",
-    }
-    return level_map.get(level_name, level_name[:4].upper())
+    return _SHORT_LEVEL_NAMES.get(level_name, level_name[:4].upper())
 
 
 def _build_source_file(pathname: str | None) -> str:
@@ -333,11 +347,11 @@ class LogQueueHandler(logging.Handler):
                 "body": bounded_text(record.getMessage()),
                 **(
                     {
-                        "trace_id": record.trace_id,
-                        "span_id": record.span_id,
+                        "trace_id": trace_id,
+                        "span_id": getattr(record, "span_id", None),
                         "trace_flags": 1,
                     }
-                    if getattr(record, "trace_id", None)
+                    if (trace_id := getattr(record, "trace_id", None))
                     else {}
                 ),
                 "attributes": bounded_attributes(
@@ -374,6 +388,7 @@ class LogManager:
 
     _configured = False
     _console_sink_id: int | None = None
+    _console_output: BoundedConsoleSink | None = None
     _file_sink_id: int | None = None
     _plugin_logger_names: set[str] = set()
     _plugin_level_overrides: dict[str, str] | None = None
@@ -406,18 +421,31 @@ class LogManager:
             return
 
         _loguru.remove()
+        if cls._console_output is None:
+            cls._console_output = BoundedConsoleSink(sys.stdout)
         cls._console_sink_id = _loguru.add(
-            sys.stdout,
+            cls._console_output,
             level="DEBUG",
-            colorize=True,
+            colorize=cls._console_output.isatty(),
             filter=lambda record: not record["extra"].get("is_trace", False),
             format=(
-                "<green>[{time:HH:mm:ss.SSS}]</green> {extra[plugin_tag]} "
+                "<green>[{time:YYYY-MM-DD HH:mm:ss.SSS}]</green> {extra[plugin_tag]} "
                 "<level>[{extra[short_levelname]}]</level>{extra[astrbot_version_tag]} "
                 "[{extra[source_file]}:{extra[source_line]}]: <level>{message}</level>"
             ),
         )
         cls._configured = True
+
+    @classmethod
+    def get_console_status(cls) -> dict | None:
+        """Read console counters for diagnostics without logging to the console.
+
+        Returns:
+            Current console status, or None before console setup.
+        """
+        if cls._console_output is None:
+            return None
+        return cls._console_output.get_status()
 
     @classmethod
     def _setup_root_bridge(cls) -> None:
@@ -458,11 +486,30 @@ class LogManager:
             logger.addHandler(handler)
 
     @classmethod
-    def GetLogger(cls, log_name: str = "default") -> logging.Logger:
+    def initialize(cls, config: dict) -> LogBroker:
+        """Configure application logging before startup checks emit records.
+
+        Args:
+            config: AstrBot configuration with the log level and file settings.
+
+        Returns:
+            The broker that receives startup and dashboard log records.
+        """
         cls._setup_loguru()
         cls._setup_root_bridge()
+        logger = cls.GetLogger("astrbot")
+        broker = LogBroker()
+        cls.set_queue_handler(logger, broker)
+        cls.configure_logger(
+            logger, config, override_level="DEBUG" if os.getenv("TESTING") else None
+        )
+        return broker
 
+    @classmethod
+    def GetLogger(cls, log_name: str = "default") -> logging.Logger:
         logger = logging.getLogger(log_name)
+        if not cls._configured:
+            return logger
         cls._ensure_logger_enricher_filter(logger)
         cls._ensure_logger_intercept_handler(logger)
         logger.setLevel(logging.DEBUG)
@@ -589,10 +636,13 @@ class LogManager:
 
         targets = [logger]
         if logger.name == "astrbot":
+            # Attach loggers acquired by plugins before application startup.
             targets.extend(
-                logging.getLogger(f"{PLUGIN_LOGGER_PREFIX}{name}")
-                for name in cls._plugin_logger_names
+                cls.get_plugin_logger(name) for name in cls._plugin_logger_names
             )
+            # Both application entry points initialize the core logger here.
+            # Include Hypercorn so its records reach the dashboard broker too.
+            targets.append(cls.GetLogger("hypercorn.error"))
         for target in targets:
             cls._ensure_logger_enricher_filter(target)
 
@@ -673,10 +723,12 @@ class LogManager:
             try:
                 configured_level = logging.getLevelName(logger.level)
                 if isinstance(configured_level, str):
+                    if cls._console_output is None:
+                        cls._console_output = BoundedConsoleSink(sys.stdout)
                     new_sink_id = _loguru.add(
-                        sys.stdout,
+                        cls._console_output,
                         level=configured_level,
-                        colorize=True,
+                        colorize=cls._console_output.isatty(),
                         filter=lambda record: (
                             not record["extra"].get("is_trace", False)
                         ),
@@ -686,7 +738,7 @@ class LogManager:
                             "[{extra[source_file]}:{extra[source_line]}]: <level>{message}</level>"
                         ),
                     )
-                    _loguru.remove(cls._console_sink_id)
+                    cls._remove_sink(cls._console_sink_id)
                     cls._console_sink_id = new_sink_id
             except Exception:
                 pass

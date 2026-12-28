@@ -2,12 +2,24 @@
 
 插件可以在自己的目录下提供 `.astrbot-plugin/i18n/*.json`，让 WebUI 根据当前语言显示插件名称、描述和配置项文案。
 
+## 消息回复语言
+
+插件可通过 `await self.context.get_locale(event.unified_msg_origin)` 获取当前会话的系统语言，返回 `zh-CN` 或 `en-US`。原先的 `self.context.locale(...)` 改为异步调用。此接口读取会话实际生效的配置，包括配置文件路由、会话覆盖和当前消息的配置快照。省略 UMO 时使用当前消息的会话，没有当前消息时使用默认配置。
+
+用户在 **平台与消息 → 基本 → 系统语言** 中设置 `platform_settings.locale`。缺失或不支持的语言值回退到 `zh-CN`；此项独立于 WebUI 界面语言。运行时翻译资源和格式化逻辑由插件自己维护，Core 仅提供语言查询接口。内置插件的示例可参考各自目录下的 `i18n.py`。插件需要自行提供回复翻译，例如：
+
+```python
+locale = await self.context.get_locale(event.unified_msg_origin)
+text = "操作成功。" if locale == "zh-CN" else "Operation successful."
+yield event.plain_result(text)
+```
+
 ## 目录结构
 
 ```text
 your_plugin/
   metadata.yaml
-  _conf_schema.json
+  config.schema.json
   .astrbot-plugin/
     i18n/
       zh-CN.json
@@ -19,7 +31,7 @@ your_plugin/
 当当前语言没有对应翻译、某个字段缺失，或语言文件不存在时，AstrBot 会回退到默认文案：
 
 - 插件名称、卡片短描述和描述回退到 `metadata.yaml` 中的 `display_name`、`short_desc`、`desc`。
-- 配置项文案回退到 `_conf_schema.json` 中的 `description`、`hint`、`labels`、`subtitles`。
+- 配置项文案回退到 `config.schema.json` 中的 `description`、`hint`、`labels`、`subtitles`。
 - Page 文案回退到 Page 目录名、Page 默认标题或页面代码中提供的 fallback。
 
 ## 元数据
@@ -40,9 +52,9 @@ your_plugin/
 
 ## 配置项
 
-`config` 用于覆盖 `_conf_schema.json` 中的配置文案。结构按配置项名称嵌套。
+`config` 用于覆盖 `config.schema.json` 中的配置文案。结构按配置项名称嵌套。
 
-例如 `_conf_schema.json`：
+例如 `config.schema.json`：
 
 ```json
 {
@@ -130,7 +142,7 @@ bridge.onContext(render);
 
 ## 嵌套配置
 
-如果 `_conf_schema.json` 中有 `object` 类型配置，翻译也按同样的字段结构继续嵌套。
+如果 `config.schema.json` 中有 `object` 类型配置，翻译也按同样的字段结构继续嵌套。
 
 ```json
 {

@@ -5,24 +5,27 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from astrbot.core.agent.run_context import ContextWrapper
-from astrbot.core.computer import process_sandbox
-from astrbot.core.computer.booters import local
-from astrbot.core.config import default as config_defaults
-from astrbot.core.tools.computer_tools import fs, python, shell, util
-from astrbot.core.tools.computer_tools.shipyard_neo.browser import BrowserExecTool
-from astrbot.core.tools.computer_tools.shipyard_neo.neo_skills import (
+from astrbot.core.astr_agent_runtime.computer import process_sandbox
+from astrbot.core.astr_agent_runtime.computer.booters import local
+from astrbot.core.astr_agent_runtime.tools.computer_tools import fs, python, shell, util
+from astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.browser import (
+    BrowserExecTool,
+)
+from astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.neo_skills import (
     GetExecutionHistoryTool,
 )
-from astrbot.core.tools.computer_tools.util import (
+from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
     check_local_execution_permission,
     get_local_permission_policy,
 )
+from astrbot.core.config import default as config_defaults
 
 
 @pytest.fixture(autouse=True)
 def available_local_sandbox(monkeypatch):
     """Test configured policies independently of the test host's isolation."""
     monkeypatch.setattr(util, "get_process_sandbox_status", lambda: {"status": "detected"})
+    monkeypatch.setattr(util, "sys", SimpleNamespace(platform="linux"))
 
 
 class _FakeBrowser:
@@ -100,6 +103,44 @@ def test_local_permission_policy_resolves_each_role_independently():
     assert admin.allow_network is False
     assert admin.filesystem_scope == "host"
     assert admin.requires_sandbox is True
+
+
+@pytest.mark.asyncio
+async def test_local_shell_filters_each_roles_new_commands(monkeypatch, tmp_path):
+    policies = config_defaults.get_local_permission_defaults()
+    policies["member"].update(
+        filesystem_scope="host",
+        allow_execution=True,
+        allow_network=True,
+        shell_command_mode="allowlist",
+        shell_command_allowlist=["echo example"],
+    )
+    policies["admin"]["shell_command_blocklist"] = ["EXAMPLE"]
+    booter = SimpleNamespace(shell=local.LocalShellComponent())
+    monkeypatch.setattr(shell, "get_booter", AsyncMock(return_value=booter))
+    monkeypatch.setattr(shell, "workspace_root_for_context", AsyncMock(return_value=tmp_path))
+    tool = shell.LocalExecuteShellTool()
+    member = _make_local_run_context("member", policies)
+    admin = _make_local_run_context("admin", policies)
+    settings = admin.context.context.get_config("test")
+    settings["admins_id"] = ["user-1"]
+    admin.context.context.get_config = lambda umo: settings
+    try:
+        assert "example" in await tool.call(member, command="echo example")
+        assert "Blocked" in await tool.call(member, command="echo example extra")
+        assert "Blocked" in await tool.call(member, command="echo EXAMPLE")
+        assert "Blocked" in await tool.call(admin, command="echo example")
+        policies["member"]["shell_command_allowlist"] = []
+        assert "Blocked" in await tool.call(member, command="echo example")
+        policies["admin"]["shell_command_mode"] = "invalid"
+        policies["member"]["shell_command_allowlist"] = [" "]
+        for caller in (admin, member):
+            assert "example" in await tool.call(caller, command="echo example")
+            assert "Blocked" in await tool.call(caller, command="echo reboot")
+        policies["admin"]["shell_command_mode"] = "none"
+        assert "example" in await tool.call(admin, command="echo example")
+    finally:
+        await booter.shell.shutdown_sessions()
 
 
 def test_local_permission_policy_treats_unknown_roles_as_members():
@@ -222,6 +263,21 @@ async def test_none_scope_denies_all_local_tools_before_accessing_resources(
     local_booter.assert_not_called()
     workspace.assert_not_called()
     sandbox.assert_not_called()
+
+
+@pytest.mark.parametrize("role", ["member", "admin"])
+@pytest.mark.parametrize("allow_network", [False, True])
+def test_windows_host_execution_requires_network(monkeypatch, role, allow_network):
+    """Windows host execution cannot promise network isolation."""
+    monkeypatch.setattr(util, "sys", SimpleNamespace(platform="win32"))
+    context = _make_local_run_context(role, {
+        role: {"filesystem_scope": "host", "allow_execution": True, "allow_network": allow_network},
+    })
+    _, error = check_local_execution_permission(context, "Shell execution")
+    if allow_network:
+        assert error is None
+    else:
+        assert "workspace scope only" in error
 
 
 def test_local_permission_policy_denies_disabled_execution():
@@ -395,6 +451,7 @@ def test_unavailable_isolation_preserves_disabled_local_access(monkeypatch, role
         ({"status": "unsupported", "backend": None}, "not supported on this platform", "Run AstrBot in an environment that supports Local process isolation"),
         ({"status": "unavailable", "backend": "seatbelt", "error": "SandboxTimeoutError"}, "seatbelt failed its startup probe: SandboxTimeoutError", "Restore macOS Seatbelt (`sandbox-exec`) availability"),
         ({"status": "missing", "backend": "seatbelt"}, "seatbelt is not installed", "Restore macOS Seatbelt (`sandbox-exec`) availability"),
+        ({"status": "unavailable", "backend": "appcontainer", "error": "initialization has not run"}, "appcontainer failed its startup probe: initialization has not run", "Fix the appcontainer startup failure"),
         ({"status": "unavailable", "backend": "bubblewrap", "error": "Operation not permitted"}, "bubblewrap failed its startup probe: Operation not permitted", "Fix the bubblewrap startup failure"),
     ],
 )
@@ -537,7 +594,7 @@ async def test_browser_tool_allows_non_admin_when_admin_requirement_disabled(
         return SimpleNamespace(browser=_FakeBrowser())
 
     monkeypatch.setattr(
-        "astrbot.core.tools.computer_tools.shipyard_neo.browser.get_booter",
+        "astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.browser.get_booter",
         _fake_get_booter,
     )
 
@@ -560,7 +617,7 @@ async def test_neo_skill_tool_allows_non_admin_when_admin_requirement_disabled(
         )
 
     monkeypatch.setattr(
-        "astrbot.core.tools.computer_tools.shipyard_neo.neo_skills.get_booter",
+        "astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.neo_skills.get_booter",
         _fake_get_booter,
     )
 

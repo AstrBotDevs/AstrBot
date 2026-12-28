@@ -6,19 +6,24 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
-from astrbot.core.computer import process_sandbox
-from astrbot.core.computer.booters import local as local_booter
-from astrbot.core.computer.booters.local import (
+from astrbot.core.astr_agent_runtime.computer import process_sandbox
+from astrbot.core.astr_agent_runtime.computer.booters import local as local_booter
+from astrbot.core.astr_agent_runtime.computer.booters.local import (
     LocalFileSystemComponent,
     LocalPythonComponent,
     LocalShellComponent,
 )
-from astrbot.core.computer.process_sandbox.unix import UnixProcessSandbox
+from astrbot.core.astr_agent_runtime.computer.process_sandbox.unix import (
+    UnixProcessSandbox,
+)
 
 
 class _FakePopen:
@@ -100,31 +105,6 @@ def test_local_shell_component_decodes_utf8_output(monkeypatch):
     assert result["stdout"] == "技能内容"
     assert result["stderr"] == ""
     assert result["exit_code"] == 0
-
-
-def test_local_shell_component_uses_windows_powershell(monkeypatch):
-    calls = []
-
-    def fake_run(*args, **kwargs):
-        calls.append((args, kwargs))
-        return _FakePopen(stdout=b"")
-
-    monkeypatch.setattr(subprocess, "Popen", fake_run)
-    monkeypatch.setattr(local_booter.sys, "platform", "win32")
-    monkeypatch.setattr(local_booter.shutil, "which", lambda _cmd: None)
-
-    result = asyncio.run(LocalShellComponent().exec("Get-ChildItem"))
-
-    assert result["exit_code"] == 0
-    assert calls[0][0][0] == [
-        "powershell.exe",
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "Get-ChildItem",
-    ]
-    assert calls[0][1]["shell"] is False
 
 
 def test_local_shell_component_prefers_pwsh_when_available(monkeypatch):
@@ -286,7 +266,7 @@ def test_process_sandbox_selects_system_implementation(
 
 
 def test_process_sandbox_fails_closed_on_unsupported_system(monkeypatch):
-    monkeypatch.setattr(process_sandbox.sys, "platform", "win32")
+    monkeypatch.setattr(process_sandbox.sys, "platform", "unsupported")
 
     with pytest.raises(RuntimeError, match="No Local process sandbox backend"):
         process_sandbox.create_process_sandbox()
@@ -911,6 +891,53 @@ async def test_sandboxed_managed_shell_delegates_launch(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_windows_sandbox_cleanup_after_leader_exits(monkeypatch):
+    """Keep terminating sandbox descendants after the leader has exited."""
+    monkeypatch.setattr(local_booter, "os", SimpleNamespace(name="nt"))
+    process = Mock(returncode=0)
+    wait_task = asyncio.get_running_loop().create_future()
+    wait_task.set_result(0)
+    session = SimpleNamespace(
+        windows_job=None, sandboxed=True, process=process, wait_task=wait_task
+    )
+
+    await LocalShellComponent()._terminate_process(session)
+
+    process.terminate.assert_called_once_with()
+    process.kill.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+async def test_sandbox_session_cleanup_waits_before_closing_process():
+    """Keep native handles open until the process waiter has completed."""
+    shell = LocalShellComponent()
+    wait_task = asyncio.get_running_loop().create_future()
+    process = Mock()
+    session = SimpleNamespace(
+        session_id="sandbox-cleanup",
+        timeout_task=None,
+        output_lock=threading.Lock(),
+        output_file=Mock(),
+        windows_job=None,
+        sandboxed=True,
+        process=process,
+        wait_task=wait_task,
+    )
+    shell._sessions[session.session_id] = session
+    cleanup_task = asyncio.create_task(shell._remove_session(session))
+    try:
+        await asyncio.sleep(0)
+        assert not cleanup_task.done()
+        process.close.assert_not_called()
+    finally:
+        wait_task.set_result(0)
+        await cleanup_task
+
+    process.close.assert_called_once_with()
+    assert session.session_id not in shell._sessions
+
+
+@pytest.mark.asyncio
 @pytest.mark.skipif(os.name == "nt", reason="Unix sandbox requires POSIX.")
 async def test_sandboxed_managed_shell_stops_at_output_limit(monkeypatch, tmp_path):
     process_stopped = asyncio.Event()
@@ -1347,27 +1374,32 @@ async def test_windows_shell_timeout_cleans_children_after_wait_finishes(
     async def wait_for_leader(process):
         # Reproduce Process.wait() observing an already-exited Shell while a
         # descendant still owns the output pipe.
-        for _ in range(500):
+        for _ in range(1500):
             if process.returncode is not None:
                 return process.returncode
             await asyncio.sleep(0.01)
         raise TimeoutError("Shell leader did not exit")
 
+    clock_offset = 0.0
+    real_monotonic = time.monotonic
+    monkeypatch.setattr(
+        local_booter,
+        "time",
+        SimpleNamespace(
+            time=time.time,
+            monotonic=lambda: real_monotonic() + clock_offset,
+        ),
+    )
     monkeypatch.setattr(asyncio.subprocess.Process, "wait", wait_for_leader)
     marker = tmp_path / "timeout-child.pid"
-    child = tmp_path / "timeout_child.py"
-    child.write_text(
-        "import os, pathlib, time\n"
-        f"marker = pathlib.Path({str(marker)!r})\n"
-        "pending = marker.with_suffix('.tmp')\n"
-        "pending.write_text(str(os.getpid()))\n"
-        "pending.replace(marker)\n"
-        "time.sleep(30)\n",
-        encoding="utf-8",
-    )
     launcher = tmp_path / "timeout_launcher.py"
     launcher.write_text(
-        f"import subprocess, sys\nsubprocess.Popen([sys.executable, {str(child)!r}])\n",
+        "import pathlib, subprocess, sys\n"
+        f"marker = pathlib.Path({str(marker)!r})\n"
+        "proc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "pending = marker.with_suffix('.tmp')\n"
+        "pending.write_text(str(proc.pid), encoding='utf-8')\n"
+        "pending.replace(marker)\n",
         encoding="utf-8",
     )
     command = "& " + " ".join(
@@ -1383,20 +1415,21 @@ async def test_windows_shell_timeout_cleans_children_after_wait_finishes(
                 creator_is_admin=True,
                 sandboxed=False,
                 permission_check=lambda: True,
-                timeout=3,
+                timeout=30,
                 yield_time_ms=0,
             ),
-            6,
+            15,
         )
         session = shell._sessions[result["session_id"]]
-        for _ in range(200):
-            if marker.exists() and session.wait_task.done():
-                break
-            await asyncio.sleep(0.01)
-        child_process = psutil.Process(int(marker.read_text()))
+        await asyncio.wait_for(asyncio.shield(session.wait_task), 15)
+        child_process = psutil.Process(int(marker.read_text(encoding="utf-8")))
         assert session.wait_task.done()
         assert child_process.is_running()
         assert not session.reader_task.done()
+        assert not session.timed_out
+        # Advance only local_booter's monotonic clock past the 30s deadline so
+        # the timeout fires deterministically without racing process startup.
+        clock_offset = 35.0
         result = await asyncio.wait_for(
             shell.poll_session(
                 owner_id="timeout-test",

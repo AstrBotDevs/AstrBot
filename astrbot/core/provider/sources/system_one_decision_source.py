@@ -17,6 +17,7 @@ from ..entities import (
     DecisionChoiceAnswer,
     DecisionChoiceQuestion,
     DecisionError,
+    DecisionInput,
     DecisionQuestion,
     DecisionScoreAnswer,
     DecisionScoreQuestion,
@@ -30,6 +31,8 @@ from .request_retry import retry_provider_request
 _DEFAULT_TOTAL_TIMEOUT = 5.0
 _DEFAULT_MAX_CONCURRENCY = 4
 _RESPONSE_SUMMARY_CHARS = 500
+# Allow half a six-decimal unit per probability and one ULP for the floating-point sum.
+_PROBABILITY_ROUNDING_ERROR = 0.5e-6
 
 
 def _summarize_response(value: Any) -> str:
@@ -110,12 +113,17 @@ class SystemOneDecisionProvider(DecisionProvider):
             Validated answers keyed by the same identifiers as ``questions``.
 
         Raises:
-            ValueError: A question is empty or its criteria are unusable.
+            ValueError: A question is empty, its criteria are unusable, or state
+                is an unsupported DecisionInput.
             DecisionError: The request fails or the response violates the
                 decision contract.
         """
         if not questions:
             raise ValueError("questions must not be empty")
+        if isinstance(state, DecisionInput):
+            raise ValueError(
+                "System One decision provider does not support DecisionInput"
+            )
 
         payload_questions: dict[str, dict[str, Any]] = {}
         for head, question in questions.items():
@@ -154,6 +162,15 @@ class SystemOneDecisionProvider(DecisionProvider):
                     "type": "noul",
                     "instructions": instructions,
                 }
+                if question.criteria is not None:
+                    if not isinstance(question.criteria, Mapping) or any(
+                        key not in {"true", "false"} or not isinstance(description, str)
+                        for key, description in question.criteria.items()
+                    ):
+                        raise ValueError(
+                            f"question {head} criteria must map true or false to strings"
+                        )
+                    payload_questions[head]["criteria"] = dict(question.criteria)
 
         async def _post() -> Any:
             response = await self.client.post(
@@ -258,7 +275,8 @@ class SystemOneDecisionProvider(DecisionProvider):
                     and isinstance(legend, Mapping)
                     and dict(legend) == expected_legend
                     and set(probabilities) == set(expected_legend)
-                    and math.isclose(sum(probabilities.values()), 1.0)
+                    and abs(math.fsum(probabilities.values()) - 1.0)
+                    <= len(probabilities) * _PROBABILITY_ROUNDING_ERROR + math.ulp(1.0)
                 ):
                     summary = _summarize_response(raw_answer)
                     logger.warning(
@@ -301,7 +319,8 @@ class SystemOneDecisionProvider(DecisionProvider):
                     and valid_numbers
                     and set(probabilities) == set(question.criteria)
                     and choice in question.criteria
-                    and math.isclose(sum(probabilities.values()), 1.0)
+                    and abs(math.fsum(probabilities.values()) - 1.0)
+                    <= len(probabilities) * _PROBABILITY_ROUNDING_ERROR + math.ulp(1.0)
                     and math.isclose(probabilities[choice], max(probabilities.values()))
                 ):
                     summary = _summarize_response(raw_answer)

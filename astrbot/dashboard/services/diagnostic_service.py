@@ -14,6 +14,7 @@ from typing import Any, BinaryIO
 from urllib.parse import quote, quote_plus
 
 from astrbot import __version__
+from astrbot.core.log import LogManager
 from astrbot.core.utils.astrbot_path import get_astrbot_path
 
 REDACTED = "[REDACTED]"
@@ -368,6 +369,7 @@ def collect_diagnostics(
         # silently including log text with an incomplete credential dictionary.
         for plugin in plugin_manager.context.get_all_stars():
             redactor.collect(getattr(plugin, "config", None))
+            runtime = plugin_manager.get_runtime_status(plugin)
             plugins.append(
                 {
                     "name": plugin.name,
@@ -375,7 +377,8 @@ def collect_diagnostics(
                     "version": plugin.version,
                     "repo": plugin.repo,
                     "enabled": plugin.activated,
-                    "loaded": getattr(plugin, "star_cls", None) is not None,
+                    "loaded": runtime["state"] == "ready",
+                    "runtime": runtime,
                     "builtin": plugin.reserved,
                 }
             )
@@ -412,6 +415,7 @@ def collect_diagnostics(
         "architecture": platform.machine(),
         "deployment": "docker" if Path("/.dockerenv").exists() else "unknown",
         "started_at": getattr(core, "start_time", None),
+        "console_logging": LogManager.get_console_status(),
         "collection_errors": errors,
     }
     redactor.collect(sections)

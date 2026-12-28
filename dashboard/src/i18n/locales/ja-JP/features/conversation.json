@@ -149,6 +149,7 @@
       "rawData": "生データ",
       "copyRawData": "生データをコピー",
       "messageCount": "{count} 件のメッセージ",
+      "showEarlier": "以前の {count} 件のメッセージを表示",
       "markdown": "Markdown を表示",
       "fontSize": "文字サイズ",
       "smallerText": "文字を小さくする",
