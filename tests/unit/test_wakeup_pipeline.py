@@ -21,18 +21,20 @@ from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import AgentSessionRef
 from astrbot.core.agent.tool_image_cache import tool_image_cache
+from astrbot.core.agent_service import AgentService
 from astrbot.core.agent_wakeup import wake_main_agent
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
-from astrbot.core.astr_agent_runtime import session as native_session
-from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildResult
+from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildResult, settlement
 from astrbot.core.astr_agent_runtime.main_agent import builder as native_builder
 from astrbot.core.astr_agent_runtime.main_agent.request import prepare_request
 from astrbot.core.astr_agent_runtime.runner import AgentRunner
+from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.event_bus import EventBus
 from astrbot.core.log import _log_context
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.pipeline.context import PipelineContext
+from astrbot.core.pipeline.process_stage.method.agent_sub_stages import internal
 from astrbot.core.pipeline.scheduler import PipelineScheduler
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import (
@@ -119,7 +121,7 @@ async def runtime(monkeypatch):
         send_message=AsyncMock(return_value=True),
     )
 
-    async def read_history(cid):
+    async def read_history(cid, *, main_only=False):
         event = current_message_event.get()
         umo = event.unified_msg_origin if event else conversation.user_id
         record = await context.conversation_manager.get_conversation(umo, cid)
@@ -146,8 +148,9 @@ async def runtime(monkeypatch):
     context.conversation_manager.to_legacy_conversation = lambda record: record
 
     async def respond(**kwargs):
-        event = current_message_event.get()
-        assert _log_context.get().platform_id == "target"
+        assert current_message_event.get() is None
+        event = control.events[-1]
+        assert _log_context.get().platform_id == event.get_platform_id()
         assert (
             format_trace_id(get_current_span().get_span_context().trace_id)
             == event.trace.trace_id
@@ -156,8 +159,6 @@ async def runtime(monkeypatch):
         control.started.set()
         try:
             await control.gate.wait()
-            if control.deliver:
-                await event.send(MessageChain().message("Explicit delivery"))
             return LLMResponse(
                 role="err" if control.fail else "assistant",
                 completion_text=f"Reply {len(control.requests)}",
@@ -188,32 +189,39 @@ async def runtime(monkeypatch):
         )
         assert prepared is not None
         control.events.append(event)
+
+        class Hooks(BaseAgentRunHooks):
+            async def on_llm_response(self, run_context, llm_response):
+                if control.deliver:
+                    await event.send(MessageChain().message("Explicit delivery"))
+
         runner = AgentRunner()
         await runner.reset(
             provider=provider,
             request=prepared.request,
-            run_context=ContextWrapper(
-                context=SimpleNamespace(event=event, send_to_user=True, _output_turn=None)
-            ),
+            run_context=ContextWrapper(context=None),
             tool_executor=MagicMock(),
-            agent_hooks=BaseAgentRunHooks(),
+            agent_hooks=Hooks(),
             streaming=config.streaming_response,
         )
         return MainAgentBuildResult(runner, prepared.request, provider)
 
     monkeypatch.setattr(native_builder, "build_main_agent", build)
-    monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
-    monkeypatch.setitem(trace_module.astrbot_config, "trace_enable", True)
+    monkeypatch.setattr(settlement.Metric, "upload", AsyncMock())
+    monkeypatch.setattr(trace_module, "is_trace_enabled", lambda: True)
     monkeypatch.setattr(
         trace_module,
         "get_trace_store",
         lambda *_: SimpleNamespace(append=lambda *args, **kwargs: True),
     )
     monkeypatch.setattr(trace_module, "_get_log_broker", lambda: None)
-    subagents = MagicMock()
+    subagents = MagicMock(spec=SubAgentService)
+    subagents.store = MagicMock()
     subagents.store.find_native_conversation.return_value = None
-    native = AstrAgentRuntime(context, agent_configs=MagicMock(), subagents=subagents)
+    native = AstrAgentRuntime(context)
     runtimes = {"astrbot": native}
+    context.agent = AgentService(context, runtimes)
+    context.agent.subagents = subagents
     scheduler = PipelineScheduler(
         PipelineContext(
             config, SimpleNamespace(context=context), "profile", agent_runtimes=runtimes
@@ -308,6 +316,99 @@ async def test_wakeup_runs_normal_whitelist_check(runtime):
 
 
 @pytest.mark.asyncio
+async def test_targetless_cron_isolation_and_explicit_cron_checks(runtime):
+    """Isolate targetless cron sessions from real adapters while guarding explicit targets."""
+    from astrbot.core.astr_agent_runtime.tools.message_tools import (
+        SendMessageToUserTool,
+    )
+
+    stage = next(
+        s for s in runtime.scheduler.stages if type(s).__name__ == "WhitelistCheckStage"
+    )
+    stage.enable_whitelist_check = True
+    stage.whitelist = {"another:FriendMessage:user"}
+
+    # Missing adapter fails for explicit targets; targetless rejects non-cron UMOs.
+    runtime.context.get_platform_inst = lambda _: None
+    with pytest.raises(ValueError, match="Platform adapter 'cron' not found"):
+        await wake_main_agent(
+            runtime.context,
+            umo="cron:GroupMessage:unlisted",
+            user_prompt="Explicit missing",
+            source="cron",
+            source_id="job-explicit",
+            role="member",
+        )
+    with pytest.raises(ValueError, match="Targetless wakeups require"):
+        await wake_main_agent(
+            runtime.context,
+            umo="qq:GroupMessage:123",
+            user_prompt="Bad targetless",
+            source="cron",
+            source_id="job-bad",
+            role="admin",
+            targetless=True,
+        )
+
+    # Targetless cron runs cleanly when no adapter exists and whitelist is enabled.
+    umo = "cron:OtherMessage:job-1"
+    await wake_main_agent(
+        runtime.context,
+        umo=umo,
+        user_prompt="Run without adapter",
+        source="cron",
+        source_id="job-1",
+        role="admin",
+        targetless=True,
+    )
+    await asyncio.wait_for(runtime.drain(), 1)
+    assert len(runtime.events) == 1
+    assert runtime.events[0].unified_msg_origin == umo
+
+    # A colliding real adapter named "cron" must still enforce whitelist for explicit jobs,
+    # and stopping it must not block targetless cron jobs or receive their deliveries.
+    colliding_meta = PlatformMetadata(name="aiocqhttp", description="real", id="cron")
+    runtime.context.get_platform_inst = lambda pid: (
+        SimpleNamespace(meta=lambda: colliding_meta) if pid == "cron" else None
+    )
+    await wake_main_agent(
+        runtime.context,
+        umo="cron:GroupMessage:unlisted",
+        user_prompt="Explicit unlisted",
+        source="cron",
+        source_id="job-explicit",
+        role="member",
+    )
+    await asyncio.wait_for(runtime.drain(), 1)
+    assert len(runtime.events) == 1
+
+    runtime.bus.stopped_platforms.add("cron")
+    await wake_main_agent(
+        runtime.context,
+        umo=umo,
+        user_prompt="Run independently",
+        source="cron",
+        source_id="job-1",
+        role="admin",
+        targetless=True,
+    )
+    await asyncio.wait_for(runtime.drain(), 1)
+
+    assert len(runtime.events) == 2
+    event = runtime.events[-1]
+    assert event.targetless is True and event.platform_meta.name == "cron"
+    await event.send(MessageChain().message("Should not deliver"))
+    tool_ctx = ContextWrapper(
+        context=SimpleNamespace(context=runtime.context, event=event)
+    )
+    tool_res = await SendMessageToUserTool().call(
+        tool_ctx, messages=[{"type": "text", "text": "hi"}]
+    )
+    assert "no default delivery target" in tool_res
+    runtime.context.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("follow_up", ["wakeup", "user_message"])
 async def test_wakeup_queues_while_a_user_message_steers(runtime, follow_up):
     """Only a user follow-up preempts model generation on the active turn."""
@@ -368,6 +469,89 @@ async def test_wakeup_queues_while_a_user_message_steers(runtime, follow_up):
 
 
 @pytest.mark.asyncio
+async def test_follow_up_mode_queue_does_not_steer_the_active_turn(runtime, monkeypatch):
+    """Use the UMO's queue mode and do not run inputs above its waiting limit."""
+    monkeypatch.setattr(internal, "_MAX_PENDING_QUEUE_TURNS", 1)
+    runtime.gate.clear()
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    message.self_id = "bot"
+    message.sender = MessageMember(user_id="alice")
+    message.message = []
+    first = AstrMessageEvent(
+        "/llm First input",
+        message,
+        PlatformMetadata(id="target", name="aiocqhttp", description="Target"),
+        "user",
+    )
+    umo = first.unified_msg_origin
+    config_manager = runtime.context.astrbot_config_mgr
+    create_snapshot = config_manager._create_message_config
+
+    def snapshot_for_umo(target):
+        snapshot, override_paths = create_snapshot(target)
+        if target == umo:
+            snapshot["agent"]["config"]["misc"]["follow_up_mode"] = "queue"
+        return snapshot, override_paths
+
+    config_manager._create_message_config = snapshot_for_umo
+    assert (
+        runtime.agent_stage.ctx.astrbot_config["agent"]["config"]["misc"][
+            "follow_up_mode"
+        ]
+        == "steer"
+    )
+    await runtime.context.get_event_queue().put(first)
+    await asyncio.wait_for(runtime.started.wait(), 1)
+    chat = await runtime.context.agent.find_active_chat(runtime.events[-1], "astrbot")
+    assert chat is not None
+    active = chat.turn
+    steer = MagicMock(wraps=active.steer)
+    active.steer = steer
+    queued = AstrMessageEvent(
+        "/llm Next input", copy.deepcopy(message), first.platform_meta, "user"
+    )
+    await runtime.context.get_event_queue().put(queued)
+
+    for _ in range(1000):
+        if steer.called or active.session.pending_turn_count:
+            break
+        await asyncio.sleep(0)
+    else:
+        pytest.fail("The queued input was not processed")
+    steer.assert_not_called()
+    assert not runtime.cleaned.is_set()
+    assert active.session.pending_turn_count == 1
+
+    overflow = AstrMessageEvent(
+        "/llm Overflow", copy.deepcopy(message), first.platform_meta, "user"
+    )
+    overflow_finished = asyncio.Event()
+    overflow.stop_typing = AsyncMock(side_effect=overflow_finished.set)
+    overflow.send = AsyncMock()
+    await runtime.context.get_event_queue().put(overflow)
+    await asyncio.wait_for(overflow_finished.wait(), 1)
+    overflow.send.assert_not_awaited()
+    assert active.session.pending_turn_count == 1
+    steer.assert_not_called()
+
+    runtime.gate.set()
+    await asyncio.wait_for(runtime.drain(), 1)
+    assert len(runtime.requests) == 2
+    assert {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "Reply 1"}],
+    } in runtime.requests[1]
+    assert runtime.requests[1][-1]["content"] == [
+        {"type": "text", "text": "Next input"}
+    ]
+    assert len(runtime.events) == 2
+    history = json.loads(runtime.conversation.history)
+    assert history[-2]["content"] == [{"type": "text", "text": "Next input"}]
+    assert history[-1]["content"] == [{"type": "text", "text": "Reply 2"}]
+
+
+@pytest.mark.asyncio
 async def test_platform_stop_cancels_the_wakeup_provider_and_preserves_history(runtime):
     """Finish provider cleanup through the ordinary event-bus cancellation path."""
     runtime.gate.clear()
@@ -390,7 +574,9 @@ async def test_switching_conversations_does_not_steer_the_previous_active_turn(r
     runtime.gate.clear()
     await wake_main_agent(runtime.context, umo=umo, user_prompt="First", source="cron")
     await asyncio.wait_for(runtime.started.wait(), 1)
-    active = runtime.native.active_turn(umo)
+    chat = await runtime.context.agent.find_active_chat(runtime.events[-1], "astrbot")
+    assert chat is not None
+    active = chat.turn
     active.steer = MagicMock(side_effect=AssertionError("Wrong conversation"))
     second = SimpleNamespace(
         cid="second",
@@ -444,7 +630,9 @@ async def test_targeted_wakeup_queues_on_its_parent_after_conversation_switch(ru
     runtime.gate.clear()
     await wake_main_agent(runtime.context, umo=umo, user_prompt="First", source="cron")
     await asyncio.wait_for(runtime.started.wait(), 1)
-    parent = runtime.native.active_turn(umo)
+    chat = await runtime.context.agent.find_active_chat(runtime.events[-1], "astrbot")
+    assert chat is not None
+    parent = chat.turn
     parent.steer = MagicMock(
         side_effect=AssertionError("Fallback must queue a new turn")
     )
@@ -518,7 +706,6 @@ async def test_waiting_hook_streaming_override_is_resolved_after_admission(
 async def test_sdk_handle_keeps_permissions_and_follow_up_under_core_admission(runtime):
     """Expose session status without exposing raw input submission."""
     from astrbot.api.agents import PlainInput
-    from astrbot.core.agent_service import AgentService
     from astrbot.core.platform.message_session import MessageSession
 
     umo = "target:FriendMessage:user"

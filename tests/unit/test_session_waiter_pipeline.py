@@ -26,6 +26,7 @@ from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.star_handler import EventType
 from astrbot.core.utils import session_waiter as waiting
+from astrbot.core.utils.plugin_scope import current_plugin_id, plugin_scope
 from astrbot.core.utils.session_waiter import (
     USER_SESSIONS,
     DefaultSessionFilter,
@@ -33,6 +34,26 @@ from astrbot.core.utils.session_waiter import (
     SessionFilter,
     SessionWaiter,
 )
+
+
+@pytest.mark.asyncio
+async def test_session_waiter_restores_registering_plugin_scope(mock_event):
+    waiter = SessionWaiter(DefaultSessionFilter(), "storage-owner", False)
+    owners = []
+
+    async def reply(controller, event):
+        owners.append(current_plugin_id.get())
+        controller.stop()
+
+    try:
+        with plugin_scope("alice/first"):
+            waiter.start_wait(reply)
+        with plugin_scope("bob/second"):
+            await SessionWaiter.trigger(waiter.session_id, mock_event)
+            assert current_plugin_id.get() == "bob/second"
+        assert owners == ["alice/first"]
+    finally:
+        waiter.close()
 
 
 @pytest.mark.asyncio
@@ -222,7 +243,11 @@ async def test_empty_mention_classification(empty_mention, tail, should_wait):
     original = copy.deepcopy(chain)
     async with aclosing(main.handle_empty_mention(event)) as handler:
         reply = await anext(handler, None)
-        assert isinstance(reply, ProviderRequest) is should_wait
+        if should_wait:
+            assert isinstance(reply, ProviderRequest)
+            assert reply.session_id == ""
+        else:
+            assert not isinstance(reply, ProviderRequest)
         assert bool(waiting.USER_SESSIONS) is should_wait
         assert event.get_messages() is chain and chain == original
     assert not waiting.USER_SESSIONS and not waiting.FILTERS

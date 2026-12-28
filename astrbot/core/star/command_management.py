@@ -4,8 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from astrbot.api import sp
-from astrbot.core import db_helper, logger
+from astrbot.core import logger
 from astrbot.core.db.po import CommandConfig
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
@@ -15,6 +14,7 @@ from astrbot.core.star.filter.permission import (
 )
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import StarHandlerMetadata, star_handlers_registry
+from astrbot.core.storage import db_helper, sp
 
 
 @dataclass
@@ -48,16 +48,17 @@ class CommandDescriptor:
     sub_commands: list[CommandDescriptor] = field(default_factory=list)
 
 
-async def sync_command_configs() -> None:
-    """同步指令配置，清理过期配置。"""
-    descriptors = _collect_descriptors(include_sub_commands=False)
-    config_records = await db_helper.get_command_configs()
-    config_map = _bind_configs_to_descriptors(descriptors, config_records)
-    live_handlers = {desc.handler_full_name for desc in descriptors}
+async def sync_command_configs(module_path: str | None = None) -> None:
+    """Apply saved settings to registered commands.
 
-    stale_configs = [key for key in config_map if key not in live_handlers]
-    if stale_configs:
-        await db_helper.delete_command_configs(stale_configs)
+    Args:
+        module_path: Restrict restoration to this plugin during activation.
+    """
+    config_records = await db_helper.get_command_configs()
+    descriptors = _collect_descriptors(
+        include_sub_commands=True, module_path=module_path
+    )
+    _bind_configs_to_descriptors(descriptors, config_records)
 
 
 async def toggle_command(handler_full_name: str, enabled: bool) -> CommandDescriptor:
@@ -87,7 +88,6 @@ async def toggle_command(handler_full_name: str, enabled: bool) -> CommandDescri
         auto_managed=False,
     )
     _bind_descriptor_with_config(descriptor, config)
-    await sync_command_configs()
     return descriptor
 
 
@@ -138,8 +138,6 @@ async def rename_command(
         auto_managed=False,
     )
     _bind_descriptor_with_config(descriptor, config)
-
-    await sync_command_configs()
     return descriptor
 
 
@@ -258,10 +256,14 @@ def _is_plugin_activated(desc: CommandDescriptor) -> bool:
     return bool(plugin_meta.activated) if plugin_meta else True
 
 
-def _collect_descriptors(include_sub_commands: bool) -> list[CommandDescriptor]:
+def _collect_descriptors(
+    include_sub_commands: bool, module_path: str | None = None
+) -> list[CommandDescriptor]:
     """收集指令，按需包含子指令。"""
     descriptors: list[CommandDescriptor] = []
     for handler in star_handlers_registry:
+        if module_path is not None and handler.handler_module_path != module_path:
+            continue
         try:
             desc = _build_descriptor(handler)
             if not desc:
@@ -463,12 +465,11 @@ def _apply_config_to_runtime(
 def _bind_configs_to_descriptors(
     descriptors: list[CommandDescriptor],
     config_records: list[CommandConfig],
-) -> dict[str, CommandConfig]:
+) -> None:
     config_map = {cfg.handler_full_name: cfg for cfg in config_records}
     for desc in descriptors:
         if cfg := config_map.get(desc.handler_full_name):
             _bind_descriptor_with_config(desc, cfg)
-    return config_map
 
 
 def _group_conflicts(

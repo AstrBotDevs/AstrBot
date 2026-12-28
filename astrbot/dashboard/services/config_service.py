@@ -5,6 +5,7 @@ import copy
 import inspect
 import os
 import traceback
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, get_args
@@ -48,7 +49,94 @@ PROTECTED_2FA_CONFIG_PATHS = (
     ("dashboard", "totp", "secret"),
     ("dashboard", "totp", "recovery_code_hash"),
 )
+_REDACTED_DASHBOARD_SECRET_KEYS = (
+    "jwt_secret",
+    "password",
+    "pbkdf2_password",
+)
+_REDACTED_API_KEY_TOTP_KEYS = (
+    "secret",
+    "recovery_code_hash",
+)
+_PRESERVED_DASHBOARD_STATE_KEYS = (
+    "username",
+    "password",
+    "pbkdf2_password",
+    "password_storage_upgraded",
+    "password_change_required",
+    "onboarding_pending",
+    "jwt_secret",
+)
 MAX_FILE_BYTES = 500 * 1024 * 1024
+
+
+def _sanitize_config_for_response(
+    config: Mapping[str, Any],
+    *,
+    redact_totp_secrets: bool = False,
+) -> dict[str, Any]:
+    """Return a detached config copy with dashboard credentials redacted."""
+    sanitized = copy.deepcopy(dict(config))
+    dashboard = sanitized.get("dashboard")
+    if isinstance(dashboard, dict):
+        for key in _REDACTED_DASHBOARD_SECRET_KEYS:
+            if key in dashboard:
+                dashboard[key] = ""
+        if redact_totp_secrets and isinstance(dashboard.get("totp"), dict):
+            totp = dashboard["totp"]
+            for key in _REDACTED_API_KEY_TOTP_KEYS:
+                if key in totp:
+                    totp[key] = ""
+    return sanitized
+
+
+def _dashboard_changed_for_api_key(
+    current_config: Mapping[str, Any],
+    submitted_config: Mapping[str, Any],
+) -> bool:
+    """Return whether an API key payload attempts to modify dashboard settings."""
+    if "dashboard" not in submitted_config:
+        return False
+    submitted_dashboard = submitted_config["dashboard"]
+    current_dashboard = current_config.get("dashboard")
+    if not isinstance(current_dashboard, dict):
+        return submitted_dashboard != current_dashboard
+    if not isinstance(submitted_dashboard, dict):
+        return True
+    expected_redacted = _sanitize_config_for_response(
+        {"dashboard": current_dashboard},
+        redact_totp_secrets=True,
+    )["dashboard"]
+    return submitted_dashboard not in (expected_redacted, current_dashboard)
+
+
+def _restore_preserved_dashboard_fields(
+    target_config: dict[str, Any],
+    current_config: Mapping[str, Any],
+    *,
+    allow_dashboard_edit: bool,
+) -> None:
+    """Restore server-owned dashboard fields from the authoritative config."""
+    current_dashboard = current_config.get("dashboard")
+    if not allow_dashboard_edit:
+        if isinstance(current_dashboard, dict):
+            target_config["dashboard"] = copy.deepcopy(current_dashboard)
+        else:
+            target_config.pop("dashboard", None)
+        return
+
+    if not isinstance(current_dashboard, dict):
+        return
+    target_dashboard = target_config.get("dashboard")
+    merged_dashboard = copy.deepcopy(current_dashboard)
+    if isinstance(target_dashboard, dict):
+        merged_dashboard.update(target_dashboard)
+    for key in _PRESERVED_DASHBOARD_STATE_KEYS:
+        if key in current_dashboard:
+            merged_dashboard[key] = copy.deepcopy(current_dashboard[key])
+        else:
+            merged_dashboard.pop(key, None)
+    target_config["dashboard"] = merged_dashboard
 
 
 def try_cast(value: Any, type_: str):
@@ -357,6 +445,17 @@ def validate_config(
                         errors.append(
                             f"Local permission {role}.{key} must be a boolean."
                         )
+                mode = policy.get("shell_command_mode", "blocklist")
+                if mode not in ("blocklist", "allowlist", "none"):
+                    errors.append(f"Invalid local shell command mode for {role}.")
+                for key in ("shell_command_blocklist", "shell_command_allowlist"):
+                    commands = policy.get(key, [])
+                    if not isinstance(commands, list) or not all(
+                        isinstance(item, str) and item.strip() for item in commands
+                    ):
+                        errors.append(
+                            f"Local permission {role}.{key} must be a list of non-empty strings."
+                        )
                 scope = policy.get(
                     "filesystem_scope", defaults[role]["filesystem_scope"]
                 )
@@ -411,10 +510,16 @@ def _log_computer_config_changes(
 
     old_permissions = old_ps.get("computer_use_local_permissions", {})
     new_permissions = new_ps.get("computer_use_local_permissions", {})
+    defaults = get_local_permission_defaults()
     for role in ("member", "admin"):
         old_role = old_permissions.get(role, {})
         new_role = new_permissions.get(role, {})
-        for key in ("allow_execution", "allow_network", "filesystem_scope"):
+        for key in (
+            "allow_execution",
+            "allow_network",
+            "filesystem_scope",
+            "shell_command_mode",
+        ):
             old_value = old_role.get(key)
             new_value = new_role.get(key)
             if old_value != new_value:
@@ -424,6 +529,18 @@ def _log_computer_config_changes(
                     key,
                     old_value,
                     new_value,
+                )
+
+        for key in ("shell_command_blocklist", "shell_command_allowlist"):
+            old_list = old_role.get(key, defaults[role][key])
+            new_list = new_role.get(key, defaults[role][key])
+            if old_list != new_list:
+                log_info(
+                    "[Computer] Config changed: local_permissions.%s.%s %s -> %s entries",
+                    role,
+                    key,
+                    len(old_list) if isinstance(old_list, list) else "invalid",
+                    len(new_list),
                 )
 
     old_sandbox = old_ps.get("sandbox", {})
@@ -564,9 +681,10 @@ def save_config(
     if errors:
         raise ValueError(f"格式校验未通过: {errors}")
 
-    if is_core:
-        _log_computer_config_changes(dict(config), post_config)
+    previous_config = dict(config) if is_core else None
     config.save_config(post_config)
+    if previous_config is not None:
+        _log_computer_config_changes(previous_config, post_config)
 
 
 class ConfigProfileService:
@@ -582,28 +700,37 @@ class ConfigProfileService:
         self.db = db
         self.runtime = runtime
 
-    def get_profile_schema(self) -> dict:
+    def get_profile_schema(self, *, redact_totp_secrets: bool = False) -> dict:
         return {
-            "config": DEFAULT_CONFIG,
+            "config": _sanitize_config_for_response(
+                DEFAULT_CONFIG,
+                redact_totp_secrets=redact_totp_secrets,
+            ),
             "metadata": ConfigMetadataI18n.convert_to_i18n_keys(CONFIG_METADATA_3),
         }
 
-    def get_system_schema(self) -> dict:
+    def get_system_schema(self, *, redact_totp_secrets: bool = False) -> dict:
         return {
-            "config": self.acm.confs["default"],
+            "config": _sanitize_config_for_response(
+                self.acm.confs["default"],
+                redact_totp_secrets=redact_totp_secrets,
+            ),
             "metadata": ConfigMetadataI18n.convert_to_i18n_keys(
                 CONFIG_METADATA_3_SYSTEM
             ),
         }
 
-    def get_system_config(self) -> dict:
+    def get_system_config(self, *, redact_totp_secrets: bool = False) -> dict:
         """Return the system configuration with the server's effective time.
+
+        Args:
+            redact_totp_secrets: Whether to also redact TOTP secret fields.
 
         Returns:
             System configuration metadata, an aware UTC timestamp, and the
             effective UTC offset in minutes.
         """
-        data = self.get_system_schema()
+        data = self.get_system_schema(redact_totp_secrets=redact_totp_secrets)
         server_utc_time = datetime.now(UTC)
         timezone_name = str(data["config"].get("timezone") or "").strip()
         if timezone_name:
@@ -655,6 +782,15 @@ class ConfigProfileService:
                 status_code=403,
             )
         profile_config = copy.deepcopy(config or DEFAULT_CONFIG)
+        if "dashboard" in profile_config:
+            if not isinstance(profile_config["dashboard"], dict):
+                raise ValueError("dashboard must be an object")
+            profile_config = _sanitize_config_for_response(
+                profile_config,
+                redact_totp_secrets=True,
+            )
+            if isinstance(profile_config["dashboard"].get("totp"), dict):
+                profile_config["dashboard"]["totp"]["enable"] = False
         if "agent" in profile_config:
             profile_config["agent"] = normalize_agent(profile_config["agent"])
         errors, profile_config = validate_config(
@@ -683,11 +819,19 @@ class ConfigProfileService:
             raise ValueError("缺少配置数据")
         return await self.create_profile(data.get("name"), data.get("config"))
 
-    def get_profile(self, config_id: str) -> dict:
+    def get_profile(
+        self,
+        config_id: str,
+        *,
+        redact_totp_secrets: bool = False,
+    ) -> dict:
         if config_id not in self.acm.confs:
             raise ValueError(f"Config file {config_id} does not exist")
         return {
-            "config": self.acm.confs[config_id],
+            "config": _sanitize_config_for_response(
+                self.acm.confs[config_id],
+                redact_totp_secrets=redact_totp_secrets,
+            ),
             "metadata": ConfigMetadataI18n.convert_to_i18n_keys(CONFIG_METADATA_3),
         }
 
@@ -696,20 +840,27 @@ class ConfigProfileService:
         *,
         config_id: str | None,
         system_config: bool,
+        redact_totp_secrets: bool = False,
     ) -> dict:
         if not config_id and not system_config:
             raise ValueError("缺少配置文件 ID")
         if system_config:
-            return self.get_system_schema()
+            return self.get_system_schema(redact_totp_secrets=redact_totp_secrets)
         if config_id is None:
             raise ValueError("abconf_id cannot be None")
-        return self.get_profile(config_id)
+        return self.get_profile(config_id, redact_totp_secrets=redact_totp_secrets)
 
-    def get_profile_from_dashboard_args(self, args) -> dict:
+    def get_profile_from_dashboard_args(
+        self,
+        args,
+        *,
+        redact_totp_secrets: bool = False,
+    ) -> dict:
         system_config = str(args.get("system_config", "0")).lower() == "1"
         return self.get_profile_from_dashboard_query(
             config_id=args.get("id"),
             system_config=system_config,
+            redact_totp_secrets=redact_totp_secrets,
         )
 
     async def update_profile(
@@ -719,20 +870,22 @@ class ConfigProfileService:
         *,
         two_factor_code: str | None = None,
         allow_admin_id_change: bool = True,
+        allow_dashboard_edit: bool = True,
     ) -> str | None:
-        """Update a config profile with explicit admin-ID permission.
+        """Update a config profile with explicit admin-ID and dashboard permissions.
 
         Args:
             config_id: Identifier of the profile to update.
             config: Complete replacement config content.
             two_factor_code: Optional TOTP code for protected dashboard changes.
             allow_admin_id_change: Whether caller may change administrator IDs.
+            allow_dashboard_edit: Whether caller may modify dashboard settings.
 
         Returns:
             Success message, optionally including a connectivity warning.
 
         Raises:
-            ApiError: If admin IDs change without permission or TOTP is invalid.
+            ApiError: If protected fields change without permission or TOTP is invalid.
             ValueError: If the profile does not exist or validation fails.
         """
         if config_id not in self.acm.confs:
@@ -743,44 +896,60 @@ class ConfigProfileService:
             for key in ("provider_sources", "provider", "platform"):
                 config[key] = default_conf.get(key, [])
 
-        current_config = self.acm.confs[config_id]
-        if (
-            not allow_admin_id_change
-            and "admins_id" in config
-            and config.get("admins_id") != current_config.get("admins_id")
-        ):
-            raise ApiError(
-                "config:edit_admin scope is required to change admins_id",
-                status_code=403,
-            )
-        protected_2fa_changed = _protected_2fa_config_changed(current_config, config)
-        if (
-            is_totp_enabled(current_config)
-            and protected_2fa_changed
-            and not await self._verify_config_2fa(current_config, two_factor_code)
-        ):
-            raise ApiError(
-                "需要 TOTP 验证",
-                status_code=401,
-                data={"totp_required": True},
-            )
-
-        if not _get_nested_value(config, ("dashboard", "totp", "enable")):
-            _set_nested_value(config, ("dashboard", "totp", "secret"), "")
-            _set_nested_value(config, ("dashboard", "totp", "recovery_code_hash"), "")
-
-        set_pending_totp_secret(None)
         from astrbot.dashboard.services.agent_config_service import AgentConfigService
 
         host = self.core_lifecycle
         async with host.agent_configs.lock:
+            latest_config = self.acm.confs[config_id]
+            if not allow_dashboard_edit and _dashboard_changed_for_api_key(
+                latest_config, config
+            ):
+                raise ApiError(
+                    "Dashboard settings cannot be modified with an API key",
+                    status_code=403,
+                )
+            _restore_preserved_dashboard_fields(
+                config,
+                latest_config,
+                allow_dashboard_edit=allow_dashboard_edit,
+            )
+            if (
+                not allow_admin_id_change
+                and "admins_id" in config
+                and config.get("admins_id") != latest_config.get("admins_id")
+            ):
+                raise ApiError(
+                    "config:edit_admin scope is required to change admins_id",
+                    status_code=403,
+                )
+            protected_2fa_changed = (
+                allow_dashboard_edit
+                and _protected_2fa_config_changed(latest_config, config)
+            )
+            if (
+                is_totp_enabled(latest_config)
+                and protected_2fa_changed
+                and not await self._verify_config_2fa(latest_config, two_factor_code)
+            ):
+                raise ApiError(
+                    "需要 TOTP 验证",
+                    status_code=401,
+                    data={"totp_required": True},
+                )
+            if allow_dashboard_edit and not _get_nested_value(
+                config, ("dashboard", "totp", "enable")
+            ):
+                _set_nested_value(config, ("dashboard", "totp", "secret"), "")
+                _set_nested_value(
+                    config, ("dashboard", "totp", "recovery_code_hash"), ""
+                )
             if config.get("agent", {}).get("runtime") in host.agent_runtimes:
                 config["agent"] = await AgentConfigService(
                     host.agent_configs, host.agent_runtimes, self.acm
                 ).validate(config["agent"])
-            save_config(
-                config, self.acm.confs[config_id], is_core=True, runtime=self.runtime
-            )
+            save_config(config, latest_config, is_core=True, runtime=self.runtime)
+        if config_id == "default" and protected_2fa_changed:
+            set_pending_totp_secret(None)
         booter = computer_client.local_booter
         if booter is not None and isinstance(booter.shell, LocalShellComponent):
             await booter.shell.shutdown_sessions(invalid_only=True)
@@ -925,15 +1094,30 @@ class ConfigDisplayService:
         self.config = core_lifecycle.astrbot_config
         self._logo_token_cache: dict[str, str] = {}
 
-    async def get_configs(self, plugin_name: str | None = None) -> dict:
+    async def get_configs(
+        self,
+        plugin_name: str | None = None,
+        *,
+        redact_totp_secrets: bool = False,
+    ) -> dict:
         if not plugin_name:
-            return await self.get_astrbot_config()
+            return await self.get_astrbot_config(
+                redact_totp_secrets=redact_totp_secrets
+            )
         return self.get_plugin_config(plugin_name)
 
-    async def get_configs_from_dashboard_args(self, args) -> dict:
-        return await self.get_configs(args.get("plugin_name", None))
+    async def get_configs_from_dashboard_args(
+        self,
+        args,
+        *,
+        redact_totp_secrets: bool = False,
+    ) -> dict:
+        return await self.get_configs(
+            args.get("plugin_name", None),
+            redact_totp_secrets=redact_totp_secrets,
+        )
 
-    async def get_astrbot_config(self) -> dict:
+    async def get_astrbot_config(self, *, redact_totp_secrets: bool = False) -> dict:
         metadata = copy.deepcopy(CONFIG_METADATA_2)
         platform_i18n = ConfigMetadataI18n.convert_to_i18n_keys(
             {
@@ -980,7 +1164,10 @@ class ConfigDisplayService:
 
         return {
             "metadata": metadata,
-            "config": self.config,
+            "config": _sanitize_config_for_response(
+                self.config,
+                redact_totp_secrets=redact_totp_secrets,
+            ),
             "platform_i18n_translations": platform_i18n_translations,
         }
 
@@ -2031,15 +2218,6 @@ class ProviderConfigService:
         if not capability:
             return None
         return self.CAPABILITY_TO_PROVIDER_TYPE.get(capability, capability)
-
-    async def _reload_providers_for_source(self, source_id: str) -> None:
-        await self._reload_providers(
-            [
-                provider
-                for provider in list(self.config.get("provider", []))
-                if provider.get("provider_source_id") == source_id
-            ]
-        )
 
     def _move_providers_to_source(
         self,

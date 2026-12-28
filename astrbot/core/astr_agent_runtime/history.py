@@ -100,11 +100,10 @@ async def save_agent_history(
     )
     if not user_aborted and (llm_response is None or llm_response.role != "assistant"):
         if writer is not None and writer.turn_id:
-            await writer.save_history(message_to_save)
+            await writer.save_history(message_to_save, token_usage=0)
             return True
         if llm_response is None and req.tool_calls_result:
-            token_usage = req.conversation.token_usage
-            await commit(message_to_save, token_usage)
+            await commit(message_to_save, 0)
             return True
         return False
 
@@ -131,10 +130,11 @@ async def save_agent_history(
         logger.debug("The LLM response is empty; not saving a record.")
         return False
 
-    token_usage = None
+    token_usage = 0
     if runner_stats:
-        token_usage = llm_response.context_token_usage
-        if token_usage is None and llm_response.usage:
+        if llm_response.context_token_usage is not None:
+            token_usage = llm_response.context_token_usage
+        elif llm_response.usage:
             token_usage = llm_response.usage.total
 
     if writer is None:

@@ -74,7 +74,7 @@ async def test_sidebar_plugin_list_excludes_chat_views(
         failed_plugin_dict={},
     )
     pages = PluginPageService(manager, config={})
-    service = PluginService(None, manager)
+    service = PluginService(None, manager, demo_mode=False)
     service.get_plugin_install_sources = AsyncMock(return_value={})
     service.resolve_plugin_logo_url = AsyncMock(return_value=None)
     service.get_plugin_installed_at = Mock(return_value=None)
