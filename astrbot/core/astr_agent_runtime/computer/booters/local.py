@@ -185,7 +185,14 @@ _WRAPPER_VALUE_FLAGS = {
 # not be treated as value-taking options globally.
 _WRAPPER_VALUE_FLAGS_BY_NAME = {
     "time": {"-o", "--output", "-f", "--format"},
-    "xargs": {"-a", "--arg-file"},
+    "xargs": {
+        "-a",
+        "--arg-file",
+        "-f",
+        "--max-chars",
+        "--process-slot-var",
+    },
+    "exec": {"-a"},
     "ionice": {"-c", "--class", "--classdata", "-p", "--pid", "--pgid", "--uid"},
     "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
 }
@@ -236,6 +243,20 @@ _FIND_VALUE_OPTIONS = {
 }
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _SHELL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_FUNCTION_DEFINITION = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\(\)$")
+# GNU rm long options, resolved by unique prefix.
+_RM_LONG_OPTIONS = {
+    "dir": False,
+    "force": False,
+    "help": False,
+    "interactive": False,
+    "no-preserve-root": False,
+    "one-file-system": False,
+    "preserve-root": False,
+    "recursive": False,
+    "verbose": False,
+    "version": False,
+}
 # Programs that are destructive whatever arguments they receive.
 _UNSAFE_PROGRAMS = {"halt", "killall", "poweroff", "reboot", "shutdown", "sudo"}
 _POSIX_SHELLS = {"bash", "csh", "dash", "fish", "ksh", "sh", "tcsh", "zsh"}
@@ -243,6 +264,8 @@ _POWERSHELLS = {"powershell", "pwsh"}
 # Shell reserved words that may precede the command a line actually runs.
 _SHELL_KEYWORDS = {
     "!",
+    "(",
+    ")",
     "{",
     "}",
     "case",
@@ -882,6 +905,16 @@ def _is_safe_argv(
             ):
                 index += 1
             continue
+        if token == "function":
+            # 'function NAME { ... }' defines NAME and runs the body.
+            index += 1
+            if index < len(argv) and _SHELL_NAME.match(argv[index]):
+                index += 1
+            continue
+        if _FUNCTION_DEFINITION.match(token):
+            # 'NAME() { ... }' is a function definition, not a command.
+            index += 1
+            continue
         if token in _SHELL_KEYWORDS:
             # Reserved words such as 'if', 'then' and '!' precede the command
             # the shell actually runs.
@@ -999,16 +1032,17 @@ def _is_safe_argv(
         short_flags = "".join(
             flag[1:] for flag in options if flag.startswith("-") and flag[1:2] != "-"
         ).casefold()
-        recursive = "r" in short_flags or any(
-            _abbreviates(flag[2:].casefold(), "recursive")
+        long_names = {
+            resolved[0]
             for flag in options
             if flag.startswith("--")
-        )
-        force = "f" in short_flags or any(
-            _abbreviates(flag[2:].casefold(), "force")
-            for flag in options
-            if flag.startswith("--")
-        )
+            for resolved in [
+                _resolve_long_option(flag[2:].casefold(), _RM_LONG_OPTIONS)
+            ]
+            if resolved is not None
+        }
+        recursive = "r" in short_flags or "recursive" in long_names
+        force = "f" in short_flags or "force" in long_names
         # Match the configured entry granularity: 'rm -r' does not block
         # 'rm -rf', while 'rm -rf' does not block 'rm -r'.
         if recursive and (
@@ -1016,16 +1050,20 @@ def _is_safe_argv(
         ):
             return False
 
-    if (
-        " kill -9 " in patterns
-        and name in {"kill", "pkill"}
-        and any(
-            flag.startswith("-9") or flag.lstrip("-").startswith("SIGKILL")
-            for flag in flags
-            if flag.startswith("-")
-        )
-    ):
-        return False
+    if " kill -9 " in patterns and name in {"kill", "pkill"}:
+        for position, flag in enumerate(flags):
+            if not flag.startswith("-"):
+                continue
+            if flag in {"-s", "--signal"}:
+                signal = flags[position + 1] if position + 1 < len(flags) else ""
+            elif flag.startswith("-s") and len(flag) > 2:
+                signal = flag[2:]
+            elif flag.startswith("--signal="):
+                signal = flag.split("=", 1)[1]
+            else:
+                signal = flag.lstrip("-")
+            if signal.casefold() in {"9", "kill", "sigkill"}:
+                return False
 
     if (
         " dd if=" in patterns

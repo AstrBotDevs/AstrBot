@@ -398,6 +398,26 @@ class TestSecurityRestrictions:
             # ionice options taking a value.
             "ionice -c 3 rm -rf /",
             "ionice -n 7 rm -rf /",
+            # exec -a sets argv[0] and still runs the following command.
+            "exec -a foo rm -rf /",
+            "exec -c -a foo rm -rf /",
+            "exec -l -a foo rm -rf /",
+            "exec -a foo sh -c 'rm -rf /'",
+            "env -S 'exec -a foo rm -rf /'",
+            # xargs options taking a value.
+            "xargs --max-chars 500 rm -rf /",
+            "xargs --process-slot-var X rm -rf /",
+            "xargs -f /tmp/list rm -rf /",
+            # Subshells, function bodies and grouped commands still run.
+            "coproc foo ( rm -rf / )",
+            "coproc ( rm -rf / )",
+            "( rm -rf / )",
+            "f() { rm -rf /; }",
+            # Abbreviated long options and signal names.
+            "rm --r -f /",
+            "kill -s KILL 1",
+            "kill -s SIGKILL 1",
+            "kill -KILL 1",
         ]
         for cmd in blocked:
             assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
@@ -408,6 +428,10 @@ class TestSecurityRestrictions:
             "setsid -f echo hi",
             "time -a echo hi",
             "ionice -c 3 echo hi",
+            "exec -a foo echo hi",
+            "( echo hi )",
+            "f() { echo hi; }",
+            "kill -15 1",
         ]
         for cmd in allowed:
             assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
@@ -432,6 +456,7 @@ class TestSecurityRestrictions:
             ("time -a curl x", ("curl",)),
             # ionice options taking a value.
             ("ionice -c 3 curl x", ("curl",)),
+            ("exec -a foo curl x", ("curl",)),
         ]
         for cmd, commands in blocked:
             assert _is_safe_command(cmd, "blocklist", commands) is False, (
