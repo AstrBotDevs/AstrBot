@@ -61,9 +61,10 @@ from .command_management import sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES, PermissionTypeFilter
+from .hook_timing import hook_timing
 from .service_contract import discover_service_names
 from .star import PluginContributor, PluginFunding, star_map, star_registry
-from .star_handler import EventType, star_handlers_registry
+from .star_handler import EventType, StarHandlerMetadata, star_handlers_registry
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
 
 try:
@@ -1354,6 +1355,66 @@ class PluginManager:
             await sp.global_put(PLUGIN_TOOL_STATE_MIGRATION_KEY, True)
         return updated_tools
 
+    async def get_event_hooks(
+        self,
+    ) -> list[tuple[StarHandlerMetadata, StarMetadata, bool]]:
+        """Read registered callbacks after any in-progress plugin reload.
+
+        Returns:
+            Handlers in dispatch order with their owner and individual switch state.
+        """
+        async with self._pm_lock:
+            # Core-only interceptors can have a dispatch identity without an installation.
+            installed = {plugin.module_path: plugin for plugin in star_registry}
+            disabled = star_handlers_registry.disabled_hooks
+            return [
+                (handler, owner, handler.handler_full_name not in disabled)
+                for handler in star_handlers_registry
+                if handler.event_type != EventType.OnCallingFuncToolEvent
+                and (owner := installed.get(handler.handler_module_path)) is not None
+                and star_map.get(handler.handler_module_path) is owner
+            ]
+
+    async def set_event_hook_enabled(self, full_name: str, enabled: bool) -> None:
+        """Persist the dispatch override under the plugin lifecycle lock.
+
+        Args:
+            full_name: Registered event handler identity.
+            enabled: Whether the callback may participate in dispatch.
+
+        Raises:
+            ValueError: If the handler is not an installed plugin callback.
+        """
+        async with self._pm_lock:
+            handler = star_handlers_registry.get_handler_by_full_name(full_name)
+            if (
+                handler is None
+                or handler.event_type == EventType.OnCallingFuncToolEvent
+                or (owner := star_map.get(handler.handler_module_path)) is None
+                or not any(plugin is owner for plugin in star_registry)
+            ):
+                raise ValueError("Unknown event hook.")
+            current = star_handlers_registry.disabled_hooks
+            updated = current - {full_name} if enabled else current | {full_name}
+            if updated == current:
+                return
+
+            # A queued preference write can outlive its caller. Keep the lock
+            # until we know whether to publish the new dispatch state.
+            write = asyncio.create_task(
+                sp.global_put("disabled_event_hooks", sorted(updated))
+            )
+            cancellation = None
+            while not write.done():
+                try:
+                    await asyncio.shield(write)
+                except asyncio.CancelledError as exc:
+                    cancellation = exc
+            write.result()
+            star_handlers_registry.disabled_hooks = updated
+            if cancellation is not None:
+                raise cancellation
+
     async def reload_failed_plugin(self, dir_name):
         """
         重新加载未注册（加载失败）的插件
@@ -1365,7 +1426,7 @@ class PluginManager:
                 - error_message (str|None): 错误信息，成功时为 None
         """
 
-        async with self._pm_lock:
+        async with self._pm_lock, star_handlers_registry.preserve_hook_timings():
             if dir_name not in self.failed_plugin_dict:
                 return False, "插件不存在于失败列表中"
 
@@ -1406,7 +1467,7 @@ class PluginManager:
                 - error_message (str|None): 错误信息，成功时为 None
 
         """
-        async with self._pm_lock:
+        async with self._pm_lock, star_handlers_registry.preserve_hook_timings():
             specified_module_path = None
             if specified_plugin_name:
                 for smd in star_registry:
@@ -2039,6 +2100,7 @@ class PluginManager:
                                 handler_plugin.plugin_id if handler_plugin else None
                             ),
                             self.context.service._lifecycle(),
+                            hook_timing(handler).measure(),
                         ):
                             await handler.handler(metadata)
                     except Exception:
@@ -2241,7 +2303,7 @@ class PluginManager:
         """
         if failed_dir_name is None and expected_plugin is None:
             asyncio.create_task(Metric.upload(et="install_star", repo=repo_url))
-        async with self._pm_lock:
+        async with self._pm_lock, star_handlers_registry.preserve_hook_timings():
             if expected_plugin is not None and (
                 not expected_plugin.name
                 or self.context.get_registered_star(expected_plugin.name)
@@ -2619,6 +2681,7 @@ class PluginManager:
                 with (
                     plugin_scope(star_map[handler.handler_module_path].plugin_id),
                     self.context.service._lifecycle(),
+                    hook_timing(handler).measure(),
                 ):
                     await handler.handler(star_metadata)
             except Exception:
@@ -2668,7 +2731,7 @@ class PluginManager:
         Raises:
             Exception: If validation, dependency installation, or loading fails.
         """
-        async with self._pm_lock:
+        async with self._pm_lock, star_handlers_registry.preserve_hook_timings():
             temp_root = Path(get_astrbot_system_tmp_path())
             temp_root.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(

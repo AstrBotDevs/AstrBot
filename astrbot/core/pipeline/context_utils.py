@@ -1,11 +1,13 @@
 import inspect
 import traceback
 import typing as T
+from contextlib import aclosing
 
 from astrbot import logger
 from astrbot.core.message.interactive_ui import ViewResult, emit_view
 from astrbot.core.message.message_event_result import CommandResult, MessageEventResult
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.star.hook_timing import hook_timing
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
 from astrbot.core.utils.plugin_scope import plugin_id_for_callback, plugin_scope
@@ -33,8 +35,6 @@ async def call_handler(
     """
     ready_to_call = None  # 一个协程或者异步生成器
 
-    trace_ = None
-
     try:
         ready_to_call = handler(event, *args, **kwargs)
     except TypeError:
@@ -48,7 +48,7 @@ async def call_handler(
 
     if inspect.isasyncgen(ready_to_call):
         _has_yielded = False
-        try:
+        async with aclosing(ready_to_call):
             async for ret in ready_to_call:
                 # 这里逐步执行异步生成器, 对于每个 yield 返回的 ret, 执行下面的代码
                 # 返回值只能是 MessageEventResult 或者 None（无返回值）
@@ -72,9 +72,6 @@ async def call_handler(
             if not _has_yielded:
                 # 如果这个异步生成器没有执行到 yield 分支
                 yield
-        except Exception as e:
-            logger.error(f"Previous Error: {trace_}")
-            raise e
     elif inspect.iscoroutine(ready_to_call):
         # 如果只是一个协程, 直接执行
         ret = await ready_to_call
@@ -148,7 +145,7 @@ async def call_event_hook(
                         handler.handler, handler.handler_module_path
                     )
                 )
-                with plugin_scope(plugin_id):
+                with plugin_scope(plugin_id), hook_timing(handler).measure():
                     await handler.handler(event, *args, **kwargs)
             except BaseException as exc:
                 logger.error(traceback.format_exc(), extra={"plugin_name": plugin_name})

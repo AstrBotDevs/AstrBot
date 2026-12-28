@@ -8,7 +8,7 @@ from astrbot.core.pipeline.process_stage.method import star_request
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.filter.regex import RegexFilter
-from astrbot.core.star.star_handler import EventType
+from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
 from astrbot.dashboard.services.plugin_service import PluginService
 
 
@@ -144,3 +144,36 @@ async def test_nested_command_details_preserve_handler_identity(monkeypatch):
     for command, child in zip(("first", "second"), group_component["subcommands"]):
         assert child["handler_full_name"] == f"test_plugin.handle_{command}"
         assert child["description"] == f"Description for {command}"
+
+
+@pytest.mark.asyncio
+async def test_closed_message_handler_counts_cleanup_without_downstream_time(monkeypatch):
+    """Include generator cleanup in the same sample when the consumer exits early."""
+    now = 0
+    monkeypatch.setattr(star_request, "perf_counter_ns", lambda: now)
+
+    async def receive(event):
+        nonlocal now
+        try:
+            now += 2_000_000
+            yield
+        finally:
+            now += 3_000_000
+
+    handler = StarHandlerMetadata(
+        EventType.AdapterMessageEvent, "plugin_receive", "receive", "plugin", receive, []
+    )
+    monkeypatch.setitem(
+        star_request.star_map,
+        "plugin",
+        SimpleNamespace(name="plugin", display_name=None, plugin_id="author/plugin"),
+    )
+    event = MagicMock()
+    event.is_stopped.return_value = False
+    event.get_extra.side_effect = {"activated_handlers": [handler]}.get
+    stream = star_request.StarRequestSubStage().process(event)
+    await anext(stream)
+    now += 100_000_000
+    await stream.aclose()
+    assert handler.timing.count == 1
+    assert handler.timing.average_ms == 5.0

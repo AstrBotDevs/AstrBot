@@ -28,7 +28,11 @@ from astrbot.core.star.plugin_service import (
     ServiceUnavailableError,
 )
 from astrbot.core.star.star import StarMetadata
-from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
+from astrbot.core.star.star_handler import (
+    EventType,
+    StarHandlerMetadata,
+    StarHandlerRegistry,
+)
 from astrbot.core.star.star_manager import (
     PluginDependencyError,
     PluginDependencyInstallError,
@@ -4075,3 +4079,70 @@ async def test_import_plugin_uses_install_import_guard_without_deadlocking_on_in
 
     assert module is sentinel_module
     assert events == ["import-1", "install", "import-2"]
+
+
+@pytest.mark.asyncio
+async def test_event_hooks_only_manage_installed_callbacks(
+    plugin_manager_pm, resource_preferences, monkeypatch
+):
+    """Switch a proxy independently without exposing Core interceptors or tools."""
+    from astrbot.core.star.hook_timing import hook_timing
+    from astrbot.dashboard.api.auth import AuthContext
+    from astrbot.dashboard.api.plugins import list_event_hooks
+    from astrbot.dashboard.services.plugin_service import PluginService
+
+    registry = StarHandlerRegistry()
+    monkeypatch.setattr(star_manager_module, "star_handlers_registry", registry)
+    plugin = StarMetadata(name="example", module_path="bridge.example")
+    plugin.runtime_kind = "sdk"
+    system = StarMetadata(name="system", module_path="internal", reserved=True)
+    monkeypatch.setattr(star_manager_module, "star_registry", [plugin])
+    for owner in (plugin, system):
+        monkeypatch.setitem(star_manager_module.star_map, owner.module_path, owner)
+
+    async def callback():
+        pass
+
+    for name, owner, event in (
+        ("first", plugin, EventType.OnLLMRequestEvent),
+        ("second", plugin, EventType.OnLLMRequestEvent),
+        ("tool", plugin, EventType.OnCallingFuncToolEvent),
+        ("intercept", system, EventType.AdapterMessageEvent),
+    ):
+        registry.append(
+            StarHandlerMetadata(
+                event,
+                f"{owner.module_path}_{name}",
+                name,
+                owner.module_path,
+                callback,
+                [],
+            )
+        )
+
+    service = PluginService(None, plugin_manager_pm, demo_mode=False)
+    first, second, tool, intercept = registry
+    hook_timing(first).record(2_000_000)
+    await service.set_event_hook_enabled(first.handler_full_name, False)
+    assert await resource_preferences.global_get("disabled_event_hooks") == [
+        first.handler_full_name
+    ]
+    assert registry.get_handlers_by_event_type(EventType.OnLLMRequestEvent) == [second]
+    for excluded in (tool, intercept):
+        with pytest.raises(ValueError, match="Unknown event hook"):
+            await plugin_manager_pm.set_event_hook_enabled(
+                excluded.handler_full_name, False
+            )
+
+    for via, expected in (("jwt", 2.0), ("api_key", None)):
+        result = await list_event_hooks(
+            AuthContext("tester", ["plugin"], via=via), service
+        )
+        rows = result["data"]
+        assert [(r["handler"], r["enabled"]) for r in rows] == [
+            ("first", False),
+            ("second", True),
+        ]
+        assert rows[0]["runtime_kind"] == "sdk"
+        assert rows[0]["average_ms"] == expected
+        assert rows[1]["average_ms"] is None

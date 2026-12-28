@@ -102,3 +102,33 @@ async def test_plugin_hook_dispatch_preserves_task_cancellation(monkeypatch):
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, 2)
+
+
+@pytest.mark.asyncio
+async def test_reload_keeps_inflight_hook_samples_on_the_matching_registration():
+    """A late completion must update the new proxy but not a different event."""
+    from dataclasses import replace
+
+    from astrbot.core.star.hook_timing import hook_timing
+
+    registry = StarHandlerRegistry()
+    original = StarHandlerMetadata(
+        EventType.OnAgentDoneEvent, "plugin_done", "done", "plugin", AsyncMock(), []
+    )
+    registry.append(original)
+    inflight = hook_timing(original)
+    async with registry.preserve_hook_timings():
+        registry.remove(original)
+        replacement = replace(original)
+        registry.append(replacement)
+        hook_timing(replacement).record(1_000_000)
+    registry.remove(original)
+    assert registry.get_handler_by_full_name(original.handler_full_name) is replacement
+    assert list(registry) == [replacement]
+    inflight.record(3_000_000)
+    assert hook_timing(replacement).average_ms == 2.0
+    async with registry.preserve_hook_timings():
+        registry.clear()
+        changed = replace(original, event_type=EventType.OnAgentBeginEvent)
+        registry.append(changed)
+    assert hook_timing(changed).count == 0

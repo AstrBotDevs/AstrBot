@@ -245,6 +245,8 @@ Manage plugins, plugin configuration, plugin sources, and marketplace data.
 | `DELETE` | `/api/v1/plugins/config-files` | — |
 | `GET` | `/api/v1/plugins/config/schema` | — |
 | `PATCH` | `/api/v1/plugins/enabled` | — |
+| `GET` | `/api/v1/plugins/event-hooks` | — |
+| `PATCH` | `/api/v1/plugins/event-hooks/{handler_id}/enabled` | — |
 | `GET` | `/api/v1/plugins/extensions/{plugin_path}` | — |
 | `POST` | `/api/v1/plugins/extensions/{plugin_path}` | — |
 | `PUT` | `/api/v1/plugins/extensions/{plugin_path}` | — |

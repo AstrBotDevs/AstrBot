@@ -43,6 +43,7 @@ from astrbot.core.platform_message_history_mgr import PlatformMessageHistoryMana
 from astrbot.core.process_restart import restart_process
 from astrbot.core.provider.manager import ProviderManager
 from astrbot.core.star.context import Context
+from astrbot.core.star.hook_timing import hook_timing
 from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
 from astrbot.core.star.star_manager import PluginManager
 from astrbot.core.storage import sp
@@ -278,6 +279,16 @@ class AstrBotCoreLifecycle:
         self.star_context.agent.register_runtime("astrbot", runtime)
         await runtime.initialize()
 
+        disabled_hooks = await sp.global_get("disabled_event_hooks", [])
+        if not isinstance(disabled_hooks, list) or not all(
+            isinstance(name, str) for name in disabled_hooks
+        ):
+            logger.warning(
+                "Ignoring malformed disabled_event_hooks: expected a list of handler names."
+            )
+            disabled_hooks = []
+        star_handlers_registry.disabled_hooks = frozenset(disabled_hooks)
+
         # Plugin imports and dashboard installs must use the same installation lock.
         self.pip_installer = PipInstaller(
             self.astrbot_config.get("pip_install_arg", ""),
@@ -413,6 +424,7 @@ class AstrBotCoreLifecycle:
                 with (
                     plugin_scope(plugin.plugin_id),
                     self.star_context.service._lifecycle(),
+                    hook_timing(handler).measure(),
                 ):
                     await handler.handler()
             except asyncio.CancelledError:
