@@ -14,7 +14,9 @@ _SPACED_SCRIPT_CHARS = "".join(
     for first, last in (
         ("\u00c0", "\u0dff"),
         ("\u10a0", "\u10ff"),
-        ("\u1e00", "\u1fff"),
+        ("\u1c80", "\u1fff"),
+        ("\u2de0", "\u2dff"),
+        ("\ua640", "\ua69f"),
     )
     for char in map(chr, range(ord(first), ord(last) + 1))
     if unicodedata.category(char)[0] in "LMN"

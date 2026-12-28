@@ -1,3 +1,4 @@
+import asyncio
 import sqlite3
 
 import pytest
@@ -138,5 +139,37 @@ async def test_document_storage_fts_rebuilds_index_of_split_words(tmp_path):
         results = await storage.search_sparse(tokenize_text(query, set()), limit=10)
         assert results is not None
         assert [result["doc_id"] for result in results] == expected
+
+    await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_document_storage_fts_rebuilds_once_for_simultaneous_searches(
+    tmp_path, monkeypatch
+):
+    storage = DocumentStorage(str(tmp_path / "doc.db"))
+    await storage.initialize()
+    storage.fts5_available = False
+    await storage.insert_document(doc_id="chunk", text="legacy", metadata={})
+    storage.fts5_available = True
+
+    rebuild = storage.rebuild_fts_index
+    rebuilds = 0
+
+    async def slow_rebuild():
+        nonlocal rebuilds
+        rebuilds += 1
+        await asyncio.sleep(0.05)
+        await rebuild()
+
+    monkeypatch.setattr(storage, "rebuild_fts_index", slow_rebuild)
+    searches = await asyncio.gather(
+        *(storage.search_sparse(["legacy"], limit=10) for _ in range(4))
+    )
+
+    assert rebuilds == 1
+    for results in searches:
+        assert results is not None
+        assert [result["doc_id"] for result in results] == ["chunk"]
 
     await storage.close()
