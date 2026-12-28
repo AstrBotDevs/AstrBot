@@ -21,9 +21,11 @@ _SPACED_SCRIPT_CHARS = "".join(
     for char in map(chr, range(ord(first), ord(last) + 1))
     if unicodedata.category(char)[0] in "LMN"
 )
+# Persian and Indic words can have a zero width (non-)joiner inside.
 _SPACED_WORD_PATTERN: Pattern[str] = re.compile(
     f"(?<![a-zA-Z0-9{_SPACED_SCRIPT_CHARS}])"
-    f"([a-zA-Z0-9]*[{_SPACED_SCRIPT_CHARS}][a-zA-Z0-9{_SPACED_SCRIPT_CHARS}]*)"
+    f"([a-zA-Z0-9]*[{_SPACED_SCRIPT_CHARS}]"
+    f"(?:[\u200c\u200d]?[a-zA-Z0-9{_SPACED_SCRIPT_CHARS}])*)"
 )
 
 

@@ -109,7 +109,11 @@ async def test_document_storage_fts_recovers_from_legacy_non_fts_table(tmp_path)
 async def test_document_storage_fts_rebuilds_index_of_split_words(tmp_path):
     db_path = tmp_path / "doc.db"
     # "Hoàn tiền" with separate accents, as in text copied from a PDF or macOS.
-    texts = {"cat": "Кот спит", "current": "Ток", "refund": "Hoa\u0300n tie\u0302\u0300n"}
+    texts = {
+        "cat": "Кот спит",
+        "current": "Ток",
+        "refund": "Hoa\u0300n tie\u0302\u0300n",
+    }
     storage = DocumentStorage(str(db_path))
     await storage.initialize()
     await storage.insert_documents_batch(
