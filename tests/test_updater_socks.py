@@ -1896,4 +1896,4 @@ def test_repo_unzip_file_handles_archives_without_explicit_root_dir_entry(
     assert not (target_dir / "src" / "obsolete.py").exists()
     assert (target_dir / "data" / "user.db").read_text(encoding="utf-8") == "user"
     assert not zip_path.exists()
-    assert not list(target_dir.glob(".astrbot-extract-*"))
+    assert not list(target_dir.glob(".ab-*"))

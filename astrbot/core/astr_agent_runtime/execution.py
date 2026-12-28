@@ -1,8 +1,7 @@
 """Drive the native loop without rendering or sending platform messages."""
 
-import asyncio
 from contextlib import aclosing
-from typing import TYPE_CHECKING
+from typing import Any
 
 from astrbot.core.agent.events import (
     ContextUsage,
@@ -15,123 +14,13 @@ from astrbot.core.agent.events import (
     UsageUpdated,
 )
 from astrbot.core.agent.output import PlainOutput
-from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.runtime import AgentTurn, TurnResult, TurnStatus
 from astrbot.core.agent_output_content import content_from_chain
-from astrbot.core.astr_agent_runtime.history import ConversationHistoryObserver
-from astrbot.core.astr_agent_runtime.runner import AgentRunner, _watch_agent_stop_signal
-from astrbot.core.provider.provider import Provider
-
-if TYPE_CHECKING:
-    from astrbot.core.agent.conversation_events import ConversationEventWriter
-    from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-    from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
-    from astrbot.core.provider.entities import ProviderRequest
-    from astrbot.core.star.context import Context
-
-
-async def create_native_runner(
-    context: "Context",
-    provider: "Provider",
-    request: "ProviderRequest",
-    config: "MainAgentBuildConfig",
-    agent_context: "AstrAgentContext",
-    *,
-    fallback_providers: list["Provider"] | None = None,
-    writer: "ConversationEventWriter | None" = None,
-) -> AgentRunner:
-    """Initialize the native loop identically for main and delegated requests.
-
-    Args:
-        context: Host provider and tool services.
-        provider: Selected model for this request.
-        request: Prepared prompt, history and authorized tools.
-        config: Effective execution settings for this session.
-        agent_context: Current permissions, event and session identity.
-        fallback_providers: Already-selected image-compatible fallbacks, if any.
-        writer: Host-owned writer for this conversation, when bound.
-
-    Returns:
-        A runner ready for the shared native execution lifecycle.
-
-    Raises:
-        ValueError: If the configured compression model is unavailable.
-    """
-    from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
-    from astrbot.core.astr_agent_runtime.main_agent import providers
-    from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
-    from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
-    from astrbot.core.utils.llm_metadata import LLM_METADATAS
-
-    def _resolve_max_context_tokens(candidate: "Provider") -> int:
-        model_info = LLM_METADATAS.get(candidate.get_model())
-        limit = model_info.get("limit") if isinstance(model_info, dict) else None
-        for value in (
-            candidate.provider_config.get("max_context_tokens"),
-            limit.get("context") if isinstance(limit, dict) else None,
-            config.fallback_max_context_tokens,
-        ):
-            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-                return value
-        return 0
-
-    max_context_tokens = _resolve_max_context_tokens(provider)
-    resolved_fallbacks = (
-        fallback_providers
-        if fallback_providers is not None
-        else providers.resolve_fallback_providers(
-            provider, context, config.fallback_provider_ids
-        )
-    )
-    fallback_context_limits: dict[str, int] = {}
-    for fb in resolved_fallbacks:
-        fb_id = str(fb.provider_config.get("id", ""))
-        if fb_id:
-            fallback_context_limits.setdefault(fb_id, _resolve_max_context_tokens(fb))
-    runner = AgentRunner()
-    read_tool = (
-        request.func_tool.get_tool("astrbot_file_read_tool")
-        if request.func_tool
-        else None
-    )
-    compression_provider = provider
-    if config.llm_compress_provider_id:
-        compression_provider = context.get_provider_by_id(
-            config.llm_compress_provider_id
-        )
-        if not isinstance(compression_provider, Provider):
-            raise ValueError(
-                f"Context compression model '{config.llm_compress_provider_id}' is unavailable."
-            )
-    context_observer = ConversationHistoryObserver(writer, request) if writer else None
-    await runner.reset(
-        provider=provider,
-        request=request,
-        run_context=ContextWrapper(
-            context=agent_context, tool_call_timeout=config.tool_call_timeout
-        ),
-        tool_executor=FunctionToolExecutor(),
-        agent_hooks=MainAgentHooks(request, context_observer=context_observer),
-        conversation_event_sink=writer.consume if writer else None,
-        streaming=config.streaming_response,
-        max_context_tokens=max_context_tokens,
-        llm_compress_instruction=config.llm_compress_instruction,
-        llm_compress_keep_recent_ratio=config.llm_compress_keep_recent_ratio,
-        llm_compress_provider=compression_provider,
-        tool_schema_mode=config.tool_schema_mode,
-        fallback_providers=resolved_fallbacks,
-        fallback_context_limits=fallback_context_limits,
-        request_max_retries=config.request_max_retries,
-        tool_result_overflow_dir=get_astrbot_system_tmp_path() if read_tool else None,
-        read_tool=read_tool,
-    )
-    if context_observer is not None:
-        context_observer.runtime_context = runner.run_context
-    return runner
 
 
 async def execute_native_loop(
-    runner: AgentRunner, turn: AgentTurn, max_steps: int
+    runner: ToolLoopAgentRunner[Any], turn: AgentTurn, max_steps: int
 ) -> TurnResult:
     """Publish native outputs while keeping loop completion inside the runtime.
 
@@ -143,8 +32,6 @@ async def execute_native_loop(
     Returns:
         Native outcome; the session commits history before publishing completion.
     """
-    event = turn.input.event
-    watcher = asyncio.create_task(_watch_agent_stop_signal(runner, event))
     seen: set[str] = set()
     active_requests: set[str] = set()
     input_tokens = output_tokens = cached_tokens = 0
@@ -206,8 +93,6 @@ async def execute_native_loop(
                         )
                     )
     finally:
-        watcher.cancel()
-        await asyncio.gather(watcher, return_exceptions=True)
         if active_requests:
             usage = usage.model_copy(update={"complete": False})
         metrics = ExecutionMetrics(

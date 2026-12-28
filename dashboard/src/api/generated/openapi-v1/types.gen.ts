@@ -3288,6 +3288,16 @@ export type RetrieveKnowledgeBaseResponse = (SuccessEnvelope);
 
 export type RetrieveKnowledgeBaseError = unknown;
 
+export type ListKnowledgeTasksData = {
+    path: {
+        kb_id: string;
+    };
+};
+
+export type ListKnowledgeTasksResponse = (SuccessEnvelope);
+
+export type ListKnowledgeTasksError = unknown;
+
 export type GetKnowledgeTaskData = {
     path: {
         task_id: string;

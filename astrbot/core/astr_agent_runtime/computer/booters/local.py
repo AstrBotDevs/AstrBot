@@ -34,6 +34,7 @@ from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
     create_process_sandbox,
 )
 from astrbot.core.astr_agent_runtime.computer.windows_job import WindowsProcessJob
+from astrbot.core.config.default import DEFAULT_SHELL_BLOCKLIST
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_root,
     get_astrbot_system_tmp_path,
@@ -44,21 +45,7 @@ from ..olayer import FileSystemComponent, PythonComponent, ShellComponent
 from .base import ComputerBooter
 from .shipyard_search_file_util import _truncate_long_lines
 
-_BLOCKED_COMMAND_PATTERNS = [
-    " rm -rf ",
-    " rm -fr ",
-    " rm -r ",
-    " mkfs",
-    " dd if=",
-    " shutdown",
-    " reboot",
-    " poweroff",
-    " halt",
-    " sudo ",
-    ":(){:|:&};:",
-    " kill -9 ",
-    " killall ",
-]
+_DEFAULT_COMMANDS = tuple(DEFAULT_SHELL_BLOCKLIST)
 _LOCAL_SANDBOX_MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 _SANDBOXED_PYTHON_RIPGREP = """
 import sys
@@ -80,9 +67,21 @@ sys.stdout.write("".join(results))
 """
 
 
-def _is_safe_command(command: str) -> bool:
+def _is_safe_command(
+    command: str, mode: str = "blocklist", commands: tuple[str, ...] = _DEFAULT_COMMANDS
+) -> bool:
+    if mode == "none":
+        return True
+    if mode == "allowlist":
+        return command in commands
+    if mode != "blocklist":
+        return False
     cmd = f" {command.strip().lower()} "
-    return not any(pat in cmd for pat in _BLOCKED_COMMAND_PATTERNS)
+    for item in commands:
+        pattern = item.lower()
+        if DEFAULT_SHELL_BLOCKLIST.get(pattern, pattern) in cmd:
+            return False
+    return True
 
 
 def _decode_bytes_with_fallback(
@@ -176,8 +175,11 @@ class LocalShellComponent(ShellComponent):
         timeout: int | None = 300,
         shell: bool = True,
         background: bool = False,
+        *,
+        command_mode: str = "blocklist",
+        commands: tuple[str, ...] = _DEFAULT_COMMANDS,
     ) -> dict[str, Any]:
-        if not _is_safe_command(command):
+        if not _is_safe_command(command, command_mode, commands):
             raise PermissionError("Blocked unsafe shell command.")
 
         def _run() -> dict[str, Any]:
@@ -205,7 +207,6 @@ class LocalShellComponent(ShellComponent):
             if background:
                 # Shell commands use PowerShell 7 if available, else Windows
                 # PowerShell 5.1, on Windows and the platform shell elsewhere.
-                # Safety relies on `_is_safe_command()`.
                 proc = subprocess.Popen(  # noqa: S602  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
                     popen_command,
                     shell=popen_shell,
@@ -217,7 +218,6 @@ class LocalShellComponent(ShellComponent):
                 return {"pid": proc.pid, "stdout": "", "stderr": "", "exit_code": None}
             # Shell commands use PowerShell 7 if available, else Windows
             # PowerShell 5.1, on Windows and the platform shell elsewhere.
-            # Safety relies on `_is_safe_command()`.
             proc = subprocess.Popen(  # noqa: S602  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
                 popen_command,
                 shell=popen_shell,
@@ -268,6 +268,8 @@ class LocalShellComponent(ShellComponent):
         creator_is_admin: bool,
         sandboxed: bool,
         permission_check: Callable[[], bool],
+        command_mode: str = "blocklist",
+        commands: tuple[str, ...] = _DEFAULT_COMMANDS,
         allow_network: bool = False,
         filesystem_scope: str = "workspace",
         readable_roots: tuple[Path, ...] = (),
@@ -287,6 +289,8 @@ class LocalShellComponent(ShellComponent):
             creator_is_admin: Whether the creator was an administrator.
             sandboxed: Whether the process is isolated from the host.
             permission_check: Check that the creation permissions still apply.
+            command_mode: Shell command filter for the requesting role.
+            commands: Entries for the active filter.
             allow_network: Whether an isolated process may access the network.
             filesystem_scope: Filesystem scope applied to an isolated process.
             readable_roots: Additional directories readable by an isolated process.
@@ -305,7 +309,7 @@ class LocalShellComponent(ShellComponent):
             RuntimeError: If the requested platform sandbox is unavailable.
             ValueError: If a timing or output limit is invalid.
         """
-        if not _is_safe_command(command):
+        if not _is_safe_command(command, command_mode, commands):
             raise PermissionError("Blocked unsafe shell command.")
         if yield_time_ms < 0 or yield_time_ms > 30_000:
             raise ValueError("`yield_time_ms` must be between 0 and 30000.")

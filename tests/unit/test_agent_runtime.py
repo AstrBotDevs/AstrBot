@@ -2,6 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -18,11 +19,17 @@ from astrbot.core.agent.runtime import (
     TurnStatus,
     get_agent_permissions,
 )
+from astrbot.core.agent_chat import bind_chat_event
+from astrbot.core.agent_service import AgentService
+from astrbot.core.platform.astr_message_event import (
+    current_message_event,
+    streaming_response_event,
+)
 
 
 class RecordingSession(AgentSession):
     def __init__(self):
-        super().__init__("conversation", "test:FriendMessage:alice")
+        super().__init__("conversation", runtime_name="recording")
         self.entered = asyncio.Queue()
         self.release = asyncio.Event()
         self.saved = []
@@ -39,12 +46,11 @@ class RecordingSession(AgentSession):
 
 
 def make_input(text="hello", *, sender="alice", role=AgentRole.MEMBER):
-    event = SimpleNamespace(
-        unified_msg_origin="test:FriendMessage:alice",
-        get_sender_id=lambda: sender,
-        plugins_name=None,
+    return AgentInput(
+        permissions=AgentPermissions(role),
+        content=[PlainInput(text=text)],
+        sender_id=sender,
     )
-    return AgentInput(event, AgentPermissions(role), [PlainInput(text=text)])
 
 
 @pytest.mark.asyncio
@@ -149,6 +155,28 @@ async def test_idle_admission_exempts_next_runnable_turn_after_cancel_request():
 
 
 @pytest.mark.asyncio
+async def test_cancellation_before_runtime_entry_prevents_side_effects():
+    """A cancellation between scheduling the runtime and entering it wins."""
+    session = RecordingSession()
+    session.release.set()
+    try:
+        turn = await session.run_turn(make_input())
+        # Queue cancellation behind the dispatcher but ahead of its child task.
+        await asyncio.create_task(turn.cancel())
+        assert session.entered.empty()
+        assert (await turn.result()).status == TurnStatus.CANCELLED
+        assert [event.type async for event in turn.events()] == [
+            "turn.started",
+            "turn.finished",
+        ]
+        next_turn = await session.run_turn(make_input("next"))
+        assert (await next_turn.result()).text == "next"
+        assert session.saved == [next_turn.id]
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
 async def test_async_cancel_hook_prevents_queued_turn_from_running_after_slot_release():
     cancel_entered = asyncio.Event()
     cancel_release = asyncio.Event()
@@ -198,24 +226,53 @@ async def test_close_cancels_active_and_queued_turns_without_deleting_history():
 @pytest.mark.asyncio
 async def test_steering_allows_other_senders_within_session_permissions():
     session = RecordingSession()
-    turn = await session.run_turn(make_input())
-    await session.entered.get()
-    session.steer_turn = lambda target, input: (
-        asyncio.get_running_loop().create_future()
+    event = SimpleNamespace(
+        unified_msg_origin="test:GroupMessage:room",
+        get_sender_id=lambda: "alice",
+        plugins_name=None,
     )
-    assert turn.steer(make_input(role=AgentRole.ADMIN)) is None
-    other_session = make_input(sender="bob")
-    other_session.event.unified_msg_origin = "test:GroupMessage:other"
-    assert turn.steer(other_session) is None
-    other_plugins = make_input(sender="bob")
-    other_plugins.event.plugins_name = ["other_plugin"]
-    assert turn.steer(other_plugins) is None
-    receipt = turn.steer(make_input(sender="bob"))
+    service = AgentService(context=None, runtimes={})
+    turn = await service.start_chat_turn(
+        session, make_input(), event, admit=AsyncMock(return_value=True)
+    )
+    await session.entered.get()
+
+    def handle_steering(target, input):
+        assert target is turn and input.sender_id == "bob"
+        assert current_message_event.get() is None
+        assert streaming_response_event.get() is None
+        return InputReceipt()
+
+    session.steer_turn = handle_steering
+    chat = service.chat_for(turn)
+    assert chat is not None and not hasattr(turn, "host")
+    assert turn.steer(make_input()) is None
+    assert chat.steer(make_input(), event, send_to_user=False) is None
+    assert chat.steer(make_input(role=AgentRole.ADMIN), event) is None
+    other = SimpleNamespace(
+        unified_msg_origin="test:GroupMessage:other",
+        get_sender_id=lambda: "bob",
+        plugins_name=None,
+    )
+    assert chat.steer(make_input(sender="bob"), other) is None
+    other.unified_msg_origin = event.unified_msg_origin
+    other.plugins_name = ["other_plugin"]
+    assert chat.steer(make_input(sender="bob"), other) is None
+    other.plugins_name = None
+    token = streaming_response_event.set(other)
+    try:
+        with bind_chat_event(other):
+            receipt = chat.steer(make_input(sender="bob"), other)
+            assert current_message_event.get() is other
+            assert streaming_response_event.get() is other
+    finally:
+        streaming_response_event.reset(token)
     assert receipt is not None
-    receipt.set_result(False)
+    receipt.resolve(False)
     session.release.set()
     await turn.result()
-    assert turn.steer(make_input()) is None
+    assert service.chat_for(turn) is None
+    assert chat.steer(make_input(), event) is None
     await session.close()
 
 

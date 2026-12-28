@@ -254,7 +254,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, onMounted } from 'vue'
-import { knowledgeApi, providerApi } from '@/api/v1'
+import { knowledgeApi, providerApi, type OpenConfig } from '@/api/v1'
 import { useI18n, useModuleI18n } from '@/i18n/composables'
 
 const { tm: t } = useModuleI18n('features/knowledge-base/detail')
@@ -264,7 +264,9 @@ const props = defineProps<{
   kb: any
 }>()
 
-const emit = defineEmits(['updated'])
+const emit = defineEmits<{
+  (event: 'updated', saved: OpenConfig): void
+}>()
 
 const validRetrievalCount = (field: 'top_k_dense' | 'top_k_sparse') => (value: number | string) =>
   !(field in changes.value) || (Number.isInteger(Number(value)) && Number(value) > 0) || t('settings.positiveCount')
@@ -419,7 +421,8 @@ const saveSettings = async () => {
     const response = await knowledgeApi.update(props.kb.kb_id, payload)
 
     if (response.data.status === 'ok') {
-      emit('updated')
+      saveError.value = ''
+      emit('updated', response.data.data)
     } else {
       saveError.value = response.data.message || t('settings.saveFailed')
     }

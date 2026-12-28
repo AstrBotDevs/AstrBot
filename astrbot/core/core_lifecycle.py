@@ -270,12 +270,11 @@ class AstrBotCoreLifecycle:
             raise
 
     async def _initialize_plugins_and_platforms(self) -> None:
-        self.subagents = SubAgentService(SubAgentStore(self.db), self.agent_runtimes)
-        runtime = AstrAgentRuntime(
-            self.star_context,
-            agent_configs=self.agent_configs,
-            subagents=self.subagents,
+        self.subagents = SubAgentService(
+            SubAgentStore(self.db), self.agent_runtimes, self.agent_configs
         )
+        self.star_context.agent.subagents = self.subagents
+        runtime = AstrAgentRuntime(self.star_context)
         self.star_context.agent.register_runtime("astrbot", runtime)
         await runtime.initialize()
 

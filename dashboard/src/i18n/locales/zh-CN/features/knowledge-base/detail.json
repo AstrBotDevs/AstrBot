@@ -47,7 +47,24 @@
     "uploadSuccess": "文档上传成功",
     "uploadFailed": "文档上传失败",
     "deleteSuccess": "文档删除成功",
-    "deleteFailed": "文档删除失败"
+    "deleteFailed": "文档删除失败",
+    "searchPlaceholder": "搜索文档...",
+    "uploadStarted": "正在后台上传 {count} 个文件...",
+    "urlUploadStarted": "正在从 URL 后台提取内容...",
+    "uploadBatchSuccess": "成功上传 {count} 个文档",
+    "uploadBatchPartial": "上传完成：{success} 个成功，{failed} 个失败",
+    "uploadFailedWithReason": "上传失败：{error}",
+    "unknownError": "未知错误",
+    "loadFailed": "加载文档列表失败",
+    "stages": {
+      "waiting": "等待中...",
+      "extracting": "提取内容...",
+      "cleaning": "清洗内容...",
+      "parsing": "解析文档...",
+      "importing": "导入文档...",
+      "chunking": "文本分块...",
+      "embedding": "生成向量..."
+    }
   },
   "upload": {
     "title": "上传文档",
