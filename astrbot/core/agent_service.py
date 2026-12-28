@@ -39,9 +39,10 @@ from astrbot.core.agent_input import prepare_agent_input
 from astrbot.core.agent_output import deliver_agent_turn
 from astrbot.core.log import log_context
 from astrbot.core.message import components as Comp
-from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent, ContinuationOwner
 from astrbot.core.platform.astr_message_event import (
     AstrMessageEvent,
+    _continuation_owner,
     current_message_event,
     event_context,
 )
@@ -53,6 +54,7 @@ from astrbot.core.utils.trace import trace_execution
 if TYPE_CHECKING:
     from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
     from astrbot.core.star.context import Context
+    from astrbot.core.star.star import StarMetadata
 
 
 @dataclass(frozen=True, slots=True)
@@ -585,6 +587,80 @@ class AgentService:
                 return await self._open_session(
                     runtime_name, session_id=session_id, options=options, umo=umo
                 )
+
+    async def _schedule_continuation(
+        self, plugin: StarMetadata, origin: AstrMessageEvent, user_prompt: str
+    ) -> bool:
+        """Queue a follow-up from a live plugin callback on the same chat.
+
+        Args:
+            plugin: Registration resolved by the host dispatching the callback.
+            origin: Source of the caller identity and delivery permissions.
+            user_prompt: Input for the next main-agent turn.
+
+        Returns:
+            Whether the request was queued. Observers and stopped turns return False.
+
+        Raises:
+            RuntimeError: If the plugin, event, or configured runtime is unavailable.
+            ValueError: If the prompt, adapter, or conversation is invalid.
+        """
+        from astrbot.core.agent_wakeup import _queue_agent_wakeup
+        from astrbot.core.astr_agent_runtime.hooks import current_callback_context
+        from astrbot.core.utils.plugin_scope import current_plugin_id
+
+        owner = origin._continuation_owner or _continuation_owner.get()
+        caller = current_plugin_id.get()
+        if (owner is not None and owner.plugin is not plugin) or (
+            caller is not None and caller != plugin.plugin_id
+        ):
+            return False
+        owner = owner or ContinuationOwner(plugin, plugin.star_cls)
+        if not owner.active:
+            raise RuntimeError("Continuation requires an active plugin instance")
+        if not origin._execution_active:
+            raise RuntimeError("Continuation requires an active message event")
+        stop_signal = active_event_registry.get_background_stop_signal(origin)
+        if stop_signal.is_set():
+            return False
+        if not user_prompt.strip():
+            raise ValueError("Continuation requires a non-empty prompt")
+
+        callback = current_callback_context.get()
+        target = origin.agent_session if isinstance(origin, AgentWakeupEvent) else None
+        delegated = False
+        if callback is not None and callback.event is origin:
+            # A worker has its own history and a copy of its parent's request.
+            # Neither is the main conversation selected for this new turn.
+            delegated = getattr(callback, "is_subagent", False)
+            target = None if delegated else callback.agent_session
+        umo = origin.unified_msg_origin
+        if target is None:
+            config = self.context.get_config(umo=umo).get("agent", {})
+            session = await self.open_chat_session(
+                umo,
+                config.get("runtime", "astrbot"),
+                event=None if delegated else origin,
+                options={"config": deepcopy(config.get("config", {}))},
+            )
+            target = AgentSessionRef(session.runtime_name, session.id)
+        if stop_signal.is_set() or not owner.active:
+            return False
+        if not origin._execution_active:
+            raise RuntimeError("Continuation requires an active message event")
+
+        await _queue_agent_wakeup(
+            self.context,
+            umo=umo,
+            user_prompt=user_prompt,
+            source="plugin",
+            source_id=plugin.name,
+            role=AgentPermissions.from_event(origin).role.value,
+            agent_session=target,
+            source_event=origin,
+            continuation_owner=owner,
+        )
+        return True
 
     def _make_event(
         self,

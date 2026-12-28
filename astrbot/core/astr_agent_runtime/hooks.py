@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import aclosing, contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from mcp.types import CallToolResult
@@ -23,6 +24,11 @@ if TYPE_CHECKING:
     from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
     from astrbot.core.provider.entities import LLMResponse, ProviderRequest
     from astrbot.core.star.context import Context
+
+
+current_callback_context: ContextVar[AstrAgentContext | None] = ContextVar(
+    "current_callback_context", default=None
+)
 
 
 class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
@@ -184,10 +190,12 @@ class ChatCallbacks(BaseAgentRunHooks[None], BaseFunctionToolExecutor[None]):
         # An external runtime starts in a clean context. Restore message overrides
         # only for the callback and keep the runtime's own context intact.
         token = current_message_config.set(self._message_config)
+        callback_token = current_callback_context.set(host.context)
         try:
             with bind_chat_event(host.context.event):
                 yield host
         finally:
+            current_callback_context.reset(callback_token)
             current_message_config.reset(token)
             # Hooks can replace the message list as well as mutate it in place.
             state.messages = host.messages

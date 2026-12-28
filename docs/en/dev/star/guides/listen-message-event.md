@@ -475,6 +475,13 @@ async def on_agent_done(
 
 > Use `event.send()` to send messages here; `yield` is not supported. Stopping the event does not skip the remaining cleanup handlers.
 
+#### Schedule a main-agent continuation
+
+An in-process `Star` plugin can call `await self.schedule_continuation(prompt)` in a command or hook while the message is active. The configured runtime must provide a chat session. The request goes to the main conversation selected at submission, even when a delegated agent makes the request.
+
+- `True` means the request entered the queue. AstrBot runs continuations for the same conversation in order and skips pending requests if the plugin is disabled, unloaded, replaced, or excluded by the session configuration.
+- `False` means the source turn was stopped or another plugin owns the continuation. Other plugins still receive hooks, but only the owner can request the next turn. Direct calls to `wake_main_agent` in a managed turn raise `PermissionError`.
+
 #### Before Sending Message
 
 Before sending a message, the `on_decorating_result` hook is triggered.

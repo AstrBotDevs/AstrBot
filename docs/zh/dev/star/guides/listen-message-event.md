@@ -475,6 +475,13 @@ async def on_agent_done(
 
 > 此处发送消息请使用 `event.send()`，不支持 `yield`。停止事件不会跳过后续清理处理函数。
 
+#### 申请主 Agent 续行
+
+进程内的 `Star` 插件可以在处理当前消息的命令或钩子中调用 `await self.schedule_continuation(prompt)`。配置的运行时需要支持聊天会话。即使在子 Agent 中调用，续行也会回到提交时选中的主 Agent 对话。
+
+- 返回 `True` 表示请求已入队。同一对话的续行按入队顺序执行。执行前如果插件被禁用、卸载、替换，或被会话配置排除，宿主会跳过该请求。
+- 返回 `False` 表示来源轮次已停止，或本次续行由其他插件发起。其他插件仍能收到钩子，只有发起插件可以继续申请下一轮。在受管续行中直接调用 `wake_main_agent` 会抛出 `PermissionError`。
+
 #### 发送消息前
 
 在发送消息前，会触发 `on_decorating_result` 钩子。

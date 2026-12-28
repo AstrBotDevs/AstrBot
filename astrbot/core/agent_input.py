@@ -513,6 +513,16 @@ async def admit_agent_input(
         return False
     enabled = current_config.get("plugin_set", ["*"])
     disabled = current_config.get("disabled_plugins", [])
+    if isinstance(event, AgentWakeupEvent) and (owner := event._continuation_owner):
+        metadata = owner.plugin
+        if not owner.active or (
+            not metadata.reserved
+            and (
+                metadata.name in disabled
+                or ("*" not in enabled and metadata.name not in enabled)
+            )
+        ):
+            return False
     if disabled:
         from astrbot.core.star.star import star_registry
 
