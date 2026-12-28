@@ -349,9 +349,7 @@ def _image(**overrides) -> DecisionMedia:
         ([_image(uri=None, data="")], "non-empty base64"),
         ([_image(uri=None, data="data:image/png;base64,iVBORw0KGgo=")], "raw base64"),
         ([_image(uri=None, data="DATA:image/png;base64,iVBORw0KGgo=")], "raw base64"),
-        ([_image(uri="file:///tmp/a.png")], "HTTP"),
-        ([_image(uri="https://")], "HTTP"),
-        ([_image(uri="HTTPS://x.test/a.png")], "HTTP"),
+        ([_image(uri="")], "non-empty"),
     ],
 )
 async def test_rejects_decision_input_the_api_cannot_express(content, message):
@@ -441,7 +439,6 @@ async def test_question_instructions_accept_text_and_images():
         DecisionChoiceQuestion("Pick", {"only": "One"}),
         DecisionScoreQuestion("Rate", ["one"]),
         DecisionScoreQuestion("Rate", ["low", " "]),
-        DecisionScoreQuestion("Rate", [str(index) for index in range(11)]),
         DecisionBooleanQuestion(DecisionInput(content=["  ", ""])),
     ],
 )
@@ -557,18 +554,6 @@ def _score(**overrides) -> dict:
             [
                 _score(
                     probabilities=[
-                        {"value": 0, "label": "low", "probability": 0.6},
-                        {"value": 1, "label": "1", "probability": 0.4},
-                    ]
-                )
-            ],
-            "invalid score",
-        ),
-        (
-            _SCORE_QUESTION,
-            [
-                _score(
-                    probabilities=[
                         {"value": 0, "label": "0", "probability": 0.6},
                         {"value": 2, "label": "2", "probability": 0.4},
                     ]
@@ -585,6 +570,35 @@ async def test_rejects_answers_that_violate_the_contract(question, answers, mess
             await provider.ask({"a": question})
     finally:
         await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_score_accepts_remote_label_mismatch_and_non_expectation_score():
+    provider = _provider(
+        lambda request: httpx.Response(
+            200,
+            json=_decision(
+                _score(
+                    score=1.0,
+                    probabilities=[
+                        {"value": 0, "label": "low", "probability": 0.6},
+                        {"value": 1, "probability": 0.4},
+                    ],
+                )
+            ),
+        )
+    )
+    try:
+        answers = await provider.ask({"a": _SCORE_QUESTION})
+    finally:
+        await provider.terminate()
+
+    assert answers["a"] == DecisionScoreAnswer(
+        score=1.0,
+        legend={"0": "low", "1": "high"},
+        probabilities={"0": 0.6, "1": 0.4},
+        confidence=0.7,
+    )
 
 
 @pytest.mark.asyncio
@@ -777,7 +791,6 @@ async def test_provider_manager_create_update_reload_and_connection_test():
     "questions",
     [
         {},
-        {f"h{index}": DecisionBooleanQuestion("Ok?") for index in range(401)},
         {"a": object()},
     ],
 )

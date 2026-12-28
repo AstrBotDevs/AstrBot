@@ -409,17 +409,17 @@ async def test_concurrency_queue_inflight_timeout_and_cancellation() -> None:
 @pytest.mark.parametrize(
     ("raw_probabilities", "accepted"),
     [
-        ({"0": 0.1, "1": 0.2, "2": 0.3, "3": 0.399998}, True),
-        ({"0": 0.1, "1": 0.2, "2": 0.3, "3": 0.400002}, True),
-        ({"0": 0.1, "1": 0.2, "2": 0.3, "3": 0.4009}, True),
-        ({"0": 0.1, "1": 0.2, "2": 0.3, "3": 0.4011}, False),
+        ({"0": 0.1, "1": 0.2}, True),
+        ({"0": 0.1, "1": 0.2, "2": 0.3, "3": 0.9}, True),
         ({"0": 0.1, "1": 0.2, "2": 0.3, "3": True}, False),
         ({"0": 0.1, "1": 0.2, "2": 0.3, "3": -0.1}, False),
+        ({"0": 0.1, "1": 1.1}, False),
+        ({"0": 0.1, "1": float("nan")}, False),
         ({"0": 1.0}, False),
         ({"0": 0.5, "other": 0.5}, False),
     ],
 )
-def test_validate_probability_map_bounds_and_tolerance(
+def test_validate_probability_map_keys_and_bounds(
     raw_probabilities: dict[str, object],
     accepted: bool,
 ) -> None:
@@ -467,36 +467,37 @@ def test_answer_builders_enforce_boolean_and_choice_contracts() -> None:
 
 
 @pytest.mark.parametrize(
-    ("distribution", "score", "accepted"),
+    ("distribution", "score", "confidence", "accepted"),
     [
-        ([0.0, 0.0, 1.0], 0.0, False),
-        ([1.0, 0.0, 0.0], 2.0, False),
-        ([0.2, 0.3, 0.5], 1.3, True),
-        ([0.3333, 0.3333, 0.3333], 1.0, True),
-        ([0.0, 0.0, 0.9999], 2.0, True),
-        ([0.2, 0.3, 0.5], 1.3019, True),
-        ([0.2, 0.3, 0.5], 1.3021, False),
-        ([0.5, 0.5], 0.5009, True),
-        ([0.5, 0.5], 0.5011, False),
-        ([0.1] * 10, 4.5089, True),
-        ([0.1] * 10, 4.5091, False),
-        ([0.75] + [0.0] * 253 + [0.25], 0.2505 * 254, True),
-        ([0.75] + [0.0] * 253 + [0.25], 0.252 * 254, False),
-        ([0.5, 0.5], 10**400, False),
-        ([0.5, 0.5], 1.5, False),
-        ([0.5, 0.5], "0.5", False),
+        ([0.0, 0.0, 1.0], 0.0, 0.75, True),
+        ([0.33, 0.67], 0.666, 0.75, True),
+        ([0.2, 0.3, 0.5], 1.3, 0.75, True),
+        ([0.5, 0.5], -0.01, 0.75, False),
+        ([0.5, 0.5], 1.5, 0.75, False),
+        ([0.5, 0.5], 10**400, 0.75, False),
+        ([0.5, 0.5], float("nan"), 0.75, False),
+        ([0.5, 0.5], float("inf"), 0.75, False),
+        ([0.5, 0.5], True, 0.75, False),
+        ([0.5, 0.5], "0.5", 0.75, False),
+        ([0.5, 0.5], 0.5, 1.1, False),
+        ([0.5, 0.5], 0.5, float("nan"), False),
     ],
 )
-def test_build_score_answer_scales_tolerance_with_level_count(
+def test_build_score_answer_validates_bounds_without_expectation_check(
     distribution: list[float],
     score: object,
+    confidence: object,
     accepted: bool,
 ) -> None:
     legend = {str(i): f"Level {i}" for i in range(len(distribution))}
     probabilities = {str(i): p for i, p in enumerate(distribution)}
     validated = validate_probability_map(probabilities, set(legend))
-    result = build_score_answer(score, 0.75, legend, validated)
+    result = build_score_answer(score, confidence, legend, validated)
     assert (isinstance(result, DecisionScoreAnswer)) is accepted
+
+
+def test_build_score_answer_rejects_missing_probabilities() -> None:
+    assert build_score_answer(0.5, 0.75, {"0": "Low", "1": "High"}, None) is None
 
 
 def test_validate_config_accepts_single_key_for_any_decision_provider_type() -> None:

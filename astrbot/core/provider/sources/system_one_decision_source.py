@@ -28,7 +28,6 @@ from .decision_common import (
 _DEFAULT_MODEL = "jev-latest"
 _DEFAULT_TIMEOUT = 2.0
 _DEFAULT_TOTAL_TIMEOUT = 5.0
-_MAX_SCORE_LEVELS = 10
 
 
 @register_provider_adapter(
@@ -110,11 +109,7 @@ class SystemOneDecisionProvider(HttpDecisionProvider):
                     expected_keys=frozenset(criteria),
                 )
             elif isinstance(question, DecisionScoreQuestion):
-                levels, legend = validate_score_criteria(
-                    head,
-                    question.criteria,
-                    max_levels=_MAX_SCORE_LEVELS,
-                )
+                levels, legend = validate_score_criteria(head, question.criteria)
                 payload_questions[head] = {
                     "type": "score",
                     "instructions": instructions,
@@ -171,14 +166,9 @@ class SystemOneDecisionProvider(HttpDecisionProvider):
                     f"System One decision endpoint returned no answer for {head}"
                 )
             if spec.kind == "score" and spec.legend is not None:
-                raw_legend = raw_answer.get("legend")
-                probabilities = (
-                    validate_probability_map(
-                        raw_answer.get("probabilities"),
-                        spec.legend.keys(),
-                    )
-                    if isinstance(raw_legend, Mapping) and raw_legend == spec.legend
-                    else None
+                probabilities = validate_probability_map(
+                    raw_answer.get("probabilities"),
+                    spec.legend.keys(),
                 )
                 answers[head] = self._require_score(
                     raw_answer.get("score"),

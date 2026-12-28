@@ -31,12 +31,8 @@ from .decision_common import (
 )
 
 _DEFAULT_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
-_MAX_QUESTIONS = 1000
-_MAX_SCORE_LEVELS = 255
 _MAX_INLINE_MEDIA_BYTES = 100_000_000
 _MAX_INLINE_PDF_BYTES = 50_000_000
-_MEDIA_TYPES = ("image", "audio", "video", "document")
-_MEDIA_RESOLUTIONS = ("low", "medium", "high", "ultra_high")
 _SAFETY_ERROR_CODES = (
     "safety",
     "prohibited_content",
@@ -83,15 +79,17 @@ def _build_input(state: DecisionState | None) -> str | list[dict[str, object]]:
         if not isinstance(part, DecisionMedia):
             raise ValueError("DecisionInput requires text or DecisionMedia")
         if (
-            part.type not in _MEDIA_TYPES
+            not isinstance(part.type, str)
+            or not part.type.strip()
             or not isinstance(part.mime_type, str)
             or not part.mime_type.strip()
         ):
-            raise ValueError("Unsupported Gemini decision media type or MIME type")
+            raise ValueError("DecisionMedia requires non-empty type and MIME type")
         if (part.data is None) == (part.uri is None):
             raise ValueError("DecisionMedia requires exactly one of data or uri")
+        media_type = part.type.strip()
         block: dict[str, object] = {
-            "type": part.type,
+            "type": media_type,
             "mime_type": part.mime_type.strip(),
         }
         if part.data is not None:
@@ -104,30 +102,18 @@ def _build_input(state: DecisionState | None) -> str | list[dict[str, object]]:
                 - (2 if part.data.endswith("==") else int(part.data.endswith("="))),
             )
             inline_bytes += media_bytes
-            if part.type == "document" and media_bytes > _MAX_INLINE_PDF_BYTES:
+            if media_type == "document" and media_bytes > _MAX_INLINE_PDF_BYTES:
                 raise ValueError("Gemini inline PDF exceeds 50 MB")
             if inline_bytes > _MAX_INLINE_MEDIA_BYTES:
                 raise ValueError("Gemini inline media exceeds 100 MB per request")
             block["data"] = part.data
         else:
-            if not isinstance(part.uri, str) or not part.uri:
-                raise ValueError("DecisionMedia uri must be a non-empty HTTPS URI")
-            try:
-                uri = httpx.URL(part.uri)
-            except httpx.InvalidURL:
-                raise ValueError(
-                    "DecisionMedia uri must be a valid HTTPS URI"
-                ) from None
-            if uri.scheme != "https" or not uri.host:
-                raise ValueError("Gemini decision media requires an HTTPS URI")
+            if not isinstance(part.uri, str) or not part.uri.strip():
+                raise ValueError("DecisionMedia uri must be a non-empty string")
             block["uri"] = part.uri
         if part.resolution is not None:
-            if (
-                part.type == "audio"
-                or part.resolution not in _MEDIA_RESOLUTIONS
-                or (part.resolution == "ultra_high" and part.type != "image")
-            ):
-                raise ValueError("Unsupported Gemini decision media resolution")
+            if not isinstance(part.resolution, str) or not part.resolution.strip():
+                raise ValueError("DecisionMedia resolution must be a non-empty string")
             block["resolution"] = part.resolution
         content.append(block)
     return content
@@ -168,8 +154,8 @@ class GeminiDecisionProvider(HttpDecisionProvider):
         questions: Mapping[str, DecisionQuestion],
         state: DecisionState | None,
     ) -> tuple[bytes, dict[str, DecisionQuestionSpec]]:
-        if not 1 <= len(questions) <= _MAX_QUESTIONS:
-            raise ValueError("Gemini decision requests require 1 to 1000 questions")
+        if not questions:
+            raise ValueError("questions must not be empty")
 
         # Generated names keep caller identifiers independent of wire constraints.
         specs: dict[str, DecisionQuestionSpec] = {}
@@ -188,10 +174,10 @@ class GeminiDecisionProvider(HttpDecisionProvider):
             if isinstance(question, DecisionChoiceQuestion):
                 if (
                     not isinstance(question.criteria, Mapping)
-                    or not 2 <= len(question.criteria) <= 255
+                    or len(question.criteria) < 2
                 ):
                     raise ValueError(
-                        f"question {head} requires 2 to 255 criteria entries"
+                        f"question {head} requires at least two criteria entries"
                     )
                 criteria: dict[str, str] = {}
                 for option_id, description in question.criteria.items():
@@ -209,11 +195,7 @@ class GeminiDecisionProvider(HttpDecisionProvider):
                     expected_keys=frozenset(criteria),
                 )
             elif isinstance(question, DecisionScoreQuestion):
-                levels, legend = validate_score_criteria(
-                    head,
-                    question.criteria,
-                    max_levels=_MAX_SCORE_LEVELS,
-                )
+                levels, legend = validate_score_criteria(head, question.criteria)
                 payload.update(type="score", criteria=levels)
                 specs[name] = DecisionQuestionSpec(
                     head=head,
@@ -297,15 +279,12 @@ class GeminiDecisionProvider(HttpDecisionProvider):
                     probabilities,
                 )
             elif spec.legend is not None:
-                raw_legend = raw_answer.get("legend")
                 probabilities = (
                     validate_probability_map(
                         raw_answer.get("probabilities"),
                         spec.legend.keys(),
                     )
                     if raw_answer.get("type") == "score"
-                    and isinstance(raw_legend, Mapping)
-                    and raw_legend == spec.legend
                     else None
                 )
                 answers[spec.head] = self._require_score(

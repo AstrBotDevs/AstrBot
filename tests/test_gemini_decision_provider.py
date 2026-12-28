@@ -227,12 +227,10 @@ async def test_invalid_state_never_sends_a_request(provider_factory, state):
         DecisionBooleanQuestion(" "),
         DecisionChoiceQuestion("Pick", ["a", "b"]),
         DecisionChoiceQuestion("Pick", {"a": "one"}),
-        DecisionChoiceQuestion("Pick", {str(i): "" for i in range(256)}),
         DecisionChoiceQuestion("Pick", {"": "", "b": ""}),
         DecisionChoiceQuestion("Pick", {"a": None, "b": ""}),
         DecisionScoreQuestion("Rate", ["one"]),
         DecisionScoreQuestion("Rate", ["low", " "]),
-        DecisionScoreQuestion("Rate", [str(i) for i in range(256)]),
     ],
 )
 async def test_invalid_questions_never_send_a_request(provider_factory, question):
@@ -244,25 +242,12 @@ async def test_invalid_questions_never_send_a_request(provider_factory, question
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("count", [0, 1, 1000, 1001])
-async def test_question_count_boundaries(provider_factory, count):
-    def handler(request):
-        payload = json.loads(request.content)
-        assert len(payload["questions"]) == count
-        return httpx.Response(
-            200, json={"answers": dict.fromkeys(payload["questions"], BOOL_ANSWER)}
-        )
-
-    transport = MagicMock(side_effect=handler)
+async def test_empty_questions_rejected_before_request(provider_factory):
+    transport = MagicMock(side_effect=AssertionError("No request expected"))
     provider = provider_factory(transport)
-    questions = dict.fromkeys((str(i) for i in range(count)), BOOLEAN)
-    if 1 <= count <= 1000:
-        assert set(await provider.ask(questions)) == set(questions)
-        transport.assert_called_once()
-    else:
-        with pytest.raises(ValueError):
-            await provider.ask(questions)
-        transport.assert_not_called()
+    with pytest.raises(ValueError, match="must not be empty"):
+        await provider.ask({})
+    transport.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -336,7 +321,6 @@ async def test_other_bad_requests_remain_http_errors(
     ("question", "answer", "changes"),
     [
         (BOOLEAN, BOOL_ANSWER, {"type": "predicate"}),
-        (SCORE, SCORE_ANSWER, {"legend": {"0": "Wrong", "1": "Degraded", "2": "Down"}}),
         (SCORE, SCORE_ANSWER, {"probabilities": {"1": 0.5, "2": 0.5}}),
     ],
 )
@@ -524,6 +508,20 @@ async def test_template_config_save_manager_reload_and_test(monkeypatch):
                 "resolution": "low",
             },
         ),
+        (
+            DecisionMedia(
+                "video",
+                "video/mp4",
+                uri="http://internal.test/v.mp4",
+                resolution="ultra_high",
+            ),
+            {
+                "type": "video",
+                "mime_type": "video/mp4",
+                "uri": "http://internal.test/v.mp4",
+                "resolution": "ultra_high",
+            },
+        ),
     ],
 )
 async def test_explicit_media_preserves_wire_blocks_and_order(
@@ -578,52 +576,22 @@ async def test_explicit_media_preserves_wire_blocks_and_order(
             "non-empty base64",
         ),
         (
-            DecisionInput(
-                [DecisionMedia("image", "image/png", uri="http://example.com/a.png")]
-            ),
-            "requires an HTTPS URI",
+            DecisionInput([DecisionMedia("image", "image/png", uri="")]),
+            "non-empty",
         ),
         (
-            DecisionInput(
-                [
-                    DecisionMedia(
-                        "image",
-                        "image/png",
-                        uri="https://example.com:bad/private-context",
-                    )
-                ]
-            ),
-            "valid HTTPS URI",
-        ),
-        (
-            DecisionInput([DecisionMedia("thought", "image/png", data="AA==")]),
-            "media type or MIME type",
+            DecisionInput([DecisionMedia(" ", "image/png", data="AA==")]),
+            "non-empty type and MIME type",
         ),
         (
             DecisionInput([DecisionMedia("image", " ", data="AA==")]),
-            "media type or MIME type",
+            "non-empty type and MIME type",
         ),
         (
             DecisionInput(
-                [DecisionMedia("audio", "audio/wav", data="AA==", resolution="low")]
+                [DecisionMedia("image", "image/png", data="AA==", resolution=" ")]
             ),
-            "media resolution",
-        ),
-        (
-            DecisionInput(
-                [
-                    DecisionMedia(
-                        "video", "video/mp4", data="AA==", resolution="ultra_high"
-                    )
-                ]
-            ),
-            "media resolution",
-        ),
-        (
-            DecisionInput(
-                [DecisionMedia("image", "image/png", data="AA==", resolution="unknown")]
-            ),
-            "media resolution",
+            "non-empty",
         ),
         ({"private-context": object()}, "state is not JSON serializable"),
     ],
@@ -689,42 +657,38 @@ async def test_short_malformed_base64_does_not_undercount_media_bytes(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("count", "score_error", "valid"),
-    [(255, 0.0, True), (255, 0.0005, True), (11, 0.002, False)],
+    ("count", "score", "remote_legend"),
+    [
+        (255, 0.25 * 254, "match"),
+        (11, 9.5, "mismatch"),
+        (11, 9.5, "omit"),
+    ],
 )
-async def test_score_levels_and_expectation_at_extended_boundaries(
-    provider_factory, count, score_error, valid
+async def test_score_levels_preserve_local_legend_without_expectation_check(
+    provider_factory, count, score, remote_legend
 ):
     criteria = [f"Level {i}" for i in range(count)]
+    local_legend = {str(i): s for i, s in enumerate(criteria)}
 
     def handler(request):
         assert json.loads(request.content)["questions"]["q0"]["criteria"] == criteria
-        return httpx.Response(
-            200,
-            json={
-                "answers": {
-                    "q0": {
-                        "type": "score",
-                        "score": (0.25 + score_error) * (count - 1),
-                        "confidence": 0.75,
-                        "legend": {str(i): s for i, s in enumerate(criteria)},
-                        "probabilities": {
-                            str(i): (0.75 if i == 0 else 0.25 if i == count - 1 else 0)
-                            for i in range(count)
-                        },
-                    }
-                }
+        answer = {
+            "type": "score",
+            "score": score,
+            "confidence": 0.75,
+            "probabilities": {
+                str(i): (0.75 if i == 0 else 0.25 if i == count - 1 else 0)
+                for i in range(count)
             },
-        )
+        }
+        if remote_legend == "match":
+            answer["legend"] = local_legend
+        elif remote_legend == "mismatch":
+            answer["legend"] = {**local_legend, "0": "Different"}
+        return httpx.Response(200, json={"answers": {"q0": answer}})
 
     provider = provider_factory(handler)
-    if not valid:
-        with pytest.raises(DecisionError):
-            await provider.ask({"q": DecisionScoreQuestion("Rate", criteria)})
-    else:
-        answer = (await provider.ask({"q": DecisionScoreQuestion("Rate", criteria)}))[
-            "q"
-        ]
-        assert answer.score == (0.25 + score_error) * (count - 1)
-        assert len(answer.legend) == count
-        assert len(answer.probabilities) == count
+    answer = (await provider.ask({"q": DecisionScoreQuestion("Rate", criteria)}))["q"]
+    assert answer.score == score
+    assert answer.legend == local_legend
+    assert len(answer.probabilities) == count

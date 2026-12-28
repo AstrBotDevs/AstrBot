@@ -14,6 +14,7 @@ from astrbot.core.provider.entities import (
     DecisionChoiceQuestion,
     DecisionError,
     DecisionInput,
+    DecisionScoreAnswer,
     DecisionScoreQuestion,
     ProviderType,
 )
@@ -238,29 +239,39 @@ async def test_system_one_provider_defaults_to_two_second_timeout():
 
 
 @pytest.mark.asyncio
-async def test_system_one_rejects_mismatched_score_legend():
+@pytest.mark.parametrize(
+    "remote_legend",
+    [
+        {"0": "Wrong", "1": "High"},
+        None,
+    ],
+)
+async def test_system_one_score_uses_local_legend_regardless_of_remote_legend(
+    remote_legend,
+):
+    rating_answer = {
+        "score": 1.0,
+        "probabilities": {"0": 0.0, "1": 1.0},
+        "confidence": 0.9,
+    }
+    if remote_legend is not None:
+        rating_answer["legend"] = remote_legend
     provider = _provider(
-        lambda request: httpx.Response(
-            200,
-            json={
-                "answers": {
-                    "rating": {
-                        "score": 1.0,
-                        "probabilities": {"0": 0.0, "1": 1.0},
-                        "confidence": 0.9,
-                        "legend": {"0": "Wrong", "1": "High"},
-                    }
-                }
-            },
-        )
+        lambda request: httpx.Response(200, json={"answers": {"rating": rating_answer}})
     )
     try:
-        with pytest.raises(DecisionError, match="invalid score answer"):
-            await provider.ask(
-                {"rating": DecisionScoreQuestion("Rate it", ["Low", "High"])}
-            )
+        answers = await provider.ask(
+            {"rating": DecisionScoreQuestion("Rate it", ["Low", "High"])}
+        )
     finally:
         await provider.terminate()
+
+    assert answers["rating"] == DecisionScoreAnswer(
+        score=1.0,
+        legend={"0": "Low", "1": "High"},
+        probabilities={"0": 0.0, "1": 1.0},
+        confidence=0.9,
+    )
 
 
 @pytest.mark.asyncio

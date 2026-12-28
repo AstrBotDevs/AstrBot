@@ -31,9 +31,6 @@ from .request_retry import retry_provider_request
 DEFAULT_DECISION_TIMEOUT = 5.0
 DEFAULT_DECISION_TOTAL_TIMEOUT = 10.0
 DEFAULT_DECISION_MAX_CONCURRENCY = 4
-# Probabilities arrive as JSON floats; allow rounding drift when checking that
-# a distribution sums to one, including binary rounding at the boundary.
-PROBABILITY_SUM_TOLERANCE = 1e-3 + 1e-12
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,17 +111,15 @@ def validate_question_type(head: str, question: object) -> DecisionQuestion:
 def validate_score_criteria(
     head: str,
     criteria: object,
-    *,
-    max_levels: int,
 ) -> tuple[list[str], dict[str, str]]:
     """Validate ordered score level descriptions and return ``(levels, legend)``."""
     if (
         not isinstance(criteria, list)
-        or not 2 <= len(criteria) <= max_levels
+        or len(criteria) < 2
         or not all(isinstance(level, str) and level.strip() for level in criteria)
     ):
         raise ValueError(
-            f"question {head} requires 2 to {max_levels} non-empty criteria entries"
+            f"question {head} requires at least two non-empty criteria entries"
         )
     levels = list(criteria)
     legend = {str(index): level for index, level in enumerate(levels)}
@@ -147,7 +142,7 @@ def validate_probability_map(
     raw_probabilities: object,
     expected_keys: AbstractSet[str],
 ) -> dict[str, float] | None:
-    """Validate a probability mapping against exact expected keys and unit sum."""
+    """Validate a probability mapping against exact expected keys and unit bounds."""
     if not isinstance(raw_probabilities, Mapping) or len(raw_probabilities) != len(
         expected_keys
     ):
@@ -161,13 +156,6 @@ def validate_probability_map(
         ):
             return None
         probabilities[key] = float(value)
-    if not math.isclose(
-        math.fsum(probabilities.values()),
-        1.0,
-        rel_tol=0.0,
-        abs_tol=PROBABILITY_SUM_TOLERANCE,
-    ):
-        return None
     return probabilities
 
 
@@ -205,22 +193,12 @@ def build_score_answer(
     legend: Mapping[str, str],
     probabilities: Mapping[str, float] | None,
 ) -> DecisionScoreAnswer | None:
-    """Validate and construct a score answer with weighted-expectation consistency."""
+    """Validate and construct a score answer."""
     if (
         not is_finite_number(score)
         or not 0 <= score <= len(legend) - 1
         or not is_unit_number(confidence)
         or probabilities is None
-    ):
-        return None
-    weighted_score = sum(
-        int(level) * probability for level, probability in probabilities.items()
-    )
-    if not math.isclose(
-        score,
-        weighted_score,
-        rel_tol=0.0,
-        abs_tol=PROBABILITY_SUM_TOLERANCE * (len(legend) - 1),
     ):
         return None
     return DecisionScoreAnswer(

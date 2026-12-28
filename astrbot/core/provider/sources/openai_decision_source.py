@@ -31,10 +31,6 @@ from .decision_common import (
 )
 
 _DEFAULT_API_BASE = "https://api.openai.com/v1"
-_MAX_QUESTIONS = 400
-_MAX_SCORE_LEVELS = 10
-# Decisions API schema limit for input_image.image_url.
-_MAX_IMAGE_URL_LENGTH = 1_073_741_824
 
 
 def _input_parts(decision_input: DecisionInput) -> list[dict[str, object]]:
@@ -86,27 +82,10 @@ def _input_parts(decision_input: DecisionInput) -> list[dict[str, object]]:
                 raise ValueError(
                     "DecisionMedia data must be raw base64 without a data URI prefix"
                 )
-            # Check the API URL limit before allocating the concatenated data URI.
-            if (
-                len("data:") + len(mime_type) + len(";base64,") + len(part.data)
-                > _MAX_IMAGE_URL_LENGTH
-            ):
-                raise ValueError("OpenAI decision image exceeds the 1 GiB URL limit")
             image_url = f"data:{mime_type};base64,{part.data}"
         else:
-            # The API pattern ^(data:|https?://) is case-sensitive.
-            if not isinstance(part.uri, str) or not part.uri.startswith(
-                ("http://", "https://")
-            ):
-                raise ValueError("OpenAI decision image uri must be an HTTP(S) URL")
-            try:
-                uri_host = httpx.URL(part.uri).host
-            except httpx.InvalidURL:
-                uri_host = ""
-            if not uri_host:
-                raise ValueError("OpenAI decision image uri must be an HTTP(S) URL")
-            if len(part.uri) > _MAX_IMAGE_URL_LENGTH:
-                raise ValueError("OpenAI decision image exceeds the 1 GiB URL limit")
+            if not isinstance(part.uri, str) or not part.uri.strip():
+                raise ValueError("DecisionMedia uri must be a non-empty string")
             image_url = part.uri
         content.append({"type": "input_image", "image_url": image_url})
     return content
@@ -115,7 +94,7 @@ def _input_parts(decision_input: DecisionInput) -> list[dict[str, object]]:
 def _extract_list_probabilities(
     raw_probabilities: object,
     *,
-    expect_int_label: bool = False,
+    expect_int_value: bool = False,
 ) -> dict[str, object] | None:
     if not isinstance(raw_probabilities, list):
         return None
@@ -124,12 +103,10 @@ def _extract_list_probabilities(
         if not isinstance(entry, Mapping):
             return None
         value = entry.get("value")
-        if expect_int_label:
+        if expect_int_value:
             if not isinstance(value, int) or isinstance(value, bool):
                 return None
             key = str(value)
-            if entry.get("label") != key:
-                return None
         elif not isinstance(value, str):
             return None
         else:
@@ -176,8 +153,8 @@ class OpenAIDecisionProvider(HttpDecisionProvider):
         questions: Mapping[str, DecisionQuestion],
         state: DecisionState | None,
     ) -> tuple[bytes, dict[str, DecisionQuestionSpec]]:
-        if not 1 <= len(questions) <= _MAX_QUESTIONS:
-            raise ValueError("OpenAI decision requests require 1 to 400 questions")
+        if not questions:
+            raise ValueError("questions must not be empty")
 
         specs: dict[str, DecisionQuestionSpec] = {}
         payload_questions: list[dict[str, object]] = []
@@ -205,9 +182,9 @@ class OpenAIDecisionProvider(HttpDecisionProvider):
             if isinstance(question, DecisionChoiceQuestion):
                 if not isinstance(question.criteria, Mapping):
                     raise ValueError(f"question {head} criteria must be a mapping")
-                if not 2 <= len(question.criteria) <= 255:
+                if len(question.criteria) < 2:
                     raise ValueError(
-                        f"question {head} requires 2 to 255 criteria entries"
+                        f"question {head} requires at least two criteria entries"
                     )
                 choices = [
                     {"value": str(option_id), "description": str(description)}
@@ -227,11 +204,7 @@ class OpenAIDecisionProvider(HttpDecisionProvider):
                     expected_keys=frozenset(item["value"] for item in choices),
                 )
             elif isinstance(question, DecisionScoreQuestion):
-                levels, legend = validate_score_criteria(
-                    head,
-                    question.criteria,
-                    max_levels=_MAX_SCORE_LEVELS,
-                )
+                levels, legend = validate_score_criteria(head, question.criteria)
                 # Labels are the 0-based level indices, matching the legend keys.
                 payload_questions.append(
                     {
@@ -352,7 +325,7 @@ class OpenAIDecisionProvider(HttpDecisionProvider):
             prob_map = (
                 _extract_list_probabilities(
                     raw_answer.get("probabilities"),
-                    expect_int_label=spec.kind == "score",
+                    expect_int_value=spec.kind == "score",
                 )
                 if answer_type == spec.kind
                 else None
