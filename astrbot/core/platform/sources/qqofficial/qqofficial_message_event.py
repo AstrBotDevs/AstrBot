@@ -167,38 +167,39 @@ class QQOfficialGroupMemberEvent(Mapping[str, Any]):
         """Return an empty OneBot operator identifier when unavailable."""
         return ""
 
-    def _as_mapping(self) -> dict[str, Any]:
-        """Build a OneBot-compatible mapping view of this notice."""
-        return {
-            "post_type": self.post_type,
-            "notice_type": self.notice_type,
-            "sub_type": self.sub_type,
-            "group_id": self.group_id,
-            "user_id": self.user_id,
-            "operator_id": self.operator_id,
-            "self_id": self.self_id,
-            "time": self.time,
-            "event_id": self.event_id,
-            "event_type": self.event_type,
-            "group_openid": self.group_openid,
-            "member_openid": self.member_openid,
-            "user_openid": self.user_openid,
-            "union_group_openid": self.union_group_openid,
-            "timestamp": self.timestamp,
-            "raw_data": self.raw_data,
-        }
+    # Keep the public mapping independent of internal attributes and methods.
+    _KEYS = (
+        "post_type",
+        "notice_type",
+        "sub_type",
+        "group_id",
+        "user_id",
+        "operator_id",
+        "self_id",
+        "time",
+        "event_id",
+        "event_type",
+        "group_openid",
+        "member_openid",
+        "user_openid",
+        "union_group_openid",
+        "timestamp",
+        "raw_data",
+    )
 
     def __getitem__(self, key: str) -> Any:
         """Allow OneBot-style dictionary access to notice fields."""
-        return self._as_mapping()[key]
+        if key not in self._KEYS:
+            raise KeyError(key)
+        return getattr(self, key)
 
     def __iter__(self) -> Iterator[str]:
         """Iterate over the OneBot-compatible notice keys."""
-        return iter(self._as_mapping())
+        return iter(self._KEYS)
 
     def __len__(self) -> int:
         """Return the number of exposed notice fields."""
-        return len(self._as_mapping())
+        return len(self._KEYS)
 
 
 class QQOfficialMessageEvent(AstrMessageEvent):

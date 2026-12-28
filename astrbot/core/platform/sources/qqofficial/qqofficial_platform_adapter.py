@@ -6,6 +6,7 @@ import os
 import random
 import time
 import uuid
+from collections import OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -212,18 +213,24 @@ def _parse_group_member_event(
     data = payload.get("d")
     if not isinstance(data, dict):
         data = {}
-    try:
-        timestamp = int(data.get("timestamp") or 0)
-    except (TypeError, ValueError):
-        timestamp = 0
+
+    def openid(key: str) -> str:
+        value = data.get(key)
+        return value.strip() if isinstance(value, str) else ""
+
+    timestamp = data.get("timestamp")
+    if isinstance(timestamp, str) and timestamp.isdecimal() and len(timestamp) <= 20:
+        timestamp = int(timestamp)
+    if not isinstance(timestamp, int) or isinstance(timestamp, bool) or timestamp <= 0:
+        timestamp = int(time.time())
     return QQOfficialGroupMemberEvent(
         event_id=str(payload.get("id") or ""),
         event_type=event_type,
-        group_openid=str(data.get("group_openid") or ""),
-        member_openid=str(data.get("member_openid") or ""),
+        group_openid=openid("group_openid"),
+        member_openid=openid("member_openid"),
         timestamp=timestamp,
-        user_openid=str(data.get("user_openid") or ""),
-        union_group_openid=str(data.get("union_group_openid") or ""),
+        user_openid=openid("user_openid"),
+        union_group_openid=openid("union_group_openid"),
         raw_data=data,
     )
 
@@ -295,7 +302,7 @@ class botClient(Client):
         super().__init__(*args, **kwargs)
         self.shutdown_event = asyncio.Event()
         self._active_websockets: set[ManagedBotWebSocket] = set()
-        self._seen_group_member_event_ids: dict[str, float] = {}
+        self._seen_group_member_event_ids: OrderedDict[str, float] = OrderedDict()
 
     def set_platform(self, platform: QQOfficialPlatformAdapter) -> None:
         self.platform = platform
@@ -407,6 +414,24 @@ class botClient(Client):
         """
         self._commit_group_member_event(event)
 
+    def _is_replayed_group_member_event(self, event_id: str) -> bool:
+        """Remember first delivery only, so entries expire in insertion order."""
+        if not event_id:
+            return False
+        seen = self._seen_group_member_event_ids
+        now = time.monotonic()
+        while seen:
+            oldest = next(iter(seen.values()))
+            if now - oldest <= _GROUP_MEMBER_EVENT_DEDUP_TTL:
+                break
+            seen.popitem(last=False)
+        if event_id in seen:
+            return True
+        seen[event_id] = now
+        if len(seen) > _GROUP_MEMBER_EVENT_DEDUP_MAX:
+            seen.popitem(last=False)
+        return False
+
     def _commit_group_member_event(self, event: QQOfficialGroupMemberEvent) -> None:
         """Commit a parsed group member event as an AstrBot message event.
 
@@ -416,27 +441,11 @@ class botClient(Client):
         abm = QQOfficialPlatformAdapter._parse_group_member_event_from_qqofficial(event)
         if abm is None:
             return
-        if event.event_id:
-            now = time.monotonic()
-            expired_ids = [
-                event_id
-                for event_id, seen_at in self._seen_group_member_event_ids.items()
-                if now - seen_at > _GROUP_MEMBER_EVENT_DEDUP_TTL
-            ]
-            for event_id in expired_ids:
-                self._seen_group_member_event_ids.pop(event_id, None)
-            if event.event_id in self._seen_group_member_event_ids:
-                logger.debug(
-                    "[QQOfficial] Ignore replayed group member event: %s",
-                    event.event_id,
-                )
-                return
-            self._seen_group_member_event_ids[event.event_id] = now
-            while (
-                len(self._seen_group_member_event_ids) > _GROUP_MEMBER_EVENT_DEDUP_MAX
-            ):
-                oldest_event_id = next(iter(self._seen_group_member_event_ids))
-                self._seen_group_member_event_ids.pop(oldest_event_id, None)
+        if self._is_replayed_group_member_event(event.event_id):
+            logger.debug(
+                "[QQOfficial] Ignore replayed group member event: %s", event.event_id
+            )
+            return
         logger.info(
             "[QQOfficial] Received group member event: type=%s group=%s member=%s",
             event.event_type,
@@ -858,7 +867,7 @@ class QQOfficialPlatformAdapter(Platform):
             return None
 
         abm = AstrBotMessage()
-        abm.timestamp = event.timestamp or int(time.time())
+        abm.timestamp = event.timestamp
         abm.raw_message = event
         abm.message_id = event.event_id or uuid.uuid4().hex
         abm.self_id = "qq_official"

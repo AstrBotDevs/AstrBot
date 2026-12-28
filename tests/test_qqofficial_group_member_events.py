@@ -22,6 +22,7 @@ from astrbot.core.platform.sources.qqofficial.qqofficial_platform_adapter import
     _GROUP_MEMBER_EVENT_INTENT,
     QQOfficialPlatformAdapter,
     _install_group_member_parsers,
+    _parse_group_member_event,
 )
 from astrbot.core.platform.sources.qqofficial.qqofficial_platform_adapter import (
     botClient as QQOfficialBotClient,
@@ -87,6 +88,29 @@ async def test_group_member_parsers_dispatch_typed_events(event_type):
         assert event.user_openid == "user-1"
     else:
         assert event.user_openid == ""
+
+
+@pytest.mark.parametrize(
+    ("key", "value"), [("group_openid", "  "), ("member_openid", ["id"])]
+)
+def test_invalid_gateway_openids_do_not_create_sessions(key, value):
+    payload = _make_group_member_payload("group_member_add")
+    payload["d"][key] = value
+    event = _parse_group_member_event("group_member_add", payload)
+    assert (
+        QQOfficialPlatformAdapter._parse_group_member_event_from_qqofficial(event)
+        is None
+    )
+
+
+@pytest.mark.parametrize("timestamp", [None, "invalid", -1, True])
+def test_notice_and_message_share_fallback_time(timestamp):
+    payload = _make_group_member_payload("group_member_remove")
+    payload["d"]["timestamp"] = timestamp
+    event = _parse_group_member_event("group_member_remove", payload)
+    message = QQOfficialPlatformAdapter._parse_group_member_event_from_qqofficial(event)
+    assert message.timestamp == event["time"] == event.timestamp > 1
+    assert event.raw_data["timestamp"] == timestamp
 
 
 @pytest.mark.asyncio
