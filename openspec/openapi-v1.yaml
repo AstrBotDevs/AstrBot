@@ -4071,6 +4071,18 @@ paths:
         "200":
           $ref: "#/components/responses/Ok"
 
+  /api/v1/knowledge-bases/{kb_id}/tasks:
+    get:
+      tags: [Knowledge Base]
+      summary: List active knowledge base upload tasks
+      operationId: listKnowledgeTasks
+      x-astrbot-scope: kb
+      parameters:
+        - $ref: "#/components/parameters/KbId"
+      responses:
+        "200":
+          $ref: "#/components/responses/Ok"
+
   /api/v1/knowledge-bases/tasks/{task_id}:
     get:
       tags: [Knowledge Base]

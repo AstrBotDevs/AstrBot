@@ -158,14 +158,13 @@ class Main(star.Star):
                                 curr_cid,
                             )
                         else:
-                            curr_cid = await self.context.conversation_manager.new_conversation(
+                            await self.context.conversation_manager.new_conversation(
                                 event.unified_msg_origin,
                                 platform_id=event.get_platform_id(),
                             )
 
                         request = event.request_llm(
                             prompt=messages_i18n["empty_mention_prompt"],
-                            session_id=curr_cid,
                             contexts=[],
                             system_prompt="",
                             conversation=conversation,
@@ -329,7 +328,6 @@ class Main(star.Star):
 
                     yield event.request_llm(
                         prompt=prompt,
-                        session_id=event.session_id,
                         image_urls=image_urls,
                         conversation=conv,
                     )
