@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -23,10 +23,12 @@ from astrbot.core.agent.runtime import (
 )
 from astrbot.core.agent_chat import bind_chat_event
 from astrbot.core.agent_service import AgentService
+from astrbot.core.pipeline.process_stage.follow_up import try_capture_follow_up
 from astrbot.core.platform.astr_message_event import (
     current_message_event,
     streaming_response_event,
 )
+from astrbot.core.platform.message_type import MessageType
 
 
 class RecordingSession(AgentSession):
@@ -281,6 +283,33 @@ async def test_steering_allows_other_senders_within_session_permissions():
     assert service.chat_for(turn) is None
     assert chat.steer(make_input(), event) is None
     await session.close()
+
+
+def test_group_follow_up_skips_different_or_missing_sender():
+    chat = SimpleNamespace(
+        turn=SimpleNamespace(id="t1", input=make_input(sender="alice")),
+        steer=MagicMock(return_value=None),
+    )
+
+    def make_event(sender_id: str, msg_type: MessageType = MessageType.GROUP_MESSAGE):
+        return SimpleNamespace(
+            get_extra=lambda *_: None,
+            get_sender_id=lambda: sender_id,
+            get_self_id=lambda: "bot",
+            get_message_type=lambda: msg_type,
+            get_message_str=lambda: "hi",
+            get_message_outline=lambda: "hi",
+            message_obj=SimpleNamespace(message=[]),
+            role="member",
+        )
+
+    assert try_capture_follow_up(make_event("bob"), chat) is None
+    assert try_capture_follow_up(make_event(""), chat) is None
+    chat.steer.assert_not_called()
+
+    try_capture_follow_up(make_event("alice"), chat)
+    try_capture_follow_up(make_event("bob", MessageType.FRIEND_MESSAGE), chat)
+    assert chat.steer.call_count == 2
 
 
 def test_permissions_respect_api_key_administrator_ceiling():
