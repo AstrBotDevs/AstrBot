@@ -424,6 +424,10 @@ class ProviderOpenAIOfficial(Provider):
                 audio_ref,
                 media_type="audio",
                 strict=True,
+                preserve_mp3=(
+                    self.provider_config.get("type") == "openai_chat_completion"
+                    and self.provider_config.get("preserve_mp3") is True
+                ),
             )
         except Exception as exc:
             logger.warning("音频预处理失败，将忽略。错误: %s", exc)

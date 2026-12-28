@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import enum
 import json
 from collections.abc import Mapping
@@ -22,6 +23,7 @@ from astrbot.core.db.po import Conversation
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.utils.media_utils import (
     MediaResolver,
+    OriginalMP3,
     is_recoverable_image_error,
     resolve_image_ref_to_base64_data,
 )
@@ -222,6 +224,9 @@ class ProviderRequest:
     model: str | None = None
     """模型名称，为 None 时使用提供商的默认模型"""
     _plugin_id: str | None = field(default=None, init=False, repr=False)
+    _original_mp3s: dict[str, OriginalMP3] = field(
+        default_factory=dict, kw_only=True, repr=False, compare=False
+    )
 
     def __repr__(self) -> str:
         return (
@@ -291,8 +296,11 @@ class ProviderRequest:
 
         return "\n".join(result_parts)
 
-    async def assemble_context(self) -> dict:
+    async def assemble_context(self, *, preserve_mp3: bool = False) -> dict:
         """Serialize current media references without transforming image content.
+
+        Args:
+            preserve_mp3: Keep original MP3 bytes for compatible audio consumers.
 
         Returns:
             A user message containing encoded media, text or a failure placeholder.
@@ -380,14 +388,17 @@ class ProviderRequest:
         if self.audio_urls:
             for audio_url in self.audio_urls:
                 try:
-                    audio_data = await MediaResolver(
-                        audio_url,
-                        media_type="audio",
-                        default_suffix=".wav",
-                    ).to_base64_data(
-                        strict=True,
-                        target_format="wav",
-                    )
+                    audio_data = None
+                    if preserve_mp3 and (
+                        original := self._original_mp3s.get(audio_url)
+                    ):
+                        audio_data = await asyncio.to_thread(
+                            original.resolve, audio_url
+                        )
+                    if audio_data is None:
+                        audio_data = await MediaResolver(
+                            audio_url, media_type="audio", default_suffix=".wav"
+                        ).to_base64_data(strict=True, preserve_mp3=preserve_mp3)
                 except Exception as exc:
                     logger.warning("音频预处理失败，将忽略。错误: %s", exc)
                     continue

@@ -9,3 +9,9 @@
 详细步骤见 [接入模型服务](./start.md)。
 
 > 提供商连接配置保存在 `data/cmd_config.json` 的 `provider_sources` 字段，具体模型配置保存在 `provider` 字段。
+
+## 保留原始 MP3（可选）
+
+在「模型提供商」→「对话」中编辑 OpenAI Compatible（Chat Completions）下的模型，勾选模型能力中的「音频」，打开「保留原始 MP3」后保存。仅在接口接受 `format: mp3` 的 `input_audio` 时开启。模型配置项 `preserve_mp3` 默认关闭，不要填到自定义请求体里。
+
+对于 Telegram 音乐消息，原始 MP3 可能连同内嵌的标签和封面一起发送给模型服务商，并保留在会话历史中。关闭开关不会撤回已发送的文件或删除历史。原有语音转写设置仍然优先，插件仍能读取 WAV。原件不可用或 WAV 已被修改时，使用当前 WAV。

@@ -1261,6 +1261,35 @@ async def test_prepare_chat_payload_materializes_context_localhost_file_uri_imag
 
 
 @pytest.mark.asyncio
+async def test_opted_in_mp3_survives_runner_and_chat_payload(tmp_path, monkeypatch):
+    from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
+
+    monkeypatch.setattr(
+        "astrbot.core.utils.media_utils.get_astrbot_temp_path", lambda: str(tmp_path)
+    )
+    # MPEG-1 Layer III silent frames, without a filename hint.
+    audio = (bytes.fromhex("fffb9000") + bytes(413)) * 5
+    ref = "data:audio/mpeg;base64," + base64.b64encode(audio).decode()
+    provider = _make_provider({"modalities": ["text", "audio"], "preserve_mp3": True})
+    try:
+        runner = ToolLoopAgentRunner()
+        runner.provider = provider
+        request = ProviderRequest(prompt="listen", audio_urls=[ref])
+        ctx = await runner._assemble_request_context_for_provider(request)
+        payload, _ = await provider._prepare_chat_payload(
+            prompt=None, contexts=[Message.model_validate(ctx)]
+        )
+        parts = payload["messages"][0]["content"]
+        assert [p["type"] for p in parts] == ["text", "input_audio"]
+        audio_part = parts[1]["input_audio"]
+        assert audio_part["format"] == "mp3"
+        assert base64.b64decode(audio_part["data"]) == audio
+        assert not list(tmp_path.iterdir())
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
 async def test_resolve_audio_part_supports_data_audio_uri(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "astrbot.core.utils.media_utils.get_astrbot_temp_path",
