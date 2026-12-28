@@ -1768,6 +1768,122 @@ async def test_query_stream_ends_with_final_response_when_output_is_cut_off(
 
         with pytest.raises(EmptyModelOutputError):
             await run([({"role": "assistant", "content": "   "}, None), ({}, "stop")])
+
+        with pytest.raises(EmptyModelOutputError):
+            await run([])
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_openai_empty_stream_retries_via_runner_and_does_not_retry_partial_stream(
+    monkeypatch,
+):
+    """Empty SSE streams trigger runner retries; post-delta snapshot errors fail cleanly without retrying."""
+    from astrbot.core.agent.hooks import BaseAgentRunHooks
+    from astrbot.core.agent.run_context import ContextWrapper
+    from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
+    from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
+    from astrbot.core.provider.entities import ProviderRequest
+
+    provider = _make_provider()
+    attempts: list[list[ChatCompletionChunk]] = []
+
+    async def fake_create(**_):
+        chunks = attempts.pop(0)
+
+        async def _gen():
+            for chunk in chunks:
+                yield chunk
+
+        return _gen()
+
+    monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+
+    try:
+        # 1) DONE-only (0 chunks) and empty-choices frames raise EmptyModelOutputError and retry to attempt 3.
+        empty_choices_chunk = ChatCompletionChunk.model_validate(
+            {
+                "id": "chatcmpl-heartbeat",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": "gpt-4o-mini",
+                "choices": [],
+            }
+        )
+        ok_chunk = ChatCompletionChunk.model_validate(
+            {
+                "id": "chatcmpl-ok",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": "gpt-4o-mini",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"role": "assistant", "content": "Recovered"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            }
+        )
+        attempts[:] = [[], [empty_choices_chunk], [ok_chunk]]
+
+        runner = ToolLoopAgentRunner()
+        monkeypatch.setattr(runner, "EMPTY_OUTPUT_RETRY_WAIT_MIN_S", 0)
+        monkeypatch.setattr(runner, "EMPTY_OUTPUT_RETRY_WAIT_MAX_S", 0)
+        await runner.reset(
+            provider=provider,
+            request=ProviderRequest(prompt="hello"),
+            run_context=ContextWrapper(context=None),
+            tool_executor=FunctionToolExecutor(),
+            agent_hooks=BaseAgentRunHooks(),
+            streaming=True,
+        )
+        async for _ in runner.step_until_done(5):
+            pass
+
+        assert attempts == []
+        final_resp = runner.get_final_llm_resp()
+        assert final_resp is not None
+        assert final_resp.role == "assistant"
+        assert final_resp.completion_text == "Recovered"
+
+        # 2) Once a visible delta was emitted, a broken final snapshot propagates as a terminal error after 1 call.
+        bad_index_chunk = ChatCompletionChunk.model_validate(
+            {
+                "id": "chatcmpl-bad",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": "gpt-4o-mini",
+                "choices": [
+                    {
+                        "index": 1,
+                        "delta": {"role": "assistant", "content": "Partial"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            }
+        )
+        attempts[:] = [[bad_index_chunk], [ok_chunk]]
+
+        runner_partial = ToolLoopAgentRunner()
+        monkeypatch.setattr(runner_partial, "EMPTY_OUTPUT_RETRY_WAIT_MIN_S", 0)
+        monkeypatch.setattr(runner_partial, "EMPTY_OUTPUT_RETRY_WAIT_MAX_S", 0)
+        await runner_partial.reset(
+            provider=provider,
+            request=ProviderRequest(prompt="hello"),
+            run_context=ContextWrapper(context=None),
+            tool_executor=FunctionToolExecutor(),
+            agent_hooks=BaseAgentRunHooks(),
+            streaming=True,
+        )
+        async for _ in runner_partial.step_until_done(5):
+            pass
+
+        assert len(attempts) == 1
+        err_resp = runner_partial.get_final_llm_resp()
+        assert err_resp is not None
+        assert err_resp.role == "err"
     finally:
         await provider.terminate()
 
@@ -3300,6 +3416,7 @@ async def test_openai_handle_api_error_reraises_parser_errors(err):
     finally:
         await provider.terminate()
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True], ids=["standard", "stream"])
 @pytest.mark.parametrize(
@@ -3344,6 +3461,7 @@ async def test_openrouter_anthropic_cache_control_overrides(
         captured.update(kwargs)
         base = {"id": "or-1", "created": 0, "model": kwargs["model"]}
         if streaming:
+
             async def _stream():
                 yield ChatCompletionChunk.model_validate(
                     {

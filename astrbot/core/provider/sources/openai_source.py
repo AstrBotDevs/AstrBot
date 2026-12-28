@@ -972,6 +972,7 @@ class ProviderOpenAIOfficial(Provider):
         llm_response = LLMResponse("assistant", is_chunk=True)
 
         state = ChatCompletionStreamState()
+        attempted_state_update = False
 
         # Some OpenAI-compatible gateways replay the full tool call `id` or
         # `function.name` on every chunk of one call, send the two fields on separate
@@ -1069,6 +1070,7 @@ class ProviderOpenAIOfficial(Provider):
                     ):
                         choice.delta = ChoiceDelta()
                 if any(c.delta is not None for c in chunk.choices) or chunk.usage:
+                    attempted_state_update = True
                     try:
                         state.handle_chunk(chunk)
                     except Exception as e:
@@ -1102,13 +1104,14 @@ class ProviderOpenAIOfficial(Provider):
                 if _y:
                     yield llm_response
 
+        if not attempted_state_update:
+            raise EmptyModelOutputError(
+                "OpenAI stream ended without any completion chunks."
+            )
         try:
             final_completion = state.get_final_completion()
         except (LengthFinishReasonError, ContentFilterFinishReasonError):
             final_completion = state.current_completion_snapshot
-        except Exception as e:
-            logger.error("get_final_completion error: " + str(e))
-            return
         replay_origin = self.get_replay_origin(
             model=payloads.get("model"),
             extra_body=extra_body,
