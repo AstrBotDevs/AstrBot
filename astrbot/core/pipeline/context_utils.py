@@ -8,7 +8,29 @@ from astrbot.core.message.message_event_result import CommandResult, MessageEven
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
+from astrbot.core.utils.media_utils import EventMediaStore
 from astrbot.core.utils.plugin_scope import plugin_id_for_callback, plugin_scope
+
+
+async def prepare_handler_media(event: AstrMessageEvent) -> None:
+    """Preserve local image and WAV fields before a native callback sees them.
+
+    Args:
+        event: Event with optional deferred preprocessing. Parallel tools may be
+            the first consumers of the same event.
+    """
+    media = getattr(event, "_media", None)
+    if not isinstance(media, EventMediaStore) or media.pending_localization is None:
+        return
+
+    # PipelineContext imports the handler utilities during stage registration.
+    from .preprocess_stage.stage import PreProcessStage
+
+    lock = media.pending_localization
+    async with lock:
+        if media.pending_localization is lock:
+            await PreProcessStage.localize_for_handlers(event)
+            media.pending_localization = None
 
 
 async def call_handler(
@@ -36,6 +58,7 @@ async def call_handler(
     trace_ = None
 
     try:
+        await prepare_handler_media(event)
         ready_to_call = handler(event, *args, **kwargs)
     except TypeError:
         logger.error(
@@ -148,6 +171,7 @@ async def call_event_hook(
                         handler.handler, handler.handler_module_path
                     )
                 )
+                await prepare_handler_media(event)
                 with plugin_scope(plugin_id):
                     await handler.handler(event, *args, **kwargs)
             except BaseException as exc:

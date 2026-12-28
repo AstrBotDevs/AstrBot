@@ -40,6 +40,7 @@ from astrbot.core.message.interactive_ui import ViewResult, emit_view
 from astrbot.core.message.message_event_result import (
     MessageChain,
 )
+from astrbot.core.pipeline.context_utils import prepare_handler_media
 from astrbot.core.provider.func_tool_manager import _PermissionGuardedTool
 from astrbot.core.provider.register import llm_tools
 from astrbot.core.star.tool_execution import call_local_llm_tool
@@ -641,6 +642,8 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
             **tool_args,
         )
         plugin_id = plugin_id_for_callback(awaitable, tool.handler_module_path)
+        if plugin_id is not None:
+            await prepare_handler_media(event)
         async with aclosing(wrapper):
             while True:
                 try:
