@@ -129,6 +129,7 @@ async def test_token_trend_groups_requests_by_model_across_providers(temp_db):
         ("p1", "a", 2, 3),
         ("p1", "b", 2, 5),
         ("p2", "b", 26, 7),
+        ("p2", "future", -2, 99),
     ]:
         temp_db.chat_usage_writer.enqueue(
             ChatRequestStat(
@@ -144,6 +145,7 @@ async def test_token_trend_groups_requests_by_model_across_providers(temp_db):
 
     service = StatService(temp_db, MagicMock(), {}, demo_mode=False)
     stats = await service.get_provider_token_stats(3)
+    assert stats["range_total_tokens"] == 15
     assert stats["range_by_provider"] == [
         {"provider_id": "p1", "tokens": 8},
         {"provider_id": "p2", "tokens": 7},

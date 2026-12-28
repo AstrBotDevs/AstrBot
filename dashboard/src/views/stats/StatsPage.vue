@@ -312,7 +312,7 @@ interface ProviderTokenStatsResponse {
   days: TokenRange
   trend: {
     series: ProviderTrendItem[]
-    model_series: ProviderTrendItem[]
+    model_series?: ProviderTrendItem[]
     total_series: Array<[number, number]>
   }
   range_total_tokens: number
@@ -541,7 +541,11 @@ const messageChartSeries = computed<ChartSeries>(() => [
   }
 ])
 
-const rangeModelRanking = computed(() => providerStats.value?.trend.model_series ?? [])
+const rangeModelRanking = computed(() => {
+  const trend = providerStats.value?.trend
+  // Older backends only expose the provider breakdown.
+  return trend?.model_series ?? trend?.series ?? []
+})
 
 const modelTrendSeries = computed<ChartSeries>(() =>
   aggregateOverflowSeries(rangeModelRanking.value).map((item) => ({

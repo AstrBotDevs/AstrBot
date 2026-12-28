@@ -493,7 +493,10 @@ class StatService:
 
             async with self.db_helper.get_db() as session:
                 result = await session.execute(
-                    select(chat_usage).where(chat_usage.c.created_at >= query_start_utc)
+                    select(chat_usage).where(
+                        chat_usage.c.created_at >= query_start_utc,
+                        chat_usage.c.created_at <= now_local.astimezone(UTC),
+                    )
                 )
                 records = result.all()
 
@@ -577,7 +580,11 @@ class StatService:
                     today_by_model[provider_model] += token_total
                     today_by_provider[provider_id] += token_total
 
-            def build_series(trends: dict[str, dict[int, int]]) -> list[dict]:
+            trend = {}
+            for key, trends in (
+                ("series", trend_by_provider),
+                ("model_series", trend_by_model),
+            ):
                 series = [
                     {
                         "name": name,
@@ -586,13 +593,11 @@ class StatService:
                     }
                     for name, buckets in trends.items()
                 ]
-                return sorted(
+                trend[key] = sorted(
                     series, key=lambda item: item["total_tokens"], reverse=True
                 )
 
-            provider_series = build_series(trend_by_provider)
-
-            total_series = [
+            trend["total_series"] = [
                 [bucket_ts, total_by_bucket.get(bucket_ts, 0)]
                 for bucket_ts in bucket_timestamps
             ]
@@ -615,7 +620,7 @@ class StatService:
             ]
             range_by_provider_data = [
                 {"provider_id": item["name"], "tokens": item["total_tokens"]}
-                for item in provider_series
+                for item in trend["series"]
             ]
             platform_type_by_id = {"webchat": "webchat"}
             for platform_config in self.config.get("platform", []):
@@ -647,11 +652,7 @@ class StatService:
 
             return {
                 "days": days,
-                "trend": {
-                    "series": provider_series,
-                    "model_series": build_series(trend_by_model),
-                    "total_series": total_series,
-                },
+                "trend": trend,
                 "range_total_tokens": range_total_tokens,
                 "range_total_calls": range_total_calls,
                 "range_unknown_usage_calls": range_unknown_usage_calls,
