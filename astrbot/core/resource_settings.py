@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, model_validator
 
-from astrbot.core import sp
+from astrbot.core.storage import sp
 
 
 class SourceSelectionGroup(BaseModel):

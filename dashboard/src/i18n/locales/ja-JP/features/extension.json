@@ -108,10 +108,12 @@
     "contents": "プラグインハンドラー",
     "noContents": "ハンドラーがありません",
     "notFound": "プラグインが見つかりません",
-    "docsTitle": "ドキュメント",
-    "docsEmpty": "ドキュメントはありません",
+    "backToInstalled": "インストール済みに戻る",
+    "backToMarket": "プラグインマーケットに戻る",
+    "overview": "概要",
+    "documentUnavailable": "ドキュメントを読み込めませんでした。",
+    "retry": "再試行",
     "changelogTitle": "変更履歴",
-    "changelogEmpty": "変更履歴はありません",
     "subCommandsCount": "{count} 件のサブコマンド",
     "handlerGroups": {
       "page": "ページ",
@@ -139,6 +141,7 @@
       "pluginHomepage": "プラグインのホームページ",
       "funding": "スポンサー",
       "fundingAfdian": "Afdian",
+      "links": "関連リンク",
       "repository": "リポジトリ",
       "contributors": "コントリビューター",
       "issues": "問題を報告",
@@ -204,8 +207,7 @@
       "checkConsole": "詳細はプラットフォームログを確認してください"
     },
     "config": {
-      "title": "プラグイン設定",
-      "noConfig": "このプラグインには追加の設定項目がありません",
+      "title": "{name} 設定",
       "coreSettings": {
         "logLevel": "ログレベル",
         "logLevelHint": "このプラグインのログ出力にのみ影響します。再起動は不要で、すぐに反映されます",
@@ -475,6 +477,28 @@
     "errors": {
       "confirmNotRegistered": "$confirm が正しく登録されていません"
     }
+  },
+  "platformTypes": {
+    "aiocqhttp": "OneBot v11",
+    "qq_official": "QQ 公式ボット（WebSocket）",
+    "qq_official_webhook": "QQ 公式ボット（Webhook）",
+    "lark": "Feishu（Lark）",
+    "weixin_oc": "個人 WeChat",
+    "wecom_ai_bot": "企業 WeChat（スマートボット）",
+    "wecom": "企業 WeChat アプリ & WeChat カスタマーサービス",
+    "weixin_official_account": "WeChat 公式アカウント",
+    "dingtalk": "DingTalk",
+    "telegram": "Telegram",
+    "discord": "Discord",
+    "misskey": "Misskey",
+    "slack": "Slack",
+    "line": "LINE",
+    "satori": "Satori",
+    "kook": "KOOK",
+    "mattermost": "Mattermost",
+    "vocechat": "VoceChat",
+    "matrix": "Matrix",
+    "webchat": "Web ChatUI"
   },
   "conflicts": {
     "title": "コマンドの競合を検出しました",

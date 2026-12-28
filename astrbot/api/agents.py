@@ -24,6 +24,7 @@ from astrbot.core.agent.events import (
     TurnUsage,
     UsageUpdated,
 )
+from astrbot.core.agent.hooks import AgentTurnHooks
 from astrbot.core.agent.input import FileInput, ImageInput, InputComponent, PlainInput
 from astrbot.core.agent.message import (
     AssistantMessageSegment,
@@ -55,6 +56,7 @@ from astrbot.core.agent.output import (
 )
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import (
+    AgentInput,
     AgentPermissions,
     AgentRole,
     AgentRuntime,
@@ -112,6 +114,7 @@ __all__ = [
     "AgentConfig",
     "StoredAgentConfig",
     "AgentContextWrapper",
+    "AgentInput",
     "AgentPermissions",
     "AgentSessionRef",
     "AgentRole",
@@ -121,6 +124,7 @@ __all__ = [
     "AgentService",
     "AgentSession",
     "AgentTurn",
+    "AgentTurnHooks",
     "AssistantMessageSegment",
     "AstrAgentContext",
     "AudioURLPart",

@@ -26,17 +26,22 @@ def prepare_tool_output(
         RuntimeError: Caller-owned output has no active receiving turn.
         ValueError: Message content cannot be converted to portable output.
     """
-    output_turn = agent_context._output_turn
-    if output_turn is not None and output_turn.done:
-        output_turn = None
-    if output_turn is not None:
-        output_turn.emit(
-            OutputReady(
-                target_umo=target_umo or agent_context.event.unified_msg_origin,
-                source="tool",
-                content=content_from_chain(message),
-            )
+    chat = agent_context._output_chat
+    if chat is None:
+        # Direct in-process tool invocations have no owning turn.
+        if not agent_context.send_to_user:
+            raise RuntimeError("Caller-owned delivery requires an active output turn.")
+        return True
+    send = chat.send_to_user and agent_context.send_to_user
+    if chat.turn.done:
+        if not send:
+            raise RuntimeError("Caller-owned delivery requires an active output turn.")
+        return True
+    chat.turn.emit(
+        OutputReady(
+            target_umo=target_umo or chat.event.unified_msg_origin,
+            source="tool",
+            content=content_from_chain(message),
         )
-    elif not agent_context.send_to_user:
-        raise RuntimeError("caller-owned delivery requires an active output turn.")
-    return agent_context.send_to_user
+    )
+    return send

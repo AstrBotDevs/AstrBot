@@ -160,12 +160,9 @@ async def test_future_task_edit_updates_existing_job():
         name="new name",
         description="new note",
         run_once=True,
-        cron_expression=None,
-        payload={
-            "session": "test:private:session",
-            "sender_id": "user-1",
+        interval_seconds=None,
+        payload_patch={
             "note": "new note",
-            "origin": "tool",
             "run_at": "2026-02-02T08:00:00+08:00",
         },
     )
@@ -292,9 +289,7 @@ async def test_future_task_admin_can_edit_group_job_without_changing_creator(cre
     cron_mgr.update_job.assert_awaited_once_with(
         "job-1",
         description="admin note",
-        run_once=False,
-        cron_expression="0 8 * * *",
-        payload={"session": "test:group:shared", **creator, "note": "admin note"},
+        payload_patch={"note": "admin note"},
     )
 
 

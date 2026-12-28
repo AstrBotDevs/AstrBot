@@ -23,7 +23,7 @@ legacy_router = APIRouter(
 )
 
 
-def get_service(request: Request) -> ChatUIProjectService:
+async def get_service(request: Request) -> ChatUIProjectService:
     return request.app.state.services.chat_projects
 
 

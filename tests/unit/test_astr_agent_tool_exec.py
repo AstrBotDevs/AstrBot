@@ -389,7 +389,9 @@ async def test_do_handoff_background_reports_prepared_image_urls(
         classmethod(_fake_execute_handoff),
     )
     run_context = _build_run_context()
-    monkeypatch.setattr("astrbot.core.astr_agent_runtime.tool_executor.wake_main_agent", _fake_wake)
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tool_executor.wake_main_agent", _fake_wake
+    )
     await FunctionToolExecutor._do_handoff_background(
         tool=_DummyTool(),
         run_context=run_context,
@@ -412,7 +414,8 @@ async def test_execute_handoff_skips_renormalize_when_image_urls_prepared(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tool_executor.AstrAgentContext", SimpleNamespace
+        "astrbot.core.astr_agent_runtime.tool_executor.AstrAgentContext",
+        SimpleNamespace,
     )
     captured: dict = {}
 
@@ -446,7 +449,8 @@ async def test_execute_handoff_skips_renormalize_when_image_urls_prepared(
     )
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tool_executor.normalize_and_dedupe_strings", _boom
+        "astrbot.core.astr_agent_runtime.tool_executor.normalize_and_dedupe_strings",
+        _boom,
     )
 
     results = []
@@ -472,7 +476,8 @@ async def test_collect_handoff_image_urls_keeps_extensionless_existing_event_fil
 
     monkeypatch.setattr(Image, "convert_to_file_path", _fake_convert_to_file_path)
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tool_executor.get_astrbot_temp_path", lambda: "/tmp"
+        "astrbot.core.astr_agent_runtime.tool_executor.get_astrbot_temp_path",
+        lambda: "/tmp",
     )
     monkeypatch.setattr(
         "astrbot.core.utils.image_ref_utils.os.path.exists", lambda _: True
@@ -496,7 +501,8 @@ async def test_collect_handoff_image_urls_filters_extensionless_missing_event_fi
 
     monkeypatch.setattr(Image, "convert_to_file_path", _fake_convert_to_file_path)
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tool_executor.get_astrbot_temp_path", lambda: "/tmp"
+        "astrbot.core.astr_agent_runtime.tool_executor.get_astrbot_temp_path",
+        lambda: "/tmp",
     )
     monkeypatch.setattr(
         "astrbot.core.utils.image_ref_utils.os.path.exists", lambda _: False
@@ -516,7 +522,8 @@ async def test_execute_handoff_passes_tool_call_timeout_to_tool_loop_agent(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tool_executor.AstrAgentContext", SimpleNamespace
+        "astrbot.core.astr_agent_runtime.tool_executor.AstrAgentContext",
+        SimpleNamespace,
     )
     captured: dict = {}
 
@@ -572,7 +579,8 @@ async def test_collect_handoff_image_urls_filters_extensionless_file_outside_tem
 
     monkeypatch.setattr(Image, "convert_to_file_path", _fake_convert_to_file_path)
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tool_executor.get_astrbot_temp_path", lambda: "/tmp"
+        "astrbot.core.astr_agent_runtime.tool_executor.get_astrbot_temp_path",
+        lambda: "/tmp",
     )
     monkeypatch.setattr(
         "astrbot.core.utils.image_ref_utils.os.path.exists", lambda _: True
@@ -618,7 +626,9 @@ async def test_background_execution_lifecycle(
         delivered.set()
 
     wakeup = AsyncMock(side_effect=wake)
-    monkeypatch.setattr("astrbot.core.astr_agent_runtime.tool_executor.wake_main_agent", wakeup)
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tool_executor.wake_main_agent", wakeup
+    )
     monkeypatch.setattr(
         FunctionToolExecutor,
         "_execute_local" if kind == "tool" else "_execute_handoff",
@@ -737,3 +747,40 @@ async def test_tool_specific_timeout_survives_permission_wrapper(monkeypatch):
     ]
     assert results[0].content[0].text == "done"
     assert waiting.await_args_list[0].kwargs["timeout"] == 65
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_permission_guarded_background_tool_dispatch(monkeypatch, allowed):
+    from astrbot.core.astr_agent_runtime import tool_executor as te
+    from astrbot.core.provider.func_tool_manager import FunctionToolManager
+
+    registry, wakeup = ActiveEventRegistry(), AsyncMock()
+    monkeypatch.setattr(te, "active_event_registry", registry)
+    monkeypatch.setattr(te, "wake_main_agent", wakeup)
+
+    mgr, handler = FunctionToolManager(), AsyncMock(return_value="done")
+    monkeypatch.setattr(
+        mgr,
+        "_check_tool_permission",
+        AsyncMock(return_value=None if allowed else "denied"),
+    )
+    mgr.func_list = [
+        FunctionTool("bg", "bg", {}, handler=handler, is_background_task=True)
+    ]
+    ctx = _build_run_context()
+    event = ctx.context.event
+    results = [
+        r
+        async for r in FunctionToolExecutor.execute(
+            mgr.get_full_tool_set().get_tool("bg"), ctx
+        )
+    ]
+    if allowed:
+        assert "task_id=" in results[0].content[0].text
+        await asyncio.gather(*registry._background_tasks[event.unified_msg_origin])
+        assert wakeup.call_args.kwargs["tool_result"][1].content[0].text == "done"
+    else:
+        assert results[0].content[0].text == "denied" and not registry._background_tasks
+        handler.assert_not_awaited()
+        wakeup.assert_not_awaited()

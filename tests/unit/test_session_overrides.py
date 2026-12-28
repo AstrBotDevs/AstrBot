@@ -37,10 +37,9 @@ UMO = "test:GroupMessage:42"
 
 
 @pytest_asyncio.fixture
-async def override_environment(temp_db, tmp_path, monkeypatch):
+async def override_environment(database, tmp_path, monkeypatch):
     """Provide a real isolated database and profile manager for every test."""
-    await temp_db.initialize()
-    prefs = SharedPreferences(temp_db)
+    prefs = SharedPreferences(database)
     await prefs.initialize()
     monkeypatch.setattr(overrides, "sp", prefs)
     monkeypatch.setattr(overrides, "_locks", [asyncio.Lock() for _ in range(64)])
@@ -51,7 +50,7 @@ async def override_environment(temp_db, tmp_path, monkeypatch):
     router = UmopConfigRouter(prefs)
     acm = AstrBotConfigManager(config, router, prefs)
     acm.abconf_data = {}
-    yield prefs, acm, temp_db
+    yield prefs, acm, database
     await prefs.close()
 
 

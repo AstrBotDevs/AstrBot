@@ -1,22 +1,32 @@
 import copy
+import hashlib
 import inspect
 import json
-from collections.abc import AsyncGenerator
+import re
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
+from openai import AsyncAzureOpenAI
 from openai.types.responses import Response
 
 import astrbot.core.message.components as Comp
 from astrbot import logger
 from astrbot.core.agent.message import ContentPart, Message
 from astrbot.core.agent.tool import ToolSet
-from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.message.message_event_result import MessageChain
-from astrbot.core.provider.entities import LLMResponse, TokenUsage, ToolCallsResult
+from astrbot.core.platform.astr_message_event import current_message_event
+from astrbot.core.provider.entities import (
+    LLMResponse,
+    TokenUsage,
+    ToolCallsResult,
+    parse_tool_call_arguments,
+)
 
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
-from .chat_request import chat_request
+from .chat_request import ChatAttempt, chat_request, current_chat_origin
 from .openai_source import ProviderOpenAIOfficial
 
 
@@ -28,6 +38,18 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
     """OpenAI-compatible stateless Responses API provider adapter."""
 
     _REASONING_STATE_TYPE = "openai_responses_reasoning"
+    _REJECTION = re.compile(
+        r"unsupported|not\s+supported|does\s+not\s+support|unknown|unrecognized|"
+        r"unexpected|extra|disallowed|forbidden|not\s+allowed|not\s+permitted",
+        re.IGNORECASE,
+    )
+    # Match the parameter name in prose, excluding fields in echoed request bodies.
+    _KEY_NAME = r"['\"`]?prompt_cache_key['\"`]?(?![a-z0-9_]|['\"`]?\s*:)"
+    _UNSUPPORTED_CACHE_KEY = re.compile(
+        rf"(?:{_REJECTION.pattern})(?:[:\s]+[a-z_]+){{0,4}}[:\s]+{_KEY_NAME}"
+        rf"|(?<![a-z0-9_]){_KEY_NAME}(?:[:\s]+[a-z_]+){{0,4}}\s+(?:{_REJECTION.pattern})",
+        re.IGNORECASE,
+    )
 
     def __init__(self, provider_config: dict, provider_settings: dict) -> None:
         """Initialize the Responses API client.
@@ -40,6 +62,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         self.default_params = inspect.signature(
             self.client.responses.create,
         ).parameters.keys()
+        self._unsupported_cache_key_models: set[str] = set()
 
     @staticmethod
     def _field(value: Any, name: str, default: Any = None) -> Any:
@@ -60,6 +83,8 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
     def _convert_chat_messages_to_response_input(
         self,
         messages: list[dict],
+        *,
+        replay_origin: str | None = None,
     ) -> list[dict]:
         """Convert AstrBot's OpenAI chat history to Responses input items.
 
@@ -69,11 +94,15 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
 
         Args:
             messages: AstrBot context in OpenAI Chat Completions format.
+            replay_origin: Expected replay origin fingerprint for this request.
 
         Returns:
             A list of Responses API input items.
         """
-        sanitized_payload: dict[str, Any] = {"messages": copy.deepcopy(messages)}
+        expected_origin = replay_origin or self.get_replay_origin()
+        sanitized_payload: dict[str, Any] = {
+            "messages": [dict(m) if isinstance(m, dict) else m for m in messages]
+        }
         self._sanitize_assistant_messages(sanitized_payload)
         messages = sanitized_payload["messages"]
 
@@ -122,9 +151,13 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                         continue
                     part_type = part.get("type")
                     if part_type == "think":
+                        if role != "assistant":
+                            continue
                         serialized_state = part.get("encrypted")
                         restored_items: list[dict] = []
-                        if isinstance(serialized_state, str):
+                        if part.get("replay_origin") == expected_origin and isinstance(
+                            serialized_state, str
+                        ):
                             try:
                                 state = json.loads(serialized_state)
                             except json.JSONDecodeError:
@@ -138,6 +171,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                                     item
                                     for item in state["items"]
                                     if isinstance(item, dict)
+                                    and item.get("type") == "reasoning"
                                 ]
                         if restored_items:
                             reasoning_items.extend(restored_items)
@@ -265,7 +299,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         Returns:
             The Responses payload and its chat-format source context.
         """
-        context_query = copy.deepcopy(self._ensure_message_to_dicts(contexts))
+        context_query = [dict(m) for m in self._ensure_message_to_dicts(contexts)]
         if prompt is not None:
             context_query.append(
                 await self.assemble_context(
@@ -290,15 +324,206 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         if self._context_contains_image(context_query):
             context_query = await self._materialize_context_image_parts(context_query)
 
+        effective_model = model or self.get_model()
+        replay_origin = self.get_replay_origin(model=effective_model)
         payloads: dict[str, Any] = {
-            "input": self._convert_chat_messages_to_response_input(context_query),
-            "model": model or self.get_model(),
+            "input": self._convert_chat_messages_to_response_input(
+                context_query,
+                replay_origin=replay_origin,
+            ),
+            "model": effective_model,
             "store": False,
         }
         if system_prompt:
             payloads["instructions"] = system_prompt
+        if "prompt_cache_key" in kwargs:
+            payloads["prompt_cache_key"] = kwargs["prompt_cache_key"]
 
         return payloads, context_query
+
+    def _build_prompt_cache_key(
+        self,
+        payloads: dict[str, Any],
+        extra_body: dict[str, Any],
+        conversation_id: str | None,
+    ) -> str:
+        """Build a stable hashed prompt_cache_key without leaking raw identifiers."""
+        if not conversation_id:
+            event = current_message_event.get()
+            if event is None and (origin := current_chat_origin.get()) is not None:
+                conversation_id = origin.conversation_id
+            session = getattr(event, "agent_session", None)
+            session_id = getattr(session, "session_id", None)
+            if isinstance(session_id, str):
+                conversation_id = session_id.strip()
+
+        if conversation_id:
+            seed = f"conv:{conversation_id}"
+        else:
+            provider = self.provider_config.get("id") or self.get_model()
+            prefix = extra_body.get("instructions") or payloads.get("instructions")
+            items = payloads.get("input")
+            if not prefix and isinstance(items, list):
+                roles = {"system", "developer"}
+                for item in items:
+                    if isinstance(item, dict) and item.get("role") in roles:
+                        prefix = item.get("content")
+                        break
+            if isinstance(prefix, (dict, list)):
+                prefix = json.dumps(
+                    prefix, sort_keys=True, ensure_ascii=False, default=str
+                )
+            else:
+                prefix = str(prefix) if prefix else ""
+            seed = f"provider:{provider}:{prefix}"
+
+        return hashlib.sha256(f"astrbot-responses:{seed}".encode()).hexdigest()[:32]
+
+    @classmethod
+    def _is_unsupported_prompt_cache_key_error(cls, exc: Exception) -> bool:
+        """Return whether an upstream HTTP 400/422 error rejected prompt_cache_key."""
+        status = getattr(exc, "status_code", None)
+        if not isinstance(status, int) or isinstance(status, bool):
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+        if status not in (400, 422):
+            return False
+
+        body = getattr(exc, "body", None)
+        if isinstance(body, dict):
+            detail = body.get("detail")
+            if isinstance(detail, list) and detail:
+                return any(
+                    cls._REJECTION.search(f"{e.get('type', '')} {e.get('msg', '')}")
+                    for e in detail
+                    if isinstance(e, dict)
+                    and isinstance(e.get("loc"), (list, tuple))
+                    and tuple(e["loc"])
+                    in (("body", "prompt_cache_key"), ("prompt_cache_key",))
+                )
+            err = body.get("error")
+            if not isinstance(err, dict):
+                err = body
+            if err.get("param") is not None:
+                reason = f"{err.get('code', '')} {err.get('message', '')}"
+                return err["param"] == "prompt_cache_key" and bool(
+                    cls._REJECTION.search(reason)
+                )
+            if isinstance(err.get("message"), str):
+                return bool(cls._UNSUPPORTED_CACHE_KEY.search(err["message"]))
+
+        return bool(cls._UNSUPPORTED_CACHE_KEY.search(str(exc)))
+
+    @asynccontextmanager
+    async def _open_responses_request(
+        self,
+        payloads: dict[str, Any],
+        tools: ToolSet | None,
+        *,
+        stream: bool,
+        conversation_id: str | None,
+        request_max_retries: int | None,
+    ) -> AsyncIterator[tuple[Any, ChatAttempt, str]]:
+        """Open a stateless request, falling back only if the generated key is rejected."""
+        conversation_id = (
+            conversation_id.strip() or None
+            if isinstance(conversation_id, str)
+            else None
+        )
+        payloads = dict(payloads)
+        if tools:
+            response_tools = []
+            for tool in tools.openai_schema():
+                function = tool.get("function", {})
+                response_tools.append({"type": "function", **function})
+            if response_tools:
+                payloads["tools"] = response_tools
+                payloads["tool_choice"] = payloads.get("tool_choice", "auto")
+
+        extra_body: dict[str, Any] = {}
+        custom_extra_body = self.provider_config.get("custom_extra_body", {})
+        if isinstance(custom_extra_body, dict):
+            extra_body.update(custom_extra_body)
+
+        for key in list(payloads):
+            if key not in self.default_params:
+                extra_body[key] = payloads.pop(key)
+
+        reasoning_effort = extra_body.pop("reasoning_effort", None)
+        if reasoning_effort is not None and "reasoning" not in extra_body:
+            extra_body["reasoning"] = {"effort": reasoning_effort}
+        extra_body.pop("previous_response_id", None)
+        extra_body.pop("conversation", None)
+        extra_body.pop("store", None)
+        payloads.pop("previous_response_id", None)
+        payloads.pop("conversation", None)
+        payloads["store"] = False
+
+        # Per-call values override configured keys. None opts out without sending null.
+        cache_field = "prompt_cache_key"
+        if cache_field in payloads:
+            extra_body.pop(cache_field, None)
+        use_sdk = cache_field in self.default_params and cache_field not in extra_body
+        target = payloads if use_sdk else extra_body
+        model = extra_body.get("model") or payloads.get("model") or self.get_model()
+        auto_key = (
+            cache_field not in target
+            and model not in self._unsupported_cache_key_models
+        )
+        if cache_field in target and target[cache_field] is None:
+            del target[cache_field]
+
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
+        if auto_key:
+            target[cache_field] = self._build_prompt_cache_key(
+                payloads, extra_body, conversation_id
+            )
+
+        # Pin before the first await. Azure fills api-key before merging default headers.
+        headers = build_conversation_headers(conversation_id)
+        api_key = getattr(self.client, "api_key", None)
+        if isinstance(api_key, str) and api_key:
+            custom = getattr(self, "custom_headers", None) or {}
+            configured = {k.lower(): v for k, v in custom.items()}
+            existing = {k.lower() for k in headers}
+            if isinstance(self.client, AsyncAzureOpenAI) and "api-key" not in existing:
+                headers["api-key"] = configured.get("api-key", api_key)
+            if "authorization" not in configured and "authorization" not in existing:
+                headers["Authorization"] = f"Bearer {api_key}"
+
+        def open_request():
+            return chat_request(
+                self,
+                "OpenAI Responses",
+                model,
+                lambda: self.client.responses.create(
+                    **payloads,
+                    stream=stream,
+                    extra_body=extra_body,
+                    extra_headers=headers,
+                ),
+                streaming=stream,
+                conversation_id=conversation_id,
+                max_attempts=request_max_retries,
+            )
+
+        async with AsyncExitStack() as stack:
+            try:
+                response, attempt = await stack.enter_async_context(open_request())
+            except Exception as exc:
+                if not auto_key or not self._is_unsupported_prompt_cache_key_error(exc):
+                    raise
+                self._unsupported_cache_key_models.add(model)
+                del target[cache_field]
+                logger.warning(
+                    "Responses endpoint rejected prompt_cache_key for model %s; "
+                    "retrying without cache routing",
+                    model,
+                )
+                response, attempt = await stack.enter_async_context(open_request())
+            yield response, attempt, replay_origin
 
     async def _query(
         self,
@@ -321,47 +546,13 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         Raises:
             TypeError: If the SDK returns an unexpected response type.
         """
-        if tools:
-            response_tools = []
-            for tool in tools.openai_schema():
-                function = tool.get("function", {})
-                response_tools.append({"type": "function", **function})
-            if response_tools:
-                payloads["tools"] = response_tools
-                payloads["tool_choice"] = payloads.get("tool_choice", "auto")
-
-        extra_body: dict[str, Any] = {}
-        custom_extra_body = self.provider_config.get("custom_extra_body", {})
-        if isinstance(custom_extra_body, dict):
-            extra_body.update(custom_extra_body)
-
-        for key in list(payloads):
-            if key not in self.default_params:
-                extra_body[key] = payloads.pop(key)
-
-        reasoning_effort = extra_body.pop("reasoning_effort", None)
-        if reasoning_effort is not None and "reasoning" not in extra_body:
-            extra_body["reasoning"] = {"effort": reasoning_effort}
-        extra_body.pop("previous_response_id", None)
-        extra_body.pop("conversation", None)
-        extra_body.pop("store", None)
-        payloads.pop("previous_response_id", None)
-        payloads.pop("conversation", None)
-        payloads["store"] = False
-
-        async with chat_request(
-            self,
-            "OpenAI Responses",
-            extra_body.get("model") or payloads.get("model") or self.get_model(),
-            lambda: self.client.responses.create(
-                **payloads,
-                stream=False,
-                extra_body=extra_body,
-                extra_headers=build_conversation_headers(conversation_id),
-            ),
+        async with self._open_responses_request(
+            payloads,
+            tools,
+            stream=False,
             conversation_id=conversation_id,
-            max_attempts=request_max_retries,
-        ) as (response, request):
+            request_max_retries=request_max_retries,
+        ) as (response, request, replay_origin):
             request.usage = self._extract_response_usage(response)
             if self._field(response, "status") == "failed":
                 request.status = "error"
@@ -373,7 +564,11 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             )
 
         logger.debug("response: %s", response)
-        return await self._parse_response(response, tools)
+        return await self._parse_response(
+            response,
+            tools,
+            replay_origin=replay_origin,
+        )
 
     async def _query_stream(
         self,
@@ -396,48 +591,13 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         Raises:
             EmptyModelOutputError: If the stream ends without a terminal event.
         """
-        if tools:
-            response_tools = []
-            for tool in tools.openai_schema():
-                function = tool.get("function", {})
-                response_tools.append({"type": "function", **function})
-            if response_tools:
-                payloads["tools"] = response_tools
-                payloads["tool_choice"] = payloads.get("tool_choice", "auto")
-
-        extra_body: dict[str, Any] = {}
-        custom_extra_body = self.provider_config.get("custom_extra_body", {})
-        if isinstance(custom_extra_body, dict):
-            extra_body.update(custom_extra_body)
-
-        for key in list(payloads):
-            if key not in self.default_params:
-                extra_body[key] = payloads.pop(key)
-
-        reasoning_effort = extra_body.pop("reasoning_effort", None)
-        if reasoning_effort is not None and "reasoning" not in extra_body:
-            extra_body["reasoning"] = {"effort": reasoning_effort}
-        extra_body.pop("previous_response_id", None)
-        extra_body.pop("conversation", None)
-        extra_body.pop("store", None)
-        payloads.pop("previous_response_id", None)
-        payloads.pop("conversation", None)
-        payloads["store"] = False
-
-        async with chat_request(
-            self,
-            "OpenAI Responses",
-            extra_body.get("model") or payloads.get("model") or self.get_model(),
-            lambda: self.client.responses.create(
-                **payloads,
-                stream=True,
-                extra_body=extra_body,
-                extra_headers=build_conversation_headers(conversation_id),
-            ),
-            streaming=True,
+        async with self._open_responses_request(
+            payloads,
+            tools,
+            stream=True,
             conversation_id=conversation_id,
-            max_attempts=request_max_retries,
-        ) as (stream, request):
+            request_max_retries=request_max_retries,
+        ) as (stream, request, replay_origin):
             response_id: str | None = None
             async for event in stream:
                 event_type = self._field(event, "type", "")
@@ -502,7 +662,11 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 raise EmptyModelOutputError(
                     f"Responses stream ended without a terminal event. response_id={response_id}"
                 )
-        yield await self._parse_response(event_response, tools)
+        yield await self._parse_response(
+            event_response,
+            tools,
+            replay_origin=replay_origin,
+        )
 
     def _extract_response_usage(self, response: Response) -> TokenUsage | None:
         """Normalize an upstream Responses API usage report.
@@ -528,6 +692,8 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         self,
         response: Response,
         tools: ToolSet | None,
+        *,
+        replay_origin: str | None = None,
     ) -> LLMResponse:
         """Normalize a Responses API response into AstrBot's LLM response.
 
@@ -554,16 +720,24 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             )
 
         incomplete_details = self._field(response, "incomplete_details")
-        if self._field(incomplete_details, "reason") == "content_filter":
+        incomplete_reason = self._field(incomplete_details, "reason")
+        if incomplete_reason == "content_filter":
             raise RuntimeError(
                 "Responses API output was rejected by the provider content filter. "
                 f"response_id={response_id}"
             )
 
         llm_response = LLMResponse("assistant", id=response_id)
+        llm_response.finish_reason = (
+            "length"
+            if status == "incomplete" and incomplete_reason == "max_output_tokens"
+            else (str(status) if status is not None else None)
+        )
         text_parts: list[str] = []
         reasoning_parts: list[str] = []
         serialized_reasoning_items: list[dict] = []
+        seen_call_ids: set[str] = set()
+        has_ambiguous_ids = False
 
         for item in self._field(response, "output", []) or []:
             item_type = self._field(item, "type")
@@ -599,22 +773,39 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 continue
 
             if item_type == "function_call" and tools is not None:
-                arguments = self._field(item, "arguments", "{}")
-                if isinstance(arguments, str):
-                    try:
-                        parsed_arguments = json.loads(arguments)
-                    except json.JSONDecodeError as exc:
-                        logger.error("Failed to parse function arguments: %s", exc)
-                        parsed_arguments = {}
+                raw_call_id = self._field(item, "call_id", None)
+                call_id = raw_call_id if isinstance(raw_call_id, str) else ""
+                stripped_id = call_id.strip()
+                if not stripped_id or stripped_id in seen_call_ids:
+                    has_ambiguous_ids = True
                 else:
-                    parsed_arguments = arguments
-                if parsed_arguments is None:
+                    seen_call_ids.add(stripped_id)
+                tool_name = str(self._field(item, "name", ""))
+                item_status = self._field(item, "status")
+                parsed_arguments, arg_err = parse_tool_call_arguments(
+                    self._field(item, "arguments", None)
+                )
+                if arg_err is not None:
+                    llm_response.tools_call_errors[call_id] = arg_err
+                if (
+                    item_status in {"incomplete", "in_progress"}
+                    and call_id not in llm_response.tools_call_errors
+                ):
+                    llm_response.tools_call_errors[call_id] = (
+                        f"Tool call is unfinished (status={item_status})."
+                    )
                     parsed_arguments = {}
                 llm_response.tools_call_args.append(parsed_arguments)
-                llm_response.tools_call_name.append(str(self._field(item, "name", "")))
-                llm_response.tools_call_ids.append(
-                    str(self._field(item, "call_id", ""))
-                )
+                llm_response.tools_call_name.append(tool_name)
+                llm_response.tools_call_ids.append(call_id)
+
+        if (
+            llm_response.tools_call_errors or llm_response.is_truncated
+        ) and has_ambiguous_ids:
+            raise ToolCallArgumentError(
+                "OpenAI Responses returned truncated or invalid tool calls with "
+                "empty or duplicate tool call IDs; tool execution was skipped."
+            )
 
         completion_text = "".join(text_parts)
         if completion_text:
@@ -622,6 +813,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         if reasoning_parts:
             llm_response.reasoning_content = "\n".join(reasoning_parts)
         if serialized_reasoning_items:
+            llm_response.replay_origin = replay_origin or self.get_replay_origin()
             llm_response.reasoning_signature = json.dumps(
                 {
                     "type": self._REASONING_STATE_TYPE,
@@ -697,8 +889,10 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             image_fallback_used,
         ) = result
         retry_payloads.pop("messages", None)
+        replay_origin = self.get_replay_origin(model=retry_payloads.get("model"))
         retry_payloads["input"] = self._convert_chat_messages_to_response_input(
-            context_query
+            context_query,
+            replay_origin=replay_origin,
         )
         retry_payloads["store"] = False
         return (

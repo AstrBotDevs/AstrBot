@@ -11,6 +11,7 @@ Mattermost 适配器通过 Bot Token 和 WebSocket 连接到 Mattermost 服务�
 - `Mattermost URL`：你的 Mattermost 服务地址，例如 `https://chat.example.com`
 - `Mattermost Bot Token`：在 Mattermost 中创建 Bot 账户后生成的访问令牌
 - `Mattermost 重连延迟`：WebSocket 断开后的重连等待时间，默认 `5`
+- 使用交互按钮时，请开启[统一 Webhook 模式](../use/unified-webhook.md)，并在 **系统设置 → 常规 → 基础运行** 中将 **对外可达的回调接口地址**（`callback_api_base`）设为 Mattermost 服务器能访问的 AstrBot 地址，例如 `https://astrbot.example.com`。留空时，回调按钮只显示为文本。
 
 填写完成后点击保存。
 
