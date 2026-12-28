@@ -1351,8 +1351,10 @@ class WeixinOCAdapter(StatefulPlatform[WeixinOCAccountState]):
         session_id: str,
         *,
         ref_create_time_ms: int | None,
+        ref_message_id: str,
+        ref_sender_id: str,
     ) -> tuple[WeixinOCRecentMessage | None, dict[str, Any] | None]:
-        if not session_id or ref_create_time_ms is None:
+        if not session_id or (not ref_message_id and ref_create_time_ms is None):
             return None, None
 
         best_match: WeixinOCRecentMessage | None = None
@@ -1360,6 +1362,31 @@ class WeixinOCAdapter(StatefulPlatform[WeixinOCAccountState]):
         self._prune_recent_message_caches()
         cache_entry = self._recent_messages.get(session_id)
         if cache_entry is None:
+            return None, None
+
+        if ref_message_id:
+            matches = [
+                item
+                for item in cache_entry.messages
+                if item.message_id == ref_message_id
+            ]
+            if len(matches) == 1 and (
+                not ref_sender_id or matches[0].sender_id == ref_sender_id
+            ):
+                match = matches[0]
+                return match, {
+                    "matched": True,
+                    "strategy": "exact-message-id",
+                    "ref_create_time_ms": ref_create_time_ms,
+                    "matched_message_id": match.message_id,
+                    "matched_kind": match.message_kind,
+                    "distance_ms": abs(match.timestamp_ms - ref_create_time_ms)
+                    if ref_create_time_ms is not None
+                    else None,
+                    "confidence": 1.0,
+                }
+
+        if ref_create_time_ms is None:
             return None, None
 
         for candidate in cache_entry.messages:
@@ -1442,9 +1469,26 @@ class WeixinOCAdapter(StatefulPlatform[WeixinOCAccountState]):
         matched_message = None
         matched_reply_to = None
         if not quoted_text or not quoted_components:
+            item_ids = {
+                str(value).strip()
+                for value in (
+                    message_item.get("message_id"),
+                    message_item.get("msg_id"),
+                )
+                if type(value) in (str, int) and value
+            } - {""}
+            # Do not trust a legacy item ID if it disagrees with the server reference.
+            server_id = str(ref_msg.get("svr_id") or "").strip()
+            ref_message_id = (
+                next(iter(item_ids))
+                if len(item_ids) == 1 and (not server_id or server_id in item_ids)
+                else ""
+            )
             matched_message, matched_reply_to = self._match_recent_reply(
                 session_id,
                 ref_create_time_ms=ref_create_time_ms,
+                ref_message_id=ref_message_id,
+                ref_sender_id=str(message_item.get("from_user_id") or "").strip(),
             )
             if matched_message is not None:
                 quoted_components = list(matched_message.components)
