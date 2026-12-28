@@ -1,14 +1,9 @@
-import sys
 from collections.abc import Awaitable, Callable
+from typing import override
 
 import discord
 
 from astrbot import logger
-
-if sys.version_info >= (3, 12):
-    from typing import override
-else:
-    from typing_extensions import override
 
 
 # Discord Bot客户端
@@ -111,6 +106,32 @@ class DiscordBotClient(discord.Bot):
         if self.on_message_received:
             message_data = self._create_message_data(message)
             await self.on_message_received(message_data)
+
+    async def on_interaction(self, interaction: discord.Interaction) -> None:
+        """Dispatch application commands and acknowledge callback buttons.
+
+        Args:
+            interaction: Discord interaction received by the bot.
+        """
+        if interaction.type != discord.InteractionType.component:
+            await super().on_interaction(interaction)
+            return
+
+        interaction_data = interaction.data or {}
+        if (
+            interaction_data.get("component_type") != discord.ComponentType.button.value
+            or not self.on_message_received
+        ):
+            await super().on_interaction(interaction)
+            return
+
+        try:
+            if not interaction.response.is_done():
+                await interaction.response.defer()
+        except Exception as e:
+            logger.warning(f"[Discord] Failed to acknowledge interaction: {e}")
+
+        await self.on_message_received(self._create_interaction_data(interaction))
 
     def _extract_interaction_content(self, interaction: discord.Interaction) -> str:
         """从交互中提取内容"""

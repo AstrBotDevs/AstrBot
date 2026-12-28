@@ -11,9 +11,9 @@ AstrBot has supported this Agent Skills format since v4.13.0. It is not limited 
 | Type | What it provides | Example |
 | --- | --- | --- |
 | Tool | A specific operation | Search the web, read a file, execute Python |
-| [MCP](/en/use/mcp) | Tools from an external service | Query calendars, search papers |
+| [MCP](./mcp.md) | Tools from an external service | Query calendars, search papers |
 | Skill | A task workflow and supporting resources | Write reports using a team template, analyze tables using defined rules |
-| [Plugin](/en/use/plugin) | AstrBot extensions | Register commands, handle messages, and optionally provide tools or Skills |
+| [Plugin](./plugin.md) | AstrBot extensions | Register commands, handle messages, and optionally provide tools or Skills |
 
 AstrBot first provides Skill names, descriptions, and file paths to the Agent. The Agent reads detailed content as needed rather than loading every file at the start. **Uploading a Skill does not install its software dependencies or grant permissions.** Configure any required Python packages, APIs, or tools separately.
 
@@ -78,12 +78,12 @@ Open `Config → AI → Capabilities → Agent Computer Use`, choose a runtime, 
 - **Sandbox:** the Agent reads files and runs scripts in a separate environment. Configure the sandbox connection first. AstrBot attempts to synchronize local and plugin Skills to active sandboxes.
 - **None:** a Skill inventory may still reach the model, but Computer Use file and execution tools are unavailable. Reading the full instructions is not guaranteed, and Skill scripts cannot run. Configure Local or Sandbox for practical Skill use.
 
-See [Agent Sandbox](/en/use/astrbot-agent-sandbox) for file scopes, code execution, networking, and deployment. Skills do not bypass these restrictions or automatically grant regular members permission to execute code.
+See [Agent Sandbox](./astrbot-agent-sandbox.md) for file scopes, code execution, networking, and deployment. Skills do not bypass these restrictions or automatically grant regular members permission to execute code.
 
 ### Select Skills for the Current Persona
 
 1. Open **Personas** and edit the persona used by the conversation.
-2. Select Skills under **Persona Capabilities**. Plugin-provided Skills are grouped by plugin; use the cog button to select individual Skills.
+2. Select local and plugin Skills under **Persona Capabilities**. Plugin Skills are grouped by plugin. Use the cog button to select individual Skills.
 3. Save the persona and ensure the conversation uses it. The default persona uses all available capabilities; use a custom persona to restrict the selection.
 4. Ask, “Use the weekly-report Skill to organize these notes,” and supply the notes. You can also describe a matching task and let the Agent choose the Skill.
 
@@ -114,15 +114,15 @@ AstrBot discovers Skills from these locations. Workspace Skills are available to
 
 A workspace path is usually `data/workspaces/<normalized_umo>/skills/<skill_name>/SKILL.md`. UMO identifies the session, and its directory name is normalized. Workspace Skills are not written to the global configuration or automatically synchronized to third-party sandboxes yet.
 
-For duplicate names, request-time priority is **Workspace > Local > Plugin > Sandbox-only**. A workspace override applies only to the current request.
+For configurable Skills with duplicate names, the default request-time priority is **Workspace > Local > Plugin**. A workspace override applies only to the current request.
 
-A persona's explicit Skill list filters local, plugin, and sandbox Skills, **but not workspace Skills**. Explicitly selecting no Skills disables workspace Skills as well. When a local Skill has been synchronized to a sandbox, AstrBot treats it as the same Skill and uses its sandbox-readable path for sandbox requests.
+A persona's Skill list filters local and plugin Skills. Workspace Skills are discovered per request in the local runtime and are excluded when the persona selects no Skills. Sandbox presets are provided automatically to sessions using that sandbox. Synchronized local Skills still follow the persona selection and use their sandbox paths during sandbox requests.
 
 ### Shipyard Neo Skills
 
 When the runtime is Sandbox and the driver is `shipyard_neo`, the page also offers a **Local Skills / Neo Skills** switch. Neo Skills shows candidates and release records, with evaluation, `Canary` / `Stable` promotion, synchronization, and deactivation/rollback actions.
 
-This manages reusable Skill versions accumulated in Neo. It is not required for uploading ordinary ZIP packages. Start with local upload and execution; see [Third-Party Sandbox Environments](/en/use/astrbot-agent-sandbox#third-party-sandbox-environment) for Neo connection settings.
+This manages reusable Skill versions accumulated in Neo. It is not required for uploading ordinary ZIP packages. Start with local upload and execution; see [Third-Party Sandbox Environments](./astrbot-agent-sandbox.md#third-party-sandbox-environment) for Neo connection settings.
 
 ## Troubleshooting
 

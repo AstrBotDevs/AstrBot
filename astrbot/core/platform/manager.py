@@ -1,15 +1,21 @@
 import asyncio
 import traceback
 from asyncio import Queue
+from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import partial
 
 from astrbot.core import logger
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.log import log_context
 from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
-from astrbot.core.utils.webhook_utils import ensure_platform_webhook_config
+from astrbot.core.utils.plugin_scope import plugin_scope
+from astrbot.core.utils.webhook_utils import (
+    WebhookConfig,
+    ensure_platform_webhook_config,
+)
 
-from .platform import Platform, PlatformStatus
+from .platform import Platform, PlatformStatus, StatefulPlatform
 from .register import platform_cls_map
 from .sources.webchat.webchat_adapter import WebChatAdapter
 
@@ -25,8 +31,11 @@ class PlatformManager:
         self.platform_insts: list[Platform] = []
         """Loaded Platform instances."""
 
-        self._inst_map: dict[str, dict] = {}
+        self._inst_map: dict[str, Platform] = {}
         self._platform_tasks: dict[str, PlatformTasks] = {}
+        self._terminating: set[asyncio.Task[None]] = set()
+        self._shutting_down = False
+        self._shutdown_lock = asyncio.Lock()
 
         self.astrbot_config = config
         self.platforms_config = config["platform"]
@@ -84,6 +93,8 @@ class PlatformManager:
         await asyncio.gather(tasks.run, tasks.wrapper, return_exceptions=True)
 
     async def _terminate_inst_and_tasks(self, inst: Platform) -> None:
+        # Leave the adapter available for retry until cleanup actually starts.
+        self.platform_insts.remove(inst)
         client_id = inst.client_self_id
         try:
             if getattr(inst, "terminate", None):
@@ -112,12 +123,30 @@ class PlatformManager:
                 logger.error(f"Failed to initialize platform adapter {platform}: {e}")
 
         # 网页聊天
+        if self._shutting_down:
+            return
         webchat_inst = WebChatAdapter({}, self.settings, self.event_queue)
         self.platform_insts.append(webchat_inst)
         self._start_platform_task("webchat", webchat_inst)
 
+    async def _persist_platform_state(
+        self, config: dict, client_id: str, state: Mapping[str, object]
+    ) -> bool:
+        current = self._inst_map.get(config["id"])
+        if current is None or current.client_self_id != client_id:
+            return False
+        # A dashboard edit can replace the row before the old adapter stops.
+        if not any(row is config for row in self.astrbot_config["platform"]):
+            return False
+        config.update(state)
+        return await self.astrbot_config.save_config_async()
+
     async def load_platform(self, platform_config: dict) -> None:
         """实例化一个平台"""
+        # A reload may have been awaiting the old adapter when shutdown began.
+        if self._shutting_down:
+            return
+
         # 动态导入
         try:
             if not platform_config["enable"]:
@@ -234,11 +263,14 @@ class PlatformManager:
             )
             return
         cls_type = platform_cls_map[platform_config["type"]]
+        platform_id = platform_config["id"]
         inst: Platform = cls_type(platform_config, self.settings, self.event_queue)
-        self._inst_map[platform_config["id"]] = {
-            "inst": inst,
-            "client_id": inst.client_self_id,
-        }
+        if isinstance(inst, StatefulPlatform):
+            inst.persist_state = partial(
+                self._persist_platform_state, platform_config, inst.client_self_id
+            )
+        inst.webhook_config = WebhookConfig.from_config(self.astrbot_config)
+        self._inst_map[platform_id] = inst
         self.platform_insts.append(inst)
         self._start_platform_task(
             f"platform_{platform_config['type']}_{platform_config['id']}",
@@ -249,10 +281,12 @@ class PlatformManager:
         )
         for handler in handlers:
             try:
+                plugin = star_map[handler.handler_module_path]
                 logger.info(
-                    f"hook(on_platform_loaded) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
+                    f"hook(on_platform_loaded) -> {plugin.name} - {handler.handler_name}",
                 )
-                await handler.handler()
+                with plugin_scope(plugin.plugin_id):
+                    await handler.handler()
             except Exception:
                 logger.error(traceback.format_exc())
 
@@ -285,6 +319,8 @@ class PlatformManager:
                     platform.record_error(error_msg, tb_str)
 
     async def reload(self, platform_config: dict) -> None:
+        if self._shutting_down:
+            return
         await self.terminate_platform(platform_config["id"])
         if platform_config["enable"]:
             await self.load_platform(platform_config)
@@ -296,45 +332,44 @@ class PlatformManager:
                 await self.terminate_platform(key)
 
     async def terminate_platform(self, platform_id: str) -> None:
-        if platform_id in self._inst_map:
+        inst = self._inst_map.get(platform_id)
+        if inst is None:
+            return
+
+        async def cleanup() -> None:
+            # Shutdown or another reload may have claimed the adapter first.
+            if self._inst_map.get(platform_id) is not inst:
+                return
+            del self._inst_map[platform_id]
             logger.info(f"Attempting to terminate platform adapter {platform_id} ...")
-
-            # client_id = self._inst_map.pop(platform_id, None)
-            info = self._inst_map.pop(platform_id)
-            client_id = info["client_id"]
-            inst: Platform = info["inst"]
-            try:
-                self.platform_insts.remove(
-                    next(
-                        inst
-                        for inst in self.platform_insts
-                        if inst.client_self_id == client_id
-                    ),
-                )
-            except Exception:
-                logger.warning(
-                    f"Platform adapter {platform_id} may not have been fully removed."
-                )
-
             await self._terminate_inst_and_tasks(inst)
 
-    async def terminate(self) -> None:
-        terminated_client_ids: set[str] = set()
-        for platform_id in list(self._inst_map.keys()):
-            info = self._inst_map.get(platform_id)
-            if info:
-                terminated_client_ids.add(info["client_id"])
-            await self.terminate_platform(platform_id)
+        task = asyncio.create_task(cleanup())
+        self._terminating.add(task)
+        task.add_done_callback(self._terminating.discard)
+        await task
 
-        for inst in list(self.platform_insts):
-            client_id = inst.client_self_id
-            if client_id in terminated_client_ids:
-                continue
-            await self._terminate_inst_and_tasks(inst)
+    async def terminate(self, *, concurrent: bool = False) -> None:
+        """Shut down all adapters, including the built-in web chat adapter.
 
-        self.platform_insts.clear()
-        self._inst_map.clear()
-        self._platform_tasks.clear()
+        Args:
+            concurrent: Start all cleanups together to share the restart deadline.
+        """
+        self._shutting_down = True
+        # A cancelled shutdown releases the lock so a retry can finish the rest.
+        async with self._shutdown_lock:
+            self._inst_map.clear()
+            adapters = self.platform_insts.copy()
+            if concurrent:
+                # A cancelled reload must not interrupt the other adapters.
+                await asyncio.gather(
+                    asyncio.gather(*self._terminating, return_exceptions=True),
+                    *(self._terminate_inst_and_tasks(inst) for inst in adapters),
+                )
+            else:
+                for inst in adapters:
+                    await self._terminate_inst_and_tasks(inst)
+                await asyncio.gather(*self._terminating, return_exceptions=True)
 
     def get_insts(self):
         return self.platform_insts

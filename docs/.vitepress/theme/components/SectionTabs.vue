@@ -77,6 +77,7 @@ function isActive(tab) {
   }
 
   .VPSectionTabs {
+    --vp-section-tab-padding-inline: 12px;
     display: block;
     position: fixed;
     left: 0;
@@ -95,12 +96,13 @@ function isActive(tab) {
     gap: 10px;
     box-sizing: border-box;
     height: var(--vp-section-tabs-height, 44px);
-    padding: 0 32px 8px;
+    padding: 0 var(--vp-docs-nav-padding) 8px
+      calc(var(--vp-docs-nav-padding) - var(--vp-section-tab-padding-inline));
   }
 
   .tab {
     border-radius: 999px;
-    padding: 6px 12px;
+    padding: 6px var(--vp-section-tab-padding-inline);
     font-size: 13px;
     line-height: 20px;
     color: var(--vp-c-text-2);

@@ -18,7 +18,7 @@
 1. 打开侧边栏的 `配置文件`，选择聊天实际使用的配置文件。
 2. 进入 `AI → 能力`，找到 `网页搜索`。
 3. 打开 `启用网页搜索`，选择 `网页搜索提供商`。
-4. 填写该提供商的 API Key。除百度 AI 搜索使用单个 Key 外，其余提供商的 Key 可以填写为列表；一个 Key 就可以开始，多 Key 可用于轮询。
+4. 填写该提供商的 API Key。除百度 AI 搜索使用单个 Key 外，其余提供商的 Key 可以填写为列表；一个 Key 就可以开始，多 Key 可轮询使用，某个 Key 失效、余额不足或触发限速时会自动换下一个重试。
 5. 点击右下角的 `保存配置`。
 
 ![当前 WebUI 中的网页搜索配置](./images/websearch-settings-zh.png)
@@ -27,13 +27,15 @@
 
 ## 选择搜索提供商
 
-当前支持以下七种接入方式。先选一个完成配置即可，无需同时申请所有服务。
+当前支持以下九种接入方式。先选一个完成配置即可，无需同时申请所有服务。
 
 | 提供商 | Key 申请入口 | AstrBot 提供的能力 |
 | --- | --- | --- |
+| <span id="serpapi">[SerpApi](./websearch/serpapi.md)</span> | [SerpApi API Key](https://serpapi.com/manage-api-key) | Google 网页搜索、News 新闻、Images Light 图片搜索、Finance 金融查询、Scholar 学术搜索 |
+| <span id="deepseek">[DeepSeek Search API](./websearch/deepseek.md)</span> | [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) / [搜索文档](https://api-docs.deepseek.com/zh-cn/guides/search) | 网页搜索、按 URL 提取网页正文 |
 | <span id="tavily">Tavily</span> | [Tavily 控制台](https://app.tavily.com/home) | 网页搜索、按 URL 提取网页正文 |
-| <span id="bocha">BoCha</span> | [博查](https://bochaai.com/) | 网页搜索 |
-| <span id="百度-ai-搜索">百度 AI 搜索</span> | [百度智能云 API Key 管理](https://console.bce.baidu.com/iam/#/iam/apikey/list) | 百度 AI 搜索；需要开通相应服务 |
+| <span id="bocha">Bocha</span> | [博查](https://bochaai.com/) | 网页搜索 |
+| <span id="百度-ai-搜索">Baidu AI Search</span> | [百度智能云 API Key 管理](https://console.bce.baidu.com/iam/#/iam/apikey/list) | 百度 AI 搜索；需要开通相应服务 |
 | <span id="brave">Brave</span> | [Brave Search API](https://brave.com/search/api/) | 网页搜索 |
 | <span id="firecrawl">Firecrawl</span> | [Firecrawl](https://firecrawl.dev/) | 网页搜索、按 URL 提取网页正文 |
 | <span id="exa">Exa</span> | [Exa 控制台](https://dashboard.exa.ai/) | 关键词或语义搜索、按 URL 获取正文，支持域名、日期等筛选 |
@@ -41,9 +43,13 @@
 
 AnySearch 的 Key 留空时会使用匿名模式，服务提供每日免费额度。其他提供商需要填写相应的 Key。服务的额度、收费、可用地区和授权方式以各自官网为准。
 
+DeepSeek Search API 的配置与专属示例见 [网页搜索 → DeepSeek Search API](./websearch/deepseek.md)，包含 Key 获取、搜索筛选、网页正文提取和账号限速说明。
+
+SerpApi 的详细说明与专属示例已移至 [网页搜索 → SerpApi](./websearch/serpapi.md)，包含 Key 获取、配置步骤，以及网页、图片、金融和学术搜索的使用方法。
+
 ### 搜索与读取链接的区别
 
-“搜索某个话题”会从搜索服务获取结果；“总结这个链接”需要提取指定网页的正文。当前 Tavily、Firecrawl 和 Exa 都提供独立的网页正文提取工具。若经常需要阅读具体链接，优先选择其中一种。
+“搜索某个话题”会从搜索服务获取结果；“总结这个链接”需要提取指定网页的正文。当前 Tavily、Firecrawl、Exa 和 DeepSeek 都提供独立的网页正文提取工具。若经常需要阅读具体链接，优先选择其中一种。
 
 网页提取不保证能读取所有网站。登录后才能访问的页面、反爬限制、付费内容，以及某些依赖脚本加载的页面，都可能导致提取失败。
 
@@ -67,7 +73,7 @@ AnySearch 的 Key 留空时会使用匿名模式，服务提供每日免费额�
 
 是否调用搜索、使用什么关键词，以及是否继续读取网页，由模型决定。打开开关不代表每条消息都会联网。如果希望本次回答依据最新信息，可以在问题中明确要求“先搜索再回答”。
 
-ChatUI 可展示部分搜索工具返回的来源引用，实际呈现还取决于提供商、模型是否正确引用结果，以及使用的消息平台。在 QQ、Telegram 等平台上，可以直接要求模型附上来源链接。
+ChatUI 可展示搜索工具返回的来源引用（Firecrawl 暂不支持），实际呈现还取决于提供商、模型是否正确引用结果，以及使用的消息平台。在 QQ、Telegram 等平台上，可以直接要求模型附上来源链接。
 
 ## 常见问题
 
@@ -94,5 +100,5 @@ ChatUI 可展示部分搜索工具返回的来源引用，实际呈现还取决�
 ## 与其他能力配合
 
 - [知识库](./knowledge-base.md)：回答你上传的手册、FAQ 和内部资料；网页搜索适合查找公开、变化较快的信息。
-- [SubAgent 编排](./subagent.md)：可以给专门负责资料搜集的 Agent 配置搜索能力。
+- [子代理](./subagent.md)：可以给专门负责资料搜集的 Agent 配置搜索能力。
 - [MCP](./mcp.md)：如果需要其他检索服务，可以通过相应 MCP 服务扩展工具。

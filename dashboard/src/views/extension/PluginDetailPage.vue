@@ -1,17 +1,9 @@
 <script setup>
-import {
-  computed,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  watch,
-} from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import axios from "axios";
-import DOMPurify from "dompurify";
-import MarkdownIt from "markdown-it";
 import defaultPluginIcon from "/favicon.svg";
 import { pluginApi } from "@/api/v1";
+import MarkdownContent from "@/components/shared/MarkdownContent.vue";
 import { useI18n } from "@/i18n/composables";
 import { usePluginI18n } from "@/utils/pluginI18n";
 import PluginPlatformChip from "@/components/shared/PluginPlatformChip.vue";
@@ -35,71 +27,23 @@ const props = defineProps({
   },
 });
 
-const { tm, router } = props.state;
+const { tm, router, route } = props.state;
 const { locale } = useI18n();
 const {
+  categoryName,
   pluginName,
   pluginDesc: resolvePluginDesc,
   pluginViewTitle,
   pluginViewDescription,
 } = usePluginI18n();
 
-const markdown = new MarkdownIt({
-  html: true,
-  linkify: true,
-  typographer: true,
-  breaks: false,
-});
-
-markdown.enable(["table", "strikethrough"]);
-
-const MARKDOWN_SANITIZE_OPTIONS = {
-  ALLOWED_TAGS: [
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "p",
-    "br",
-    "hr",
-    "ul",
-    "ol",
-    "li",
-    "blockquote",
-    "pre",
-    "code",
-    "a",
-    "img",
-    "table",
-    "thead",
-    "tbody",
-    "tr",
-    "th",
-    "td",
-    "strong",
-    "em",
-    "del",
-    "s",
-    "div",
-    "span",
-  ],
-  ALLOWED_ATTR: ["href", "src", "alt", "title", "target", "rel", "align"],
-};
-
-const readmeLoading = ref(false);
-const readmeError = ref("");
-const readmeEmpty = ref(false);
-const renderedReadme = ref("");
-const changelogLoading = ref(false);
-const changelogError = ref("");
-const changelogEmpty = ref(false);
-const renderedChangelog = ref("");
+const selectedTab = ref("");
+const documents = ref({});
 const expandedCommandGroups = ref(new Set());
 const logoLoadFailed = ref(false);
-const detailPageRef = ref(null);
+const detailHeaderRef = ref(null);
 const isHeaderStuck = ref(false);
+let scrollContainer = null;
 const pluginDetail = ref(null);
 
 const pluginData = computed(() => pluginDetail.value || props.plugin);
@@ -108,10 +52,10 @@ const detailSourceTab = computed(() =>
   props.sourceTab === "market" ? "market" : "installed",
 );
 const isMarketDetail = computed(() => detailSourceTab.value === "market");
-const detailParentTitle = computed(() =>
+const backLabel = computed(() =>
   isMarketDetail.value
-    ? tm("tabs.market")
-    : tm("titles.installedAstrBotPlugins"),
+    ? tm("detail.backToMarket")
+    : tm("detail.backToInstalled"),
 );
 
 const pluginDesc = computed(() => {
@@ -155,16 +99,77 @@ const authorDisplay = computed(() => {
   return typeof author === "string" ? author.trim() : "";
 });
 
-const categoryDisplay = computed(() => {
-  const rawCategory =
-    pluginData.value?.category || props.marketPlugin?.category || "";
-  const category = String(rawCategory || "").trim();
-  if (!category) return "";
+const getWebHref = (value, allowHttp = false) => {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || (allowHttp && url.protocol === "http:")
+      ? url.href
+      : "";
+  } catch {
+    return "";
+  }
+};
 
-  const normalized = category.toLowerCase().replace(/\s+/g, "_");
-  const label = tm(`market.categories.${normalized}`);
-  return label === `market.categories.${normalized}` ? category : label;
+const contributorsDisplay = computed(() => {
+  const contributors = pluginData.value?.contributors;
+  if (!Array.isArray(contributors)) return [];
+  return contributors.flatMap((contributor) => {
+    const name = contributor?.name;
+    if (typeof name !== "string" || !name.trim()) return [];
+    const address = contributor.contact?.email;
+    const email = typeof address === "string" ? address.trim() : "";
+    const emailHref = /^[^\s@\uD800-\uDFFF]+@[^\s@\uD800-\uDFFF]+$/u.test(email)
+      ? `mailto:${encodeURIComponent(email).replace("%40", "@")}`
+      : "";
+    const homepageHref = getWebHref(contributor.contact?.homepage);
+    return [
+      {
+        name: name.trim(),
+        initial: Array.from(name.trim())[0].toUpperCase(),
+        email,
+        emailHref,
+        homepageHref,
+      },
+    ];
+  });
 });
+
+const fundingDisplay = computed(() => {
+  const funding = pluginData.value?.links?.funding;
+  if (!funding || typeof funding !== "object" || Array.isArray(funding)) {
+    return [];
+  }
+
+  const platformLabels = {
+    github: "GitHub Sponsors",
+    afdian: tm("detail.info.fundingAfdian"),
+    open_collective: "Open Collective",
+    buy_me_a_coffee: "Buy Me a Coffee",
+    patreon: "Patreon",
+    ko_fi: "Ko-fi",
+  };
+  const links = Object.entries(platformLabels).flatMap(([platform, label]) => {
+    const href = getWebHref(funding[platform]);
+    return href ? [{ label, href }] : [];
+  });
+
+  if (Array.isArray(funding.custom)) {
+    for (const value of funding.custom) {
+      const href = getWebHref(value);
+      if (href) links.push({ label: new URL(href).hostname, href });
+    }
+  }
+  return links;
+});
+
+const categoryDisplay = computed(() =>
+  categoryName(
+    isMarketDetail.value
+      ? props.marketPlugin?.market_category
+      : pluginData.value?.install_source?.category,
+  ),
+);
 
 const authorWebsite = computed(() => {
   const plugin = pluginData.value || {};
@@ -258,65 +263,75 @@ const updatedAtDisplay = computed(() => {
   }).format(updatedAt);
 });
 
-const infoRows = computed(() => {
-  const rows = [
+const infoRows = computed(() =>
+  [
+    { label: tm("detail.info.version"), value: versionDisplay.value },
     {
-      label: tm("detail.info.version"),
-      value: versionDisplay.value,
-      optional: true,
+      label: tm("detail.info.author"),
+      value: contributorsDisplay.value.length
+        ? ""
+        : authorDisplay.value || tm("status.unknown"),
     },
-    { label: tm("detail.info.author"), value: authorDisplay.value },
-    {
-      label: tm("detail.info.category"),
-      value: categoryDisplay.value,
-      optional: true,
-    },
+    { label: tm("detail.info.category"), value: categoryDisplay.value },
     {
       label: tm("detail.info.stars"),
       value: starsDisplay.value,
-      optional: true,
+      kind: "stars",
     },
-    {
-      label: tm("detail.info.updatedAt"),
-      value: updatedAtDisplay.value,
-      optional: true,
-    },
-    {
-      label: tm("detail.info.tags"),
-      value: tagsDisplay.value,
-      kind: "tags",
-      optional: true,
-    },
+    { label: tm("detail.info.updatedAt"), value: updatedAtDisplay.value },
     {
       label: tm("detail.info.astrbotVersion"),
       value: astrbotVersionDisplay.value,
-      optional: true,
     },
     {
       label: tm("detail.info.supportPlatforms"),
       value: supportPlatformsDisplay.value,
       kind: "platforms",
-      optional: true,
+    },
+    ...(resourceLinks.value.length === 1 ? resourceLinks.value : []),
+    { label: tm("detail.info.tags"), value: tagsDisplay.value, kind: "tags" },
+  ].filter((row) => row.href || row.value.length),
+);
+
+const resourceLinks = computed(() => {
+  const links = pluginData.value?.links;
+  return [
+    {
+      label: tm("detail.info.repository"),
+      href: getWebHref(repoUrl.value, true),
+      icon: "mdi-source-branch",
+    },
+    {
+      label: tm("detail.info.pluginHomepage"),
+      href: getWebHref(links?.homepage),
+      icon: "mdi-home-outline",
     },
     {
       label: tm("detail.info.authorWebsite"),
-      value: authorWebsite.value,
-      href: authorWebsite.value,
-      optional: true,
+      href: getWebHref(authorWebsite.value, true),
+      icon: "mdi-account-outline",
     },
     {
-      label: tm("detail.info.repository"),
-      value: repoUrl.value,
-      href: repoUrl.value,
-      optional: true,
+      label: tm("detail.info.issues"),
+      href: getWebHref(links?.issues),
+      icon: "mdi-message-alert-outline",
     },
-  ];
-
-  return rows.filter(
-    (row) =>
-      !row.optional ||
-      (Array.isArray(row.value) ? row.value.length > 0 : row.value),
-  );
+    {
+      label: tm("detail.info.documentation"),
+      href: getWebHref(links?.documentation),
+      icon: "mdi-book-open-page-variant-outline",
+    },
+    {
+      label: tm("detail.info.community"),
+      href: getWebHref(links?.community),
+      icon: "mdi-forum-outline",
+    },
+  ]
+    .filter((link) => link.href)
+    .map((link) => ({
+      ...link,
+      host: new URL(link.href).hostname,
+    }));
 });
 
 const normalizeHandlerList = (source) => {
@@ -435,24 +450,6 @@ const components = computed(() => {
   return normalizeComponentList(props.marketPlugin);
 });
 
-const groupedComponentSections = computed(() => {
-  const groups = new Map(componentGroupOrder.map((key) => [key, []]));
-
-  components.value.forEach((component) => {
-    const key = getComponentGroupKey(component);
-    groups.get(key)?.push(component);
-  });
-
-  return componentGroupOrder
-    .map((key) => ({
-      key,
-      title: tm(`detail.handlerGroups.${key}`),
-      icon: componentGroupIcons[key],
-      components: groups.get(key) || [],
-    }))
-    .filter((group) => group.components.length > 0);
-});
-
 const getHandlerCommand = (handler) =>
   String(
     handler?.name ||
@@ -497,14 +494,14 @@ const toggleCommandGroup = (key) => {
 };
 
 const getComponentDescription = (component) => {
-  const fallback =
-    component?.description || component?.desc || tm("status.unknown");
-  if (getComponentGroupKey(component) === "page") {
-    return String(
-      pluginViewDescription(pluginData.value, component, fallback),
-    ).trim();
-  }
-  return String(fallback).trim();
+  const fallback = component?.description || component?.desc || "";
+  const description = String(
+    component.type === "page"
+      ? pluginViewDescription(pluginData.value, component, fallback)
+      : fallback,
+  ).trim();
+  // The dashboard API uses this placeholder for undocumented handlers.
+  return description === "无描述" ? "" : description;
 };
 
 const openComponentPage = (component) => {
@@ -537,12 +534,10 @@ const buildCommandComponentRows = (commandComponents) => {
       : [];
 
     rows.push({
-      kind:
-        children.length > 0 ? "group" : depth > 0 ? "subCommand" : "handler",
       key,
-      component,
-      displayCommand: name,
-      children,
+      name,
+      description: getComponentDescription(component),
+      childCount: children.length,
       depth,
     });
 
@@ -554,10 +549,45 @@ const buildCommandComponentRows = (commandComponents) => {
   return rows;
 };
 
-const openExternal = (url) => {
-  if (!url) return;
-  window.open(url, "_blank", "noopener,noreferrer");
-};
+const groupedComponentSections = computed(() => {
+  const groups = new Map(componentGroupOrder.map((key) => [key, []]));
+  for (const component of components.value) {
+    groups.get(component.type)?.push(component);
+  }
+  return componentGroupOrder.flatMap((key) => {
+    const items = groups.get(key);
+    if (!items.length) return [];
+    const rows =
+      key === "command"
+        ? buildCommandComponentRows(items)
+        : items.map((component) => ({
+            key:
+              component.handler_full_name ||
+              component.path ||
+              component.name ||
+              component.handler_name ||
+              component.cmd,
+            name: getHandlerDisplayName(component, key),
+            description: getComponentDescription(component),
+            timing: key === "hook" ? getHandlerTiming(component) : "",
+            component,
+          }));
+    return [
+      {
+        key,
+        title: tm(`detail.handlerGroups.${key}`),
+        icon: componentGroupIcons[key],
+        count: items.length,
+        rows,
+        compact:
+          key !== "page" &&
+          rows.every(
+            (row) => !row.description && !row.timing && !row.childCount,
+          ),
+      },
+    ];
+  });
+});
 
 const goBack = () => {
   router.push({
@@ -568,568 +598,458 @@ const goBack = () => {
   });
 };
 
-const renderMarkdown = (source) => {
-  const normalizedSource = String(source || "")
-    .replace(/[“”]/g, '"')
-    .replace(/[‘’]/g, "'");
-  const rawHtml = markdown.render(normalizedSource);
-  const cleanHtml = DOMPurify.sanitize(rawHtml, MARKDOWN_SANITIZE_OPTIONS);
-  const container = document.createElement("div");
-  container.innerHTML = cleanHtml;
-
-  // Generate heading ids so README table-of-contents anchors can resolve.
-  const usedIds = new Set();
-  container.querySelectorAll("h1, h2, h3, h4, h5, h6").forEach((heading) => {
-    if (heading.id) {
-      usedIds.add(heading.id);
-      return;
-    }
-
-    const base = (heading.textContent || "")
-      .trim()
-      .toLowerCase()
-      .normalize("NFKD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^\p{Letter}\p{Number}\s-]/gu, "")
-      .replace(/\s+/g, "-")
-      .replace(/-+/g, "-");
-    if (!base) return;
-
-    // Increment the suffix until the candidate no longer collides with any
-    // previously assigned id (including ids coming from raw HTML headings).
-    let slug = base;
-    let suffix = 1;
-    while (usedIds.has(slug)) {
-      slug = `${base}-${suffix}`;
-      suffix += 1;
-    }
-    usedIds.add(slug);
-    heading.id = slug;
-  });
-
-  container.querySelectorAll("a").forEach((link) => {
-    const href = link.getAttribute("href") || "";
-    if (href.startsWith("http") || href.startsWith("//")) {
-      link.setAttribute("target", "_blank");
-      link.setAttribute("rel", "noopener noreferrer");
-    }
-  });
-
-  return container.innerHTML;
-};
-
-const handleDocsClick = (event) => {
-  const target = event.target instanceof Element ? event.target : null;
-  const anchor = target?.closest('a[href^="#"]');
-  if (!anchor) return;
-
-  // Never let a local hash link reach the hash-mode router, even when the
-  // fragment is empty, malformed, or has no matching heading.
-  event.preventDefault();
-
-  const rawHref = anchor.getAttribute("href") || "";
-  let targetId = "";
-  try {
-    targetId = decodeURIComponent(rawHref.slice(1));
-  } catch {
-    return;
-  }
-  if (!targetId) return;
-
-  // Scope lookup to the rendered container so the hash router is never touched.
-  const scrollTarget = event.currentTarget.querySelector(
-    `#${CSS.escape(targetId)}`,
-  );
-  if (!scrollTarget) return;
-
-  scrollTarget.scrollIntoView({ behavior: "smooth", block: "start" });
-};
-
 const updateHeaderStuckState = () => {
-  const scrollTop =
-    document.scrollingElement?.scrollTop ||
-    document.documentElement.scrollTop ||
-    window.scrollY ||
-    0;
-  isHeaderStuck.value = scrollTop > 0;
+  const headerEl = detailHeaderRef.value;
+  const scrollTop = scrollContainer
+    ? scrollContainer.scrollTop
+    : window.scrollY;
+  const containerTop = scrollContainer
+    ? scrollContainer.getBoundingClientRect().top
+    : 0;
+  const containerPaddingTop = scrollContainer
+    ? parseFloat(getComputedStyle(scrollContainer).paddingTop) || 0
+    : 0;
+  const stickyTop = parseFloat(getComputedStyle(headerEl).top) || 0;
+
+  isHeaderStuck.value =
+    scrollTop > 0 &&
+    headerEl.getBoundingClientRect().top <=
+      containerTop + containerPaddingTop + stickyTop + 1;
 };
 
-const scrollToHashTarget = async () => {
-  if (window.location.hash !== "#plugin-components") return;
-  await nextTick();
-  document.getElementById("plugin-components")?.scrollIntoView({
-    behavior: "smooth",
-    block: "start",
-  });
-};
-
-const fetchPluginDetail = async () => {
-  pluginDetail.value = null;
-  if (isMarketDetail.value || !props.plugin?.name) return;
-
-  try {
-    const res = await pluginApi.get(props.plugin.name);
-    if (res.data.status === "ok" && res.data.data) {
-      pluginDetail.value = res.data.data;
-      await scrollToHashTarget();
-    }
-  } catch (err) {
-    console.debug("Failed to fetch plugin detail:", err);
+const detailTabs = computed(() => {
+  const tabs = [];
+  const { overview, changelog } = documents.value;
+  if (overview?.content || overview?.failed) {
+    tabs.push({ value: "overview", label: tm("detail.overview") });
   }
-};
-
-const getDocumentUrl = (fieldName) => {
-  const plugin = pluginData.value || {};
-  const marketPlugin = props.marketPlugin || {};
-  return String(plugin[fieldName] || marketPlugin[fieldName] || "").trim();
-};
-
-const fetchRemoteMarkdown = async (url) => {
-  const res = await axios.get(url, {
-    responseType: "text",
-    transformResponse: [(data) => data],
-  });
-  return typeof res.data === "string" ? res.data : String(res.data || "");
-};
-
-const fetchReadme = async () => {
-  const plugin = pluginData.value || {};
-  if (!plugin?.name) return;
-
-  readmeLoading.value = true;
-  readmeError.value = "";
-  readmeEmpty.value = false;
-  renderedReadme.value = "";
-
-  if (isMarketDetail.value) {
-    const readmeUrl = getDocumentUrl("readme_url");
-    if (!readmeUrl) {
-      readmeEmpty.value = true;
-      readmeLoading.value = false;
-      return;
-    }
-
-    try {
-      const content = await fetchRemoteMarkdown(readmeUrl);
-      if (!content.trim()) {
-        readmeEmpty.value = true;
-        return;
-      }
-      renderedReadme.value = renderMarkdown(content);
-    } catch (err) {
-      readmeError.value = err?.message || String(err);
-    } finally {
-      readmeLoading.value = false;
-    }
-    return;
+  if (groupedComponentSections.value.length) {
+    tabs.push({ value: "handlers", label: tm("detail.contents") });
   }
-
-  const inlineReadme =
-    plugin.readme ||
-    plugin.README ||
-    plugin.readme_content ||
-    plugin.docs ||
-    props.marketPlugin?.readme ||
-    props.marketPlugin?.README ||
-    props.marketPlugin?.readme_content ||
-    props.marketPlugin?.docs ||
-    "";
-
-  if (inlineReadme) {
-    renderedReadme.value = renderMarkdown(inlineReadme);
-    readmeLoading.value = false;
-    return;
+  tabs.push({ value: "info", label: tm("detail.info.title") });
+  if (changelog?.content || changelog?.failed) {
+    tabs.push({ value: "changelog", label: tm("detail.changelogTitle") });
   }
+  return tabs;
+});
 
-  try {
-    const res = await pluginApi.readme(plugin.name);
+const activeTab = computed(() => {
+  if (documents.value.overview?.loading && !selectedTab.value) return null;
+  return detailTabs.value.some((tab) => tab.value === selectedTab.value)
+    ? selectedTab.value
+    : detailTabs.value[0].value;
+});
 
-    if (res.data.status !== "ok") {
-      readmeError.value = res.data.message || tm("messages.operationFailed");
-      return;
-    }
-
-    const content = res.data.data?.content || "";
-    if (!content) {
-      readmeEmpty.value = true;
-      return;
-    }
-
-    renderedReadme.value = renderMarkdown(content);
-  } catch (err) {
-    readmeError.value = err?.message || String(err);
-  } finally {
-    readmeLoading.value = false;
-  }
-};
-
-const fetchChangelog = async () => {
-  const plugin = pluginData.value || {};
-  if (!plugin?.name) return;
-
-  changelogLoading.value = true;
-  changelogError.value = "";
-  changelogEmpty.value = false;
-  renderedChangelog.value = "";
-
-  if (isMarketDetail.value) {
-    const changelogUrl = getDocumentUrl("changelog_url");
-    if (!changelogUrl) {
-      changelogEmpty.value = true;
-      changelogLoading.value = false;
-      return;
-    }
-
-    try {
-      const content = await fetchRemoteMarkdown(changelogUrl);
-      if (!content.trim()) {
-        changelogEmpty.value = true;
-        return;
-      }
-      renderedChangelog.value = renderMarkdown(content);
-    } catch (err) {
-      changelogError.value = err?.message || String(err);
-    } finally {
-      changelogLoading.value = false;
-    }
-    return;
-  }
-
-  try {
-    const res = await pluginApi.changelog(plugin.name);
-
-    if (res.data.status !== "ok") {
-      changelogError.value = res.data.message || tm("messages.operationFailed");
-      return;
-    }
-
-    const content = res.data.data?.content || "";
-    if (!content) {
-      changelogEmpty.value = true;
-      return;
-    }
-
-    renderedChangelog.value = renderMarkdown(content);
-  } catch (err) {
-    changelogError.value = err?.message || String(err);
-  } finally {
-    changelogLoading.value = false;
-  }
-};
-
-const showDocsSection = computed(
-  () => !isMarketDetail.value || !!getDocumentUrl("readme_url"),
-);
-
-const showChangelogSection = computed(
-  () => !isMarketDetail.value || !!getDocumentUrl("changelog_url"),
-);
+const activeDocument = computed(() => documents.value[activeTab.value]);
 
 watch(
-  () => [
-    props.plugin?.name,
-    props.sourceTab,
-    props.marketPlugin?.readme_url,
-    props.marketPlugin?.changelog_url,
-  ],
-  async () => {
+  [() => props.plugin.name, () => props.sourceTab, () => route.hash],
+  () => {
+    selectedTab.value = route.hash === "#plugin-components" ? "handlers" : "";
+    expandedCommandGroups.value = new Set();
     logoLoadFailed.value = false;
-    await fetchPluginDetail();
-    fetchReadme();
-    fetchChangelog();
-    scrollToHashTarget();
+  },
+  { immediate: true },
+);
+
+const fetchMarkdown = async (kind, signal) => {
+  const plugin = pluginData.value;
+  if (!plugin?.name) return "";
+
+  if (isMarketDetail.value) {
+    const field = `${kind}_url`;
+    const url = String(
+      plugin[field] || props.marketPlugin?.[field] || "",
+    ).trim();
+    if (!url) return "";
+    const res = await axios.get(url, {
+      signal,
+      timeout: 10_000,
+      validateStatus: (status) =>
+        (status >= 200 && status < 300) || status === 404 || status === 410,
+      responseType: "text",
+      transformResponse: [(data) => data],
+    });
+    return [204, 404, 410].includes(res.status) ? "" : res.data;
+  }
+
+  if (kind === "readme") {
+    for (const source of [plugin, props.marketPlugin]) {
+      const content =
+        source?.readme ||
+        source?.README ||
+        source?.readme_content ||
+        source?.docs;
+      if (typeof content === "string" && content.trim()) return content;
+    }
+  }
+  const res = await pluginApi[kind](plugin.name);
+  if (res.data.status === "ok") return res.data.data?.content;
+  // The installed README endpoint reports a missing file in its error envelope.
+  if (kind === "readme" && res.data.message?.endsWith("没有README文件")) {
+    return "";
+  }
+  throw new Error(res.data.message || "Failed to load plugin document");
+};
+
+const loadDocument = async (doc) => {
+  doc.loading = true;
+  try {
+    const text = await fetchMarkdown(doc.kind, doc.signal);
+    doc.content = typeof text === "string" && text.trim() ? text : "";
+    doc.failed = false;
+  } catch (err) {
+    if (doc.signal.aborted) return;
+    doc.failed = true;
+    console.debug(`Failed to fetch plugin ${doc.kind}:`, err);
+  } finally {
+    doc.loading = false;
+  }
+};
+
+watch(
+  [
+    () => props.plugin.name,
+    () => props.sourceTab,
+    () => isMarketDetail.value && props.marketPlugin?.readme_url,
+    () => isMarketDetail.value && props.marketPlugin?.changelog_url,
+  ],
+  async ([name], _, onCleanup) => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    onCleanup(() => controller.abort());
+    pluginDetail.value = null;
+    // Give each plugin its own state so late local responses cannot overwrite a new plugin.
+    documents.value = {
+      overview: { kind: "readme", signal, loading: true },
+      changelog: { kind: "changelog", signal, loading: true },
+    };
+
+    if (!isMarketDetail.value && name) {
+      try {
+        const res = await pluginApi.get(name);
+        if (signal.aborted) return;
+        if (res.data.status === "ok") pluginDetail.value = res.data.data;
+      } catch (err) {
+        console.debug("Failed to fetch plugin detail:", err);
+      }
+    }
+    if (signal.aborted) return;
+
+    void loadDocument(documents.value.overview);
+    void loadDocument(documents.value.changelog);
   },
   { immediate: true },
 );
 
 onMounted(() => {
+  let node = detailHeaderRef.value.parentElement;
+  while (node && node !== document.body && node !== document.documentElement) {
+    if (/(auto|scroll|overlay)/.test(getComputedStyle(node).overflowY)) {
+      scrollContainer = node;
+      break;
+    }
+    node = node.parentElement;
+  }
+
   updateHeaderStuckState();
-  scrollToHashTarget();
-  window.addEventListener("scroll", updateHeaderStuckState, { passive: true });
-  document.addEventListener("scroll", updateHeaderStuckState, {
-    capture: true,
-    passive: true,
-  });
+  (scrollContainer || window).addEventListener(
+    "scroll",
+    updateHeaderStuckState,
+    { passive: true },
+  );
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("scroll", updateHeaderStuckState);
-  document.removeEventListener("scroll", updateHeaderStuckState, {
-    capture: true,
-  });
+  (scrollContainer || window).removeEventListener(
+    "scroll",
+    updateHeaderStuckState,
+  );
+  scrollContainer = null;
 });
 </script>
 
 <template>
-  <div ref="detailPageRef" class="plugin-detail-page">
+  <div class="plugin-detail-page">
     <div
+      ref="detailHeaderRef"
       class="detail-header"
       :class="{ 'detail-header--stuck': isHeaderStuck }"
     >
-      <h2 class="detail-title">
-        <button class="detail-title__parent" type="button" @click="goBack">
-          {{ detailParentTitle }}
-        </button>
-        <v-icon icon="mdi-chevron-right" size="24" class="mx-1" />
-        <span class="detail-title__current">{{ displayName }}</span>
-      </h2>
+      <button class="detail-back" type="button" @click="goBack">
+        <v-icon icon="mdi-chevron-left" size="20" />
+        {{ backLabel }}
+      </button>
     </div>
 
-    <v-card class="plugin-summary-card rounded-lg" variant="outlined">
-      <v-card-text class="plugin-summary-card__body">
-        <img
-          :src="logoSrc"
-          :alt="displayName"
-          class="plugin-summary-card__icon"
-          @error="logoLoadFailed = true"
-        />
-        <h1 class="plugin-summary-card__title">{{ displayName }}</h1>
-        <p v-if="pluginDesc" class="plugin-summary-card__desc">
+    <div class="plugin-summary">
+      <img
+        :src="logoSrc"
+        alt=""
+        class="plugin-summary__icon"
+        @error="logoLoadFailed = true"
+      />
+      <div>
+        <h1 class="plugin-summary__title">{{ displayName }}</h1>
+        <p v-if="pluginDesc" class="plugin-summary__desc">
           {{ pluginDesc }}
         </p>
-      </v-card-text>
-    </v-card>
+      </div>
+    </div>
+
+    <v-tabs
+      :key="`${sourceTab}-${plugin.name}`"
+      :model-value="activeTab"
+      mandatory
+      color="primary"
+      class="detail-tabs"
+      :aria-label="displayName"
+      height="44"
+      @update:model-value="selectedTab = $event"
+    >
+      <v-tab
+        v-for="tab in detailTabs"
+        :id="`plugin-tab-${tab.value}`"
+        :key="tab.value"
+        :value="tab.value"
+        class="detail-tab text-none"
+        aria-controls="plugin-detail-panel"
+        :ripple="false"
+      >
+        {{ tab.label }}
+      </v-tab>
+    </v-tabs>
 
     <section
-      v-if="groupedComponentSections.length"
-      id="plugin-components"
+      id="plugin-detail-panel"
+      role="tabpanel"
+      :aria-labelledby="activeTab ? `plugin-tab-${activeTab}` : undefined"
       class="detail-section"
     >
-      <h3 class="detail-section__title">{{ tm("detail.contents") }}</h3>
-      <div class="handler-groups">
-        <div
-          v-for="group in groupedComponentSections"
-          :key="group.key"
-          class="handler-group"
+      <v-progress-linear
+        v-if="!activeTab || activeDocument?.loading"
+        indeterminate
+        color="primary"
+      />
+      <v-alert
+        v-else-if="activeDocument?.failed"
+        type="warning"
+        variant="tonal"
+        density="compact"
+      >
+        {{ tm("detail.documentUnavailable") }}
+        <v-btn
+          variant="text"
+          size="small"
+          @click="loadDocument(activeDocument)"
         >
-          <div class="handler-group__title">
+          {{ tm("detail.retry") }}
+        </v-btn>
+      </v-alert>
+      <MarkdownContent
+        v-else-if="activeDocument"
+        :key="activeTab"
+        class="docs-markdown"
+        :content="activeDocument.content"
+        :base-url="repoUrl"
+      />
+      <div
+        v-else-if="activeTab === 'handlers'"
+        id="plugin-components"
+        class="handler-groups"
+      >
+        <section v-for="group in groupedComponentSections" :key="group.key">
+          <h3 class="section-title">
             <v-icon :icon="group.icon" size="20" />
             {{ group.title }}
-            <span class="handler-group__count">{{
-              group.components.length
-            }}</span>
-          </div>
-          <v-card class="rounded-lg handler-card" variant="outlined">
-            <v-table
-              v-if="group.key === 'command'"
-              class="detail-info-table detail-handler-table"
+            <span class="section-count">{{ group.count }}</span>
+          </h3>
+          <ul
+            class="handler-list"
+            :class="{ 'handler-list--compact': group.compact }"
+          >
+            <li
+              v-for="row in group.rows"
+              :key="row.key"
+              class="handler-row"
+              :style="
+                row.depth ? { '--indent': `${row.depth * 20}px` } : undefined
+              "
             >
-              <tbody>
-                <tr
-                  v-for="item in buildCommandComponentRows(group.components)"
-                  :key="item.key"
-                  :class="{
-                    'command-row--group': item.kind === 'group',
-                    'command-row--sub': item.kind === 'subCommand',
-                  }"
-                >
-                  <td
-                    class="detail-info-table__label detail-handler-table__name"
-                  >
-                    <div
-                      class="command-cell"
-                      :style="{ paddingLeft: `${item.depth * 18}px` }"
-                    >
-                      <v-btn
-                        v-if="item.kind === 'group'"
-                        icon
-                        variant="text"
-                        size="x-small"
-                        class="command-cell__toggle"
-                        @click="toggleCommandGroup(item.key)"
-                      >
-                        <v-icon size="18">
-                          {{
-                            isCommandGroupExpanded(item.key)
-                              ? "mdi-chevron-down"
-                              : "mdi-chevron-right"
-                          }}
-                        </v-icon>
-                      </v-btn>
-                      <span
-                        v-else-if="item.kind === 'subCommand'"
-                        class="command-cell__indent"
-                      ></span>
-                      <code
-                        :class="{
-                          'command-code--group': item.kind === 'group',
-                          'command-code--sub': item.kind === 'subCommand',
-                        }"
-                      >
-                        {{ item.displayCommand }}
-                      </code>
-                    </div>
-                  </td>
-                  <td>
-                    <div class="handler-row__desc">
-                      <template v-if="item.kind === 'group'">
-                        <span>{{
-                          getComponentDescription(item.component)
-                        }}</span>
-                        <span class="handler-row__timing">
-                          {{
-                            tm("detail.subCommandsCount", {
-                              count: item.children.length,
-                            })
-                          }}
-                        </span>
-                      </template>
-                      <template v-else>
-                        {{ getComponentDescription(item.component) }}
-                      </template>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </v-table>
-
-            <v-table v-else class="detail-info-table detail-handler-table">
-              <tbody>
-                <tr
-                  v-for="component in group.components"
-                  :key="
-                    component.handler_full_name ||
-                    component.path ||
-                    component.name ||
-                    component.handler_name ||
-                    component.cmd
+              <button
+                v-if="row.childCount"
+                type="button"
+                class="handler-name command-cell__toggle"
+                :aria-expanded="isCommandGroupExpanded(row.key)"
+                @click="toggleCommandGroup(row.key)"
+              >
+                <v-icon
+                  :icon="
+                    isCommandGroupExpanded(row.key)
+                      ? 'mdi-chevron-down'
+                      : 'mdi-chevron-right'
                   "
-                >
-                  <td
-                    class="detail-info-table__label detail-handler-table__name"
-                  >
-                    <div>
-                      {{ getHandlerDisplayName(component, group.key) }}
-                    </div>
-                  </td>
-                  <td>
-                    <div class="handler-row__desc">
-                      <span
-                        v-if="
-                          group.key === 'hook' && getHandlerTiming(component)
-                        "
-                        class="handler-row__timing"
-                      >
-                        {{ getHandlerTiming(component) }}
-                      </span>
-                      <span>{{ getComponentDescription(component) }}</span>
-                      <v-btn
-                        v-if="group.key === 'page'"
-                        color="primary"
-                        size="small"
-                        variant="tonal"
-                        prepend-icon="mdi-open-in-new"
-                        class="ml-2"
-                        @click="openComponentPage(component)"
-                      >
-                        {{ tm("buttons.openPage") }}
-                      </v-btn>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </v-table>
-          </v-card>
-        </div>
+                  size="18"
+                />
+                {{ row.name }}
+                <span class="handler-meta">{{
+                  tm("detail.subCommandsCount", { count: row.childCount })
+                }}</span>
+              </button>
+              <span v-else class="handler-name">{{ row.name }}</span>
+              <div
+                v-if="row.description || row.timing"
+                class="handler-description"
+              >
+                <span v-if="row.timing" class="handler-meta">{{
+                  row.timing
+                }}</span>
+                {{ row.description }}
+              </div>
+              <v-btn
+                v-if="group.key === 'page'"
+                color="primary"
+                size="small"
+                variant="tonal"
+                append-icon="mdi-open-in-new"
+                class="handler-open"
+                @click="openComponentPage(row.component)"
+              >
+                {{ tm("buttons.openPage") }}
+              </v-btn>
+            </li>
+          </ul>
+        </section>
       </div>
-    </section>
-
-    <section class="detail-section">
-      <h3 class="detail-section__title">{{ tm("detail.info.title") }}</h3>
-      <v-card class="rounded-lg" variant="outlined">
-        <v-table class="detail-info-table">
-          <tbody>
-            <tr v-for="row in infoRows" :key="row.label">
-              <td class="detail-info-table__label">{{ row.label }}</td>
-              <td>
-                <v-btn
-                  v-if="row.action"
-                  color="primary"
-                  variant="text"
-                  density="comfortable"
-                  prepend-icon="mdi-book-open-page-variant"
-                  @click="row.action"
-                >
-                  {{ row.actionText }}
-                </v-btn>
-                <div v-else-if="row.kind === 'tags'" class="detail-tags">
-                  <v-chip
-                    v-for="tag in row.value"
-                    :key="tag"
-                    :color="tag === 'danger' ? 'error' : 'primary'"
-                    label
-                    size="small"
-                    variant="tonal"
-                  >
-                    {{ tag === "danger" ? tm("tags.danger") : tag }}
-                  </v-chip>
-                </div>
-                <div v-else-if="row.kind === 'platforms'" class="detail-tags">
-                  <PluginPlatformChip :platforms="row.value" />
-                </div>
-                <button
-                  v-else-if="row.href"
-                  class="detail-link"
-                  type="button"
-                  @click="openExternal(row.href)"
-                >
-                  <span>{{ row.value }}</span>
-                  <v-icon icon="mdi-open-in-new" size="16" />
-                </button>
-                <span v-else>{{ row.value || tm("status.unknown") }}</span>
-              </td>
-            </tr>
-          </tbody>
-        </v-table>
-      </v-card>
-    </section>
-
-    <section v-if="showDocsSection" class="detail-section">
-      <h3 class="detail-section__title">{{ tm("detail.docsTitle") }}</h3>
-      <v-card class="rounded-lg docs-card" variant="outlined">
-        <v-card-text>
-          <div v-if="readmeLoading" class="docs-state">
-            <v-progress-circular indeterminate color="primary" />
-          </div>
-          <v-alert v-else-if="readmeError" type="error" variant="tonal">
-            {{ readmeError }}
-          </v-alert>
-          <div v-else-if="readmeEmpty" class="text-medium-emphasis">
-            {{ tm("detail.docsEmpty") }}
-          </div>
+      <div v-else class="plugin-info">
+        <dl class="plugin-facts">
           <div
-            v-else
-            class="docs-markdown"
-            v-html="renderedReadme"
-            @click="handleDocsClick"
-          ></div>
-        </v-card-text>
-      </v-card>
-    </section>
+            v-for="row in infoRows"
+            :key="row.label"
+            :class="{
+              'fact-tags': row.kind === 'tags',
+              'fact-platforms': row.kind === 'platforms',
+            }"
+          >
+            <dt>{{ row.label }}</dt>
+            <dd>
+              <a
+                v-if="row.href"
+                class="fact-link"
+                :href="row.href"
+                :title="row.href"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {{ row.host }}
+                <v-icon icon="mdi-arrow-top-right" size="16" />
+              </a>
+              <template v-else-if="row.kind === 'tags'">
+                <v-chip
+                  v-for="tag in row.value"
+                  :key="tag"
+                  :color="tag === 'danger' ? 'error' : undefined"
+                  size="small"
+                  variant="tonal"
+                >
+                  {{ tag === "danger" ? tm("tags.danger") : tag }}
+                </v-chip>
+              </template>
+              <PluginPlatformChip
+                v-else-if="row.kind === 'platforms'"
+                :platforms="row.value"
+              />
+              <template v-else>
+                <v-icon
+                  v-if="row.kind === 'stars'"
+                  icon="mdi-star"
+                  size="17"
+                  color="warning"
+                />
+                {{ row.value }}
+              </template>
+            </dd>
+          </div>
+        </dl>
 
-    <section v-if="showChangelogSection" class="detail-section">
-      <h3 class="detail-section__title">
-        {{ tm("detail.changelogTitle") }}
-      </h3>
-      <v-card class="rounded-lg docs-card" variant="outlined">
-        <v-card-text>
-          <div v-if="changelogLoading" class="docs-state">
-            <v-progress-circular indeterminate color="primary" />
+        <section v-if="contributorsDisplay.length">
+          <h3 class="section-title">
+            <v-icon icon="mdi-account-multiple-outline" size="20" />
+            {{ tm("detail.info.contributors") }}
+            <span class="section-count">{{ contributorsDisplay.length }}</span>
+          </h3>
+          <ul class="contributors">
+            <li v-for="(person, index) in contributorsDisplay" :key="index">
+              <component
+                :is="person.homepageHref ? 'a' : 'span'"
+                class="contributor"
+                :href="person.homepageHref || undefined"
+                :title="person.homepageHref || undefined"
+                :target="person.homepageHref ? '_blank' : undefined"
+                :rel="person.homepageHref ? 'noopener noreferrer' : undefined"
+              >
+                <span class="initial" aria-hidden="true">{{
+                  person.initial
+                }}</span>
+                {{ person.name }}
+              </component>
+              <a
+                v-if="person.emailHref"
+                :href="person.emailHref"
+                :title="person.email"
+                :aria-label="person.email"
+                class="email"
+              >
+                <v-icon icon="mdi-email-outline" size="17" />
+              </a>
+            </li>
+          </ul>
+        </section>
+
+        <section v-if="resourceLinks.length > 1" class="resources">
+          <h3 class="section-title">
+            <v-icon icon="mdi-link-variant" size="20" />
+            {{ tm("detail.info.links") }}
+          </h3>
+          <div class="resource-links">
+            <a
+              v-for="link in resourceLinks"
+              :key="link.label"
+              :href="link.href"
+              :title="link.href"
+              rel="noopener noreferrer"
+              target="_blank"
+              class="resource-link"
+            >
+              <v-icon :icon="link.icon" size="18" />
+              {{ link.label }}
+              <span class="resource-host">{{ link.host }}</span>
+              <v-icon icon="mdi-arrow-top-right" size="16" />
+            </a>
           </div>
-          <v-alert v-else-if="changelogError" type="error" variant="tonal">
-            {{ changelogError }}
-          </v-alert>
-          <div v-else-if="changelogEmpty" class="text-medium-emphasis">
-            {{ tm("detail.changelogEmpty") }}
+        </section>
+
+        <section v-if="fundingDisplay.length" class="funding">
+          <h3 class="section-title">
+            <v-icon icon="mdi-heart-outline" size="20" />
+            {{ tm("detail.info.funding") }}
+          </h3>
+          <div class="resource-links">
+            <a
+              v-for="(link, index) in fundingDisplay"
+              :key="index"
+              :href="link.href"
+              :title="link.href"
+              rel="noopener noreferrer"
+              target="_blank"
+              class="resource-link"
+            >
+              {{ link.label }}
+              <v-icon icon="mdi-arrow-top-right" size="16" />
+            </a>
           </div>
-          <div
-            v-else
-            class="docs-markdown"
-            v-html="renderedChangelog"
-            @click="handleDocsClick"
-          ></div>
-        </v-card-text>
-      </v-card>
+        </section>
+      </div>
     </section>
   </div>
 </template>
@@ -1147,239 +1067,364 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 8px;
   isolation: isolate;
-  margin-bottom: 28px;
-  padding: 10px 0;
+  margin-bottom: 16px;
+  padding: 4px 0;
   position: sticky;
-  top: calc(var(--v-layout-top, 64px));
+  top: 0;
   z-index: 20;
 }
 
 .detail-header--stuck::before {
-  background: rgb(var(--v-theme-surface));
+  background: rgb(var(--v-theme-background));
   box-shadow: 0 1px 0 rgba(var(--v-border-color), var(--v-border-opacity));
   content: "";
-  inset: 0 calc(50% - 50vw);
+  inset: -10px calc(50% - 50vw) 0;
   position: absolute;
   z-index: -1;
 }
 
-.detail-title {
+.detail-back {
+  display: inline-flex;
   align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  font-size: 1.5rem;
-  font-weight: 700;
-  gap: 2px;
-  letter-spacing: 0;
-  margin: 0;
-  min-width: 0;
+  min-height: 36px;
+  gap: 4px;
+  margin-inline-start: -5px;
+  font-weight: 500;
+  font-size: 0.9375rem;
+  color: rgba(var(--v-theme-on-surface), 0.7);
 }
 
-.detail-title__parent {
-  background: transparent;
-  border: 0;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  padding: 0;
-}
-
-.detail-title__parent:hover {
+.detail-back:hover {
   color: rgb(var(--v-theme-primary));
 }
 
-.detail-title__current {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.plugin-summary-card {
-  background: rgb(var(--v-theme-surface));
-  color: rgba(var(--v-theme-on-surface), 0.9);
-}
-
-.plugin-summary-card__body {
-  align-items: flex-start;
+.plugin-summary {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 24px;
-}
-
-.plugin-summary-card__icon {
-  border-radius: 16px;
-  height: 72px;
-  object-fit: cover;
-  width: 72px;
-}
-
-.plugin-summary-card__title {
-  font-size: 1.75rem;
-  font-weight: 700;
-  letter-spacing: 0;
-  line-height: 1.25;
-  margin: 0;
-}
-
-.plugin-summary-card__desc {
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  font-size: 0.9rem;
-  line-height: 1.6;
-  margin: 0;
-  max-width: 760px;
-}
-
-.detail-section {
-  margin-top: 28px;
-}
-
-.detail-section__title {
-  font-size: 1.25rem;
-  font-weight: 700;
-  margin: 0 0 12px;
-}
-
-.handler-row__desc {
-  align-items: baseline;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 0px;
-  line-height: 1.5;
-  font-size: 13px;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 20px;
   overflow-wrap: anywhere;
 }
 
-.handler-row__timing {
-  color: rgba(var(--v-theme-on-surface), 0.54);
+.plugin-summary__icon {
+  width: 72px;
+  height: 72px;
   flex-shrink: 0;
-  font-size: 0.85rem;
-  font-weight: 600;
+  object-fit: cover;
+  border-radius: var(--astrbot-radius-menu);
 }
 
-.handler-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.handler-group__title {
-  align-items: center;
-  display: flex;
-  font-size: 0.95rem;
+.plugin-summary__title {
+  font-size: 1.5rem;
   font-weight: 700;
-  gap: 8px;
-  margin-bottom: 8px;
+  line-height: 1.3;
 }
 
-.handler-group__count {
-  color: rgba(var(--v-theme-on-surface), 0.48);
-  font-size: 0.85rem;
-  font-weight: 600;
+.plugin-summary__desc {
+  color: rgba(var(--v-theme-on-surface), 0.64);
+  font-size: 0.9rem;
+  line-height: 1.6;
+  margin-top: 4px;
 }
 
-.handler-card,
-.handler-card :deep(.v-table),
-.handler-card :deep(tbody),
-.handler-card :deep(tr),
-.handler-card :deep(td) {
-  background: rgb(var(--v-theme-surface));
+.detail-tabs {
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.1);
 }
 
-.detail-info-table__label {
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  font-weight: 600;
-  width: 200px;
-}
-
-.detail-handler-table :deep(table) {
-  table-layout: fixed;
-}
-
-.detail-handler-table__name {
-  width: 220px;
-}
-
-.detail-handler-table__name div {
-  color: rgba(var(--v-theme-on-surface), 0.72);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.command-cell {
-  align-items: center;
-  display: flex;
+.detail-tabs .detail-tab {
   min-width: 0;
+  padding-inline: 16px;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: normal;
 }
 
-.command-cell__toggle {
-  flex-shrink: 0;
-  margin-right: 4px;
+.detail-section {
+  margin-top: 20px;
+  container-type: inline-size;
 }
 
-.command-cell__indent {
-  flex-shrink: 0;
-  margin-left: 28px;
+.plugin-info,
+.handler-groups {
+  --soft-bg: rgba(var(--v-theme-on-surface), 0.04);
+  --muted: rgba(var(--v-theme-on-surface), 0.64);
+  display: grid;
+  gap: 28px 40px;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
 }
 
-.command-cell code {
-  background-color: rgba(var(--v-theme-primary), 0.1);
-  border-radius: 4px;
-  font-size: 0.9em;
-  overflow: hidden;
-  padding: 2px 6px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.command-cell code.command-code--group {
-  background-color: rgba(var(--v-theme-info), 0.12);
-}
-
-.command-cell code.command-code--sub {
-  background-color: rgba(var(--v-theme-secondary), 0.1);
-  color: rgb(var(--v-theme-secondary));
-}
-
-.detail-link {
+.section-title {
+  display: flex;
   align-items: center;
+  gap: 8px;
+  font-size: 1rem;
+  font-weight: 650;
+  margin-bottom: 12px;
+}
+
+.section-title .v-icon {
   color: rgb(var(--v-theme-primary));
-  display: inline-flex;
-  gap: 6px;
-  max-width: 100%;
 }
 
-.detail-link span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.section-count {
+  font-weight: 500;
+  font-size: 0.8125rem;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: var(--soft-bg);
+  color: var(--muted);
 }
 
-.detail-tags {
+.plugin-facts,
+.funding {
+  grid-column: 1 / -1;
+}
+
+.plugin-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 20px;
+  background: var(--soft-bg);
+  border-radius: var(--astrbot-radius-card);
+  padding: 16px 20px;
+}
+
+.plugin-facts dt {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.plugin-facts dd {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-
-.docs-card {
-  background: rgb(var(--v-theme-surface));
-  color: rgba(var(--v-theme-on-surface), 0.9);
-}
-
-.docs-state {
   align-items: center;
+  font-weight: 600;
+  min-height: 26px;
+  margin: 0;
+}
+
+.fact-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.fact-tags {
+  grid-column: 1 / -1;
+}
+
+.contributors,
+.handler-list {
+  list-style: none;
+  padding: 0;
+}
+
+.contributors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: 14px 12px;
+}
+
+.contributors li,
+.contributor,
+.email {
   display: flex;
-  justify-content: center;
-  min-height: 160px;
+  align-items: center;
+  gap: 8px;
+}
+
+.contributor,
+.email,
+.resource-link {
+  color: inherit;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.email {
+  color: var(--muted);
+}
+
+.initial {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  font-size: 0.875rem;
+  font-weight: 650;
+  background: rgba(var(--v-theme-primary), 0.14);
+  color: color-mix(in srgb, rgb(var(--v-theme-primary)), currentColor 35%);
+}
+
+.contributors li:nth-child(3n + 2) .initial {
+  background: rgba(var(--v-theme-success), 0.13);
+  color: color-mix(in srgb, rgb(var(--v-theme-success)), currentColor 45%);
+}
+
+.contributors li:nth-child(3n) .initial {
+  background: rgba(var(--v-theme-warning), 0.14);
+  color: color-mix(in srgb, rgb(var(--v-theme-warning)), currentColor 45%);
+}
+
+.resource-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.resource-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--astrbot-radius-control);
+  background: var(--soft-bg);
+  font-size: 0.875rem;
+}
+
+.resource-host {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  margin-inline-start: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.fact-link:hover,
+a.contributor:hover,
+.email:hover,
+.command-cell__toggle:hover,
+.resource-link:hover {
+  color: rgb(var(--v-theme-primary));
+}
+
+.resource-link:hover {
+  background: rgba(var(--v-theme-primary), 0.08);
+}
+
+.handler-list:not(.handler-list--compact),
+.handler-list--compact .handler-row {
+  background: var(--soft-bg);
+  border-radius: var(--astrbot-radius-menu);
+}
+
+.handler-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.handler-list:not(.handler-list--compact) .handler-row + .handler-row {
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.07);
+}
+
+.handler-name {
+  font-weight: 600;
+  min-width: 0;
+  flex: 0 0 min(32%, 300px);
+  padding-inline-start: min(var(--indent, 0px), 14%);
+}
+
+.command-cell__toggle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  text-align: start;
+  color: inherit;
+}
+
+.handler-description {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.handler-meta {
+  display: inline-block;
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  padding: 2px 7px;
+  font-weight: 500;
+  background: rgba(var(--v-theme-primary), 0.09);
+  color: color-mix(
+    in srgb,
+    rgb(var(--v-theme-primary)),
+    rgb(var(--v-theme-on-surface)) 35%
+  );
+}
+
+.handler-open {
+  margin-inline-start: auto;
+}
+
+.handler-list--compact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.handler-list--compact .handler-row {
+  padding: 9px 14px;
+  max-width: 100%;
+  border-radius: var(--astrbot-radius-control);
+}
+
+.handler-list--compact .handler-name {
+  flex: auto;
+}
+
+@container (min-width: 800px) {
+  .plugin-info:has(.contributors) .resources .resource-link {
+    width: 100%;
+  }
+
+  .plugin-info:has(.contributors):has(.resources) {
+    grid-template-columns: minmax(0, 3fr) minmax(310px, 2fr);
+  }
+}
+
+@container (max-width: 760px) {
+  .plugin-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 12px;
+    padding: 16px;
+  }
+
+  .fact-platforms {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 550px) {
+  .handler-row {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+
+  .handler-name {
+    flex-basis: 100%;
+    padding-inline-start: 0;
+  }
+
+  .handler-list:not(.handler-list--compact) .handler-row {
+    padding-inline-start: calc(16px + min(var(--indent, 0px), 25%));
+  }
 }
 
 .docs-markdown {
   color: rgba(var(--v-theme-on-surface), 0.9);
-  font-size: 0.95rem;
-  line-height: 1.65;
 }
 
 .docs-markdown :deep(h1),
@@ -1388,91 +1433,7 @@ onBeforeUnmount(() => {
 .docs-markdown :deep(h4),
 .docs-markdown :deep(h5),
 .docs-markdown :deep(h6) {
-  color: rgba(var(--v-theme-on-surface), 0.9);
-  font-weight: 700;
-  line-height: 1.3;
-  margin: 1.4em 0 0.6em;
   scroll-margin-top: calc(var(--v-layout-top, 64px) + 24px);
-}
-
-.docs-markdown :deep(h1:first-child),
-.docs-markdown :deep(h2:first-child),
-.docs-markdown :deep(h3:first-child) {
-  margin-top: 0;
-}
-
-.docs-markdown :deep(p),
-.docs-markdown :deep(ul),
-.docs-markdown :deep(ol),
-.docs-markdown :deep(blockquote),
-.docs-markdown :deep(pre),
-.docs-markdown :deep(table) {
-  margin-bottom: 1em;
-}
-
-.docs-markdown :deep(ul),
-.docs-markdown :deep(ol) {
-  list-style-position: inside;
-  padding-left: 0;
-}
-
-.docs-markdown :deep(li) {
-  margin: 0.25em 0;
-}
-
-.docs-markdown :deep(a) {
-  color: rgb(var(--v-theme-primary));
-  text-decoration: none;
-}
-
-.docs-markdown :deep(a:hover) {
-  text-decoration: underline;
-}
-
-.docs-markdown :deep(pre) {
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  border-radius: 8px;
-  overflow-x: auto;
-  padding: 12px;
-}
-
-.docs-markdown :deep(code) {
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  border-radius: 4px;
-  font-size: 0.9em;
-  padding: 0.15em 0.35em;
-}
-
-.docs-markdown :deep(pre code) {
-  background: transparent;
-  padding: 0;
-}
-
-.docs-markdown :deep(blockquote) {
-  border-left: 4px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  padding-left: 12px;
-}
-
-.docs-markdown :deep(img) {
-  max-width: 100%;
-}
-
-.docs-markdown :deep(table) {
-  border-collapse: collapse;
-  display: block;
-  overflow-x: auto;
-  width: 100%;
-}
-
-.docs-markdown :deep(th),
-.docs-markdown :deep(td) {
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  padding: 6px 10px;
-}
-
-.docs-markdown :deep(th) {
-  background: rgba(var(--v-theme-on-surface), 0.06);
 }
 
 @media (max-width: 700px) {
@@ -1481,12 +1442,22 @@ onBeforeUnmount(() => {
     padding-right: 16px;
   }
 
-  .detail-info-table__label {
-    width: 120px;
+  .plugin-summary {
+    gap: 12px;
   }
 
-  .detail-handler-table__name {
-    width: 140px;
+  .plugin-summary__icon {
+    width: 52px;
+    height: 52px;
+  }
+
+  .plugin-summary__title {
+    font-size: 1.25rem;
+  }
+
+  .detail-tabs .detail-tab {
+    font-size: 0.875rem;
+    padding-inline: 8px;
   }
 }
 </style>

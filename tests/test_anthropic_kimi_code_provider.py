@@ -26,7 +26,10 @@ class _FakeAsyncAnthropic:
         ("https://api.anthropic.com/", "https://api.anthropic.com"),
         ("https://api.anthropic.com/v1", "https://api.anthropic.com"),
         ("https://api.anthropic.com/v1/", "https://api.anthropic.com"),
-        ("https://gateway.example.com/anthropic", "https://gateway.example.com/anthropic"),
+        (
+            "https://gateway.example.com/anthropic",
+            "https://gateway.example.com/anthropic",
+        ),
     ],
 )
 def test_anthropic_provider_normalizes_api_base(
@@ -77,6 +80,7 @@ def test_anthropic_provider_passes_custom_headers_via_default_headers(monkeypatc
     assert provider.client.kwargs["default_headers"] == {
         "User-Agent": "custom-agent/1.0",
         "X-Test-Header": "123",
+        "X-Api-Key": "test-key",
     }
     assert provider.client.kwargs["http_client"] is None
 
@@ -103,6 +107,7 @@ def test_kimi_code_provider_sets_defaults_and_preserves_custom_headers(monkeypat
     assert provider.client.kwargs["default_headers"] == {
         "User-Agent": kimi_code_source.KIMI_CODE_USER_AGENT,
         "X-Trace-Id": "trace-1",
+        "X-Api-Key": "test-key",
     }
 
 
@@ -303,6 +308,41 @@ async def test_text_chat_passes_through_list_system_prompt(monkeypatch):
     assert captured_payloads["system"] == structured_system
 
 
+@pytest.mark.asyncio
+async def test_text_chat_keeps_persona_alongside_later_system_message(monkeypatch):
+    """File extract results arrive as a second system message; they must not
+    replace the persona, since Anthropic accepts only one system field."""
+    monkeypatch.setattr(anthropic_source, "AsyncAnthropic", _FakeAsyncAnthropic)
+
+    provider = anthropic_source.ProviderAnthropic(
+        provider_config={
+            "id": "anthropic-test",
+            "type": "anthropic_chat_completion",
+            "model": "claude-test",
+            "key": ["test-key"],
+        },
+        provider_settings={},
+    )
+
+    captured_payloads: dict[str, object] = {}
+
+    async def fake_query(payloads, tools, *, request_max_retries=None):
+        captured_payloads.update(payloads)
+        return LLMResponse(role="assistant", completion_text="ok")
+
+    monkeypatch.setattr(provider, "_query", fake_query)
+
+    await provider.text_chat(
+        prompt="What does the contract say?",
+        system_prompt="You are Miko.",
+        contexts=[{"role": "system", "content": "File Extract Results: 12 months."}],
+    )
+
+    assert captured_payloads["system"] == [
+        {"type": "text", "text": "You are Miko.\n\nFile Extract Results: 12 months."}
+    ]
+
+
 def test_anthropic_empty_output_raises_empty_model_output_error():
     llm_response = LLMResponse(role="assistant")
 
@@ -489,6 +529,29 @@ def test_prepare_payload_does_not_merge_non_consecutive_tool_results():
                 {"type": "tool_result", "tool_use_id": "call_01", "content": "two"}
             ],
         },
+    ]
+
+
+def test_sanitize_assistant_messages_omits_empty_user_and_unmatched_tool_use():
+    ok = {"type": "tool_use", "id": "ok", "name": "t", "input": {}}
+    dup = {"type": "tool_use", "id": "dup", "name": "t", "input": {}}
+    miss = {"type": "tool_use", "id": "miss", "name": "t", "input": {}}
+    res = {"type": "tool_result", "tool_use_id": "ok", "content": "1"}
+    dup_res = {"type": "tool_result", "tool_use_id": "dup", "content": "2"}
+    payloads = {
+        "messages": [
+            {"role": "assistant", "content": [ok, dup, dup, miss]},
+            {"role": "user", "content": [{"type": "text", "text": ""}, res, dup_res]},
+            {"role": "assistant", "content": [{"type": "text", "text": "A"}]},
+            {"role": "user", "content": ""},
+            {"role": "assistant", "content": [miss]},
+        ]
+    }
+    anthropic_source.ProviderAnthropic._sanitize_assistant_messages(payloads)
+    assert payloads["messages"] == [
+        {"role": "assistant", "content": [ok]},
+        {"role": "user", "content": [res]},
+        {"role": "assistant", "content": [{"type": "text", "text": "A"}]},
     ]
 
 

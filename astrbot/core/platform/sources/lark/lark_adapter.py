@@ -3,6 +3,7 @@ import base64
 import json
 import re
 import time
+from functools import cached_property
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -14,6 +15,10 @@ from lark_oapi.api.im.v1 import (
     GetMessageResourceRequest,
 )
 from lark_oapi.api.im.v1.processor import P2ImMessageReceiveV1Processor
+from lark_oapi.event.callback.model.p2_card_action_trigger import (
+    P2CardActionTrigger,
+    P2CardActionTriggerResponse,
+)
 
 import astrbot.api.message_components as Comp
 from astrbot import logger
@@ -25,15 +30,18 @@ from astrbot.api.platform import (
     Platform,
     PlatformMetadata,
 )
-from astrbot.core import sp
 from astrbot.core.platform.astr_message_event import MessageSesion
+from astrbot.core.platform.button_interaction import decode_button_callback_async
+from astrbot.core.storage import sp
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.media_utils import MediaResolver
+from astrbot.core.utils.session_lock import SessionLockManager
 from astrbot.core.utils.webhook_utils import log_webhook_info
 
 from ...register import register_platform_adapter
 from .bot_info import request_lark_bot_info
 from .lark_event import LarkMessageEvent
+from .lark_group_info import get_lark_group
 from .server import LarkWebhookServer
 
 USER_NAME_CACHE_TTL_SECONDS = 1800
@@ -70,13 +78,22 @@ class LarkPlatformAdapter(Platform):
         def do_v2_msg_event(event: lark.im.v1.P2ImMessageReceiveV1) -> None:
             asyncio.create_task(on_msg_event_recv(event))
 
+        def do_card_action_trigger(
+            event: P2CardActionTrigger,
+        ) -> P2CardActionTriggerResponse:
+            # Return immediately so Lark receives the callback ACK within three seconds.
+            asyncio.create_task(self.convert_card_action(event))
+            return P2CardActionTriggerResponse()
+
         self.event_handler = (
             lark.EventDispatcherHandler.builder("", "")
             .register_p2_im_message_receive_v1(do_v2_msg_event)
+            .register_p2_card_action_trigger(do_card_action_trigger)
             .build()
         )
 
         self.do_v2_msg_event = do_v2_msg_event
+        self.do_card_action_trigger = do_card_action_trigger
 
         self.client = lark.ws.Client(
             app_id=self.appid,
@@ -246,6 +263,9 @@ class LarkPlatformAdapter(Platform):
                     open_id = str(mention_id)
 
             mention_name = str(getattr(mention, "name", "") or "")
+            if key == "@_all":
+                at_map[key] = Comp.AtAll()
+                continue
             at_map[key] = Comp.At(qq=open_id, name=mention_name)
 
         return at_map
@@ -262,7 +282,7 @@ class LarkPlatformAdapter(Platform):
 
         if message_type == "text":
             message_str_raw = str(content.get("text", ""))
-            at_pattern = r"(@_user_\d+)"
+            at_pattern = r"(@_user_\d+|@_all(?![A-Za-z0-9_]))"
             parts = re.split(at_pattern, message_str_raw)
             for part in parts:
                 segment = part.strip()
@@ -270,6 +290,8 @@ class LarkPlatformAdapter(Platform):
                     continue
                 if segment in at_map:
                     components.append(at_map[segment])
+                elif segment == "@_all":
+                    components.append(Comp.AtAll())
                 else:
                     components.append(Comp.Plain(segment))
             return components
@@ -291,6 +313,8 @@ class LarkPlatformAdapter(Platform):
                     user_key = str(comp.get("user_id", ""))
                     if user_key in at_map:
                         components.append(at_map[user_key])
+                    elif user_key in ("@_all", "all"):
+                        components.append(Comp.AtAll())
                 elif tag in ("text", "md", "code_block"):
                     text = str(comp.get("text", ""))
                     if text:
@@ -540,38 +564,44 @@ class LarkPlatformAdapter(Platform):
         self.event_id_timestamps[event_id] = time.time()
         return False
 
+    @cached_property
+    def _send_locks(self) -> SessionLockManager:
+        return SessionLockManager()
+
     async def send_by_session(
         self,
         session: MessageSesion,
         message_chain: MessageChain,
     ) -> None:
-        fallback_chat_id = None
+        receive_id = session.session_id
         if session.message_type == MessageType.GROUP_MESSAGE:
             id_type = "chat_id"
-            receive_id = session.session_id
             if "%" in receive_id:
                 receive_id = receive_id.split("%")[1]
         else:
             id_type = "open_id"
-            receive_id = session.session_id
-            try:
-                fallback_chat_id = await sp.get_async(
-                    "lark",
-                    f"{self.meta().id}:{self.appid}",
-                    f"private_chat:{receive_id}",
-                    None,
-                )
-            except Exception as exc:
-                logger.warning("[Lark] Failed to load private chat route: %s", exc)
 
-        # 复用 LarkMessageEvent 中的通用发送逻辑
-        await LarkMessageEvent.send_message_chain(
-            message_chain,
-            self.lark_api,
-            receive_id=receive_id,
-            receive_id_type=id_type,
-            fallback_chat_id=fallback_chat_id,
-        )
+        async with self._send_locks.acquire_lock(f"{id_type}:{receive_id}"):
+            fallback_chat_id = None
+            if id_type == "open_id":
+                try:
+                    fallback_chat_id = await sp.get_async(
+                        "lark",
+                        f"{self.meta().id}:{self.appid}",
+                        f"private_chat:{receive_id}",
+                        None,
+                    )
+                except Exception as exc:
+                    logger.warning("[Lark] Failed to load private chat route: %s", exc)
+
+            await LarkMessageEvent.send_message_chain(
+                message_chain,
+                self.lark_api,
+                receive_id=receive_id,
+                receive_id_type=id_type,
+                message_type=session.message_type.value,
+                fallback_chat_id=fallback_chat_id,
+            )
 
         await super().send_by_session(session, message_chain)
 
@@ -621,6 +651,9 @@ class LarkPlatformAdapter(Platform):
 
         if message.mentions:
             for m in message.mentions:
+                if m.key == "@_all":
+                    at_list[m.key] = Comp.AtAll()
+                    continue
                 if m.id is None:
                     continue
                 # 飞书 open_id 可能是 None，这里做个防护
@@ -677,10 +710,7 @@ class LarkPlatformAdapter(Platform):
         abm.raw_message = message
         sender_open_id = event.event.sender.sender_id.open_id
         sender_name = sender_open_id[:8]
-        if (
-            abm.type == MessageType.FRIEND_MESSAGE
-            and getattr(event.event.sender, "sender_type", "user") == "user"
-        ):
+        if getattr(event.event.sender, "sender_type", "user") == "user":
             cached_name = self._user_name_cache.get(sender_open_id)
             if cached_name and time.time() <= cached_name[1]:
                 sender_name = cached_name[0]
@@ -743,6 +773,106 @@ class LarkPlatformAdapter(Platform):
 
         await self.handle_msg(abm, quoted_post_id=quoted_post_id)
 
+    async def convert_card_action(
+        self,
+        callback: P2CardActionTrigger | dict[str, Any],
+    ) -> None:
+        """Convert a Lark card callback into a portable button interaction.
+
+        Args:
+            callback: SDK callback model or decoded webhook payload.
+        """
+        callback_data = (
+            callback
+            if isinstance(callback, dict)
+            else json.loads(lark.JSON.marshal(callback))
+        )
+        header = callback_data.get("header", {})
+        event = callback_data.get("event", {})
+        if not isinstance(header, dict) or not isinstance(event, dict):
+            logger.debug("[Lark] Ignored an incomplete card callback.")
+            return
+        action = event.get("action", {})
+        operator = event.get("operator", {})
+        context = event.get("context", {})
+        if not all(isinstance(item, dict) for item in (action, operator, context)):
+            logger.debug("[Lark] Ignored an incomplete card callback.")
+            return
+
+        event_id = str(header.get("event_id") or "")
+        create_time = str(header.get("create_time") or "")
+        value = action.get("value")
+        sender_id = str(operator.get("open_id") or "")
+        source_message_id = str(context.get("open_message_id") or "")
+        chat_id = str(context.get("open_chat_id") or "")
+
+        if event_id and self._is_duplicate_event(event_id):
+            logger.debug(f"[Lark] Ignored duplicate card callback: {event_id}")
+            return
+
+        if not isinstance(value, dict):
+            logger.debug("[Lark] Ignored a card callback without AstrBot metadata.")
+            return
+        payload = value.get("astrbot_callback")
+        if not isinstance(payload, str):
+            logger.debug("[Lark] Ignored a non-AstrBot card callback.")
+            return
+
+        try:
+            action_id, data = await decode_button_callback_async(
+                payload, allow_expired=True
+            )
+        except ValueError:
+            logger.debug("[Lark] Ignored an invalid AstrBot card callback payload.")
+            return
+
+        message_type_value = value.get("astrbot_message_type")
+        try:
+            message_type = MessageType(message_type_value)
+        except (TypeError, ValueError):
+            message_type = (
+                MessageType.GROUP_MESSAGE if chat_id else MessageType.FRIEND_MESSAGE
+            )
+
+        if not sender_id:
+            logger.debug("[Lark] Ignored a card callback without an operator open_id.")
+            return
+
+        abm = AstrBotMessage()
+        if create_time:
+            try:
+                raw_timestamp = int(create_time)
+                while raw_timestamp > 10_000_000_000:
+                    raw_timestamp //= 1000
+                abm.timestamp = raw_timestamp
+            except ValueError:
+                pass
+        abm.type = message_type
+        abm.self_id = self.bot_open_id or self.bot_name
+        abm.message_id = source_message_id or event_id
+        abm.message_str = ""
+        abm.raw_message = callback
+        abm.sender = MessageMember(
+            user_id=sender_id,
+            nickname=sender_id[:8],
+        )
+        if message_type == MessageType.GROUP_MESSAGE and chat_id:
+            abm.group_id = chat_id
+            abm.session_id = chat_id
+        else:
+            abm.session_id = sender_id
+        abm.message = [
+            Comp.ButtonInteraction(
+                action_id=action_id,
+                data=data,
+                interaction_id=event_id,
+                source_message_id=source_message_id or None,
+                callback_data=payload,
+            )
+        ]
+
+        await self.handle_msg(abm)
+
     def create_event(self, message: AstrBotMessage) -> LarkMessageEvent:
         """Creates a Lark message event.
 
@@ -758,6 +888,7 @@ class LarkPlatformAdapter(Platform):
             platform_meta=self.meta(),
             session_id=message.session_id,
             bot=self.lark_api,
+            send_locks=self._send_locks,
         )
 
     async def handle_msg(
@@ -769,6 +900,8 @@ class LarkPlatformAdapter(Platform):
             abm: Parsed message, including its reply component.
             quoted_post_id: Quoted message ID, only when its source type is post.
         """
+        if abm.type == MessageType.GROUP_MESSAGE and abm.group:
+            await get_lark_group(self.lark_api, abm.group)
         event = self.create_event(abm)
         if quoted_post_id is not None:
             event.set_extra("lark_quoted_post_id", quoted_post_id)
@@ -783,14 +916,16 @@ class LarkPlatformAdapter(Platform):
         try:
             header = event_data.get("header", {})
             event_id = header.get("event_id", "")
-            if event_id and self._is_duplicate_event(event_id):
-                logger.debug(f"[Lark Webhook] 跳过重复事件: {event_id}")
-                return
             event_type = header.get("event_type", "")
             if event_type == "im.message.receive_v1":
+                if event_id and self._is_duplicate_event(event_id):
+                    logger.debug(f"[Lark Webhook] 跳过重复事件: {event_id}")
+                    return
                 processor = P2ImMessageReceiveV1Processor(self.do_v2_msg_event)
                 data = (processor.type())(event_data)
                 processor.do(data)
+            elif event_type == "card.action.trigger":
+                await self.convert_card_action(event_data)
             else:
                 logger.debug(f"[Lark Webhook] 未处理的事件类型: {event_type}")
         except Exception as e:
@@ -810,7 +945,9 @@ class LarkPlatformAdapter(Platform):
 
             webhook_uuid = self.config.get("webhook_uuid")
             if webhook_uuid:
-                log_webhook_info(f"{self.meta().id}(飞书 Webhook)", webhook_uuid)
+                log_webhook_info(
+                    f"{self.meta().id}(飞书 Webhook)", webhook_uuid, self.webhook_config
+                )
             else:
                 logger.warning("[Lark] Webhook 模式已启用，但未配置 webhook_uuid")
         else:
