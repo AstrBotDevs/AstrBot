@@ -20,7 +20,7 @@ from astrbot.core.star.star_handler import (
     star_handlers_registry,
 )
 from astrbot.core.utils.media_utils import resolve_image_ref_to_base64_data
-from astrbot.core.utils.plugin_scope import plugin_scope
+from astrbot.core.utils.plugin_scope import PluginInvocation
 
 from ..context import PipelineContext
 from ..stage import Stage, register_stage, registered_stages
@@ -212,9 +212,8 @@ class ResultDecorateStage(Stage):
             plugins_name=event.plugins_name,
         )
         for handler in handlers:
-            plugin = plugin_for_handler_module(handler.handler_module_path, star_map)
-            plugin_name = plugin.name if plugin else handler.handler_module_path
-            plugin_id = plugin.plugin_id if plugin else None
+            owner = plugin_for_handler_module(handler.handler_module_path, star_map)
+            plugin_name = owner.name if owner else handler.handler_module_path
             try:
                 logger.debug(
                     f"hook(on_decorating_result) -> {plugin_name} - {handler.handler_name}",
@@ -224,7 +223,12 @@ class ResultDecorateStage(Stage):
                         "Plugins that depend on the pre-send event hook may not work "
                         "correctly when streaming output is enabled.",
                     )
-                with plugin_scope(plugin_id):
+                call = PluginInvocation(
+                    owner.plugin_id if owner else None,
+                    handler.handler_name,
+                    owner,
+                )
+                with call, call.scope():
                     await handler.handler(event)
 
                 if (result := event.get_result()) is None or not result.chain:

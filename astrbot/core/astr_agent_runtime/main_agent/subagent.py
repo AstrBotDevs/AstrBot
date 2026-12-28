@@ -7,6 +7,7 @@ from html import escape
 from typing import TYPE_CHECKING
 
 from astrbot import logger
+from astrbot.core.agent.runtime import AgentPermissions, get_agent_permissions
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.astr_agent_runtime.subagents.caller import AgentCaller
 from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
@@ -64,6 +65,7 @@ async def apply_subagents(
         scope = AgentScope(
             event.unified_msg_origin,
             req.conversation.cid,
+            AgentPermissions.from_event(event).scope_principal,
         )
         from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 
@@ -123,13 +125,14 @@ async def apply_subagents(
                     "runtime": agent_config.runtime,
                 }
             )
-        req.system_prompt += (
+        req._set_core_section(
+            "subagents",
             "\n<subagent_instructions>\n"
             "Delegate self-contained tasks with spawn_agent. Workers do not inherit "
             "your chat history. Choose a config_id from the catalog, or omit config_id "
             "for a generic native worker. Each agent configuration selects its own runtime and configuration.\n"
             f"<agent_configs>\n{escape(json.dumps(configurations, ensure_ascii=False), quote=False)}\n"
-            "</agent_configs>\n</subagent_instructions>\n"
+            "</agent_configs>\n</subagent_instructions>\n",
         )
 
     return True
@@ -165,7 +168,11 @@ async def begin_main_agent(
         return
     if conversation_id is None or original.agent_session is None:
         return
-    scope = AgentScope(original.event.unified_msg_origin, conversation_id)
+    scope = AgentScope(
+        original.event.unified_msg_origin,
+        conversation_id,
+        get_agent_permissions(run_context).scope_principal,
+    )
     parent = SubAgentContext(
         context=original.context,
         event=original.event,

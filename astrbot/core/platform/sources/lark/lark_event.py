@@ -2,7 +2,10 @@ import asyncio
 import json
 import os
 import uuid
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 
+import httpx
 import lark_oapi as lark
 from lark_oapi.api.cardkit.v1 import (
     ContentCardElementRequest,
@@ -38,7 +41,7 @@ from astrbot.api.message_components import (
     Video,
 )
 from astrbot.api.message_components import Image as AstrBotImage
-from astrbot.api.platform import Group, MessageMember
+from astrbot.api.platform import Group, MessageMember, MessageType
 from astrbot.core.platform.button_interaction import encode_button_callback
 from astrbot.core.utils.media_utils import (
     MediaResolver,
@@ -46,8 +49,26 @@ from astrbot.core.utils.media_utils import (
     convert_video_format,
     get_media_duration,
 )
+from astrbot.core.utils.session_lock import SessionLockManager
 
 from .lark_group_info import get_lark_group
+
+
+async def _send_with_retry[RequestT, ResponseT](
+    send: Callable[[RequestT], Awaitable[ResponseT]], request: RequestT
+) -> ResponseT:
+    """Retry only connection failures, preserving the prepared message and UUID."""
+    for delay in (0.5, 1.5):
+        try:
+            return await send(request)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            logger.warning(
+                "[Lark] Message connection failed (%s), retrying in %.1fs",
+                type(exc).__name__,
+                delay,
+            )
+            await asyncio.sleep(delay)
+    return await send(request)
 
 
 class LarkMessageEvent(AstrMessageEvent):
@@ -58,9 +79,22 @@ class LarkMessageEvent(AstrMessageEvent):
         platform_meta,
         session_id,
         bot: lark.Client,
+        send_locks: SessionLockManager | None = None,
     ) -> None:
         super().__init__(message_str, message_obj, platform_meta, session_id)
         self.bot = bot
+        self._send_locks = send_locks
+
+    def _reply_send_lock(self) -> AbstractAsyncContextManager[None]:
+        if self._send_locks is None:
+            return nullcontext()
+        if self.message_obj.type == MessageType.GROUP_MESSAGE:
+            receive_id = self.get_group_id() or self.session_id
+            return self._send_locks.acquire_lock(f"chat_id:{receive_id}")
+        # The adapter routes proactive DMs by the same sender open_id, even
+        # when the actual send later has to fall back to a private chat ID.
+        receive_id = self.get_sender_id() or self.session_id
+        return self._send_locks.acquire_lock(f"open_id:{receive_id}")
 
     async def get_group(
         self,
@@ -163,7 +197,7 @@ class LarkMessageEvent(AstrMessageEvent):
         receive_id_type: str | None = None,
         fallback_chat_id: str | None = None,
     ) -> bool:
-        """Send one IM message, retrying rejected private sends by chat ID once.
+        """Send one IM message with connection retries and private chat fallback.
 
         Args:
             lark_client: Lark API client.
@@ -201,7 +235,7 @@ class LarkMessageEvent(AstrMessageEvent):
                 )
                 .build()
             )
-            response = await lark_client.im.v1.message.areply(request)
+            response = await _send_with_retry(lark_client.im.v1.message.areply, request)
         else:
             from lark_oapi.api.im.v1 import (
                 CreateMessageRequest,
@@ -226,7 +260,9 @@ class LarkMessageEvent(AstrMessageEvent):
                 )
                 .build()
             )
-            response = await lark_client.im.v1.message.acreate(request)
+            response = await _send_with_retry(
+                lark_client.im.v1.message.acreate, request
+            )
             if (
                 not response.success()
                 and receive_id_type == "open_id"
@@ -251,7 +287,9 @@ class LarkMessageEvent(AstrMessageEvent):
                     )
                     .build()
                 )
-                response = await lark_client.im.v1.message.acreate(fallback_request)
+                response = await _send_with_retry(
+                    lark_client.im.v1.message.acreate, fallback_request
+                )
 
         if not response.success():
             if not reply_message_id:
@@ -841,12 +879,13 @@ class LarkMessageEvent(AstrMessageEvent):
             )
 
     async def _send_reply(self, message: MessageChain) -> None:
-        await LarkMessageEvent.send_message_chain(
-            message,
-            self.bot,
-            reply_message_id=self.message_obj.message_id,
-            message_type=self.message_obj.type.value,
-        )
+        async with self._reply_send_lock():
+            await LarkMessageEvent.send_message_chain(
+                message,
+                self.bot,
+                reply_message_id=self.message_obj.message_id,
+                message_type=self.message_obj.type.value,
+            )
 
     async def send(self, message: MessageChain) -> None:
         """发送消息链到飞书，然后交给父类做框架级发送/记录"""
@@ -1298,14 +1337,17 @@ class LarkMessageEvent(AstrMessageEvent):
                     if fallback:
                         continue
                     if sender_task is None:
-                        card_id = await self._create_streaming_card()
-                        if not card_id or not await self._send_card_message(
-                            card_id, reply_message_id=self.message_obj.message_id
-                        ):
+                        # Only the initial IM send needs ordering. Card edits and
+                        # plain-text fallback must run outside the send lock.
+                        async with self._reply_send_lock():
+                            card_id = await self._create_streaming_card()
+                            fallback = not card_id or not await self._send_card_message(
+                                card_id, reply_message_id=self.message_obj.message_id
+                            )
+                        if fallback:
                             logger.warning(
                                 "[Lark] Streaming card unavailable, sending plain messages"
                             )
-                            fallback = True
                             continue
                         sender_task = asyncio.create_task(_stream_text_card(card_id))
                     text_changed.set()

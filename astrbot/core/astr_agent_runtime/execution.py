@@ -41,6 +41,7 @@ async def execute_native_loop(
     try:
         async with aclosing(runner.step_until_done(max_steps)) as responses:
             async for payload in responses:
+                await runner.agent_hooks.on_stream_event(payload)
                 if isinstance(payload, RequestStarted):
                     active_requests.add(payload.request_id)
                     if usage.source == "unknown":

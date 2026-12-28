@@ -64,6 +64,24 @@ class AgentSessionStatus:
     pending_turn_count: int
     active_turn_id: str | None
 
+    @classmethod
+    def from_session(cls, session: AgentSession) -> AgentSessionStatus:
+        """Sample an Agent session without exposing its mutable handle.
+
+        Args:
+            session: The session that owns the requested turn.
+
+        Returns:
+            Current identity, execution state and queue depth.
+        """
+        active_turn = session.active_turn
+        return cls(
+            ref=AgentSessionRef(session.runtime_name, session.id),
+            state=session.state,
+            pending_turn_count=session.pending_turn_count,
+            active_turn_id=active_turn.id if active_turn is not None else None,
+        )
+
     @property
     def id(self) -> str:
         """Return the conversation's runtime session ID."""
@@ -123,14 +141,7 @@ class AgentRun:
         Returns:
             The session identity, execution state, queue size, and active turn.
         """
-        session = self._turn.session
-        active_turn = session.active_turn
-        return AgentSessionStatus(
-            ref=AgentSessionRef(session.runtime_name, session.id),
-            state=session.state,
-            pending_turn_count=session.pending_turn_count,
-            active_turn_id=active_turn.id if active_turn is not None else None,
-        )
+        return AgentSessionStatus.from_session(self._turn.session)
 
     @property
     def done(self) -> bool:
@@ -190,12 +201,14 @@ class AgentRun:
         session = self._turn.session
         if session.closed:
             raise ValueError("Agent session is closed")
-        return await self._service.run_turn(
+        return await self._service._run_turn(
             umo=self._event.unified_msg_origin,
             input_message=input_message,
             send_to_user=self.send_to_user if send_to_user is None else send_to_user,
             source_event=self._event,
             conversation_id=session.id,
+            metadata=None,
+            permissions=self._turn.input.permissions,
         )
 
     async def steer(
@@ -217,6 +230,7 @@ class AgentRun:
             self._event.unified_msg_origin,
             input_message,
             self._event,
+            self._turn.input.permissions,
         )
         with (
             log_context(event.get_platform_id(), event.get_platform_name()),
@@ -591,13 +605,15 @@ class AgentService:
         umo: str,
         content: Sequence[InputComponent],
         source_event: AstrMessageEvent | None,
+        permissions: AgentPermissions,
     ) -> AgentWakeupEvent:
         """Adapt portable input to plugin event contracts without owning execution.
 
         Args:
             umo: Already resolved target, including conversation isolation.
             content: Ordered immutable plain, image and file components.
-            source_event: Optional trusted source of caller identity.
+            source_event: Optional message context, independent of authorization.
+            permissions: Authority resolved at the caller boundary.
 
         Returns:
             A Core-owned programmatic event with current plugin selection.
@@ -616,11 +632,6 @@ class AgentService:
             raise ValueError(f"Platform adapter {session.platform_id!r} not found")
         if source_event is not None and source_event.unified_msg_origin != umo:
             raise ValueError("Source event belongs to another UMO")
-        permissions = (
-            AgentPermissions.from_event(source_event)
-            if source_event is not None
-            else AgentPermissions()
-        )
         event = AgentWakeupEvent(
             context=self.context,
             session=session,
@@ -628,6 +639,7 @@ class AgentService:
             prompt=format_input_content(content),
             source="plugin",
             role=permissions.role.value,
+            principal=permissions.principal,
         )
         if source_event is not None:
             event.message_obj.sender.user_id = source_event.get_sender_id()
@@ -665,7 +677,7 @@ class AgentService:
         *,
         umo: str,
         input_message: Sequence[InputComponent],
-        send_to_user: bool = True,
+        send_to_user: bool = False,
         source_event: AstrMessageEvent | None = None,
         conversation_id: str | None = None,
         metadata: dict[str, JsonValue] | None = None,
@@ -676,10 +688,11 @@ class AgentService:
         Args:
             umo: Target conversation source, including existing isolation.
             input_message: Portable plain, image and file content.
-            send_to_user: Automatically present runtime output and allow native
-                send_message_to_user delivery. False exposes prepared messages
-                through output.ready events instead. Explicit plugin sends are
-                unaffected. History is saved regardless of this setting.
+            send_to_user: By default, collect prepared messages via output.ready
+                without automatic delivery. True lets Core deliver replies and
+                native tool messages. Once submitted, an auto-delivered turn
+                skips the active source event's default LLM reply while other
+                handlers can still run. Both modes save conversation history.
             source_event: Caller identity; defaults to the active same-UMO event.
             conversation_id: ID of the existing conversation to run in. Omit it
                 to use the current conversation for `umo`.
@@ -699,8 +712,6 @@ class AgentService:
             ValueError: If input or the conversation target is invalid, or if
                 `conversation_id` and the deprecated `session_id` differ.
         """
-        if self._closed:
-            raise RuntimeError("Agent service is unavailable")
         if session_id is not None:
             if conversation_id is not None and conversation_id != session_id:
                 raise ValueError("conversation_id and deprecated session_id must match")
@@ -718,6 +729,34 @@ class AgentService:
                 and current.unified_msg_origin == umo
             ):
                 source_event = current
+        return await self._run_turn(
+            umo=umo,
+            input_message=input_message,
+            send_to_user=send_to_user,
+            source_event=source_event,
+            conversation_id=conversation_id,
+            metadata=metadata,
+            permissions=(
+                AgentPermissions.from_event(source_event)
+                if source_event is not None
+                else AgentPermissions()
+            ),
+        )
+
+    async def _run_turn(
+        self,
+        *,
+        umo: str,
+        input_message: Sequence[InputComponent],
+        send_to_user: bool,
+        source_event: AstrMessageEvent | None,
+        conversation_id: str | None,
+        metadata: dict[str, JsonValue] | None,
+        permissions: AgentPermissions,
+    ) -> AgentRun:
+        """Submit a turn after Core or the SDK host has resolved its authority."""
+        if self._closed:
+            raise RuntimeError("Agent service is unavailable")
         config = self.context.get_config(umo=umo).get("agent", {})
         target = (
             source_event.agent_session
@@ -740,7 +779,7 @@ class AgentService:
             else None
         )
         content = tuple(input_message)
-        event = self._make_event(umo, content, source_event)
+        event = self._make_event(umo, content, source_event, permissions)
         event.set_extra(
             "agent_metadata", deepcopy(metadata) if metadata is not None else {}
         )
@@ -768,6 +807,10 @@ class AgentService:
             run._task.cancel()
             await asyncio.gather(run._task, return_exceptions=True)
             raise
+        if send_to_user and source_event is not None and source_event._execution_active:
+            # Delivery uses a separate wakeup event. Suppress only the source
+            # event's fallback reply once the turn has been accepted.
+            source_event.should_call_llm(True)
         return run
 
     async def _execute(self, run: AgentRun, session_id: str | None) -> TurnResult:
