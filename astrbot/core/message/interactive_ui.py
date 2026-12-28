@@ -165,7 +165,11 @@ def resolve_view_spec(
     from astrbot.core.star.star import star_map
 
     plugin = star_map.get(module)
-    if not plugin or not plugin.activated or plugin.star_cls is None:
+    if (
+        not plugin
+        or not plugin.activated
+        or (plugin.star_cls is None and not plugin.initialized)
+    ):
         raise ViewError("VIEW_UNAVAILABLE", "The view's plugin is unavailable.")
     for spec in plugin.views:
         if spec.name != name:

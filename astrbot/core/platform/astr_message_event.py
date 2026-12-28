@@ -83,6 +83,7 @@ def event_context(event: "AstrMessageEvent") -> Iterator[None]:
 class AstrMessageEvent(abc.ABC):
     event_kind: str = "message"
     trace_name: str = "AstrMessageEvent"
+    requires_stream_break_on_tool_start: bool = False
 
     def __init__(
         self,

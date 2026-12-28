@@ -12,11 +12,16 @@ from astrbot.api.agents import PlainInput
 run = await self.context.agent.run_turn(
     umo=event.unified_msg_origin,
     input_message=[PlainInput(text="视频分析已完成，请向用户简要说明结果。")],
+    send_to_user=True,
 )
 result = await run.result()
 ```
 
-`run_turn()` 提交后即返回，不等待执行完成。同一 session 的 turn 串行执行。`await run.result()` 等待执行、历史保存和输出处理完成。AstrBot 默认发送回复，插件无需再次发送 `result.text`。
+`run_turn()` 提交后即返回，不等待执行完成。同一 session 的 turn 串行执行。`await run.result()` 等待执行、历史保存和输出处理完成。
+
+`send_to_user` 默认为 `False`，由插件处理这一轮的输出。需要沿用原来的自动发送行为时，请像上例一样显式传入 `send_to_user=True`。此时无需再次发送 `result.text`。两种模式都会保存对话历史。
+
+当 Core 接受自动发送的请求后，会跳过同一聊天中关联的活动消息的默认 LLM 回复，其他插件仍能处理这条消息。省略 `send_to_user` 或传入 `False` 时，原消息仍遵循正常的回复规则。
 
 用 `conversation_id=cid` 指定一段属于该 `umo` 的已有对话。省略时使用当前对话。（为兼容旧代码，仍保留 `session_id` 作为 `conversation_id` 的已弃用别名；传入时会触发 `DeprecationWarning`，若与 `conversation_id` 同时传入且取值不同会抛出 `ValueError`。）
 
@@ -30,6 +35,7 @@ result = await run.result()
 run = await self.context.agent.run_turn(
     umo=event.unified_msg_origin,
     input_message=[PlainInput(text="请简短地问候用户。")],
+    send_to_user=True,
     metadata={
         "private_companion": {
             "kind": "proactive_message",
@@ -52,7 +58,7 @@ Metadata 默认为 `{}`，不会从 `source_event` 或 `follow_up()` 继承。�
 
 ### 收集待发送消息
 
-设置 `send_to_user=False` 后，可以通过 `run.events()` 收集待发送消息，再由插件处理和发送。在插件的异步方法中使用：
+使用默认设置时，可以通过 `run.events()` 收集待发送消息，再由插件处理和发送。以下示例在消息处理器中直接回复当前事件，并将发往其他聊天的消息发送到各自的目标。
 
 ```py
 from astrbot.api.agents import PlainInput, TurnStatus, chain_from_content
@@ -60,7 +66,6 @@ from astrbot.api.agents import PlainInput, TurnStatus, chain_from_content
 run = await self.context.agent.run_turn(
     umo=event.unified_msg_origin,
     input_message=[PlainInput(text="请生成视频分析摘要。")],
-    send_to_user=False,
 )
 outputs = []
 async for agent_event in run.events():
@@ -71,9 +76,11 @@ result = await run.result()
 if result.status == TurnStatus.COMPLETED:
     # Review or transform the outputs before sending.
     for output in outputs:
-        await self.context.send_message(
-            output.target_umo, chain_from_content(output.content)
-        )
+        chain = chain_from_content(output.content)
+        if output.target_umo == event.unified_msg_origin:
+            await event.send(chain)
+        else:
+            await self.context.send_message(output.target_umo, chain)
 ```
 
 `output.ready` 的 payload 类型为 `OutputReady`：

@@ -127,26 +127,30 @@ class ExecuteShellTool(FunctionTool):
 
             env = dict(env or {})
             if local_runtime:
-                if not isinstance(sb.shell, LocalShellComponent):
+                if local_policy is None or not isinstance(
+                    sb.shell, LocalShellComponent
+                ):
                     return (
                         "Error executing command: local shell component is unavailable."
                     )
-                creator_id = context.context.event.get_sender_id()
+                permissions = get_agent_permissions(context)
+                creator_id = permissions.resource_owner
                 if not creator_id:
                     return "Error executing command: sender identity is unavailable."
-                creator_is_admin = get_agent_permissions(context).role == "admin"
+                creator_is_admin = permissions.is_admin
                 sandbox_roots = {}
                 if local_policy and local_policy.filesystem_scope == "workspace":
                     umo = context.context.event.unified_msg_origin
                     sandbox_roots = {
                         "readable_roots": _read_allowed_roots(
-                            umo, current_workspace_root
+                            umo,
+                            current_workspace_root,
+                            getattr(context.context, "plugin_skills", None),
                         ),
                         "writable_roots": _write_allowed_roots(
                             umo,
                             current_workspace_root,
-                            include_installed_skills=get_agent_permissions(context).role
-                            == "admin",
+                            include_installed_skills=creator_is_admin,
                         ),
                     }
                 started_at = monotonic()
@@ -156,6 +160,8 @@ class ExecuteShellTool(FunctionTool):
                     creator_id=creator_id,
                     creator_is_admin=creator_is_admin,
                     sandboxed=sandboxed,
+                    command_mode=local_policy.shell_command_mode,
+                    commands=local_policy.shell_commands,
                     permission_check=lambda: (
                         is_local_runtime(context)
                         and get_local_permission_policy(context) == local_policy
@@ -168,12 +174,8 @@ class ExecuteShellTool(FunctionTool):
                             ).get("admins_id", [])
                         )
                     ),
-                    allow_network=(
-                        local_policy.allow_network if local_policy else True
-                    ),
-                    filesystem_scope=(
-                        local_policy.filesystem_scope if local_policy else "host"
-                    ),
+                    allow_network=local_policy.allow_network,
+                    filesystem_scope=local_policy.filesystem_scope,
                     cwd=cwd,
                     env=env,
                     timeout=min(timeout or 300, 300) if sandboxed else timeout,
@@ -412,10 +414,11 @@ class ShellSessionTool(FunctionTool):
                 return "Error managing shell session: local shell component is unavailable."
 
             owner_id = context.context.event.unified_msg_origin
-            requester_id = context.context.event.get_sender_id()
+            permissions = get_agent_permissions(context)
+            requester_id = permissions.resource_owner
             if not requester_id:
                 return "Error managing shell session: sender identity is unavailable."
-            requester_is_admin = get_agent_permissions(context).role == "admin"
+            requester_is_admin = permissions.is_admin
             if action == "list":
                 result = await sb.shell.list_sessions(
                     owner_id=owner_id,
