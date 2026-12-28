@@ -66,14 +66,13 @@
   "status": {
     "enabled": "启用",
     "disabled": "禁用",
-    "loaded": "已打开",
-    "stopped": "已关闭",
     "system": "系统",
     "loading": "加载中...",
     "installed": "已安装",
+    "loadFailed": "加载失败",
     "preset": "预置",
     "unknown": "未知",
-    "unsupported": "不支持"
+    "unsupported": "版本不兼容"
   },
   "tooltips": {
     "enable": "点击启用",
@@ -109,10 +108,12 @@
     "contents": "插件行为",
     "noContents": "暂无行为",
     "notFound": "未找到该插件",
-    "docsTitle": "文档",
-    "docsEmpty": "暂无文档",
+    "backToInstalled": "返回已安装",
+    "backToMarket": "返回插件市场",
+    "overview": "简介",
+    "documentUnavailable": "文档加载失败。",
+    "retry": "重试",
     "changelogTitle": "更新日志",
-    "changelogEmpty": "暂无更新日志",
     "subCommandsCount": "{count} 个子指令",
     "handlerGroups": {
       "page": "页面",
@@ -126,6 +127,53 @@
       "functionTools": "函数工具",
       "eventListeners": "事件监听器"
     },
+    "runtime": {
+      "title": "运行状态",
+      "refresh": "刷新运行状态",
+      "unavailable": "暂时无法获取运行状态，请稍后刷新。",
+      "kind": "运行方式",
+      "native": "进程内",
+      "uptime": "运行时长",
+      "abnormal": "运行异常",
+      "states": {
+        "ready": "运行正常",
+        "starting": "启动中",
+        "waiting_connection": "等待连接",
+        "waiting_dependency": "等待依赖",
+        "stopped": "已停止",
+        "failed": "加载失败",
+        "restarting": "重启中",
+        "disconnected": "等待重连",
+        "circuit_open": "已熔断"
+      },
+      "hints": {
+        "waiting_connection": "外部 Runner 连接后，插件会自动启动。若长时间未连接，请检查远端进程和网络。",
+        "waiting_dependency": "所依赖的插件就绪后，此插件将自动启动。",
+        "disconnected": "外部 Runner 已断开。请检查远端进程和网络，Core 正在等待它重新连接。",
+        "circuit_open": "Runner 连续失败，Core 已暂停重试。排查日志后可重载插件。"
+      },
+      "calls": {
+        "active": "执行中",
+        "total": "调用总数",
+        "failed": "失败",
+        "cancelled": "取消"
+      },
+      "versions": "Runner 版本",
+      "supported": "Core 支持的 SDK 版本",
+      "heartbeat": "最近一次心跳",
+      "missed": "连续丢失 {count} 次",
+      "restarts": "自动重启次数",
+      "reconnects": "重连次数",
+      "retry": "下次重试时间",
+      "exitCode": "上次退出码",
+      "oldest": "等待最久的调用（最多 5 条）",
+      "lastError": "最近一次错误",
+      "heartbeat_timeout": "Runner 心跳超时",
+      "runner_exited": "Runner 意外退出",
+      "runner_disconnected": "外部 Runner 断开连接",
+      "UNSUPPORTED_SDK_VERSION": "当前 Core 不支持 Runner 安装的 SDK 版本。",
+      "sampling": "每 5 秒刷新。调用从插件加载时开始统计，重载后清零。"
+    },
     "info": {
       "title": "信息",
       "version": "版本",
@@ -137,21 +185,25 @@
       "astrbotVersion": "AstrBot 版本要求",
       "supportPlatforms": "支持平台",
       "authorWebsite": "作者网站",
-      "repository": "仓库"
+      "pluginHomepage": "插件主页",
+      "funding": "赞助",
+      "fundingAfdian": "爱发电",
+      "links": "相关链接",
+      "repository": "仓库",
+      "contributors": "贡献者",
+      "issues": "问题反馈",
+      "documentation": "使用文档",
+      "community": "社区"
     }
   },
   "market": {
     "recommended": "🥳 推荐",
-    "allPlugins": "📦 全部插件",
     "category": "分类",
+    "expandCategories": "展开全部分类",
+    "collapseCategories": "收起分类",
+    "refresh": "刷新",
     "categories": {
-      "all": "全部",
-      "ai_tools": "AI 增强",
-      "entertainment": "娱乐",
-      "productivity": "效率",
-      "integrations": "外部集成",
-      "utilities": "生活实用",
-      "other": "其他"
+      "all": "全部"
     },
     "showFullName": "完整名称",
     "devDocs": "插件开发文档",
@@ -202,17 +254,12 @@
       "checkConsole": "详情请检查平台日志"
     },
     "config": {
-      "title": "插件配置",
-      "noConfig": "这个插件没有其他配置项",
+      "title": "{name} 配置",
       "coreSettings": {
         "logLevel": "日志级别",
         "logLevelHint": "仅影响该插件的日志输出，立即生效，无需重启",
         "followGlobal": "跟随全局"
       }
-    },
-    "loading": {
-      "title": "加载中...",
-      "logs": "日志"
     },
     "uninstall": {
       "title": "删除插件",
@@ -220,9 +267,20 @@
       "deleteConfig": "同时删除插件配置文件",
       "deleteData": "同时删除插件持久化数据",
       "configHint": "配置文件位于 data/config 目录",
-      "dataHint": "删除 data/plugin_data、plugins_data 目录下的数据，以及数据库中插件的 KV 数据"
+      "dataHint": "删除此插件的本地数据、键值记录和上传的附件。对话历史使用的附件副本会保留。",
+      "externalHint": "卸载只取消此插件在 Core 中的注册。勾选删除数据也只清理 Core 侧的数据，外部 Runner 上的文件会保留。"
     },
     "install": {
+      "sourceRequired": "请先添加这个插件源，再确认安装插件。继续后，AstrBot 将访问该地址，请仅添加可信的插件源。",
+      "addSourceAndContinue": "添加并继续",
+      "validatingSource": "正在验证插件源…",
+      "savingSource": "正在添加插件源…",
+      "loadingPlugin": "正在查找插件…",
+      "retryPreview": "重试",
+      "marketPluginNotFound": "指定的插件源中没有找到可安装的插件。",
+      "invalidMarketPluginId": "无效的市场插件 ID，应为作者/插件名。",
+      "invalidRegistryUrl": "插件源地址必须是有效的 HTTPS URL。",
+      "linkConflict": "安装链接包含多个安装来源。",
       "title": "安装插件",
       "fromFile": "从文件安装",
       "fromUrl": "从链接安装",
@@ -235,19 +293,62 @@
       "title": "更新插件",
       "sectionTitle": "更新",
       "downloadSource": "将从以下位置安装更新包体：",
-      "confirm": "确认更新"
+      "confirm": "确认更新",
+      "changelogUnavailable": "无法加载更新日志。",
+      "retryChangelog": "重试"
+    },
+    "permissions": {
+      "skipped": "已跳过 {count} 个插件，其他更新已完成。",
+      "changes": "新增或变更的权限",
+      "inProcess": "进程内运行",
+      "inProcessNotice": "此插件与 AstrBot 在同一进程中运行，可直接访问 Core 的接口和数据。请只安装来自可信来源的插件。",
+      "basic": "基本权限",
+      "special": "特殊权限",
+      "showIds": "查看权限标识",
+      "hideIds": "隐藏权限标识",
+      "retained": "保留原有 {count} 项权限",
+      "targets": "已允许重载：{targets}",
+      "denied": "未授权，依赖此权限的功能不可用。",
+      "requiredDenied": "缺少此必需权限，无法安装。",
+      "unknown": "当前版本无法识别此权限。",
+      "notice": "这里只列出 AstrBot 接口权限。插件在本机运行，仍可访问系统允许的文件和网络。请只安装来自可信来源的插件。",
+      "items": {
+        "agent.run": {"title": "运行智能体", "description": "启动或继续智能体对话，可能调用模型和工具。"},
+        "assets.transfer": {"title": "传输附件", "description": "上传文件并读取有权访问的附件。"},
+        "conversation.read": {"title": "读取对话历史", "description": "查看已保存的对话，可能包括其他成员的发言。"},
+        "conversation.write": {"title": "管理对话", "description": "新建、切换、修改或删除已保存的对话。"},
+        "llm.modify": {"title": "修改模型调用", "description": "修改模型请求、回复和工具结果，添加或移除插件自己的系统指令。"},
+        "llm.observe": {"title": "查看模型调用", "description": "读取模型请求、回复、智能体活动和工具调用信息。"},
+        "llm.tool.register": {"title": "注册模型工具", "description": "向模型提供可调用的插件工具。"},
+        "message.modify": {"title": "修改待发消息", "description": "在机器人发送消息前更改内容。"},
+        "message.observe": {"title": "查看消息处理过程", "description": "查看待发和已发送的消息及插件处理错误。"},
+        "message.receive": {"title": "接收消息", "description": "读取机器人收到的消息、附件和发送者信息。"},
+        "message.send": {"title": "发送消息", "description": "通过已接入的机器人向会话发送消息。"},
+        "message.wait": {"title": "等待后续消息", "description": "在指定会话中等待并处理后续回复。"},
+        "models.chat": {"title": "生成聊天回复", "description": "向聊天模型发送消息，获取完整或流式回复，可能产生费用。"},
+        "models.decision": {"title": "调用判断模型", "description": "让模型根据输入内容选择答案，可能产生费用。"},
+        "models.embed": {"title": "生成文本向量", "description": "将文本发送给向量模型，可能产生费用。"},
+        "models.inspect": {"title": "查看模型提供商", "description": "默认允许查看提供商和模型元数据。此权限不允许调用模型或读取凭据、对话内容。"},
+        "models.rerank": {"title": "重新排序搜索结果", "description": "将查询和候选内容发给排序模型，可能产生费用。"},
+        "models.synthesize": {"title": "合成语音", "description": "将文字发送给语音模型生成音频，可能产生费用。"},
+        "models.transcribe": {"title": "识别语音", "description": "将音频发送给语音识别模型转为文字，可能产生费用。"},
+        "persona.read": {"title": "读取人格设定", "description": "查看人格列表、各人格的系统提示词和会话当前使用的人格。"},
+        "plugin.inspect": {"title": "查看插件信息", "description": "查看已安装插件的信息和加载、卸载事件。"},
+        "plugin.reload": {"title": "重载其他插件", "description": "重新加载管理员指定的插件，可能中断正在运行的任务。"},
+        "skill.provide": {"title": "提供 Agent 技能", "description": "向 Agent 提供指令和配套文件，可能影响它的行为。运行脚本仍需已有的执行权限。"},
+        "render.image": {"title": "渲染图片", "description": "将文字或网页模板转换为图片。"},
+        "service.call": {"title": "调用其他插件的服务", "description": "使用其他插件公开的功能并与其交换数据。"},
+        "service.provide": {"title": "提供插件服务", "description": "向其他插件公开可调用的功能。"},
+        "session.locale": {"title": "查看会话语言", "description": "读取机器人在指定会话中使用的回复语言。"},
+        "storage.kv": {"title": "保存插件数据", "description": "读写此插件自己的键值数据。"},
+        "web.route": {"title": "注册网页接口", "description": "在 AstrBot 上提供 HTTP 接口并处理发往这些接口的请求。"}
+      }
     },
     "danger_warning": {
       "title": "警告",
       "message": "该插件可能包含不安全的代码或功能，可能导致系统异常或数据损失等。请确认是否继续安装？",
       "confirm": "继续",
       "cancel": "取消"
-    },
-    "versionSupport": {
-      "title": "版本兼容性警告",
-      "message": "该插件声明的 AstrBot 版本范围与当前版本不匹配。你可以无视警告继续安装，但可能无法正常运行。",
-      "confirm": "无视警告，继续安装",
-      "cancel": "取消安装"
     },
     "forceUpdate": {
       "title": "未检测到新版本",
@@ -308,6 +409,7 @@
     "pluginDisabled": "该插件当前已关闭，请先打开后再访问视图",
     "pluginViewNotFound": "未找到该插件可视化视图",
     "pluginViewLoadFailed": "加载插件可视化视图失败",
+    "incompatibleAstrbotVersion": "当前 AstrBot 版本与此插件不兼容，无法安装。",
     "missingMarketPluginId": "缺少合法的插件标识，无法从该插件市场源安装",
     "sourceBindSuccess": "插件源已更新",
     "validatingPlugin": "正在校验插件...",
@@ -470,6 +572,28 @@
     "errors": {
       "confirmNotRegistered": "$confirm 未正确注册"
     }
+  },
+  "platformTypes": {
+    "aiocqhttp": "OneBot v11",
+    "qq_official": "QQ 官方机器人（Websocket）",
+    "qq_official_webhook": "QQ 官方机器人（Webhook）",
+    "lark": "飞书（Lark）",
+    "weixin_oc": "个人微信",
+    "wecom_ai_bot": "企业微信（智能机器人）",
+    "wecom": "企业微信应用 & 微信客服",
+    "weixin_official_account": "微信公众平台",
+    "dingtalk": "钉钉（DingTalk）",
+    "telegram": "Telegram",
+    "discord": "Discord",
+    "misskey": "Misskey",
+    "slack": "Slack",
+    "line": "Line",
+    "satori": "Satori",
+    "kook": "KOOK",
+    "mattermost": "Mattermost",
+    "vocechat": "VoceChat",
+    "matrix": "Matrix",
+    "webchat": "Web ChatUI"
   },
   "conflicts": {
     "title": "检测到指令冲突",

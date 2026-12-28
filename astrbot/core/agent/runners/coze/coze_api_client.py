@@ -90,35 +90,12 @@ class CozeAPIClient:
                 logger.debug(f"[Coze] 图片上传成功，file_id: {file_id}")
                 return file_id
 
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.error("文件上传超时")
             raise Exception("文件上传超时")
         except Exception as e:
             logger.error(f"文件上传失败: {e!s}")
             raise Exception(f"文件上传失败: {e!s}")
-
-    async def download_image(self, image_url: str) -> bytes:
-        """下载图片并返回字节数据
-
-        Args:
-            image_url (str): 图片的URL
-        Returns:
-            bytes: 图片的二进制数据
-
-        """
-        session = await self._ensure_session()
-
-        try:
-            async with session.get(image_url) as response:
-                if response.status != 200:
-                    raise Exception(f"下载图片失败，状态码: {response.status}")
-
-                image_data = await response.read()
-                return image_data
-
-        except Exception as e:
-            logger.error(f"下载图片失败 {image_url}: {e!s}")
-            raise Exception(f"下载图片失败: {e!s}")
 
     async def chat_messages(
         self,
@@ -203,7 +180,7 @@ class CozeAPIClient:
                                     except json.JSONDecodeError:
                                         event_data = {"content": data_str}
 
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise Exception(f"Coze API 流式请求超时 ({timeout}秒)")
         except Exception as e:
             raise Exception(f"Coze API 流式请求失败: {e!s}")
@@ -236,46 +213,10 @@ class CozeAPIClient:
                 except json.JSONDecodeError:
                     raise Exception("Coze API 返回非JSON格式")
 
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise Exception("Coze API 请求超时")
         except aiohttp.ClientError as e:
             raise Exception(f"Coze API 请求失败: {e!s}")
-
-    async def get_message_list(
-        self,
-        conversation_id: str,
-        order: str = "desc",
-        limit: int = 10,
-        offset: int = 0,
-    ):
-        """获取消息列表
-
-        Args:
-            conversation_id: 会话ID
-            order: 排序方式 (asc/desc)
-            limit: 限制数量
-            offset: 偏移量
-        Returns:
-            dict: API响应结果
-
-        """
-        session = await self._ensure_session()
-        url = f"{self.api_base}/v3/conversation/message/list"
-        params = {
-            "conversation_id": conversation_id,
-            "order": order,
-            "limit": limit,
-            "offset": offset,
-        }
-
-        try:
-            async with session.get(url, params=params) as response:
-                response.raise_for_status()
-                return await response.json()
-
-        except Exception as e:
-            logger.error(f"获取Coze消息列表失败: {e!s}")
-            raise Exception(f"获取Coze消息列表失败: {e!s}")
 
     async def close(self) -> None:
         """关闭会话"""

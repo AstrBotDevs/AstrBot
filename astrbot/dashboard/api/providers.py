@@ -23,7 +23,7 @@ legacy_router = APIRouter(
 require_provider_scope = ScopeDependency("provider")
 
 
-def get_service(request: Request) -> ProviderConfigService:
+async def get_service(request: Request) -> ProviderConfigService:
     return request.app.state.services.providers
 
 

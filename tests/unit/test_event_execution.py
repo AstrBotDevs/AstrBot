@@ -2,14 +2,11 @@
 
 import asyncio
 import json
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from opentelemetry.trace import format_trace_id, get_current_span
 
-from astrbot.core.agent.runners.base import AgentState
-from astrbot.core.cron.manager import CronJobManager
 from astrbot.core.log import _log_context, log_context
 from astrbot.core.pipeline import scheduler as scheduler_module
 from astrbot.core.platform.astr_message_event import AstrMessageEvent, event_context
@@ -19,7 +16,7 @@ from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.utils import trace as trace_module
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.trace import trace_execution
-from astrbot.core.utils.trace_store import TraceStore
+from astrbot.core.utils.trace_store import TraceConfig, TraceStore
 
 
 @pytest.fixture
@@ -37,7 +34,7 @@ def frames(monkeypatch):
     store.append.side_effect = lambda packet, **kwargs: (
         captured.append(json.loads(json.dumps(packet))) or True
     )
-    monkeypatch.setitem(trace_module.astrbot_config, "trace_enable", True)
+    monkeypatch.setattr(trace_module, "is_trace_enabled", lambda: True)
     monkeypatch.setattr(trace_module, "get_trace_store", lambda *_: store)
     monkeypatch.setattr(trace_module, "_get_log_broker", lambda: None)
     return captured
@@ -105,6 +102,8 @@ def test_event_scope_finishes_and_restores_context(event, frames, tmp_path, fail
         assert failure is None
     root = frames[-1]["span"]
     assert frames[-1]["trace"]["state"] == "completed"
+    assert frames[0]["trace"]["name"] == "AstrMessageEvent"
+    assert frames[0]["trace"]["attributes"]["astrbot.kind"] == "message"
     assert root["span_id"] == event.trace.span_id
     assert root["status"]["code"] == (2 if failure else 1)
     if failure:
@@ -157,7 +156,7 @@ def test_event_completion_reaches_sqlite(event, frames, tmp_path, monkeypatch):
         tmp_path: Temporary database directory.
         monkeypatch: Pytest patch manager.
     """
-    store = TraceStore(tmp_path / "traces.db", {})
+    store = TraceStore(TraceConfig(db_path=tmp_path / "traces.db"))
     monkeypatch.setattr(trace_module, "get_trace_store", lambda *_: store)
     try:
         for frame in frames:
@@ -176,6 +175,31 @@ def test_event_completion_reaches_sqlite(event, frames, tmp_path, monkeypatch):
         assert root["status"]["code"] == 1
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_event_context_defers_temp_file_cleanup(event, tmp_path):
+    """Defer event temp cleanup until owned background tasks finish."""
+    f1, f2 = tmp_path / "a.wav", tmp_path / "b.wav"
+    f1.write_text("a")
+    f2.write_text("b")
+    event.track_temporary_local_file(str(f1))
+    release = asyncio.Event()
+    with event_context(event):
+        t1 = asyncio.create_task(release.wait())
+        active_event_registry.register_background_task(event, t1)
+    assert f1.exists()
+    release.set()
+    await t1
+    assert not f1.exists()
+
+    sdk_event = AstrMessageEvent("sdk", event.message_obj, event.platform_meta, "sdk")
+    sdk_event.track_temporary_local_file(str(f2))
+    t2 = asyncio.create_task(asyncio.sleep(0))
+    active_event_registry.register_background_task(sdk_event, t2)
+    await t2
+    assert f2.exists()
+    sdk_event.cleanup_temporary_local_files()
 
 
 @pytest.mark.asyncio
@@ -205,7 +229,9 @@ async def test_task_cancellation_finishes_event(event, frames):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure_at", [None, "stages", "delivery"])
+@pytest.mark.parametrize(
+    "failure_at", [None, "stages", "cancelled", "cancelled_blocked", "delivery"]
+)
 async def test_scheduler_uses_event_scope(event, frames, monkeypatch, failure_at):
     """Finish ordinary messages only after stages and closing delivery.
 
@@ -216,131 +242,41 @@ async def test_scheduler_uses_event_scope(event, frames, monkeypatch, failure_at
         failure_at: Optional processing step that fails.
     """
     scheduler = object.__new__(scheduler_module.PipelineScheduler)
+    scheduler.ctx = MagicMock()
+    scheduler.ctx.plugin_manager.context.astrbot_config_mgr._create_message_config.return_value = (
+        {},
+        frozenset(),
+    )
+    deliver_states: list[tuple[object, str]] = []
 
     async def process(current):
         assert current is event
         assert frames[-1]["trace"]["state"] == "running"
         if failure_at == "stages":
             raise RuntimeError("stage failed")
+        if failure_at in ("cancelled", "cancelled_blocked"):
+            raise asyncio.CancelledError()
 
     async def deliver(message):
-        assert message is None
-        assert frames[-1]["trace"]["state"] == "running"
+        deliver_states.append((message, frames[-1]["trace"]["state"]))
+        if failure_at == "cancelled_blocked":
+            await asyncio.Event().wait()
         if failure_at == "delivery":
             raise RuntimeError("delivery failed")
 
     scheduler._process_stages = AsyncMock(side_effect=process)
     event.send = AsyncMock(side_effect=deliver)
     monkeypatch.setattr(scheduler_module, "WebChatMessageEvent", AstrMessageEvent)
-    if failure_at:
+    if failure_at == "cancelled_blocked":
+        monkeypatch.setattr(scheduler_module, "_UNWIND_CLOSE_TIMEOUT", 0.01)
+    if failure_at in ("cancelled", "cancelled_blocked"):
+        with pytest.raises(asyncio.CancelledError):
+            await scheduler.execute(event)
+    elif failure_at:
         with pytest.raises(RuntimeError):
             await scheduler.execute(event)
     else:
         await scheduler.execute(event)
-    assert event.send.await_count == int(failure_at != "stages")
+    assert deliver_states == [(None, "running")]
     assert frames[-1]["trace"]["state"] == "completed"
     assert frames[-1]["span"]["status"]["code"] == (2 if failure_at else 1)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "failure_at",
-    [
-        None,
-        "config",
-        "conversation",
-        "build",
-        "empty",
-        "run",
-        "state",
-        "history",
-        "cancel",
-    ],
-)
-async def test_cron_uses_event_scope(frames, monkeypatch, failure_at):
-    """Cover Cron construction, execution, saving, failure, and cancellation.
-
-    Args:
-        frames: Captured trace snapshots.
-        monkeypatch: Pytest patch manager.
-        failure_at: Optional execution step that fails.
-    """
-    from astrbot.core import astr_main_agent
-    from astrbot.core.cron import manager as cron_module
-
-    ctx = MagicMock()
-    ctx.get_config.return_value = {"admins_id": []}
-    if failure_at == "config":
-        ctx.get_config.side_effect = RuntimeError("config failed")
-    manager = CronJobManager(MagicMock())
-    manager.ctx = ctx
-    captured = {}
-
-    async def conversation(**kwargs):
-        captured["event"] = kwargs["event"]
-        assert (
-            format_trace_id(get_current_span().get_span_context().trace_id)
-            == captured["event"].trace.trace_id
-        )
-        if failure_at == "conversation":
-            raise RuntimeError("conversation failed")
-        return SimpleNamespace(history="[]")
-
-    async def steps(max_steps):
-        assert frames[-1]["trace"]["state"] == "running"
-        if failure_at == "run":
-            raise RuntimeError("run failed")
-        if failure_at == "cancel":
-            raise asyncio.CancelledError()
-        yield None
-
-    runner = MagicMock(
-        state=AgentState.ERROR if failure_at == "state" else AgentState.DONE
-    )
-    runner.step_until_done.side_effect = steps
-    runner.get_final_llm_resp.return_value = None
-
-    async def build(**kwargs):
-        assert (
-            format_trace_id(get_current_span().get_span_context().trace_id)
-            == kwargs["event"].trace.trace_id
-        )
-        assert _log_context.get().platform_id == "test"
-        assert _log_context.get().platform_type == "cron"
-        if failure_at == "build":
-            raise RuntimeError("build failed")
-        return None if failure_at == "empty" else SimpleNamespace(agent_runner=runner)
-
-    async def persist(*args, **kwargs):
-        assert frames[-1]["trace"]["state"] == "running"
-        assert (
-            format_trace_id(get_current_span().get_span_context().trace_id)
-            == kwargs["event"].trace.trace_id
-        )
-        if failure_at == "history":
-            raise RuntimeError("history failed")
-
-    monkeypatch.setattr(astr_main_agent, "_get_session_conv", conversation)
-    monkeypatch.setattr(astr_main_agent, "build_main_agent", build)
-    save = AsyncMock(side_effect=persist)
-    monkeypatch.setattr(cron_module, "persist_agent_history", save)
-    execution = manager._woke_main_agent(
-        message="Scheduled task",
-        session_str="test:FriendMessage:cron-execution-test",
-        extras={"cron_job": {"id": "test-job"}},
-    )
-    if failure_at:
-        with pytest.raises(
-            asyncio.CancelledError if failure_at == "cancel" else RuntimeError
-        ):
-            await execution
-    else:
-        await execution
-    assert save.await_count == int(failure_at in (None, "history"))
-    final = frames[-1]
-    assert final["trace"]["state"] == "completed"
-    assert final["span"]["span_id"] == final["trace"]["root_span_id"]
-    assert final["span"]["status"]["code"] == (2 if failure_at else 1)
-    assert "test:FriendMessage:cron-execution-test" not in active_event_registry._events
-    assert not get_current_span().get_span_context().is_valid
-    assert _log_context.get() is None

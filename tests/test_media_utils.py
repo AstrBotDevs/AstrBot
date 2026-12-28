@@ -7,6 +7,7 @@ import wave
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from urllib.parse import quote
 
 import pytest
@@ -14,6 +15,10 @@ import pytest
 import astrbot.core.utils.media_utils as media_utils
 from astrbot.core.file_token_service import FileTokenService
 from astrbot.core.message.components import File, Image, Record, Video
+from astrbot.core.platform.astr_message_event import AstrMessageEvent, event_context
+from astrbot.core.platform.astrbot_message import AstrBotMessage
+from astrbot.core.platform.message_type import MessageType
+from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.utils.path_util import path_Mapping
 from astrbot.core.utils.tencent_record_helper import wav_to_tencent_silk
@@ -54,6 +59,35 @@ async def test_media_resolver_context_cleans_materialized_audio(tmp_path, monkey
 
     assert not resolved_path.exists()
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("header", [b"OggS", b"ID3"])
+async def test_event_reuses_wav_without_replacing_original_mp3(
+    tmp_path, monkeypatch, header
+):
+    source = tmp_path / "voice.bin"
+    source.write_bytes(header + bytes(32))
+    record = Record.fromFileSystem(source)
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    message.message = [record]
+    event = AstrMessageEvent("", message, PlatformMetadata("test", "", "test"), "audio")
+    wav = tmp_path / "converted.wav"
+    wav.write_bytes(b"RIFF" + bytes(4) + b"WAVE")
+    convert = AsyncMock(return_value=str(wav))
+    monkeypatch.setattr(media_utils, "ensure_wav", convert)
+
+    with event_context(event):
+        event._media.register(record.file)
+        assert await record.convert_to_file_path() == str(wav.resolve())
+        resolver = media_utils.MediaResolver(str(source.resolve()), media_type="audio")
+        assert await resolver.to_path() == str(wav.resolve())
+        expected = source if header == b"ID3" else wav
+        assert base64.b64decode(await record.convert_to_base64()) == expected.read_bytes()
+        convert.assert_awaited_once()
+
+    assert source.is_file() and not wav.exists()
 
 
 @pytest.mark.asyncio
@@ -259,8 +293,11 @@ async def test_resolve_image_ref_to_base64_data_decodes_data_uri(tmp_path, monke
     )
 
     assert resolved is not None
+    assert resolved.to_data_url() is image_ref
     assert resolved.base64_data == image_base64
     assert resolved.mime_type == "image/png"
+    assert resolved.to_bytes() == image_buffer.getvalue()
+    assert resolved.to_data_url() == image_ref
     assert not list(tmp_path.iterdir())
 
 
@@ -490,6 +527,47 @@ async def test_convert_audio_format_transcodes_amr_bytes_misnamed_as_wav(
     assert result == str(converted_path)
     assert calls
     assert calls[0][0][:4] == ("ffmpeg", "-y", "-i", str(source_path))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "source_bytes",
+    [b"#!AMR\n" + b"\x00" * 32, b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 16],
+)
+async def test_ensure_wav_passes_pcm_normalization_options_to_ffmpeg(
+    tmp_path, monkeypatch, source_bytes
+):
+    source_path = tmp_path / "voice.wav"
+    source_path.write_bytes(source_bytes)
+    converted_path = tmp_path / "converted.wav"
+    calls = []
+
+    class FakeProcess:
+        returncode = 0
+
+        async def communicate(self):
+            return b"", b""
+
+    async def fake_create_subprocess_exec(*args, **kwargs):
+        calls.append(args)
+        return FakeProcess()
+
+    monkeypatch.setattr(
+        media_utils.asyncio, "create_subprocess_exec", fake_create_subprocess_exec
+    )
+
+    result = await media_utils.ensure_wav(
+        str(source_path), str(converted_path), sample_rate=16000, channels=1
+    )
+
+    assert result == str(converted_path)
+    assert calls == [
+        (
+            "ffmpeg", "-y", "-i", str(source_path),
+            "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
+            str(converted_path),
+        )
+    ]
 
 
 @pytest.mark.asyncio
@@ -1224,3 +1302,19 @@ def test_convert_image_bytes_reencodes_large_in_range_input(tmp_path, monkeypatc
     assert result is not source
     assert result[:2] == b"\xff\xd8"
     assert len(result) < media_utils.MODEL_IMAGE_MAX_BYTES
+
+
+@pytest.mark.asyncio
+async def test_image_base64_data_degrades_download_http_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(media_utils, "get_astrbot_temp_path", lambda: str(tmp_path))
+    resolve = media_utils.resolve_media_ref_to_base64_data
+    url = "https://example.com/expired.jpg"
+    err = media_utils.DownloadFileHTTPError("HTTP status code: 400")
+    monkeypatch.setattr(media_utils, "download_file", AsyncMock(side_effect=err))
+    assert await resolve(url, media_type="image") is None
+    with pytest.raises(media_utils.DownloadFileHTTPError):
+        await resolve(url, media_type="image", strict=True)
+    boom = RuntimeError("unexpected")
+    monkeypatch.setattr(media_utils, "download_file", AsyncMock(side_effect=boom))
+    with pytest.raises(RuntimeError, match="unexpected"):
+        await resolve(url, media_type="image")

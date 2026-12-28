@@ -1,6 +1,17 @@
-from astrbot.core.db.po import Personality
-from astrbot.core.provider import Provider, STTProvider
+from astrbot.core.db.po import Conversation, Personality
+from astrbot.core.provider import DecisionProvider, Provider, STTProvider
 from astrbot.core.provider.entities import (
+    DecisionAnswer,
+    DecisionBooleanAnswer,
+    DecisionBooleanQuestion,
+    DecisionChoiceAnswer,
+    DecisionChoiceQuestion,
+    DecisionError,
+    DecisionQuestion,
+    DecisionScoreAnswer,
+    DecisionScoreQuestion,
+    DecisionState,
+    LLMChunk,
     LLMResponse,
     ProviderMetaData,
     ProviderRequest,
@@ -8,6 +19,19 @@ from astrbot.core.provider.entities import (
 )
 
 __all__ = [
+    "Conversation",
+    "DecisionAnswer",
+    "DecisionBooleanAnswer",
+    "DecisionBooleanQuestion",
+    "DecisionChoiceAnswer",
+    "DecisionChoiceQuestion",
+    "DecisionError",
+    "DecisionProvider",
+    "DecisionQuestion",
+    "DecisionScoreAnswer",
+    "DecisionScoreQuestion",
+    "DecisionState",
+    "LLMChunk",
     "LLMResponse",
     "Personality",
     "Provider",

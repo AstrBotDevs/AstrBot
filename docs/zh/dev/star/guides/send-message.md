@@ -39,6 +39,10 @@ async def helloworld(self, event: AstrMessageEvent):
 > 关于 unified_msg_origin。
 > unified_msg_origin 是一个字符串，记录了一个会话的唯一 ID，AstrBot 能够据此找到属于哪个消息平台的哪个会话。这样就能够实现在 `send_message` 的时候，发送消息到正确的会话。有关 MessageChain，请参见接下来的一节。
 
+> [!WARNING]
+> unified_msg_origin 中包含了 `session_id`，而群消息的 `session_id` 会随**隔离对话**（`platform_settings.unique_session`）的开启而改变格式。长期存储 unified_msg_origin 前，请确认插件是否依赖它跨隔离对话开关保持稳定；需要以群为单位定位时，改用 `event.get_group_id()`。详细格式见[处理消息事件](./listen-message-event.md)。上述改写仅对支持隔离的渠道生效。
+> `event.get_group_id()` 仅用于识别群，**不能**作为 `Context.send_message` 的发送目标；该参数必须是 `unified_msg_origin` 或 `MessageSession` 对象，传入裸群号会抛出 `ValueError`。
+
 ## 富媒体消息
 
 AstrBot 支持发送富媒体消息，比如图片、语音、视频等。使用 `MessageChain` 来构建消息。
@@ -86,6 +90,65 @@ path = "path/to/video.mp4"
 Comp.Video.fromFileSystem(path=path)
 Comp.Video.fromURL(url="https://example.com/video.mp4")
 ```
+
+## 交互按钮
+
+使用 `ActionRow` 包装 `Button`，并通过 `@filter.button_action("按钮 ID")` 接收点击。下面的方法可以添加到现有的 `Star` 插件类中。
+
+按钮动作和样式分别通过 `Button.CallbackAction`、`Button.UrlAction` 和 `Button.Style` 创建；`ActionRow` 是独立的消息组件。
+
+目前的平台支持情况：
+
+| 支持方式 | 平台 |
+| --- | --- |
+| 回调按钮和链接按钮 | QQ 官方机器人、Telegram、飞书（Lark）、钉钉、Discord、Slack、LINE、KOOK、Satori、企业微信（含微信客服）、企业微信 AI Bot、WebChat |
+| 回调按钮，URL 动作显示为普通链接 | Mattermost |
+| 文字或链接回退，不触发按钮回调 | OneBot v11（aiocqhttp）、Misskey、微信公众号、微信个人号（weixin_oc） |
+
+Satori 的按钮支持取决于所连接的平台和客户端。Mattermost 的回调按钮需要配置可由 Mattermost 服务访问的回调地址。对于使用文字回退的平台，建议设置 `fallback_text`，说明可用的文字指令。
+
+```python
+from astrbot.api.event import AstrMessageEvent, filter
+import astrbot.api.message_components as Comp
+
+
+@filter.command("buttons")
+async def buttons(self, event: AstrMessageEvent):
+    yield event.chain_result([
+        Comp.Plain("请选择操作："),
+        Comp.ActionRow(
+            buttons=[
+                Comp.Button(
+                    id="my_plugin:confirm",
+                    label="确认",
+                    action=Comp.Button.CallbackAction(data={"item_id": 42}),
+                    style=Comp.Button.Style.PRIMARY,
+                ),
+                Comp.Button(
+                    id="my_plugin:docs",
+                    label="文档",
+                    action=Comp.Button.UrlAction(url="https://docs.astrbot.app"),
+                ),
+            ],
+            action_timeout=60,
+            fallback_text="当前平台不支持按钮，请使用文字指令。",
+        ),
+    ])
+
+
+@filter.button_action("my_plugin:confirm")
+async def confirm(self, event: AstrMessageEvent):
+    interaction = event.get_button_interaction()
+    if interaction is None:
+        return
+    yield event.plain_result(f"已确认项目：{interaction.data['item_id']}")
+```
+
+- `action_timeout` 是这一行回调按钮的有效期，单位为秒，必须是有限正数；默认 `None`，表示不限时。从这行按钮首次渲染发送时开始计时，同一行共享截止时间。复用同一个 `ActionRow` 实例不会刷新有效期；要重新计时，请创建新的实例。
+- 截止时间会随回调数据持久化，重启不会重置。到期后的点击会提示“按钮已过期，请重新发起操作。 / This button has expired. Please start again.”，不会执行插件处理器。Telegram 使用弹窗，Discord 和 Slack 使用仅点击者可见的回复，其余平台通过消息回复（企业微信 AI Bot 更新卡片）。重复点击仍会提示。已经受理的操作可以继续执行，按钮可能仍显示在原消息中。
+- `Button.CallbackAction.data` 必须可以 JSON 序列化，点击后通过 `interaction.data` 读取；按钮 ID 对应 `interaction.action_id`。建议给 ID 加插件名前缀。
+- `Button.UrlAction` 只打开链接，不触发插件回调，也不受 `action_timeout` 限制。`fallback_text` 用于不支持按钮的平台，不是过期提示。
+- `@filter.button_action()` 不指定 ID 时匹配所有按钮回调。通过 `event.get_button_interaction()` 获取 `ButtonInteraction` 事件组件。
 
 ## 发送视频消息
 

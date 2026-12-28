@@ -4,21 +4,34 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from telegram import Message, MessageEntity, TextQuote
+from telegram.error import BadRequest, RetryAfter, TimedOut
+from telegram.request import HTTPXRequest
 
 import astrbot.api.message_components as Comp
+from astrbot.api.event import MessageChain
 from astrbot.api.platform import Group
+from astrbot.core.platform.button_interaction import (
+    decode_button_callback,
+    encode_button_callback,
+)
+from astrbot.core.platform.platform import PlatformStatus
 from astrbot.core.platform.register import unregister_platform_adapters_by_module
+from astrbot.core.platform.sources.telegram.tg_adapter import (
+    TelegramPlatformAdapter as RealTelegramPlatformAdapter,
+)
+from astrbot.core.platform.sources.telegram.tg_event import (
+    TelegramPlatformEvent as RealTelegramPlatformEvent,
+)
 from tests.fixtures.helpers import (
-    NoopAwaitable,
     create_mock_file,
     create_mock_update,
     make_platform_config,
 )
 from tests.fixtures.mocks.telegram import (
     MockTelegramBuilder,
-    MockTelegramNetworkError,
     create_mock_telegram_modules,
 )
 
@@ -604,9 +617,12 @@ async def test_telegram_hidden_links_and_mentions_use_original_offsets():
     assert (
         result.message_str == "😀  文档 (https://example.com/docs)  https://example.com"
     )
-    assert [part.qq for part in result.message if isinstance(part, Comp.At)] == [
-        "test_bot",
-        "test_bot",
+    assert result.message == [
+        Comp.Plain("😀 "),
+        Comp.At(qq="test_bot", name="test_bot"),
+        Comp.Plain(" 文档 (https://example.com/docs) "),
+        Comp.At(qq="test_bot", name="test_bot"),
+        Comp.Plain(" https://example.com"),
     ]
 
 
@@ -662,6 +678,11 @@ async def test_telegram_mentions_use_original_utf16_offsets(
     assert result is not None
     assert result.message_str == expected
     assert [part.qq for part in result.message if isinstance(part, Comp.At)] == names
+    rendered = "".join(
+        f"@{part.name}" if isinstance(part, Comp.At) else part.text
+        for part in result.message
+    )
+    assert rendered == text.replace("/help@test_bot ", "/help ", 1)
     assert any(
         isinstance(part, Comp.At) and part.qq == result.self_id
         for part in result.message
@@ -757,10 +778,11 @@ async def test_telegram_media_caption_mention_uses_utf16_offsets(media_type):
 
     assert result is not None
     assert result.message_str == caption
-    assert any(
-        isinstance(part, Comp.At) and part.qq == result.self_id
-        for part in result.message
-    )
+    assert result.message[1:] == [
+        Comp.Plain("😀 "),
+        Comp.At(qq="test_bot", name="test_bot"),
+        Comp.Plain(" hello"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -787,14 +809,10 @@ async def test_telegram_document_caption_populates_message_text_and_plain():
     assert result is not None
     assert result.message_str == "@alice 请总结这份文档"
     assert any(isinstance(component, Comp.File) for component in result.message)
-    assert any(
-        isinstance(component, Comp.Plain) and component.text == "@alice 请总结这份文档"
-        for component in result.message
-    )
-    assert any(
-        isinstance(component, Comp.At) and component.qq == "alice"
-        for component in result.message
-    )
+    assert result.message[1:] == [
+        Comp.At(qq="alice", name="alice"),
+        Comp.Plain(" 请总结这份文档"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -1002,6 +1020,352 @@ async def test_telegram_audio_caption_populates_message_text_and_plain(tmp_path)
 
 
 @pytest.mark.asyncio
+async def test_telegram_renders_common_buttons_as_inline_keyboard():
+    TelegramPlatformEvent = _load_telegram_platform_event()
+    client = MockTelegramBuilder.create_bot()
+    inline_button = MagicMock(
+        side_effect=lambda text, **kwargs: {"text": text, **kwargs}
+    )
+    inline_markup = MagicMock(side_effect=lambda rows: {"inline_keyboard": rows})
+    message = MessageChain(
+        [
+            Comp.Plain("Pick one"),
+            Comp.ActionRow(
+                buttons=[
+                    Comp.Button(
+                        id="approve",
+                        label="Approve",
+                        action=Comp.Button.CallbackAction(data={"request_id": 7}),
+                    ),
+                    Comp.Button(
+                        id="docs",
+                        label="Docs",
+                        action=Comp.Button.UrlAction(url="https://example.com/docs"),
+                    ),
+                ]
+            ),
+        ]
+    )
+
+    with patch.dict(
+        TelegramPlatformEvent._build_inline_keyboard.__func__.__globals__,
+        {
+            "InlineKeyboardButton": inline_button,
+            "InlineKeyboardMarkup": inline_markup,
+        },
+    ):
+        await TelegramPlatformEvent.send_with_client(client, message, "123456")
+
+    client.send_message.assert_awaited_once()
+    reply_markup = client.send_message.await_args.kwargs["reply_markup"]
+    callback_button, url_button = reply_markup["inline_keyboard"][0]
+    assert callback_button["text"] == "Approve"
+    assert decode_button_callback(callback_button["callback_data"]) == (
+        "approve",
+        {"request_id": 7},
+    )
+    assert url_button == {
+        "text": "Docs",
+        "url": "https://example.com/docs",
+    }
+
+
+@pytest.mark.asyncio
+async def test_telegram_callback_data_uses_compact_token_without_data_loss():
+    TelegramPlatformEvent = _load_telegram_platform_event()
+    inline_button = MagicMock(
+        side_effect=lambda text, **kwargs: {"text": text, **kwargs}
+    )
+    inline_markup = MagicMock(side_effect=lambda rows: {"inline_keyboard": rows})
+    row = Comp.ActionRow(
+        buttons=[
+            Comp.Button(
+                id="approve",
+                label="Approve",
+                action=Comp.Button.CallbackAction(data={"value": "x" * 100}),
+            )
+        ]
+    )
+
+    with patch.dict(
+        TelegramPlatformEvent._build_inline_keyboard.__func__.__globals__,
+        {
+            "InlineKeyboardButton": inline_button,
+            "InlineKeyboardMarkup": inline_markup,
+        },
+    ):
+        markup = TelegramPlatformEvent._build_inline_keyboard([row])
+
+    assert markup is not None
+    callback_data = markup["inline_keyboard"][0][0]["callback_data"]
+    assert len(callback_data.encode("utf-8")) <= 64
+    assert decode_button_callback(callback_data) == (
+        "approve",
+        {"value": "x" * 100},
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fallback", "expected"),
+    [("Try again?", "Try again?"), (" \n ", "Choose an option:")],
+)
+async def test_telegram_button_only_message_uses_fallback_text(fallback, expected):
+    TelegramPlatformEvent = _load_telegram_platform_event()
+    client = MockTelegramBuilder.create_bot()
+    inline_button = MagicMock(
+        side_effect=lambda text, **kwargs: {"text": text, **kwargs}
+    )
+    inline_markup = MagicMock(side_effect=lambda rows: {"inline_keyboard": rows})
+    message = MessageChain(
+        [
+            Comp.ActionRow(
+                buttons=[
+                    Comp.Button(
+                        id="retry",
+                        label="Retry",
+                        action=Comp.Button.CallbackAction(),
+                    )
+                ],
+                fallback_text=fallback,
+            )
+        ]
+    )
+
+    with patch.dict(
+        TelegramPlatformEvent._build_inline_keyboard.__func__.__globals__,
+        {
+            "InlineKeyboardButton": inline_button,
+            "InlineKeyboardMarkup": inline_markup,
+        },
+    ):
+        await TelegramPlatformEvent.send_with_client(client, message, "123456")
+
+    client.send_message.assert_awaited_once()
+    assert client.send_message.await_args.kwargs["text"] == expected
+    assert "reply_markup" in client.send_message.await_args.kwargs
+
+
+@pytest.mark.asyncio
+async def test_telegram_callback_query_becomes_button_interaction():
+    TelegramPlatformAdapter = _load_telegram_adapter()
+    adapter = TelegramPlatformAdapter(
+        make_platform_config("telegram"),
+        {},
+        asyncio.Queue(),
+    )
+    adapter.handle_msg = AsyncMock()
+    chat = MagicMock(id=-100123, type="supergroup")
+    source_message = MagicMock(
+        chat=chat,
+        message_id=77,
+        is_topic_message=False,
+        message_thread_id=None,
+    )
+    sender = MagicMock(id=1001, username="alice")
+    query = MagicMock(
+        id="callback-1",
+        data=encode_button_callback("approve", {"request_id": 7}),
+        message=source_message,
+        from_user=sender,
+    )
+    query.answer = AsyncMock()
+    update = MagicMock(callback_query=query, effective_chat=chat)
+
+    await adapter.callback_query_handler(update, _build_context())
+
+    query.answer.assert_awaited_once_with()
+    adapter.handle_msg.assert_awaited_once()
+    message = adapter.handle_msg.await_args.args[0]
+    assert message.session_id == "-100123"
+    assert message.group_id == "-100123"
+    assert message.message_id == "callback-1"
+    assert len(message.message) == 1
+    interaction = message.message[0]
+    assert isinstance(interaction, Comp.ButtonInteraction)
+    assert interaction.action_id == "approve"
+    assert interaction.data == {"request_id": 7}
+    assert interaction.interaction_id == "callback-1"
+    assert interaction.source_message_id == "77"
+    assert interaction.callback_data == query.data
+
+
+@pytest.mark.asyncio
+async def test_telegram_expired_button_shows_bilingual_alert(monkeypatch):
+    from astrbot.core.platform import button_interaction
+
+    clock = [100.0]
+    monkeypatch.setattr(button_interaction.time, "time", lambda: clock[0])
+    adapter = object.__new__(_load_telegram_adapter())
+    adapter.handle_msg = AsyncMock()
+    query = MagicMock(data=encode_button_callback("approve", expires_at=160))
+    query.answer = AsyncMock()
+    clock[0] = 160.0
+
+    for _ in range(2):
+        await adapter.callback_query_handler(
+            MagicMock(callback_query=query), _build_context()
+        )
+
+    assert query.answer.await_count == 2
+    query.answer.assert_awaited_with(
+        text="按钮已过期，请重新发起操作。 / This button has expired. Please start again.",
+        show_alert=True,
+    )
+    adapter.handle_msg.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_telegram_foreign_callback_query_is_answered_and_ignored():
+    TelegramPlatformAdapter = _load_telegram_adapter()
+    adapter = TelegramPlatformAdapter(
+        make_platform_config("telegram"),
+        {},
+        asyncio.Queue(),
+    )
+    adapter.handle_msg = AsyncMock()
+    query = MagicMock(data="foreign-callback")
+    query.answer = AsyncMock()
+    update = MagicMock(callback_query=query)
+
+    await adapter.callback_query_handler(update, _build_context())
+
+    query.answer.assert_awaited_once_with()
+    adapter.handle_msg.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_telegram_group_stream_keeps_text_across_message_limits():
+    limit = RealTelegramPlatformEvent.MAX_MESSAGE_LENGTH
+    payload = {"chat_id": "-100123", "message_thread_id": "42"}
+    messages: dict[int, str] = {}
+    destinations: list[dict] = []
+
+    async def send_message(*, text, **kwargs):
+        if not text.strip():
+            raise BadRequest("Message text is empty")
+        if len(text) > limit:
+            raise BadRequest("Message_too_long")
+        destinations.append(kwargs)
+        message_id = len(messages) + 1
+        messages[message_id] = text
+        return SimpleNamespace(message_id=message_id)
+
+    async def edit_message_text(*, text, message_id, **kwargs):
+        if len(text) > limit:
+            raise BadRequest("Message_too_long")
+        if messages[message_id] == text and "parse_mode" not in kwargs:
+            raise BadRequest("Message is not modified")
+        messages[message_id] = text
+
+    client = SimpleNamespace(
+        send_message=send_message,
+        edit_message_text=edit_message_text,
+        send_chat_action=AsyncMock(),
+    )
+    event = RealTelegramPlatformEvent(
+        "msg", MagicMock(), MagicMock(), "session", client
+    )
+
+    async def stream(parts):
+        for text in parts:
+            yield MessageChain(chain=[Comp.Plain(text)])
+
+    parts = ["intro", "x" * (limit - 6) + "😀  " + "y" * limit, "tail"]
+    with patch("asyncio.sleep", new_callable=AsyncMock):
+        await event._send_streaming_edit("-100123", "42", payload.copy(), stream(parts))
+        assert messages[1].endswith("😀")
+        assert "".join(messages.values()) == "".join(parts)
+        assert destinations == [payload] * 3
+
+        messages.clear()
+        await event._send_streaming_edit(
+            "-100123", "42", payload.copy(), stream(["a" * (limit - 1) + "Z", "\n"])
+        )
+        assert messages == {1: "a" * (limit - 1) + "Z"}
+
+        messages.clear()
+        html = "**a**\n\n<pre>some code here</pre>"
+        await event._send_streaming_edit(
+            "-100123", "42", payload.copy(), stream([html])
+        )
+        assert messages == {1: html}
+
+
+@pytest.mark.asyncio
+async def test_telegram_group_stream_retries_edits_and_flood_control(monkeypatch):
+    monkeypatch.setenv("PTB_TIMEDELTA", "1")
+    limit = RealTelegramPlatformEvent.MAX_MESSAGE_LENGTH
+    first = "**bold** " + "x" * (limit - 9)
+    client = MagicMock(
+        send_chat_action=AsyncMock(),
+        send_message=AsyncMock(
+            side_effect=[
+                SimpleNamespace(message_id=1),
+                RetryAfter(2),
+                SimpleNamespace(message_id=2),
+            ]
+        ),
+        edit_message_text=AsyncMock(side_effect=[TimedOut(), True, True]),
+    )
+    event = RealTelegramPlatformEvent("msg", MagicMock(), MagicMock(), "group", client)
+
+    async def stream():
+        yield MessageChain(chain=[Comp.Plain(first[:10])])
+        yield MessageChain(chain=[Comp.Plain(first[10:] + "`tail`")])
+
+    with patch("asyncio.sleep", new_callable=AsyncMock) as sleep:
+        await event._send_streaming_edit("-123", None, {"chat_id": "-123"}, stream())
+
+    edits = client.edit_message_text.await_args_list
+    assert edits[0] == edits[1]
+    assert edits[1].kwargs["text"] == "*bold* " + "x" * (limit - 9)
+    assert edits[2].kwargs["text"] == "`tail`"
+    assert all(call.kwargs["parse_mode"] == "MarkdownV2" for call in edits)
+    sleep.assert_any_await(2)
+
+
+@pytest.mark.asyncio
+async def test_telegram_preserves_mention_on_whitespace_only_text():
+    message = MessageChain([Comp.At(qq="123", name="alice"), Comp.Plain("  ")])
+    client = SimpleNamespace(send_chat_action=AsyncMock(), send_message=AsyncMock())
+
+    await RealTelegramPlatformEvent.send_with_client(client, message, "123456")
+
+    client.send_message.assert_awaited_once()
+    assert client.send_message.await_args.kwargs["text"].strip() == "@alice"
+
+
+@pytest.mark.asyncio
+async def test_telegram_skips_blank_chunks_and_keeps_buttons_on_last_text():
+    limit = RealTelegramPlatformEvent.MAX_MESSAGE_LENGTH
+    body = "A" * (limit + 10)
+    message = MessageChain(
+        [
+            Comp.Plain("\n\n" + body),
+            Comp.Plain("  "),
+            Comp.ActionRow(
+                buttons=[
+                    Comp.Button(
+                        id="docs",
+                        label="Docs",
+                        action=Comp.Button.UrlAction(url="https://example.com/docs"),
+                    )
+                ]
+            ),
+        ]
+    )
+    client = SimpleNamespace(send_chat_action=AsyncMock(), send_message=AsyncMock())
+
+    await RealTelegramPlatformEvent.send_with_client(client, message, "123456")
+
+    sent = [call.kwargs for call in client.send_message.await_args_list]
+    assert [part["text"] for part in sent] == [body[:limit], body[limit:]]
+    assert "reply_markup" not in sent[0]
+    assert sent[1]["reply_markup"].inline_keyboard[0][0].text == "Docs"
+
+
+@pytest.mark.asyncio
 async def test_telegram_final_segment_splits_long_markdown_messages():
     TelegramPlatformEvent = _load_telegram_platform_event()
     client = MagicMock()
@@ -1047,168 +1411,305 @@ async def test_telegram_final_segment_splits_long_plaintext_when_markdown_fails(
     assert "parse_mode" not in second_call
 
 
-@pytest.mark.asyncio
-async def test_telegram_polling_error_requests_rebuild_after_threshold():
-    TelegramPlatformAdapter = _load_telegram_adapter()
-    adapter = TelegramPlatformAdapter(
-        make_platform_config("telegram"),
+_GET_ME_RESULT = {
+    "id": 123456,
+    "is_bot": True,
+    "first_name": "Test",
+    "username": "test_bot",
+}
+
+
+def _tg_ok(result: object) -> httpx.Response:
+    return httpx.Response(200, json={"ok": True, "result": result})
+
+
+def _tg_update(update_id: int, text: str) -> dict:
+    return {
+        "update_id": update_id,
+        "message": {
+            "message_id": 1,
+            "date": 0,
+            "chat": {"id": 123, "type": "private"},
+            "text": text,
+        },
+    }
+
+
+def _patch_telegram_transport(monkeypatch, handler):
+    clients: list[httpx.AsyncClient] = []
+    poll_clients: list[httpx.AsyncClient] = []
+
+    def build_client(request: HTTPXRequest) -> httpx.AsyncClient:
+        is_polling = request._client_kwargs["limits"].max_connections == 1
+        poll_index = len(poll_clients) if is_polling else -1
+
+        async def respond(http_request: httpx.Request) -> httpx.Response:
+            method = http_request.url.path.rsplit("/", 1)[-1]
+            res = await handler(method, http_request, poll_index)
+            if res is not None:
+                return res
+            return _tg_ok(_GET_ME_RESULT if method == "getMe" else True)
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        clients.append(client)
+        if is_polling:
+            poll_clients.append(client)
+        return client
+
+    monkeypatch.setattr(HTTPXRequest, "_build_client", build_client)
+    return clients, poll_clients
+
+
+def _make_real_telegram_adapter(**overrides) -> RealTelegramPlatformAdapter:
+    return RealTelegramPlatformAdapter(
+        make_platform_config(
+            "telegram",
+            **{
+                "telegram_token": "123456:SECRET_TEST_TOKEN",
+                "telegram_command_register": False,
+                "telegram_command_auto_refresh": False,
+                "telegram_polling_restart_delay": 0.1,
+                **overrides,
+            },
+        ),
         {},
         asyncio.Queue(),
     )
-    adapter._loop = asyncio.get_running_loop()
-
-    assert not adapter._polling_recovery_requested.is_set()
-
-    for _ in range(adapter._polling_recovery_threshold):
-        adapter._on_polling_error(MockTelegramNetworkError("proxy disconnected"))
-
-    await asyncio.sleep(0)
-
-    assert adapter._polling_recovery_requested.is_set()
 
 
 @pytest.mark.asyncio
-async def test_telegram_run_rebuilds_application_after_repeated_polling_errors():
-    TelegramPlatformAdapter = _load_telegram_adapter()
-    module_globals = TelegramPlatformAdapter.__init__.__globals__
-    app_one = MockTelegramBuilder.create_application()
-    app_one.updater.running = True
-    app_two = MockTelegramBuilder.create_application()
-    app_two.updater.running = True
-    created_apps = [app_one, app_two]
+async def test_telegram_polling_recycles_client_preserves_app_and_acks_offset(
+    monkeypatch,
+):
+    seen_polls: list[tuple[str | None, str | None]] = []
+    received, second_poll = asyncio.Event(), asyncio.Event()
+    delivered, webhook_calls, del_cmd_calls = False, 0, 0
 
-    builder = MagicMock()
-    builder.token.return_value = builder
-    builder.base_url.return_value = builder
-    builder.base_file_url.return_value = builder
-    builder.build.side_effect = created_apps
-
-    adapter = None
-
-    def start_polling_side_effect(*args, **kwargs):
-        nonlocal adapter
-        error_callback = kwargs["error_callback"]
-        assert adapter is not None
-
-        async def _emit_errors():
-            await asyncio.sleep(0)
-            for _ in range(adapter._polling_recovery_threshold):
-                error_callback(MockTelegramNetworkError("proxy disconnected"))
-
-        asyncio.create_task(_emit_errors())
-        return NoopAwaitable()
-
-    app_one.updater.start_polling.side_effect = start_polling_side_effect
-
-    async def second_start_polling(*args, **kwargs):
-        assert adapter is not None
-        adapter._terminating = True
-
-    app_two.updater.start_polling.side_effect = second_start_polling
-
-    with patch.dict(
-        module_globals,
-        {
-            "ApplicationBuilder": MagicMock(return_value=builder),
-            "AsyncIOScheduler": MagicMock(
-                return_value=MockTelegramBuilder.create_scheduler()
-            ),
-        },
-    ):
-        adapter = TelegramPlatformAdapter(
-            make_platform_config("telegram"),
-            {},
-            asyncio.Queue(),
+    async def handle(method, req, poll_idx):
+        nonlocal delivered, webhook_calls, del_cmd_calls
+        if method == "deleteWebhook":
+            webhook_calls += 1
+            return _tg_ok(True)
+        if method == "deleteMyCommands":
+            del_cmd_calls += 1
+            return _tg_ok(True)
+        if method != "getUpdates":
+            return None
+        params = dict(
+            p.split("=", 1) for p in req.content.decode().split("&") if "=" in p
         )
-        await adapter.run()
+        seen_polls.append((params.get("offset"), params.get("timeout")))
+        if poll_idx == 0:
+            raise httpx.PoolTimeout("pool exhausted")
+        if not delivered:
+            delivered = True
+            return _tg_ok([_tg_update(42, "recovered")])
+        if params.get("offset") == "43":
+            second_poll.set()
+        await asyncio.sleep(0.01)
+        return _tg_ok([])
 
-    assert builder.build.call_count == 2
-    app_one.updater.stop.assert_awaited()
-    app_one.bot.delete_my_commands.assert_not_awaited()
-    app_one.stop.assert_awaited()
-    app_one.shutdown.assert_awaited()
-    app_two.initialize.assert_awaited()
-    app_two.start.assert_awaited()
-
-
-@pytest.mark.asyncio
-async def test_telegram_recreate_application_is_skipped_during_termination():
-    TelegramPlatformAdapter = _load_telegram_adapter()
-    adapter = TelegramPlatformAdapter(
-        make_platform_config("telegram"),
-        {},
-        asyncio.Queue(),
+    clients, poll_clients = _patch_telegram_transport(monkeypatch, handle)
+    monkeypatch.setattr(
+        RealTelegramPlatformAdapter,
+        "message_handler",
+        AsyncMock(
+            side_effect=lambda u, _c: (
+                received.set() if u.message.text == "recovered" else None
+            )
+        ),
     )
-    adapter._terminating = True
-    adapter._polling_recovery_requested.set()
+    monkeypatch.setattr(RealTelegramPlatformAdapter, "_sleep_if_running", AsyncMock())
+    monkeypatch.setattr(
+        RealTelegramPlatformAdapter, "collect_commands", lambda self: []
+    )
 
-    await adapter._recreate_application()
+    adapter = _make_real_telegram_adapter(telegram_command_register=True)
+    first_app, first_bot, api_client = (
+        adapter.application,
+        adapter.client,
+        adapter._api_request._client,
+    )
+    task = asyncio.create_task(adapter.run())
+    try:
+        await asyncio.wait_for(received.wait(), timeout=5)
+        await asyncio.wait_for(second_poll.wait(), timeout=5)
+        assert (
+            len(poll_clients) == 2
+            and poll_clients[0].is_closed
+            and not poll_clients[1].is_closed
+        )
+        assert adapter.application is first_app and adapter.client is first_bot
+        assert (
+            not api_client.is_closed
+            and webhook_calls == 1
+            and adapter._next_update_id == 43
+        )
+    finally:
+        await adapter.terminate()
+        await asyncio.wait_for(task, timeout=5)
 
-    assert not adapter._polling_recovery_requested.is_set()
+    assert seen_polls[-1] == ("43", "0") and del_cmd_calls == 1
+    assert all(c.is_closed for c in clients)
 
 
 @pytest.mark.asyncio
-async def test_telegram_run_rebuilds_fresh_application_after_recreate_init_failure():
-    TelegramPlatformAdapter = _load_telegram_adapter()
-    module_globals = TelegramPlatformAdapter.__init__.__globals__
-    app_one = MockTelegramBuilder.create_application()
-    app_one.updater.running = True
-    app_two = MockTelegramBuilder.create_application()
-    app_three = MockTelegramBuilder.create_application()
-    app_three.updater.running = True
-    created_apps = [app_one, app_two, app_three]
+async def test_telegram_polling_exception_classification_and_watchdog(monkeypatch):
+    sleep_delays: list[float] = []
+    recovered = asyncio.Event()
+    step = 0
 
-    builder = MagicMock()
-    builder.token.return_value = builder
-    builder.base_url.return_value = builder
-    builder.base_file_url.return_value = builder
-    builder.build.side_effect = created_apps
+    async def handle(method, _req, _poll_idx):
+        nonlocal step
+        if method != "getUpdates":
+            return None
+        step += 1
+        if step in (1, 2, 10):
+            raise httpx.ReadTimeout("read timeout")
+        if step == 3:
+            return httpx.Response(
+                400, json={"ok": False, "error_code": 400, "description": "bad"}
+            )
+        if step == 4:
+            return httpx.Response(
+                409, json={"ok": False, "error_code": 409, "description": "conflict"}
+            )
+        if step == 5:
+            return httpx.Response(
+                429,
+                json={
+                    "ok": False,
+                    "error_code": 429,
+                    "description": "limit",
+                    "parameters": {"retry_after": 7},
+                },
+            )
+        if step in (6, 7, 11):
+            raise httpx.ConnectError("down")
+        if step == 8:
+            return _tg_ok([])
+        if step == 9:
+            await asyncio.sleep(5)
+        recovered.set()
+        await asyncio.sleep(0.01)
+        return _tg_ok([])
 
-    adapter = None
+    _, poll_clients = _patch_telegram_transport(monkeypatch, handle)
 
-    def first_start_polling(*args, **kwargs):
-        nonlocal adapter
-        error_callback = kwargs["error_callback"]
-        assert adapter is not None
+    async def fake_sleep(self, delay: float) -> None:
+        sleep_delays.append(delay)
 
-        async def _emit_errors():
-            await asyncio.sleep(0)
-            for _ in range(adapter._polling_recovery_threshold):
-                error_callback(MockTelegramNetworkError("proxy disconnected"))
+    monkeypatch.setattr(RealTelegramPlatformAdapter, "_sleep_if_running", fake_sleep)
+    adapter = _make_real_telegram_adapter()
+    adapter._POLL_WATCHDOG_TIMEOUT = 0.05
 
-        asyncio.create_task(_emit_errors())
-        return NoopAwaitable()
+    task = asyncio.create_task(adapter.run())
+    try:
+        await asyncio.wait_for(recovered.wait(), timeout=5)
+        assert len(poll_clients) == 2 and poll_clients[0].is_closed
+        assert 7.5 in sleep_delays
+    finally:
+        await adapter.terminate()
+        await asyncio.wait_for(task, timeout=5)
 
-    app_one.updater.start_polling.side_effect = first_start_polling
-    app_two.initialize.side_effect = TimeoutError("init timeout")
 
-    async def final_start_polling(*args, **kwargs):
-        assert adapter is not None
-        adapter._terminating = True
+@pytest.mark.asyncio
+async def test_telegram_partial_init_cleanup_and_fatal_invalid_token(monkeypatch):
+    get_me_calls = 0
 
-    app_three.updater.start_polling.side_effect = final_start_polling
-
-    with patch.dict(
-        module_globals,
-        {
-            "ApplicationBuilder": MagicMock(return_value=builder),
-            "AsyncIOScheduler": MagicMock(
-                return_value=MockTelegramBuilder.create_scheduler()
-            ),
-        },
-    ):
-        adapter = TelegramPlatformAdapter(
-            make_platform_config(
-                "telegram",
-                telegram_polling_restart_delay=0.1,
-            ),
-            {},
-            asyncio.Queue(),
+    async def handle(method, _req, _poll_idx):
+        nonlocal get_me_calls
+        assert method == "getMe"
+        get_me_calls += 1
+        if get_me_calls == 1:
+            raise httpx.ConnectError("down during getMe")
+        return httpx.Response(
+            401, json={"ok": False, "error_code": 401, "description": "Unauthorized"}
         )
-        await adapter.run()
 
-    assert builder.build.call_count == 3
-    app_two.stop.assert_awaited()
-    app_two.shutdown.assert_awaited()
-    app_three.initialize.assert_awaited()
-    app_three.start.assert_awaited()
+    clients, _ = _patch_telegram_transport(monkeypatch, handle)
+    monkeypatch.setattr(RealTelegramPlatformAdapter, "_sleep_if_running", AsyncMock())
+
+    adapter = _make_real_telegram_adapter()
+    await asyncio.wait_for(adapter.run(), timeout=5)
+
+    assert get_me_calls == 2 and adapter.status == PlatformStatus.ERROR
+    assert adapter.errors and "SECRET_TEST_TOKEN" not in adapter.errors[-1].message
+    assert all(c.is_closed for c in clients)
+
+
+@pytest.mark.asyncio
+async def test_telegram_terminate_during_registration_and_forced_shutdown(monkeypatch):
+    from astrbot.core.platform.manager import PlatformManager
+
+    # 1. Termination during slow command registration leaks no clients or scheduler.
+    registering = asyncio.Event()
+    clients_reg, _ = _patch_telegram_transport(
+        monkeypatch, AsyncMock(return_value=None)
+    )
+
+    async def slow_register(self):
+        registering.set()
+        await asyncio.sleep(30)
+
+    with patch.object(RealTelegramPlatformAdapter, "register_commands", slow_register):
+        reg_adapter = _make_real_telegram_adapter(
+            telegram_command_register=True, telegram_command_auto_refresh=True
+        )
+        reg_task = asyncio.create_task(reg_adapter.run())
+        await asyncio.wait_for(registering.wait(), timeout=5)
+        await asyncio.wait_for(reg_adapter.terminate(), timeout=3)
+        await asyncio.wait_for(reg_task, timeout=3)
+    assert not reg_adapter.scheduler.running and all(c.is_closed for c in clients_reg)
+
+    # 2. PlatformManager.terminate() beats slow handler + cancellation-resistant poll.
+    handler_started, poll_stuck, release = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    delivered = False
+
+    async def handle(method, _req, _poll_idx):
+        nonlocal delivered
+        if method != "getUpdates":
+            return None
+        if not delivered:
+            delivered = True
+            return _tg_ok([_tg_update(10, "slow")])
+        poll_stuck.set()
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                continue
+        return _tg_ok([])
+
+    clients, _ = _patch_telegram_transport(monkeypatch, handle)
+
+    async def slow_handler(_u, _c):
+        handler_started.set()
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(
+        RealTelegramPlatformAdapter,
+        "message_handler",
+        AsyncMock(side_effect=slow_handler),
+    )
+    adapter = _make_real_telegram_adapter()
+    adapter._SHUTDOWN_BUDGET = 0.25
+    mgr = PlatformManager({"platform": [], "platform_settings": {}}, asyncio.Queue())
+    mgr.platform_insts.append(adapter)
+    mgr._start_platform_task("telegram", adapter)
+
+    await asyncio.wait_for(handler_started.wait(), timeout=5)
+    await asyncio.wait_for(poll_stuck.wait(), timeout=5)
+    try:
+        await asyncio.wait_for(mgr.terminate(), timeout=2.0)
+        fetcher = getattr(
+            adapter.application, "_Application__update_fetcher_task", None
+        )
+        assert (fetcher is None or fetcher.done()) and not adapter.scheduler.running
+        assert all(c.is_closed for c in clients)
+    finally:
+        release.set()
