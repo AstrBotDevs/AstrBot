@@ -137,6 +137,11 @@ class FunctionTool(ToolSchema, Generic[TContext]):
         )
 
 
+# Each `$ref` is expanded in full wherever it appears, so this bounds the
+# expanded schema at about this many copies of the original.
+_MAX_REF_EXPANSIONS = 1000
+
+
 def _inline_local_refs(schema: dict) -> dict:
     """Replace local `$ref`s (`#/$defs/Model`, any `#/...` JSON Pointer) with their targets.
 
@@ -147,8 +152,10 @@ def _inline_local_refs(schema: dict) -> dict:
     together with the target: `properties` and `required` are combined, other
     keywords (such as `description`) take the sibling's value. A reference
     back into a definition that is already being expanded keeps only the
-    target's `type`, since Gemini declarations cannot be recursive. A
-    reference that does not resolve is dropped.
+    target's `type`, since Gemini declarations cannot be recursive. So does
+    every reference after the first `_MAX_REF_EXPANSIONS`, which keeps
+    definitions that reuse each other at many levels from growing the schema
+    exponentially. A reference that does not resolve is dropped.
 
     Args:
         schema: Tool parameter schema; it is not modified.
@@ -194,7 +201,10 @@ def _inline_local_refs(schema: dict) -> dict:
                 merged[key] = value
         return merged
 
+    expansions_left = _MAX_REF_EXPANSIONS
+
     def inline(node: Any, chain: tuple[str, ...]) -> Any:
+        nonlocal expansions_left
         if isinstance(node, list):
             return [inline(item, chain) for item in node]
         if not isinstance(node, dict):
@@ -205,10 +215,11 @@ def _inline_local_refs(schema: dict) -> dict:
             target = resolve(ref)
             if not isinstance(target, dict):
                 return inline(siblings, chain)
-            if ref in chain or ref == "#":
+            if ref in chain or ref == "#" or expansions_left <= 0:
                 if "type" in target and "type" not in siblings:
                     siblings = {"type": target["type"], **siblings}
                 return inline(siblings, chain)
+            expansions_left -= 1
             # Only the target is inside `ref`; keywords next to the `$ref` are
             # expanded on the caller's chain, so a sibling that points at the
             # same definition is not mistaken for recursion.

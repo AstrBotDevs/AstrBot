@@ -539,3 +539,32 @@ def test_google_schema_without_refs_is_unchanged():
         },
         "required": ["q"],
     }
+
+
+def test_google_schema_bounds_expansion_of_definitions_reused_at_many_levels():
+    # Each level references the next one twice, so expanding every reference
+    # in full would make 2**30 copies of the last definition.
+    depth = 30
+    defs = {
+        f"L{i}": {
+            "type": "object",
+            "properties": {
+                "a": {"$ref": f"#/$defs/L{i + 1}"},
+                "b": {"$ref": f"#/$defs/L{i + 1}"},
+            },
+        }
+        for i in range(depth)
+    }
+    defs[f"L{depth}"] = {"type": "string"}
+    params = _google_parameters(
+        {
+            "type": "object",
+            "properties": {"top": {"$ref": "#/$defs/L0"}},
+            "$defs": defs,
+        }
+    )
+
+    top = params["properties"]["top"]
+    assert top["type"] == "object"
+    assert top["properties"]["a"]["type"] == "object"
+    assert top["properties"]["a"]["properties"]["b"]["type"] == "object"
