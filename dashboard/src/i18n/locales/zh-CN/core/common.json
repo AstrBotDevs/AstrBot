@@ -158,8 +158,20 @@
     "noParams": "暂无参数",
     "presets": "预设",
     "newKeyLabel": "新键名",
+    "customBodyKeyPlaceholder": "自定义请求体键名",
+    "omitWhenEmpty": "使用默认值",
+    "omitWhenEmptyWithValue": "使用默认值（{value}）",
+    "custom": "自定义",
     "valueTypeLabel": "值类型",
+    "valueTypes": {
+      "string": "字符串",
+      "number": "数值",
+      "boolean": "布尔值",
+      "json": "JSON"
+    },
     "keyExists": "键名已存在",
+    "requiredField": "此项不能为空",
+    "invalidNumber": "数值非法",
     "invalidJson": "JSON 格式错误",
     "placeholders": {
       "keyName": "键名",

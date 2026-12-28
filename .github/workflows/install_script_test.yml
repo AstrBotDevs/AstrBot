@@ -7,14 +7,12 @@ on:
     paths:
       - 'docs/public/install.ps1'
       - 'docs/public/install.sh'
-      - 'tests/test_install_script.py'
       - 'tests/install_script.Tests.ps1'
       - '.github/workflows/install_script_test.yml'
   pull_request:
     paths:
       - 'docs/public/install.ps1'
       - 'docs/public/install.sh'
-      - 'tests/test_install_script.py'
       - 'tests/install_script.Tests.ps1'
       - '.github/workflows/install_script_test.yml'
   workflow_dispatch:

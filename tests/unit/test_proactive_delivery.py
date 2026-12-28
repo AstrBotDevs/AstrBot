@@ -4,7 +4,7 @@ import asyncio
 import copy
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -13,10 +13,10 @@ from astrbot.core.agent.conversation_events import ConversationEventWriter
 from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import ToolSet
+from astrbot.core.agent_service import AgentService
 from astrbot.core.agent_wakeup import wake_main_agent
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
-from astrbot.core.astr_agent_runtime import session as native_session
-from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildResult
+from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildResult, settlement
 from astrbot.core.astr_agent_runtime.main_agent import builder as native_builder
 from astrbot.core.astr_agent_runtime.main_agent.request import prepare_request
 from astrbot.core.astr_agent_runtime.runner import AgentRunner
@@ -74,10 +74,11 @@ async def runtime(monkeypatch, database):
     control.after_delivery.set()
 
     context = SimpleNamespace(
+        _db=database,
         get_event_queue=lambda: queue,
         get_platform_inst=lambda _: SimpleNamespace(meta=lambda: metadata),
         get_config=lambda **_: config,
-        locale=lambda umo=None: config["platform_settings"].get("locale", "zh-CN"),
+        get_locale=AsyncMock(return_value="zh-CN"),
         astrbot_config_mgr=SimpleNamespace(
             _create_message_config=lambda _: (copy.deepcopy(config), frozenset())
         ),
@@ -120,7 +121,7 @@ async def runtime(monkeypatch, database):
         yield response
 
     provider = SimpleNamespace(
-        provider_config={"id": "offline", "modalities": ["text"]},
+        provider_config={"id": "offline", "modalities": ["text", "tool_use"]},
         get_model=lambda: "offline",
         meta=lambda: SimpleNamespace(type="test"),
         text_chat=respond,
@@ -147,7 +148,8 @@ async def runtime(monkeypatch, database):
                     event=event,
                     context=context,
                     send_to_user=True,
-                    _output_turn=None,
+                    _output_chat=kwargs["chat"],
+                    agent_session=SimpleNamespace(session_id=record.conversation_id),
                 )
             ),
             tool_executor=FunctionToolExecutor,
@@ -161,10 +163,13 @@ async def runtime(monkeypatch, database):
         )
 
     monkeypatch.setattr(native_builder, "build_main_agent", build)
-    monkeypatch.setattr(native_session, "record_agent_stats", AsyncMock())
-    monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
-    native = AstrAgentRuntime(context, agent_configs=MagicMock(), subagents=MagicMock())
+    monkeypatch.setattr(settlement.Metric, "upload", AsyncMock())
+    native = AstrAgentRuntime(context)
     runtimes = {"astrbot": native}
+    context.agent = AgentService(context, runtimes)
+    context.agent.subagents = SimpleNamespace(
+        store=SimpleNamespace(find_native_conversation=lambda *args, **kwargs: None)
+    )
     scheduler = PipelineScheduler(
         PipelineContext(
             config, SimpleNamespace(context=context), "profile", agent_runtimes=runtimes
@@ -221,6 +226,11 @@ async def test_proactive_tool_delivery_is_saved_before_wakeup_finishes(
         runtime.after_delivery.set()
         await asyncio.wait_for(runtime.drain(), 1)
     assert delivered in before_completion
+    messages = runtime.requests[1]
+    call_index = next(
+        i for i, message in enumerate(messages) if message.get("tool_calls")
+    )
+    assert messages[call_index + 1]["tool_call_id"] == "reminder"
     history = (await runtime.store.read(runtime.cid)).messages
     if outcome == "completed":
         assert history.count(delivered) == 1

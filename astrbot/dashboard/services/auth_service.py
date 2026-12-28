@@ -9,7 +9,6 @@ import jwt
 import pyotp
 
 from astrbot import logger
-from astrbot.core import DEMO_MODE
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.db import BaseDatabase
 from astrbot.core.desktop_runtime import (
@@ -120,7 +119,7 @@ class AuthService:
         db: BaseDatabase,
         config: AstrBotConfig,
         *,
-        demo_mode: bool = DEMO_MODE,
+        demo_mode: bool,
     ) -> None:
         self.db = db
         self.config = config
@@ -261,11 +260,17 @@ class AuthService:
         except ValueError as exc:
             return self.error(str(exc))
 
+        # Only a newly created configuration opts in; upgrades default to false.
+        onboarding_required = self.config["dashboard"].get("onboarding_pending") is True
+        onboarding_required = onboarding_required and not any(
+            self.config.get(key) for key in ("platform", "provider", "provider_sources")
+        )
         username = new_username.strip()
         self.config["dashboard"]["username"] = username
         set_dashboard_password_hashes(self.config, new_password)
         await set_password_storage_upgraded(self.db, self.config, True)
         await set_password_change_required(self.db, self.config, False)
+        self.config["dashboard"]["onboarding_pending"] = False
         self.config.save_config()
 
         token = self.generate_jwt(username)
@@ -276,6 +281,7 @@ class AuthService:
                 "change_pwd_hint": False,
                 "md5_pwd_hint": False,
                 "password_upgrade_required": False,
+                "onboarding_required": onboarding_required,
             },
             message="Setup completed successfully",
             jwt_token=token,
@@ -447,8 +453,7 @@ class AuthService:
     def generate_jwt(self, username: str, *, auth_source: str = "password"):
         payload = {
             "username": username,
-            "exp": datetime.datetime.now(datetime.timezone.utc)
-            + datetime.timedelta(days=7),
+            "exp": datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=7),
         }
         if auth_source != "password":
             payload["auth_source"] = auth_source

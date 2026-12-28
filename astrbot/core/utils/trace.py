@@ -15,13 +15,12 @@ from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.trace import Status, StatusCode, format_span_id, format_trace_id
 
 from astrbot import __version__, logger
-from astrbot.core import astrbot_config
 from astrbot.core.log import LogQueueHandler
 from astrbot.core.utils.telemetry import (
     bounded_attributes,
     bounded_text,
 )
-from astrbot.core.utils.trace_store import get_trace_store
+from astrbot.core.utils.trace_store import get_trace_store, is_trace_enabled
 
 _cached_log_broker = None
 MAX_TRACE_BYTES = 1024 * 1024
@@ -123,7 +122,7 @@ class TraceSpan:
             Control while this root's IDs are active.
         """
         if not self._root.is_recording() or (
-            not astrbot_config.get("trace_enable", False) and not self._started
+            not self._started and not is_trace_enabled()
         ):
             yield
             return
@@ -191,6 +190,7 @@ class TraceSpan:
                         if key
                         in {
                             "astrbot.kind",
+                            "astrbot.config_name",
                             "astrbot.plugin",
                             "astrbot.handler",
                             "astrbot.handler_full_name",
@@ -202,7 +202,7 @@ class TraceSpan:
                 )
         self._bytes += size
         try:
-            accepted = get_trace_store(astrbot_config).append(payload, owner=self)
+            accepted = get_trace_store().append(payload, owner=self)
         except Exception:
             accepted = False
             logger.error("Failed to queue trace persistence.", exc_info=True)
@@ -223,7 +223,7 @@ class TraceSpan:
         """
         if self._finished or not self._root.is_recording():
             return
-        enabled = bool(astrbot_config.get("trace_enable", False))
+        enabled = is_trace_enabled()
         if not enabled and not self._started:
             return
         now = time.time_ns()
@@ -239,7 +239,8 @@ class TraceSpan:
             self._summary["truncated"] = True
         if fields.get("status") == "error":
             self._summary["has_errors"] = True
-        if action == "event_received":
+        root_update = action in {"event_received", "config_routed"}
+        if root_update:
             self._summary["attributes"].update(
                 {key: value for key, value in attrs.items() if key != "astrbot.message"}
             )
@@ -247,7 +248,9 @@ class TraceSpan:
         if not self._started:
             self._started = True
             self._emit(span=self._root)
-        if action == "event_received":
+        elif action == "config_routed":
+            self._emit()
+        if root_update:
             return
 
         current = otel_trace.get_current_span()

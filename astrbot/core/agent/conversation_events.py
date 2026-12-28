@@ -18,28 +18,11 @@ from astrbot.core.db.conversation import (
     persistent_messages,
     reconcile_history,
 )
+from astrbot.core.exceptions import (
+    ConversationPersistenceError as ConversationPersistenceError,
+)
 from astrbot.core.sentinels import NOT_GIVEN
 from astrbot.core.utils.event_id import new_event_id
-
-
-class ConversationPersistenceError(RuntimeError):
-    """A journal write failed; provider or tool retries cannot repair it."""
-
-
-def _message_key(value):
-    """Make a JSON value hashable without encoding large message bodies.
-
-    Args:
-        value: A JSON-compatible value in a model message.
-
-    Returns:
-        A key that preserves JSON types and ignores object key order.
-    """
-    if isinstance(value, dict):
-        return frozenset((key, _message_key(item)) for key, item in value.items())
-    if isinstance(value, (list, tuple)):
-        return tuple(_message_key(item) for item in value)
-    return type(value), value
 
 
 class ConversationEventWriter:
@@ -50,7 +33,12 @@ class ConversationEventWriter:
     """
 
     def __init__(
-        self, store, snapshot: ConversationSnapshot, *, link_display: bool = True
+        self,
+        store,
+        snapshot: ConversationSnapshot,
+        *,
+        link_display: bool = True,
+        include_history: bool = True,
     ):
         """Bind committed context and the host's display projection policy.
 
@@ -59,9 +47,12 @@ class ConversationEventWriter:
             snapshot: Detached committed context.
             link_display: Maintain display links; hosts without display rows can
                 disable this. Defaults to true for existing API callers.
+            include_history: Keep the working projection for a live turn. A standalone
+                append does not need to restore a historical context on retry.
         """
         self.store = store
         self._link_display = link_display
+        self._include_history = include_history
         self.cid = snapshot.conversation.conversation_id
         self.umo = snapshot.conversation.umo
         self.head_seq = snapshot.revision.head_seq
@@ -73,7 +64,7 @@ class ConversationEventWriter:
         self.turn_result: AgentResponse | None = None
         self._lock = asyncio.Lock()
         self._pending: list[dict] = []
-        self._entries = deepcopy(snapshot.entries)
+        self._entries = deepcopy(snapshot.entries) if include_history else []
         self._committed_entries = self._entries
         self._temporary_counts: Counter[str] = Counter()
 
@@ -95,13 +86,17 @@ class ConversationEventWriter:
             Whether the response belongs to persistence rather than display.
         """
         if response.type == "context.appended":
-            self.stage_messages(response.data["messages"])
+            self.stage_messages(
+                response.data["messages"], assistant=response.data.get("assistant")
+            )
+            await self.flush()
         elif response.type == "context.updated":
             self.stage_history(
                 response.data["messages"],
                 reason=response.data.get("reason", "legacy_replace"),
                 origin=response.data.get("origin", "unknown"),
             )
+            await self.flush()
         elif response.type == "turn.started":
             await self.start_turn(
                 {"umo": self.umo, **response.data.get("trigger", {})},
@@ -110,26 +105,33 @@ class ConversationEventWriter:
         elif response.type == "turn.finished":
             # The host settles the turn after its history-save hook has completed.
             self.turn_result = response
-        elif response.type in {
-            "request.started",
-            "request.finished",
-            "tool.started",
-            "tool.finished",
-            "message.appended",
-            "context.rebased",
-        }:
+        elif response.type in {"message.appended", "context.rebased"}:
             payload = dict(response.data)
-            if response.type in {
-                "request.started",
-                "tool.started",
-                "message.appended",
-                "context.rebased",
-            }:
-                payload.setdefault("turn_id", self.turn_id)
+            payload.setdefault("turn_id", self.turn_id)
             await self.append(response.type, payload, event_id=response.event_id)
         else:
             return False
         return True
+
+    async def flush(self) -> None:
+        """Commit staged events without rescanning the unchanged message history.
+
+        Raises:
+            ConversationPersistenceError: Storage did not acknowledge the batch.
+        """
+        async with self._lock:
+            try:
+                committed = await self.store.append(
+                    self.cid,
+                    list(self._pending),
+                    expected_leaf=self.leaf_event_id,
+                    link_display=self._link_display,
+                )
+            except (SQLAlchemyError, ValueError) as exc:
+                raise ConversationPersistenceError(
+                    "Conversation context was not acknowledged"
+                ) from exc
+            await self._acknowledge(committed)
 
     async def append(
         self,
@@ -157,19 +159,16 @@ class ConversationEventWriter:
         }
         async with self._lock:
             context_change = event_type in CONTEXT_TYPES
-            if event_type == "request.started":
-                payload.setdefault("context_leaf_event_id", self.leaf_event_id)
-                if "input_context" in payload:
-                    payload["context_leaf_event_id"] = self.leaf_event_id
-                    payload["input_context"] = self._encode_request_context(
-                        payload["input_context"]
-                    )
-            drafts = [*self._pending, draft] if context_change else [draft]
-            checks_context = context_change or event_type in {
-                "turn.started",
-                "request.started",
-                "tool.started",
-            }
+            drafts = (
+                [*self._pending, draft]
+                if context_change or event_type == "turn.finished"
+                else [draft]
+            )
+            checks_context = (
+                context_change
+                or event_type == "turn.started"
+                or (bool(self._pending) and event_type == "turn.finished")
+            )
             try:
                 committed = await self.store.append(
                     self.cid,
@@ -186,6 +185,9 @@ class ConversationEventWriter:
                 for event in committed.events
                 if event.event_id == draft["event_id"]
             )
+            if committed.replayed and not self._include_history:
+                # The original context may have been pruned since this ID was saved.
+                return acknowledged
             previous_context_seq = self._context_seq
             await self._acknowledge(committed)
             if context_change and acknowledged.seq > previous_context_seq:
@@ -230,11 +232,6 @@ class ConversationEventWriter:
             key=lambda event: event.seq,
         )
         acknowledged_ids = {event.event_id for event in result.events}
-        remaining = [
-            draft
-            for draft in self._pending
-            if draft["event_id"] not in acknowledged_ids
-        ]
         replacement = None
         additions = []
         if context_events:
@@ -271,6 +268,11 @@ class ConversationEventWriter:
                                 {"id": event.event_id, "message": effective[0]}
                             )
 
+        remaining = [
+            draft
+            for draft in self._pending
+            if draft["event_id"] not in acknowledged_ids
+        ]
         # Prepare any still-staged projection before confirming the ACK. Staging
         # may have occurred while storage was awaited; only acknowledged drafts
         # are removed. This full reference copy is confined to pending work.
@@ -359,43 +361,6 @@ class ConversationEventWriter:
         self.turn_id = event.event_id
         return self.turn_id
 
-    def _encode_request_context(self, input_context: dict) -> dict:
-        """Reference unchanged messages in the committed context by position.
-
-        Args:
-            input_context: Provider-facing messages with temporary content filtered.
-
-        Returns:
-            The request input as ordered ranges and inline messages.
-        """
-        base_keys = [
-            _message_key(entry["message"]) for entry in self._committed_entries
-        ]
-        positions = {}
-        for index, key in enumerate(base_keys):
-            positions.setdefault(key, index)
-        segments = []
-        for message in input_context["contexts"]:
-            key = _message_key(message)
-            previous_range = segments[-1].get("base_range") if segments else None
-            if (
-                previous_range is not None
-                and previous_range[1] < len(base_keys)
-                and base_keys[previous_range[1]] == key
-            ):
-                previous_range[1] += 1
-                continue
-            position = positions.get(key)
-            if position is None:
-                segments.append({"message": message})
-            else:
-                segments.append({"base_range": [position, position + 1]})
-        return {
-            "segments": segments,
-            "extra_user_content_parts": input_context["extra_user_content_parts"],
-            "complete": input_context["complete"],
-        }
-
     async def finish_turn(self, status: str) -> None:
         """Record settlement without claiming recovery of external side effects.
 
@@ -403,6 +368,10 @@ class ConversationEventWriter:
             status: completed, failed, or cancelled.
         """
         if self.turn_id and not self.closed:
+            if status != "completed" and self._pending:
+                # An interrupted write may have committed. Replay the original
+                # batch on its own before introducing the new settlement ID.
+                await self.flush()
             payload = dict(self.turn_result.data) if self.turn_result else {}
             payload.update(turn_id=self.turn_id, status=status)
             await self.append(
@@ -414,16 +383,31 @@ class ConversationEventWriter:
             self._pending.clear()
             self._entries = self._committed_entries
 
-    def stage_messages(self, messages: list[dict]) -> None:
+    def stage_messages(
+        self, messages: list[dict], *, assistant: dict | None = None
+    ) -> None:
         """Stage a framework-owned append without comparing the previous history.
 
         Args:
             messages: Only new working messages, including temporary content.
+            assistant: Stable event ID and metadata for the first assistant message.
         """
         temporary = Counter()
         entries, drafts = reconcile_history(
             [], messages, turn_id=self.turn_id, temporary_counts=temporary
         )
+        if assistant is not None:
+            draft = next(
+                draft
+                for draft in drafts
+                if draft["payload"]["message"]["role"] == "assistant"
+            )
+            old_id = draft["event_id"]
+            draft["event_id"] = assistant["event_id"]
+            draft["payload"].update(assistant["metadata"])
+            for entry in entries:
+                if entry["id"] == old_id:
+                    entry["id"] = draft["event_id"]
         if entries:
             # Detach the list once when staging begins; message bodies stay shared
             # with the immutable committed projection until a replacement occurs.
@@ -443,6 +427,21 @@ class ConversationEventWriter:
             reason: Reason for a replacement, such as compaction.
             origin: Trusted mutation source: user, plugin, system, or unknown.
         """
+        # Hooks can edit nested content in place, so compare by value. Previously
+        # staged temporary messages need full reconciliation to avoid duplicates.
+        count = len(self._entries)
+        if (
+            count
+            and len(history) >= count
+            and not self._temporary_counts
+            and all(
+                entry["message"] == message
+                for entry, message in zip(self._entries, history, strict=False)
+            )
+        ):
+            if len(history) > count:
+                self.stage_messages(history[count:])
+            return
         self._entries, drafts = reconcile_history(
             self._entries,
             history,

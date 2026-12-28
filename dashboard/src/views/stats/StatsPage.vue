@@ -140,24 +140,19 @@
                   <span>{{ t('modelTotal.successRate') }}</span>
                   <strong>{{ rangeSuccessRateLabel }}</strong>
                 </div>
+                <div class="token-meta-item">
+                  <span>{{ t('modelTotal.avgCacheHitRate') }}</span>
+                  <strong>{{ rangeCacheHitRateLabel }}</strong>
+                </div>
               </div>
             </section>
 
             <section class="stat-card provider-list-card">
               <div class="card-head compact">
-                <div>
-                  <div class="section-title">{{ t('modelRanking.title') }}</div>
-                </div>
+                <div class="section-title">{{ t('modelRanking.title') }}</div>
               </div>
-              <div
-                v-if="rangeProviderRanking.length"
-                class="provider-list provider-list--scrollable"
-              >
-                <div
-                  v-for="provider in rangeProviderRanking"
-                  :key="provider.provider_id"
-                  class="provider-row"
-                >
+              <div v-if="rangeProviderRanking.length" class="provider-list provider-list--scrollable">
+                <div v-for="provider in rangeProviderRanking" :key="provider.provider_id" class="provider-row">
                   <span class="provider-name">{{ provider.provider_id }}</span>
                   <strong>{{ formatNumber(provider.tokens) }}</strong>
                 </div>
@@ -261,7 +256,7 @@ import { useTheme } from 'vuetify'
 import { statsApi } from '@/api/v1'
 import { useI18n, useModuleI18n } from '@/i18n/composables'
 import { copyToClipboard } from '@/utils/clipboard'
-import { getPlatformIcon } from '@/utils/platformUtils'
+import { ensurePlatformLogosLoaded, getPlatformIcon } from '@/utils/platformUtils'
 
 type TokenRange = 1 | 3 | 7
 type ChartSeries = Array<{
@@ -280,6 +275,7 @@ interface BaseStatsResponse {
   platform_count: number
   platform: Array<{
     name: string
+    platform_type?: string
     count: number
     timestamp: number
   }>
@@ -324,6 +320,7 @@ interface ProviderTokenStatsResponse {
   range_avg_duration_ms: number
   range_avg_tpm: number
   range_success_rate: number
+  range_cache_hit_rate: number | null
   range_by_provider: ProviderRankingItem[]
   range_by_umo: UmoRankingItem[]
   today_total_tokens: number
@@ -579,15 +576,26 @@ const rangeSuccessRateLabel = computed(() => {
   return `${(rate * 100).toFixed(1)}%`
 })
 
-const platformRanking = computed(() =>
-  [...(baseStats.value?.platform ?? [])]
-    .sort((left, right) => right.count - left.count)
+const rangeCacheHitRateLabel = computed(() => {
+  const rate = providerStats.value?.range_cache_hit_rate
+  return rate == null ? '—' : `${(rate * 100).toFixed(1)}%`
+})
+
+const platformRanking = computed(() => {
+  const countsByType = new Map<string, number>()
+  for (const platform of baseStats.value?.platform ?? []) {
+    // Legacy rows store the adapter type in name.
+    const type = platform.platform_type && platform.platform_type !== 'unknown'
+      ? platform.platform_type
+      : platform.name
+    countsByType.set(type, (countsByType.get(type) ?? 0) + platform.count)
+  }
+
+  return [...countsByType]
+    .sort(([, leftCount], [, rightCount]) => rightCount - leftCount)
     .slice(0, 6)
-    .map((platform) => ({
-      ...platform,
-      icon: getPlatformIcon(platform.name)
-    }))
-)
+    .map(([name, count]) => ({ name, count, icon: getPlatformIcon(name) }))
+})
 
 const providerChartColors = [
   '#008FFB',
@@ -713,6 +721,7 @@ watch(selectedRange, async () => {
 })
 
 onMounted(async () => {
+  void ensurePlatformLogosLoaded()
   await refreshStats()
   // The initial request may settle after this component has unmounted.
   if (isUnmounted) return

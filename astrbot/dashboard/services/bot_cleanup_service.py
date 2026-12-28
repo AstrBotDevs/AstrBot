@@ -4,10 +4,10 @@ import asyncio
 
 from sqlmodel import col, delete, func, select
 
-from astrbot.core import sp
 from astrbot.core.config_bindings import BINDING_KEY
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db.po import (
+    ChatRequestStat,
     ConversationEvent,
     ConversationV3,
     PlatformMessageHistory,
@@ -16,7 +16,8 @@ from astrbot.core.db.po import (
     UmoAlias,
     UmoSender,
 )
-from astrbot.core.utils.trace_store import get_trace_store
+from astrbot.core.storage import sp
+from astrbot.core.utils.trace_store import TraceConfig, get_trace_store
 from astrbot.dashboard.schemas import BotCleanupTarget
 from astrbot.dashboard.services.session_management_service import (
     AVAILABLE_SESSION_RULE_KEYS,
@@ -135,6 +136,9 @@ async def delete_bot_data(
             }
         )
 
+    if "stats" in targets:
+        await core.db.chat_usage_writer.flush()
+
     async with core.db.get_db() as session:
         async with session.begin():
             if "conversations" in targets:
@@ -163,13 +167,19 @@ async def delete_bot_data(
                     )
             if "stats" in targets:
                 # PlatformStat aggregates adapter types, so it is shared by bots.
-                await session.execute(
-                    delete(ProviderStat).where(
-                        func.substr(ProviderStat.umo, 1, len(prefix)) == prefix
+                for model in (ProviderStat, ChatRequestStat):
+                    await session.execute(
+                        delete(model).where(
+                            func.substr(model.umo, 1, len(prefix)) == prefix
+                        )
                     )
-                )
+
+        # The history transaction has committed and the adapter is still stopped.
+        if "conversations" in targets:
+            notify = core.conversation_manager.on_platform_conversations_deleted
+            if notify:
+                notify(bot_id)
 
     if "traces" in targets:
-        await asyncio.to_thread(
-            get_trace_store(core.astrbot_config).clear_history, platform_id=bot_id
-        )
+        store = get_trace_store(TraceConfig.from_config(core.astrbot_config))
+        await asyncio.to_thread(store.clear_history, platform_id=bot_id)

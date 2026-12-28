@@ -1,261 +1,105 @@
-"""Shared execution, steering and history settlement for native agent sessions."""
+"""Native execution and steering shared by stored and in-memory conversations."""
 
 from __future__ import annotations
 
-import asyncio
-from contextlib import AbstractAsyncContextManager
-from typing import TYPE_CHECKING
+from collections.abc import Callable
+from copy import deepcopy
+from typing import TYPE_CHECKING, Any
 
-from astrbot.core import logger
-from astrbot.core.agent.events import RuntimeExecutionError, TurnPrepared
 from astrbot.core.agent.input import format_input_content
+from astrbot.core.agent.message import dump_messages
 from astrbot.core.agent.runtime import (
     AgentInput,
     AgentSession,
-    AgentSessionRef,
     AgentTurn,
     InputReceipt,
     TurnResult,
     TurnStatus,
 )
-from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
-from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
-from astrbot.core.utils.active_event_registry import active_event_registry
-from astrbot.core.utils.metrics import Metric
-from astrbot.core.utils.session_lock import session_lock_manager
 
 from .execution import execute_native_loop
-from .history import record_agent_stats, save_agent_history
 
 if TYPE_CHECKING:
-    from astrbot.core.agent.runners.tool_loop_agent_runner import FollowUpTicket
-    from astrbot.core.astr_agent_runtime.main_agent.builder import MainAgentBuildResult
-    from astrbot.core.astr_agent_runtime.runner import AgentRunner
+    from astrbot.core.agent.runners.tool_loop_agent_runner import (
+        FollowUpTicket,
+        ToolLoopAgentRunner,
+    )
+    from astrbot.core.db import BaseDatabase
 
-    from .runtime import AstrAgentRuntime
+    from .in_memory import InMemoryConversation
 
 
 class NativeAgentSession(AgentSession):
-    """Run every native conversation through one execution and commit lifecycle."""
+    """Own one queue, native loop and set of steering receipts per session."""
 
-    is_main = True
-
-    def __init__(self, runtime: AstrAgentRuntime, session_id: str, umo: str) -> None:
-        super().__init__(session_id, umo)
-        self.runtime = runtime
-        self._runner: AgentRunner | None = None
+    def __init__(
+        self,
+        session_id: str,
+        *,
+        db: BaseDatabase | None = None,
+        memory: InMemoryConversation | None = None,
+    ) -> None:
+        super().__init__(session_id)
+        self._db = db
+        self.on_close: Callable[[], object] | None = None
+        self._memory = memory
+        self._runner: ToolLoopAgentRunner[Any] | None = None
+        self._max_steps = 0
         self._steering: list[tuple[FollowUpTicket, InputReceipt]] = []
 
-    def _build_config(self, turn: AgentTurn) -> MainAgentBuildConfig:
-        """Resolve the native settings for the upcoming turn.
+    def prepare(self, runner: ToolLoopAgentRunner[Any], max_steps: int) -> None:
+        """Bind a prepared native loop to the current execution slot.
 
         Args:
-            turn: Accepted input whose configuration is being resolved.
-
-        Returns:
-            Settings for request preparation and execution.
+            runner: Ready-to-run request with injected tool and hook callbacks.
+            max_steps: Maximum number of model steps for this request.
         """
-        return MainAgentBuildConfig.from_config(
-            self.runtime.context.get_config(umo=self.umo)
-        )
-
-    def _execution_scope(self) -> AbstractAsyncContextManager[object]:
-        """Preserve native UMO serialization while child conversations stay independent.
-
-        Returns:
-            Native execution lock held through admission, hooks and history commit.
-        """
-        return session_lock_manager.acquire_lock(self.umo if self.is_main else self.id)
-
-    async def _prepare_turn(
-        self, turn: AgentTurn, build_config: MainAgentBuildConfig
-    ) -> MainAgentBuildResult | None:
-        """Prepare a request using the session's input and configuration source.
-
-        Args:
-            turn: Input admitted for this session.
-            build_config: Effective native settings.
-
-        Returns:
-            Prepared runner and request, or None when the input is rejected.
-        """
-        raise NotImplementedError
+        self._runner = runner
+        self._max_steps = max_steps
 
     async def execute_turn(self, turn: AgentTurn) -> TurnResult:
-        """Execute and settle a native turn before releasing session ownership.
+        """Run the model and tools without accessing a chat or platform event.
 
         Args:
-            turn: Input and output handle for this conversation.
+            turn: Admitted turn and its ordered output sink.
 
         Returns:
-            Native result after history and steering receipts have settled.
+            The outcome of the native model loop.
+
+        Raises:
+            RuntimeError: When a stored turn was not prepared before admission.
         """
-        event = turn.input.event
-        if (
-            event.is_stopped()
-            or active_event_registry.get_background_stop_signal(event).is_set()
-        ):
-            raise asyncio.CancelledError()
-        config = self._build_config(turn)
-        result = await self._prepare_turn(turn, config)
-        if result is None:
-            return TurnResult(reason="skipped")
-        runner, req, provider = (
-            result.agent_runner,
-            result.provider_request,
-            result.provider,
-        )
-        runner.run_context.context.permissions = turn.input.permissions
-        runner.run_context.context.agent_session = AgentSessionRef("astrbot", self.id)
-        self._runner = runner
-        runner.run_context.context._runtime = self.runtime
-        if self.is_main:
-            self.runtime._active_main[self.umo] = turn
-        metadata = {
-            "user_prompt": req.prompt,
-            "persona_id": event.get_extra("_trace_persona_id"),
-            "system_prompt": req.system_prompt,
-            "tools": req.func_tool.names() if req.func_tool else [],
-            "stream": runner.streaming,
-            "chat_provider": {
-                "id": provider.provider_config.get("id", ""),
-                "model": provider.get_model(),
-            },
-        }
-        event.trace.record("astr_agent_prepare", **metadata)
-        turn.emit(
-            TurnPrepared(
-                user_prompt=req.prompt or "",
-                model=provider.get_model(),
-                provider_id=provider.provider_config.get("id"),
-                persona_id=event.get_extra("_trace_persona_id"),
-                tool_names=tuple(req.func_tool.names()) if req.func_tool else (),
-                streaming=runner.streaming,
-            )
-        )
-        writer = result.conversation_events
-        runner.run_context.context.conversation_events = writer
-        status = None
+        memory = self._memory
+        if memory is not None:
+            self.prepare(await memory.prepare(turn), memory.max_steps)
+        runner = self._runner
+        if runner is None:
+            raise RuntimeError("A stored conversation requires a prepared request")
         try:
-            if writer is not None:
-                trigger = {"kind": "agent", "umo": self.umo}
-                if isinstance(event, AgentWakeupEvent):
-                    trigger.update(kind=event.source)
-                    if event.source_id is not None:
-                        trigger["source_id"] = event.source_id
-                turn_id = event.get_extra("turn_id")
-                await writer.start_turn(
-                    trigger, event_id=turn_id if isinstance(turn_id, str) else None
+            result = await execute_native_loop(runner, turn, self._max_steps)
+            if memory is not None and result.status == TurnStatus.COMPLETED:
+                messages = runner.run_context.messages
+                if messages and messages[0].role == "system":
+                    messages = messages[1:]
+                memory.messages = dump_messages(
+                    [message for message in messages if not message._no_save]
                 )
-            outcome = await execute_native_loop(runner, turn, config.max_steps)
-            status = outcome.status
-            return outcome
-        except asyncio.CancelledError:
-            status = TurnStatus.CANCELLED
-            raise
+            return result
         finally:
-            await self._finish_turn(turn, result, status)
-
-    async def _commit_history(
-        self, history: list[dict], token_usage: int | None
-    ) -> None:
-        """Write already-normalized history to this session's conversation.
-
-        Args:
-            history: Canonical messages produced by the shared history policy.
-            token_usage: Latest context token usage, or None when unknown.
-        """
-        await self.runtime.context.conversation_manager.update_conversation(
-            self.umo, self.id, history=history, token_usage=token_usage
-        )
-
-    async def _finish_turn(
-        self, turn: AgentTurn, result: MainAgentBuildResult, status: TurnStatus | None
-    ) -> None:
-        """Commit native history and settle steering for every execution path.
-
-        Args:
-            turn: Execution being finalized.
-            result: Prepared runner, request and provider.
-            status: Execution outcome, or None if execution raised an error.
-        """
-        event = turn.input.event
-        runner, req, provider = (
-            result.agent_runner,
-            result.provider_request,
-            result.provider,
-        )
-        writer = result.conversation_events
-        saved = False
-        try:
-            response = runner.get_final_llm_resp()
-            if (
-                not event.is_stopped()
-                and not turn.cancellation_requested
-                and (
-                    writer is None
-                    or (
-                        writer.turn_id is not None
-                        and status is not None
-                        and (status != TurnStatus.CANCELLED or runner.was_aborted())
-                    )
-                )
-            ):
-                try:
-                    saved = await save_agent_history(
-                        req=req,
-                        llm_response=response,
-                        all_messages=runner.run_context.messages,
-                        runner_stats=runner.stats,
-                        user_aborted=runner.was_aborted(),
-                        writer=writer,
-                        delivered_texts=event.get_extra(
-                            "_send_message_to_user_current_session_plain_texts", []
-                        )
-                        if isinstance(event, AgentWakeupEvent)
-                        else [],
-                        commit=self._commit_history,
-                    )
-                except Exception as exc:
-                    status = TurnStatus.FAILED
-                    raise RuntimeExecutionError(
-                        "history_save_failed", str(exc)
-                    ) from exc
-            await record_agent_stats(event, req, runner, response)
-            event.trace.record(
-                "astr_agent_complete",
-                stats=runner.stats.to_dict(),
-                resp=response.completion_text if response else None,
-            )
-            asyncio.create_task(
-                Metric.upload(
-                    llm_tick=1,
-                    model_name=provider.get_model(),
-                    provider_type=provider.meta().type,
-                )
-            )
-        finally:
-            runner._resolve_unconsumed_follow_ups()
-            for ticket, receipt in self._steering:
-                if not receipt.done():
-                    receipt.resolve(saved and ticket.consumed)
-            self._steering.clear()
-            if self.is_main:
-                if self.runtime._active_main.get(self.umo) is turn:
-                    self.runtime._active_main.pop(self.umo)
             self._runner = None
-            if writer is not None:
-                journal_status = status or TurnStatus.FAILED
-                if event.is_stopped() or turn.cancellation_requested:
-                    journal_status = TurnStatus.CANCELLED
-                try:
-                    await writer.finish_turn(journal_status.value)
-                except Exception as exc:
-                    if journal_status == TurnStatus.COMPLETED:
-                        raise RuntimeExecutionError(
-                            "history_save_failed", str(exc)
-                        ) from exc
-                    logger.warning("Could not settle conversation turn", exc_info=True)
+
+    def settle_steering(self, *, committed: bool) -> None:
+        """Confirm only additional inputs that reached durable history.
+
+        Args:
+            committed: Whether the writer persisted consumed steering inputs.
+        """
+        # Cancellation can win before the scheduled loop enters execute_turn.
+        self._runner = None
+        for ticket, receipt in self._steering:
+            if not receipt.done():
+                receipt.resolve(ticket.consumed and committed)
+        self._steering.clear()
 
     async def cancel_turn(self, turn: AgentTurn) -> None:
         """Stop this session's current native execution.
@@ -289,14 +133,12 @@ class NativeAgentSession(AgentSession):
         Returns:
             Receipt settled after durable consumption, or None if rejected.
         """
-        if self._runner is None:
+        if self._runner is None or self._memory is not None or not input.content:
             return None
-        text = (
-            format_input_content(input.content)
-            if input.content is not None
-            else input.event.get_message_str() or input.event.get_message_outline()
+        ticket = self._runner.follow_up(
+            message_text=format_input_content(input.content),
+            temp_text=input.temporary_text,
         )
-        ticket = self._runner.follow_up(message_text=text)
         if ticket is None:
             return None
         receipt = InputReceipt()
@@ -309,9 +151,17 @@ class NativeAgentSession(AgentSession):
         Returns:
             Detached canonical model messages.
         """
-        conversation = (
-            await self.runtime.context.conversation_manager.db.get_conversation_by_id(
-                self.id
-            )
-        )
+        if self._memory is not None:
+            return deepcopy(self._memory.messages)
+        if self._db is None:
+            return []
+        conversation = await self._db.get_conversation_by_id(self.id)
         return (conversation.content or []) if conversation is not None else []
+
+    async def close(self) -> None:
+        """Stop pending work before releasing private messages and tools."""
+        await super().close()
+        self._memory = None
+        if self.on_close is not None:
+            self.on_close()
+            self.on_close = None

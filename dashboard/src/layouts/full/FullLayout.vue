@@ -1,16 +1,23 @@
 <script setup lang="ts">
 import { RouterView, useRoute } from "vue-router";
-import { ref, onMounted, computed, watch } from "vue";
+import { ref, onMounted, onBeforeUnmount, computed, defineAsyncComponent, watch } from "vue";
 import VerticalSidebarVue from "./vertical-sidebar/VerticalSidebar.vue";
 import VerticalHeaderVue from "./vertical-header/VerticalHeader.vue";
-import ReadmeDialog from "@/components/shared/ReadmeDialog.vue";
-import Chat from "@/components/chat/Chat.vue";
 import { useCustomizerStore } from "@/stores/customizer";
 import { useRouterLoadingStore } from "@/stores/routerLoading";
 import { useCommonStore } from "@/stores/common";
 import { useMobileDrawerStore } from "@/stores/mobileDrawer";
 import { statsApi } from "@/api/v1";
+import {
+  ensurePlatformLogosLoaded,
+  PLATFORM_LOGO_CHECK_INTERVAL_MS,
+  refreshPlatformLogosOnError,
+} from "@/utils/platformUtils";
+import { useDisplay } from "vuetify";
 import { useI18n } from "@/i18n/composables";
+
+const Chat = defineAsyncComponent(() => import("@/components/chat/Chat.vue"));
+const ReadmeDialog = defineAsyncComponent(() => import("@/components/shared/ReadmeDialog.vue"));
 
 const FIRST_NOTICE_SEEN_KEY = "astrbot:first_notice_seen:v1";
 
@@ -20,9 +27,8 @@ const mobileDrawer = useMobileDrawerStore();
 const { locale } = useI18n();
 const route = useRoute();
 const routerLoadingStore = useRouterLoadingStore();
-const isCurrentChatRoute = computed(
-  () => route.path === "/chat" || route.path.startsWith("/chat/"),
-);
+const isCurrentChatRoute = computed(() => Boolean(route.meta.chatWorkspace));
+const isOnboardingRoute = computed(() => route.meta.chatWorkspace === "onboarding");
 const isPluginViewRoute = computed(
   () => route.path.startsWith("/plugin-view/") || route.path.startsWith("/plugin-page/"),
 );
@@ -41,9 +47,16 @@ const isFullScreenRoute = computed(
 );
 const shouldMountChat = ref(isCurrentChatRoute.value);
 
-const showSidebar = computed(() => !isCurrentChatRoute.value);
+const { smAndDown } = useDisplay();
+const showSidebar = computed(
+  () =>
+    !isCurrentChatRoute.value ||
+    (!isOnboardingRoute.value && customizer.chatNavigationInSidebar && !smAndDown.value),
+);
 
+const hasFirstNotice = ref(false);
 const showFirstNoticeDialog = ref(false);
+let platformLogoTimer: number | undefined;
 
 watch(isCurrentChatRoute, (isChatRoute) => {
   if (isChatRoute) {
@@ -61,7 +74,7 @@ watch(
 );
 
 const maybeShowFirstNotice = async () => {
-  if (localStorage.getItem(FIRST_NOTICE_SEEN_KEY) === "1") {
+  if (isOnboardingRoute.value || localStorage.getItem(FIRST_NOTICE_SEEN_KEY) === "1") {
     return;
   }
 
@@ -73,6 +86,7 @@ const maybeShowFirstNotice = async () => {
 
     const content = response.data?.data?.content;
     if (typeof content === "string" && content.trim().length > 0) {
+      hasFirstNotice.value = true;
       showFirstNoticeDialog.value = true;
       return;
     }
@@ -90,7 +104,20 @@ const onFirstNoticeDialogUpdate = (visible: boolean) => {
   }
 };
 
+const refreshVisiblePlatformLogos = () => {
+  if (!document.hidden) {
+    void ensurePlatformLogosLoaded();
+  }
+};
+
 onMounted(() => {
+  document.addEventListener("error", refreshPlatformLogosOnError, true);
+  document.addEventListener("visibilitychange", refreshVisiblePlatformLogos);
+  refreshVisiblePlatformLogos();
+  platformLogoTimer = window.setInterval(
+    refreshVisiblePlatformLogos,
+    PLATFORM_LOGO_CHECK_INTERVAL_MS,
+  );
   setTimeout(async () => {
     try {
       const response = await statsApi.version();
@@ -106,6 +133,12 @@ onMounted(() => {
     await maybeShowFirstNotice();
   }, 1000);
 });
+
+onBeforeUnmount(() => {
+  window.clearInterval(platformLogoTimer);
+  document.removeEventListener("error", refreshPlatformLogosOnError, true);
+  document.removeEventListener("visibilitychange", refreshVisiblePlatformLogos);
+});
 </script>
 
 <template>
@@ -114,6 +147,7 @@ onMounted(() => {
       :theme="useCustomizerStore().uiTheme"
       :class="[
         customizer.fontTheme,
+        { 'sidebar-navigation-shell': customizer.chatNavigationInSidebar },
         customizer.mini_sidebar ? 'mini-sidebar' : '',
         customizer.inputBg ? 'inputWithbg' : '',
       ]"
@@ -135,6 +169,7 @@ onMounted(() => {
           class="page-wrapper"
           :class="{
             'chat-mode-container': isCurrentChatRoute,
+            'onboarding-mode-container': isOnboardingRoute,
             'viewport-locked-container':
               isProviderPageRoute || isPlatformPageRoute,
             'fullscreen-container': isFullScreenRoute,
@@ -163,6 +198,7 @@ onMounted(() => {
       </v-main>
 
       <ReadmeDialog
+        v-if="hasFirstNotice"
         :show="showFirstNoticeDialog"
         mode="first-notice"
         @update:show="onFirstNoticeDialogUpdate"
@@ -174,6 +210,22 @@ onMounted(() => {
 <style scoped>
 .chat-main {
   padding-top: 0 !important;
+}
+
+/* Keep the content offset and both drawers on the same motion curve. */
+:global(.sidebar-navigation-shell .v-main),
+:global(.sidebar-navigation-shell .v-navigation-drawer),
+:global(.sidebar-navigation-shell .app-header-context) {
+  transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding-left 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-left 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  :global(.sidebar-navigation-shell .v-main),
+  :global(.sidebar-navigation-shell .v-navigation-drawer),
+  :global(.sidebar-navigation-shell .app-header-context) { transition: none; }
 }
 
 /* The header takes its own row in the flow, so the content area owns the remaining
@@ -213,6 +265,11 @@ onMounted(() => {
   overflow: hidden;
   border: 0;
   border-radius: 16px;
+}
+
+:global(.page-wrapper.onboarding-mode-container) {
+  width: calc(100% - 2 * var(--astrbot-content-gap));
+  margin: 0 auto;
 }
 
 /* Let the content fill the available width on small screens. */

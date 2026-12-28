@@ -11,13 +11,21 @@ import threading
 import time
 import weakref
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from opentelemetry.sdk.trace import Span, TracerProvider
 from opentelemetry.trace import format_span_id, get_current_span, get_tracer_provider
 
+from astrbot.core.event_bus import EventBus
 from astrbot.core.log import LogBroker, LogManager
+from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
+from astrbot.core.platform.message_type import MessageType
+from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.utils import trace as trace_module
+from astrbot.core.utils import trace_store as storage_module
 from astrbot.core.utils.migra_helper import migrate_config_on_load
 from astrbot.core.utils.storage_cleaner import StorageCleaner
 from astrbot.core.utils.telemetry import (
@@ -25,7 +33,7 @@ from astrbot.core.utils.telemetry import (
     bounded_attributes,
 )
 from astrbot.core.utils.trace import TraceSpan, trace_execution
-from astrbot.core.utils.trace_store import MAX_FRAME_BYTES, TraceStore
+from astrbot.core.utils.trace_store import MAX_FRAME_BYTES, TraceConfig, TraceStore
 
 
 @pytest.fixture
@@ -38,7 +46,7 @@ def capture(monkeypatch):
             frames.append(json.loads(json.dumps(payload)))
             return True
 
-    monkeypatch.setitem(trace_module.astrbot_config, "trace_enable", True)
+    monkeypatch.setattr(storage_module, "_trace_config", TraceConfig(enabled=True))
     monkeypatch.setattr(trace_module, "get_trace_store", lambda *_: CaptureStore())
     monkeypatch.setattr(trace_module, "_get_log_broker", lambda: None)
     return frames
@@ -301,12 +309,12 @@ async def test_concurrent_abandoned_spans_end(capture):
     assert all(span["status"]["code"] == 2 for span in ended)
 
 
-def test_pause_preserves_completion(capture, monkeypatch):
+def test_pause_preserves_completion(capture):
     trace = TraceSpan("message")
     with trace_execution(trace):
         trace.record("event_received")
         trace.record("handler_start", handler_full_name="test.handler")
-        monkeypatch.setitem(trace_module.astrbot_config, "trace_enable", False)
+        storage_module.set_trace_enabled(False)
         trace.record("agent_start")
         trace.record("handler_end", handler_full_name="test.handler", status="success")
     count = len(capture)
@@ -315,6 +323,39 @@ def test_pause_preserves_completion(capture, monkeypatch):
     assert len(capture) == count
     assert capture[-1]["trace"]["state"] == "completed"
     assert capture[-1]["trace"]["span_count"] == 2
+
+
+def test_trace_store_follows_application_lifetime(tmp_path, monkeypatch):
+    """Create a writer only for enabled traces and allow offline history reads."""
+    monkeypatch.setattr(storage_module, "_store", None)
+    monkeypatch.setattr(storage_module, "_trace_config", None)
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    settings = {"trace_db_path": str(tmp_path / "history.db"), "trace_enable": False}
+    config = TraceConfig.from_config(settings)
+    try:
+        with trace_execution(TraceSpan("offline")):
+            assert not get_current_span().is_recording()
+        storage_module.configure_tracing(config)
+        settings.update(trace_enable=True, trace_db_path="pending.db")
+        with trace_execution(TraceSpan("disabled")):
+            assert not get_current_span().is_recording()
+        assert storage_module._store is None
+
+        storage_module.set_trace_enabled(True)
+        assert storage_module._store is None
+        history = storage_module.get_trace_store(TraceConfig.from_config(settings))
+        assert history.path == tmp_path / "history.db"
+        trace = TraceSpan("active")
+        with trace_execution(trace):
+            trace.record("event_received")
+        storage_module.close_trace_store()
+        assert not storage_module.is_trace_enabled()
+        history = storage_module.get_trace_store(config)
+        assert history.path == tmp_path / "history.db"
+        detail = history.get_trace(trace.trace_id)
+        assert detail is not None and detail["trace"]["state"] == "completed"
+    finally:
+        storage_module.close_trace_store()
 
 
 def test_limits_preserve_completion(capture):
@@ -342,11 +383,94 @@ def test_limits_preserve_completion(capture):
 @pytest.fixture
 def persisted(tmp_path, capture):
     """Create an isolated dedicated database."""
-    store = TraceStore(
-        tmp_path / "traces.db", {"trace_db_max_mb": 8, "trace_retention_days": 7}
-    )
+    store = TraceStore(TraceConfig(db_path=tmp_path / "traces.db", max_mb=1))
     yield store
     store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reroute", [False, True], ids=["initial", "after-isolation"])
+async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute):
+    """Close and persist dropped traces while continuing to dispatch other messages.
+
+    Args:
+        persisted: Isolated trace database.
+        monkeypatch: Pytest patch manager.
+        reroute: Whether the missing scheduler is selected after session isolation.
+    """
+    live = []
+    monkeypatch.setattr(trace_module, "get_trace_store", lambda *_: persisted)
+    monkeypatch.setattr(
+        trace_module, "_get_log_broker", lambda: SimpleNamespace(publish=live.append)
+    )
+    message = AstrBotMessage()
+    message.type = MessageType.GROUP_MESSAGE
+    message.group_id = "room"
+    message.sender = MessageMember(user_id="alice")
+    platform = PlatformMetadata("aiocqhttp", "Test adapter", "qq")
+    dropped = AstrMessageEvent("", message, platform, "room")
+    healthy = AstrMessageEvent("", message, platform, "other-room")
+    routes = {
+        dropped.unified_msg_origin: {"id": "isolate", "name": "Isolation profile"}
+        if reroute
+        else {"id": "missing", "name": "Missing profile"},
+        "qq:GroupMessage:alice_room": {"id": "missing", "name": "Missing profile"},
+        healthy.unified_msg_origin: {"id": "healthy", "name": "Healthy profile"},
+    }
+    executed = []
+
+    async def execute(event):
+        executed.append(event)
+
+    schedulers = {
+        "isolate": SimpleNamespace(
+            ctx=SimpleNamespace(
+                astrbot_config={"platform_settings": {"unique_session": True}}
+            ),
+            execute=execute,
+        ),
+        "healthy": SimpleNamespace(
+            ctx=SimpleNamespace(astrbot_config={}), execute=execute
+        ),
+    }
+    queue = AsyncMock(spec=asyncio.Queue)
+    queue.get.side_effect = [dropped, healthy, asyncio.CancelledError]
+    bus = EventBus(queue, schedulers, SimpleNamespace(get_conf_info=routes.__getitem__))
+    with pytest.raises(asyncio.CancelledError):
+        await bus.dispatch()
+    await asyncio.gather(*list(bus._pending_tasks))
+
+    assert executed == [healthy]
+    assert not bus._pending_tasks
+    assert dropped.session_id == ("alice_room" if reroute else "room")
+    frames = [
+        frame for frame in live if frame["trace"]["trace_id"] == dropped.trace.trace_id
+    ]
+    assert frames[0]["trace"]["state"] == "running"
+    assert "astrbot.config_name" not in frames[0]["trace"]["attributes"]
+    assert frames[1]["trace"]["state"] == "running"
+    assert frames[1]["trace"]["attributes"]["astrbot.config_name"] == "Missing profile"
+    assert frames[-1]["trace"]["state"] == "completed"
+    assert await asyncio.to_thread(persisted.flush)
+    stored = persisted.get_trace(dropped.trace.trace_id)
+    assert stored is not None
+    assert stored["trace"] == frames[-1]["trace"]
+    root = frames[-1]["span"]
+    stored_root = next(
+        span for span in stored["spans"] if span["span_id"] == dropped.trace.span_id
+    )
+    assert stored_root == root
+    assert frames[-1]["trace"]["has_errors"] is True
+    assert root["end_time_unix_nano"] is not None
+    assert root["status"]["code"] == 2
+    assert root["status"]["message"] == (
+        "Message discarded: no pipeline scheduler for the selected profile."
+    )
+    assert root["attributes"]["astrbot.error"] == root["status"]["message"]
+    assert root["attributes"]["astrbot.config_name"] == "Missing profile"
+    stored_healthy = persisted.get_trace(healthy.trace.trace_id)
+    assert stored_healthy is not None
+    assert stored_healthy["trace"]["attributes"]["astrbot.config_name"] == "Healthy profile"
 
 
 def test_trace_cleanup_matches_exact_adapter(persisted, capture):
@@ -368,9 +492,13 @@ def test_trace_cleanup_matches_exact_adapter(persisted, capture):
     assert all(persisted.get_trace(trace.trace_id) for trace in traces[1:])
     with sqlite3.connect(persisted.path) as connection:
         for table in ("spans", "events"):
-            assert connection.execute(
-                f"SELECT COUNT(*) FROM {table} WHERE trace_id = ?", (traces[0].trace_id,)
-            ).fetchone()[0] == 0
+            assert (
+                connection.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE trace_id = ?",
+                    (traces[0].trace_id,),
+                ).fetchone()[0]
+                == 0
+            )
 
 
 def test_database_pages_filters_details_and_restart(persisted, capture):
@@ -429,7 +557,7 @@ def test_database_pages_filters_details_and_restart(persisted, capture):
     )
     assert persisted.get_trace("0" * 32) is None
     persisted.close()
-    restarted = TraceStore(persisted.path, persisted.config)
+    restarted = TraceStore(persisted.config)
     try:
         assert restarted.flush()
         detail = restarted.get_trace(traces[3].trace_id)
@@ -438,6 +566,55 @@ def test_database_pages_filters_details_and_restart(persisted, capture):
         assert all(span["end_time_unix_nano"] for span in detail["spans"])
     finally:
         restarted.close()
+
+
+def test_trace_reads_use_indexed_state_and_flags(persisted, capture):
+    """Keep summary and detail consistent with indexed filter columns.
+
+    Args:
+        persisted: Isolated trace database.
+        capture: In-memory trace frames.
+    """
+    trace = TraceSpan("message")
+    trace.record("event_received")
+    trace.record("pipeline_end", status="success")
+    nonmatching = []
+    for _ in range(3):
+        other = TraceSpan("message")
+        other.record("event_received")
+        other.record("pipeline_end", status="success")
+        nonmatching.append(other)
+
+    for frame in capture:
+        assert persisted.append(frame)
+    assert persisted.flush()
+
+    # Simulate indexed updates without updating the JSON snapshots.
+    with sqlite3.connect(persisted.path) as connection:
+        connection.execute(
+            "UPDATE traces SET state='interrupted', has_errors=1, "
+            "has_models=1, has_plugins=1 WHERE trace_id=?",
+            (trace.trace_id,),
+        )
+        # Each decoy is missing one predicate. Ignoring any filter must fail.
+        for other, flags in zip(nonmatching, ((0, 1, 1), (1, 0, 1), (1, 1, 0))):
+            connection.execute(
+                "UPDATE traces SET has_errors=?, has_models=?, has_plugins=? "
+                "WHERE trace_id=?",
+                (*flags, other.trace_id),
+            )
+
+    assert persisted.list_traces()["total"] == 4
+    listing = persisted.list_traces(errors=True, models=True, plugins=True)
+    assert listing["total"] == 1
+    assert [item["trace_id"] for item in listing["traces"]] == [trace.trace_id]
+    summary = listing["traces"][0]
+    detail = persisted.get_trace(trace.trace_id)["trace"]
+    for result in (summary, detail):
+        assert result["state"] == "interrupted"
+        assert result["has_errors"] is True
+        assert result["has_models"] is True
+        assert result["has_plugins"] is True
 
 
 # Keep node IDs below Windows' PYTEST_CURRENT_TEST environment variable limit.
@@ -493,7 +670,9 @@ def test_oversized_queue_records_are_rejected(persisted):
     assert persisted._pending_bytes == 0
 
 
-def test_orphan_cleanup_preserves_live_and_pending_traces(persisted, capture, monkeypatch):
+def test_orphan_cleanup_preserves_live_and_pending_traces(
+    persisted, capture, monkeypatch
+):
     """Recover dropped completion frames without retaining dead trace objects.
 
     Args:
@@ -537,7 +716,8 @@ def test_orphan_cleanup_preserves_live_and_pending_traces(persisted, capture, mo
         with sqlite3.connect(persisted.path) as connection:
             persisted._interrupt_inactive(connection)
             assert connection.execute(
-                "SELECT trace_id FROM protected_traces WHERE trace_id=?", (lost.trace_id,)
+                "SELECT trace_id FROM protected_traces WHERE trace_id=?",
+                (lost.trace_id,),
             ).fetchone()
         assert persisted.get_trace(live.trace_id)["trace"]["state"] == "running"
         release.set()
@@ -593,7 +773,6 @@ def test_capacity_prunes_complete_traces_with_cascade(persisted, capture):
         if index % 16 == 0:
             assert persisted.flush()
     assert persisted.flush()
-    persisted.config["trace_db_max_mb"] = 1
     with sqlite3.connect(persisted.path) as connection:
         connection.execute("PRAGMA foreign_keys=ON")
         persisted._prune(connection)
@@ -638,7 +817,7 @@ def test_foreign_database_is_not_modified(tmp_path):
     with sqlite3.connect(path) as connection:
         connection.execute("CREATE TABLE important(value TEXT)")
         connection.execute("INSERT INTO important VALUES ('keep')")
-    store = TraceStore(path, {})
+    store = TraceStore(TraceConfig(db_path=path))
     try:
         assert store._ready.wait(5)
         assert store._failed
@@ -709,10 +888,8 @@ def test_trace_usage_and_cleanup_preserve_running_traces(
     tmp_path, capture, monkeypatch, relative_path
 ):
     """Count all sidecars and clear history without removing active files."""
-    from astrbot.core.utils import trace_store as storage_module
-
     path = tmp_path / relative_path
-    store = TraceStore(path, {})
+    store = TraceStore(TraceConfig(db_path=path))
     monkeypatch.setattr(storage_module, "get_trace_store", lambda *_: store)
     try:
         finished = TraceSpan("finished", message_outline="x" * 3000)
@@ -723,7 +900,10 @@ def test_trace_usage_and_cleanup_preserve_running_traces(
         running.record("event_received")
         for frame in capture:
             assert store.append(
-                frame, owner=running if frame["trace"]["trace_id"] == running.trace_id else finished
+                frame,
+                owner=running
+                if frame["trace"]["trace_id"] == running.trace_id
+                else finished,
             )
         assert store.flush()
         log = tmp_path / "logs" / "astrbot.log"
