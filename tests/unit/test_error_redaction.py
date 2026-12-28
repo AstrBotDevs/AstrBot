@@ -32,3 +32,27 @@ def test_safe_error_redacts_modern_api_keys():
     message = safe_error("provider error: ", RuntimeError(f"rejected key {key}"))
     assert key not in message
     assert message.startswith("provider error: ")
+
+
+def test_redacts_header_style_secret_fields():
+    for text in (
+        "x-api-key: VALUEONE",
+        "api_key: VALUETWO",
+        "Authorization: Basic VALUETHREE",
+    ):
+        redacted = redact_sensitive_text(text)
+        assert "VALUE" not in redacted
+        assert "[REDACTED]" in redacted
+
+
+def test_redacts_url_userinfo_and_numeric_json_secret():
+    redacted = redact_sensitive_text(
+        'POST https://user:VALUEFOUR@example.com/v1 {"api_key": 123456789}'
+    )
+    assert "VALUEFOUR" not in redacted
+    assert "123456789" not in redacted
+
+
+def test_redacts_json_secret_with_escaped_quote():
+    redacted = redact_sensitive_text(r'{"password": "head\"VALUEFIVE"}')
+    assert "VALUEFIVE" not in redacted
