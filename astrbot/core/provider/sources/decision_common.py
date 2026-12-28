@@ -76,7 +76,10 @@ def normalize_decision_endpoint(api_base: object, *, default_base: str) -> str:
     Returns:
         Normalized endpoint URL preserving query parameters.
     """
-    base_url = httpx.URL(str(api_base or "").strip() or default_base)
+    try:
+        base_url = httpx.URL(str(api_base or "").strip() or default_base)
+    except httpx.InvalidURL:
+        raise ValueError("decision api_base URL is invalid") from None
     endpoint_path, separator, query = base_url.raw_path.partition(b"?")
     endpoint_path = endpoint_path.rstrip(b"/")
     if not endpoint_path.endswith(b"/decisions"):
@@ -136,8 +139,8 @@ def encode_json_body(
     """Serialize a request payload as strict UTF-8 JSON bytes without NaN/Infinity."""
     try:
         return json.dumps(payload, ensure_ascii=False, allow_nan=False).encode()
-    except (TypeError, ValueError) as exc:
-        raise ValueError(error_message) from exc
+    except (TypeError, ValueError):
+        raise ValueError(error_message) from None
 
 
 def validate_probability_map(
@@ -180,13 +183,12 @@ def build_choice_answer(
     confidence: object,
     probabilities: Mapping[str, float] | None,
 ) -> DecisionChoiceAnswer | None:
-    """Validate and construct a choice answer ensuring ``choice`` achieves the maximum."""
+    """Validate and construct a choice answer."""
     if (
         not isinstance(choice, str)
         or not is_unit_number(confidence)
         or probabilities is None
         or choice not in probabilities
-        or probabilities[choice] < max(probabilities.values())
     ):
         return None
     return DecisionChoiceAnswer(

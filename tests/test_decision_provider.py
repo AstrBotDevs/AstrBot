@@ -272,9 +272,9 @@ async def test_system_one_invalid_choice_sanitizes_response_content(caplog):
             json={
                 "answers": {
                     "decision": {
-                        "choice": "respond",
+                        "choice": "other",
                         "confidence": 0.9,
-                        "probabilities": {"respond": 0.2, "ignore": 0.8},
+                        "probabilities": {"respond": 0.8, "ignore": 0.2},
                         "reason": "jitter-observed",
                     }
                 }

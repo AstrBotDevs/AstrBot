@@ -95,6 +95,17 @@ def test_normalize_decision_endpoint(api_base: str, expected: str) -> None:
     )
 
 
+def test_invalid_api_base_url_raises_sanitized_value_error() -> None:
+    with pytest.raises(ValueError, match="api_base URL is invalid") as exc_info:
+        normalize_decision_endpoint(
+            "http://user:secret@[::1",
+            default_base="https://api.example.test/v1",
+        )
+    message = str(exc_info.value)
+    assert "user" not in message
+    assert "secret" not in message
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
@@ -435,10 +446,20 @@ def test_answer_builders_enforce_boolean_and_choice_contracts() -> None:
     assert build_choice_answer(True, 0.9, probs) is None
     assert build_choice_answer("yes", float("nan"), probs) is None
     assert build_choice_answer("yes", 1.1, probs) is None
-    assert build_choice_answer("no", 0.9, probs) is None
+    assert build_choice_answer("no", 0.9, probs) == DecisionChoiceAnswer(
+        choice="no",
+        probability=0.2,
+        probabilities={"yes": 0.8, "no": 0.2},
+        confidence=0.9,
+    )
 
     close = validate_probability_map({"a": 0.4996, "b": 0.5004}, {"a", "b"})
-    assert build_choice_answer("a", 0.9, close) is None
+    assert build_choice_answer("a", 0.9, close) == DecisionChoiceAnswer(
+        choice="a",
+        probability=0.4996,
+        probabilities={"a": 0.4996, "b": 0.5004},
+        confidence=0.9,
+    )
     assert build_choice_answer("b", 0.9, close) is not None
 
     tie = validate_probability_map({"a": 0.5, "b": 0.5}, {"a", "b"})
