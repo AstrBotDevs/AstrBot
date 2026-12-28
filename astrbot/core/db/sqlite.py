@@ -874,7 +874,7 @@ class SQLiteDatabase(BaseDatabase):
             cid,
             drafts,
             history=content,
-            expected_leaf=leaf_event_id if content else NOT_GIVEN,
+            expected_leaf=leaf_event_id if content is not None else NOT_GIVEN,
         )
         return await self.get_conversation_by_id(cid)
 

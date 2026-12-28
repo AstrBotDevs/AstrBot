@@ -9,6 +9,7 @@ from astrbot.core.agent.runners.deerflow.constants import (
 )
 from astrbot.core.agent.runners.deerflow.deerflow_api_client import DeerFlowAPIClient
 from astrbot.core.db.chat_usage import chat_usage
+from astrbot.core.db.conversation import ConversationConflictError
 from astrbot.core.utils.active_event_registry import active_event_registry
 
 from ..i18n import translate
@@ -128,11 +129,19 @@ class ConversationCommands:
             )
         else:
             if cid:
-                await self.context.conversation_manager.update_conversation(
-                    umo,
-                    cid,
-                    history=[],
-                )
+                # A stopped turn may commit another context event between the
+                # manager's leaf read and the clear. Retry once against the new leaf.
+                for attempt in range(2):
+                    try:
+                        await self.context.conversation_manager.update_conversation(
+                            umo,
+                            cid,
+                            history=[],
+                        )
+                        break
+                    except ConversationConflictError:
+                        if attempt == 1:
+                            raise
 
         message.set_extra("_clean_group_context_session", True)
         message.set_result(

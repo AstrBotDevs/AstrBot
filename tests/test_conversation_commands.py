@@ -1,10 +1,29 @@
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from astrbot.builtin_stars.builtin_commands.commands import (
     conversation as conversation_module,
 )
+from astrbot.core.db.conversation import ConversationConflictError
+
+
+def _make_reset_command(monkeypatch, update_conversation):
+    stop_all = MagicMock()
+    monkeypatch.setattr(conversation_module.active_event_registry, "stop_all", stop_all)
+    manager = SimpleNamespace(
+        get_curr_conversation_id=AsyncMock(return_value="conv-1"),
+        update_conversation=update_conversation,
+    )
+    context = SimpleNamespace(
+        get_config=MagicMock(return_value={"agent": {"runtime": "astrbot"}}),
+        conversation_manager=manager,
+        get_locale=AsyncMock(return_value="en-US"),
+    )
+    message = MagicMock()
+    message.unified_msg_origin = "umo-reset"
+    return conversation_module.ConversationCommands(context), message, stop_all
 
 
 @pytest.mark.asyncio
@@ -170,3 +189,56 @@ async def test_clear_third_party_agent_runner_state_removes_local_state_when_dee
         "umo-3",
         conversation_module.DEERFLOW_THREAD_ID_KEY,
     ) in calls
+
+
+@pytest.mark.asyncio
+async def test_reset_retries_once_after_leaf_conflict(monkeypatch):
+    update = AsyncMock(side_effect=[ConversationConflictError("stale"), None])
+    command, message, stop_all = _make_reset_command(monkeypatch, update)
+
+    await command.reset(message)
+
+    stop_all.assert_called_once_with(message.unified_msg_origin, exclude=message)
+    assert update.await_count == 2
+    for invocation in update.await_args_list:
+        assert invocation.args == (message.unified_msg_origin, "conv-1")
+        assert invocation.kwargs == {"history": []}
+    message.set_extra.assert_called_once_with("_clean_group_context_session", True)
+    message.set_result.assert_called_once()
+    result = message.set_result.call_args.args[0]
+    assert result.get_plain_text() == (
+        "✅ The current conversation context has been cleared."
+    )
+
+
+@pytest.mark.asyncio
+async def test_reset_raises_after_two_leaf_conflicts(monkeypatch):
+    second_conflict = ConversationConflictError("still stale")
+    update = AsyncMock(
+        side_effect=[ConversationConflictError("stale"), second_conflict]
+    )
+    command, message, stop_all = _make_reset_command(monkeypatch, update)
+
+    with pytest.raises(ConversationConflictError) as raised:
+        await command.reset(message)
+
+    assert raised.value is second_conflict
+    assert update.await_count == 2
+    stop_all.assert_called_once_with(message.unified_msg_origin, exclude=message)
+    message.set_extra.assert_not_called()
+    message.set_result.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_reset_without_conflict_clears_once(monkeypatch):
+    update = AsyncMock(return_value=None)
+    command, message, _ = _make_reset_command(monkeypatch, update)
+
+    await command.reset(message)
+
+    update.assert_awaited_once_with(
+        message.unified_msg_origin,
+        "conv-1",
+        history=[],
+    )
+    message.set_result.assert_called_once()
