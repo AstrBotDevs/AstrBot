@@ -135,8 +135,67 @@ def _blocked_patterns(commands: tuple[str, ...]) -> tuple[str, ...]:
         Case-folded patterns for the configured entries.
     """
     return tuple(
-        DEFAULT_SHELL_BLOCKLIST.get(item.lower(), item.lower()) for item in commands
+        DEFAULT_SHELL_BLOCKLIST.get(item.strip().lower(), item.strip().lower())
+        for item in commands
     )
+
+
+def _custom_entries(commands: tuple[str, ...]) -> tuple[str, ...]:
+    """Return configured entries that are not built-in blocklist entries.
+
+    Args:
+        commands: Entries for the active blocklist.
+
+    Returns:
+        Case-folded custom entries, matched against command tokens as well as
+        literal command text.
+    """
+    return tuple(
+        item.strip().casefold()
+        for item in commands
+        if item.strip().lower() not in DEFAULT_SHELL_BLOCKLIST
+    )
+
+
+def _matches_custom_entries(argv: list[str], entries: tuple[str, ...]) -> bool:
+    """Check tokenised argv against custom blocklist entries.
+
+    Built-in entries are matched against literal command text with surrounding
+    spaces, but a custom entry such as 'curl' must still match when quoting
+    hides it from that check. Single-token entries match any token or program
+    basename; multi-token entries match a contiguous token sequence.
+
+    Args:
+        argv: Tokens of a single shell command.
+        entries: Case-folded custom blocklist entries.
+
+    Returns:
+        True if a custom entry matches the tokenised command.
+    """
+    if not entries:
+        return False
+    lowered = [token.casefold() for token in argv]
+    basenames = [_basename(token) for token in argv]
+    for entry in entries:
+        entry_tokens = entry.split()
+        if not entry_tokens:
+            continue
+        if len(entry_tokens) == 1:
+            target = entry_tokens[0]
+            if target in lowered or target in basenames:
+                return True
+            continue
+        if entry in lowered:
+            return True
+        length = len(entry_tokens)
+        for start in range(len(argv) - length + 1):
+            if all(
+                lowered[start + offset] == entry_tokens[offset]
+                or (offset == 0 and basenames[start] == entry_tokens[0])
+                for offset in range(length)
+            ):
+                return True
+    return False
 
 
 def _abbreviates(flag: str, option: str) -> bool:
@@ -262,6 +321,30 @@ def _is_safe_argv(
         while index < len(argv) and argv[index].startswith("-"):
             flag = argv[index]
             index += 1
+            if wrapper == "env":
+                split_payload = None
+                if flag in {"-S", "--split-string"}:
+                    if index < len(argv):
+                        split_payload = argv[index]
+                        index += 1
+                    else:
+                        return False
+                elif flag.startswith("--split-string="):
+                    split_payload = flag.split("=", 1)[1]
+                elif flag.startswith("-S") and len(flag) > 2:
+                    split_payload = flag[2:]
+                if split_payload is not None:
+                    # env -S splits its value into the command and arguments,
+                    # so check that payload like any other command line.
+                    if not split_payload or not _is_safe_command(
+                        split_payload, "blocklist", commands
+                    ):
+                        return False
+                    try:
+                        payload_argv = shlex.split(split_payload, posix=True)
+                    except ValueError:
+                        payload_argv = split_payload.split()
+                    return _is_safe_argv(payload_argv + argv[index:], commands)
             if flag in _WRAPPER_VALUE_FLAGS:
                 index += 1
         if wrapper == "timeout" and index < len(argv):
@@ -283,9 +366,9 @@ def _is_safe_argv(
     if name.startswith("mkfs") and " mkfs" in patterns:
         return False
 
-    if name == "rm" and any(
-        pattern in patterns for pattern in (" rm -r ", " rm -rf ", " rm -fr ")
-    ):
+    recursive_entry = " rm -r " in patterns
+    force_recursive_entry = " rm -rf " in patterns or " rm -fr " in patterns
+    if name == "rm" and (recursive_entry or force_recursive_entry):
         # Any recursive removal, however the short flags are grouped and however
         # the long option is abbreviated. Everything after "--" is a filename,
         # so a file literally called "-r" does not count as a flag.
@@ -296,24 +379,28 @@ def _is_safe_argv(
             options.append(flag)
         short_flags = "".join(
             flag[1:] for flag in options if flag.startswith("-") and flag[1:2] != "-"
-        )
-        recursive = "r" in short_flags or "R" in short_flags
-        recursive = recursive or any(
+        ).casefold()
+        recursive = "r" in short_flags or any(
             _abbreviates(flag[2:].casefold(), "recursive")
             for flag in options
             if flag.startswith("--")
         )
-        if recursive:
+        force = "f" in short_flags or any(
+            _abbreviates(flag[2:].casefold(), "force")
+            for flag in options
+            if flag.startswith("--")
+        )
+        # Match the configured entry granularity: 'rm -r' does not block
+        # 'rm -rf', while 'rm -rf' does not block 'rm -r'.
+        if recursive and (
+            (force and force_recursive_entry) or (not force and recursive_entry)
+        ):
             return False
 
     if (
         " kill -9 " in patterns
         and name in {"kill", "pkill"}
-        and any(
-            flag.startswith("-9") or flag.lstrip("-").startswith("SIGKILL")
-            for flag in flags
-            if flag.startswith("-")
-        )
+        and any(flag.startswith("-9") for flag in flags if flag.startswith("-"))
     ):
         return False
 
@@ -324,18 +411,15 @@ def _is_safe_argv(
     ):
         return False
 
-    recursive_blocked = any(
-        pattern in patterns for pattern in (" rm -r ", " rm -rf ", " rm -fr ")
-    )
     if (
-        recursive_blocked
+        force_recursive_entry
         and name in {"rd", "rmdir"}
         and any(flag.casefold() in {"/s", "/q"} for flag in flags)
     ):
         return False
 
     if (
-        recursive_blocked
+        force_recursive_entry
         and name == "del"
         and any(flag.casefold() == "/s" for flag in flags)
     ):
@@ -389,7 +473,8 @@ def _is_safe_command(
     tokenised, because searching the raw text misses variants such as
     'rm  -rf /' (extra space), 'echo hi & rm -rf /' (chained) and '/bin/rm -rf /'
     (absolute path), and mistakes a harmless argument such as
-    'grep -r "rm -rf" docs/' for the real thing.
+    'grep -r "rm -rf" docs/' for the real thing. Custom entries are also
+    matched against command tokens, so quoting does not hide them.
 
     Args:
         command: The shell command line about to be executed.
@@ -398,7 +483,8 @@ def _is_safe_command(
 
     Returns:
         True if the command may run, False if it matches a blocked pattern or
-        cannot be analysed statically.
+        cannot be analysed statically. Lines that cannot be analysed statically
+        are rejected even when the active blocklist is empty (fail-closed).
     """
     if mode == "none":
         return True
@@ -408,6 +494,7 @@ def _is_safe_command(
         return False
 
     patterns = _blocked_patterns(commands)
+    custom_entries = _custom_entries(commands)
     fork_bomb = DEFAULT_SHELL_BLOCKLIST.get(":(){:|:&};:", "")
     if ":(){" in command.replace(" ", "") and fork_bomb and fork_bomb in patterns:
         return False
@@ -428,7 +515,10 @@ def _is_safe_command(
             # Unbalanced quotes: fall back to whitespace splitting so that a
             # malformed command cannot slip through by failing tokenisation.
             argv = raw.split()
-        if argv and not _is_safe_argv(argv, commands):
+        if argv and (
+            _matches_custom_entries(argv, custom_entries)
+            or not _is_safe_argv(argv, commands)
+        ):
             return False
 
     return True

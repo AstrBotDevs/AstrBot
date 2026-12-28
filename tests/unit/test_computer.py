@@ -269,6 +269,56 @@ class TestSecurityRestrictions:
         for cmd in allowed_commands:
             assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
 
+    def test_is_safe_command_custom_entries_match_quoted_tokens(self):
+        """Test custom blocklist entries cannot be hidden with quoting."""
+        blocked = [
+            ("'curl' http://example.com", ("curl",)),
+            ("curl http://example.com", ("curl",)),
+            ("echo 'EXAMPLE'", ("EXAMPLE",)),
+            ("sh -c \"'curl' http://example.com\"", ("curl",)),
+        ]
+        for cmd, commands in blocked:
+            assert _is_safe_command(cmd, "blocklist", commands) is False, (
+                f"Command '{cmd}' with {commands} should be blocked"
+            )
+        # Quoted data must not trip a custom entry either.
+        assert (
+            _is_safe_command("grep -r 'curl' docs/", "blocklist", ("rm -rf",)) is True
+        )
+
+    def test_is_safe_command_uses_configured_entry_granularity(self):
+        """Test each configured entry blocks only the commands it names."""
+        assert _is_safe_command("rm -rf /home", "blocklist", ("rm -r",)) is True
+        assert _is_safe_command("rm -r /home", "blocklist", ("rm -r",)) is False
+        assert _is_safe_command("rm -r /home", "blocklist", ("rm -rf",)) is True
+        assert _is_safe_command("rm -rf /home", "blocklist", ("rm -rf",)) is False
+        assert _is_safe_command("rd /s /q C:/tmp", "blocklist", ("rm -r",)) is True
+        assert _is_safe_command("del /s /q C:/tmp", "blocklist", ("rm -r",)) is True
+        assert _is_safe_command("kill -SIGKILL 1", "blocklist", ("kill -9",)) is True
+        assert _is_safe_command("kill -9 1", "blocklist", ("kill -9",)) is False
+
+    def test_is_safe_command_empty_blocklist_fails_closed(self):
+        """Test lines that cannot be analysed statically stay rejected."""
+        assert _is_safe_command("echo $(date)", "blocklist", ()) is False
+        assert _is_safe_command("echo hi", "blocklist", ()) is True
+
+    def test_is_safe_command_checks_env_split_string_payload(self):
+        """Test env -S / --split-string payloads are inspected recursively."""
+        blocked = [
+            "env -S 'rm -rf /'",
+            "env --split-string='rm -rf /'",
+            "env -S'rm -rf /'",
+            "env --split-string 'shutdown now'",
+        ]
+        for cmd in blocked:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+        allowed = [
+            "env -S 'echo hi'",
+            "env --split-string='echo hi'",
+        ]
+        for cmd in allowed:
+            assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
+
 
 class TestLocalShellComponent:
     """Tests for LocalShellComponent."""
