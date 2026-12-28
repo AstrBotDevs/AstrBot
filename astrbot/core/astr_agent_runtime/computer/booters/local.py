@@ -77,6 +77,7 @@ _SHELL_SEPARATORS = re.compile(r"&&|\|\||[;&|\n\r]")
 _WRAPPERS = {
     "busybox",
     "command",
+    "doas",
     "env",
     "exec",
     "ionice",
@@ -84,11 +85,74 @@ _WRAPPERS = {
     "nohup",
     "setsid",
     "stdbuf",
+    "sudo",
     "time",
     "timeout",
     "toybox",
     "xargs",
 }
+# GNU env long options and whether they take a value. getopt_long accepts any
+# unambiguous prefix, so prefixes as short as one character are valid.
+_ENV_LONG_OPTIONS = {
+    "argv0": True,
+    "block-signal": False,
+    "chdir": True,
+    "debug": False,
+    "default-signal": False,
+    "env0-from": True,
+    "help": False,
+    "ignore-environment": False,
+    "ignore-signal": False,
+    "list-signal-handling": False,
+    "null": False,
+    "quoting-style": True,
+    "split-string": True,
+    "unset": True,
+    "version": False,
+}
+# sudo short options that take a value; 'h' takes an optional attached value.
+_SUDO_VALUE_OPTIONS = "aCcDgpRrTtUu"
+_SUDO_OPTIONAL_VALUE_OPTIONS = "h"
+_SUDO_LONG_OPTIONS = {
+    "askpass": False,
+    "auth-type": True,
+    "background": False,
+    "bell": False,
+    "chdir": True,
+    "chroot": True,
+    "close-from": True,
+    "command-timeout": True,
+    "edit": False,
+    "group": True,
+    "help": False,
+    "host": True,
+    "list": False,
+    "login": False,
+    "login-class": True,
+    "no-update": False,
+    "non-interactive": False,
+    "other-user": True,
+    "preserve-env": False,
+    "preserve-groups": False,
+    "prompt": True,
+    "remove-timestamp": False,
+    "reset-timestamp": False,
+    "role": True,
+    "set-home": False,
+    "shell": False,
+    "stdin": False,
+    "type": True,
+    "user": True,
+    "validate": False,
+    "version": False,
+}
+# sudo and doas short option letters; options taking a value are listed above.
+_SUDO_SHORT_OPTIONS = "AaBbCcDEeghHiKklNnPpRrSsTtUuVv"
+# doas options: 'a', 'C' and 'u' take a value; it has no long options.
+_DOAS_SHORT_OPTIONS = "aCLnsu"
+_DOAS_VALUE_OPTIONS = "aCu"
+_DOAS_OPTIONAL_VALUE_OPTIONS = ""
+_DOAS_LONG_OPTIONS: dict[str, bool] = {}
 # Wrapper options that take the following token as their value.
 _WRAPPER_VALUE_FLAGS = {
     "-C",
@@ -107,6 +171,27 @@ _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _UNSAFE_PROGRAMS = {"halt", "killall", "poweroff", "reboot", "shutdown", "sudo"}
 _POSIX_SHELLS = {"bash", "csh", "dash", "fish", "ksh", "sh", "tcsh", "zsh"}
 _POWERSHELLS = {"powershell", "pwsh"}
+# Shell reserved words that may precede the command a line actually runs.
+_SHELL_KEYWORDS = {
+    "!",
+    "{",
+    "}",
+    "case",
+    "do",
+    "done",
+    "elif",
+    "else",
+    "esac",
+    "fi",
+    "for",
+    "function",
+    "if",
+    "in",
+    "select",
+    "then",
+    "until",
+    "while",
+}
 
 
 def _basename(token: str) -> str:
@@ -122,21 +207,103 @@ def _basename(token: str) -> str:
     return name[:-4] if name.endswith(".exe") else name
 
 
-def _blocked_patterns(commands: tuple[str, ...]) -> tuple[str, ...]:
-    """Map configured blocklist entries to their matching patterns.
+def _resolve_long_option(
+    option: str, options: dict[str, bool]
+) -> tuple[str, bool] | None:
+    """Resolve a GNU-style long option from its name or unique prefix.
 
-    Built-in entries are matched with their original surrounding spaces while
-    custom entries are matched as written.
+    Args:
+        option: Long option text without the leading dashes.
+        options: Mapping of option names to whether they take a value.
+
+    Returns:
+        The full option name and whether it takes a value, or None when the
+        option is unknown or ambiguous.
+    """
+    if option in options:
+        return option, options[option]
+    matches = [name for name in options if name.startswith(option)]
+    if len(matches) == 1:
+        name = matches[0]
+        return name, options[name]
+    return None
+
+
+def _skip_options(
+    argv: list[str],
+    index: int,
+    short_options: str,
+    value_short: str,
+    optional_short: str,
+    long_options: dict[str, bool],
+) -> int | None:
+    """Skip the options of a wrapper program.
+
+    Args:
+        argv: Tokens of a single shell command.
+        index: Position of the first option token.
+        short_options: All short option letters the wrapper accepts.
+        value_short: Short option letters that take a value.
+        optional_short: Short option letters that take an optional value.
+        long_options: Long options mapped to whether they take a value.
+
+    Returns:
+        The index of the first non-option token, or None when an option is
+        unknown, ambiguous or missing its value.
+    """
+    while index < len(argv):
+        token = argv[index]
+        if token == "--":
+            return index + 1
+        if not token.startswith("-") or token == "-":
+            return index
+        index += 1
+        if token.startswith("--"):
+            name, equals, _ = token.partition("=")
+            resolved = _resolve_long_option(name[2:], long_options)
+            if resolved is None:
+                return None
+            _, takes_value = resolved
+            if takes_value and not equals:
+                if index >= len(argv):
+                    return None
+                index += 1
+            continue
+        cluster = token[1:]
+        while cluster:
+            option = cluster[0]
+            rest = cluster[1:]
+            if option not in short_options:
+                return None
+            if option in value_short:
+                if not rest:
+                    if index >= len(argv):
+                        return None
+                    index += 1
+                break
+            if option in optional_short:
+                break
+            cluster = rest
+    return index
+
+
+def _blocked_patterns(commands: tuple[str, ...]) -> tuple[str, ...]:
+    """Map built-in configured blocklist entries to their matching patterns.
+
+    Built-in entries are matched with their original surrounding spaces and
+    are the only entries eligible for literal text matching. Custom entries
+    are matched against the command position by _matches_custom_entries.
 
     Args:
         commands: Entries for the active blocklist.
 
     Returns:
-        Case-folded patterns for the configured entries.
+        Case-folded patterns for the configured built-in entries.
     """
     return tuple(
-        DEFAULT_SHELL_BLOCKLIST.get(item.strip().lower(), item.strip().lower())
+        DEFAULT_SHELL_BLOCKLIST[item.strip().lower()]
         for item in commands
+        if item.strip().lower() in DEFAULT_SHELL_BLOCKLIST
     )
 
 
@@ -199,6 +366,110 @@ def _matches_custom_entries(argv: list[str], entries: tuple[str, ...]) -> bool:
     return False
 
 
+def _tokenize_env_split_string(payload: str) -> list[str] | None:
+    """Split a GNU env -S string into the arguments env would run.
+
+    Whitespace separates arguments and quotes group text. The GNU env escape
+    sequences are recognised: '_' outside double quotes starts a new argument
+    while inside double quotes it becomes a space; t/n/r/f/v become whitespace;
+    'c' stops processing; and '#' starts a comment at an argument boundary.
+    Variable expansion cannot be resolved statically and is rejected.
+
+    Args:
+        payload: Value passed to -S/--split-string.
+
+    Returns:
+        The arguments env would run, or None when the string is malformed or
+        contains an expansion that cannot be analysed.
+    """
+    tokens: list[str] = []
+    current: list[str] = []
+    started = False
+    sep = True
+    dq = False
+    sq = False
+    index = 0
+    length = len(payload)
+
+    def start_argument() -> None:
+        nonlocal started, sep
+        if sep:
+            if started:
+                tokens.append("".join(current))
+                current.clear()
+            started = True
+            sep = False
+
+    def append(char: str) -> None:
+        start_argument()
+        current.append(char)
+
+    while index < length:
+        char = payload[index]
+        if char == "'" and not dq:
+            sq = not sq
+            start_argument()
+            index += 1
+            continue
+        if char == '"' and not sq:
+            dq = not dq
+            start_argument()
+            index += 1
+            continue
+        if char in " \t\n\v\f\r" and not sq and not dq:
+            sep = True
+            index += 1
+            while index < length and payload[index] in " \t\n\v\f\r":
+                index += 1
+            continue
+        if char == "#" and sep:
+            break
+        if char == "\\":
+            if sq and (index + 1 >= length or payload[index + 1] not in {"\\", "'"}):
+                append("\\")
+                index += 1
+                continue
+            index += 1
+            if index >= length:
+                return None
+            escaped = payload[index]
+            index += 1
+            if escaped in {'"', "#", "$", "'", "\\"}:
+                append(escaped)
+            elif escaped == "_":
+                if dq:
+                    append(" ")
+                else:
+                    sep = True
+            elif escaped == "c":
+                if dq:
+                    return None
+                break
+            elif escaped in {"f", "n", "r", "t", "v"}:
+                append(
+                    {
+                        "f": "\f",
+                        "n": "\n",
+                        "r": "\r",
+                        "t": "\t",
+                        "v": "\v",
+                    }[escaped]
+                )
+            else:
+                return None
+            continue
+        if char == "$" and not sq:
+            return None
+        append(char)
+        index += 1
+
+    if dq or sq:
+        return None
+    if started:
+        tokens.append("".join(current))
+    return tokens
+
+
 def _split_env_payload(payload: str, commands: tuple[str, ...]) -> list[str] | None:
     """Validate and tokenise one env -S payload.
 
@@ -212,10 +483,7 @@ def _split_env_payload(payload: str, commands: tuple[str, ...]) -> list[str] | N
     """
     if not payload or not _is_safe_command(payload, "blocklist", commands):
         return None
-    try:
-        return shlex.split(payload, posix=True)
-    except ValueError:
-        return None
+    return _tokenize_env_split_string(payload)
 
 
 def _parse_env_arguments(
@@ -243,13 +511,20 @@ def _parse_env_arguments(
         if _ASSIGNMENT.match(token):
             tokens.pop(0)
             continue
-        if not token.startswith("-") or token == "-":
+        if not token.startswith("-"):
             return tokens
+        if token == "-":
+            # GNU env treats a lone '-' as -i and keeps going.
+            tokens.pop(0)
+            continue
         tokens.pop(0)
         if token.startswith("--"):
             name, equals, value = token.partition("=")
-            option = name[2:]
-            if _abbreviates(option, "split-string"):
+            resolved = _resolve_long_option(name[2:], _ENV_LONG_OPTIONS)
+            if resolved is None:
+                return None
+            option, takes_value = resolved
+            if option == "split-string":
                 if equals:
                     payload = value
                 elif tokens:
@@ -261,12 +536,10 @@ def _parse_env_arguments(
                     return None
                 tokens = payload_tokens + tokens
                 continue
-            if option in {"unset", "chdir", "argv0"} or (
-                len(option) >= 3
-                and any(full.startswith(option) for full in ("unset", "chdir", "argv0"))
-            ):
-                if not equals and tokens:
-                    tokens.pop(0)
+            if takes_value and not equals:
+                if not tokens:
+                    return None
+                tokens.pop(0)
             continue
         cluster = token[1:]
         while cluster:
@@ -284,11 +557,16 @@ def _parse_env_arguments(
                     return None
                 tokens = payload_tokens + tokens
                 break
-            if option in {"u", "C"}:
-                if not rest and tokens:
+            if option in {"a", "u", "C"}:
+                if not rest:
+                    if not tokens:
+                        return None
                     tokens.pop(0)
                 break
-            cluster = rest
+            if option in {"i", "v", "0"}:
+                cluster = rest
+                continue
+            return None
     return []
 
 
@@ -403,20 +681,54 @@ def _is_safe_argv(
         True if the command may run, False if it matches a blocked pattern.
     """
     index = 0
+    patterns = _blocked_patterns(commands)
     while index < len(argv):
         token = argv[index]
         if _ASSIGNMENT.match(token):
             index += 1
             continue
+        if token in _SHELL_KEYWORDS:
+            # Reserved words such as 'if', 'then' and '!' precede the command
+            # the shell actually runs.
+            index += 1
+            continue
         wrapper = _basename(token)
         if wrapper not in _WRAPPERS:
             break
+        if wrapper == "sudo" and " sudo " in patterns:
+            return False
         if wrapper == "env":
             env_command = _parse_env_arguments(argv[index + 1 :], commands)
             if env_command is None:
                 return False
             argv = env_command
             index = 0
+            continue
+        if wrapper == "sudo":
+            next_index = _skip_options(
+                argv,
+                index + 1,
+                _SUDO_SHORT_OPTIONS,
+                _SUDO_VALUE_OPTIONS,
+                _SUDO_OPTIONAL_VALUE_OPTIONS,
+                _SUDO_LONG_OPTIONS,
+            )
+            if next_index is None:
+                return False
+            index = next_index
+            continue
+        if wrapper == "doas":
+            next_index = _skip_options(
+                argv,
+                index + 1,
+                _DOAS_SHORT_OPTIONS,
+                _DOAS_VALUE_OPTIONS,
+                _DOAS_OPTIONAL_VALUE_OPTIONS,
+                _DOAS_LONG_OPTIONS,
+            )
+            if next_index is None:
+                return False
+            index = next_index
             continue
         index += 1
         while index < len(argv) and argv[index].startswith("-"):
@@ -435,7 +747,6 @@ def _is_safe_argv(
 
     name = _basename(argv[index])
     flags = argv[index + 1 :]
-    patterns = _blocked_patterns(commands)
 
     if name in _UNSAFE_PROGRAMS:
         # Match the program against the default entry that names it, so a
@@ -586,11 +897,7 @@ def _is_safe_command(
     segments = _split_shell_commands(command)
     if segments is None:
         return False
-    for raw, literal in segments:
-        # Re-check the literal text per segment so a separator cannot break the
-        # surrounding spaces a pattern relies on.
-        if any(pattern in f" {literal.strip().casefold()} " for pattern in patterns):
-            return False
+    for raw, _literal in segments:
         if not raw.strip():
             continue
         try:

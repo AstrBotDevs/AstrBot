@@ -328,6 +328,16 @@ class TestSecurityRestrictions:
             "env -S \"-i 'rm' -rf /\"",
             "env -S \"-- 'rm' -rf /\"",
             "env -S \"-u FOO 'rm' -rf /\"",
+            # A lone '-' is equivalent to -i and continues option parsing.
+            "env - 'rm' -rf /",
+            # GNU long options accept any unambiguous prefix.
+            "env --s 'rm -rf /'",
+            "env --sp 'rm -rf /'",
+            "env --u FOO 'rm' -rf /",
+            "env --un FOO 'rm' -rf /",
+            "env --ch /tmp 'rm' -rf /",
+            # GNU env -S backslash escapes split arguments.
+            "env -S 'rm\\_-rf\\_/'",
         ]
         for cmd in blocked:
             assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
@@ -336,9 +346,35 @@ class TestSecurityRestrictions:
             "env --split-string='echo hi'",
             "env -iS 'echo hi'",
             "env --split='echo hi'",
+            "env - 'echo' hi",
+            # The split payload is an argument list, not a shell line.
+            "env -S 'echo hi' rm -rf /",
         ]
         for cmd in allowed:
             assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
+
+    def test_is_safe_command_custom_entries_after_wrappers(self):
+        """Test custom entries match the command a wrapper would run."""
+        blocked = [
+            ("sudo 'curl' x", ("curl",)),
+            ("sudo -u root 'curl' x", ("curl",)),
+            ("doas 'curl' x", ("curl",)),
+        ]
+        for cmd, commands in blocked:
+            assert _is_safe_command(cmd, "blocklist", commands) is False, (
+                f"Command '{cmd}' with {commands} should be blocked"
+            )
+        # Custom entries only match the command position, never arguments.
+        allowed = [
+            ("echo curl", ("curl",)),
+            ("cat /tmp/curl", ("curl",)),
+            ("grep -r curl docs/", ("curl",)),
+            ("env -S 'grep -r curl docs/'", ("curl",)),
+        ]
+        for cmd, commands in allowed:
+            assert _is_safe_command(cmd, "blocklist", commands) is True, (
+                f"Command '{cmd}' with {commands} should be allowed"
+            )
 
 
 class TestLocalShellComponent:
@@ -363,8 +399,11 @@ class TestLocalShellComponent:
     @pytest.mark.asyncio
     async def test_exec_respects_explicit_command_lists(self):
         shell = LocalShellComponent()
+        # Custom entries match the command position, not arbitrary arguments.
         with pytest.raises(PermissionError):
-            await shell.exec("echo example", commands=("EXAMPLE",))
+            await shell.exec("EXAMPLE", commands=("EXAMPLE",))
+        result = await shell.exec("echo example", commands=("EXAMPLE",))
+        assert result["stdout"].strip() == "example"
         result = await shell.exec("echo example", commands=())
         assert result["stdout"].strip() == "example"
         with pytest.raises(PermissionError):
