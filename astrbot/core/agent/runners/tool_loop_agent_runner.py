@@ -596,9 +596,13 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         """
         request_id = new_event_id()
         await self._flush_pending_response()
-        payload["contexts"] = await sanitize_inline_images(
-            self._sanitize_contexts_for_provider(contexts)
+        prepared_contexts = await self._await_or_stop(
+            sanitize_inline_images(self._sanitize_contexts_for_provider(contexts)),
+            interrupt_for_steering=True,
         )
+        if prepared_contexts is None:
+            return
+        payload["contexts"] = prepared_contexts
         if self._events.active:
             if completed := self._finish_message():
                 await self._events.emit(completed)

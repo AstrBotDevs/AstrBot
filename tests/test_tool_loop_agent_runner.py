@@ -1736,6 +1736,46 @@ async def test_stop_cancels_provider_before_first_response(
 
 
 @pytest.mark.asyncio
+async def test_stop_cancels_queued_history_image_validation(
+    runner, provider_request, mock_hooks, monkeypatch
+):
+    """Stopping a turn must not wait for another session's image decoder."""
+    started = asyncio.Event()
+    queued = asyncio.get_running_loop().create_future()
+
+    async def validate(url):
+        started.set()
+        return await queued
+
+    monkeypatch.setattr(
+        "astrbot.core.provider.modalities.validate_inline_image_async", validate
+    )
+    provider = CapturingProvider(modalities=["image"])
+    image = {
+        "type": "image_url",
+        "image_url": {"url": "data:image/png;base64," + PNG_DATA},
+    }
+    provider_request.contexts = [{"role": "user", "content": [image]}]
+    await runner.reset(
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=MockToolExecutor,
+        agent_hooks=mock_hooks,
+    )
+
+    step = asyncio.create_task(collect_events(runner.step()))
+    await asyncio.wait_for(started.wait(), timeout=1)
+    runner.request_stop()
+    events = await asyncio.wait_for(step, timeout=1)
+
+    assert queued.cancelled()
+    assert runner.was_aborted() and runner.done()
+    assert not provider.received_contexts
+    assert not any(event.type == "request.started" for event in events)
+
+
+@pytest.mark.asyncio
 async def test_stop_interrupts_pending_subagent_handoff(mock_hooks, monkeypatch):
     monkeypatch.setattr(
         "astrbot.core.astr_agent_runtime.tool_executor.AstrAgentContext",
