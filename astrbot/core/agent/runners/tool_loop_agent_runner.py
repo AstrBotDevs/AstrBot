@@ -1761,9 +1761,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 async for resp in responses:
                     yield resp
 
-    @staticmethod
     async def _validate_tool_images(
-        item: CallToolResult, tool_name: str
+        self, item: CallToolResult, tool_name: str
     ) -> CallToolResult:
         """Validate before emitting progress, caching or persisting tool output."""
         blocks = list(item.content)
@@ -1778,7 +1777,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 payload = block.resource.blob
             else:
                 continue
-            image = await validate_inline_image_async(payload)
+            image = await self._await_or_stop(validate_inline_image_async(payload))
+            # A completed validation can also return None for an invalid image.
+            if self._is_stop_requested():
+                raise _ToolExecutionInterrupted
             if image is None:
                 logger.warning(
                     "Skipped invalid tool image (tool=%s, part=%d)",
@@ -2245,14 +2247,19 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         )
                         if cached_images:
                             image_parts: list[ContentPart] = []
-                            remaining_image_bytes -= (
-                                await self.append_tool_result_images(
+                            appended = await self._await_or_stop(
+                                self.append_tool_result_images(
                                     cached_images,
                                     content=image_parts,
                                     tool_result_index=len(tool_call_result_blocks),
                                     max_bytes=remaining_image_bytes,
                                 )
                             )
+                            if appended is None:
+                                # The tool is suspended at its yield until we close it.
+                                await self._close_executor(executor)
+                                raise _ToolExecutionInterrupted
+                            remaining_image_bytes -= appended
                             yield _HandleFunctionToolsResult.from_image_parts(
                                 image_parts
                             )

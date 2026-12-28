@@ -1776,6 +1776,61 @@ async def test_stop_cancels_queued_history_image_validation(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["validation", "preview"])
+async def test_stop_interrupts_tool_image_processing(
+    runner, mock_provider, provider_request, mock_hooks, monkeypatch, tmp_path, stage
+):
+    """Stopping after a tool yields must cancel pending image work and close the tool."""
+    from mcp.types import CallToolResult, ImageContent
+
+    from astrbot.core.agent.tool_image_cache import tool_image_cache
+
+    started = asyncio.Event()
+    queued = asyncio.get_running_loop().create_future()
+    closed = asyncio.Event()
+
+    async def block(*args, **kwargs):
+        started.set()
+        return await queued
+
+    async def execute(**kwargs):
+        try:
+            yield CallToolResult(
+                content=[ImageContent(type="image", data=PNG_DATA, mimeType="image/png")]
+            )
+        finally:
+            closed.set()
+
+    monkeypatch.setattr(tool_image_cache, "_cache_dir", str(tmp_path))
+    monkeypatch.setattr(
+        "astrbot.core.agent.runners.tool_loop_agent_runner.validate_inline_image_async"
+        if stage == "validation"
+        else "astrbot.core.utils.media_utils.prepare_model_image",
+        block,
+    )
+    await runner.reset(
+        provider=mock_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=SimpleNamespace(execute=execute),
+        agent_hooks=mock_hooks,
+    )
+    step = asyncio.create_task(collect_events(runner.step_until_done(3)))
+    await asyncio.wait_for(started.wait(), timeout=2)
+    runner.request_stop()
+    events = await asyncio.wait_for(step, timeout=2)
+
+    assert queued.cancelled() and closed.is_set()
+    assert runner.was_aborted() and runner.done()
+    assert mock_provider.call_count == 1
+    assert [e.status for e in events if e.type == "tool.finished"] == ["cancelled"]
+    if stage == "validation":
+        assert not any(e.type == "tool.progress" for e in events)
+        assert not list(tmp_path.iterdir())
+    assert PNG_DATA not in str(runner.run_context.messages)
+
+
+@pytest.mark.asyncio
 async def test_stop_interrupts_pending_subagent_handoff(mock_hooks, monkeypatch):
     monkeypatch.setattr(
         "astrbot.core.astr_agent_runtime.tool_executor.AstrAgentContext",
