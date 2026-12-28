@@ -13,6 +13,7 @@ from astrbot.core.astr_agent_runtime.tools.computer_tools.shell import (
     LocalExecuteShellTool,
     ShellSessionTool,
 )
+from astrbot.core.config.default import DEFAULT_SHELL_BLOCKLIST
 from astrbot.core.provider import func_tool_manager as ftm
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
 
@@ -160,6 +161,8 @@ async def test_local_execute_shell_manages_running_and_closed_results(
         creator_id="admin-user",
         creator_is_admin=True,
         sandboxed=True,
+        command_mode="blocklist",
+        commands=tuple(DEFAULT_SHELL_BLOCKLIST),
         permission_check=ANY,
         allow_network=allow_network,
         filesystem_scope="workspace",
@@ -356,6 +359,8 @@ async def test_local_member_shell_uses_sandbox_backend(
         timeout=300,
         yield_time_ms=250,
         sandboxed=True,
+        command_mode="blocklist",
+        commands=tuple(DEFAULT_SHELL_BLOCKLIST),
         permission_check=ANY,
         allow_network=False,
         filesystem_scope="workspace",

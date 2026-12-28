@@ -151,6 +151,16 @@ class TestLocalShellComponent:
         assert "Blocked unsafe shell command" in str(exc_info.value)
 
     @pytest.mark.asyncio
+    async def test_exec_respects_explicit_command_lists(self):
+        shell = LocalShellComponent()
+        with pytest.raises(PermissionError):
+            await shell.exec("echo example", commands=("EXAMPLE",))
+        result = await shell.exec("echo example", commands=())
+        assert result["stdout"].strip() == "example"
+        with pytest.raises(PermissionError):
+            await shell.exec("echo example", command_mode="allowlist", commands=())
+
+    @pytest.mark.asyncio
     async def test_exec_with_timeout(self):
         """Test command with timeout."""
         shell = LocalShellComponent()

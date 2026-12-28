@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from astrbot.core import logger
+from astrbot.core.agent.events import AgentSessionRef
+from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.agent_input import CollectedInput
 from astrbot.core.astr_agent_runtime.context import (
@@ -11,7 +13,6 @@ from astrbot.core.astr_agent_runtime.context import (
 )
 from astrbot.core.astr_agent_runtime.history import ConversationHistoryObserver
 from astrbot.core.astr_agent_runtime.main_agent.providers import decoded_blocked
-from astrbot.core.astr_agent_runtime.runner import AgentRunner
 from astrbot.core.astr_agent_runtime.tools.cron_tools import FutureTaskTool
 from astrbot.core.astr_agent_runtime.tools.message_tools import (
     GetGroupMessageHistoryTool,
@@ -44,7 +45,8 @@ from .config import MainAgentBuildConfig
 
 if TYPE_CHECKING:
     from astrbot.core.agent.conversation_events import ConversationEventWriter
-    from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
+    from astrbot.core.agent_chat import ActiveChat
+    from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
     from astrbot.core.db.conversation import ConversationSnapshot
 
 TOOL_CALL_PROMPT_SKILLS_LIKE_MODE = (
@@ -78,7 +80,7 @@ LIVE_MODE_SYSTEM_PROMPT = (
 class MainAgentBuildResult:
     """An initialized main agent together with its prepared request and provider."""
 
-    agent_runner: AgentRunner
+    agent_runner: ToolLoopAgentRunner[None]
     provider_request: ProviderRequest
     provider: Provider
     conversation_events: "ConversationEventWriter | None" = None
@@ -94,7 +96,8 @@ async def build_main_agent(
     collected_input: CollectedInput | None = None,
     plugin_tools: ToolSet | None = None,
     plugin_skills: list[SkillInfo] | None = None,
-    runtime: "AstrAgentRuntime | None" = None,
+    subagents: "SubAgentService | None" = None,
+    chat: "ActiveChat | None" = None,
     conversation_snapshot: "ConversationSnapshot | None" = None,
 ) -> MainAgentBuildResult | None:
     """Build a main agent through the same ordered stages for every trigger.
@@ -108,7 +111,8 @@ async def build_main_agent(
         collected_input: Core-collected input and temporary media ownership.
         plugin_tools: Core-authorized plugin tools, or None for legacy lookup.
         plugin_skills: Core-authorized plugin skills, or None for legacy lookup.
-        runtime: Native session owner supplying internal agent services.
+        subagents: Host service for delegated work, if available.
+        chat: Core-owned policy for callbacks made on behalf of this turn.
         conversation_snapshot: Committed history already loaded by the session.
 
     Returns:
@@ -160,7 +164,13 @@ async def build_main_agent(
         event=event,
         plugin_tools=plugin_tools,
         plugin_skills=plugin_skills,
-        _runtime=runtime,
+        _subagents=subagents,
+        permissions=chat.turn.input.permissions if chat else None,
+        agent_session=AgentSessionRef("astrbot", chat.turn.session.id)
+        if chat
+        else None,
+        send_to_user=chat.send_to_user if chat else True,
+        _output_chat=chat,
     )
     await computer_use.apply_computer_use(req, plugin_context, config, agent_context)
 
@@ -180,7 +190,9 @@ async def build_main_agent(
         for tool_type in runtime_tool_types:
             req.func_tool.add_tool(tool_type())
 
-    if not await subagent.apply_subagents(req, plugin_context, event, runtime=runtime):
+    if not await subagent.apply_subagents(
+        req, plugin_context, event, service=subagents
+    ):
         return None
 
     # Final instructions describe the assembled capabilities and output mode.
@@ -251,7 +263,7 @@ async def build_main_agent(
             supports_image=providers.supports_modality(provider, "image"),
         )
 
-    from astrbot.core.astr_agent_runtime.execution import create_native_runner
+    from .runner import create_native_runner
 
     agent_runner = await create_native_runner(
         plugin_context,

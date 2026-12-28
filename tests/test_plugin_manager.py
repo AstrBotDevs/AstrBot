@@ -303,8 +303,10 @@ def _clear_star_runtime_state():
 
 
 def _build_load_mock(events):
-    async def mock_load(specified_dir_name=None, ignore_version_check=False):
-        del ignore_version_check
+    async def mock_load(
+        specified_dir_name=None, ignore_version_check=False, *, specified_reserved=None
+    ):
+        del ignore_version_check, specified_reserved
         events.append(("load", specified_dir_name or TEST_PLUGIN_DIR))
         return True, ""
 
@@ -1727,6 +1729,120 @@ class Main(Star):
     finally:
         _clear_module_cache()
         _clear_star_runtime_state()
+
+
+@pytest.fixture
+def discovery_plugins(plugin_manager_pm, resource_preferences, monkeypatch, tmp_path):
+    """Isolate both plugin roots and let tests change access between scans."""
+    pm = plugin_manager_pm
+    pm.reserved_plugin_path = str(tmp_path / "reserved")
+    monkeypatch.syspath_prepend(tmp_path / "astrbot_root")
+    errors: dict[Path, type[OSError]] = {}
+
+    def check_access(method):
+        def checked(path, *args, **kwargs):
+            if path in errors:
+                # Discovery must identify the failing path even if the OS omits it.
+                raise errors[path]("Access denied")
+            return method(path, *args, **kwargs)
+
+        return checked
+
+    monkeypatch.setattr(Path, "stat", check_access(Path.stat))
+    monkeypatch.setattr(Path, "lstat", check_access(Path.lstat))
+    monkeypatch.setattr(Path, "iterdir", check_access(Path.iterdir))
+    _clear_star_runtime_state()
+    yield pm, Path(pm.plugin_store_path), errors
+    _clear_module_cache()
+    _clear_star_runtime_state()
+
+
+@pytest.mark.asyncio
+async def test_rescan_expires_only_stale_plugin_discovery_failures(discovery_plugins):
+    pm, store, errors = discovery_plugins
+    builtin = Path(pm.reserved_plugin_path) / "builtin"
+    for directory in (store / "first", store / "second", builtin):
+        directory.mkdir(parents=True)
+        errors[directory / f"{directory.name}.py"] = PermissionError
+    pm.failed_plugin_dict["unrelated"] = {"error": "Import failed"}
+    assert not (await pm.load())[0]
+    assert set(pm.failed_plugin_dict) == {"first", "second", "builtin", "unrelated"}
+    assert (
+        str(store / "second" / "second.py") in pm.failed_plugin_dict["second"]["error"]
+    )
+
+    errors.clear()
+    success, error = await pm.reload_failed_plugin("first")
+    assert not success and "first" in error and "PermissionError" not in error
+    assert set(pm.failed_plugin_dict) == {"second", "builtin", "unrelated"}
+
+    # Losing access to the root or a single directory must preserve only known failures.
+    errors[store / "first"] = PermissionError
+    for path in (store, store / "second"):
+        errors[path] = PermissionError
+        success, error = await pm.load()
+        assert not success and str(path) in error
+        assert set(pm.failed_plugin_dict) == {"second", "unrelated"}
+        success, error = await pm.reload_failed_plugin("second")
+        assert not success and "PermissionError" in error
+        assert "second" in pm.failed_plugin_dict
+        if path == store / "second":
+            with pytest.raises(Exception, match="Access denied"):
+                await pm.uninstall_failed_plugin("second")
+            assert "second" in pm.failed_plugin_dict
+        del errors[path]
+
+    errors.clear()
+    assert await pm.load() == (True, None)
+    assert pm.failed_plugin_dict == {"unrelated": {"error": "Import failed"}}
+    assert "PermissionError" not in pm.failed_plugin_info
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reserved", [False, True])
+async def test_plugin_discovery_failure_is_isolated_and_retryable(
+    discovery_plugins, resource_preferences, reserved
+):
+    pm, store, errors = discovery_plugins
+    (store / "empty").mkdir()
+    (store / "notes.txt").touch()
+    errors[store / "notes.txt"] = OSError
+    healthy = store / TEST_PLUGIN_DIR
+    blocked = store / "broken_plugin"
+    target = "data.plugins.broken_plugin.main"
+    if reserved:
+        # Retrying a built-in must leave the same-named user plugin untouched.
+        blocked = Path(pm.reserved_plugin_path) / healthy.name
+        target = f"astrbot.builtin_stars.{blocked.name}.main"
+        await resource_preferences.global_put("inactivated_plugins", [target])
+    for directory, entry, name in (
+        (healthy, healthy.name, healthy.name),
+        (blocked, "main", "broken_plugin"),
+    ):
+        directory.mkdir(parents=True)
+        (directory / "metadata.yaml").write_text(
+            f'name: {name}\nauthor: Test\nversion: "1.0.0"\ndesc: Retry test\n',
+            encoding="utf-8",
+        )
+        (directory / f"{entry}.py").write_text(
+            "from astrbot.api.star import Star\nclass Main(Star): pass\n",
+            encoding="utf-8",
+        )
+    errors[blocked / "main.py"] = PermissionError
+    success, error = await pm.load()
+    assert not success and "PermissionError" in error
+    assert set(pm.failed_plugin_dict) == {blocked.name}
+    user_path = f"data.plugins.{healthy.name}.{healthy.name}"
+    user = star_manager_module.star_map[user_path]
+    assert not (await pm.reload_failed_plugin(blocked.name))[0]
+    message = pm.failed_plugin_dict[blocked.name]["error"]
+    assert "PermissionError" in message and str(blocked / "main.py") in message
+
+    errors.clear()
+    assert await pm.reload_failed_plugin(blocked.name) == (True, None)
+    assert star_manager_module.star_map[user_path] is user
+    assert star_manager_module.star_map[target].reserved is reserved
+    assert not pm.failed_plugin_dict
 
 
 @pytest.mark.asyncio
@@ -3363,6 +3479,16 @@ async def test_uninstall_plugin_handles_disabled_plugin_with_plugin_id(
 
     assert len(cleanup_calls) == 1
     assert cleanup_calls[0]["plugin_id"] == "mock_author/mock_name"
+
+
+@pytest.mark.asyncio
+async def test_uninstall_failed_plugin_rejects_nested_path(plugin_manager_pm):
+    pm = plugin_manager_pm
+    name = "other_plugin/nested"
+    pm.failed_plugin_dict[name] = {"error": "Import failed"}
+    with pytest.raises(ValueError):
+        await pm.uninstall_failed_plugin(name)
+    assert name in pm.failed_plugin_dict
 
 
 @pytest.mark.asyncio
