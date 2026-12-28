@@ -94,11 +94,12 @@ def _build_restart_argv(executable: str) -> list[str]:
     Returns:
         Argument vector for the replacement process.
     """
+    args = [arg for arg in sys.argv[1:] if arg != "--reset-password"]
     if os.environ.get("ASTRBOT_CLI") == "1":
-        return [executable, "-m", "astrbot.cli.__main__", *sys.argv[1:]]
+        return [executable, "-m", "astrbot.cli.__main__", *args]
     if getattr(sys, "frozen", False):
         return [executable, *_build_frozen_restart_args()]
-    return [executable, *sys.argv]
+    return [executable, sys.argv[0], *args]
 
 
 def _exec_restart(executable: str, argv: list[str]) -> None:

@@ -30,7 +30,7 @@
     "userMessage": "ユーザーメッセージ",
     "assistantMessage": "AI の応答",
     "capabilities": "ペルソナの能力",
-    "capabilitiesHelp": "ソースごとに、このペルソナで利用できるツールとスキルを選択します。歯車ボタンをクリックすると、個別の能力を選択できます。",
+    "capabilitiesHelp": "一部のツールやスキルを選択すると、ソースごとに設定できます。歯車ボタンを押すと、そのソースの項目を個別に選択できます。",
     "tools": "ツール / MCP ツールの選択",
     "toolsHelp": "このペルソナで利用できる外部ツールを選択します。外部ツールを使用すると、AI は検索、計算、情報取得などを通じて外部環境とやり取りできます。",
     "toolsSelection": "ツール選択の操作",
@@ -68,6 +68,21 @@
     "edit": {
       "title": "ペルソナを編集"
     }
+  },
+  "importDialog": {
+    "title": "ペルソナインポート形式の説明",
+    "description": "ペルソナ JSON ファイルをインポートします（AstrBot からエクスポートしたファイル、または以下のフィールドで手動作成した有効な JSON に対応）：",
+    "fieldColumn": "フィールド",
+    "requiredColumn": "必須",
+    "notesColumn": "説明",
+    "required": "はい",
+    "optional": "いいえ",
+    "systemPromptNote": "システムプロンプト。存在しない場合はインポートに失敗します。",
+    "personaIdNote": "ペルソナ ID。省略時は imported_persona になります。既に存在する場合は _imported サフィックスが付与され、さらに衝突する場合は _imported_1、_imported_2 などが付与されます。",
+    "beginDialogsNote": "プリセット会話のリスト。省略時は空の配列になります。要素数は偶数である必要があり、user / assistant の順で交互に適用されます。",
+    "exampleTitle": "例：",
+    "toolsSkillsWarning": "ツール（tools）、スキル（skills）、カスタムエラー返信（custom_error_message）はインポートされません。インポート後、このペルソナはデフォルトで有効なすべてのツールとスキルを使用します。制限やカスタム設定が必要な場合はインポート後に手動で設定してください。",
+    "chooseFile": "ファイルを選択"
   },
   "empty": {
     "title": "ペルソナが設定されていません",

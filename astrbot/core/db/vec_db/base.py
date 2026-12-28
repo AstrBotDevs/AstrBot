@@ -4,13 +4,19 @@ from dataclasses import dataclass
 
 @dataclass
 class Result:
+    """A ranked vector hit.
+
+    For knowledge-base retrieval, data contains the chunk ID in `doc_id`, its
+    `text`, and JSON-encoded `metadata` with kb_id, kb_doc_id and chunk_index.
+    """
+
     similarity: float
     data: dict
 
 
 class BaseVecDB:
     async def initialize(self) -> None:
-        """初始化向量数据库"""
+        """Initialize the vector database."""
 
     @abc.abstractmethod
     async def insert(
@@ -19,7 +25,16 @@ class BaseVecDB:
         metadata: dict | None = None,
         id: str | None = None,
     ) -> int:
-        """插入一条文本和其对应向量，自动生成 ID 并保持一致性。"""
+        """Store a document and its embedding under the same internal ID.
+
+        Args:
+            content: Document text to store and embed.
+            metadata: Optional attributes for filtering search results.
+            id: External document ID. The backend generates one if omitted.
+
+        Returns:
+            The internal document ID.
+        """
         ...
 
     @abc.abstractmethod
@@ -33,13 +48,22 @@ class BaseVecDB:
         max_retries: int = 3,
         progress_callback=None,
         embedding_contents: list[str] | None = None,
-    ) -> int:
-        """批量插入文本和其对应向量，自动生成 ID 并保持一致性。
+    ) -> list[int]:
+        """Store a batch of documents and their corresponding embeddings.
 
         Args:
-            progress_callback: 进度回调函数，接收参数 (current, total)
+            contents: Document texts in input order.
+            metadatas: Optional metadata for each document, in the same order.
+            ids: External document IDs. The backend generates them if omitted.
+            batch_size: Number of texts per embedding request.
+            tasks_limit: Maximum number of concurrent embedding requests.
+            max_retries: Maximum number of attempts per batch.
+            progress_callback: Async callback receiving the completed and total
+                text counts after each successful batch.
             embedding_contents: Optional enriched texts used only for embeddings.
 
+        Returns:
+            Internal document IDs in input order, or an empty list for an empty batch.
         """
         ...
 
@@ -52,22 +76,29 @@ class BaseVecDB:
         rerank: bool = False,
         metadata_filters: dict | None = None,
     ) -> list[Result]:
-        """搜索最相似的文档。
+        """Retrieve similar documents.
+
         Args:
-            query (str): 查询文本
-            top_k (int): 返回的最相似文档的数量
+            query: Text to search for.
+            top_k: Maximum number of results to return.
+            fetch_k: Number of candidates to fetch before filtering.
+            rerank: Whether to rerank matches when a reranker is available.
+            metadata_filters: Metadata constraints on matching documents.
+
         Returns:
-            List[Result]: 查询结果
+            Matching documents in ranked order.
         """
         ...
 
     @abc.abstractmethod
     async def delete(self, doc_id: str) -> bool:
-        """删除指定文档。
+        """Delete a document by its external ID.
+
         Args:
-            doc_id (str): 要删除的文档 ID
+            doc_id: External document ID.
+
         Returns:
-            bool: 删除是否成功
+            True if the document was deleted, or False if it did not exist.
         """
         ...
 

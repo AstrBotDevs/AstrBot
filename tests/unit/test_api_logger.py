@@ -301,3 +301,28 @@ def test_plugin_log_level_write_failure_preserves_previous_state(
     assert json.loads(config_path.read_text(encoding="utf-8")) == previous_overrides
     assert LogManager._plugin_level_overrides is previous_overrides
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_log_queue_handler_handles_record_with_trace_id_without_span_id() -> None:
+    """Ensure LogQueueHandler does not fail when trace_id is set without span_id."""
+    broker = LogBroker()
+    handler = LogQueueHandler(broker)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+
+    record = logging.LogRecord(
+        name="astrbot.test",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg="Record with trace_id only",
+        args=(),
+        exc_info=None,
+    )
+    record.trace_id = "1234567890abcdef1234567890abcdef"
+
+    handler.emit(record)
+
+    entry = broker.log_cache[-1]
+    assert entry["trace_id"] == "1234567890abcdef1234567890abcdef"
+    assert entry["span_id"] is None
+    assert entry["trace_flags"] == 1

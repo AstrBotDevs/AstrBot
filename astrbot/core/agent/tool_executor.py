@@ -8,9 +8,8 @@ from .tool import FunctionTool
 
 
 class BaseFunctionToolExecutor(Generic[TContext]):
-    @classmethod
-    async def execute(
-        cls,
+    def execute(
+        self,
         tool: FunctionTool,
         run_context: ContextWrapper[TContext],
         **tool_args,
