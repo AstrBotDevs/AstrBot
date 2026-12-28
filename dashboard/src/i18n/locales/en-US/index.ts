@@ -1,7 +1,6 @@
 // Assembled translations for en-US (lazy-loaded per locale)
 import enUSCommon from './core/common.json';
 import enUSActions from './core/actions.json';
-import enUSStatus from './core/status.json';
 import enUSNavigation from './core/navigation.json';
 import enUSHeader from './core/header.json';
 import enUSShared from './core/shared.json';
@@ -18,13 +17,8 @@ import enUSTrace from './features/trace.json';
 import enUSAbout from './features/about.json';
 import enUSSettings from './features/settings.json';
 import enUSAuth from './features/auth.json';
-import enUSChart from './features/chart.json';
-import enUSDashboard from './features/dashboard.json';
 import enUSCron from './features/cron.json';
 import enUSStats from './features/stats.json';
-import enUSAlkaidIndex from './features/alkaid/index.json';
-import enUSAlkaidKnowledgeBase from './features/alkaid/knowledge-base.json';
-import enUSAlkaidMemory from './features/alkaid/memory.json';
 import enUSKnowledgeBaseIndex from './features/knowledge-base/index.json';
 import enUSKnowledgeBaseDetail from './features/knowledge-base/detail.json';
 import enUSKnowledgeBaseDocument from './features/knowledge-base/document.json';
@@ -32,15 +26,12 @@ import enUSPersona from './features/persona.json';
 import enUSCommand from './features/command.json';
 import enUSSubagent from './features/subagent.json';
 import enUSWelcome from './features/welcome.json';
-import enUSErrors from './messages/errors.json';
-import enUSSuccess from './messages/success.json';
 import enUSValidation from './messages/validation.json';
 
 export default {
     core: {
       common: enUSCommon,
       actions: enUSActions,
-      status: enUSStatus,
       navigation: enUSNavigation,
       header: enUSHeader,
       shared: enUSShared
@@ -59,15 +50,8 @@ export default {
       about: enUSAbout,
       settings: enUSSettings,
       auth: enUSAuth,
-      chart: enUSChart,
-      dashboard: enUSDashboard,
       cron: enUSCron,
       stats: enUSStats,
-      alkaid: {
-        index: enUSAlkaidIndex,
-        'knowledge-base': enUSAlkaidKnowledgeBase,
-        memory: enUSAlkaidMemory
-      },
       'knowledge-base': {
         index: enUSKnowledgeBaseIndex,
         detail: enUSKnowledgeBaseDetail,
@@ -79,8 +63,6 @@ export default {
       welcome: enUSWelcome
     },
     messages: {
-      errors: enUSErrors,
-      success: enUSSuccess,
       validation: enUSValidation
     }
   };

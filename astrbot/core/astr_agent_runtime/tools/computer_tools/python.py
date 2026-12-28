@@ -18,6 +18,7 @@ from astrbot.core.message.message_event_result import MessageChain
 
 from .fs import _read_allowed_roots, _write_allowed_roots
 from .util import (
+    LOCAL_NETWORK_POLICY_NOTICE,
     check_admin_permission,
     check_local_execution_permission,
     workspace_root_for_context,
@@ -183,7 +184,11 @@ class LocalPythonTool(FunctionTool):
             if sandboxed and local_policy.filesystem_scope == "workspace":
                 umo = context.context.event.unified_msg_origin
                 sandbox_roots = {
-                    "readable_roots": _read_allowed_roots(umo, current_workspace_root),
+                    "readable_roots": _read_allowed_roots(
+                        umo,
+                        current_workspace_root,
+                        getattr(context.context, "plugin_skills", None),
+                    ),
                     "writable_roots": _write_allowed_roots(
                         umo,
                         current_workspace_root,
@@ -201,6 +206,19 @@ class LocalPythonTool(FunctionTool):
                 filesystem_scope=local_policy.filesystem_scope,
                 **sandbox_roots,
             )
-            return await handle_result(result, context.context)
+            response = await handle_result(result, context.context)
+            if not local_policy.allow_network and result.get("data", {}).get("error"):
+                response.content.insert(
+                    0,
+                    mcp.types.TextContent(
+                        type="text", text=LOCAL_NETWORK_POLICY_NOTICE
+                    ),
+                )
+            return response
         except Exception as e:
-            return f"Error executing code: {str(e)}"
+            suffix = (
+                f"\n{LOCAL_NETWORK_POLICY_NOTICE}"
+                if not local_policy.allow_network
+                else ""
+            )
+            return f"Error executing code: {str(e)}{suffix}"

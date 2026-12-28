@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Empty, Full, Queue
 from typing import Any
@@ -26,6 +26,43 @@ MAX_WAL_BYTES = 4 * 1024 * 1024
 MAX_FRAME_BYTES = 2 * 1024 * 1024
 
 
+@dataclass(frozen=True, slots=True)
+class TraceConfig:
+    """Recording and storage settings for local trace history."""
+
+    enabled: bool = False
+    db_path: Path = Path("logs/traces.db")
+    max_mb: int = 80
+    retention_days: int = 7
+
+    @classmethod
+    def from_config(cls, config: Mapping[str, object]) -> TraceConfig:
+        """Read only trace settings from the host configuration.
+
+        Args:
+            config: Application settings at startup or during offline access.
+
+        Returns:
+            A snapshot with defaults for missing or invalid settings.
+        """
+        defaults = cls()
+        path = config.get("trace_db_path")
+        max_mb = config.get("trace_db_max_mb")
+        days = config.get("trace_retention_days")
+        return cls(
+            enabled=bool(config.get("trace_enable", False)),
+            db_path=Path(path)
+            if isinstance(path, (str, Path)) and path
+            else defaults.db_path,
+            max_mb=max_mb
+            if isinstance(max_mb, int) and not isinstance(max_mb, bool) and max_mb > 0
+            else defaults.max_mb,
+            retention_days=days
+            if isinstance(days, int) and not isinstance(days, bool) and days > 0
+            else defaults.retention_days,
+        )
+
+
 @dataclass
 class _HistoryCleanup:
     future: Future
@@ -35,8 +72,8 @@ class _HistoryCleanup:
 class TraceStore:
     """Store span updates and events using one bounded background writer."""
 
-    def __init__(self, path: Path, config: Mapping[str, Any]) -> None:
-        self.path = path
+    def __init__(self, config: TraceConfig) -> None:
+        self.path = (Path(get_astrbot_data_path()) / config.db_path).resolve()
         self.config = config
         self.queue: Queue = Queue()
         self._lock = threading.Lock()
@@ -198,21 +235,9 @@ class TraceStore:
             force: Whether to free additional space after a full-disk error.
         """
         self._interrupt_inactive(connection)
-        max_mb = self.config.get("trace_db_max_mb", 80)
-        max_mb = (
-            max(32, max_mb)
-            if isinstance(max_mb, int) and not isinstance(max_mb, bool) and max_mb > 0
-            else 80
-        )
-        days = self.config.get("trace_retention_days", 7)
-        days = (
-            days
-            if isinstance(days, int) and not isinstance(days, bool) and days > 0
-            else 7
-        )
         connection.execute(
             "DELETE FROM traces WHERE state != 'running' AND updated_ns < ?",
-            (time.time_ns() - days * 86400 * 10**9,),
+            (time.time_ns() - self.config.retention_days * 86400 * 10**9,),
         )
         logical = sum(
             connection.execute(
@@ -222,7 +247,7 @@ class TraceStore:
         )
         physical = connection.execute("PRAGMA page_count").fetchone()[0] * 4096
         free = connection.execute("PRAGMA freelist_count").fetchone()[0] * 4096
-        budget = max_mb * 1024 * 1024
+        budget = max(32, self.config.max_mb) * 1024 * 1024
         if force or logical > budget * 0.75 or physical - free > budget * 0.85:
             target = max(0, logical - max(budget // 4, logical - int(budget * 0.6)))
             while logical > target:
@@ -679,13 +704,48 @@ class TraceStore:
 
 _store: TraceStore | None = None
 _store_lock = threading.Lock()
+_trace_config: TraceConfig | None = None
 
 
-def get_trace_store(config: Mapping[str, Any] | None = None) -> TraceStore:
+def configure_tracing(config: TraceConfig) -> None:
+    """Bind trace settings while keeping the SQLite writer lazy.
+
+    Args:
+        config: Startup settings for this application run.
+    """
+    global _trace_config
+    with _store_lock:
+        _trace_config = config
+
+
+def set_trace_enabled(enabled: bool) -> None:
+    """Start or pause recording without disturbing in-flight traces.
+
+    Args:
+        enabled: Whether to record new traces.
+    """
+    global _trace_config
+    with _store_lock:
+        if _trace_config is not None:
+            _trace_config = replace(_trace_config, enabled=enabled)
+
+
+def get_trace_config() -> TraceConfig | None:
+    """Return the running application's trace settings, if bound."""
+    return _trace_config
+
+
+def is_trace_enabled() -> bool:
+    """Return whether the running application is recording new traces."""
+    config = _trace_config
+    return config is not None and config.enabled
+
+
+def get_trace_store(config: TraceConfig | None = None) -> TraceStore:
     """Get the process-wide dedicated writer.
 
     Args:
-        config: Global configuration, or None to resolve it lazily.
+        config: Fallback settings for offline history access.
 
     Returns:
         The local trace store.
@@ -693,19 +753,17 @@ def get_trace_store(config: Mapping[str, Any] | None = None) -> TraceStore:
     global _store
     with _store_lock:
         if _store is None:
-            if config is None:
-                from astrbot.core import astrbot_config
-
-                config = astrbot_config
-            path = Path(config.get("trace_db_path") or "logs/traces.db")
-            if not path.is_absolute():
-                path = Path(get_astrbot_data_path()) / path
-            _store = TraceStore(path.resolve(), config)
+            _store = TraceStore(_trace_config or config or TraceConfig())
             atexit.register(_store.close)
         return _store
 
 
 def close_trace_store() -> None:
-    """Flush an initialized trace store without creating a new one."""
-    if _store is not None:
-        _store.close()
+    """Unbind trace settings and drain the writer if it was started."""
+    global _store, _trace_config
+    with _store_lock:
+        _trace_config = None
+        if _store is not None:
+            _store.close()
+            atexit.unregister(_store.close)
+            _store = None
