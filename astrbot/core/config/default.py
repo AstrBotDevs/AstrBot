@@ -10,6 +10,24 @@ from .agent import get_runtime_config_default
 
 PLUGIN_DEFAULT_REGISTRY_URL = "https://cloud.astrbot.app/api/v1/market/plugins.json"
 
+# Preserve the original spacing for built-in patterns while showing editable labels.
+_LOCAL_SHELL_PATTERNS = (
+    " rm -rf ",
+    " rm -fr ",
+    " rm -r ",
+    " mkfs",
+    " dd if=",
+    " shutdown",
+    " reboot",
+    " poweroff",
+    " halt",
+    " sudo ",
+    ":(){:|:&};:",
+    " kill -9 ",
+    " killall ",
+)
+DEFAULT_SHELL_BLOCKLIST = {item.strip(): item for item in _LOCAL_SHELL_PATTERNS}
+
 
 def get_local_permission_defaults(system: str | None = None) -> dict:
     """Return fresh Local permission defaults shared by all operating systems.
@@ -18,18 +36,24 @@ def get_local_permission_defaults(system: str | None = None) -> dict:
         system: Retained for callers supplying an operating system name.
 
     Returns:
-        Workspace files without execution for members and unrestricted local
-        execution for administrators. Neither policy requires process isolation.
+        Workspace files for members and host execution for administrators.
+        Both roles use the same initial Shell blocklist.
     """
     return {
         "member": {
             "allow_execution": False,
             "allow_network": False,
+            "shell_command_mode": "blocklist",
+            "shell_command_blocklist": list(DEFAULT_SHELL_BLOCKLIST),
+            "shell_command_allowlist": [],
             "filesystem_scope": "workspace",
         },
         "admin": {
             "allow_execution": True,
             "allow_network": True,
+            "shell_command_mode": "blocklist",
+            "shell_command_blocklist": list(DEFAULT_SHELL_BLOCKLIST),
+            "shell_command_allowlist": [],
             "filesystem_scope": "host",
         },
     }
@@ -4048,30 +4072,27 @@ CONFIG_METADATA_3 = {
                         "description": "本地权限策略",
                         "type": "object",
                         "_special": "local_permission_matrix",
+                        "default_shell_blocklist": list(DEFAULT_SHELL_BLOCKLIST),
                         "full_width": True,
                         "items": {
-                            "member": {
+                            role: {
                                 "type": "object",
                                 "items": {
                                     "allow_execution": {"type": "bool"},
                                     "allow_network": {"type": "bool"},
+                                    "shell_command_mode": {
+                                        "type": "string",
+                                        "options": ["blocklist", "allowlist", "none"],
+                                    },
+                                    "shell_command_blocklist": {"type": "list"},
+                                    "shell_command_allowlist": {"type": "list"},
                                     "filesystem_scope": {
                                         "type": "string",
                                         "options": ["none", "workspace", "host"],
                                     },
                                 },
-                            },
-                            "admin": {
-                                "type": "object",
-                                "items": {
-                                    "allow_execution": {"type": "bool"},
-                                    "allow_network": {"type": "bool"},
-                                    "filesystem_scope": {
-                                        "type": "string",
-                                        "options": ["none", "workspace", "host"],
-                                    },
-                                },
-                            },
+                            }
+                            for role in ("member", "admin")
                         },
                         "condition": {
                             "provider_settings.computer_use_runtime": "local",

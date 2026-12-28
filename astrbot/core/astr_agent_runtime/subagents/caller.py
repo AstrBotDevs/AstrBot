@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from astrbot.core.agent.runtime import AgentInput, AgentPermissions
 
 if TYPE_CHECKING:
+    from astrbot.core.agent.input import InputComponent
     from astrbot.core.agent.tool import ToolSet
     from astrbot.core.astr_agent_runtime.context import AstrAgentContext
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
@@ -19,7 +20,7 @@ if TYPE_CHECKING:
 
 @dataclass
 class AgentCaller:
-    """Current owner, services, and permissions supplied to an agent runtime."""
+    """Host-side owner and services for a delegated input."""
 
     context: Context
     event: AstrMessageEvent
@@ -27,6 +28,30 @@ class AgentCaller:
     tools: ToolSet
     agent_context: AstrAgentContext
     limits: dict = field(default_factory=dict)
+
+    def build_input(
+        self,
+        content: list[InputComponent],
+        permissions: AgentPermissions | None = None,
+    ) -> AgentInput:
+        """Attach the authorized caller capabilities to portable turn content.
+
+        Args:
+            content: Explicit task, follow-up, or result message.
+            permissions: Captured task permissions, or None for the current caller.
+
+        Returns:
+            Runtime input without native caller or event references.
+        """
+        return AgentInput(
+            sender_id=self.event.get_sender_id(),
+            permissions=permissions
+            or self.agent_context.permissions
+            or AgentPermissions.from_event(self.event),
+            content=content,
+            tools=self.agent_context.plugin_tools,
+            skills=self.agent_context.plugin_skills,
+        )
 
     def owner_metadata(self) -> dict:
         """Snapshot only the information required for safe result wakeups.
@@ -44,11 +69,3 @@ class AgentCaller:
                 or AgentPermissions.from_event(self.event)
             ).is_admin,
         }
-
-
-@dataclass
-class DelegatedAgentInput(AgentInput):
-    """Delegated input with its owning main context and accepted sequence."""
-
-    caller: AgentCaller | None = None
-    sequence: int = 1

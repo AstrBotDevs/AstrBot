@@ -17,7 +17,6 @@ from astrbot.core.agent.message import Message, dump_messages
 from astrbot.core.agent.runners.base import AgentState
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.agent_wakeup import wake_main_agent
-from astrbot.core.astr_agent_runtime import execution as native_execution
 from astrbot.core.astr_agent_runtime import main_agent as ama
 from astrbot.core.astr_agent_runtime.main_agent import builder as builder_build
 from astrbot.core.astr_agent_runtime.main_agent import (
@@ -29,6 +28,7 @@ from astrbot.core.astr_agent_runtime.main_agent import (
 from astrbot.core.astr_agent_runtime.main_agent import persona as persona_build
 from astrbot.core.astr_agent_runtime.main_agent import providers as providers_build
 from astrbot.core.astr_agent_runtime.main_agent import request as request_build
+from astrbot.core.astr_agent_runtime.main_agent import runner as native_execution
 from astrbot.core.astr_agent_runtime.main_agent import web_search as web_search_build
 from astrbot.core.astr_agent_runtime.main_agent import workspace as workspace_build
 from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
@@ -1833,7 +1833,7 @@ class TestBuildMainAgent:
         assert runner.state is AgentState.IDLE
         assert runner.req is req
         assert runner.provider is mock_provider
-        assert runner.run_context.context.event is mock_event
+        assert runner.run_context.context is None
         assert [message.role for message in runner.run_context.messages] == [
             "system",
             "user",

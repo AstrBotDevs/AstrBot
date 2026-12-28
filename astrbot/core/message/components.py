@@ -32,6 +32,7 @@ from enum import Enum
 from pathlib import Path, PurePosixPath
 from threading import Lock
 from typing import Any, Literal, TypeAlias
+from urllib.parse import unquote, urlsplit
 
 from deprecated import deprecated
 
@@ -948,7 +949,9 @@ def _sanitize_file_component_name(name: str | None) -> str:
         return "file"
 
     normalized = str(name).replace("\\", "/")
-    basename = PurePosixPath(normalized).name.replace("\x00", "").strip()
+    basename = "".join(
+        c for c in PurePosixPath(normalized).name if ord(c) >= 0x20 and ord(c) != 0x7F
+    ).strip()
     for char in ':*?"<>|':
         basename = basename.replace(char, "_")
     if basename in {"", ".", ".."}:
@@ -967,6 +970,42 @@ class File(BaseMessageComponent):
     def __init__(self, name: str, file: str = "", url: str = "") -> None:
         """文件消息段。"""
         super().__init__(name=name, file_=file, url=url)
+
+    @staticmethod
+    def fromURL(url: str, name: str = "") -> "File":
+        """Construct a File component from an HTTP(S) URL.
+
+        Args:
+            url: Remote HTTP or HTTPS URL.
+            name: Optional filename; inferred from the URL path when omitted.
+
+        Returns:
+            A File component with a normalized HTTP(S) URL and display name.
+
+        Raises:
+            ValueError: If ``url`` is not a valid HTTP(S) URL with a hostname.
+        """
+        if not isinstance(url, str):
+            raise ValueError("not a valid url: expected an HTTP or HTTPS URL")
+        normalized_url = url.strip()
+        if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in normalized_url):
+            raise ValueError(
+                "not a valid url: file url must not contain whitespace or control characters"
+            )
+        try:
+            parsed = urlsplit(normalized_url)
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError(f"not a valid url: {exc}") from exc
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError(
+                "not a valid url: file url must be an http:// or https:// URL "
+                "with a valid hostname (use path for local or sandbox files)"
+            )
+        if not normalized_url.startswith(f"{parsed.scheme}://"):
+            normalized_url = f"{parsed.scheme}:{normalized_url.partition(':')[2]}"
+        resolved_name = name or _sanitize_file_component_name(unquote(parsed.path))
+        return File(name=resolved_name, url=normalized_url)
 
     @property
     def file(self) -> str:
