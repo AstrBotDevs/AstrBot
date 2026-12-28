@@ -2948,7 +2948,14 @@ class PluginManager:
             self._check_plugin_dependents(plugin)
 
             # 调用插件的终止方法
-            await self._terminate_plugin(plugin)
+            try:
+                await self._terminate_plugin(plugin)
+            except Exception as e:
+                logger.warning(traceback.format_exc())
+                logger.warning(
+                    f"Plugin {plugin_name} did not terminate cleanly: {e!s}. "
+                    "This may cause resource leaks.",
+                )
 
             inactivated_plugins = await sp.global_get("inactivated_plugins", [])
             if (

@@ -228,7 +228,10 @@ class RunnerSupervisor:
                         [root.name for root in self._members],
                         code,
                     )
-                    await asyncio.gather(*(s.disconnect() for s in active))
+                    await asyncio.gather(
+                        *(s.disconnect() for s in active),
+                        return_exceptions=True,
+                    )
                     await self.runner.close()
                     if not await self._backoff(failed_at):
                         return

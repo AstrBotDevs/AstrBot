@@ -4160,3 +4160,31 @@ async def test_import_plugin_uses_install_import_guard_without_deadlocking_on_in
 
     assert module is sentinel_module
     assert events == ["import-1", "install", "import-2"]
+
+
+@pytest.mark.asyncio
+async def test_turn_off_plugin_persists_switch_when_terminate_fails(
+    plugin_manager_pm: PluginManager,
+    monkeypatch,
+    resource_preferences,
+):
+    plugin = star_manager_module.StarMetadata(
+        name="demo_plugin",
+        root_dir_name="demo_plugin",
+        module_path="data.plugins.demo_plugin.main",
+        author="tester",
+        activated=True,
+    )
+    monkeypatch.setattr(plugin_manager_pm.context, "stars", [plugin])
+    monkeypatch.setattr(
+        plugin_manager_pm,
+        "_terminate_plugin",
+        AsyncMock(side_effect=RuntimeError("close failed")),
+    )
+
+    await plugin_manager_pm.turn_off_plugin(plugin.root_dir_name)
+
+    assert plugin.activated is False
+    assert await resource_preferences.global_get("inactivated_plugins") == [
+        plugin.module_path
+    ]

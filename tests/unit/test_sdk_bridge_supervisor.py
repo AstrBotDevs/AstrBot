@@ -104,3 +104,108 @@ class TestPlugin(Star):
             session.require_client()
     finally:
         await session.stop()
+
+
+class _AbruptCloseClient:
+    async def close(self) -> None:
+        from websockets.exceptions import ConnectionClosedError
+
+        raise ConnectionClosedError(None, None)
+
+
+@pytest.mark.asyncio
+async def test_session_teardown_tolerates_abrupt_close(tmp_path):
+    supervisor = RunnerSupervisor(LocalRunner(Path(sys.executable)))
+    session = PluginSession(
+        supervisor,
+        tmp_path / "closed",
+        grants=CapabilitySet.from_ids("storage.kv"),
+        config=None,
+        capability_handler=no_capabilities,
+    )
+    session.established = True
+    supervisor._members[session.root] = session
+
+    session.client = _AbruptCloseClient()  # type: ignore[assignment]
+    await session.disconnect()
+    assert session.client is None
+
+    session.client = _AbruptCloseClient()  # type: ignore[assignment]
+    await session.stop()
+    assert session.client is None
+    assert session.root not in supervisor._members
+
+
+@pytest.mark.asyncio
+async def test_supervisor_recovers_when_member_disconnect_fails(tmp_path, monkeypatch):
+    class FakeRunner:
+        transfer_dir = None
+        transport = "stdio"
+        initial_state = "starting"
+        offline_state = "restarting"
+
+        def __init__(self) -> None:
+            self.open_calls = 0
+            self.closed_calls = 0
+            self._closed = asyncio.Event()
+
+        async def open(self, roots) -> None:
+            self.open_calls += 1
+            self._closed = asyncio.Event()
+
+        async def wait_closed(self) -> int:
+            await self._closed.wait()
+            return 1
+
+        async def abort(self) -> None:
+            self._closed.set()
+
+        async def close(self, *, final: bool = False) -> None:
+            self.closed_calls += 1
+            self._closed.set()
+
+    runner = FakeRunner()
+    supervisor = RunnerSupervisor(
+        runner,
+        timing=SupervisorTiming(base_backoff=0.01, max_backoff=0.02),
+    )
+    supervisor._opened = True
+    restored: list[str] = []
+    recovered = asyncio.Event()
+    sessions = []
+    for name in ("one", "two"):
+        session = PluginSession(
+            supervisor,
+            tmp_path / name,
+            grants=CapabilitySet.from_ids("storage.kv"),
+            config=None,
+            capability_handler=no_capabilities,
+        )
+        session.established = True
+        session.client = _AbruptCloseClient()  # type: ignore[assignment]
+        supervisor._members[session.root] = session
+        sessions.append(session)
+
+        async def fake_initialize(s=session) -> None:
+            restored.append(s.root.name)
+            if len(restored) == 2 and runner.open_calls >= 1:
+                recovered.set()
+
+        monkeypatch.setattr(session, "initialize", fake_initialize)
+
+    supervisor.watch()
+    try:
+        runner._closed.set()
+        await asyncio.wait_for(recovered.wait(), timeout=5)
+        assert supervisor._lifecycle_task is not None
+        assert not supervisor._lifecycle_task.done()
+    finally:
+        for session in sessions:
+            session.stopping = True
+        for task in (supervisor._lifecycle_task, supervisor._health_task):
+            if task is not None:
+                task.cancel()
+        await asyncio.gather(
+            *(t for t in (supervisor._lifecycle_task, supervisor._health_task) if t),
+            return_exceptions=True,
+        )

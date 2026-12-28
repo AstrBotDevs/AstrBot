@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from astrbot_plugin.errors import HostUnavailable
 
 from astrbot.api.util import get_astrbot_version
+from astrbot.core import logger
 from astrbot.core.utils.plugin_scope import current_invocation_id
 
 from .supervisor import SUPPORTED_SDK_VERSIONS, CircuitOpenError
@@ -128,7 +129,10 @@ class PluginSession:
                 if self._on_runner_exit is not None:
                     await self._on_runner_exit()
             finally:
-                await client.close()
+                try:
+                    await client.close()
+                except Exception as exc:
+                    logger.debug(f"Runner close failed for {self.root.name}: {exc}")
 
     def require_client(self) -> PluginClient:
         """Resolve the currently initialized peer or fail the call immediately."""
@@ -165,7 +169,10 @@ class PluginSession:
             # A graceful shutdown hook may still need its authorized Host services.
             # Unexpected disconnects invalidate the peer immediately instead.
             if self.client is not None:
-                await self.client.close()
+                try:
+                    await self.client.close()
+                except Exception as exc:
+                    logger.debug(f"Runner close failed for {self.root.name}: {exc}")
         finally:
             self.client = None
             await self.supervisor.detach(self)
