@@ -137,11 +137,14 @@ async def test_native_subagent_journal_is_scoped_to_umo(environment):
     cid = agent["conversation_id"]
 
     assert await env.db.get_conversation_by_id(cid) is None
+    assert [e async for e in store.iter_events(cid, main_umo=env.scope.umo)] == []
     assert [
         conv.conversation_id for conv in await env.db.get_conversations(env.scope.umo)
     ] == [main.conversation_id]
     snapshot = await store.read(cid)
     assert "Private input" in str(snapshot.messages)
+    assert any(section.name == "persona" for section in snapshot.prompt.sections)
+    assert all(message["role"] != "system" for message in snapshot.messages)
     events = await store.events(cid)
     assert events[0].type == "conversation.created"
     assert "parent_conversation_id" not in events[0].payload

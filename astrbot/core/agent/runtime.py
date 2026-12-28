@@ -9,7 +9,6 @@ from contextvars import Context
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
-from time import monotonic
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
@@ -18,10 +17,13 @@ from astrbot.core.agent.hooks import AgentTurnHooks
 from astrbot.core.agent.input import InputComponent
 from astrbot.core.agent_permissions import AgentPermissions as AgentPermissions
 from astrbot.core.agent_permissions import AgentRole as AgentRole
+from astrbot.core.agent_permissions import Principal as Principal
+from astrbot.core.agent_permissions import PrincipalType as PrincipalType
 from astrbot.core.agent_permissions import (
     get_agent_permissions as get_agent_permissions,
 )
 
+from .delta_buffer import DeltaBuffer
 from .events import (
     AgentSessionRef,
     ReasoningDelta,
@@ -41,11 +43,6 @@ if TYPE_CHECKING:
     from astrbot.core.agent.tool import ToolSet
     from astrbot.core.skills.skill_manager import SkillInfo
 
-
-_TEXT_DELTA_BATCH_SIZE = 3
-_REASONING_DELTA_BATCH_SIZE = 5
-_DELTA_MAX_WAIT = 0.020
-_DELTA_MAX_CHARS = 1024
 
 # asyncio holds only weak task references. A caller may discard a turn
 # handle while a tool is suspended on an otherwise unreferenced future.
@@ -137,9 +134,7 @@ class AgentTurn:
         self.input = input
         self.hooks = AgentTurnHooks()
         self._events: list[RuntimeEvent | _RecordedDelta] = []
-        self._pending_deltas: list[TextDelta | ReasoningDelta] = []
-        self._delta_deadline = 0.0
-        self._delta_timer: asyncio.TimerHandle | None = None
+        self._deltas = DeltaBuffer()
         self._changed = asyncio.Event()
         self._task: asyncio.Task[TurnResult] | None = None
         self._stop_task: asyncio.Task[None] | None = None
@@ -169,68 +164,36 @@ class AgentTurn:
         Raises:
             RuntimeError: If execution has already published its terminal event.
         """
-        if self._events and isinstance(payload, TextDelta | ReasoningDelta):
-            previous = (
-                self._pending_deltas[0] if self._pending_deltas else self._events[-1]
-            )
-            if isinstance(previous, RuntimeEvent):
-                previous = previous.payload
-            remaining = self._delta_deadline - monotonic()
-            if (
-                remaining > 0
-                and isinstance(previous, TextDelta | ReasoningDelta | _RecordedDelta)
-                and previous.type == payload.type
-                and previous.message_id == payload.message_id
-                and previous.part_index == payload.part_index
-                and len(payload.text) <= _DELTA_MAX_CHARS
-            ):
-                if self._delta_timer is None:
-                    try:
-                        loop = asyncio.get_running_loop()
-                    except RuntimeError:
-                        # A synchronous producer has no timer to drain the tail.
-                        self._publish(payload.model_copy(deep=True))
-                        return
-                    self._delta_timer = loop.call_later(remaining, self._flush_deltas)
-                self._pending_deltas.append(payload)
-                batch_size = (
-                    _REASONING_DELTA_BATCH_SIZE
-                    if isinstance(payload, ReasoningDelta)
-                    else _TEXT_DELTA_BATCH_SIZE
-                )
-                if len(self._pending_deltas) >= batch_size:
-                    self._flush_deltas()
-                return
-        self._flush_deltas()
-        self._publish(payload.model_copy(deep=True))
+        if isinstance(payload, TextDelta | ReasoningDelta):
 
-    def _flush_deltas(self) -> None:
-        """Publish the buffered text before the next event or on timeout."""
-        if not self._pending_deltas:
+            def publish(text: str, _reasoning: bool) -> None:
+                self._publish(
+                    payload
+                    if text == payload.text
+                    else payload.model_copy(update={"text": text})
+                )
+
+            self._deltas.push(
+                payload.text,
+                publish,
+                reasoning=isinstance(payload, ReasoningDelta),
+                position=(payload.message_id, payload.part_index),
+            )
             return
-        if self._delta_timer is not None:
-            self._delta_timer.cancel()
-            self._delta_timer = None
-        payload = self._pending_deltas[0].model_copy(
-            update={"text": "".join(delta.text for delta in self._pending_deltas)}
-        )
-        self._pending_deltas.clear()
+        self._deltas.finish()
         self._publish(payload)
 
     def _publish(self, payload: RuntimeEventPayload) -> None:
-        """Assign one identity to the detached payload before waking readers.
+        """Snapshot the payload and assign one identity before waking readers.
 
         Args:
-            payload: A snapshot ready to enter the journal.
+            payload: The event to record.
 
         Raises:
             RuntimeError: If the turn has already published its terminal event.
         """
         if self._events and self._events[-1].type == "turn.finished":
             raise RuntimeError("Cannot publish after turn.finished")
-        if isinstance(payload, TextDelta | ReasoningDelta):
-            # An idle provider already spent the batching window between chunks.
-            self._delta_deadline = monotonic() + _DELTA_MAX_WAIT
         event_id = str(uuid4())
         created_at = datetime.now(UTC)
         # Keep subclasses and explicitly set discriminators intact for callers
@@ -258,7 +221,7 @@ class AgentTurn:
                     session=AgentSessionRef(self.session.runtime_name, self.session.id),
                     turn_id=self.id,
                     created_at=created_at,
-                    payload=payload,
+                    payload=payload.model_copy(deep=True),
                 )
             )
         self._changed.set()
@@ -422,7 +385,12 @@ class AgentTurn:
             or self.session.active_turn is not self
         ):
             return None
-        if key is not self._steering_key or input.permissions != self.input.permissions:
+        if (
+            key is not self._steering_key
+            or input.permissions.role != self.input.permissions.role
+            or input.permissions.scope_principal
+            != self.input.permissions.scope_principal
+        ):
             return None
         return self.session.steer_turn(self, input)
 

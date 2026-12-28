@@ -201,10 +201,12 @@ async def build_main_agent(
         and req.func_tool.tools
         and config.tool_schema_mode == "skills_like"
     ):
-        req.system_prompt += f"\n{TOOL_CALL_PROMPT_SKILLS_LIKE_MODE}\n"
+        req._set_core_section(
+            "tool_instructions", f"\n{TOOL_CALL_PROMPT_SKILLS_LIKE_MODE}\n"
+        )
     if event.get_extra("action_type") == "live":
-        req.system_prompt += f"\n{LIVE_MODE_SYSTEM_PROMPT}\n"
-    req.system_prompt += search_instructions
+        req._set_core_section("live_mode", f"\n{LIVE_MODE_SYSTEM_PROMPT}\n")
+    req._set_core_section("web_search", search_instructions)
 
     # Final model selection happens after captioning, so only remaining images count.
     fallbacks = providers.resolve_fallback_providers(
@@ -216,6 +218,8 @@ async def build_main_agent(
         req.model = None
         req.reasoning_effort = None
         fallbacks = [item for item in fallbacks if item is not provider]
+    req.provider_id = provider.provider_config.get("id")
+    req._provider_id_override = None
     await prepare_request_images(
         req,
         event,
@@ -244,6 +248,7 @@ async def build_main_agent(
             snapshot=conversation_snapshot,
             link_display=event.get_platform_name() == "webchat",
         )
+    history_prefix_length = len(req.contexts or ())
     if config.call_request_hook:
         if await call_event_hook(
             event,
@@ -254,6 +259,23 @@ async def build_main_agent(
             else None,
         ):
             return None
+        if req._provider_id_override is not None:
+            # Registry entries and input may have changed in subsequent hooks.
+            try:
+                override = providers.validate_request_provider(
+                    plugin_context.get_provider_by_id(req._provider_id_override), req
+                )
+            except ValueError as exc:
+                providers.set_llm_error_message(event, "requestFailed", detail=str(exc))
+                logger.error("Cannot apply request provider override: %s", exc)
+                return None
+            if override is not provider:
+                req.reasoning_effort = None
+            provider = override
+            req.provider_id = req._provider_id_override
+            fallbacks = providers.resolve_fallback_providers(
+                provider, plugin_context, config.fallback_provider_ids
+            )
         # Hooks may add images; preserve the cache from input preparation.
         await prepare_request_images(
             req,
@@ -272,6 +294,7 @@ async def build_main_agent(
         config,
         agent_context,
         fallback_providers=fallbacks,
+        history_prefix_length=history_prefix_length,
         writer=writer,
     )
     return MainAgentBuildResult(
