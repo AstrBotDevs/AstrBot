@@ -116,6 +116,7 @@ class FollowUpTicket:
     temp_text: str | None = None
     """Temporary reminder text appended beside the follow-up; it stays visible
     for the current run but is excluded from restored long-term history."""
+    image_urls: list[str] = field(default_factory=list)
     consumed: bool = False
     resolved: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -1112,12 +1113,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         *,
         message_text: str,
         temp_text: str | None = None,
+        image_urls: list[str] | None = None,
     ) -> FollowUpTicket | None:
         """Queue user input and interrupt any in-progress model generation.
 
         Args:
             message_text: Additional user input to append without modification.
             temp_text: Optional temporary reminder stored beside the input.
+            image_urls: Optional image references to include with this input.
 
         Returns:
             A consumption ticket, or None if the input cannot be accepted.
@@ -1125,9 +1128,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         if self.done() or self._is_stop_requested():
             return None
         text = message_text or ""
-        if not text.strip():
+        if not text.strip() and not image_urls:
             return None
-        ticket = FollowUpTicket(seq=self._follow_up_seq, text=text, temp_text=temp_text)
+        ticket = FollowUpTicket(
+            seq=self._follow_up_seq,
+            text=text,
+            temp_text=temp_text,
+            image_urls=list(image_urls or []),
+        )
         self._follow_up_seq += 1
         self._pending_follow_ups.append(ticket)
         self._steering_signal.set()
@@ -1138,9 +1146,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         if not self._pending_follow_ups:
             return
         follow_ups = list(self._pending_follow_ups)
-        content: list[TextPart] = []
-        for index, ticket in enumerate(follow_ups):
-            content.append(TextPart(text=("\n" if index else "") + ticket.text))
+        content: list[ContentPart] = []
+        for ticket in follow_ups:
+            if ticket.text:
+                content.append(TextPart(text=("\n" if content else "") + ticket.text))
+            content.extend(
+                ImageURLPart(image_url=ImageURLPart.ImageURL(url=url))
+                for url in ticket.image_urls
+            )
             if ticket.temp_text:
                 content.append(TextPart(text=ticket.temp_text).mark_as_temp())
         content.append(

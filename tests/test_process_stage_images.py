@@ -262,7 +262,7 @@ def harness(tmp_path, monkeypatch):
     monkeypatch.setattr(context_utils, "call_event_hook", hook)
     monkeypatch.setattr(builder_build, "call_event_hook", hook)
     monkeypatch.setattr(
-        internal, "try_capture_follow_up", lambda event, runtime=None: None
+        internal, "try_capture_follow_up", AsyncMock(return_value=None)
     )
     monkeypatch.setattr(settlement.Metric, "upload", AsyncMock())
     monkeypatch.setattr(

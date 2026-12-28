@@ -285,7 +285,8 @@ async def test_steering_allows_other_senders_within_session_permissions():
     await session.close()
 
 
-def test_group_follow_up_skips_different_or_missing_sender():
+@pytest.mark.asyncio
+async def test_group_follow_up_skips_different_or_missing_sender():
     chat = SimpleNamespace(
         turn=SimpleNamespace(id="t1", input=make_input(sender="alice")),
         steer=MagicMock(return_value=None),
@@ -303,12 +304,12 @@ def test_group_follow_up_skips_different_or_missing_sender():
             role="member",
         )
 
-    assert try_capture_follow_up(make_event("bob"), chat) is None
-    assert try_capture_follow_up(make_event(""), chat) is None
+    assert await try_capture_follow_up(make_event("bob"), chat) is None
+    assert await try_capture_follow_up(make_event(""), chat) is None
     chat.steer.assert_not_called()
 
-    try_capture_follow_up(make_event("alice"), chat)
-    try_capture_follow_up(make_event("bob", MessageType.FRIEND_MESSAGE), chat)
+    await try_capture_follow_up(make_event("alice"), chat)
+    await try_capture_follow_up(make_event("bob", MessageType.FRIEND_MESSAGE), chat)
     assert chat.steer.call_count == 2
 
 

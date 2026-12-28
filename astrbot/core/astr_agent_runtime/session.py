@@ -6,7 +6,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
-from astrbot.core.agent.input import format_input_content
+from astrbot.core.agent.input import ImageInput, format_input_content
 from astrbot.core.agent.message import dump_messages
 from astrbot.core.agent.runtime import (
     AgentInput,
@@ -135,9 +135,19 @@ class NativeAgentSession(AgentSession):
         """
         if self._runner is None or self._memory is not None or not input.content:
             return None
+        image_urls = [
+            part.source for part in input.content if isinstance(part, ImageInput)
+        ]
+        text_parts = [
+            part for part in input.content if not isinstance(part, ImageInput)
+        ]
+        text = format_input_content(text_parts)
+        if not text.strip() and not image_urls:
+            return None
         ticket = self._runner.follow_up(
-            message_text=format_input_content(input.content),
+            message_text=text,
             temp_text=input.temporary_text,
+            image_urls=image_urls,
         )
         if ticket is None:
             return None

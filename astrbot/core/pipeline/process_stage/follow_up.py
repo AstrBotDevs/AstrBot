@@ -3,16 +3,23 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 
-from astrbot.core.agent.input import PlainInput
+from astrbot.core import logger
+from astrbot.core.agent.input import ImageInput, PlainInput
 from astrbot.core.agent.runtime import (
     AgentInput,
     AgentPermissions,
     InputReceipt,
 )
 from astrbot.core.agent_chat import ActiveChat
+from astrbot.core.message.components import Image
 from astrbot.core.message.mention_render import follow_up_text
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.message_type import MessageType
+from astrbot.core.utils.media_utils import (
+    describe_media_ref,
+    is_recoverable_image_error,
+    resolve_image_ref_to_base64_data,
+)
 
 _FOLLOW_UP_ORDER_STATE: dict[str, dict[str, object]] = {}
 """UMO-level follow-up order state.
@@ -152,7 +159,32 @@ async def _monitor_follow_up_ticket(
         await _mark_follow_up_consumed(umo, order_seq)
 
 
-def try_capture_follow_up(
+async def _collect_follow_up_images(event: AstrMessageEvent) -> list[ImageInput]:
+    """Materialize image inputs while the source event is still alive."""
+    images: list[ImageInput] = []
+    for component in event.message_obj.message:
+        if not isinstance(component, Image):
+            continue
+        source = str(component.path or component.url or component.file or "").strip()
+        if not source:
+            continue
+        try:
+            image_data = await resolve_image_ref_to_base64_data(source)
+        except Exception as exc:
+            if not is_recoverable_image_error(exc):
+                raise
+            logger.warning(
+                "Image attachment is unavailable (%s): %s",
+                type(exc).__name__,
+                describe_media_ref(source),
+            )
+            continue
+        if image_data is not None:
+            images.append(ImageInput(url=image_data.to_data_url()))
+    return images
+
+
+async def try_capture_follow_up(
     event: AstrMessageEvent, chat: ActiveChat | None = None
 ) -> FollowUpCapture | None:
     """Offer input to the exact active turn without inspecting a native runner.
@@ -172,11 +204,13 @@ def try_capture_follow_up(
     ):
         return None
     text, reminder = follow_up_text(event)
+    content = [PlainInput.model_construct(text=text)]
+    content.extend(await _collect_follow_up_images(event))
     receipt = chat.steer(
         AgentInput(
             permissions=AgentPermissions.from_event(event),
             sender_id=sender_id,
-            content=[PlainInput.model_construct(text=text)],
+            content=content,
             temporary_text=reminder,
         ),
         event,

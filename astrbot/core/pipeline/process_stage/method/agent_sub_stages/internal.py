@@ -111,7 +111,7 @@ class InternalAgentSubStage(Stage):
                 if not is_wakeup and follow_up_mode != "queue"
                 else None
             )
-            capture = try_capture_follow_up(event, chat)
+            capture = await try_capture_follow_up(event, chat)
             if capture is not None:
                 consumed, activated = await prepare_follow_up_capture(capture)
                 if consumed:
