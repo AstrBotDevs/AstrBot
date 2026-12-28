@@ -24,7 +24,22 @@ if TYPE_CHECKING:
     from astrbot.core.star.context import RegisteredWebApi
 
 # Dashboard credentials stay on the Host.
-_STRIPPED_HEADERS = frozenset({"cookie", "authorization", "proxy-authorization"})
+_STRIPPED_HEADERS = frozenset(
+    {"cookie", "authorization", "proxy-authorization", "x-api-key"}
+)
+_STRIPPED_RESPONSE_HEADERS = frozenset(
+    {
+        "set-cookie",
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+    }
+)
 
 _BODY_TOKEN_TTL_SECONDS = 300.0
 _BODY_CHUNK_SIZE = 1024 * 1024
@@ -147,8 +162,19 @@ class WebRouteService:
                     body,
                     time.monotonic() + _BODY_TOKEN_TTL_SECONDS,
                 )
+            auth_header = plugin_request.headers.get("authorization", "").strip()
+            scheme, _, credentials = auth_header.partition(" ")
+            has_auth_header = scheme.lower() in {"bearer", "apikey"} and bool(
+                credentials.strip()
+            )
+            has_api_key_query = bool(
+                str(plugin_request.query.get("api_key") or "").strip()
+            )
+            strip_key_query = not has_auth_header and not has_api_key_query
             query_pairs = tuple(
-                (str(key), str(value)) for key, value in plugin_request.query.items()
+                (str(key), str(value))
+                for key, value in plugin_request.query.items()
+                if str(key) != "api_key" and not (strip_key_query and str(key) == "key")
             )
             directory = service._transfer_dir()
             ticket = FileTicket.issue(directory) if directory is not None else None
@@ -214,10 +240,15 @@ class WebRouteService:
 
             from starlette.responses import StreamingResponse
 
+            response_headers = {
+                str(k): str(v)
+                for k, v in info.headers.items()
+                if str(k).lower() not in _STRIPPED_RESPONSE_HEADERS
+            }
             return StreamingResponse(
                 chunks(),
                 status_code=info.status,
-                headers={str(k): str(v) for k, v in info.headers.items()},
+                headers=response_headers,
             )
 
         return view_handler
