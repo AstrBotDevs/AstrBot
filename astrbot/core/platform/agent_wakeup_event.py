@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import uuid
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from astrbot.core.message.components import Plain
@@ -23,8 +24,30 @@ if TYPE_CHECKING:
 
     from astrbot.core.agent.runtime import AgentSessionRef
     from astrbot.core.star.context import Context
+    from astrbot.core.star.star import StarMetadata
 
 WakeupSource = Literal["cron", "background_task", "plugin"]
+
+
+@dataclass(frozen=True, slots=True)
+class ContinuationOwner:
+    """Pin a registration across reloads, including in-place instance replacement."""
+
+    plugin: StarMetadata
+    instance: object | None
+
+    @property
+    def active(self) -> bool:
+        """Return whether this registration still belongs to the same live plugin."""
+        from astrbot.core.star.star import star_map
+
+        return (
+            self.plugin.activated
+            and (self.instance is not None or self.plugin.initialized)
+            and self.plugin.module_path is not None
+            and star_map.get(self.plugin.module_path) is self.plugin
+            and self.plugin.star_cls is self.instance
+        )
 
 
 class AgentWakeupEvent(AstrMessageEvent):

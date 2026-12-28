@@ -3,11 +3,17 @@
 import asyncio
 from typing import TYPE_CHECKING
 
-from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent, WakeupSource
+from astrbot.core.platform.agent_wakeup_event import (
+    AgentWakeupEvent,
+    ContinuationOwner,
+    WakeupSource,
+)
+from astrbot.core.platform.astr_message_event import _continuation_owner
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.star.context import Context
+from astrbot.core.utils.active_event_registry import active_event_registry
 
 if TYPE_CHECKING:
     from mcp.types import CallToolResult
@@ -48,6 +54,53 @@ async def wake_main_agent(
     Raises:
         ValueError: If the source or target session is invalid,
             or the target platform adapter is unavailable.
+        PermissionError: If this entry point is called from a managed
+            continuation. Use the owning Star's continuation entry point.
+    """
+    if _continuation_owner.get() is not None:
+        raise PermissionError(
+            "Use Star.schedule_continuation in a managed continuation"
+        )
+    await _queue_agent_wakeup(
+        ctx,
+        umo=umo,
+        user_prompt=user_prompt,
+        source=source,
+        source_id=source_id,
+        role=role,
+        stop_signal=stop_signal,
+        agent_session=agent_session,
+        tool_result=tool_result,
+        source_event=source_event,
+        targetless=targetless,
+    )
+
+
+async def _queue_agent_wakeup(
+    ctx: Context,
+    *,
+    umo: str,
+    user_prompt: str,
+    source: WakeupSource,
+    stop_signal: asyncio.Event | None = None,
+    targetless: bool = False,
+    continuation_owner: ContinuationOwner | None = None,
+    **event_options,
+) -> None:
+    """Submit a Core-authorized turn to the normal event queue.
+
+    Args:
+        ctx: Host platform services and event queue.
+        umo: Session receiving the turn.
+        user_prompt: Input for the new turn.
+        source: Trigger mechanism for this wakeup.
+        stop_signal: Optional cancellation signal shared with a background task.
+        targetless: Whether a cron job runs without a delivery adapter.
+        continuation_owner: Registration captured by Core for a managed follow-up.
+        **event_options: Additional arguments for AgentWakeupEvent.
+
+    Raises:
+        ValueError: If the source or target session is invalid or unavailable.
     """
     if stop_signal is not None and stop_signal.is_set():
         return
@@ -78,13 +131,18 @@ async def wake_main_agent(
         platform_meta=platform_meta,
         prompt=user_prompt,
         source=source,
-        source_id=source_id,
-        role=role,
-        agent_session=agent_session,
-        tool_result=tool_result,
-        source_event=source_event,
         targetless=targetless,
+        **event_options,
     )
     if stop_signal is not None:
         event.set_extra("_background_stop_signal", stop_signal)
-    await ctx.get_event_queue().put(event)
+    if continuation_owner is not None:
+        event._continuation_owner = continuation_owner
+        # The normal event context takes over once the pipeline starts.
+        active_event_registry.register(event)
+    try:
+        await ctx.get_event_queue().put(event)
+    except BaseException:
+        if continuation_owner is not None:
+            active_event_registry.unregister(event)
+        raise

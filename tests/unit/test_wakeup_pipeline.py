@@ -17,13 +17,13 @@ from mcp.types import (
 )
 from opentelemetry.trace import format_trace_id, get_current_span
 
-from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import AgentSessionRef
 from astrbot.core.agent.tool_image_cache import tool_image_cache
 from astrbot.core.agent_service import AgentService
 from astrbot.core.agent_wakeup import wake_main_agent
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
+from astrbot.core.astr_agent_runtime.hooks import ChatCallbacks
 from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildResult, settlement
 from astrbot.core.astr_agent_runtime.main_agent import builder as native_builder
 from astrbot.core.astr_agent_runtime.main_agent.request import prepare_request
@@ -33,6 +33,7 @@ from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.event_bus import EventBus
 from astrbot.core.log import _log_context
 from astrbot.core.message.message_event_result import MessageChain
+from astrbot.core.pipeline import context_utils
 from astrbot.core.pipeline.context import PipelineContext
 from astrbot.core.pipeline.process_stage.method.agent_sub_stages import internal
 from astrbot.core.pipeline.scheduler import PipelineScheduler
@@ -40,13 +41,22 @@ from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import (
     AstrMessageEvent,
     current_message_event,
+    event_context,
 )
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import LLMResponse
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
-from astrbot.core.star.star_handler import star_handlers_registry
+from astrbot.core.star import base as star_base
+from astrbot.core.star.base import Star
+from astrbot.core.star.star import StarMetadata, star_map
+from astrbot.core.star.star_handler import (
+    EventType,
+    StarHandlerMetadata,
+    StarHandlerRegistry,
+    star_handlers_registry,
+)
 from astrbot.core.utils import trace as trace_module
 
 
@@ -190,10 +200,15 @@ async def runtime(monkeypatch):
         assert prepared is not None
         control.events.append(event)
 
-        class Hooks(BaseAgentRunHooks):
+        class Hooks(ChatCallbacks):
             async def on_llm_response(self, run_context, llm_response):
                 if control.deliver:
                     await event.send(MessageChain().message("Explicit delivery"))
+
+            def __init__(self, context):
+                session = kwargs["chat"].turn.session
+                context.agent_session = AgentSessionRef(session.runtime_name, session.id)
+                super().__init__(context)
 
         runner = AgentRunner()
         await runner.reset(
@@ -201,7 +216,7 @@ async def runtime(monkeypatch):
             request=prepared.request,
             run_context=ContextWrapper(context=None),
             tool_executor=MagicMock(),
-            agent_hooks=Hooks(),
+            agent_hooks=Hooks(SimpleNamespace(context=plugin_context, event=event)),
             streaming=config.streaming_response,
         )
         return MainAgentBuildResult(runner, prepared.request, provider)
@@ -839,3 +854,403 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
         event.type == "message.appended" and event.payload["message"]["role"] == "user"
         for event in events
     ) == 1
+
+
+@pytest.fixture
+def continuation_plugins(runtime, monkeypatch):
+    """Provide loaded plugin instances and an ordinary event for managed requests."""
+    monkeypatch.setattr(star_base, "star_registry", [])
+    plugins = {}
+    for name in ("A", "B", "C", "D"):
+        module = f"fixture.continuation.{name}"
+        metadata = StarMetadata(name=name)
+        monkeypatch.setitem(star_map, module, metadata)
+        cls = type(f"Plugin{name}", (Star,), {"__module__": module})
+        plugins[name] = metadata.star_cls = cls(runtime.context)
+
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    message.self_id = "bot"
+    message.sender = MessageMember(user_id="alice")
+    initial = AstrMessageEvent(
+        "start",
+        message,
+        PlatformMetadata(id="target", name="aiocqhttp", description="Target"),
+        "user",
+    )
+    return plugins, initial
+
+
+@pytest.mark.asyncio
+async def test_host_checks_continuation_ownership_without_hiding_turns(
+    runtime, monkeypatch, continuation_plugins
+):
+    """Other plugins can observe managed turns but cannot re-arm them."""
+    registry = StarHandlerRegistry()
+    monkeypatch.setattr(context_utils, "star_handlers_registry", registry)
+    plugins, initial = continuation_plugins
+
+    attempts = []
+    observations = []
+
+    async def check(event, *_):
+        if event.message_str != "C next":
+            # A child task inherits the host's turn ownership.
+            accepted = await asyncio.create_task(
+                plugins["C"].schedule_continuation("C next")
+            )
+            attempts.append((event.message_str, accepted))
+            if event.message_str == "A":
+                for source in ("plugin", "cron", "background_task"):
+                    with pytest.raises(PermissionError):
+                        await wake_main_agent(
+                            runtime.context,
+                            umo=event.unified_msg_origin,
+                            user_prompt="Unmanaged bypass",
+                            source=source,
+                            source_id="A",
+                        )
+
+    async def observe(event, *_):
+        observations.append(event.message_str)
+        if event.message_str == "A":
+            # An observer must not be able to borrow the owner's Star instance.
+            attempts.append(
+                ("borrow", await plugins["A"].schedule_continuation("borrowed"))
+            )
+
+    for owner, callback in [("C", check), ("D", observe)]:
+        registry.append(
+            StarHandlerMetadata(
+                event_type=EventType.OnAgentDoneEvent,
+                handler_full_name=f"fixture.continuation.{owner}.done",
+                handler_name="done",
+                handler_module_path=f"fixture.continuation.{owner}",
+                handler=callback,
+                event_filters=[],
+            )
+        )
+
+    with event_context(initial):
+        assert await asyncio.gather(
+            *(plugins[name].schedule_continuation(name) for name in ("A", "B", "C"))
+        ) == [True, True, True]
+    await asyncio.wait_for(runtime.drain(), 3)
+
+    assert attempts == [("A", False), ("borrow", False), ("B", False), ("C", True)]
+    assert observations == ["A", "B", "C", "C next"]
+    assert len(runtime.requests) == 4
+    assert {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "Reply 1"}],
+    } in runtime.requests[1]
+
+
+@pytest.mark.asyncio
+async def test_managed_continuation_fifo_stays_with_queued_conversation(
+    runtime, monkeypatch, continuation_plugins
+):
+    """Hold the first pipeline before admission and switch conversations."""
+    plugins, initial = continuation_plugins
+    first_entered = asyncio.Event()
+    unblock = asyncio.Event()
+    starts = []
+    execute = runtime.scheduler.execute
+
+    async def delayed(event):
+        starts.append(event.message_str)
+        if event.message_str == "first":
+            first_entered.set()
+            await unblock.wait()
+        await execute(event)
+
+    monkeypatch.setattr(runtime.scheduler, "execute", delayed)
+    with event_context(initial):
+        assert await plugins["A"].schedule_continuation("first")
+        assert await plugins["B"].schedule_continuation("second")
+
+    await asyncio.wait_for(first_entered.wait(), 2)
+    umo = initial.unified_msg_origin
+    runtime.conversation.user_id = umo
+    other = SimpleNamespace(cid="other", user_id=umo, history="[]", token_usage=0)
+    conversations = {"conversation": runtime.conversation, "other": other}
+    manager = runtime.context.conversation_manager
+    manager.get_curr_conversation_id.return_value = "other"
+    manager.get_conversation.side_effect = lambda _, cid: conversations.get(cid)
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert starts == ["first"]
+    unblock.set()
+    await asyncio.wait_for(runtime.drain(), 3)
+
+    assert starts == ["first", "second"]
+    assert len(runtime.requests) == 2
+    assert {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "Reply 1"}],
+    } in runtime.requests[1]
+    assert "second" in runtime.conversation.history
+    assert other.history == "[]"
+    assert manager.get_curr_conversation_id.return_value == "other"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["disable", "unload", "reload"])
+async def test_managed_continuation_skips_stale_waiting_plugin(
+    runtime, continuation_plugins, change
+):
+    """Recheck the plugin instance when its FIFO turn starts."""
+    plugins, initial = continuation_plugins
+    with event_context(initial):
+        assert await plugins["A"].schedule_continuation("first")
+        assert await plugins["B"].schedule_continuation("stale")
+        assert await plugins["C"].schedule_continuation("third")
+
+    runtime.gate.clear()
+    await asyncio.wait_for(runtime.started.wait(), 2)
+    module = type(plugins["B"]).__module__
+    if change == "disable":
+        star_map[module].activated = False
+    elif change == "unload":
+        del star_map[module]
+    else:
+        star_map[module].star_cls = type(plugins["B"])(runtime.context)
+
+    runtime.gate.set()
+    await asyncio.wait_for(runtime.drain(), 3)
+    assert [event.message_str for event in runtime.events] == ["first", "third"]
+    assert len(runtime.requests) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [("plugin_set", ["A", "C"]), ("disabled_plugins", ["B"])],
+)
+async def test_managed_continuation_rechecks_session_plugin_policy(
+    runtime, continuation_plugins, setting, value
+):
+    """Skip queued input from an owner no longer enabled by the session."""
+    plugins, initial = continuation_plugins
+    runtime.gate.clear()
+    with event_context(initial):
+        assert await plugins["A"].schedule_continuation("first")
+        assert await plugins["B"].schedule_continuation("excluded continuation")
+        assert await plugins["C"].schedule_continuation("third")
+    await asyncio.wait_for(runtime.started.wait(), 2)
+
+    runtime.context.get_config(umo=initial.unified_msg_origin)[setting] = value
+    runtime.gate.set()
+    await asyncio.wait_for(runtime.drain(), 3)
+
+    assert len(runtime.requests) == 2
+    assert "excluded continuation" not in runtime.conversation.history
+    assert "third" in runtime.conversation.history
+
+
+@pytest.mark.asyncio
+async def test_managed_continuation_uses_running_conversation_after_switch(
+    runtime, monkeypatch, continuation_plugins
+):
+    """A regular turn's completion targets its own conversation after a switch."""
+    plugins, initial = continuation_plugins
+    initial.message_str = "/llm First"
+    initial.message_obj.message = []
+    registry = StarHandlerRegistry()
+    monkeypatch.setattr(context_utils, "star_handlers_registry", registry)
+
+    async def continue_first(event, *_):
+        if event is initial:
+            child = ChatCallbacks(
+                SimpleNamespace(
+                    event=copy.copy(event),
+                    is_subagent=True,
+                    agent_session=AgentSessionRef("astrbot", "delegated"),
+                )
+            )
+            with child._activate(ContextWrapper(context=None)):
+                assert await plugins["A"].schedule_continuation("child follow-up")
+            assert await plugins["A"].schedule_continuation("follow-up")
+
+    registry.append(
+        StarHandlerMetadata(
+            event_type=EventType.OnAgentDoneEvent,
+            handler_full_name="fixture.continuation.A.done",
+            handler_name="done",
+            handler_module_path=type(plugins["A"]).__module__,
+            handler=continue_first,
+            event_filters=[],
+        )
+    )
+    runtime.gate.clear()
+    await runtime.context.get_event_queue().put(initial)
+    await asyncio.wait_for(runtime.started.wait(), 2)
+
+    umo = initial.unified_msg_origin
+    other = SimpleNamespace(cid="other", user_id=umo, history="[]", token_usage=0)
+    conversations = {"conversation": runtime.conversation, "other": other}
+    manager = runtime.context.conversation_manager
+    manager.get_curr_conversation_id.return_value = "other"
+    manager.get_conversation.side_effect = lambda _, cid: conversations.get(cid)
+    saved = {}
+
+    async def save(_, cid, *, history, **kwargs):
+        saved[cid] = json.dumps(history)
+        conversations[cid].history = saved[cid]
+
+    manager.update_conversation.side_effect = save
+    runtime.gate.set()
+    await asyncio.wait_for(runtime.drain(), 3)
+    assert len(runtime.requests) == 3
+    assert "follow-up" in saved["conversation"]
+    assert "child follow-up" not in saved["conversation"]
+    assert "child follow-up" in saved["other"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop_when", ["queued", "waiting-for-fifo"])
+@pytest.mark.parametrize("stop_method", ["request_agent_stop_all", "stop_all"])
+async def test_stop_cancels_pending_managed_continuations(
+    runtime, continuation_plugins, monkeypatch, stop_when, stop_method
+):
+    """A stop reaches managed work even before its pipeline is registered."""
+    from astrbot.core.utils.active_event_registry import active_event_registry
+
+    plugins, initial = continuation_plugins
+    runtime.gate.clear()
+    waiting = asyncio.Event()
+    execute = runtime.bus._execute
+
+    async def mark_waiting(scheduler, event):
+        if event.message_str == "pending":
+            waiting.set()
+        await execute(scheduler, event)
+
+    monkeypatch.setattr(runtime.bus, "_execute", mark_waiting)
+    if stop_when == "waiting-for-fifo":
+        with event_context(initial):
+            assert await plugins["A"].schedule_continuation("active")
+        await asyncio.wait_for(runtime.started.wait(), 2)
+
+    with event_context(initial):
+        assert await plugins["B"].schedule_continuation("pending")
+        if stop_when == "waiting-for-fifo":
+            await asyncio.wait_for(waiting.wait(), 2)
+
+        stop = getattr(active_event_registry, stop_method)
+        assert stop(initial.unified_msg_origin, exclude=initial) == (
+            2 if stop_when == "waiting-for-fifo" else 1
+        )
+        assert await plugins["C"].schedule_continuation("after stop")
+
+    runtime.gate.set()
+    await asyncio.wait_for(runtime.drain(), 3)
+    expected = (
+        ["active", "after stop"] if stop_when == "waiting-for-fifo" else ["after stop"]
+    )
+    assert [event.message_str for event in runtime.events] == expected
+    assert len(runtime.requests) == len(expected)
+
+
+@pytest.mark.asyncio
+async def test_managed_continuation_rejects_expired_event(
+    runtime, continuation_plugins
+):
+    plugins, initial = continuation_plugins
+    release = asyncio.Event()
+
+    async def continue_later():
+        await release.wait()
+        return await plugins["A"].schedule_continuation("expired")
+
+    with event_context(initial):
+        task = asyncio.create_task(continue_later())
+    release.set()
+    with pytest.raises(RuntimeError, match="active message event"):
+        await task
+
+    await asyncio.wait_for(runtime.drain(), 3)
+    assert runtime.events == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source_ends", [False, True])
+async def test_managed_continuation_rechecks_source_after_resolving_target(
+    runtime, continuation_plugins, monkeypatch, source_ends
+):
+    from astrbot.core.utils.active_event_registry import active_event_registry
+
+    plugins, initial = continuation_plugins
+    started = asyncio.Event()
+    release = asyncio.Event()
+    resolve = runtime.context.agent.open_chat_session
+
+    async def resolve_later(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return await resolve(*args, **kwargs)
+
+    monkeypatch.setattr(runtime.context.agent, "open_chat_session", resolve_later)
+    with event_context(initial):
+        task = asyncio.create_task(plugins["A"].schedule_continuation("expired"))
+        await asyncio.wait_for(started.wait(), 2)
+        if not source_ends:
+            assert (
+                active_event_registry.request_agent_stop_all(initial.unified_msg_origin)
+                == 1
+            )
+            release.set()
+            assert await task is False
+    if source_ends:
+        release.set()
+        with pytest.raises(RuntimeError, match="active message event"):
+            await task
+
+    await asyncio.wait_for(runtime.drain(), 3)
+    assert runtime.events == []
+
+
+@pytest.mark.asyncio
+async def test_continuation_uses_host_registration_without_a_star(
+    runtime, continuation_plugins, monkeypatch
+):
+    """A proxy registration retains caller restrictions and expires on replacement."""
+    _, initial = continuation_plugins
+    path = "bridge.example"
+    plugin = StarMetadata(name="example", module_path=path)
+    plugin.initialized = True
+    monkeypatch.setitem(star_map, path, plugin)
+    initial.role = "admin"
+    initial.set_extra("_api_key_allow_admin_role", False)
+    runtime.gate.clear()
+    with event_context(initial):
+        schedule = runtime.context.agent._schedule_continuation
+        assert await schedule(plugin, initial, "run")
+        assert await schedule(plugin, initial, "stale")
+    await asyncio.wait_for(runtime.started.wait(), 2)
+    star_map[path] = copy.copy(plugin)
+    runtime.gate.set()
+    await asyncio.wait_for(runtime.drain(), 3)
+
+    (event,) = runtime.events
+    assert event.message_str == "run"
+    assert event.source_id == plugin.name
+    assert event.role == "member"
+    assert event.get_sender_id() == "alice"
+    assert event.get_extra("_api_key_allow_admin_role") is False
+
+
+@pytest.mark.asyncio
+async def test_dropped_continuation_leaves_no_stop_registration(
+    runtime, continuation_plugins
+):
+    """A missing route must not leave an unreachable pending event."""
+    from astrbot.core.utils.active_event_registry import active_event_registry
+
+    plugins, initial = continuation_plugins
+    runtime.bus.pipeline_scheduler_mapping.clear()
+    with event_context(initial):
+        assert await plugins["A"].schedule_continuation("no route")
+    await asyncio.wait_for(runtime.drain(), 3)
+    assert runtime.events == []
+    assert active_event_registry.request_agent_stop_all(initial.unified_msg_origin) == 0

@@ -12,6 +12,7 @@ from astrbot.core.agent.output import ReasoningOutput
 from astrbot.core.agent.runtime import AgentInput, AgentTurn, InputReceipt, TurnResult
 from astrbot.core.platform.astr_message_event import (
     AstrMessageEvent,
+    _continuation_owner,
     current_message_event,
     streaming_response_event,
 )
@@ -28,6 +29,12 @@ def bind_chat_event(event: AstrMessageEvent | None) -> Iterator[None]:
         Control with the requested binding, restoring the caller even on cancellation.
     """
     token = current_message_event.set(event)
+    # Runtime tasks may enter a callback in a fresh context.
+    owner_token = _continuation_owner.set(
+        (getattr(event, "_continuation_owner", None) or _continuation_owner.get())
+        if event is not None
+        else None
+    )
     streaming = streaming_response_event.get()
     stream_token = (
         streaming_response_event.set(None) if streaming is not event else None
@@ -37,6 +44,7 @@ def bind_chat_event(event: AstrMessageEvent | None) -> Iterator[None]:
     finally:
         if stream_token is not None:
             streaming_response_event.reset(stream_token)
+        _continuation_owner.reset(owner_token)
         current_message_event.reset(token)
 
 

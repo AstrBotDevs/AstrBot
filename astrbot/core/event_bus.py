@@ -21,7 +21,9 @@ from astrbot.core.pipeline.scheduler import PipelineScheduler, send_closing_fram
 from astrbot.core.platform.message_type import MessageType
 
 from .platform import AstrMessageEvent
+from .platform.agent_wakeup_event import AgentWakeupEvent
 from .utils.active_event_registry import active_event_registry
+from .utils.session_lock import SessionLockManager
 
 _MISSING_SCHEDULER_TRACE_ERROR = (
     "Message discarded: no pipeline scheduler for the selected profile."
@@ -37,6 +39,16 @@ UNIQUE_SESSION_ID_BUILDERS: dict[str, Callable[[AstrMessageEvent], str | None]] 
     "misskey": lambda e: f"{e.get_session_id()}_{e.get_sender_id()}",
     "matrix": lambda e: f"{e.get_sender_id()}_{e.get_group_id() or e.get_session_id()}",
 }
+
+
+def _discard_continuation(event: AstrMessageEvent | None) -> None:
+    """Release a queued registration even when the pipeline never started.
+
+    Args:
+        event: Discarded event or the event associated with a completed task.
+    """
+    if isinstance(event, AgentWakeupEvent) and event._continuation_owner is not None:
+        active_event_registry.unregister(event)
 
 
 class EventBus:
@@ -55,6 +67,7 @@ class EventBus:
         # 持有正在执行的 pipeline 任务的强引用, 防止 task 在 pending 状态被 GC 回收
         self._pending_tasks: dict[asyncio.Task, AstrMessageEvent] = {}
         self.stopped_platforms: set[str] = set()
+        self._continuation_lanes = SessionLockManager()
         self._closed = False
 
     async def dispatch(self) -> None:
@@ -64,6 +77,7 @@ class EventBus:
                 getattr(event, "targetless", False) is not True
                 and event.get_platform_id() in self.stopped_platforms
             ):
+                _discard_continuation(event)
                 event.trace.record("pipeline_end", status="cancelled")
                 await send_closing_frame(event, unwinding=True)
                 continue
@@ -84,6 +98,7 @@ class EventBus:
             conf_name = conf_info.get("name") or conf_id
             event.trace.record("config_routed", config_name=conf_name)
             if not scheduler:
+                _discard_continuation(event)
                 logger.error(
                     f"PipelineScheduler not found for id: {conf_id}, event ignored."
                 )
@@ -94,9 +109,36 @@ class EventBus:
                 continue
             with event.trace.context():
                 self._print_event(event, conf_name)
-            task = asyncio.create_task(scheduler.execute(event))
+            task = asyncio.create_task(self._execute(scheduler, event))
             self._pending_tasks[task] = event
             task.add_done_callback(self._on_task_done)
+
+    async def _execute(
+        self, scheduler: PipelineScheduler, event: AstrMessageEvent
+    ) -> None:
+        """Run a queued event, preserving managed FIFO before pipeline hooks.
+
+        Args:
+            scheduler: Pipeline selected for the event.
+            event: Message or programmatic wakeup dequeued by the bus.
+        """
+        if not isinstance(event, AgentWakeupEvent) or event._continuation_owner is None:
+            await scheduler.execute(event)
+            return
+        owner = event._continuation_owner
+        target = event.agent_session
+        if target is None:
+            raise ValueError("Managed continuation has no conversation target")
+        async with self._continuation_lanes.acquire_lock(
+            f"{target.runtime}:{target.session_id}"
+        ):
+            if (
+                active_event_registry.get_background_stop_signal(event).is_set()
+                or not owner.active
+            ):
+                event.trace.record("pipeline_end", status="cancelled")
+                return
+            await scheduler.execute(event)
 
     async def close(self) -> None:
         """Stop dispatching and let active message pipelines finish cancellation."""
@@ -104,6 +146,7 @@ class EventBus:
         dropped: list[AstrMessageEvent] = []
         while not self.event_queue.empty():
             event = self.event_queue.get_nowait()
+            _discard_continuation(event)
             event.trace.record("pipeline_end", status="cancelled")
             dropped.append(event)
         pending = list(self._pending_tasks.items())
@@ -134,6 +177,7 @@ class EventBus:
                 getattr(event, "targetless", False) is not True
                 and event.get_platform_id() == platform_id
             ):
+                _discard_continuation(event)
                 event.trace.record("pipeline_end", status="cancelled")
                 dropped.append(event)
             else:
@@ -186,7 +230,8 @@ class EventBus:
 
     def _on_task_done(self, task: asyncio.Task) -> None:
         """pipeline 任务结束回调: 移除强引用并暴露未捕获的异常"""
-        self._pending_tasks.pop(task, None)
+        event = self._pending_tasks.pop(task, None)
+        _discard_continuation(event)
         if task.cancelled():
             return
         exc = task.exception()

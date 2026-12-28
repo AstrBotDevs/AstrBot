@@ -63,6 +63,35 @@ class Star(CommandParserMixin, PluginKVStoreMixin):
             star_map[cls.__module__].star_cls_type = cls
             star_map[cls.__module__].module_path = cls.__module__
 
+    async def schedule_continuation(self, user_prompt: str) -> bool:
+        """Enqueue a managed main-agent continuation for the current session.
+
+        A managed continuation can schedule another turn only through the
+        plugin instance that started it. Other plugins can still observe it.
+
+        Args:
+            user_prompt: Model input for the next turn.
+
+        Returns:
+            True when queued, or False when another plugin owns the current
+            continuation or the source event stops before submission.
+
+        Raises:
+            RuntimeError: If invoked without an active event or by an inactive plugin.
+            ValueError: If the target adapter is unavailable or the prompt is empty.
+        """
+        from astrbot.core.platform.astr_message_event import current_message_event
+
+        plugin = star_map.get(type(self).__module__)
+        if plugin is None or plugin.star_cls is not self:
+            raise RuntimeError("Continuation requires an active plugin instance")
+        event = current_message_event.get()
+        if event is None:
+            raise RuntimeError("Continuation requires an active message event")
+        return await self.context.agent._schedule_continuation(
+            plugin, event, user_prompt
+        )
+
     async def text_to_image(
         self,
         text: str,
