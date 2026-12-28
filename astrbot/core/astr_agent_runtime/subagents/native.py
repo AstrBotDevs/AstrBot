@@ -74,8 +74,10 @@ async def open_native_child(
     record = None
     if session_id is not None:
         record = service.store.find_native_conversation(owner, session_id)
-        if record is None:
-            raise ValueError("Child conversation is missing or belongs to another UMO")
+        if record is None or record.scope != caller.scope:
+            raise ValueError(
+                "Child conversation is missing or belongs to another UMO or principal"
+            )
     with bind_chat_event(None):
         session = await runtime.open_session(
             session_id=session_id, options={"profile": "subagent"}
@@ -238,6 +240,8 @@ async def run_native_child(
     ):
         raise asyncio.CancelledError()
     request = chat.turn.input
+    if request.permissions.scope_principal != caller.scope.principal:
+        raise ValueError("Child conversation belongs to another principal")
     conversation = session.conversation
     config = caller.context.get_config(umo=caller.scope.umo)
     build_config = MainAgentBuildConfig.from_config(
@@ -335,11 +339,23 @@ async def run_native_child(
     )
     if not isinstance(provider, Provider):
         raise ValueError(f"Agent provider is unavailable: {conversation.provider_id}")
-    instructions = ProviderRequest(
-        system_prompt=f"<persona_instructions>\n{conversation.instructions}\n</persona_instructions>\n"
+    req = ProviderRequest(
+        contexts=dump_messages(prior_history, include_temporary=True),
+        func_tool=tools if tools.tools else None,
+        conversation=Conversation(
+            platform_id=caller.event.get_platform_id(),
+            user_id=caller.scope.umo,
+            cid=session.id,
+            history="[]",
+            token_usage=conversation.token_usage,
+        ),
+    )
+    req._set_core_section(
+        "persona",
+        f"<persona_instructions>\n{conversation.instructions}\n</persona_instructions>\n",
     )
     await apply_skills(
-        instructions,
+        req,
         config.get("provider_settings", {}),
         caller.context,
         caller.event,
@@ -347,7 +363,7 @@ async def run_native_child(
         plugin_skills=request.skills,
     )
     if build_config.llm_safety_mode:
-        apply_safety_instructions(build_config, instructions)
+        apply_safety_instructions(build_config, req)
     worker_event = copy.copy(caller.event)
     worker_event.clear_result()
     context = SubAgentContext(
@@ -364,18 +380,6 @@ async def run_native_child(
         if not chat.send_to_user and caller.agent_context._output_chat is not None
         else chat,
     )
-    req = ProviderRequest(
-        system_prompt=instructions.system_prompt,
-        contexts=dump_messages(prior_history, include_temporary=True),
-        func_tool=tools if tools.tools else None,
-        conversation=Conversation(
-            platform_id=caller.event.get_platform_id(),
-            user_id=caller.scope.umo,
-            cid=session.id,
-            history="[]",
-            token_usage=conversation.token_usage,
-        ),
-    )
     runner = await create_native_runner(
         caller.context, provider, req, build_config, context
     )
@@ -386,7 +390,9 @@ async def run_native_child(
     )
 
     async def commit(history: list[dict], token_usage: int | None) -> None:
-        await session._commit_history(history, token_usage)
+        await session._commit_history(
+            history, token_usage, system_sections=req.system_sections
+        )
         # Only a committed prefix from this live runner can validate reported usage.
         session._usage_snapshot = (
             runner.capture_context_usage(token_usage)

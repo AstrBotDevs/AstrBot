@@ -10,6 +10,7 @@ from astrbot.core.astr_agent_runtime.session import NativeAgentSession
 from astrbot.core.resource_settings import PersonaSelection
 
 if TYPE_CHECKING:
+    from astrbot.core.agent.prompt import PromptSection
     from astrbot.core.agent.runners.tool_loop_agent_runner import ContextUsageSnapshot
     from astrbot.core.db import BaseDatabase
 
@@ -39,12 +40,17 @@ class DelegatedAgentSession(NativeAgentSession):
         self._usage_snapshot: ContextUsageSnapshot | None = None
 
     async def _commit_history(
-        self, history: list[dict], token_usage: int | None
+        self,
+        history: list[dict],
+        token_usage: int | None,
+        *,
+        system_sections: tuple[PromptSection, ...] | None = None,
     ) -> None:
         """Commit the filtered history to the private conversation journal.
 
         Args:
             history: Canonical messages already filtered by native history handling.
+            system_sections: Named instructions for this child.
             token_usage: Latest context usage, if available.
         """
         conversation = self.conversation
@@ -59,6 +65,7 @@ class DelegatedAgentSession(NativeAgentSession):
                 }
             ],
             history=history,
+            system_sections=system_sections,
             origin="system",
             link_display=False,
         )

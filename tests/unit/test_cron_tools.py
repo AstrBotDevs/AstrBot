@@ -6,7 +6,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from astrbot.core.agent.runtime import AgentPermissions, AgentRole
+from astrbot.core.agent.runtime import (
+    AgentPermissions,
+    AgentRole,
+    Principal,
+    PrincipalType,
+)
 from astrbot.core.astr_agent_runtime.tools.cron_tools import FutureTaskTool
 from astrbot.core.platform.message_type import MessageType
 
@@ -31,6 +36,7 @@ def _context(
                 get_sender_id=lambda: sender_id,
                 get_message_type=lambda: message_type,
                 is_admin=lambda: is_admin,
+                role="admin" if is_admin else "member",
             ),
         )
     )
@@ -85,6 +91,41 @@ def test_future_task_schema_has_no_job_type_and_delete_job_id():
 
     assert "'edit' requires 'job_id'" in action_description
     assert "Required for 'delete' and 'edit'" in job_id_description
+
+
+@pytest.mark.asyncio
+async def test_plugin_tasks_use_the_installation_instead_of_the_triggering_user():
+    original = _job("user-job")
+    original.payload["allow_admin_role"] = True
+    created = _job("plugin-job")
+    manager = SimpleNamespace(
+        add_active_job=AsyncMock(return_value=created),
+        get_next_run_time=lambda _: None,
+        db=SimpleNamespace(get_cron_job=AsyncMock(return_value=original)),
+        update_job=AsyncMock(return_value=created),
+        delete_job=AsyncMock(),
+        list_jobs=AsyncMock(return_value=[original, created]),
+    )
+    ctx = _context(manager, is_admin=True)
+    plugin = Principal(PrincipalType.PLUGIN, "test/weather")
+    ctx.context.permissions = AgentPermissions(AgentRole.ADMIN, plugin)
+    tool = FutureTaskTool()
+    await tool.call(ctx, action="create", cron_expression="0 8 * * *", note="forecast")
+    created.payload = manager.add_active_job.await_args.kwargs["payload"]
+    assert created.payload["allow_admin_role"] is False
+    assert created.payload["principal"] == {"type": "plugin", "id": plugin.id}
+    assert "user-job" not in await tool.call(ctx, action="list")
+    await tool.call(ctx, action="edit", job_id="user-job", note="changed")
+    manager.update_job.assert_not_awaited()
+    manager.db.get_cron_job.return_value = created
+    await tool.call(ctx, action="edit", job_id="plugin-job", note="changed")
+    manager.update_job.assert_awaited_once()
+    ctx.context.permissions = AgentPermissions(
+        principal=Principal(PrincipalType.PLUGIN, "test/other")
+    )
+    await tool.call(ctx, action="delete", job_id="plugin-job")
+    manager.delete_job.assert_not_awaited()
+    assert "plugin-job" not in await tool.call(ctx, action="list")
 
 
 @pytest.mark.asyncio

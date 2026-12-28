@@ -38,6 +38,7 @@ from astrbot.core.platform.sources.webchat.webchat_queue_mgr import webchat_queu
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.filter.button_action import ButtonActionFilter
 from astrbot.core.star.filter.ui_action import UIActionFilter
+from astrbot.core.star.runtime.in_process import discover_local_views
 from astrbot.core.star.star import StarMetadata, star_map
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.dashboard.api import chat as chat_routes
@@ -68,6 +69,7 @@ async def test_sidebar_plugin_list_excludes_chat_views(
                 target="plugin_page",
             )
         )
+    plugin.views = discover_local_views(tmp_path, plugin.views)
     manager = SimpleNamespace(
         plugin_store_path=tmp_path.parent,
         context=SimpleNamespace(get_all_stars=lambda: [plugin]),
@@ -214,6 +216,7 @@ async def test_view_targets_select_chat_or_independent_page_host(views, tmp_path
         )
     )
     plugin.root_dir_name = tmp_path.name
+    plugin.views = discover_local_views(tmp_path, plugin.views)
     pages = PluginPageService(
         SimpleNamespace(
             plugin_store_path=tmp_path.parent,

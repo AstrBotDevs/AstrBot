@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TypeAlias
 from urllib.parse import unquote, urlparse, urlsplit
 from urllib.request import url2pathname
+from uuid import uuid4
 
 from aiohttp import ClientError
 from PIL import Image as PILImage
@@ -825,36 +826,57 @@ async def _materialize_media_ref(
     return _LocalMediaFile(path=path, mime_type=_guess_mime_type(path))
 
 
+@dataclass(frozen=True, slots=True)
+class MediaReference:
+    """Metadata fixed when an input is first exposed, before any later reads."""
+
+    id: str
+    filename: str | None
+    media_type: str | None
+    size: int | None
+
+
 @dataclass(slots=True, eq=False)
 class EventMedia:
     """Share a single input and its conversions for the lifetime of one event."""
 
+    source: str = field(repr=False)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     path: Path | None = None
     mime_type: str | None = None
     audio_variants: dict[str, Path] = field(default_factory=dict)
+    local_stat: os.stat_result | None = None
+    reference: MediaReference | None = None
+    published: bool = False
+    preserve_on_handoff: bool = False
 
 
 class EventMediaStore:
     """Index inbound media by source and resolved path within one event."""
 
-    __slots__ = ("_sources",)
+    __slots__ = ("_sources", "references")
 
     def __init__(self) -> None:
         self._sources: dict[str, EventMedia] = {}
+        # Keep caller-visible IDs separate from potentially untrusted source strings.
+        self.references: dict[str, EventMedia] = {}
 
-    def register(self, source: str) -> EventMedia:
+    def register(self, source: str, *, preserve_on_handoff: bool = False) -> EventMedia:
         """Register an input without accessing its contents.
 
         Args:
             source: File path, URL or inline media from a message component.
+            preserve_on_handoff: Keep the caller's usual to_path() ownership
+                for newly registered sources. Existing ownership takes precedence.
 
         Returns:
             The shared entry for this source.
         """
         source = file_uri_to_path(source)
         if (entry := self._sources.get(source)) is None:
-            self._sources[source] = entry = EventMedia()
+            self._sources[source] = entry = EventMedia(
+                source, preserve_on_handoff=preserve_on_handoff
+            )
         return entry
 
     def get(self, source: str) -> EventMedia | None:
@@ -881,9 +903,37 @@ class EventMediaStore:
         entry.audio_variants.clear()
         self._sources[str(path)] = entry
 
+    def expose(
+        self,
+        entry: EventMedia,
+        *,
+        filename: str | None = None,
+        media_type: str | None = None,
+    ) -> MediaReference:
+        """Issue a stable reference or share it with a waiting event.
+
+        Args:
+            entry: Validated input, published result or matched follow-up.
+            filename: Display name available before reading the file.
+            media_type: Declared MIME type, if known.
+
+        Returns:
+            The original snapshot even if a later read revealed more metadata.
+        """
+        if entry.reference is None:
+            entry.reference = MediaReference(
+                id=f"evt_{uuid4().hex}",
+                filename=filename,
+                media_type=media_type,
+                size=entry.local_stat.st_size if entry.local_stat else None,
+            )
+        self.references[entry.reference.id] = entry
+        return entry.reference
+
     def clear(self) -> None:
         """Expire all entries, including aliases held by in-flight readers."""
         self._sources.clear()
+        self.references.clear()
 
 
 class MediaResolver:
@@ -920,6 +970,7 @@ class MediaResolver:
         *,
         target_format: str | None = None,
         preserve_mp3: bool = False,
+        keep_path: bool = False,
     ) -> ResolvedMediaFile:
         """Materialize the source and apply media-type-specific conversion.
 
@@ -979,6 +1030,10 @@ class MediaResolver:
             if resolved.cleanup_paths:
                 resolved.path = resolved.path.resolve()
             resolved.detach()
+            # Observing an input through the Bridge must not shorten the lifetime
+            # of a path handed to Core. Borrowed reads stay event-scoped.
+            if keep_path and entry.preserve_on_handoff and source == entry.source:
+                event.untrack_temporary_local_file(str(resolved.path))
             # Adapters can announce a file before it exists. Allow later retries.
             if (
                 self.media_type == "audio"
@@ -1124,6 +1179,7 @@ class MediaResolver:
         resolved = await self._resolve_path(
             target_format=target_format,
             preserve_mp3=preserve_mp3,
+            keep_path=True,
         )
         resolved.detach()
         return str(resolved.path.resolve())

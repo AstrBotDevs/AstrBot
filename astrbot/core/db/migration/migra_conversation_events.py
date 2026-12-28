@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from copy import deepcopy
 from datetime import UTC, datetime
 
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import select, text, update
 
@@ -152,6 +153,32 @@ def linearize_legacy_events(
     return conversations, result
 
 
+async def _migrate_conversation_owners(session: AsyncSession) -> None:
+    """Rebuild only the metadata table so plugin conversations need no IM origin.
+
+    Args:
+        session: Migration transaction retaining the existing event journal.
+    """
+    # SQLite cannot drop NOT NULL in place on all supported versions. Defer
+    # references until the original parent IDs are back, without disabling FKs.
+    columns = "id, conversation_id, platform_id, umo, title, persona_id, created_at, updated_at"
+    await session.execute(text("PRAGMA defer_foreign_keys=ON"))
+    await session.execute(
+        text(
+            f"CREATE TABLE conversation_owners_old AS SELECT {columns} FROM conversations_v3"
+        )
+    )
+    await session.execute(text("DROP TABLE conversations_v3"))
+    connection = await session.connection()
+    await connection.run_sync(ConversationV3.__table__.create)
+    await session.execute(
+        text(
+            f"INSERT INTO conversations_v3 ({columns}) SELECT * FROM conversation_owners_old"
+        )
+    )
+    await session.execute(text("DROP TABLE conversation_owners_old"))
+
+
 async def migrate_conversations(store: ConversationStore, *, session=None) -> None:
     """Atomically migrate legacy rows and WebChat links, then drop the old table.
 
@@ -238,6 +265,9 @@ async def migrate_conversations(store: ConversationStore, *, session=None) -> No
                     await session.execute(text(f"PRAGMA table_info({table})"))
                 ).all()
             }
+            if table == "conversations_v3" and "plugin_id" not in existing_columns:
+                await _migrate_conversation_owners(session)
+                continue
             for name in obsolete:
                 if name in existing_columns:
                     await session.execute(
