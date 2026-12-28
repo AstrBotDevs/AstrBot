@@ -9,7 +9,12 @@ from time import time
 from typing import TYPE_CHECKING
 
 from astrbot import logger
-from astrbot.core.agent.runtime import AgentPermissions, AgentRole, AgentSessionRef
+from astrbot.core.agent.runtime import (
+    AgentPermissions,
+    AgentRole,
+    AgentSessionRef,
+    Principal,
+)
 
 from .messages import format_agent_messages
 
@@ -23,6 +28,7 @@ class AgentScope:
 
     umo: str
     conversation_id: str
+    principal: Principal | None = None
 
 
 class AgentState(str, Enum):
@@ -143,8 +149,13 @@ class SubAgentStore:
         for row in await self.db.get_preferences(scope="subagent_session"):
             try:
                 data = row.value
+                saved_scope = data["scope"]
                 scope = AgentScope(
-                    data["scope"]["umo"], data["scope"]["conversation_id"]
+                    saved_scope["umo"],
+                    saved_scope["conversation_id"],
+                    Principal(**saved_scope["principal"])
+                    if saved_scope.get("principal") is not None
+                    else None,
                 )
                 owner = dict(data["owner"])
                 if "sender_id" not in owner:
@@ -173,7 +184,10 @@ class SubAgentStore:
                             **{
                                 **turn,
                                 "permissions": AgentPermissions(
-                                    AgentRole(turn["permissions"]["role"])
+                                    AgentRole(turn["permissions"]["role"]),
+                                    Principal(**turn["permissions"]["principal"])
+                                    if turn["permissions"].get("principal") is not None
+                                    else scope.principal,
                                 ),
                                 "state": AgentState(turn["state"]),
                                 "delivery": DeliveryStage(turn["delivery"]),
@@ -185,6 +199,11 @@ class SubAgentStore:
                 agent = AgentRecord(**data)
                 if not agent.turns:
                     raise ValueError("Agent session has no accepted input")
+                if any(
+                    t.permissions.scope_principal != scope.principal
+                    for t in agent.turns
+                ):
+                    raise ValueError("Agent input belongs to a different principal")
                 self.agents[agent.agent_id] = agent
             except (KeyError, TypeError, ValueError):
                 logger.exception("Unable to load agent session %s", row.key)
@@ -201,7 +220,7 @@ class SubAgentStore:
             )
 
     async def remove(self, agent: AgentRecord) -> None:
-        """Delete a session whose owning main conversation no longer exists.
+        """Remove a delegated session registration from memory and storage.
 
         Args:
             agent: Session to remove from memory and persistent storage.
@@ -229,6 +248,29 @@ class SubAgentStore:
         if agent is None or agent.scope != scope:
             raise ValueError(f"Unknown subagent: {agent_id}")
         return agent
+
+    def find_native_conversation(
+        self, umo: str, conversation_id: str
+    ) -> AgentRecord | None:
+        """Find the registered native subagent for a conversation.
+
+        Args:
+            umo: Owner of the conversation.
+            conversation_id: ConversationStore identity.
+
+        Returns:
+            The corresponding subagent or None if no registration matches.
+        """
+        return next(
+            (
+                agent
+                for agent in self.agents.values()
+                if agent.scope.umo == umo
+                and agent.runtime == "astrbot"
+                and agent.conversation_id == conversation_id
+            ),
+            None,
+        )
 
     def list(self, scope: AgentScope) -> list[AgentRecord]:
         """Return sessions shared within one main conversation.

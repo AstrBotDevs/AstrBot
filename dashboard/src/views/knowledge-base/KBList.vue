@@ -23,7 +23,7 @@
         @click="navigateToDetail(kb.kb_id)"
       >
         <template #title-prepend>
-          <span class="kb-list-emoji">{{ kb.emoji || '📚' }}</span>
+          <span class="kb-list-emoji" aria-hidden="true">{{ kb.emoji || '📚' }}</span>
         </template>
 
         <template #title-extra>
@@ -238,10 +238,6 @@
     <v-snackbar v-model="snackbar.show" :color="snackbar.color">
       {{ snackbar.text }}
     </v-snackbar>
-
-    <div class="position-absolute" style="bottom: 0px; right: 16px;">
-      <small @click="router.push('/alkaid/knowledge-base')"><a style="text-decoration: underline; cursor: pointer;">{{ t('list.switchLegacy') }}</a></small>
-    </div>
 
   </div>
 </template>

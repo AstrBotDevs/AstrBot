@@ -3,8 +3,8 @@ import os
 import uuid
 from typing import TypedDict, TypeVar
 
-from astrbot.core import AstrBotConfig, logger
-from astrbot.core.config.astrbot_config import ASTRBOT_CONFIG_PATH
+from astrbot.core import logger
+from astrbot.core.config import AstrBotConfig
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.config.runtime import current_message_config
 from astrbot.core.config.snapshot import AstrBotConfigSnapshot
@@ -25,13 +25,6 @@ class ConfInfo(TypedDict):
     path: str  # File name to the configuration file
 
 
-DEFAULT_CONFIG_CONF_INFO = ConfInfo(
-    id="default",
-    name="default",
-    path=ASTRBOT_CONFIG_PATH,
-)
-
-
 class AstrBotConfigManager:
     """A class to manage the system configuration of AstrBot, aka ACM"""
 
@@ -46,6 +39,9 @@ class AstrBotConfigManager:
         self.confs: dict[str, AstrBotConfig] = {}
         """uuid / "default" -> AstrBotConfig"""
         self.confs["default"] = default_config
+        self._default_info = ConfInfo(
+            id="default", name="default", path=default_config.config_path
+        )
         self.abconf_data: dict | None = None
         self._abconf_lock = asyncio.Lock()
 
@@ -104,13 +100,18 @@ class AstrBotConfigManager:
                 continue
 
     def _load_conf_mapping(
-        self, umo: str | MessageSession, *, follow_route: bool = False
+        self,
+        umo: str | MessageSession,
+        *,
+        follow_route: bool = False,
+        binding: dict | None = None,
     ) -> ConfInfo:
         """Resolve one base profile, with explicit session selection taking priority.
 
         Args:
             umo: Session origin used for exact selection and ordered route matching.
             follow_route: Ignore explicit session selection when previewing routing.
+            binding: Optional preloaded session binding to avoid a duplicate read.
 
         Returns:
             Selected profile metadata, falling back to the default profile.
@@ -124,16 +125,16 @@ class AstrBotConfigManager:
             try:
                 umo = str(MessageSession.from_str(umo))  # validate
             except Exception:
-                return DEFAULT_CONFIG_CONF_INFO
+                return self._default_info
 
-        binding = (
-            {}
-            if follow_route
-            else self.sp.get(BINDING_KEY, {}, scope="umo", scope_id=umo) or {}
-        )
-        conf_id = None if follow_route else binding.get("profile_id")
-        if conf_id is None:
-            conf_id = self.ucr.get_conf_id_for_umop(umo)
+        if follow_route:
+            conf_id = None
+        else:
+            if binding is None:
+                binding = self.sp.get(BINDING_KEY, {}, scope="umo", scope_id=umo) or {}
+            conf_id = binding.get("profile_id")
+        if not isinstance(conf_id, str) or conf_id not in self.confs:
+            conf_id = self.ucr.get_conf_id_for_umop(umo, self.confs)
         if conf_id:
             meta = abconf_data.get(conf_id)
             if meta and isinstance(meta, dict):
@@ -141,7 +142,7 @@ class AstrBotConfigManager:
                 meta.pop("umop", None)
                 return ConfInfo(**meta, id=conf_id)
 
-        return DEFAULT_CONFIG_CONF_INFO
+        return self._default_info
 
     async def _save_conf_mapping(
         self,
@@ -188,9 +189,10 @@ class AstrBotConfigManager:
         ):
             return scope.config
 
-        conf_id = self._load_conf_mapping(umo)["id"]
-        conf = self.confs.get(conf_id) or self.confs["default"]
+        self._get_abconf_data()
         binding = self.sp.get(BINDING_KEY, {}, scope="umo", scope_id=umo) or {}
+        conf_id = self._load_conf_mapping(umo, binding=binding)["id"]
+        conf = self.confs.get(conf_id) or self.confs["default"]
         overrides = binding.get("overrides", {})
         if overrides:
             return AstrBotConfigSnapshot(conf, overrides)
@@ -207,9 +209,10 @@ class AstrBotConfigManager:
         Returns:
             A fresh runtime configuration and its explicit override paths.
         """
-        conf_id = self._load_conf_mapping(umo)["id"]
-        conf = self.confs.get(conf_id) or self.confs["default"]
+        self._get_abconf_data()
         binding = self.sp.get(BINDING_KEY, {}, scope="umo", scope_id=umo) or {}
+        conf_id = self._load_conf_mapping(umo, binding=binding)["id"]
+        conf = self.confs.get(conf_id) or self.confs["default"]
         overrides = binding.get("overrides", {})
         return AstrBotConfigSnapshot(conf, overrides), frozenset(overrides)
 
@@ -244,7 +247,7 @@ class AstrBotConfigManager:
                 continue
             meta.pop("umop", None)
             conf_list.append(ConfInfo(**meta, id=uuid_))
-        conf_list.append(DEFAULT_CONFIG_CONF_INFO)
+        conf_list.append(self._default_info)
         return conf_list
 
     async def create_conf(

@@ -18,8 +18,8 @@ from astrbot.api.agents import (
 )
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import FunctionTool
-from astrbot.core.astr_agent_runtime import session as native_session
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
+from astrbot.core.astr_agent_runtime.main_agent import settlement
 from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.message.components import Image
@@ -29,6 +29,7 @@ from astrbot.core.platform.astr_message_event import (
     event_context,
 )
 from astrbot.core.provider.entities import LLMResponse
+from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import EventType
 
 
@@ -71,8 +72,7 @@ async def sdk(environment, monkeypatch):
     env.context.conversation_manager.update_conversation.side_effect = save
     env.platform_send = AsyncMock()
     env.context.platform_manager.platform_insts[0].send_by_session = env.platform_send
-    monkeypatch.setattr(native_session, "record_agent_stats", AsyncMock())
-    monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
+    monkeypatch.setattr(settlement.Metric, "upload", AsyncMock())
     try:
         yield env
     finally:
@@ -105,6 +105,78 @@ async def test_output_observers_do_not_change_delivery_or_history(sdk, send_to_u
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "model_calls", "turn_sends", "fallback_sends"),
+    [
+        ({}, 2, 0, 1),
+        ({"send_to_user": True}, 1, 1, 0),
+        ({"send_to_user": True, "conversation_id": "missing"}, 1, 0, 1),
+    ],
+    ids=["default", "deliver", "rejected"],
+)
+async def test_only_accepted_delivery_replaces_default_reply(
+    sdk, monkeypatch, options, model_calls, turn_sends, fallback_sends
+):
+    """Let later handlers run and keep fallback unless a turn takes over delivery."""
+    from astrbot.core.pipeline.context import PipelineContext
+    from astrbot.core.pipeline.process_stage.stage import ProcessStage
+    from astrbot.core.pipeline.respond.stage import RespondStage
+    from astrbot.core.pipeline.scheduler import PipelineScheduler
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.star.star import star_map
+    from astrbot.core.star.star_handler import StarHandlerMetadata
+
+    seen = []
+
+    async def submit(event):
+        submission = sdk.context.agent.run_turn(
+            umo=event.unified_msg_origin,
+            input_message=[PlainInput(text="Plugin turn")],
+            **options,
+        )
+        if options.get("conversation_id") == "missing":
+            with pytest.raises(ValueError, match="missing"):
+                await submission
+            return
+        run = await submission
+        assert (await run.result()).text == "Done"
+
+    async def observe(event):
+        seen.append(event)
+
+    monkeypatch.setitem(star_map, __name__, StarMetadata(name="delivery"))
+    event = AstrMessageEvent(
+        sdk.event.message_str,
+        sdk.event.message_obj,
+        sdk.event.platform_meta,
+        sdk.event.session_id,
+    )
+    event.is_at_or_wake_command = True
+    event.send = AsyncMock()
+    event.set_extra(
+        "activated_handlers",
+        [
+            StarHandlerMetadata.create(EventType.AdapterMessageEvent, handler)
+            for handler in (submit, observe)
+        ],
+    )
+    ctx = PipelineContext(
+        sdk.config, sdk.context._star_manager, "test", agent_runtimes=sdk.runtimes
+    )
+    scheduler = PipelineScheduler(ctx)
+    scheduler.stages = [ProcessStage(), RespondStage()]
+    for stage in scheduler.stages:
+        await stage.initialize(ctx)
+    await scheduler.execute(event)
+
+    assert seen == [event]
+    assert not event.is_stopped()
+    assert sdk.provider.text_chat.await_count == model_calls
+    assert sdk.platform_send.await_count == turn_sends
+    assert event.send.await_count == fallback_sends
+
+
+@pytest.mark.asyncio
 async def test_follow_up_queues_and_retains_conversation_and_output_policy(sdk):
     """Bind follow-ups to their original conversation and read newly saved history."""
     entered, release = asyncio.Queue(), asyncio.Event()
@@ -126,17 +198,19 @@ async def test_follow_up_queues_and_retains_conversation_and_output_policy(sdk):
     )
     sdk.context.conversation_manager.get_curr_conversation_id.return_value = "other"
     second = await first.follow_up(input_message=[PlainInput(text="Second input")])
-    assert second.session.ref == first.session.ref
-    assert first.session.state == SessionState.RUNNING
-    assert first.session.pending_turn_count == 1
+    session = await first.get_session()
+    assert (await second.get_session()).ref == session.ref
+    assert session.state == SessionState.RUNNING
+    assert session.pending_turn_count == 1
     assert not second.send_to_user
     release.set()
     await asyncio.wait_for(first.result(), 3)
     next_history = await asyncio.wait_for(entered.get(), 3)
     assert "First reply" in json.dumps(next_history)
     await asyncio.wait_for(second.result(), 3)
-    assert first.session.state == SessionState.IDLE
-    assert first.session.pending_turn_count == 0
+    session = await first.get_session()
+    assert session.state == SessionState.IDLE
+    assert session.pending_turn_count == 0
     assert sdk.conversations["other"].history == "[]"
     sdk.platform_send.assert_not_awaited()
 
@@ -168,13 +242,17 @@ async def test_queued_input_rechecks_ai_admission(sdk):
 
 
 @pytest.mark.asyncio
-async def test_disabled_automatic_output_does_not_intercept_explicit_sends(sdk):
+async def test_disabled_automatic_output_does_not_intercept_explicit_sends(
+    sdk, monkeypatch
+):
     """Keep event, tool and Context sends explicit when automatic output is off."""
 
-    async def respond(**kwargs):
-        from astrbot.core.platform.astr_message_event import current_message_event
+    from astrbot.core.astr_agent_runtime import hooks
 
-        event = current_message_event.get()
+    async def send_at_begin(event, kind, *args, **kwargs):
+        if kind != EventType.OnAgentBeginEvent:
+            return False
+        assert current_message_event.get() is event
         wrapper = ContextWrapper(
             context=AstrAgentContext(context=sdk.context, event=event)
         )
@@ -188,9 +266,12 @@ async def test_disabled_automatic_output_does_not_intercept_explicit_sends(sdk):
         assert await sdk.context.send_message(
             event.unified_msg_origin, MessageChain().message("Explicit plugin message")
         )
-        return LLMResponse(role="assistant", completion_text="Final reply")
+        return False
 
-    sdk.provider.text_chat.side_effect = respond
+    monkeypatch.setattr(hooks, "call_event_hook", send_at_begin)
+    sdk.provider.text_chat.return_value = LLMResponse(
+        role="assistant", completion_text="Final reply"
+    )
     run = await sdk.context.agent.run_turn(
         umo=sdk.event.unified_msg_origin,
         input_message=[PlainInput(text="Deliver results")],
@@ -289,7 +370,7 @@ async def test_metadata_reaches_hooks_without_becoming_model_input(
         SimpleNamespace(get_handlers_by_event_type=lambda *args, **kwargs: [handler]),
     )
     monkeypatch.setattr(
-        decorate, "star_map", {"metadata_test": SimpleNamespace(name="metadata_test")}
+        decorate, "star_map", {"metadata_test": StarMetadata(name="metadata_test")}
     )
     run = await sdk.context.agent.run_turn(
         umo=sdk.event.unified_msg_origin,
@@ -308,7 +389,7 @@ async def test_metadata_reaches_hooks_without_becoming_model_input(
         EventType.OnLLMResponseEvent,
         EventType.OnAgentDoneEvent,
     ):
-        assert kind in kinds
+        assert kinds.count(kind) == 1
     for kind in (
         EventType.OnDecoratingResultEvent,
         EventType.OnAfterMessageSentEvent,
@@ -384,14 +465,85 @@ async def test_queued_metadata_is_isolated_and_follow_up_starts_empty(sdk, monke
 
 
 @pytest.mark.asyncio
-async def test_source_permissions_and_shutdown_cancellation(sdk):
+async def test_bridge_turns_never_inherit_admin_permissions(sdk, monkeypatch):
+    """Keep SDK turns and their follow-ups separate from in-process authority."""
+    from astrbot_plugin import agents
+    from astrbot_plugin.events import UMO, MessageType
+
+    from astrbot.core.agent.runtime import AgentPermissions, Principal, PrincipalType
+    from astrbot.core.star.sdk_bridge.services.agent_session import AgentSessionService
+
+    observed = []
+
+    from astrbot.core.astr_agent_runtime import hooks
+
+    async def observe(event, kind, *args, **kwargs):
+        if kind == EventType.OnAgentBeginEvent:
+            observed.append(args[0].context.permissions)
+        return False
+
+    monkeypatch.setattr(hooks, "call_event_hook", observe)
+
+    async def respond(**kwargs):
+        assert current_message_event.get() is None
+        return LLMResponse(role="assistant", completion_text="Done")
+
+    sdk.provider.text_chat.side_effect = respond
+    sdk.event.role = "admin"
+    plugin = Principal(PrincipalType.PLUGIN, "test/weather")
+    bridge = AgentSessionService(
+        sdk.context, None, {"active": sdk.event}, plugin, tools=None
+    )
+    content = [agents.PlainInput("Work")]
+    payload = {
+        "umo": UMO("test", MessageType.PRIVATE, "alice"),
+        "input_message": content,
+        "send_to_user": False,
+    }
+    with event_context(sdk.event):
+        first = await bridge.handle(
+            "run_turn_from_event", {**payload, "source_event_id": "active"}
+        )
+        follow = await bridge.handle(
+            "follow_up", {"run_id": first, "input_message": content}
+        )
+        background = await bridge.handle("run_turn", payload)
+        for run_id in (first, follow, background):
+            await bridge.handle("result", {"run_id": run_id})
+        direct = await sdk.context.agent.run_turn(
+            umo=sdk.event.unified_msg_origin,
+            source_event=sdk.event,
+            input_message=[PlainInput(text="Direct")],
+            send_to_user=False,
+        )
+        await direct.result()
+    assert observed[:3] == [AgentPermissions(principal=plugin)] * 3
+    assert observed[3].is_admin
+    assert observed[3].principal == Principal(PrincipalType.USER, "alice")
+
+
+@pytest.mark.asyncio
+async def test_source_permissions_and_shutdown_cancellation(sdk, monkeypatch):
     """Inherit trusted caller identity and stop active SDK work on shutdown."""
     entered = asyncio.Event()
 
     observed = []
 
+    from astrbot.core.astr_agent_runtime import hooks
+    from astrbot.core.provider.sources.chat_request import current_chat_origin
+
+    async def observe(event, kind, *args, **kwargs):
+        if kind == EventType.OnAgentBeginEvent:
+            assert args[0].context.event is event
+            observed.append(current_message_event.get())
+        return False
+
+    monkeypatch.setattr(hooks, "call_event_hook", observe)
+
     async def respond(**kwargs):
-        observed.append(current_message_event.get())
+        assert current_message_event.get() is None
+        assert current_chat_origin.get().umo == sdk.scope.umo
+        assert current_chat_origin.get().conversation_id == sdk.conversation.cid
         entered.set()
         await asyncio.Event().wait()
 
@@ -484,8 +636,17 @@ async def test_stop_targets_registered_turns_across_runtimes(sdk):
 
 
 @pytest.mark.asyncio
-async def test_steering_reuses_native_safe_boundary(sdk):
+@pytest.mark.parametrize("compression_fails", [False, True])
+async def test_steering_reuses_native_safe_boundary(sdk, compression_fails):
     """Submit SDK text to the actual runner and settle its persistence receipt."""
+    from astrbot.core.conversation_mgr import ConversationManager
+    from astrbot.core.provider.entities import TokenUsage
+
+    if compression_fails:
+        conversation = await sdk.db.create_conversation(sdk.scope.umo, "test")
+        manager = sdk.context.conversation_manager = ConversationManager(sdk.db)
+        manager.session_conversations[sdk.scope.umo] = conversation.conversation_id
+        sdk.provider.provider_config["max_context_tokens"] = 10_000
     entered, release = asyncio.Event(), asyncio.Event()
 
     class WaitTool(FunctionTool):
@@ -503,8 +664,11 @@ async def test_steering_reuses_native_safe_boundary(sdk):
             tools_call_name=["wait_for_result"],
             tools_call_ids=["call-1"],
             tools_call_args=[{}],
+            usage=TokenUsage(input_other=8_200),
         ),
-        LLMResponse(role="assistant", completion_text="Done"),
+        RuntimeError("summary failed")
+        if compression_fails
+        else LLMResponse(role="assistant", completion_text="Done"),
     ]
     run = await sdk.context.agent.run_turn(
         umo=sdk.event.unified_msg_origin,
@@ -515,9 +679,14 @@ async def test_steering_reuses_native_safe_boundary(sdk):
     receipt = await run.steer(input_message=[PlainInput(text="Focus on safety")])
     assert receipt is not None
     release.set()
-    await asyncio.wait_for(run.result(), 3)
+    result = await asyncio.wait_for(run.result(), 3)
+    if compression_fails:
+        assert "Context compression failed" in result.error.message
+        saved = await sdk.db.get_conversation_by_id(conversation.conversation_id)
+        assert str(saved.content).count("Focus on safety") == 1
+    else:
+        assert "Focus on safety" in sdk.conversation.history
     assert await receipt
-    assert "Focus on safety" in sdk.conversation.history
     assert await run.steer(input_message=[PlainInput(text="Too late")]) is None
 
 
@@ -548,14 +717,19 @@ async def test_portable_media_uses_the_normal_input_preprocessor(sdk, tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("delegated", [False, True])
-async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, delegated):
+async def test_native_sessions_persist_at_supported_execution_boundaries(
+    sdk, delegated
+):
     """Event-backed main sessions commit messages before the next model request."""
+    from astrbot.core.agent.runtime import AgentInput
     from astrbot.core.agent.tool import FunctionTool, ToolSet
-    from astrbot.core.astr_agent_runtime.main_session import MainAgentInput
     from astrbot.core.conversation_mgr import ConversationManager
+
+    seen = []
 
     class EchoTool(FunctionTool):
         async def call(self, context):
+            seen.append((current_message_event.get(), context.context.event))
             return "tool output"
 
     tool = EchoTool(name="echo", description="Echo", parameters={})
@@ -567,6 +741,7 @@ async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, de
 
     async def respond(**kwargs):
         nonlocal calls
+        assert current_message_event.get() is None
         calls += 1
         if calls == 1:
             return LLMResponse(
@@ -581,46 +756,66 @@ async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, de
 
     sdk.provider.text_chat.side_effect = respond
     if delegated:
-        agent = await sdk.native.spawn_agent(
+        agent = await sdk.service.spawn_configured(
             sdk.root, [{"type": "plain", "text": "Initial"}]
         )
         session = await sdk.native.open_session(
-            sdk.scope.umo, session_id=agent["conversation_id"]
+            session_id=agent["conversation_id"],
+            options={"profile": "subagent"},
         )
         turn = None
     else:
         conversation = await sdk.db.create_conversation(sdk.scope.umo, "test")
+        await sdk.db.update_conversation(conversation.conversation_id, token_usage=123)
         sdk.context.conversation_manager = ConversationManager(sdk.db)
-        session = await sdk.native.open_session(
-            sdk.scope.umo, session_id=conversation.conversation_id
+        session = await sdk.context.agent.open_chat_session(
+            sdk.scope.umo, "astrbot", session_id=conversation.conversation_id
         )
         sdk.event.set_extra("turn_id", "webchat-turn")
-        turn = await session.run_turn(
-            MainAgentInput(
-                event=sdk.event,
+        turn = await sdk.context.agent.start_chat_turn(
+            session,
+            AgentInput(
                 permissions=sdk.root.permissions,
                 content=[PlainInput(text="Initial")],
-            )
+            ),
+            sdk.event,
+            admit=AsyncMock(return_value=True),
         )
     try:
         await asyncio.wait_for(entered.wait(), 3)
+        assert len(seen) == 1
+        bound, source = seen[0]
+        assert bound is source and source.unified_msg_origin == sdk.scope.umo
         history_before_reply = await session.history()
         if delegated:
             assert history_before_reply == []
         else:
-            assert [message["role"] for message in history_before_reply] == ["user", "assistant", "tool"]
+            assert [message["role"] for message in history_before_reply] == [
+                "user",
+                "assistant",
+                "tool",
+            ]
         release.set()
         if turn is not None:
             assert (await turn.result()).text == "Done"
+            assert (await sdk.db.get_conversation_by_id(session.id)).token_usage == 0
             events = await sdk.db.conversation_store.events(session.id)
             assert [
-                event.type for event in events if event.type not in {"message.appended", "context.rebased"}
+                event.type
+                for event in events
+                if event.type not in {"message.appended", "context.rebased"}
             ] == [
                 "conversation.created",
+                "conversation.updated",
                 "turn.started",
+                "system_prompt.snapshot",
+                "conversation.updated",
                 "turn.finished",
             ]
-            assert next(event for event in events if event.type == "turn.started").event_id == "webchat-turn"
+            assert (
+                next(event for event in events if event.type == "turn.started").event_id
+                == "webchat-turn"
+            )
             assert events[-1].payload == {
                 "turn_id": "webchat-turn",
                 "status": "completed",
@@ -714,7 +909,7 @@ async def test_registered_runtime_runs_without_native_request_construction(
     result = await run.result()
     assert result.text == "External reply"
     assert type(sdk.memory.inputs[0]) is AgentInput
-    assert sdk.memory.inputs[0].plugin_tools is not None
+    assert sdk.memory.inputs[0].tools is not None
     assert sdk.memory.open_session.call_args.kwargs["options"] == {
         "config": {"model": "external"}
     }
@@ -727,7 +922,7 @@ async def test_registered_runtime_runs_without_native_request_construction(
     follow_up = await run.follow_up(
         input_message=[PlainInput(text="Continue")], send_to_user=False
     )
-    assert follow_up.session.ref == run.session.ref
+    assert (await follow_up.get_session()).ref == (await run.get_session()).ref
     assert (await follow_up.result()).text == "Continue"
     sdk.provider.text_chat.assert_not_awaited()
 
@@ -757,7 +952,9 @@ async def test_message_pipeline_accepts_a_core_only_runtime(
     )
     if targeted_wakeup:
         # An existing runtime session survives switching the profile to a legacy path.
-        session = await sdk.memory.open_session(sdk.event.unified_msg_origin)
+        session = await sdk.context.agent.open_chat_session(
+            sdk.event.unified_msg_origin, "memory"
+        )
         sdk.config["agent"] = {"runtime": "dify", "config": {}}
         event = AgentWakeupEvent(
             context=sdk.context,
@@ -811,7 +1008,7 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
 
     sdk.config["agent"] = {"runtime": "memory", "config": {}}
     sdk.config["plugin_set"] = ["Allowed"]
-    plugin = SimpleNamespace(
+    plugin = StarMetadata(
         name="Allowed", root_dir_name="allowed", activated=True, reserved=False
     )
     monkeypatch.setattr(agent_capabilities, "star_registry", [plugin])
@@ -830,6 +1027,7 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
         active=True,
         source_type="plugin",
         plugin_name="allowed",
+        plugin_id=plugin.plugin_id,
     )
     monkeypatch.setattr(SkillManager, "list_skills", lambda *args, **kwargs: [skill])
     sdk.memory.release = asyncio.Event()
@@ -839,14 +1037,284 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
         send_to_user=False,
     )
     await asyncio.wait_for(sdk.memory.started.get(), 2)
-    assert sdk.memory.inputs[0].plugin_tools.get_tool("scoped_tool") is not None
-    assert [entry.name for entry in sdk.memory.inputs[0].plugin_skills] == [
-        "scoped_skill"
-    ]
+    assert sdk.memory.inputs[0].tools.get_tool("scoped_tool") is not None
+    assert (
+        sdk.memory.inputs[0].tools.get_tool("scoped_tool").resource_ref.source_id
+        == plugin.plugin_id
+    )
+    assert [entry.name for entry in sdk.memory.inputs[0].skills] == ["scoped_skill"]
     queued = await first.follow_up(input_message=[PlainInput(text="Second")])
     sdk.config["plugin_set"] = []
     sdk.memory.release.set()
     await first.result()
     assert (await queued.result()).status == TurnStatus.COMPLETED
-    assert sdk.memory.inputs[1].plugin_tools.get_tool("scoped_tool") is None
-    assert sdk.memory.inputs[1].plugin_skills == []
+    assert sdk.memory.inputs[1].tools.get_tool("scoped_tool") is None
+    assert sdk.memory.inputs[1].skills == []
+
+
+@pytest.mark.asyncio
+async def test_in_memory_native_session_isolates_tools_and_history(sdk):
+    """Explicitly empty tools and private history survive a follow-up.
+
+    Args:
+        sdk: Host with a registered native runtime and an offline model.
+    """
+    from astrbot.core.agent.runtime import AgentInput, AgentPermissions
+    from astrbot.core.agent.tool import ToolSet
+
+    async def respond(**kwargs):
+        assert current_message_event.get() is None
+        return LLMResponse(role="assistant", completion_text="Done")
+
+    sdk.provider.text_chat.side_effect = respond
+    ambient = FunctionTool(name="ambient", description="Host tool", parameters={})
+    sdk.manager.func_list.append(ambient)
+    tools = ToolSet()
+    session = await sdk.context.agent.open_session(
+        runtime="astrbot",
+        options={
+            "provider_id": "model",
+            "system_prompt": "Private instructions",
+            "tools": tools,
+            "persistent": False,
+        },
+    )
+    tools.add_tool(ambient)
+    sdk.event.role = "admin"
+    with event_context(sdk.event):
+        first = await session.run_turn(
+            AgentInput(
+                permissions=AgentPermissions(), content=[PlainInput(text="First")]
+            )
+        )
+    assert (await first.result()).text == "Done"
+    history = await session.history()
+    assert [item["role"] for item in history] == ["user", "assistant"]
+    history[0]["content"] = "Mutated"
+    second = await first.follow_up(
+        AgentInput(permissions=AgentPermissions(), content=[PlainInput(text="Second")])
+    )
+    assert (await second.result()).status == TurnStatus.COMPLETED
+    for call in sdk.provider.text_chat.await_args_list:
+        assert call.kwargs["func_tool"] is None
+    messages = sdk.provider.text_chat.await_args.kwargs["contexts"]
+    assert messages[0] == {"role": "system", "content": "Private instructions"}
+    assert messages[1:] == (await session.history())[:-1]
+    assert "First" in json.dumps(messages)
+    assert "Mutated" not in json.dumps(messages)
+    sdk.platform_send.assert_not_awaited()
+    sdk.context.conversation_manager.update_conversation.assert_not_awaited()
+    await session.close()
+    assert await session.history() == []
+    with pytest.raises(ValueError, match="persistent"):
+        await sdk.context.agent.open_session(
+            runtime="astrbot", options={"persistent": True}
+        )
+
+
+@pytest.mark.asyncio
+async def test_in_memory_turn_can_only_narrow_session_tools(sdk):
+    """A model asking for a denied tool must never reach its handler.
+
+    Args:
+        sdk: Host with a native runtime and an offline model.
+    """
+    from astrbot.core.agent.runtime import AgentInput, AgentPermissions
+    from astrbot.core.agent.tool import ToolSet
+
+    write = AsyncMock(return_value="ok")
+    reader = FunctionTool(name="read", description="Read", parameters={})
+    writer = FunctionTool(
+        name="write", description="Write", parameters={}, handler=write
+    )
+    other = FunctionTool(name="other", description="Other", parameters={})
+    session = await sdk.context.agent.open_session(
+        runtime="astrbot", options={"tools": [reader, writer]}
+    )
+    for allowed, expected in (
+        (ToolSet(), []),
+        (ToolSet([reader, copy.copy(writer), other]), ["read"]),
+        (None, ["read", "write"]),
+    ):
+        write.reset_mock()
+        sdk.provider.text_chat.side_effect = [
+            LLMResponse(
+                role="assistant",
+                tools_call_name=["write"],
+                tools_call_ids=[f"write-{len(expected)}"],
+                tools_call_args=[{}],
+            ),
+            LLMResponse(role="assistant", completion_text="Done"),
+        ]
+        turn = await session.run_turn(
+            AgentInput(
+                permissions=AgentPermissions(),
+                content=[PlainInput(text="Try writing")],
+                tools=allowed,
+            )
+        )
+        assert (await turn.result()).text == "Done"
+        offered = sdk.provider.text_chat.await_args_list[-2].kwargs["func_tool"]
+        assert (offered.names() if offered else []) == expected
+        assert write.await_count == int("write" in expected)
+
+
+@pytest.mark.asyncio
+async def test_host_serializes_first_chat_and_rejects_unowned_targets(sdk):
+    """Create once and never fall back when opening a pinned session.
+
+    Args:
+        sdk: Host with native and external runtimes.
+    """
+    agent = sdk.context.agent
+    manager = sdk.context.conversation_manager
+    manager.get_curr_conversation_id.return_value = None
+    umo = sdk.event.unified_msg_origin
+
+    async def create(*args, **kwargs):
+        await asyncio.sleep(0)
+        manager.get_curr_conversation_id.return_value = sdk.conversation.cid
+        return sdk.conversation.cid
+
+    manager.new_conversation = AsyncMock(side_effect=create)
+    for name in ("astrbot", "memory"):
+        sessions = await asyncio.gather(
+            *(agent.open_chat_session(umo, name) for _ in range(4))
+        )
+        assert all(session is sessions[0] for session in sessions)
+        with pytest.raises(ValueError, match="another UMO"):
+            await agent.open_chat_session("other", name, session_id=sessions[0].id)
+        with pytest.raises(ValueError, match="missing"):
+            await agent.open_chat_session(umo, name, session_id="missing")
+    manager.new_conversation.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_session_runtime_is_selected_per_call_and_chat_ownership_is_preserved(
+    sdk,
+):
+    """Creating sessions on the same host must not make them chat targets.
+
+    Args:
+        sdk: Host with two runtimes and a pre-existing chat.
+    """
+    service = sdk.context.agent
+    umo = sdk.event.unified_msg_origin
+    with event_context(sdk.event):
+        native = await service.open_session(runtime="astrbot")
+        remote = await service.open_session(runtime="memory")
+    chat = await service.open_chat_session(umo, "memory")
+    assert native.runtime_name == "astrbot"
+    assert remote.runtime_name == "memory"
+    with pytest.raises(ValueError, match="another UMO"):
+        await service.open_chat_session(umo, "memory", session_id=remote.id)
+    assert await service.open_chat_session(umo, "memory") is chat
+    await service.close()
+    assert native.closed and remote.closed and chat.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["completed", "stopped", "error", "cancelled"])
+async def test_custom_runtime_chat_hooks(sdk, monkeypatch, outcome):
+    """Exercise plugin dispatch from a foreign runtime without passing it an event.
+
+    Args:
+        sdk: Core with a registered foreign runtime.
+        monkeypatch: Fixture for installing plugin handlers and a custom loop.
+        outcome: Path through the loop, including stops and failures.
+    """
+    from mcp.types import CallToolResult
+
+    from astrbot.api.agents import AgentInput, PlainOutput, TurnResult
+    from astrbot.core.config.runtime import MessageConfig, current_message_config
+    from astrbot.core.pipeline import context_utils
+    from astrbot.core.provider.entities import ProviderRequest
+    from astrbot.core.star.star_handler import StarHandlerMetadata
+
+    agent = sdk.context.agent
+    session = await agent.open_chat_session(sdk.scope.umo, "memory")
+    scope = MessageConfig(sdk.scope.umo, sdk.config, sdk.context, frozenset())
+    entered = asyncio.Event()
+    seen = []
+    request = ProviderRequest(prompt="initial")
+    response = LLMResponse(role="assistant", completion_text="answer")
+    tool = FunctionTool(name="lookup", description="Lookup", parameters={})
+    output = CallToolResult(content=[])
+
+    def handlers(kind, **kwargs):
+        async def plugin(event, *args):
+            assert current_message_config.get() is scope
+            seen.append((kind, event, current_message_event.get(), args))
+            if kind == EventType.OnLLMRequestEvent:
+                args[0].prompt = "edited"
+                if outcome == "stopped":
+                    event.stop_event()
+            if kind == EventType.OnLLMResponseEvent:
+                args[0].completion_text = "final"
+
+        return [
+            StarHandlerMetadata(kind, "test.plugin", "plugin", __name__, plugin, [])
+        ]
+
+    async def execute(turn):
+        assert current_message_event.get() is None
+        if await turn.hooks.on_llm_request(request):
+            return TurnResult(reason="skipped")
+        assert current_message_event.get() is None
+        assert current_message_config.get() is None
+        assert request.prompt == "edited"
+        entered.set()
+        if outcome == "error":
+            raise ValueError("runtime failed")
+        if outcome == "cancelled":
+            await asyncio.Future()
+        await turn.hooks.on_tool_start(tool, {})
+        await turn.hooks.on_tool_end(tool, {}, output)
+        await turn.hooks.on_llm_response(response)
+        assert current_message_event.get() is None
+        return TurnResult(content=(PlainOutput(text=response.completion_text),))
+
+    monkeypatch.setattr(
+        context_utils.star_handlers_registry, "get_handlers_by_event_type", handlers
+    )
+    monkeypatch.setattr(session, "execute_turn", execute)
+    token = current_message_config.set(scope)
+    try:
+        turn = await agent.start_chat_turn(
+            session,
+            AgentInput(permissions=sdk.root.permissions),
+            sdk.event,
+            admit=AsyncMock(return_value=True),
+        )
+    finally:
+        current_message_config.reset(token)
+    if outcome == "cancelled":
+        await asyncio.wait_for(entered.wait(), 2)
+        await turn.cancel()
+    result = await asyncio.wait_for(turn.result(), 2)
+    expected = [EventType.OnAgentBeginEvent, EventType.OnLLMRequestEvent]
+    if outcome == "completed":
+        expected.extend(
+            [
+                EventType.OnUsingLLMToolEvent,
+                EventType.OnLLMToolRespondEvent,
+                EventType.OnLLMResponseEvent,
+            ]
+        )
+        assert result.text == "final"
+        assert seen[2][3] == (tool, {})
+        assert seen[3][3] == (tool, {}, output)
+    elif outcome == "stopped":
+        assert result.reason == "skipped"
+    elif outcome == "error":
+        assert result.status == TurnStatus.FAILED
+    else:
+        assert result.status == TurnStatus.CANCELLED
+    assert await turn.hooks.on_llm_request(request) is False
+    assert [entry[0] for entry in seen] == [*expected, EventType.OnAgentDoneEvent]
+    assert all(event is bound is sdk.event for _, event, bound, _ in seen)
+    wrapper, last = seen[-1][3]
+    assert wrapper is seen[0][3][0]
+    assert wrapper.run_end_reason == ("completed" if outcome == "stopped" else outcome)
+    assert wrapper.run_error == ("runtime failed" if outcome == "error" else None)
+    assert last is (response if outcome == "completed" else None)

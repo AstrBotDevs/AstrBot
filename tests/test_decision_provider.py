@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
+import astrbot.core.provider.sources.request_retry as request_retry
 from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.core.provider.decision import DecisionService
 from astrbot.core.provider.entities import (
@@ -14,6 +15,8 @@ from astrbot.core.provider.entities import (
     DecisionChoiceAnswer,
     DecisionChoiceQuestion,
     DecisionError,
+    DecisionInput,
+    DecisionScoreQuestion,
     ProviderType,
 )
 from astrbot.core.provider.manager import ProviderManager
@@ -151,6 +154,26 @@ async def test_system_one_sends_caller_supplied_noul_criteria(criteria):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("questions", "state"),
+    [
+        ({"a": DecisionBooleanQuestion("Is it ok?")}, DecisionInput(["text"])),
+        ({"a": DecisionBooleanQuestion(DecisionInput(["Is it ok?"]))}, None),
+    ],
+)
+async def test_system_one_rejects_explicit_decision_input(questions, state):
+    handler = MagicMock(side_effect=AssertionError("no request expected"))
+    provider = _provider(handler)
+    try:
+        with pytest.raises(ValueError):
+            await provider.ask(questions, state)
+    finally:
+        await provider.terminate()
+
+    handler.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("api_base", "expected_url"),
     [
         ("https://decision.test/v1", "https://decision.test/v1/systemone"),
@@ -269,6 +292,79 @@ async def test_system_one_limits_concurrent_requests():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("head", "choice", "probabilities"),
+    [
+        (
+            "relation",
+            "conflict",
+            {
+                "merge": 0.019595,
+                "link": 0.334226,
+                "conflict": 0.567173,
+                "none": 0.079005,
+            },
+        ),
+        (
+            "link_type",
+            "supersedes",
+            {
+                "supports": 0.022035,
+                "supersedes": 0.93695,
+                "context": 0.020015,
+                "related": 0.021001,
+            },
+        ),
+    ],
+)
+async def test_system_one_accepts_rounded_choice_answers(head, choice, probabilities):
+    answer = {"choice": choice, "probabilities": probabilities, "confidence": 0.9}
+    provider = _provider(
+        lambda _: httpx.Response(200, json={"answers": {head: answer}})
+    )
+    criteria = {option: option for option in probabilities}
+    try:
+        answers = await provider.ask(
+            {head: DecisionChoiceQuestion("Choose one", criteria)}
+        )
+    finally:
+        await provider.terminate()
+
+    assert answers[head].choice == choice
+    assert answers[head].probability == probabilities[choice]
+    assert answers[head].probabilities == probabilities
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("last_probability", "accepted"),
+    [(0.399998, True), (0.400002, True), (0.400003, False), (0.3, False)],
+)
+async def test_system_one_score_probability_rounding(last_probability, accepted):
+    legend = {"0": "Low", "1": "Medium", "2": "High", "3": "Very high"}
+    probabilities = {"0": 0.1, "1": 0.2, "2": 0.3, "3": last_probability}
+    answer = {
+        "score": 2.0,
+        "probabilities": probabilities,
+        "confidence": 0.9,
+        "legend": legend,
+    }
+    provider = _provider(
+        lambda _: httpx.Response(200, json={"answers": {"rating": answer}})
+    )
+    questions = {"rating": DecisionScoreQuestion("Rate it", list(legend.values()))}
+    try:
+        if accepted:
+            answers = await provider.ask(questions)
+            assert answers["rating"].probabilities == probabilities
+        else:
+            with pytest.raises(DecisionError, match="invalid score answer"):
+                await provider.ask(questions)
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "choice_answer",
     [
         {
@@ -280,6 +376,11 @@ async def test_system_one_limits_concurrent_requests():
             "choice": "respond",
             "confidence": 0.9,
             "probabilities": {"respond": 0.8, "ignore": 0.3},
+        },
+        {
+            "choice": "respond",
+            "confidence": 0.9,
+            "probabilities": {"respond": 0.8, "ignore": 0.199998},
         },
         {
             "choice": "respond",
@@ -459,7 +560,10 @@ async def test_system_one_ask_does_not_retry_by_default():
 
 
 @pytest.mark.asyncio
-async def test_system_one_retries_only_after_the_initial_request():
+async def test_system_one_retries_only_after_the_initial_request(monkeypatch):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+
     attempts = 0
 
     def handler(request: httpx.Request) -> httpx.Response:

@@ -31,6 +31,7 @@ from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.provider import Provider
 
 if TYPE_CHECKING:
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.star.context import Context
 
 
@@ -99,6 +100,7 @@ def _build_tool_result_status_message(
 async def present_turn(
     turn: AgentTurn,
     *,
+    event: AstrMessageEvent,
     streaming: bool,
     emit_output: bool = True,
     stream_to_general: bool = False,
@@ -112,6 +114,7 @@ async def present_turn(
 
     Args:
         turn: A runtime execution that proceeds independently of this consumer.
+        event: Chat event receiving platform-specific output and traces.
         streaming: Whether this platform receives incremental output.
         emit_output: Whether to present automatic replies and status messages.
             False still consumes events and records traces; explicit tool sends
@@ -126,9 +129,10 @@ async def present_turn(
     Yields:
         Platform-neutral message chains ready for the normal delivery pipeline.
     """
-    event = turn.input.event
     locale = (
-        context.locale(event.unified_msg_origin) if context is not None else "zh-CN"
+        await context.get_locale(event.unified_msg_origin)
+        if context is not None
+        else "zh-CN"
     )
     names: dict[str, tuple[str, str]] = {}
     buffered = MessageChain()
@@ -136,6 +140,9 @@ async def present_turn(
     emitted: set[str] = set()
     emitted_reasoning: set[str] = set()
     completed: set[str] = set()
+    # Text of the previous model message, and whether a tool call came after it.
+    last_text_id: str | None = None
+    tool_since_text = False
     async for output in turn.events():
         payload = output.payload
         if isinstance(payload, TurnFinished):
@@ -227,6 +234,17 @@ async def present_turn(
                     if isinstance(payload, ReasoningDelta)
                     else emitted
                 ).add(payload.message_id)
+                if not isinstance(payload, ReasoningDelta):
+                    # A new model message with no tool call in between (e.g. after
+                    # injected sub-agent results) would run on from the last one.
+                    if (
+                        event.get_platform_name() == "webchat"
+                        and last_text_id not in (None, payload.message_id)
+                        and not tool_since_text
+                    ):
+                        yield MessageChain().message("\n\n")
+                    last_text_id = payload.message_id
+                    tool_since_text = False
                 yield MessageChain(
                     type="reasoning" if isinstance(payload, ReasoningDelta) else None
                 ).message(payload.text)
@@ -267,6 +285,7 @@ async def present_turn(
                     yield chain
         elif isinstance(payload, ToolStarted):
             names[payload.execution_id] = (payload.name, payload.call_id)
+            tool_since_text = True
             info = {
                 "id": payload.call_id,
                 "name": payload.name,
@@ -276,7 +295,9 @@ async def present_turn(
             event.trace.record("agent_tool_call", tool_name=info)
             if not emit_output:
                 continue
-            if streaming and show_tool_use:
+            if streaming and (
+                show_tool_use or event.requires_stream_break_on_tool_start
+            ):
                 yield MessageChain(chain=[], type="break")
             if event.get_platform_name() == "webchat":
                 await event.send(
@@ -363,12 +384,15 @@ async def present_turn(
             )
 
 
-async def deliver_agent_turn(context: Context, turn: AgentTurn) -> None:
+async def deliver_agent_turn(
+    context: Context, turn: AgentTurn, event: AstrMessageEvent
+) -> None:
     """Present SDK output through the existing decoration and response stages.
 
     Args:
         context: Host configuration and plugin services.
         turn: Independently executing turn whose output should be presented.
+        event: Chat event carrying the target and delivery settings.
     """
     from astrbot.core.message.message_event_result import (
         MessageEventResult,
@@ -379,8 +403,7 @@ async def deliver_agent_turn(context: Context, turn: AgentTurn) -> None:
     from astrbot.core.pipeline.result_decorate.stage import ResultDecorateStage
     from astrbot.core.pipeline.scheduler import PipelineScheduler
 
-    event = turn.input.event
-    config = context.get_config(umo=turn.session.umo)
+    config = context.get_config(umo=event.unified_msg_origin)
     manager = context._star_manager
     if manager is None:
         raise RuntimeError("Plugin manager is unavailable for agent output")
@@ -394,6 +417,7 @@ async def deliver_agent_turn(context: Context, turn: AgentTurn) -> None:
     settings = config.get("provider_settings", {})
     async for chain in present_turn(
         turn,
+        event=event,
         streaming=False,
         show_tool_use=settings.get("show_tool_use_status", True),
         show_tool_call_result=settings.get("show_tool_call_result", False),

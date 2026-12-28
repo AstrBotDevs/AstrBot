@@ -82,3 +82,15 @@ def test_command_filter_prefers_longest_overlapping_command_name():
     ok, params = _run_filter("show", {"show all"}, "show all photos")
     assert ok
     assert params == {"query": "photos"}
+
+
+def test_native_command_annotations_and_greedy_tail():
+    async def publish(
+        self, event, retries: int | None, target: int | str, text: GreedyStr
+    ):
+        pass
+
+    command = CommandFilter("publish", handler_md=SimpleNamespace(handler=publish))
+    assert command.validate_and_convert_params(
+        ["2", "room", "hello", "world"], command.handler_params
+    ) == {"retries": 2, "target": "room", "text": "hello world"}

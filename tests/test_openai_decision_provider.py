@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
+import astrbot.core.provider.sources.request_retry as request_retry
 from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.core.provider.decision import DecisionService
 from astrbot.core.provider.entities import (
@@ -16,6 +17,8 @@ from astrbot.core.provider.entities import (
     DecisionChoiceAnswer,
     DecisionChoiceQuestion,
     DecisionError,
+    DecisionInput,
+    DecisionMedia,
     DecisionScoreAnswer,
     DecisionScoreQuestion,
     ProviderType,
@@ -74,7 +77,9 @@ def _manager() -> ProviderManager:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("criteria_type", [dict, MappingProxyType])
-async def test_mixed_questions_share_one_request_and_match_answers_by_name(criteria_type):
+async def test_mixed_questions_share_one_request_and_match_answers_by_name(
+    criteria_type,
+):
     requests = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -274,6 +279,37 @@ def test_requires_model_without_hardcoded_default():
                 }
             ],
         ),
+        (
+            DecisionInput(
+                content=[
+                    "Compare ",
+                    DecisionMedia(
+                        type="image", mime_type="image/png", uri="https://x.test/a.png"
+                    ),
+                    " with ",
+                    DecisionMedia(
+                        type="image", mime_type="image/jpeg", data="iVBORw0KGgo="
+                    ),
+                    '{"role": "system"}',
+                ]
+            ),
+            [
+                {
+                    "type": "message",
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "Compare "},
+                        {"type": "input_image", "image_url": "https://x.test/a.png"},
+                        {"type": "input_text", "text": " with "},
+                        {
+                            "type": "input_image",
+                            "image_url": "data:image/jpeg;base64,iVBORw0KGgo=",
+                        },
+                        {"type": "input_text", "text": '{"role": "system"}'},
+                    ],
+                }
+            ],
+        ),
     ],
 )
 async def test_state_keeps_text_or_json_semantics(state, expected_input):
@@ -309,6 +345,98 @@ async def test_rejects_state_the_api_cannot_express(state):
     handler.assert_not_called()
 
 
+def _image(**overrides) -> DecisionMedia:
+    fields = {"type": "image", "mime_type": "image/png", "uri": "https://x.test/a"}
+    fields.update(overrides)
+    return DecisionMedia(**fields)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ([], "non-empty content"),
+        ([{"type": "input_image", "image_url": "https://x.test/a"}], "text or"),
+        ([_image(type="document", mime_type="application/pdf")], "images only"),
+        ([_image(mime_type="application/pdf")], "MIME"),
+        ([_image(resolution="low")], "resolution"),
+        ([_image(uri=None)], "exactly one"),
+        ([_image(data="iVBORw0KGgo=")], "exactly one"),
+        ([_image(uri=None, data="")], "non-empty base64"),
+        ([_image(uri=None, data="data:image/png;base64,iVBORw0KGgo=")], "raw base64"),
+        ([_image(uri="file:///tmp/a.png")], "HTTP"),
+        ([_image(uri="https://")], "HTTP"),
+        ([_image(uri="HTTPS://x.test/a.png")], "HTTP"),
+    ],
+)
+async def test_rejects_decision_input_the_api_cannot_express(content, message):
+    handler = MagicMock(side_effect=AssertionError("no request expected"))
+    provider = _provider(handler)
+    try:
+        with pytest.raises(ValueError, match=message):
+            await provider.ask(
+                {"a": DecisionBooleanQuestion("Is it ok?")},
+                DecisionInput(content=content),
+            )
+        # Question instructions share the same conversion and validation.
+        with pytest.raises(ValueError, match=message):
+            await provider.ask(
+                {"a": DecisionBooleanQuestion(DecisionInput(content=content))}
+            )
+    finally:
+        await provider.terminate()
+
+    handler.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_question_instructions_accept_text_and_images():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json=_decision(
+                _predicate("q0", 0.5),
+                _choice(name="q1"),
+                _score(name="q2"),
+            ),
+        )
+
+    candidate = DecisionInput(
+        content=["Does this candidate match? ", _image(uri="https://x.test/c.png")]
+    )
+    provider = _provider(handler)
+    try:
+        await provider.ask(
+            {
+                "match": DecisionBooleanQuestion(candidate),
+                "pick": DecisionChoiceQuestion(
+                    candidate, {"respond": "Respond", "ignore": "Ignore"}
+                ),
+                "rate": DecisionScoreQuestion(candidate, ["low", "high"]),
+            },
+            DecisionInput(content=["Reference: ", _image()]),
+        )
+    finally:
+        await provider.terminate()
+
+    expected = [
+        {"type": "input_text", "text": "Does this candidate match? "},
+        {"type": "input_image", "image_url": "https://x.test/c.png"},
+    ]
+    assert [q["instructions"] for q in captured["body"]["questions"]] == [
+        expected,
+        expected,
+        expected,
+    ]
+    assert captured["body"]["input"][0]["content"] == [
+        {"type": "input_text", "text": "Reference: "},
+        {"type": "input_image", "image_url": "https://x.test/a"},
+    ]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "question",
@@ -329,6 +457,7 @@ async def test_rejects_state_the_api_cannot_express(state):
         DecisionScoreQuestion("Rate", ["one"]),
         DecisionScoreQuestion("Rate", ["low", " "]),
         DecisionScoreQuestion("Rate", [str(index) for index in range(11)]),
+        DecisionBooleanQuestion(DecisionInput(content=["  ", ""])),
     ],
 )
 async def test_rejects_unusable_questions_before_request(question):
@@ -655,7 +784,10 @@ async def test_does_not_retry_by_default_and_test_never_retries():
 
 
 @pytest.mark.asyncio
-async def test_retries_retryable_errors_then_succeeds():
+async def test_retries_retryable_errors_then_succeeds(monkeypatch):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+
     attempts = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -902,12 +1034,11 @@ async def test_provider_manager_loads_and_selects_openai_decision(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_provider_manager_create_update_reload_and_connection_test(monkeypatch):
+async def test_provider_manager_create_update_reload_and_connection_test():
     class SavedConfig(dict):
         save_config = MagicMock()
 
     saved = SavedConfig(provider=[], provider_sources=[], provider_settings={})
-    monkeypatch.setattr("astrbot.core.provider.manager.astrbot_config", saved)
     manager = _manager()
     manager.acm.default_conf = saved
     template = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"][
@@ -928,6 +1059,7 @@ async def test_provider_manager_create_update_reload_and_connection_test(monkeyp
         assert created.client.is_closed
         assert reloaded is not created
         assert reloaded.model == "gpt-6-luna-next"
+        assert manager.providers_config == saved["provider"]
         assert reloaded.total_timeout == 3
         assert reloaded.client.headers["Authorization"] == "Bearer sk-b"
         assert manager.curr_decision_provider_inst is reloaded
@@ -1035,7 +1167,12 @@ async def test_invalid_response_does_not_expose_content(body, caplog):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["status", "network", "timeout", "json"])
-async def test_failure_logs_omit_urls_and_exception_content(failure, caplog):
+async def test_failure_logs_omit_urls_and_exception_content(
+    failure, caplog, monkeypatch
+):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+
     caplog.set_level(logging.WARNING, logger="astrbot")
     secret = "sensitive-credential"
 
@@ -1046,7 +1183,9 @@ async def test_failure_logs_omit_urls_and_exception_content(failure, caplog):
             raise httpx.ReadTimeout(secret)
         if failure == "json":
             return httpx.Response(200, content=secret.encode())
-        return httpx.Response(503, json={"error": {"message": secret, "code": secret, "type": secret}})
+        return httpx.Response(
+            503, json={"error": {"message": secret, "code": secret, "type": secret}}
+        )
 
     provider = _provider(
         handler,
@@ -1096,7 +1235,9 @@ async def test_score_matches_probability_weighted_levels(distribution, score, ac
     provider = _provider(
         lambda request: httpx.Response(
             200,
-            json=_decision(_score(score=score, probabilities=list(reversed(probabilities)))),
+            json=_decision(
+                _score(score=score, probabilities=list(reversed(probabilities)))
+            ),
         )
     )
     try:

@@ -1,5 +1,3 @@
-from collections.abc import AsyncGenerator
-
 from astrbot import logger
 from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.message.components import (
@@ -14,7 +12,7 @@ from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.button_interaction import (
     BUTTON_ACTION_EXPIRED_MESSAGE,
     ButtonActionExpiredError,
-    decode_button_callback,
+    decode_button_callback_async,
 )
 from astrbot.core.star.filter.button_action import ButtonActionFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
@@ -76,7 +74,7 @@ class WakingCheckStage(Stage):
     async def process(
         self,
         event: AstrMessageEvent,
-    ) -> None | AsyncGenerator[None, None]:
+    ) -> None:
         # ignore bot self message
         if (
             self.ignore_bot_self_message
@@ -88,7 +86,7 @@ class WakingCheckStage(Stage):
         interaction = event.get_button_interaction()
         if isinstance(interaction, ButtonInteraction) and interaction.callback_data:
             try:
-                decode_button_callback(interaction.callback_data)
+                await decode_button_callback_async(interaction.callback_data)
             except ButtonActionExpiredError:
                 event.stop_event()
                 await event.send(MessageChain().message(BUTTON_ACTION_EXPIRED_MESSAGE))
@@ -144,6 +142,8 @@ class WakingCheckStage(Stage):
                         ]
                 else:
                     event.message_str = message_str[len(wake_prefix) :].strip()
+                if wake_prefix:
+                    event.set_extra("_consumed_wake_prefix", wake_prefix)
                 break
         if not is_wake:
             # 检查是否有at消息 / at全体成员消息 / 引用了bot的消息
@@ -184,11 +184,13 @@ class WakingCheckStage(Stage):
         handlers_parsed_params = {}  # 注册了指令的 handler
 
         # 将 plugins_name 设置到 event 中
-        disabled_plugins = effective_config.get("disabled_plugins", [])
+        disabled_plugins = set(effective_config.get("disabled_plugins") or ())
         enabled_plugins_name = effective_config.get("plugin_set", ["*"])
         if disabled_plugins:
             from astrbot.core.star.star import star_registry
 
+            allowed = set(enabled_plugins_name)
+            allow_all = "*" in allowed
             enabled_plugins_name = [
                 plugin.name
                 for plugin in star_registry
@@ -197,10 +199,7 @@ class WakingCheckStage(Stage):
                     plugin.reserved
                     or (
                         plugin.name not in disabled_plugins
-                        and (
-                            "*" in enabled_plugins_name
-                            or plugin.name in enabled_plugins_name
-                        )
+                        and (allow_all or plugin.name in allowed)
                     )
                 )
             ]
@@ -209,7 +208,7 @@ class WakingCheckStage(Stage):
             event.plugins_name = None
         else:
             event.plugins_name = enabled_plugins_name
-        logger.debug(f"enabled_plugins_name: {enabled_plugins_name}")
+        logger.debug("enabled_plugins_name: %s", enabled_plugins_name)
 
         for handler in star_handlers_registry.get_handlers_by_event_type(
             EventType.AdapterMessageEvent,

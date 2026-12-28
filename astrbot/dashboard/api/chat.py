@@ -8,8 +8,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
-from astrbot.core.chatui import ViewActionRequest, ViewError, view_store
 from astrbot.core.message.components import UIInteraction, ViewContext
+from astrbot.core.message.interactive_ui import ViewActionRequest, ViewError, view_store
 from astrbot.dashboard.async_utils import run_maybe_async
 from astrbot.dashboard.responses import error, ok
 from astrbot.dashboard.schemas import (
@@ -38,7 +38,7 @@ legacy_router = APIRouter(
 )
 
 
-def get_service(request: Request) -> ChatService:
+async def get_service(request: Request) -> ChatService:
     return request.app.state.services.chat
 
 
@@ -146,6 +146,28 @@ async def get_chat_view(
         )
         if not token:
             raise ViewError("VIEW_UNAVAILABLE", "View resources are unavailable.")
+        if entry is not None:
+            html = await asyncio.to_thread(entry.read_text, encoding="utf-8")
+        else:
+            from astrbot.dashboard.services.plugin_page_service import (
+                PluginPageServiceError,
+            )
+
+            try:
+                page = await pages.serve_page_content(
+                    plugin_name=plugin.name,
+                    view_name=spec.name,
+                    asset_path="",
+                    asset_token=token,
+                    username=auth.username,
+                    locale="en-US",
+                    theme=None,
+                )
+            except PluginPageServiceError as exc:
+                raise ViewError(
+                    "VIEW_UNAVAILABLE", "View resources are unavailable."
+                ) from exc
+            html = page.content
         return ok(
             {
                 "id": view_id,
@@ -167,7 +189,7 @@ async def get_chat_view(
                     "pageTitle": spec.title or spec.name,
                     "i18n": plugin.i18n or {},
                 },
-                "html": await asyncio.to_thread(entry.read_text, encoding="utf-8"),
+                "html": html,
                 "base_url": pages.build_plugin_page_view_content_path(
                     plugin.name, spec.name, token
                 ),
@@ -220,11 +242,11 @@ async def run_chat_view_action(
             "session_id": record["session_id"],
             "message": [{"type": "plain", "text": payload.action_id}],
             "_skip_user_history": True,
-            "_platform_history_id": record["platform"],
+            "_platform_history_id": record["history_platform_id"],
             "_api_key_allow_admin_role": auth.via != "api_key"
             or "chat:admin" in auth.scopes,
         }
-        if record["platform"] == "webchat_thread":
+        if record["history_platform_id"] == "webchat_thread":
             thread = await service.db.get_webchat_thread_by_id(record["session_id"])
             post_data["_thread_selected_text"] = thread.selected_text
         try:
@@ -284,7 +306,7 @@ async def get_chat_view_action(
         await service.get_chat_view(auth.username, view_id)
         with view_store.connect() as db:
             row = db.execute(
-                "SELECT result,started FROM actions WHERE view_id=? AND id=?",
+                "SELECT result,started FROM interactive_view_actions WHERE view_id=? AND id=?",
                 (view_id, interaction_id),
             ).fetchone()
         if not row:

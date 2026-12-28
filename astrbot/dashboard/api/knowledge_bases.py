@@ -31,7 +31,7 @@ legacy_router = APIRouter(
 )
 
 
-def get_service(request: Request) -> KnowledgeBaseService:
+async def get_service(request: Request) -> KnowledgeBaseService:
     return request.app.state.services.knowledge_bases
 
 
@@ -114,6 +114,18 @@ async def get_knowledge_base_task(
     return await _run(
         lambda: service.get_upload_progress(task_id),
         prefix="获取上传进度失败",
+    )
+
+
+@router.get("/knowledge-bases/{kb_id}/tasks")
+async def list_knowledge_base_tasks(
+    kb_id: str,
+    _auth: AuthContext = Depends(require_kb_scope),
+    service: KnowledgeBaseService = Depends(get_service),
+):
+    return await _run(
+        lambda: service.list_upload_tasks(kb_id),
+        prefix="获取上传任务列表失败",
     )
 
 

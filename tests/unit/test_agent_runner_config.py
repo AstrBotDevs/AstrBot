@@ -96,7 +96,11 @@ def test_each_runner_configuration_round_trips(tmp_path, runner_type: str):
             "astrbot" if runner_type == "local" else runner_type
         ),
     }
-    config["agent"] = expected
+    config["agent"] = copy.deepcopy(expected)
+    if runner_type == "local":
+        config["agent"]["config"]["compression"].update(
+            overflow_strategy="truncate_by_turns", max_turns=3, trim_turns=1
+        )
     config_path = tmp_path / f"{runner_type}.json"
     config_path.write_text(json.dumps(config), encoding="utf-8")
 
@@ -156,9 +160,6 @@ def test_local_legacy_fields_are_fully_migrated():
                 "safety_mode_strategy": "system_prompt",
             },
             "compression": {
-                "max_turns": 20,
-                "trim_turns": 3,
-                "overflow_strategy": "truncate_by_turns",
                 "instruction": "Summarize",
                 "keep_recent_ratio": 0.2,
                 "provider_id": "compressor",
@@ -169,6 +170,7 @@ def test_local_legacy_fields_are_fully_migrated():
                 "tool_schema_mode": "skills_like",
                 "tool_call_timeout": 88,
                 "sanitize_context_by_modalities": True,
+                "follow_up_mode": "steer",
             },
         },
     }
@@ -184,7 +186,36 @@ def test_local_legacy_fields_are_fully_migrated():
     }.intersection(config["provider_settings"])
 
 
-def test_local_migration_replaces_default_root_inserted_before_version_bump():
+@pytest.mark.parametrize("root", ["current", "v2"])
+def test_local_migration_replaces_default_root_inserted_before_version_bump(root):
+    # Freeze the v2 defaults independently of future runner changes.
+    v2 = {
+        "model": {
+            "provider_id": "",
+            "fallback_provider_ids": [],
+            "request_max_retries": 5,
+        },
+        "persona": {
+            "persona_id": "default",
+            "safety_mode": True,
+            "safety_mode_strategy": "system_prompt",
+        },
+        "compression": {
+            "instruction": "",
+            "keep_recent_ratio": 0.15,
+            "provider_id": "",
+            "fallback_max_tokens": 128000,
+            "max_turns": -1,
+            "trim_turns": 1,
+            "overflow_strategy": "llm_compress",
+        },
+        "misc": {
+            "max_steps": 128,
+            "tool_schema_mode": "full",
+            "tool_call_timeout": 120,
+            "sanitize_context_by_modalities": False,
+        },
+    }
     config = {
         "config_version": 2,
         "provider": [
@@ -209,7 +240,7 @@ def test_local_migration_replaces_default_root_inserted_before_version_bump():
         },
         "agent_runner": {
             "runner_type": "local",
-            "config": get_agent_runner_config_default("local"),
+            "config": v2 if root == "v2" else get_agent_runner_config_default("local"),
         },
     }
 
@@ -236,9 +267,6 @@ def test_local_migration_replaces_default_root_inserted_before_version_bump():
                 "safety_mode_strategy": "system_prompt",
             },
             "compression": {
-                "max_turns": 24,
-                "trim_turns": 4,
-                "overflow_strategy": "llm_compress",
                 "instruction": "Keep decisions",
                 "keep_recent_ratio": 0.15,
                 "provider_id": "compressor",
@@ -249,6 +277,7 @@ def test_local_migration_replaces_default_root_inserted_before_version_bump():
                 "tool_schema_mode": "full",
                 "tool_call_timeout": 96,
                 "sanitize_context_by_modalities": True,
+                "follow_up_mode": "steer",
             },
         },
     }

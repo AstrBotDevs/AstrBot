@@ -125,12 +125,13 @@ class _RecordEnricherFilter(logging.Filter):
         record.is_trace = record.name == "astrbot.trace"
         record.category = getattr(record, "category", None) or "system"
         context = _log_context.get()
-        context_is_active = context is not None and context.active
+        if context is not None and not context.active:
+            context = None
         record.platform_id = getattr(record, "platform_id", None) or (
-            context.platform_id if context_is_active else None
+            context.platform_id if context is not None else None
         )
         record.platform_type = getattr(record, "platform_type", None) or (
-            context.platform_type if context_is_active else None
+            context.platform_type if context is not None else None
         )
         span = get_current_span()
         # Copied task contexts can still reference a span after its execution ends.
@@ -165,15 +166,17 @@ def _is_plugin_path(pathname: str | None) -> bool:
     return ("data/plugins" in norm_path) or ("astrbot/builtin_stars/" in norm_path)
 
 
+_SHORT_LEVEL_NAMES = {
+    "DEBUG": "DBUG",
+    "INFO": "INFO",
+    "WARNING": "WARN",
+    "ERROR": "ERRO",
+    "CRITICAL": "CRIT",
+}
+
+
 def _get_short_level_name(level_name: str) -> str:
-    level_map = {
-        "DEBUG": "DBUG",
-        "INFO": "INFO",
-        "WARNING": "WARN",
-        "ERROR": "ERRO",
-        "CRITICAL": "CRIT",
-    }
-    return level_map.get(level_name, level_name[:4].upper())
+    return _SHORT_LEVEL_NAMES.get(level_name, level_name[:4].upper())
 
 
 def _build_source_file(pathname: str | None) -> str:
@@ -344,11 +347,11 @@ class LogQueueHandler(logging.Handler):
                 "body": bounded_text(record.getMessage()),
                 **(
                     {
-                        "trace_id": record.trace_id,
-                        "span_id": record.span_id,
+                        "trace_id": trace_id,
+                        "span_id": getattr(record, "span_id", None),
                         "trace_flags": 1,
                     }
-                    if getattr(record, "trace_id", None)
+                    if (trace_id := getattr(record, "trace_id", None))
                     else {}
                 ),
                 "attributes": bounded_attributes(
@@ -483,11 +486,30 @@ class LogManager:
             logger.addHandler(handler)
 
     @classmethod
-    def GetLogger(cls, log_name: str = "default") -> logging.Logger:
+    def initialize(cls, config: dict) -> LogBroker:
+        """Configure application logging before startup checks emit records.
+
+        Args:
+            config: AstrBot configuration with the log level and file settings.
+
+        Returns:
+            The broker that receives startup and dashboard log records.
+        """
         cls._setup_loguru()
         cls._setup_root_bridge()
+        logger = cls.GetLogger("astrbot")
+        broker = LogBroker()
+        cls.set_queue_handler(logger, broker)
+        cls.configure_logger(
+            logger, config, override_level="DEBUG" if os.getenv("TESTING") else None
+        )
+        return broker
 
+    @classmethod
+    def GetLogger(cls, log_name: str = "default") -> logging.Logger:
         logger = logging.getLogger(log_name)
+        if not cls._configured:
+            return logger
         cls._ensure_logger_enricher_filter(logger)
         cls._ensure_logger_intercept_handler(logger)
         logger.setLevel(logging.DEBUG)
@@ -614,10 +636,13 @@ class LogManager:
 
         targets = [logger]
         if logger.name == "astrbot":
+            # Attach loggers acquired by plugins before application startup.
             targets.extend(
-                logging.getLogger(f"{PLUGIN_LOGGER_PREFIX}{name}")
-                for name in cls._plugin_logger_names
+                cls.get_plugin_logger(name) for name in cls._plugin_logger_names
             )
+            # Both application entry points initialize the core logger here.
+            # Include Hypercorn so its records reach the dashboard broker too.
+            targets.append(cls.GetLogger("hypercorn.error"))
         for target in targets:
             cls._ensure_logger_enricher_filter(target)
 
@@ -713,7 +738,7 @@ class LogManager:
                             "[{extra[source_file]}:{extra[source_line]}]: <level>{message}</level>"
                         ),
                     )
-                    _loguru.remove(cls._console_sink_id)
+                    cls._remove_sink(cls._console_sink_id)
                     cls._console_sink_id = new_sink_id
             except Exception:
                 pass

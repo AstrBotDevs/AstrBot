@@ -4,6 +4,7 @@ aiohttp>=3.11.18
 aiosqlite>=0.21.0
 anthropic>=0.51.0
 apscheduler>=3.11.0
+astrbot-plugin-sdk==0.0.1a1
 certifi>=2025.4.26
 chardet~=5.1.0
 loguru>=0.7.2
@@ -30,7 +31,6 @@ pip>=25.1.1
 psutil>=5.8.0,<7.2.0
 py-cord>=2.6.1
 pydantic>=2.12.5
-pydub>=0.25.1
 pyjwt>=2.10.1
 python-telegram-bot>=22.6
 qq-botpy==1.2.1
@@ -63,4 +63,5 @@ python-docx>=1.2.0
 pywin32>=306 ; sys_platform == 'win32'
 pyotp>=2.9.0
 reportlab>=5.0.0
+uv>=0.9
 xlrd>=2.0.2
