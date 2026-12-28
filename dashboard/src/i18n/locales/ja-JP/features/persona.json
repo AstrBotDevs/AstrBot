@@ -71,7 +71,7 @@
   },
   "importDialog": {
     "title": "ペルソナインポート形式の説明",
-    "description": "AstrBot からエクスポートしたペルソナ JSON ファイルのみに対応しています。対応するフィールドは以下のとおりです：",
+    "description": "ペルソナ JSON ファイルをインポートします（AstrBot からエクスポートしたファイル、または以下のフィールドで手動作成した有効な JSON に対応）：",
     "fieldColumn": "フィールド",
     "requiredColumn": "必須",
     "notesColumn": "説明",
@@ -79,9 +79,9 @@
     "optional": "いいえ",
     "systemPromptNote": "システムプロンプト。存在しない場合はインポートに失敗します。",
     "personaIdNote": "ペルソナ ID。省略時は imported_persona になります。既に存在する場合は _imported サフィックスが付与され、さらに衝突する場合は _imported_1、_imported_2 などが付与されます。",
-    "beginDialogsNote": "プリセット会話のリスト。省略時は空の配列になります。",
+    "beginDialogsNote": "プリセット会話のリスト。省略時は空の配列になります。要素数は偶数である必要があり、user / assistant の順で交互に適用されます。",
     "exampleTitle": "例：",
-    "toolsSkillsWarning": "ツール（tools）とスキル（skills）はインポートされません。インポート後、このペルソナはデフォルトですべてのツールとスキルが有効になります。制限する場合はインポート後に手動で設定してください。",
+    "toolsSkillsWarning": "ツール（tools）、スキル（skills）、カスタムエラー返信（custom_error_message）はインポートされません。インポート後、このペルソナはデフォルトで有効なすべてのツールとスキルを使用します。制限やカスタム設定が必要な場合はインポート後に手動で設定してください。",
     "chooseFile": "ファイルを選択"
   },
   "empty": {

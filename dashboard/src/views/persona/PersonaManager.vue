@@ -865,6 +865,11 @@ export default defineComponent({
           return;
         }
 
+        if (!data || typeof data !== "object" || Array.isArray(data)) {
+          this.showError(this.tm("messages.importFormatError"));
+          return;
+        }
+
         // 校验字段
         if (!data.system_prompt) {
           this.showError(this.tm("messages.importMissingPrompt"));
