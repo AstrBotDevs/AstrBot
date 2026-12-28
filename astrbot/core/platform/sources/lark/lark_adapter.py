@@ -3,6 +3,7 @@ import base64
 import json
 import re
 import time
+from functools import cached_property
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -29,11 +30,12 @@ from astrbot.api.platform import (
     Platform,
     PlatformMetadata,
 )
-from astrbot.core import sp
 from astrbot.core.platform.astr_message_event import MessageSesion
 from astrbot.core.platform.button_interaction import decode_button_callback_async
+from astrbot.core.storage import sp
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.media_utils import MediaResolver
+from astrbot.core.utils.session_lock import SessionLockManager
 from astrbot.core.utils.webhook_utils import log_webhook_info
 
 from ...register import register_platform_adapter
@@ -261,6 +263,9 @@ class LarkPlatformAdapter(Platform):
                     open_id = str(mention_id)
 
             mention_name = str(getattr(mention, "name", "") or "")
+            if key == "@_all":
+                at_map[key] = Comp.AtAll()
+                continue
             at_map[key] = Comp.At(qq=open_id, name=mention_name)
 
         return at_map
@@ -277,7 +282,7 @@ class LarkPlatformAdapter(Platform):
 
         if message_type == "text":
             message_str_raw = str(content.get("text", ""))
-            at_pattern = r"(@_user_\d+)"
+            at_pattern = r"(@_user_\d+|@_all(?![A-Za-z0-9_]))"
             parts = re.split(at_pattern, message_str_raw)
             for part in parts:
                 segment = part.strip()
@@ -285,6 +290,8 @@ class LarkPlatformAdapter(Platform):
                     continue
                 if segment in at_map:
                     components.append(at_map[segment])
+                elif segment == "@_all":
+                    components.append(Comp.AtAll())
                 else:
                     components.append(Comp.Plain(segment))
             return components
@@ -306,6 +313,8 @@ class LarkPlatformAdapter(Platform):
                     user_key = str(comp.get("user_id", ""))
                     if user_key in at_map:
                         components.append(at_map[user_key])
+                    elif user_key in ("@_all", "all"):
+                        components.append(Comp.AtAll())
                 elif tag == "text":
                     text = str(comp.get("text", ""))
                     if text:
@@ -555,39 +564,44 @@ class LarkPlatformAdapter(Platform):
         self.event_id_timestamps[event_id] = time.time()
         return False
 
+    @cached_property
+    def _send_locks(self) -> SessionLockManager:
+        return SessionLockManager()
+
     async def send_by_session(
         self,
         session: MessageSesion,
         message_chain: MessageChain,
     ) -> None:
-        fallback_chat_id = None
+        receive_id = session.session_id
         if session.message_type == MessageType.GROUP_MESSAGE:
             id_type = "chat_id"
-            receive_id = session.session_id
             if "%" in receive_id:
                 receive_id = receive_id.split("%")[1]
         else:
             id_type = "open_id"
-            receive_id = session.session_id
-            try:
-                fallback_chat_id = await sp.get_async(
-                    "lark",
-                    f"{self.meta().id}:{self.appid}",
-                    f"private_chat:{receive_id}",
-                    None,
-                )
-            except Exception as exc:
-                logger.warning("[Lark] Failed to load private chat route: %s", exc)
 
-        # 复用 LarkMessageEvent 中的通用发送逻辑
-        await LarkMessageEvent.send_message_chain(
-            message_chain,
-            self.lark_api,
-            receive_id=receive_id,
-            receive_id_type=id_type,
-            message_type=session.message_type.value,
-            fallback_chat_id=fallback_chat_id,
-        )
+        async with self._send_locks.acquire_lock(f"{id_type}:{receive_id}"):
+            fallback_chat_id = None
+            if id_type == "open_id":
+                try:
+                    fallback_chat_id = await sp.get_async(
+                        "lark",
+                        f"{self.meta().id}:{self.appid}",
+                        f"private_chat:{receive_id}",
+                        None,
+                    )
+                except Exception as exc:
+                    logger.warning("[Lark] Failed to load private chat route: %s", exc)
+
+            await LarkMessageEvent.send_message_chain(
+                message_chain,
+                self.lark_api,
+                receive_id=receive_id,
+                receive_id_type=id_type,
+                message_type=session.message_type.value,
+                fallback_chat_id=fallback_chat_id,
+            )
 
         await super().send_by_session(session, message_chain)
 
@@ -637,6 +651,9 @@ class LarkPlatformAdapter(Platform):
 
         if message.mentions:
             for m in message.mentions:
+                if m.key == "@_all":
+                    at_list[m.key] = Comp.AtAll()
+                    continue
                 if m.id is None:
                     continue
                 # 飞书 open_id 可能是 None，这里做个防护
@@ -871,6 +888,7 @@ class LarkPlatformAdapter(Platform):
             platform_meta=self.meta(),
             session_id=message.session_id,
             bot=self.lark_api,
+            send_locks=self._send_locks,
         )
 
     async def handle_msg(
@@ -927,7 +945,9 @@ class LarkPlatformAdapter(Platform):
 
             webhook_uuid = self.config.get("webhook_uuid")
             if webhook_uuid:
-                log_webhook_info(f"{self.meta().id}(飞书 Webhook)", webhook_uuid)
+                log_webhook_info(
+                    f"{self.meta().id}(飞书 Webhook)", webhook_uuid, self.webhook_config
+                )
             else:
                 logger.warning("[Lark] Webhook 模式已启用，但未配置 webhook_uuid")
         else:

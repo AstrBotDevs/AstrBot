@@ -17,7 +17,6 @@ from astrbot.core.agent.message import Message, dump_messages
 from astrbot.core.agent.runners.base import AgentState
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.agent_wakeup import wake_main_agent
-from astrbot.core.astr_agent_runtime import execution as native_execution
 from astrbot.core.astr_agent_runtime import main_agent as ama
 from astrbot.core.astr_agent_runtime.main_agent import builder as builder_build
 from astrbot.core.astr_agent_runtime.main_agent import (
@@ -29,6 +28,7 @@ from astrbot.core.astr_agent_runtime.main_agent import (
 from astrbot.core.astr_agent_runtime.main_agent import persona as persona_build
 from astrbot.core.astr_agent_runtime.main_agent import providers as providers_build
 from astrbot.core.astr_agent_runtime.main_agent import request as request_build
+from astrbot.core.astr_agent_runtime.main_agent import runner as native_execution
 from astrbot.core.astr_agent_runtime.main_agent import web_search as web_search_build
 from astrbot.core.astr_agent_runtime.main_agent import workspace as workspace_build
 from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
@@ -842,6 +842,7 @@ class TestApplyFileExtract:
 
             await core_input._apply_file_extract(mock_event, req, sample_config)
 
+        assert req.prompt == "Summarize"
         assert len(req.contexts) == 1
         assert "File Extract Results" in req.contexts[0]["content"]
 
@@ -889,7 +890,7 @@ class TestApplyFileExtract:
 
             await core_input._apply_file_extract(mock_event, req, sample_config)
 
-        assert req.prompt == "总结一下文件里面讲了什么？"
+        assert req.prompt == "Please summarize what this file is about."
 
     @pytest.mark.asyncio
     async def test_file_extract_no_api_key(self, mock_event):
@@ -1832,7 +1833,7 @@ class TestBuildMainAgent:
         assert runner.state is AgentState.IDLE
         assert runner.req is req
         assert runner.provider is mock_provider
-        assert runner.run_context.context.event is mock_event
+        assert runner.run_context.context is None
         assert [message.role for message in runner.run_context.messages] == [
             "system",
             "user",
@@ -2917,7 +2918,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
@@ -2944,7 +2945,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             await webchat_build.generate_conversation_title(
                 mock_event, req.prompt, prov
@@ -2963,7 +2964,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             await webchat_build.generate_conversation_title(
                 mock_event, req.prompt, prov
@@ -2982,7 +2983,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = "Existing Title"
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
 
             await webchat_build.generate_conversation_title(
@@ -2999,7 +3000,7 @@ class TestHandleWebchat:
         req = ProviderRequest(prompt="What is AI?")
         prov = MagicMock(spec=Provider)
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=None)
 
             await webchat_build.generate_conversation_title(
@@ -3022,7 +3023,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
@@ -3046,7 +3047,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
@@ -3068,7 +3069,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
@@ -3092,7 +3093,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
@@ -3116,7 +3117,7 @@ class TestHandleWebchat:
         mock_session = MagicMock()
         mock_session.display_name = None
 
-        with patch("astrbot.core.db_helper") as mock_db:
+        with patch("astrbot.core.storage.db_helper") as mock_db:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
@@ -3142,7 +3143,7 @@ class TestHandleWebchat:
         mock_session.display_name = None
 
         with (
-            patch("astrbot.core.db_helper") as mock_db,
+            patch("astrbot.core.storage.db_helper") as mock_db,
             patch(
                 "astrbot.core.pipeline.process_stage.method.agent_sub_stages.webchat.logger"
             ) as mock_logger,

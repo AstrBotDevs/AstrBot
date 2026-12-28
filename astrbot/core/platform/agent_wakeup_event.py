@@ -16,6 +16,7 @@ from astrbot.core.platform.astr_message_event import (
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.platform_metadata import PlatformMetadata
+from astrbot.core.platform.streaming import collect_stream
 
 if TYPE_CHECKING:
     from mcp.types import CallToolResult
@@ -152,14 +153,6 @@ class AgentWakeupEvent(AstrMessageEvent):
             generator: Stream of message chains to deliver.
             use_fallback: Compatibility argument; wakeups always buffer the stream.
         """
-        buffer: MessageChain | None = None
-        async for chain in generator:
-            if not chain.chain:
-                continue
-            if buffer is None:
-                buffer = chain
-            else:
-                buffer.chain.extend(chain.chain)
-        if buffer is not None:
-            buffer.squash_plain()
-            await self.send(buffer)
+        message = await collect_stream(generator)
+        if message is not None:
+            await self.send(message)

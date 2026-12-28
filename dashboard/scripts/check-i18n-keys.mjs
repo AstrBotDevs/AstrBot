@@ -8,7 +8,7 @@
  * Why this exists: the i18n helper returns the string "[MISSING: <key>]" when a
  * key is absent, which is truthy, so `t(key) || 'fallback'` never falls back and
  * the placeholder leaks into the UI. A key that is absent from *all* locales is
- * invisible to locale-vs-locale comparison (src/i18n/validator.ts), because all
+ * invisible to locale-vs-locale comparison (locale-only comparison), because all
  * bundles agree on the missing key. Comparing source usage against the bundles is
  * the only way to catch that class of defect.
  *

@@ -453,6 +453,10 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       source.ollama_disable_thinking = false
     }
 
+    if (source.streaming_request === undefined) {
+      source.streaming_request = true
+    }
+
     return source
   }
 

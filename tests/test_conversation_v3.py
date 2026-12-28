@@ -45,6 +45,45 @@ async def test_concurrent_writers_and_idempotent_delivery(database):
 
 
 @pytest.mark.asyncio
+async def test_standalone_appends_do_not_replay_history(database, monkeypatch):
+    from astrbot.core.conversation_mgr import ConversationManager
+
+    manager = ConversationManager(database)
+    store = database.conversation_store
+    original = {"role": "user", "content": "original"}
+    cid = (
+        await store.create(umo="umo", platform_id="p", content=[original])
+    ).conversation_id
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            store,
+            "project",
+            lambda *args, **kwargs: pytest.fail("unexpected history replay"),
+        )
+        await manager.append_message("note", cid=cid, message_id="note")
+        await manager.append_plugin_event("notes.saved", {}, cid=cid)
+        await manager.add_message_pair(
+            cid,
+            {"role": "user", "content": "question"},
+            {"role": "assistant", "content": "answer"},
+        )
+        assert (
+            await manager.append_message("note", cid=cid, message_id="note") == "note"
+        )
+        with pytest.raises(ConversationConflictError):
+            await manager.append_message("changed", cid=cid, message_id="note")
+
+    restored = await manager.create_event_writer(cid)
+    assert [message["content"] for message in restored.get_messages()] == [
+        "original",
+        "note",
+        "question",
+        "answer",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_plugin_manager_entrypoint_isolates_explicit_conversations(database):
     from astrbot.core.conversation_mgr import ConversationManager
 
