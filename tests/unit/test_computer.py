@@ -439,6 +439,28 @@ class TestSecurityRestrictions:
             "time --forma x rm -rf /",
             "ionice --classd 3 rm -rf /",
             "ionice --pi 123 rm -rf /",
+            # Per-wrapper long option tables: boolean abbreviations must not
+            # swallow the command, and ambiguous value options must.
+            "setsid --c rm -rf /",
+            "setsid --c sh -c 'rm -rf /'",
+            "setsid --c /bin/rm -rf /",
+            "time --a rm -rf /",
+            "time --a sh -c 'rm -rf /'",
+            "/usr/bin/time --a rm -rf /",
+            "command time --a rm -rf /",
+            "env time --a rm -rf /",
+            "timeout --s KILL 5 rm -rf /",
+            "xargs --a /tmp/list rm -rf /",
+            "stdbuf --e 0 rm -rf /",
+            "ionice --c 3 rm -rf /",
+            "ionice --u 0 rm -rf /",
+            # Numeric kill signal spellings.
+            "kill -n 9 1",
+            "kill -n9 1",
+            "kill -s 09 1",
+            "kill -s +9 1",
+            "kill -09 1",
+            "kill --signal=09 1",
             # Abbreviated long options and signal names.
             "rm --r -f /",
             "kill -s KILL 1",
@@ -464,6 +486,16 @@ class TestSecurityRestrictions:
             "kill -- -9",
             "kill -15 -9",
             "kill -s TERM -- -9",
+            # Boolean long options and valid signals.
+            "setsid --ctty echo hi",
+            "time --append echo hi",
+            "timeout --signal KILL 5 echo hi",
+            "xargs --arg-file /tmp/list echo hi",
+            "stdbuf --error 0 echo hi",
+            "ionice --class 3 echo hi",
+            "ionice --uid 0 echo hi",
+            "kill -n 15 1",
+            "kill -s 15 1",
         ]
         for cmd in allowed:
             assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"

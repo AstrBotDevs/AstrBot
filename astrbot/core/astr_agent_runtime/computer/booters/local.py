@@ -154,47 +154,81 @@ _DOAS_SHORT_OPTIONS = "aCLnsu"
 _DOAS_VALUE_OPTIONS = "aCu"
 _DOAS_OPTIONAL_VALUE_OPTIONS = ""
 _DOAS_LONG_OPTIONS: dict[str, bool] = {}
-# Wrapper options that take the following token as their value.
-_WRAPPER_VALUE_FLAGS = {
-    "-C",
-    "--chdir",
-    "-n",
-    "--adjustment",
-    "-S",
-    "--split-string",
-    "-s",
-    "--signal",
-    "-u",
-    "--unset",
-    # Options that take a value across wrappers.
-    "-I",
-    "-L",
-    "-P",
-    "-d",
-    "-E",
-    "-k",
-    "--kill-after",
-    "--max-args",
-    "--max-lines",
-    "--max-procs",
-    "--delimiter",
-    "--eof",
-}
-# Options that only take a value for one wrapper. In particular '-f', '-a' and
-# '-c' are boolean switches for timeout, setsid, time and ionice, so they must
-# not be treated as value-taking options globally.
-_WRAPPER_VALUE_FLAGS_BY_NAME = {
-    "time": {"-o", "--output", "-f", "--format"},
-    "xargs": {
-        "-a",
-        "--arg-file",
-        "-f",
-        "--max-chars",
-        "--process-slot-var",
-    },
+# Wrapper options are tracked per program, because the same letter means
+# different things to different wrappers: '-f' is a boolean switch for timeout
+# but takes a value for time and xargs, and '--c' is a boolean abbreviation of
+# setsid's '--ctty' while it takes a value for ionice.
+_WRAPPER_SHORT_VALUE_FLAGS = {
+    "time": {"-f", "-o"},
+    "xargs": {"-a", "-d", "-E", "-f", "-I", "-L", "-n", "-P", "-s"},
     "exec": {"-a"},
-    "ionice": {"-c", "--class", "--classdata", "-p", "--pid", "--pgid", "--uid"},
-    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+    "ionice": {"-c", "-n", "-p", "-P", "-u"},
+    "stdbuf": {"-i", "-o", "-e"},
+    "timeout": {"-k", "-s"},
+    "nice": {"-n"},
+}
+# Long options mapped to whether they take a value. GNU getopt_long accepts any
+# unambiguous prefix, so resolution only considers the wrapper's own options.
+_WRAPPER_LONG_OPTIONS: dict[str, dict[str, bool]] = {
+    "time": {
+        "append": False,
+        "format": True,
+        "output": True,
+        "portability": False,
+        "verbose": False,
+        "quiet": False,
+        "help": False,
+        "version": False,
+    },
+    "xargs": {
+        "arg-file": True,
+        "delimiter": True,
+        "eof": False,
+        "replace": False,
+        "max-lines": True,
+        "max-args": True,
+        "max-chars": True,
+        "max-procs": True,
+        "process-slot-var": True,
+        "null": False,
+        "interactive": False,
+        "no-run-if-empty": False,
+        "show-limits": False,
+        "verbose": False,
+        "exit": False,
+        "open-tty": False,
+        "help": False,
+        "version": False,
+    },
+    "ionice": {
+        "class": True,
+        "classdata": True,
+        "pid": True,
+        "pgid": True,
+        "uid": True,
+        "ignore": False,
+        "help": False,
+        "version": False,
+    },
+    "stdbuf": {"input": True, "output": True, "error": True},
+    "timeout": {
+        "preserve-status": False,
+        "foreground": False,
+        "signal": True,
+        "kill-after": True,
+        "verbose": False,
+        "help": False,
+        "version": False,
+    },
+    "setsid": {
+        "ctty": False,
+        "fork": False,
+        "wait": False,
+        "help": False,
+        "version": False,
+    },
+    "nice": {"adjustment": True, "help": False, "version": False},
+    "nohup": {"help": False, "version": False},
 }
 # find options that consume the following token as their value, so a value
 # such as '-exec' is not mistaken for an action.
@@ -298,6 +332,23 @@ def _basename(token: str) -> str:
     """
     name = token.replace("\\", "/").rsplit("/", 1)[-1].casefold()
     return name[:-4] if name.endswith(".exe") else name
+
+
+def _normalize_signal(signal: str) -> str:
+    """Normalise a kill signal spelling for comparison.
+
+    Args:
+        signal: Signal name, number, or numeric spelling such as "09" or "+9".
+
+    Returns:
+        The case-folded name, or the decimal number without leading zeros.
+    """
+    text = signal.strip()
+    if text.startswith("+"):
+        text = text[1:]
+    if text.isdigit():
+        return str(int(text))
+    return text.casefold()
 
 
 def _resolve_long_option(
@@ -964,23 +1015,40 @@ def _is_safe_argv(
             index = next_index
             continue
         index += 1
-        value_flags = _WRAPPER_VALUE_FLAGS | _WRAPPER_VALUE_FLAGS_BY_NAME.get(
-            wrapper, set()
-        )
-        long_value_options = {
-            flag[2:]: True for flag in value_flags if flag.startswith("--")
-        }
+        short_value_flags = _WRAPPER_SHORT_VALUE_FLAGS.get(wrapper, set())
+        long_options = _WRAPPER_LONG_OPTIONS.get(wrapper)
         while index < len(argv) and argv[index].startswith("-"):
             flag = argv[index]
+            if flag == "--":
+                index += 1
+                break
             index += 1
             if flag.startswith("--"):
-                # GNU wrappers accept any unambiguous long-option prefix.
+                if long_options is None:
+                    # Unknown long option: do not assume it consumes a value.
+                    continue
                 name, equals, _ = flag.partition("=")
-                resolved = _resolve_long_option(name[2:].casefold(), long_value_options)
-                if resolved is not None and not equals:
+                lookup = name[2:].casefold()
+                resolved = _resolve_long_option(lookup, long_options)
+                if resolved is None:
+                    # Ambiguous prefix: if every candidate takes a value, assume
+                    # the following token is that value so the real command is
+                    # still inspected.
+                    matches = [
+                        option for option in long_options if option.startswith(lookup)
+                    ]
+                    if (
+                        matches
+                        and all(long_options[option] for option in matches)
+                        and not equals
+                    ):
+                        index += 1
+                    continue
+                _, takes_value = resolved
+                if takes_value and not equals:
                     index += 1
                 continue
-            if flag in value_flags:
+            if flag in short_value_flags:
                 index += 1
         if wrapper == "timeout" and index < len(argv):
             index += 1
@@ -1068,20 +1136,20 @@ def _is_safe_argv(
             if flag == "--":
                 # Everything after "--" is an operand, not a signal.
                 break
-            if flag in {"-s", "--signal"}:
+            if flag in {"-s", "--signal", "-n"}:
                 signal = flags[position + 1] if position + 1 < len(flags) else ""
                 break
             if flag.startswith("--signal="):
                 signal = flag.split("=", 1)[1]
                 break
-            if flag.startswith("-s") and len(flag) > 2:
+            if flag.startswith(("-s", "-n")) and len(flag) > 2:
                 signal = flag[2:]
                 break
             if flag.startswith("-") and not flag.startswith("--"):
                 # The first option token is the signal; later tokens are PIDs.
                 signal = flag.lstrip("-")
             break
-        if signal.casefold() in {"9", "kill", "sigkill"}:
+        if _normalize_signal(signal) in {"9", "kill", "sigkill"}:
             return False
 
     if (
