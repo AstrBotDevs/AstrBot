@@ -92,3 +92,84 @@ async def test_content_safety_checks_quoted_text_only_for_inbound_messages(
         pass
 
     assert stopped is expected_stopped
+
+
+@pytest.mark.asyncio
+async def test_blocked_inbound_message_never_reaches_later_stages():
+    calls: list[str] = []
+    sent = []
+    stopped = False
+
+    def stop_event() -> None:
+        nonlocal stopped
+        stopped = True
+        calls.append("stop_event")
+
+    async def send(chain) -> None:
+        sent.append(chain)
+        calls.append("send")
+
+    event = SimpleNamespace(
+        is_at_or_wake_command=True,
+        get_message_str=lambda: "blocked text",
+        get_messages=list,
+        stop_event=stop_event,
+        is_stopped=lambda: stopped,
+        set_result=lambda result: calls.append("set_result"),
+        send=send,
+    )
+    stage = ContentSafetyCheckStage()
+    stage.strategy_selector = SimpleNamespace(
+        check=Mock(return_value=(False, "keyword matched"))
+    )
+
+    # Mirror PipelineScheduler: a yield while the event is not stopped runs
+    # every later stage, including plugins.
+    downstream_ran = False
+    async for _ in stage.process(event):
+        if not event.is_stopped():
+            downstream_ran = True
+
+    assert downstream_ran is False
+    assert calls == ["stop_event", "send"]
+    assert len(sent) == 1
+    assert "blocked" in sent[0].chain[0].text
+
+
+@pytest.mark.asyncio
+async def test_blocked_model_response_still_yields_refusal_for_respond_stage():
+    calls: list[str] = []
+    results = []
+    stopped = False
+
+    def stop_event() -> None:
+        nonlocal stopped
+        stopped = True
+        calls.append("stop_event")
+
+    def set_result(result) -> None:
+        results.append(result)
+        calls.append("set_result")
+
+    async def send(chain) -> None:
+        calls.append("send")
+
+    event = SimpleNamespace(
+        is_at_or_wake_command=True,
+        get_message_str=lambda: "user text",
+        get_messages=list,
+        stop_event=stop_event,
+        is_stopped=lambda: stopped,
+        set_result=set_result,
+        send=send,
+    )
+    stage = ContentSafetyCheckStage()
+    stage.strategy_selector = SimpleNamespace(
+        check=Mock(return_value=(False, "keyword matched"))
+    )
+
+    async for _ in stage.process(event, check_text="blocked model response"):
+        calls.append("downstream")
+
+    assert calls == ["set_result", "downstream", "stop_event"]
+    assert "blocked" in results[0].chain[0].text
