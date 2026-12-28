@@ -1,7 +1,6 @@
 """Protocol boundaries: typed snapshots, media round trips and presentation."""
 
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
@@ -19,6 +18,7 @@ from astrbot.core.agent.events import (
     TurnResult,
     WebSearchSources,
 )
+from astrbot.core.agent.input import PlainInput
 from astrbot.core.agent.output import ExtensionOutput, PlainOutput, ReasoningOutput
 from astrbot.core.agent.runtime import (
     AgentInput,
@@ -28,6 +28,7 @@ from astrbot.core.agent.runtime import (
 )
 from astrbot.core.agent_output import present_turn
 from astrbot.core.agent_output_content import chain_from_content, content_from_chain
+from astrbot.core.agent_service import AgentService
 from astrbot.core.message import components as Comp
 from astrbot.core.message.message_event_result import MessageChain
 
@@ -55,19 +56,18 @@ class OutputSession(AgentSession):
         return []
 
 
-def input_for(session):
-    event = MagicMock()
-    event.unified_msg_origin = session.umo
-    event.get_platform_name.return_value = "test"
-    event.get_platform_id.return_value = "test"
-    event.get_extra.return_value = None
-    return AgentInput(event=event, permissions=AgentPermissions())
+def make_input():
+    return AgentInput(permissions=AgentPermissions(), content=[PlainInput(text="Hi")])
 
 
 @pytest.mark.asyncio
 async def test_runtime_events_are_replayable_detached_and_json_serializable():
-    session = OutputSession("session", "test:FriendMessage:user")
-    turn = await session.run_turn(input_for(session))
+    session = OutputSession("session", runtime_name="test")
+    source = MagicMock(unified_msg_origin="test:FriendMessage:user")
+    service = AgentService(context=None, runtimes={})
+    turn = await service.start_chat_turn(
+        session, make_input(), source, admit=AsyncMock(return_value=True)
+    )
     result = await turn.result()  # Execution and settlement need no subscriber.
     first = [event async for event in turn.events()]
     first[1].payload.arguments["nested"]["value"] = 42
@@ -75,6 +75,8 @@ async def test_runtime_events_are_replayable_detached_and_json_serializable():
     second = [event async for event in turn.events()]
     assert second[1].payload.arguments == {"nested": {"value": 1}}
     assert (await turn.result()).content[1].value == {"value": 1}
+    assert second[-2].type == "output.ready"
+    assert second[-2].payload.target_umo == source.unified_msg_origin
     assert [event.event_id for event in first] == [event.event_id for event in second]
     for event in second:
         assert UUID(event.event_id)
@@ -90,8 +92,8 @@ async def test_runtime_events_are_replayable_detached_and_json_serializable():
 @pytest.mark.asyncio
 async def test_delta_batches_preserve_boundaries_and_drain_during_silence():
     """Live readers and late subscribers must see the same journal."""
-    session = OutputSession("session", "test:FriendMessage:user")
-    turn = AgentTurn(session, input_for(session))
+    session = OutputSession("session", runtime_name="test")
+    turn = AgentTurn(session, make_input())
     stream = turn.events()
     for text in "1234567":
         turn.emit(ReasoningDelta(message_id="m", part_index=0, text=text))
@@ -199,11 +201,15 @@ async def test_message_snapshot_does_not_repeat_deltas_or_hide_unstreamed_text(
             )
             return TurnResult(content=(PlainOutput(text="Reply"),))
 
-    session = MessageSession("session", "test:FriendMessage:user")
-    turn = await session.run_turn(input_for(session))
+    session = MessageSession("session", runtime_name="test")
+    turn = await session.run_turn(make_input())
+    event = MagicMock()
+    event.get_platform_name.return_value = "test"
     chains = [
         chain
-        async for chain in present_turn(turn, streaming=streaming, show_reasoning=True)
+        async for chain in present_turn(
+            turn, event=event, streaming=streaming, show_reasoning=True
+        )
     ]
     assert [
         chain.get_plain_text() for chain in chains if chain.type != "reasoning"
@@ -234,8 +240,8 @@ async def test_cancelled_turn_retains_already_reported_usage():
             await asyncio.Event().wait()
             return TurnResult()
 
-    session = ChargedSession("session", "test:FriendMessage:user")
-    turn = await session.run_turn(input_for(session))
+    session = ChargedSession("session", runtime_name="test")
+    turn = await session.run_turn(make_input())
     await entered.wait()
     await turn.cancel()
     result = await turn.result()
@@ -275,18 +281,18 @@ async def test_failed_turn_preserves_error_identity_and_partial_reply(
                 ),
             )
 
-    session = FailedSession("session", "test:FriendMessage:user")
-    input = input_for(session)
+    session = FailedSession("session", runtime_name="test")
+    event = MagicMock()
     extras = {"locale": "en-US"}
-    input.event.get_extra.side_effect = lambda key, default=None: extras.get(
-        key, default
-    )
-    input.event.set_extra.side_effect = extras.__setitem__
-    input.event.get_platform_name.return_value = platform
+    event.get_extra.side_effect = extras.get
+    event.set_extra.side_effect = extras.__setitem__
+    event.get_platform_name.return_value = platform
     if code == "noProvider":
-        set_llm_error_message(input.event, code)
-    turn = await session.run_turn(input)
-    chains = [chain async for chain in present_turn(turn, streaming=streaming)]
+        set_llm_error_message(event, code)
+    turn = await session.run_turn(make_input())
+    chains = [
+        chain async for chain in present_turn(turn, event=event, streaming=streaming)
+    ]
     assert chains[0].get_plain_text() == "Partial reply"
     assert len(chains) == 2
     if platform == "webchat":
@@ -314,19 +320,19 @@ async def test_present_turn_forwards_web_search_sources_only_to_webchat(platform
             )
             return TurnResult(content=(PlainOutput(text="Answer"),))
 
-    session = SearchSession("session", f"{platform}:FriendMessage:user")
-    agent_input = input_for(session)
-    agent_input.event.get_platform_name.return_value = platform
-    agent_input.event.send = AsyncMock()
-    turn = await session.run_turn(agent_input)
+    session = SearchSession("session", runtime_name="test")
+    event = MagicMock()
+    event.get_platform_name.return_value = platform
+    event.send = AsyncMock()
+    turn = await session.run_turn(make_input())
 
-    chains = [chain async for chain in present_turn(turn, streaming=False)]
+    chains = [chain async for chain in present_turn(turn, event=event, streaming=False)]
 
     assert [chain.get_plain_text() for chain in chains] == ["Answer"]
     if platform == "webchat":
-        agent_input.event.send.assert_awaited_once()
-        sent_chain = agent_input.event.send.await_args.args[0]
+        event.send.assert_awaited_once()
+        sent_chain = event.send.await_args.args[0]
         assert sent_chain.type == "web_search_sources"
         assert sent_chain.chain[0].data == {"sources": list(sources)}
     else:
-        agent_input.event.send.assert_not_awaited()
+        event.send.assert_not_awaited()

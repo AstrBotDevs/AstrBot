@@ -133,11 +133,12 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         bot: Client,
     ) -> None:
         # Streaming support depends on the message source, not just the adapter.
+        is_c2c = isinstance(message_obj.raw_message, botpy.message.C2CMessage)
         platform_meta = copy.copy(platform_meta)
-        platform_meta.support_streaming_message = isinstance(
-            message_obj.raw_message, botpy.message.C2CMessage
-        )
+        platform_meta.support_streaming_message = is_c2c
         super().__init__(message_str, message_obj, platform_meta, session_id)
+        # Flush pending C2C text before a potentially long tool call.
+        self.requires_stream_break_on_tool_start = is_c2c
         self.bot = bot
         self.send_buffer = None
         source = getattr(message_obj, "raw_message", None)

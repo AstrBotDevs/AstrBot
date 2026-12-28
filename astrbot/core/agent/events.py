@@ -149,7 +149,7 @@ class MessageCompleted(OutputValue):
 
 
 class OutputReady(OutputValue):
-    """A prepared user-facing output, independent of platform delivery success."""
+    """Host-prepared output for a chat target. Replaying it never triggers delivery."""
 
     type: Literal["output.ready"] = "output.ready"
     target_umo: str
