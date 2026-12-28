@@ -31,7 +31,7 @@ def plugin_package_root(plugin: StarMetadata) -> str | None:
 
 
 def plugin_for_handler_module(
-    module_path: str,
+    module_path: str | None,
     plugin_map: dict[str, StarMetadata] | None = None,
 ) -> StarMetadata | None:
     """Resolve the plugin a handler module belongs to.
@@ -39,6 +39,8 @@ def plugin_for_handler_module(
     ``star_map`` is keyed by entry module, so a helper-module handler misses
     the exact lookup; fall back to matching the plugin's package root.
     """
+    if not module_path:
+        return None
     mapping = star_map if plugin_map is None else plugin_map
     plugin = mapping.get(module_path)
     if plugin is not None:

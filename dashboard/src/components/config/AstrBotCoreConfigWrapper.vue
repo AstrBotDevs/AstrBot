@@ -87,7 +87,9 @@
         </a>
         {{ tm('help.helpMiddle') }}
         <a
-          href="https://qm.qq.com/cgi-bin/qm/qr?k=EYGsuUTfe00_iOu9JTXS7_TEpMkXOvwv&jump_from=webapi&authKey=uUEMKCROfsseS+8IzqPjzV3y1tzy4AkykwTib2jNkOFdzezF9s9XknqnIaf3CDft"
+          :href="locale.startsWith('zh-')
+            ? 'https://docs.astrbot.app/community.html'
+            : 'https://docs.astrbot.app/en/community.html'"
           target="_blank"
           rel="noopener noreferrer"
         >
@@ -102,7 +104,7 @@
 import AiConfigPanel from '@/components/config/AiConfigPanel.vue';
 import AstrBotConfigV4 from '@/components/shared/AstrBotConfigV4.vue';
 import PluginSetSelector from '@/components/shared/PluginSetSelector.vue';
-import { useModuleI18n } from '@/i18n/composables';
+import { useI18n, useModuleI18n } from '@/i18n/composables';
 
 const SECTION_ORDER = ['ai_group', 'platform_group', 'access_group', 'plugin_group', 'ext_group'];
 const SECTION_ICONS = {
@@ -141,6 +143,7 @@ export default {
     }
   },
   setup() {
+    const { locale } = useI18n();
     const { tm: tmConfig } = useModuleI18n('features/config');
     const { tm: tmMetadata } = useModuleI18n('features/config-metadata');
     const { tm: sharedTm } = useModuleI18n('core/shared');
@@ -153,7 +156,7 @@ export default {
       return tmConfig(key);
     };
 
-    return { tm, sharedTm };
+    return { locale, tm, sharedTm };
   },
   data() {
     return {
