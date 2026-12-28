@@ -334,6 +334,137 @@ def _basename(token: str) -> str:
     return name[:-4] if name.endswith(".exe") else name
 
 
+# kill and pkill options, mapped to whether they take a value. Long options
+# accept any unambiguous prefix through _resolve_long_option.
+_KILL_LONG_OPTIONS = {
+    "help": False,
+    "list": False,
+    "signal": True,
+    "table": False,
+    "verbose": False,
+    "version": False,
+}
+_PKILL_LONG_OPTIONS = {
+    "cgroup": True,
+    "count": False,
+    "echo": False,
+    "exact": False,
+    "full": False,
+    "group": True,
+    "help": False,
+    "ignore-case": False,
+    "list": False,
+    "list-name": False,
+    "newest": False,
+    "ns": True,
+    "nslist": True,
+    "oldest": False,
+    "parent": True,
+    "pidfile": True,
+    "reverse": False,
+    "session": True,
+    "signal": True,
+    "terminal": True,
+    "user": True,
+    "verbose": False,
+    "version": False,
+}
+# pkill short options that take a value; '-n' is --newest and '-s' is --session.
+_PKILL_SHORT_VALUE_OPTIONS = "FGPUgtu"
+_SIGNAL_NAME = re.compile(
+    r"^(?:[0-9]+|sig[a-z]+|hup|int|quit|ill|trap|abrt|bus|fpe|kill|usr1|segv|"
+    r"usr2|pipe|alrm|term|stkflt|chld|cont|stop|tstp|ttin|ttou|urg|xfsz|"
+    r"vtalrm|prof|winch|io|pwr|sys)$",
+    re.IGNORECASE,
+)
+
+
+def _kill_signal(flags: list[str]) -> str:
+    """Return the signal operand of a kill command.
+
+    Args:
+        flags: Arguments after the kill program name.
+
+    Returns:
+        The signal spelling, or an empty string when none is given.
+    """
+    position = 0
+    while position < len(flags):
+        flag = flags[position]
+        if flag == "--":
+            break
+        if flag.startswith("--"):
+            name, equals, value = flag.partition("=")
+            resolved = _resolve_long_option(name[2:].casefold(), _KILL_LONG_OPTIONS)
+            if resolved is None:
+                break
+            option, takes_value = resolved
+            if option == "signal":
+                if equals:
+                    return value
+                return flags[position + 1] if position + 1 < len(flags) else ""
+            if takes_value and not equals:
+                position += 1
+            position += 1
+            continue
+        if flag.startswith("-") and len(flag) > 1:
+            cluster = flag[1:]
+            if cluster[0] in {"s", "n"}:
+                if len(cluster) > 1:
+                    return cluster[1:]
+                return flags[position + 1] if position + 1 < len(flags) else ""
+            return cluster
+        break
+    return ""
+
+
+def _pkill_signal(flags: list[str]) -> str:
+    """Return the signal operand of a pkill command.
+
+    Unlike kill, pkill's '-n' is --newest and '-s' is --session, so only a
+    numeric or named signal token, or --signal, selects the signal.
+
+    Args:
+        flags: Arguments after the pkill program name.
+
+    Returns:
+        The signal spelling, or an empty string when none is given.
+    """
+    position = 0
+    while position < len(flags):
+        flag = flags[position]
+        if flag == "--":
+            break
+        if flag.startswith("--"):
+            name, equals, value = flag.partition("=")
+            resolved = _resolve_long_option(name[2:].casefold(), _PKILL_LONG_OPTIONS)
+            if resolved is None:
+                break
+            option, takes_value = resolved
+            if option == "signal":
+                if equals:
+                    return value
+                return flags[position + 1] if position + 1 < len(flags) else ""
+            if takes_value and not equals:
+                position += 1
+            position += 1
+            continue
+        if flag.startswith("-") and len(flag) > 1:
+            cluster = flag[1:]
+            if _SIGNAL_NAME.match(cluster):
+                return cluster
+            for char_position, option in enumerate(cluster):
+                if option not in _PKILL_SHORT_VALUE_OPTIONS:
+                    continue
+                if char_position == len(cluster) - 1:
+                    position += 1
+                break
+            position += 1
+            continue
+        break
+    return ""
+
+
 def _normalize_signal(signal: str) -> str:
     """Normalise a kill signal spelling for comparison.
 
@@ -1048,8 +1179,18 @@ def _is_safe_argv(
                 if takes_value and not equals:
                     index += 1
                 continue
-            if flag in short_value_flags:
-                index += 1
+            if not flag.startswith("-") or flag.startswith("--"):
+                continue
+            # Parse a short-option cluster the way getopt does: a value-taking
+            # option consumes the rest of the token, or the next token when it
+            # is the last character.
+            cluster = flag[1:]
+            for position, option in enumerate(cluster):
+                if f"-{option}" not in short_value_flags:
+                    continue
+                if position == len(cluster) - 1:
+                    index += 1
+                break
         if wrapper == "timeout" and index < len(argv):
             index += 1
 
@@ -1129,26 +1270,7 @@ def _is_safe_argv(
             return False
 
     if " kill -9 " in patterns and name in {"kill", "pkill"}:
-        signal = ""
-        position = 0
-        while position < len(flags):
-            flag = flags[position]
-            if flag == "--":
-                # Everything after "--" is an operand, not a signal.
-                break
-            if flag in {"-s", "--signal", "-n"}:
-                signal = flags[position + 1] if position + 1 < len(flags) else ""
-                break
-            if flag.startswith("--signal="):
-                signal = flag.split("=", 1)[1]
-                break
-            if flag.startswith(("-s", "-n")) and len(flag) > 2:
-                signal = flag[2:]
-                break
-            if flag.startswith("-") and not flag.startswith("--"):
-                # The first option token is the signal; later tokens are PIDs.
-                signal = flag.lstrip("-")
-            break
+        signal = _kill_signal(flags) if name == "kill" else _pkill_signal(flags)
         if _normalize_signal(signal) in {"9", "kill", "sigkill"}:
             return False
 

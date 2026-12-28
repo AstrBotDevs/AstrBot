@@ -461,6 +461,19 @@ class TestSecurityRestrictions:
             "kill -s +9 1",
             "kill -09 1",
             "kill --signal=09 1",
+            # Short-option clusters and long-option prefixes.
+            "time -af %e rm -rf /",
+            "time -pf %e rm -rf /",
+            "xargs -rn 1 rm -rf /",
+            "xargs -0rn 1 rm -rf /",
+            "timeout -vk 5 10 rm -rf /",
+            "ionice -tc 3 rm -rf /",
+            "exec -la foo rm -rf /",
+            "kill --sig=9 1",
+            "kill --s=9 1",
+            "kill --sign=9 1",
+            "kill --sig 9 1",
+            "pkill -9 rm",
             # Abbreviated long options and signal names.
             "rm --r -f /",
             "kill -s KILL 1",
@@ -496,6 +509,15 @@ class TestSecurityRestrictions:
             "ionice --uid 0 echo hi",
             "kill -n 15 1",
             "kill -s 15 1",
+            "time -a echo hi",
+            "xargs -n 1 echo hi",
+            "timeout -k 5 10 echo hi",
+            "time -af %e echo hi",
+            "kill --signal=15 1",
+            "kill --signal TERM 1",
+            # pkill's -n is --newest and -s is --session, not a signal.
+            "pkill -n 9 rm",
+            "pkill -s 1 rm",
         ]
         for cmd in allowed:
             assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
@@ -523,6 +545,7 @@ class TestSecurityRestrictions:
             ("exec -a foo curl x", ("curl",)),
             ("(curl x)", ("curl",)),
             ("(rm -rf /)", ("rm -rf",)),
+            ("time -af %e curl", ("curl",)),
         ]
         for cmd, commands in blocked:
             assert _is_safe_command(cmd, "blocklist", commands) is False, (
