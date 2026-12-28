@@ -12,6 +12,11 @@ class CronServiceError(Exception):
     pass
 
 
+# Upper bound of delivery sessions per job, so one schedule cannot fan out
+# into an unbounded number of agent runs.
+_MAX_DELIVERY_SESSIONS = 20
+
+
 class CronService:
     def __init__(self, core_lifecycle: AstrBotCoreLifecycle) -> None:
         self.core_lifecycle = core_lifecycle
@@ -43,6 +48,10 @@ class CronService:
         data["note"] = payload.get("note") or data.get("description") or ""
         data["run_at"] = payload.get("run_at")
         data["run_once"] = data.get("run_once", False)
+        sessions = CronService._normalize_delivery_sessions(payload.get("sessions"))
+        if not sessions and payload.get("session"):
+            sessions = [str(payload.get("session"))]
+        data["sessions"] = sessions
         data.pop("status", None)
         return data
 
@@ -67,7 +76,14 @@ class CronService:
             cron_expression = str(payload.get("cron_expression") or "").strip() or None
             interval_seconds = payload.get("interval_seconds")
             note = payload.get("note") or payload.get("description") or name
-            session = str(payload.get("session") or "").strip()
+            delivery_sessions = self._normalize_delivery_sessions(
+                payload.get("sessions"), reject_oversized=True
+            )
+            if not delivery_sessions:
+                session = str(payload.get("session") or "").strip()
+                if session:
+                    delivery_sessions = [session]
+            session = delivery_sessions[0] if delivery_sessions else ""
             persona_id = payload.get("persona_id")
             provider_id = payload.get("provider_id")
             timezone_name = str(payload.get("timezone") or "").strip()
@@ -97,7 +113,8 @@ class CronService:
 
             run_at_dt = self._parse_optional_run_at(run_at)
             job_payload = {
-                "session": session,
+                "session": delivery_sessions[0] if delivery_sessions else "",
+                "sessions": delivery_sessions,
                 "note": note,
                 "persona_id": persona_id,
                 "provider_id": provider_id,
@@ -211,8 +228,28 @@ class CronService:
         patch = (
             dict(payload["payload"]) if isinstance(payload.get("payload"), dict) else {}
         )
-        if "session" in payload:
-            patch["session"] = str(payload.get("session") or "").strip() or None
+        if (
+            "sessions" in payload
+            or "session" in payload
+            or "sessions" in patch
+            or "session" in patch
+        ):
+            if "sessions" in payload:
+                raw_sessions = payload.get("sessions")
+            elif "session" in payload:
+                session = str(payload.get("session") or "").strip()
+                raw_sessions = [session] if session else []
+            elif "sessions" in patch:
+                raw_sessions = patch.get("sessions")
+            else:
+                session = str(patch.get("session") or "").strip()
+                raw_sessions = [session] if session else []
+
+            sessions = self._normalize_delivery_sessions(
+                raw_sessions, reject_oversized=True
+            )
+            patch["sessions"] = sessions
+            patch["session"] = sessions[0] if sessions else None
 
         if "note" in payload or "description" in payload:
             key = "note" if "note" in payload else "description"
@@ -236,6 +273,40 @@ class CronService:
             )
         if "interval_seconds" in payload:
             updates["interval_seconds"] = payload["interval_seconds"]
+
+    @staticmethod
+    def _normalize_delivery_sessions(
+        raw: object, *, reject_oversized: bool = False
+    ) -> list[str]:
+        """Normalize the delivery sessions requested by an API caller.
+
+        Args:
+            raw: Raw sessions value from the request, expected to be a list.
+            reject_oversized: Whether to reject instead of truncating excess targets.
+
+        Returns:
+            Stripped, de-duplicated session strings, capped at
+            ``_MAX_DELIVERY_SESSIONS`` entries. Empty for invalid input.
+
+        Raises:
+            CronServiceError: If ``reject_oversized`` is true and more than
+                ``_MAX_DELIVERY_SESSIONS`` unique targets are supplied.
+        """
+        sessions: list[str] = []
+        if not isinstance(raw, list):
+            return sessions
+        for item in raw:
+            text = str(item or "").strip()
+            if not text or text in sessions:
+                continue
+            if len(sessions) >= _MAX_DELIVERY_SESSIONS:
+                if reject_oversized:
+                    raise CronServiceError(
+                        f"At most {_MAX_DELIVERY_SESSIONS} delivery sessions are allowed."
+                    )
+                break
+            sessions.append(text)
+        return sessions
 
     @staticmethod
     def _merge_generic_updates(payload: dict, updates: dict) -> None:

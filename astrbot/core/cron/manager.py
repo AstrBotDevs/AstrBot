@@ -513,7 +513,9 @@ class CronJobManager:
                 if job.job_type == "basic":
                     await self._run_basic_job(job)
                 elif job.job_type == "active_agent":
-                    await self._run_active_agent_job(job, start_time=start_time)
+                    last_error = await self._run_active_agent_job(
+                        job, start_time=start_time
+                    )
                     status = "dispatched"
                 else:
                     raise ValueError(f"Unknown cron job type: {job.job_type}")
@@ -561,59 +563,112 @@ class CronJobManager:
         if asyncio.iscoroutine(result):
             await result
 
-    async def _run_active_agent_job(self, job: CronJob, start_time: datetime) -> None:
-        payload = job.payload or {}
-        delivery_umo = str(payload.get("session") or "").strip()
-        umo = delivery_umo or str(
-            MessageSession(
-                platform_name="cron",
-                message_type=MessageType.OTHER_MESSAGE,
-                session_id=job.job_id,
-            )
-        )
-        note = payload.get("note") or job.description or job.name
+    async def _run_active_agent_job(
+        self, job: CronJob, start_time: datetime
+    ) -> str | None:
+        """Wake the agent per delivery target, or in an isolated session if targetless.
 
-        extras = {
-            "cron_job": {
-                "id": job.job_id,
-                "name": job.name,
-                "type": job.job_type,
-                "run_once": job.run_once,
-                "description": job.description,
-                "note": note,
-                "run_started_at": start_time.isoformat(),
-                "run_at": (
-                    job.payload.get("run_at") if isinstance(job.payload, dict) else None
-                ),
-                "session": delivery_umo,
-            },
-            "cron_payload": payload,
-        }
+        Args:
+            job: Scheduled job carrying delivery targets in its payload.
+            start_time: Timestamp when the current run started.
 
+        Returns:
+            A summary of failed destinations when only some deliveries fail,
+            or None when every delivery succeeds.
+
+        Raises:
+            RuntimeError: If every configured delivery session fails to dispatch.
+        """
         from astrbot.core.agent_wakeup import wake_main_agent
 
-        cfg = self.ctx.get_config(umo=umo)
-        role = (
-            "admin"
-            if (
-                payload.get("allow_admin_role") is not False
-                and (
-                    payload.get("origin", "tool") == "api"
-                    or payload.get("sender_id") in (cfg.get("admins_id") or [])
+        payload = job.payload or {}
+        targets: list[str] = []
+        sessions = payload.get("sessions")
+        if isinstance(sessions, list):
+            for session in sessions:
+                target = str(session or "").strip()
+                if target and target not in targets:
+                    targets.append(target)
+        if not targets:
+            legacy_session = str(payload.get("session") or "").strip()
+            if legacy_session:
+                targets.append(legacy_session)
+
+        targetless = not targets
+        wake_umos = (
+            [
+                str(
+                    MessageSession(
+                        platform_name="cron",
+                        message_type=MessageType.OTHER_MESSAGE,
+                        session_id=job.job_id,
+                    )
                 )
-            )
-            else "member"
+            ]
+            if targetless
+            else targets
         )
-        await wake_main_agent(
-            self.ctx,
-            umo=umo,
-            source="cron",
-            source_id=job.job_id,
-            user_prompt=PROACTIVE_AGENT_CRON_WOKE_USER_PROMPT.format(
-                cron_job=json.dumps(extras["cron_job"], ensure_ascii=False)
-            ),
-            role=role,
-            targetless=not delivery_umo,
+        cron_job = {
+            "id": job.job_id,
+            "name": job.name,
+            "type": job.job_type,
+            "run_once": job.run_once,
+            "description": job.description,
+            "note": payload.get("note") or job.description or job.name,
+            "run_started_at": start_time.isoformat(),
+            "run_at": payload.get("run_at"),
+        }
+        dispatch_errors: list[tuple[str, Exception]] = []
+        for umo in wake_umos:
+            delivery_umo = "" if targetless else umo
+            try:
+                cfg = self.ctx.get_config(umo=umo)
+                role = (
+                    "admin"
+                    if (
+                        payload.get("allow_admin_role") is not False
+                        and (
+                            payload.get("origin", "tool") == "api"
+                            or payload.get("sender_id") in (cfg.get("admins_id") or [])
+                        )
+                    )
+                    else "member"
+                )
+                await wake_main_agent(
+                    self.ctx,
+                    umo=umo,
+                    source="cron",
+                    source_id=job.job_id,
+                    user_prompt=PROACTIVE_AGENT_CRON_WOKE_USER_PROMPT.format(
+                        cron_job=json.dumps(
+                            {**cron_job, "session": delivery_umo}, ensure_ascii=False
+                        )
+                    ),
+                    role=role,
+                    targetless=targetless,
+                )
+            except Exception as exc:
+                if targetless or len(targets) == 1:
+                    raise
+                logger.exception(
+                    f"Cron job {job.job_id} could not dispatch to session {umo}."
+                )
+                dispatch_errors.append((umo, exc))
+        if not dispatch_errors:
+            return None
+
+        failure_details = "; ".join(
+            f"{target}: {error!s}" for target, error in dispatch_errors
+        )
+        if len(dispatch_errors) == len(targets):
+            first_error = dispatch_errors[0][1]
+            raise RuntimeError(
+                f"Cron job {job.job_id} failed to dispatch to all "
+                f"{len(targets)} delivery sessions. Failures: {failure_details}"
+            ) from first_error
+        return (
+            f"Cron job {job.job_id} partially dispatched. "
+            f"Failed deliveries: {failure_details}"
         )
 
 

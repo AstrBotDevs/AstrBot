@@ -298,7 +298,14 @@ export type CronJobRequest = {
      */
     interval_seconds?: (number) | null;
     timezone?: string;
+    /**
+     * Legacy single delivery session. Ignored when "sessions" is provided and non-empty. Leave empty for targetless execution.
+     */
     session?: string;
+    /**
+     * Up to 20 unique delivery sessions for the job. The job wakes the agent once per session and delivers the result to each of them. Takes precedence over "session" when non-empty. Leave both fields empty for targetless execution.
+     */
+    sessions?: Array<(string)>;
     note?: string;
     description?: string;
     persona_id?: string;

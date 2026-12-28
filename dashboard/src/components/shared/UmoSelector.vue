@@ -38,6 +38,16 @@
           <p class="text-body-2 text-medium-emphasis mb-4">
             {{ t("core.common.umoSelector.hint") }}
           </p>
+          <v-alert
+            v-if="selectionError"
+            type="warning"
+            variant="tonal"
+            density="compact"
+            class="mb-4"
+            aria-live="polite"
+          >
+            {{ selectionError }}
+          </v-alert>
           <v-chip v-if="platformId" size="small" variant="tonal" class="mb-4">{{
             platformId
           }}</v-chip>
@@ -45,13 +55,13 @@
             <v-col cols="12" md="5">
               <div class="d-flex align-center justify-space-between mb-2">
                 <span class="text-subtitle-1">{{
-                  t("core.common.umoSelector.selected", { count: draft.length })
+                  t("core.common.umoSelector.selected", { count: selectionCount })
                 }}</span>
                 <v-btn
                   v-if="draft.length"
                   variant="text"
                   size="small"
-                  @click="draft = []"
+                  @click="draft = []; selectionError = ''"
                 >
                   {{ t("core.common.umoSelector.clear") }}
                 </v-btn>
@@ -79,7 +89,7 @@
                       variant="text"
                       size="x-small"
                       :aria-label="t('core.common.umoSelector.remove', { umo })"
-                      @click="draft = draft.filter((value) => value !== umo)"
+                      @click="draft = draft.filter((value) => value !== umo); selectionError = ''"
                     />
                   </template>
                 </v-list-item>
@@ -268,6 +278,8 @@ const props = defineProps({
   clearable: { type: Boolean, default: true },
   readonly: { type: Boolean, default: false },
   disabled: { type: Boolean, default: false },
+  maxItems: { type: Number, default: 0 },
+  maxItemsMessage: { type: String, default: "" },
 });
 const emit = defineEmits(["update:modelValue", "loaded"]);
 const { t } = useI18n();
@@ -279,6 +291,7 @@ const search = ref("");
 const mode = ref("known");
 const manual = ref("");
 const manualError = ref("");
+const selectionError = ref("");
 const loading = ref(false);
 const failed = ref(false);
 const visibleLimit = ref(50);
@@ -303,6 +316,11 @@ watch(dialog, async (opened, _previous, onCleanup) => {
   }
 });
 
+const selectionCount = computed(() =>
+  props.maxItems > 0
+    ? `${draft.value.length}/${props.maxItems}`
+    : draft.value.length,
+);
 const selectedValues = computed(() =>
   (Array.isArray(props.modelValue)
     ? props.modelValue
@@ -397,6 +415,7 @@ function openDialog() {
   mode.value = "known";
   manual.value = "";
   manualError.value = "";
+  selectionError.value = "";
   visibleLimit.value = 50;
   dialog.value = true;
   void loadUmos();
@@ -405,6 +424,16 @@ function openDialog() {
 function toggleUmo(umo) {
   if (props.disabled || props.readonly || !filteredUmos.value.includes(umo))
     return;
+  if (
+    props.multiple &&
+    !draft.value.includes(umo) &&
+    props.maxItems > 0 &&
+    draft.value.length >= props.maxItems
+  ) {
+    selectionError.value = props.maxItemsMessage;
+    return;
+  }
+  selectionError.value = "";
   draft.value = props.multiple
     ? draft.value.includes(umo)
       ? draft.value.filter((value) => value !== umo)
@@ -435,11 +464,21 @@ function addManual() {
     manualError.value = t("core.common.umoSelector.invalidManual");
     return;
   }
-  draft.value = props.multiple
+  const nextDraft = props.multiple
     ? [...new Set([...draft.value, ...values])]
     : values;
+  if (
+    props.multiple &&
+    props.maxItems > 0 &&
+    nextDraft.length > props.maxItems
+  ) {
+    manualError.value = props.maxItemsMessage;
+    return;
+  }
+  draft.value = nextDraft;
   manual.value = "";
   manualError.value = "";
+  selectionError.value = "";
 }
 
 function confirmSelection() {
@@ -451,6 +490,15 @@ function confirmSelection() {
     )
   )
     return;
+  if (
+    props.multiple &&
+    props.maxItems > 0 &&
+    draft.value.length > props.maxItems
+  ) {
+    selectionError.value = props.maxItemsMessage;
+    return;
+  }
+  selectionError.value = "";
   emit(
     "update:modelValue",
     props.multiple ? [...draft.value] : draft.value[0] || "",

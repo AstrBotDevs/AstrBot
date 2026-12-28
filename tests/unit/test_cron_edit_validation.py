@@ -60,7 +60,7 @@ async def test_invalid_dashboard_edit_preserves_job_and_schedule(cron_store, exp
     assert scheduled.next_run_time == next_run
 
     # The original scheduled callback still dispatches the original payload.
-    manager._run_active_agent_job = AsyncMock()
+    manager._run_active_agent_job = AsyncMock(return_value=None)
     await scheduled.func(*scheduled.args)
     executed = manager._run_active_agent_job.await_args.args[0]
     assert executed.name == job.name

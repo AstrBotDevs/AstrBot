@@ -75,7 +75,7 @@
                   @update:model-value="value => selectedUmoFilter = String(value || '')"
                 />
                 <v-checkbox
-                  v-if="jobs.some(job => !getJobSession(job))"
+                  v-if="jobs.some(job => !getJobSessions(job).length)"
                   :model-value="selectedUmoFilter === NO_DELIVERY_TARGET_FILTER"
                   :label="tm('filters.noDeliveryTarget')"
                   hide-details
@@ -370,7 +370,15 @@
                   />
                 </div>
 
-                <UmoSelector v-model="newJob.session" :label="tm('form.session')" />
+                <UmoSelector
+                  v-model="newJob.sessions"
+                  :label="tm('form.session')"
+                  :max-items="MAX_DELIVERY_SESSIONS"
+                  :max-items-message="
+                    tm('messages.sessionLimit', { max: MAX_DELIVERY_SESSIONS })
+                  "
+                  multiple
+                />
               </div>
             </v-card-text>
             <v-card-actions class="justify-end px-5 pb-5">
@@ -420,6 +428,7 @@ const editingJobId = ref("");
 let originalPayload: Record<string, unknown> = {};
 const runningJobIds = ref(new Set<string>());
 const NO_DELIVERY_TARGET_FILTER = "__astrbot_no_delivery_target__";
+const MAX_DELIVERY_SESSIONS = 20;
 type ScheduleMode =
   | "once"
   | "interval"
@@ -446,24 +455,26 @@ const newJob = ref({
   weekly_time: "09:00",
   monthly_day: 1,
   monthly_time: "09:00",
-  session: "",
+  sessions: [] as string[],
   timezone: "",
   enabled: true,
 });
 
 const snackbar = ref({ show: false, message: "", color: "success" });
 
-const jobUmos = computed(() => [...new Set(jobs.value.map(getJobSession).filter(Boolean))]);
+const jobUmos = computed(() => [
+  ...new Set(jobs.value.flatMap((job) => getJobSessions(job)).filter(Boolean)),
+]);
 
 const filteredJobs = computed(() => {
   const query = taskSearch.value.trim().toLowerCase();
   const umo = selectedUmoFilter.value;
   return jobs.value.filter((job) => {
-    const session = getJobSession(job);
-    if (umo === NO_DELIVERY_TARGET_FILTER && session) {
+    const sessions = getJobSessions(job);
+    if (umo === NO_DELIVERY_TARGET_FILTER && sessions.length) {
       return false;
     }
-    if (umo && umo !== NO_DELIVERY_TARGET_FILTER && session !== umo) {
+    if (umo && umo !== NO_DELIVERY_TARGET_FILTER && !sessions.includes(umo)) {
       return false;
     }
 
@@ -555,12 +566,29 @@ function taskPreview(item: any): string {
   return text.length > 86 ? `${text.slice(0, 86)}...` : text;
 }
 
-function getJobSession(job: any): string {
-  return String(job.session || job?.payload?.session || "").trim();
+function getJobSessions(job: any): string[] {
+  const raw: any[] = Array.isArray(job?.payload?.sessions)
+    ? job.payload.sessions
+    : Array.isArray(job?.sessions)
+      ? job.sessions
+      : [];
+  const cleaned = raw
+    .map((s: any) => String(s || "").trim())
+    .filter(Boolean);
+  const sessions = cleaned.filter((s, i) => cleaned.indexOf(s) === i);
+  if (sessions.length) {
+    return sessions;
+  }
+  const single = String(job?.payload?.session || job?.session || "").trim();
+  return single ? [single] : [];
 }
 
 function deliveryTargetText(item: any): string {
-  return getJobSession(item) || tm("card.noDeliveryTarget");
+  const sessions = getJobSessions(item);
+  if (!sessions.length) {
+    return tm("card.noDeliveryTarget");
+  }
+  return sessions.join(", ");
 }
 
 function nextRunText(item: any): string {
@@ -661,7 +689,7 @@ async function loadJobs() {
       const data = Array.isArray(res.data.data) ? res.data.data : [];
       jobs.value = data.map((job: any) => ({
         ...job,
-        session: job?.payload?.session || job?.session || "",
+        sessions: getJobSessions(job),
       }));
     } else {
       toast(res.data.message || tm("messages.loadFailed"), "error");
@@ -775,7 +803,7 @@ function resetNewJob() {
     weekly_time: "09:00",
     monthly_day: 1,
     monthly_time: "09:00",
-    session: "",
+    sessions: [],
     timezone: "",
     enabled: true,
   };
@@ -784,6 +812,7 @@ function resetNewJob() {
 function openEdit(job: any) {
   editingJobId.value = job.job_id;
   const schedule = readScheduleFromJob(job);
+  const sessions = getJobSessions(job);
   newJob.value = {
     schedule_mode: schedule.schedule_mode,
     name: job.name || "",
@@ -797,7 +826,7 @@ function openEdit(job: any) {
     weekly_time: schedule.weekly_time,
     monthly_day: schedule.monthly_day,
     monthly_time: schedule.monthly_time,
-    session: job.session || job?.payload?.session || "",
+    sessions,
     timezone: job.timezone || "",
     enabled: job.enabled !== false,
   };
@@ -959,7 +988,9 @@ function buildPayload() {
     cron_expression: cronExpression,
     interval_seconds: intervalSeconds,
     run_at: runOnce ? toIsoDatetime(newJob.value.run_at) : "",
-    session: newJob.value.session,
+    sessions: newJob.value.sessions
+      .map((s) => String(s || "").trim())
+      .filter(Boolean),
     timezone: newJob.value.timezone,
     enabled: newJob.value.enabled,
   };
@@ -972,6 +1003,16 @@ function validateJobForm(): boolean {
   }
   if (!newJob.value.note.trim()) {
     toast(tm("messages.noteRequired"), "warning");
+    return false;
+  }
+  const deliverySessionCount = new Set(
+    newJob.value.sessions.map((s) => String(s || "").trim()).filter(Boolean),
+  ).size;
+  if (deliverySessionCount > MAX_DELIVERY_SESSIONS) {
+    toast(
+      tm("messages.sessionLimit", { max: MAX_DELIVERY_SESSIONS }),
+      "warning",
+    );
     return false;
   }
   return validateScheduleFields();
