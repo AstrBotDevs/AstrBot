@@ -21,12 +21,18 @@ from astrbot.core.dashboard_assets import (
 )
 from astrbot.core.desktop_runtime import is_desktop_managed_backend
 from astrbot.core.repository import GitHubRepository
+from astrbot.core.utils.archive import (
+    path_lock,
+    replace_dir_with_rollback,
+    safe_extract_zip,
+    staging_dir,
+)
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_data_path,
     get_astrbot_path,
     get_astrbot_temp_path,
 )
-from astrbot.core.utils.io import ensure_dir, remove_dir
+from astrbot.core.utils.io import ensure_dir
 
 from .zip_updater import ReleaseInfo, _RepoZipUpdater
 
@@ -292,9 +298,7 @@ class AstrBotUpdater(_RepoZipUpdater):
             def verify_packages() -> None:
                 for zip_path in (dashboard_zip_path, core_zip_path):
                     with zipfile.ZipFile(zip_path, "r") as archive:
-                        corrupt_member = archive.testzip()
-                    if corrupt_member:
-                        raise ValueError(f"更新包校验失败: {corrupt_member}")
+                        safe_extract_zip(archive, None)
 
             await asyncio.to_thread(verify_packages)
             await emit_progress(
@@ -349,8 +353,23 @@ class AstrBotUpdater(_RepoZipUpdater):
 
         if _should_use_bundled_dist(data_dist_path, VERSION):
             try:
-                remove_dir(str(data_dist_path))
-                shutil.copytree(bundled_dist, data_dist_path)
+                with (
+                    path_lock(data_dist_path.parent),
+                    staging_dir(
+                        data_dist_path.parent,
+                        ".dashboard-stage-",
+                        backup_name="previous-dist",
+                    ) as (staging_root, backup_dist),
+                ):
+                    staged_dist = staging_root / "dist"
+                    shutil.copytree(bundled_dist, staged_dist)
+                    with replace_dir_with_rollback(
+                        staged_dist,
+                        data_dist_path,
+                        backup_dir=backup_dist,
+                        label="Dashboard",
+                    ):
+                        pass
                 return data_dist_path
             except Exception as exc:
                 logger.warning(
@@ -493,4 +512,4 @@ class AstrBotUpdater(_RepoZipUpdater):
         """
 
         logger.info("AstrBot Core update package downloaded; extracting the archive.")
-        self._extract_archive(str(zip_path), self._main_path)
+        self._extract_archive(str(zip_path), self._main_path, require_core_layout=True)

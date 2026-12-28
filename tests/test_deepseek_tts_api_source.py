@@ -302,8 +302,10 @@ async def test_deepseek_tts_cancellation_cleans_file_and_propagates(
 async def test_deepseek_tts_concurrent_calls_use_distinct_files(
     provider_factory, tts_server_factory
 ):
+    all_requests = asyncio.Barrier(8)
+
     async def handle_tts(request):
-        await asyncio.sleep(0.01)
+        await asyncio.wait_for(all_requests.wait(), timeout=5)
         return web.Response(body=TEST_WAV, content_type="audio/wav")
 
     api_base = await tts_server_factory(handle_tts)

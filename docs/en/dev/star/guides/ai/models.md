@@ -11,6 +11,30 @@ umo = event.unified_msg_origin
 provider_id = await self.context.get_current_chat_provider_id(umo=umo)
 ```
 
+### Getting the Provider Instance for the Current Session
+
+When you need the active chat, TTS, or STT provider instance for a session, use the async methods (the synchronous `get_using_provider()`, `get_using_tts_provider()`, and `get_using_stt_provider()` methods are deprecated):
+
+```py
+chat_provider = await self.context.get_using_provider_async(umo=umo)
+tts_provider = await self.context.get_using_tts_provider_async(umo=umo)
+stt_provider = await self.context.get_using_stt_provider_async(umo=umo)
+```
+
+### Getting Provider Instances by ID or Type
+
+To look up a configured provider instance by ID (covering chat, TTS, STT, embedding, rerank, and decision providers) or list all configured instances of a given type, use:
+
+```py
+provider = self.context.get_provider_by_id("my_provider_id")
+
+chat_providers = self.context.get_all_providers()
+tts_providers = self.context.get_all_tts_providers()
+stt_providers = self.context.get_all_stt_providers()
+embedding_providers = self.context.get_all_embedding_providers()
+rerank_providers = self.context.get_all_rerank_providers()
+```
+
 ### Generate a reply
 
 ```py

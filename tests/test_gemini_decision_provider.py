@@ -613,7 +613,6 @@ async def test_template_config_save_manager_reload_and_test(monkeypatch):
         save_config = MagicMock()
 
     saved = SavedConfig(provider=[], provider_sources=[], provider_settings={})
-    monkeypatch.setattr("astrbot.core.provider.manager.astrbot_config", saved)
     manager = _manager()
     manager.acm.default_conf = saved
     await manager.create_provider(copy.deepcopy(validated["provider"][0]))

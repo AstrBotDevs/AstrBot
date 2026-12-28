@@ -14,8 +14,6 @@ from astrbot.core.provider.capabilities import supports_modality as supports_mod
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.context import Context
 
-from .config import MainAgentBuildConfig
-
 BLOCKED = {"dGZid2h2d3IuY2xvdWQuc2VhbG9zLmlv", "a291cmljaGF0"}
 
 decoded_blocked = [base64.b64decode(b).decode("utf-8") for b in BLOCKED]
@@ -68,40 +66,39 @@ async def select_chat_provider(
         return None
 
 
-async def resolve_compression_provider(
-    config: MainAgentBuildConfig,
-    plugin_context: Context,
-    event: AstrMessageEvent | None = None,
-) -> Provider | None:
-    """Resolve the provider used for context compression.
+def validate_request_provider(provider: object, req: ProviderRequest) -> Provider:
+    """Validate a provider selected by a request hook after input preparation.
 
     Args:
-        config: Main agent build configuration.
-        plugin_context: Plugin context used to resolve providers.
-        event: Optional event used for session-specific fallback selection.
+        provider: Registry lookup result for the requested provider ID.
+        req: Candidate request including additions from the hook.
 
     Returns:
-        Compression provider, or None if compression is disabled or unavailable.
+        The selected chat provider.
+
+    Raises:
+        ValueError: The provider is unavailable, blocked, or incompatible with
+            the current user input.
     """
-    if config.context_limit_reached_strategy != "llm_compress":
-        return None
-    if config.llm_compress_provider_id:
-        provider = plugin_context.get_provider_by_id(config.llm_compress_provider_id)
-        if provider and isinstance(provider, Provider):
-            return provider
-        logger.warning(
-            "Configured compression provider %s is unavailable.",
-            config.llm_compress_provider_id,
-        )
-    # fallback: use current chat provider for this session
-    if event:
-        try:
-            return await plugin_context.get_using_provider_async(
-                umo=event.unified_msg_origin
+    if not isinstance(provider, Provider):
+        raise ValueError("The requested chat provider is unavailable.")
+    api_base = provider.provider_config.get("api_base") or ""
+    if any(host in api_base for host in decoded_blocked):
+        raise ValueError("The requested provider endpoint is blocked.")
+
+    # Only check the current input. The runner handles historical content.
+    extra_types = {
+        part.get("type") if isinstance(part, dict) else part.type
+        for part in req.extra_user_content_parts or ()
+    }
+    for modality, urls in (("image", req.image_urls), ("audio", req.audio_urls)):
+        if (urls or f"{modality}_url" in extra_types) and not supports_modality(
+            provider, modality
+        ):
+            raise ValueError(
+                f"The requested provider does not support {modality} input."
             )
-        except ValueError:
-            pass
-    return None
+    return provider
 
 
 def resolve_fallback_providers(

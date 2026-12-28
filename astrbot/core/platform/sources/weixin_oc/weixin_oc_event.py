@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import uuid
 from typing import TYPE_CHECKING
 
@@ -20,6 +19,8 @@ if TYPE_CHECKING:  # pragma: no cover - typing helper
 
 
 class WeixinOCMessageEvent(AstrMessageEvent):
+    _fallback_interval: float = 1.2
+
     def __init__(
         self,
         message_str,
@@ -76,30 +77,3 @@ class WeixinOCMessageEvent(AstrMessageEvent):
             self.session.session_id,
             self._get_typing_owner_id(),
         )
-
-    async def send_streaming(self, generator, use_fallback: bool = False):
-        if not use_fallback:
-            buffer = None
-            async for chain in generator:
-                if not buffer:
-                    buffer = chain
-                else:
-                    buffer.chain.extend(chain.chain)
-            if not buffer:
-                return None
-            await self.send(buffer)
-            return await super().send_streaming(generator, use_fallback)
-
-        buffer = ""
-        async for chain in generator:
-            if not isinstance(chain, MessageChain):
-                continue
-            for component in chain.chain:
-                if not isinstance(component, Plain):
-                    await self.send(MessageChain(chain=[component]))
-                    await asyncio.sleep(1.2)
-                    continue
-                buffer += component.text
-        if buffer.strip():
-            await self.send(MessageChain([Plain(buffer)]))
-        return await super().send_streaming(generator, use_fallback)

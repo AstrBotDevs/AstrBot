@@ -28,6 +28,8 @@ from astrbot.core.platform.button_interaction import (
     decode_button_callback_async,
     encode_button_callback_async,
 )
+from astrbot.core.star.runtime.in_process import local_views_root
+from astrbot.core.star.star import PluginRuntimeKind
 from astrbot.core.utils.datetime_utils import generate_timestamp_id
 from astrbot.core.utils.media_utils import MediaResolver
 
@@ -51,17 +53,24 @@ def resolve_view(
         target: Dashboard host to validate, or None for interactive messages.
 
     Returns:
-        The plugin, its declaration, and the resolved HTML path.
+        The plugin, its declaration, and the resolved HTML path for local views.
+        Runner-hosted views have no local HTML path.
 
     Raises:
         ViewError: If the view or its HTML entry is unavailable.
     """
     plugin, spec = resolve_view_spec(module, name, version, target=target)
-    root = Path(plugin.module.__file__).resolve().parent
-    entry = (root / spec.entry).resolve()
-    if spec.target == "plugin_page" and not entry.is_file():
-        entry = (root / "pages" / spec.name / "index.html").resolve()
-    if not entry.is_relative_to(root) or not entry.is_file():
+    if plugin.runtime_kind is PluginRuntimeKind.SDK:
+        return plugin, spec, None
+    try:
+        root = local_views_root(Path(plugin.module.__file__).resolve().parent)
+        page = root / spec.name
+        entry = (page / "index.html").resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ViewError(
+            "VIEW_UNAVAILABLE", "The view or its version is unavailable."
+        ) from exc
+    if not entry.is_relative_to(page) or not entry.is_file():
         raise ViewError("VIEW_UNAVAILABLE", "The view or its version is unavailable.")
     return plugin, spec, entry
 
@@ -409,78 +418,6 @@ async def build_webchat_message_parts(
             message_parts[-1]["stored_filename"] = attachment_path.name
 
     return message_parts
-
-
-def webchat_message_parts_to_message_chain(
-    message_parts: list[dict],
-    *,
-    strict: bool = False,
-) -> MessageChain:
-    components = []
-    has_content = False
-
-    for part in message_parts:
-        if not isinstance(part, dict):
-            if strict:
-                raise ValueError("message part must be an object")
-            continue
-
-        part_type = str(part.get("type", "")).strip()
-        if part_type == "plain":
-            text = str(part.get("text", ""))
-            if text:
-                components.append(Plain(text=text))
-                has_content = True
-            continue
-
-        if part_type == "reply":
-            message_id = part.get("message_id")
-            if message_id is None:
-                if strict:
-                    raise ValueError("reply part missing message_id")
-                continue
-            components.append(
-                Reply(
-                    id=str(message_id),
-                    message_str=str(part.get("selected_text", "")),
-                    chain=[],
-                )
-            )
-            continue
-
-        if part_type not in MEDIA_PART_TYPES:
-            if strict:
-                raise ValueError(f"unsupported message part type: {part_type}")
-            continue
-
-        path = part.get("path")
-        if not path:
-            if strict:
-                raise ValueError(f"{part_type} part missing path")
-            continue
-
-        file_path = Path(str(path))
-        if not file_path.exists():
-            if strict:
-                raise ValueError(f"file not found: {file_path!s}")
-            continue
-
-        file_path_str = str(file_path.resolve())
-        has_content = True
-        if part_type == "image":
-            components.append(Image.fromFileSystem(file_path_str))
-        elif part_type == "record":
-            components.append(Record.fromFileSystem(file_path_str))
-        elif part_type == "video":
-            components.append(Video.fromFileSystem(file_path_str))
-        else:
-            filename = str(part.get("filename", "")).strip() or file_path.name
-            components.append(File(name=filename, file=file_path_str))
-
-    if strict and (not components or not has_content):
-        raise ValueError("Message content is empty (reply only is not allowed)")
-
-    return MessageChain(chain=components)
 
 
 async def build_message_chain_from_payload(
