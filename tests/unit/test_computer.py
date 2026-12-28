@@ -363,6 +363,13 @@ class TestSecurityRestrictions:
             "coproc rm -rf /",
             "find . -exec rm -rf {} +",
             "find . -exec 'rm' '-rf' / +",
+            # Shell builtins that run a payload.
+            "builtin eval rm -rf /",
+            "builtin eval 'rm -rf /'",
+            # A named coprocess still runs its command.
+            "coproc foo rm -rf /",
+            # ANSI-C quoting hides the program name from shlex.
+            "eval $'rm' -rf /",
         ]
         for cmd in blocked:
             assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
@@ -370,6 +377,9 @@ class TestSecurityRestrictions:
             "eval echo hi",
             "find . -name '*.py'",
             "find . -exec echo {} +",
+            # Option values may look like find actions.
+            "find . -name -exec",
+            "find . -name '-exec'",
         ]
         for cmd in allowed:
             assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
@@ -381,12 +391,23 @@ class TestSecurityRestrictions:
             "xargs -I {} '/bin/rm' '-rf' '/'",
             "timeout -k 1 5 'rm' -rf /",
             "timeout -k 1 5 '/bin/rm' '-rf' '/'",
+            # Boolean wrapper flags must not swallow the next token.
+            "timeout -f 5 rm -rf /",
+            "setsid -f rm -rf /",
+            "time -a rm -rf /",
+            # ionice options taking a value.
+            "ionice -c 3 rm -rf /",
+            "ionice -n 7 rm -rf /",
         ]
         for cmd in blocked:
             assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
         allowed = [
             "xargs -I {} echo {}",
             "timeout -k 1 5 echo hi",
+            "timeout -f 5 echo hi",
+            "setsid -f echo hi",
+            "time -a echo hi",
+            "ionice -c 3 echo hi",
         ]
         for cmd in allowed:
             assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
@@ -405,6 +426,12 @@ class TestSecurityRestrictions:
             # -h consumes a host argument before the command.
             ("sudo -h host 'curl' x", ("curl",)),
             ("sudo -h host 'rm' -rf /", ("rm -rf",)),
+            # Boolean wrapper flags do not consume the command.
+            ("timeout -f 5 curl x", ("curl",)),
+            ("setsid -f curl x", ("curl",)),
+            ("time -a curl x", ("curl",)),
+            # ionice options taking a value.
+            ("ionice -c 3 curl x", ("curl",)),
         ]
         for cmd, commands in blocked:
             assert _is_safe_command(cmd, "blocklist", commands) is False, (

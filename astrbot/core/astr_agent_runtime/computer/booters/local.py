@@ -75,6 +75,7 @@ _SHELL_SEPARATORS = re.compile(r"&&|\|\||[;&|\n\r]")
 # Programs that run their payload, or wrap another program, so the command to
 # inspect is not simply the first token.
 _WRAPPERS = {
+    "builtin",
     "busybox",
     "command",
     "doas",
@@ -165,13 +166,12 @@ _WRAPPER_VALUE_FLAGS = {
     "--signal",
     "-u",
     "--unset",
-    # xargs, timeout, time, exec and stdbuf options that take a value.
+    # Options that take a value across wrappers.
     "-I",
     "-L",
     "-P",
     "-d",
     "-E",
-    "-a",
     "-k",
     "--kill-after",
     "--max-args",
@@ -179,11 +179,63 @@ _WRAPPER_VALUE_FLAGS = {
     "--max-procs",
     "--delimiter",
     "--eof",
-    "--arg-file",
-    "-f",
-    "--format",
+}
+# Options that only take a value for one wrapper. In particular '-f', '-a' and
+# '-c' are boolean switches for timeout, setsid, time and ionice, so they must
+# not be treated as value-taking options globally.
+_WRAPPER_VALUE_FLAGS_BY_NAME = {
+    "time": {"-o", "--output", "-f", "--format"},
+    "xargs": {"-a", "--arg-file"},
+    "ionice": {"-c", "--class", "--classdata", "-p", "--pid", "--pgid", "--uid"},
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+}
+# find options that consume the following token as their value, so a value
+# such as '-exec' is not mistaken for an action.
+_FIND_VALUE_OPTIONS = {
+    "-amin",
+    "-anewer",
+    "-atime",
+    "-cmin",
+    "-cnewer",
+    "-ctime",
+    "-files0-from",
+    "-fls",
+    "-fprint",
+    "-fprint0",
+    "-fprintf",
+    "-gid",
+    "-group",
+    "-ilname",
+    "-iname",
+    "-inum",
+    "-ipath",
+    "-iregex",
+    "-iwholename",
+    "-links",
+    "-lname",
+    "-maxdepth",
+    "-mindepth",
+    "-mmin",
+    "-mtime",
+    "-name",
+    "-newer",
+    "-newermt",
+    "-path",
+    "-perm",
+    "-printf",
+    "-regex",
+    "-regextype",
+    "-samefile",
+    "-size",
+    "-type",
+    "-uid",
+    "-used",
+    "-user",
+    "-wholename",
+    "-xtype",
 }
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_SHELL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # Programs that are destructive whatever arguments they receive.
 _UNSAFE_PROGRAMS = {"halt", "killall", "poweroff", "reboot", "shutdown", "sudo"}
 _POSIX_SHELLS = {"bash", "csh", "dash", "fish", "ksh", "sh", "tcsh", "zsh"}
@@ -621,6 +673,92 @@ def _abbreviates(flag: str, option: str) -> bool:
     return len(flag) >= 3 and option.startswith(flag)
 
 
+_ANSI_C_ESCAPES = {
+    "a": "\a",
+    "b": "\b",
+    "e": "\x1b",
+    "E": "\x1b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "?": "?",
+}
+
+
+def _decode_ansi_c_string(command: str, index: int) -> tuple[str, int] | None:
+    """Decode an ANSI-C quoted string starting after the opening quote.
+
+    Args:
+        command: The shell command line.
+        index: Position just after the opening "'" of $'...'.
+
+    Returns:
+        The decoded text and the position after the closing quote, or None when
+        the quote is unterminated or contains an invalid numeric escape.
+    """
+    chars: list[str] = []
+    length = len(command)
+    while index < length:
+        char = command[index]
+        if char == "'":
+            return "".join(chars), index + 1
+        if char != "\\":
+            chars.append(char)
+            index += 1
+            continue
+        index += 1
+        if index >= length:
+            return None
+        escaped = command[index]
+        index += 1
+        if escaped in _ANSI_C_ESCAPES:
+            chars.append(_ANSI_C_ESCAPES[escaped])
+        elif escaped == "x":
+            digits = ""
+            while (
+                index < length
+                and len(digits) < 2
+                and command[index] in "0123456789abcdefABCDEF"
+            ):
+                digits += command[index]
+                index += 1
+            if digits:
+                chars.append(chr(int(digits, 16)))
+            else:
+                chars.append("\\x")
+        elif escaped in "01234567":
+            digits = escaped
+            while index < length and len(digits) < 3 and command[index] in "01234567":
+                digits += command[index]
+                index += 1
+            chars.append(chr(int(digits, 8)))
+        elif escaped in {"u", "U"}:
+            limit = 4 if escaped == "u" else 8
+            digits = ""
+            while (
+                index < length
+                and len(digits) < limit
+                and command[index] in "0123456789abcdefABCDEF"
+            ):
+                digits += command[index]
+                index += 1
+            if digits:
+                try:
+                    chars.append(chr(int(digits, 16)))
+                except ValueError:
+                    return None
+            else:
+                chars.append("\\" + escaped)
+        else:
+            chars.append("\\" + escaped)
+    return None
+
+
 def _split_shell_commands(command: str) -> list[tuple[str, str]] | None:
     """Split a command line into the commands it would run.
 
@@ -674,6 +812,14 @@ def _split_shell_commands(command: str) -> list[tuple[str, str]] | None:
                 raw.append(command[index : index + 2])
                 literal.append(command[index : index + 2])
                 index += 2
+        elif char == "$" and index + 1 < length and command[index + 1] == "'":
+            decoded = _decode_ansi_c_string(command, index + 2)
+            if decoded is None:
+                return None
+            text, next_index = decoded
+            raw.append(shlex.quote(text))
+            literal.append(text)
+            index = next_index
         elif char in {"'", '"'}:
             quote = char
             raw.append(char)
@@ -722,6 +868,19 @@ def _is_safe_argv(
         token = argv[index]
         if _ASSIGNMENT.match(token):
             index += 1
+            continue
+        if token == "coproc":
+            index += 1
+            # 'coproc [NAME] command': NAME is only present when another
+            # command word follows it.
+            if (
+                index + 1 < len(argv)
+                and _SHELL_NAME.match(argv[index])
+                and (
+                    argv[index + 1] in {"{", "("} or _SHELL_NAME.match(argv[index + 1])
+                )
+            ):
+                index += 1
             continue
         if token in _SHELL_KEYWORDS:
             # Reserved words such as 'if', 'then' and '!' precede the command
@@ -772,17 +931,13 @@ def _is_safe_argv(
             index = next_index
             continue
         index += 1
+        value_flags = _WRAPPER_VALUE_FLAGS | _WRAPPER_VALUE_FLAGS_BY_NAME.get(
+            wrapper, set()
+        )
         while index < len(argv) and argv[index].startswith("-"):
             flag = argv[index]
             index += 1
-            if (
-                flag in _WRAPPER_VALUE_FLAGS
-                or (wrapper == "time" and flag in {"-o", "--output"})
-                or (
-                    wrapper == "stdbuf"
-                    and flag in {"-i", "-o", "-e", "--input", "--output", "--error"}
-                )
-            ):
+            if flag in value_flags:
                 index += 1
         if wrapper == "timeout" and index < len(argv):
             index += 1
@@ -801,17 +956,25 @@ def _is_safe_argv(
         return _is_safe_command(" ".join(flags), "blocklist", commands)
 
     if name == "find":
-        for position, flag in enumerate(flags):
-            if flag not in {"-exec", "-execdir", "-ok", "-okdir"}:
+        position = 0
+        while position < len(flags):
+            flag = flags[position]
+            if flag in {"-exec", "-execdir", "-ok", "-okdir"}:
+                # The command after -exec runs until a ';' or '+' terminator.
+                sub_argv: list[str] = []
+                for token in flags[position + 1 :]:
+                    if token in {";", "+"}:
+                        break
+                    sub_argv.append(token)
+                if not sub_argv or not _is_safe_argv(sub_argv, commands):
+                    return False
+                position += len(sub_argv) + 2
                 continue
-            # The command after -exec runs until a ';' or '+' terminator.
-            sub_argv: list[str] = []
-            for token in flags[position + 1 :]:
-                if token in {";", "+"}:
-                    break
-                sub_argv.append(token)
-            if not sub_argv or not _is_safe_argv(sub_argv, commands):
-                return False
+            if flag in _FIND_VALUE_OPTIONS:
+                # The next token is this option's value, not an action.
+                position += 2
+                continue
+            position += 1
 
     if name in _UNSAFE_PROGRAMS:
         # Match the program against the default entry that names it, so a
