@@ -23,6 +23,7 @@ from astrbot.core.db.po import (
     CommandConfig,
     CommandConflict,
     ConversationRead,
+    ConversationRevision,
     CronJob,
     Persona,
     PersonaFolder,
@@ -186,16 +187,46 @@ class BaseDatabase(abc.ABC):
         self,
         user_id: str | None = None,
         platform_id: str | None = None,
+        *,
+        include_history: bool = True,
     ) -> list[ConversationRead]:
-        """Get all conversations for a specific user and platform_id(optional).
+        """List main conversations, optionally skipping message projection.
 
-        content is not included in the result.
+        Args:
+            user_id: Optional owner filter.
+            platform_id: Optional platform filter.
+            include_history: Project the current context of every result.
+
+        Returns:
+            Conversation records with content unset when projection is skipped.
         """
         ...
 
     @abc.abstractmethod
-    async def get_conversation_by_id(self, cid: str) -> ConversationRead | None:
-        """Get a specific conversation by its ID."""
+    async def get_main_conversation_owner(self, cid: str) -> str | None:
+        """Resolve ownership using the driver's normal conversation visibility rules.
+
+        Args:
+            cid: Public conversation ID.
+
+        Returns:
+            The owning UMO, or None if the conversation is inaccessible.
+        """
+        ...
+
+    @abc.abstractmethod
+    async def get_conversation_by_id(
+        self, cid: str, *, include_history: bool = True
+    ) -> ConversationRead | None:
+        """Read a main conversation and its revision.
+
+        Args:
+            cid: Public conversation ID.
+            include_history: Whether to project the current model messages.
+
+        Returns:
+            The requested conversation, or None if missing or inaccessible.
+        """
         ...
 
     @abc.abstractmethod
@@ -261,8 +292,24 @@ class BaseDatabase(abc.ABC):
         persona_id: str | None = None,
         content: list[dict] | None = None,
         token_usage: int | None = None,
-    ) -> None:
-        """Update a conversation's history."""
+        *,
+        expected_revision: ConversationRevision | None = None,
+        return_result: bool = True,
+    ) -> ConversationRead | None:
+        """Update a conversation and optionally read back its full history.
+
+        Args:
+            cid: Public conversation ID.
+            title: New title, if provided.
+            persona_id: New persona, if provided.
+            content: Replacement history, if provided.
+            token_usage: Updated token count, if provided.
+            expected_revision: Optional required revision for this write.
+            return_result: Whether to load the updated conversation after writing.
+
+        Returns:
+            The updated conversation, or None if missing or not requested.
+        """
         ...
 
     @abc.abstractmethod
@@ -665,6 +712,22 @@ class BaseDatabase(abc.ABC):
         key: str | None = None,
     ) -> list[Preference]:
         """Get preferences, optionally filtered by scope, scope ID, or key."""
+        ...
+
+    @abc.abstractmethod
+    async def get_preferences_page(
+        self, scope: str, scope_id: str, after: str | None
+    ) -> tuple[list[tuple[str, T.Any]], bool]:
+        """Read a page of preferences ordered by key.
+
+        Args:
+            scope: Preference category.
+            scope_id: Owner within the category.
+            after: Exclusive lower bound, or None for the first page.
+
+        Returns:
+            Key-value pairs and whether another row exists.
+        """
         ...
 
     @abc.abstractmethod

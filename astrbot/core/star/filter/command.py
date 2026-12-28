@@ -2,6 +2,8 @@ import inspect
 import re
 import types
 import typing
+from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 from astrbot.core.config import AstrBotConfig
@@ -28,6 +30,15 @@ def unwrap_optional(annotation) -> tuple:
     return ()
 
 
+@dataclass(frozen=True, slots=True)
+class CommandParameter:
+    """A command argument independent of its handler's calling convention."""
+
+    name: str
+    annotation: Any
+    default: Any = inspect.Parameter.empty
+
+
 # 标准指令受到 wake_prefix 的制约。
 class CommandFilter(HandlerFilter):
     """标准指令过滤器"""
@@ -38,6 +49,8 @@ class CommandFilter(HandlerFilter):
         alias: set | None = None,
         handler_md: StarHandlerMetadata | None = None,
         parent_command_names: list[str] | None = None,
+        *,
+        parameters: Iterable[CommandParameter] | None = None,
     ) -> None:
         self.command_name = command_name
         self.alias = alias if alias else set()
@@ -45,8 +58,8 @@ class CommandFilter(HandlerFilter):
         self.parent_command_names = (
             parent_command_names if parent_command_names is not None else [""]
         )
-        if handler_md:
-            self.init_handler_md(handler_md)
+        if handler_md is not None:
+            self.init_handler_md(handler_md, parameters=parameters)
         self.custom_filter_list: list[CustomFilter] = []
 
         # Cache for complete command names list
@@ -64,20 +77,34 @@ class CommandFilter(HandlerFilter):
         result = "".join(parts).rstrip(",")
         return result
 
-    def init_handler_md(self, handle_md: StarHandlerMetadata) -> None:
+    def init_handler_md(
+        self,
+        handle_md: StarHandlerMetadata,
+        *,
+        parameters: Iterable[CommandParameter] | None = None,
+    ) -> None:
+        """Bind the command once, before any events are matched.
+
+        Args:
+            handle_md: Owning Core handler.
+            parameters: Explicit arguments in command order, including an empty
+                sequence for a zero-argument command. Only native handlers omit
+                this and expose their arguments after self and event.
+        """
         self.handler_md = handle_md
-        signature = inspect.signature(self.handler_md.handler, eval_str=True)
-        self.handler_params = {}  # 参数名 -> 参数类型，如果有默认值则为默认值
-        idx = 0
-        for k, v in signature.parameters.items():
-            if idx < 2:
-                # 忽略前两个参数，即 self 和 event
-                idx += 1
-                continue
-            if v.default == inspect.Parameter.empty:
-                self.handler_params[k] = v.annotation
-            else:
-                self.handler_params[k] = v.default
+        if parameters is None:
+            signature = inspect.signature(handle_md.handler, eval_str=True)
+            parameters = (
+                CommandParameter(p.name, p.annotation, p.default)
+                for p in list(signature.parameters.values())[2:]
+            )
+        # Keep the type-or-default mapping used by command help and conversion.
+        self.handler_params = {
+            param.name: param.annotation
+            if param.default is inspect.Parameter.empty
+            else param.default
+            for param in parameters
+        }
 
     def get_handler_md(self) -> StarHandlerMetadata:
         return self.handler_md
@@ -152,7 +179,9 @@ class CommandFilter(HandlerFilter):
                     elif isinstance(param_type_or_default_val, str):
                         # 如果 param_type_or_default_val 是字符串，直接赋值
                         result[param_name] = params[i]
-                    elif isinstance(param_type_or_default_val, bool):
+                    elif param_type_or_default_val is bool or isinstance(
+                        param_type_or_default_val, bool
+                    ):
                         # 处理布尔类型
                         lower_param = str(params[i]).lower()
                         if lower_param in ["true", "yes", "1"]:
