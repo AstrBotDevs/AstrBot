@@ -2,9 +2,10 @@ import asyncio
 import copy
 import json
 from dataclasses import replace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from astrbot.core.agent.input import FileInput, ImageInput, PlainInput
 from astrbot.core.agent.run_context import ContextWrapper
@@ -12,7 +13,7 @@ from astrbot.core.agent.runtime import AgentPermissions, AgentRole
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.main_agent import subagent
-from astrbot.core.astr_agent_runtime.subagents.store import AgentState
+from astrbot.core.astr_agent_runtime.subagents.store import AgentState, SubAgentStore
 from astrbot.core.astr_agent_runtime.tools.subagent import (
     CancelAgentTool,
     ListAgentsTool,
@@ -272,6 +273,100 @@ async def test_rejects_nested_delegation_and_failed_initial_persistence(environm
         )
     assert not env.store.agents
     assert not env.service._workers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["sqlite", "cancel"])
+async def test_failed_follow_up_is_not_replayed_when_current_turn_finishes(
+    environment, failure
+):
+    env = environment
+    env.memory.release = asyncio.Event()
+    reply = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "First"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.memory.started.get(), 2)
+    agent_id = reply["agent_id"]
+    worker = env.service._workers[agent_id]
+    rejected = [{"type": "plain", "text": "Rejected"}]
+    if failure == "sqlite":
+        async with env.db.engine.begin() as conn:
+            await conn.exec_driver_sql(
+                """CREATE TRIGGER reject_input BEFORE UPDATE OF value ON preferences
+                WHEN NEW.scope = 'subagent_session'
+                BEGIN SELECT RAISE(ABORT, 'write rejected'); END"""
+            )
+        with pytest.raises(IntegrityError, match="write rejected"):
+            await env.service.send(env.root, agent_id, rejected)
+        async with env.db.engine.begin() as conn:
+            await conn.exec_driver_sql("DROP TRIGGER reject_input")
+    else:
+        writing = asyncio.Event()
+
+        async def blocked_write(*args):
+            writing.set()
+            await asyncio.Event().wait()
+
+        with patch.object(env.db, "insert_preference_or_update", blocked_write):
+            sending = asyncio.create_task(
+                env.service.send(env.root, agent_id, rejected)
+            )
+            await asyncio.wait_for(writing.wait(), 2)
+            sending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await sending
+
+    # Bound a regression to one driver instead of endlessly rescheduling it.
+    with patch.object(env.service, "_schedule") as schedule:
+        env.memory.release.set()
+        await asyncio.wait_for(worker, 2)
+        schedule.assert_not_called()
+
+    restored = SubAgentStore(env.db)
+    await restored.load()
+    assert [turn.turn_id for turn in restored.get(agent_id, env.scope).turns] == [1]
+    await env.service.send(env.root, agent_id, [{"type": "plain", "text": "Retry"}])
+    result = await env.service.wait(env.root, [agent_id], 2000, "all")
+    assert result["agents"][0]["turn_id"] == 2
+    assert result["agents"][0]["result"] == "Retry"
+
+
+@pytest.mark.asyncio
+async def test_cancel_after_follow_up_commit_still_runs_the_accepted_turn(environment):
+    env = environment
+    reply = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "First"}], runtime="memory"
+    )
+    agent_id = reply["agent_id"]
+    await env.service._workers[agent_id]
+    committed = asyncio.Event()
+    write = env.db.insert_preference_or_update
+
+    async def pause_after_commit(scope, scope_id, key, value):
+        await write(scope, scope_id, key, value)
+        if key == agent_id and value["next_turn_id"] == 3 and not committed.is_set():
+            committed.set()
+            await asyncio.Event().wait()
+
+    with patch.object(env.db, "insert_preference_or_update", pause_after_commit):
+        sending = asyncio.create_task(
+            env.service.send(env.root, agent_id, [{"type": "plain", "text": "Second"}])
+        )
+        await asyncio.wait_for(committed.wait(), 2)
+        sending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sending
+
+    record = env.store.get(agent_id, env.scope)
+    assert record.next_turn_id == 3
+    result = await env.service.wait(env.root, [agent_id], 2000, "all")
+    assert result["agents"][0]["result"] == "Second"
+    restored = SubAgentStore(env.db)
+    await restored.load()
+    assert [turn.result for turn in restored.get(agent_id, env.scope).turns] == [
+        "First",
+        "Second",
+    ]
 
 
 @pytest.mark.asyncio

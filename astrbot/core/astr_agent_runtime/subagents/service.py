@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from copy import deepcopy
+from dataclasses import replace
 from time import time
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -348,10 +349,18 @@ class SubAgentService:
                 or AgentPermissions.from_event(caller.event),
                 send_to_user=caller.agent_context.send_to_user,
             )
-            agent.next_turn_id += 1
+            # A running driver reads the live queue without the admission lock.
+            # Publish the new turn and its caller together only after the write.
+            pending = replace(
+                agent,
+                next_turn_id=turn.turn_id + 1,
+                turns=[*agent.turns, turn],
+                owner=caller.owner_metadata(),
+            )
+            cancelled = await self.store.save_follow_up(pending)
+            agent.next_turn_id = pending.next_turn_id
             agent.turns.append(turn)
-            agent.owner = caller.owner_metadata()
-            await self.store.save(agent)
+            agent.owner = pending.owner
             self._task_callers[(agent.agent_id, turn.turn_id)] = caller
             chat = self._active.get(agent.agent_id)
             if chat is not None and (turn.send_to_user or chat.event is caller.event):
@@ -366,6 +375,8 @@ class SubAgentService:
                     )
                     self._deliveries.setdefault(agent.agent_id, set()).add(task)
             self._schedule(agent, caller)
+            if cancelled is not None:
+                raise cancelled
             return {**agent.describe(), "accepted": True}
 
     async def _confirm_follow_up(
@@ -380,9 +391,11 @@ class SubAgentService:
         """
         try:
             if await receipt:
-                agent.turns.remove(turn)
-                self._task_callers.pop((agent.agent_id, turn.turn_id), None)
-                await self.store.save(agent)
+                # Serialize removal with the snapshot built by send().
+                async with self._lifecycle_lock:
+                    agent.turns.remove(turn)
+                    self._task_callers.pop((agent.agent_id, turn.turn_id), None)
+                    await self.store.save(agent)
         finally:
             current = asyncio.current_task()
             if current is not None:
