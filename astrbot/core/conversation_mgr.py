@@ -41,6 +41,10 @@ from astrbot.core.utils.shared_preferences import SharedPreferences
 DELETION_TIMEOUT_SECONDS = 35
 
 
+class ConversationNotFoundError(ValueError):
+    """The requested conversation is missing or inaccessible to the session."""
+
+
 class ConversationManager:
     """负责管理会话与 LLM 的对话，某个会话当前正在用哪个对话。"""
 
@@ -73,6 +77,7 @@ class ConversationManager:
         conversation_id: str,
         *,
         unified_msg_origin: str | None = None,
+        plugin_id: str | None = None,
         expected_revision: ConversationRevision | None = None,
         snapshot: ConversationSnapshot | None = None,
         link_display: bool = True,
@@ -83,6 +88,7 @@ class ConversationManager:
         Args:
             conversation_id: Public conversation identity.
             unified_msg_origin: Optional explicit owner UMO for host access checks.
+            plugin_id: Host-resolved owner for independent plugin sessions only.
             expected_revision: Revision used to prepare the host's request.
             snapshot: Optional projection already loaded for this execution.
                 Its current position is checked without replaying message bodies.
@@ -101,11 +107,11 @@ class ConversationManager:
             raise ValueError("Provide a nonempty cid explicitly")
         if snapshot is None:
             snapshot = await self.event_store.read(
-                conversation_id, include_history=include_history
+                conversation_id, include_history=include_history, plugin_id=plugin_id
             )
         else:
             current = await self.event_store.read(
-                conversation_id, include_history=False
+                conversation_id, include_history=False, plugin_id=plugin_id
             )
             if (
                 current is None
@@ -117,9 +123,13 @@ class ConversationManager:
                 raise ConversationConflictError(
                     "Conversation changed while preparing the request"
                 )
-        if snapshot is None or (
-            unified_msg_origin is not None
-            and snapshot.conversation.umo != unified_msg_origin
+        if (
+            snapshot is None
+            or snapshot.conversation.plugin_id != plugin_id
+            or (
+                unified_msg_origin is not None
+                and snapshot.conversation.umo != unified_msg_origin
+            )
         ):
             raise ValueError("Conversation is not accessible")
         writer = ConversationEventWriter(
@@ -358,11 +368,11 @@ class ConversationManager:
         """
         async with self._selection_locks.acquire_lock(unified_msg_origin):
             async with self._selection_write(unified_msg_origin) as uow:
-                target = await uow.conversations.get(
-                    conversation_id, include_history=False
-                )
-                if target is None or target.user_id != unified_msg_origin:
-                    raise ValueError("Conversation not found or inaccessible")
+                owner = await uow.conversations.main_owner(conversation_id)
+                if owner is None or owner != unified_msg_origin:
+                    raise ConversationNotFoundError(
+                        "Conversation not found or inaccessible"
+                    )
                 await uow.preferences.select_conversation(
                     unified_msg_origin, conversation_id
                 )
@@ -603,6 +613,8 @@ class ConversationManager:
         title: str | None = None,
         persona_id: str | None = None,
         token_usage: int | None = None,
+        *,
+        expected_revision: ConversationRevision | None = None,
     ) -> None:
         """更新会话的对话.
 
@@ -611,6 +623,7 @@ class ConversationManager:
             conversation_id (str): 对话 ID, 是 uuid 格式的字符串
             history (List[Dict]): 对话历史记录, 是一个字典列表, 每个字典包含 role 和 content 字段
             token_usage (int | None): token 使用量。None 表示不更新
+            expected_revision: Optional required event log revision for the write.
 
         """
         if not conversation_id:
@@ -646,6 +659,8 @@ class ConversationManager:
                     persona_id=persona_id,
                     content=history,
                     token_usage=token_usage,
+                    expected_revision=expected_revision,
+                    return_result=False,
                 )
 
     @deprecated(reason="Use update_conversation() with the title parameter instead.")

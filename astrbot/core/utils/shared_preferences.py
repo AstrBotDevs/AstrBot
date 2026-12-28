@@ -360,6 +360,24 @@ class SharedPreferences:
         async with self.db_helper.read() as uow:
             return await uow.preferences.list_entries(scope, scope_id, key)
 
+    async def items_page_async(
+        self, scope: str, scope_id: str, after: str | None
+    ) -> tuple[list[tuple[str, Any]], bool]:
+        """Read one bounded page and release the database before yielding to plugins.
+
+        Args:
+            scope: Preference category.
+            scope_id: Owner within the category.
+            after: Exclusive lower bound, or None for the first page.
+
+        Returns:
+            Key-value pairs in ascending key order and whether another row exists.
+        """
+        await self.initialize()
+        await self.flush()
+        async with self.db_helper.read(consistent_read=True) as uow:
+            return await uow.preferences.items_page(scope, scope_id, after)
+
     async def keys_async(self, scope: str, scope_id: str) -> list[str]:
         """List keys without fetching potentially large JSON values.
 

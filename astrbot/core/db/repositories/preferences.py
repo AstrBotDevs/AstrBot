@@ -1,10 +1,16 @@
+import json
 from collections.abc import Collection
 from dataclasses import dataclass
+from typing import Any
 
+from sqlalchemy import LargeBinary, cast
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, func, select
 
 from astrbot.core.db.models import Preference
+
+_PAGE_ROWS = 1024
+_PAGE_BYTES = 1024 * 1024
 
 
 @dataclass(slots=True)
@@ -58,6 +64,50 @@ class PreferenceRepository:
             query = query.where(Preference.key == key)
         result = await self._session.execute(query)
         return list(result.scalars())
+
+    async def items_page(
+        self, scope: str, scope_id: str, after: str | None
+    ) -> tuple[list[tuple[str, Any]], bool]:
+        """Read one page from a consistent snapshot by ascending key.
+
+        Args:
+            scope: Preference category.
+            scope_id: Owner within the category.
+            after: Exclusive lower bound, or None for the first page.
+
+        Returns:
+            Key-value pairs and whether another row exists.
+        """
+        key = col(Preference.key)
+        value = col(Preference.value)
+        query = (
+            select(key, value)
+            .where(Preference.scope == scope, Preference.scope_id == scope_id)
+            .order_by(key)
+        )
+        if after is not None:
+            query = query.where(key > after)
+
+        # Stream sizes first so the driver's read-ahead never buffers a batch
+        # of large values. Both queries must see the same rows.
+        sizes = query.with_only_columns(key, func.length(cast(value, LargeBinary)))
+        await self._session.flush()
+        connection = await self._session.connection()
+        count = size = 0
+        has_more = False
+        async with connection.stream(sizes.limit(_PAGE_ROWS + 1)) as rows:
+            async for name, length in rows:
+                size += len(json.dumps(name)) + length
+                # Always accept the first entry, even if it exceeds the byte limit.
+                if count and (size > _PAGE_BYTES or count == _PAGE_ROWS):
+                    has_more = True
+                    break
+                count += 1
+
+        if not count:
+            return [], False
+        items = await self._session.execute(query.limit(count))
+        return [(name, data["val"]) for name, data in items], has_more
 
     async def remove(self, scope: str, scope_id: str, key: str) -> None:
         """Remove a preference by scope ID and key."""

@@ -5,18 +5,15 @@ import threading
 import weakref
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
-from astrbot.core.agent.runtime import AgentPermissions
+from astrbot.core import agent_service
+from astrbot.core.agent.runtime import AgentInput, AgentPermissions
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
 from astrbot.core.astr_agent_runtime import session as native_session
-from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildConfig, builder
-from astrbot.core.astr_agent_runtime.main_session import (
-    MainAgentInput,
-    MainAgentSession,
-)
+from astrbot.core.astr_agent_runtime.main_agent import builder
 from astrbot.core.utils.session_lock import SessionLockManager
 
 
@@ -156,25 +153,20 @@ class TestConcurrency:
             set_extra=lambda *args: None,
             is_stopped=lambda: False,
         )
-        runtime = AstrAgentRuntime(
-            SimpleNamespace(get_config=lambda **_: config),
-            agent_configs=MagicMock(),
-            subagents=MagicMock(),
+        runtime = AstrAgentRuntime(SimpleNamespace(get_config=lambda **_: config))
+        service = agent_service.AgentService(runtime.context, {"astrbot": runtime})
+        session = native_session.NativeAgentSession(
+            "conversation", load_record=AsyncMock()
         )
-        session = MainAgentSession(runtime, "conversation", session_id)
-        monkeypatch.setattr(native_session, "session_lock_manager", manager)
+        monkeypatch.setattr(agent_service, "session_lock_manager", manager)
         monkeypatch.setattr(builder, "build_main_agent", build_main_agent)
 
         async def admit():
             return config["provider_settings"]["enable"] and admission_enabled
 
-        input = MainAgentInput(
-            event,
-            AgentPermissions(),
-            build_config=MainAgentBuildConfig(tool_call_timeout=1),
-        )
+        input = AgentInput(permissions=AgentPermissions())
         async with manager.acquire_lock(session_id):
-            turn = await session.run_turn(input, admit=admit)
+            turn = await service.start_chat_turn(session, input, event, admit=admit)
             events = turn.events()
             assert (await anext(events)).type == "turn.started"
             config["provider_settings"]["enable"] = provider_enabled

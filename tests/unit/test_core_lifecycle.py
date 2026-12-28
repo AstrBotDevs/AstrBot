@@ -130,6 +130,7 @@ class TestAstrBotCoreLifecycleStop:
         lifecycle.kb_manager = MagicMock()
         lifecycle.kb_manager.terminate = AsyncMock()
         lifecycle.plugin_manager = MagicMock()
+        lifecycle.plugin_manager.cancel_pending_starts = AsyncMock()
         lifecycle.plugin_manager.context = MagicMock()
         lifecycle.plugin_manager.context.get_all_stars = MagicMock(return_value=[])
         lifecycle.curr_tasks = []
@@ -478,7 +479,7 @@ class TestAstrBotCoreLifecycleInitialize:
         mock_platform_manager.initialize.assert_awaited_once()
 
         # Verify plugin manager reloaded
-        mock_plugin_manager.reload.assert_awaited_once()
+        mock_plugin_manager.reload.assert_awaited_once_with(background=True)
 
         # Verify knowledge base manager initialized
         mock_kb_manager.initialize.assert_awaited_once()
@@ -711,6 +712,7 @@ class TestAstrBotCoreLifecycleStopAdditional:
         lifecycle.cron_manager = None
 
         lifecycle.plugin_manager = MagicMock()
+        lifecycle.plugin_manager.cancel_pending_starts = AsyncMock()
         lifecycle.plugin_manager.context = MagicMock()
         lifecycle.plugin_manager.context.get_all_stars = MagicMock(return_value=[])
 
@@ -752,6 +754,7 @@ class TestAstrBotCoreLifecycleStopAdditional:
         lifecycle.cron_manager = None
 
         lifecycle.plugin_manager = MagicMock()
+        lifecycle.plugin_manager.cancel_pending_starts = AsyncMock()
         lifecycle.plugin_manager.context = MagicMock()
         lifecycle.plugin_manager.context.get_all_stars = MagicMock(return_value=[])
 
@@ -771,6 +774,7 @@ class TestAstrBotCoreLifecycleStopAdditional:
         await lifecycle.stop()
 
         # Verify all managers were terminated
+        lifecycle.plugin_manager.cancel_pending_starts.assert_awaited_once()
         renderer.close.assert_awaited_once()
         lifecycle.provider_manager.terminate.assert_awaited_once()
         lifecycle.platform_manager.terminate.assert_awaited_once()
@@ -788,6 +792,7 @@ class TestAstrBotCoreLifecycleStopAdditional:
         mock_plugin.name = "test_plugin"
 
         lifecycle.plugin_manager = MagicMock()
+        lifecycle.plugin_manager.cancel_pending_starts = AsyncMock()
         lifecycle.plugin_manager.context = MagicMock()
         lifecycle.plugin_manager.context.get_all_stars = MagicMock(
             return_value=[mock_plugin]

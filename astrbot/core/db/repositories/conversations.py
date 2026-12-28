@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import NotRequired, TypedDict, Unpack
 
-from sqlalchemy import bindparam, case, literal, not_
+from sqlalchemy import SQLColumnExpression, bindparam, case, literal, not_
 from sqlalchemy import select as sa_select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -13,11 +13,13 @@ from astrbot.core.db.conversation_context import EventBatch
 from astrbot.core.db.models import (
     ConversationEvent,
     ConversationRead,
+    ConversationRevision,
     ConversationV3,
     Persona,
     PlatformSession,
     Preference,
 )
+from astrbot.core.sentinels import NOT_GIVEN
 
 from .conversation_events import (
     ConversationEventRepository,
@@ -144,7 +146,7 @@ def _search_conditions(
     filters: ConversationFilters,
 ):
     """Keep the count, session grouping and indexed page on identical filters."""
-    conditions = [main_conversation_filter(model)]
+    conditions: list[SQLColumnExpression[bool]] = [main_conversation_filter(model)]
 
     if platform_ids:
         conditions.append(col(model.platform_id).in_(platform_ids))
@@ -208,11 +210,21 @@ class ConversationRepository:
     _events: ConversationEventRepository
 
     async def list_for_user(
-        self, user_id: str | None = None, platform_id: str | None = None
+        self,
+        user_id: str | None = None,
+        platform_id: str | None = None,
+        *,
+        include_history: bool = True,
     ) -> list[ConversationRead]:
-        """Get all conversations for a specific user and platform_id(optional).
+        """List main conversations, optionally skipping message projection.
 
-        content is not included in the result.
+        Args:
+            user_id: Optional owner filter.
+            platform_id: Optional platform filter.
+            include_history: Project the current context of every result.
+
+        Returns:
+            Conversation records with content unset when projection is skipped.
         """
         query = select(ConversationV3).where(main_conversation_filter())
 
@@ -223,7 +235,24 @@ class ConversationRepository:
         query = query.order_by(desc(ConversationV3.created_at))
         result = await self._session.execute(query)
 
-        return await self._events.read_results(result.scalars().all())
+        return await self._events.read_results(
+            result.scalars().all(), include_history=include_history
+        )
+
+    async def main_owner(self, cid: str) -> str | None:
+        """Look up a main conversation without projecting its history.
+
+        Args:
+            cid: Public conversation ID.
+
+        Returns:
+            The owning UMO, or None for missing or private conversations.
+        """
+        return await self._session.scalar(
+            select(col(ConversationV3.umo)).where(
+                ConversationV3.conversation_id == cid, main_conversation_filter()
+            )
+        )
 
     async def get(
         self, cid: str, *, include_history: bool = True
@@ -403,14 +432,25 @@ class ConversationRepository:
         persona_id: str | None = None,
         content: list[dict] | None = None,
         token_usage: int | None = None,
+        *,
+        expected_revision: ConversationRevision | None = None,
+        return_result: bool = True,
     ) -> ConversationRead | None:
-        """Update a conversation's history."""
-        row_id = await self._session.scalar(
-            select(ConversationV3.id).where(
-                ConversationV3.conversation_id == cid, main_conversation_filter()
-            )
-        )
-        if row_id is None:
+        """Update a conversation and optionally read back its full history.
+
+        Args:
+            cid: Public conversation ID.
+            title: New title, if provided.
+            persona_id: New persona, if provided.
+            content: Replacement history, if provided.
+            token_usage: Updated token count, if provided.
+            expected_revision: Optional required revision for this write.
+            return_result: Whether to load the updated conversation after writing.
+
+        Returns:
+            The updated conversation, or None if missing or not requested.
+        """
+        if await self.main_owner(cid) is None:
             return None
         changes: dict[str, str] = {}
         if title is not None:
@@ -423,8 +463,18 @@ class ConversationRepository:
             if token_usage is not None:
                 payload["token_usage"] = token_usage
             drafts.append({"type": "conversation.updated", "payload": payload})
-        await self._events.append(cid, EventBatch(drafts), history=content)
-        return await self.get(cid)
+        await self._events.append(
+            cid,
+            EventBatch(drafts),
+            history=content,
+            expected_head=expected_revision.head_seq
+            if expected_revision
+            else NOT_GIVEN,
+            expected_leaf=expected_revision.leaf_event_id
+            if expected_revision
+            else NOT_GIVEN,
+        )
+        return await self.get(cid) if return_result else None
 
     async def delete(self, cid: str, *, owner: str | None = None) -> None:
         """Delete a main conversation, optionally checking its owner in this transaction.
@@ -436,11 +486,7 @@ class ConversationRepository:
         Raises:
             ValueError: The conversation belongs to a different origin.
         """
-        origin = await self._session.scalar(
-            select(ConversationV3.umo).where(
-                ConversationV3.conversation_id == cid, main_conversation_filter()
-            )
-        )
+        origin = await self.main_owner(cid)
         if origin is None:
             return
         if owner is not None and origin != owner:

@@ -1,7 +1,7 @@
 """Compatibility for callers of the original flat database API."""
 
 from datetime import datetime
-from typing import Unpack
+from typing import Any, Unpack
 
 from deprecated import deprecated
 
@@ -15,6 +15,7 @@ from .models import (
     CommandConfig,
     CommandConflict,
     ConversationRead,
+    ConversationRevision,
     CronJob,
     Persona,
     PersonaFolder,
@@ -91,16 +92,29 @@ class BaseDatabase(SQLAlchemyDatabase):
             )
 
     async def get_conversations(
-        self, user_id: str | None = None, platform_id: str | None = None
+        self,
+        user_id: str | None = None,
+        platform_id: str | None = None,
+        *,
+        include_history: bool = True,
     ) -> list[ConversationRead]:
-        """Get all conversations for a specific user and platform_id(optional)."""
+        """List main conversations, optionally skipping message projection."""
         async with self.read(consistent_read=True) as uow:
-            return await uow.conversations.list_for_user(user_id, platform_id)
+            return await uow.conversations.list_for_user(
+                user_id, platform_id, include_history=include_history
+            )
 
-    async def get_conversation_by_id(self, cid: str) -> ConversationRead | None:
+    async def get_main_conversation_owner(self, cid: str) -> str | None:
+        """Return the owning UMO for an accessible main conversation."""
+        async with self.read() as uow:
+            return await uow.conversations.main_owner(cid)
+
+    async def get_conversation_by_id(
+        self, cid: str, *, include_history: bool = True
+    ) -> ConversationRead | None:
         """Get a specific conversation by its ID."""
         async with self.read(consistent_read=True) as uow:
-            return await uow.conversations.get(cid)
+            return await uow.conversations.get(cid, include_history=include_history)
 
     async def get_all_conversations(
         self, page: int = 1, page_size: int = 20
@@ -160,11 +174,33 @@ class BaseDatabase(SQLAlchemyDatabase):
         persona_id: str | None = None,
         content: list[dict] | None = None,
         token_usage: int | None = None,
+        *,
+        expected_revision: ConversationRevision | None = None,
+        return_result: bool = True,
     ) -> ConversationRead | None:
-        """Update a conversation's history."""
+        """Update a conversation and optionally read back its full history.
+
+        Args:
+            cid: Public conversation ID.
+            title: New title, if provided.
+            persona_id: New persona, if provided.
+            content: Replacement history, if provided.
+            token_usage: Updated token count, if provided.
+            expected_revision: Optional required revision for this write.
+            return_result: Whether to load the updated conversation after writing.
+
+        Returns:
+            The updated conversation, or None if missing or not requested.
+        """
         async with self.write() as uow:
             return await uow.conversations.update(
-                cid, title, persona_id, content, token_usage
+                cid,
+                title,
+                persona_id,
+                content,
+                token_usage,
+                expected_revision=expected_revision,
+                return_result=return_result,
             )
 
     async def delete_conversation(self, cid: str) -> None:
@@ -533,6 +569,22 @@ class BaseDatabase(SQLAlchemyDatabase):
         """Get preferences, optionally filtered by scope, scope ID, or key."""
         async with self.read() as uow:
             return await uow.preferences.list_entries(scope, scope_id, key)
+
+    async def get_preferences_page(
+        self, scope: str, scope_id: str, after: str | None
+    ) -> tuple[list[tuple[str, Any]], bool]:
+        """Read a page of preferences ordered by key.
+
+        Args:
+            scope: Preference category.
+            scope_id: Owner within the category.
+            after: Exclusive lower bound, or None for the first page.
+
+        Returns:
+            Key-value pairs and whether another row exists.
+        """
+        async with self.read(consistent_read=True) as uow:
+            return await uow.preferences.items_page(scope, scope_id, after)
 
     async def remove_preference(self, scope: str, scope_id: str, key: str) -> None:
         """Remove a preference by scope ID and key."""

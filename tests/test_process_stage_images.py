@@ -15,7 +15,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from PIL import Image as PILImage
 
-from astrbot.core.agent.events import ExecutionMetrics, TextDelta
 from astrbot.core.agent.message import (
     ImageURLPart,
     Message,
@@ -24,7 +23,8 @@ from astrbot.core.agent.message import (
     load_messages,
 )
 from astrbot.core.agent.output import PlainOutput
-from astrbot.core.agent.tool import FunctionTool, ToolSet
+from astrbot.core.agent.tool import FunctionTool
+from astrbot.core.agent_service import AgentService
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
 from astrbot.core.astr_agent_runtime import main_agent as main
 from astrbot.core.astr_agent_runtime import session as native_session
@@ -34,6 +34,8 @@ from astrbot.core.astr_agent_runtime.main_agent import (
 )
 from astrbot.core.astr_agent_runtime.main_agent import providers as providers_build
 from astrbot.core.astr_agent_runtime.main_agent import request as request_build
+from astrbot.core.astr_agent_runtime.main_agent import settlement
+from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.astr_agent_runtime.tools.subagent import SUBAGENT_TOOL_NAMES
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.message.components import Image, Plain, Record, Reply
@@ -204,7 +206,7 @@ def harness(tmp_path, monkeypatch):
         )
     )
 
-    async def read_metadata(cid):
+    async def read_metadata(cid, *, main_only=False):
         record = await context.conversation_manager.get_conversation_record(cid)
         record.umo = record.user_id
         return record
@@ -238,13 +240,17 @@ def harness(tmp_path, monkeypatch):
     provider.text_chat_stream = stream
     context.get_using_provider_async = AsyncMock(return_value=provider)
     context.get_provider_by_id.return_value = provider
-    subagents = MagicMock()
+    subagents = MagicMock(spec=SubAgentService)
+    subagents.store = MagicMock()
     subagents.store.find_native_conversation.return_value = None
-    runtime = AstrAgentRuntime(context, agent_configs=MagicMock(), subagents=subagents)
+    runtime = AstrAgentRuntime(context)
+    runtimes = {"astrbot": runtime}
+    context.agent = AgentService(context, runtimes)
+    context.agent.subagents = subagents
     ctx = SimpleNamespace(
         astrbot_config=config,
         plugin_manager=SimpleNamespace(context=context),
-        agent_runtimes={"astrbot": runtime},
+        agent_runtimes=runtimes,
     )
     captured = []
     hooks = []
@@ -258,7 +264,7 @@ def harness(tmp_path, monkeypatch):
     monkeypatch.setattr(
         internal, "try_capture_follow_up", lambda event, runtime=None: None
     )
-    monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
+    monkeypatch.setattr(settlement.Metric, "upload", AsyncMock())
     monkeypatch.setattr(
         knowledge_base_build, "retrieve_knowledge_base", AsyncMock(return_value=None)
     )
@@ -524,6 +530,10 @@ async def test_profile_reload_and_concurrent_requests(harness, tmp_path):
     results = {
         runner.req.session_id.split(":")[-1]: runner.req for runner in harness.captured
     }
+    assert {
+        runner.req.session_id.split(":")[-1]: runner.tool_image_max_size
+        for runner in harness.captured
+    } == {"first": 90, "small": 30, "other": 60}
     with PILImage.open(results["small"].image_urls[0]) as image:
         assert max(image.size) == 30
     with PILImage.open(results["other"].image_urls[0]) as image:

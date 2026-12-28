@@ -2,7 +2,8 @@
 
 import json
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -14,6 +15,8 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import col, delete, func, select, text, update
 
+from astrbot.core.agent.prompt import PromptSection
+from astrbot.core.agent.prompt_history import PROMPT_TYPES, PromptHistory
 from astrbot.core.db.conversation_context import (
     CONTEXT_TYPES,
     ContextUnavailableError,
@@ -44,7 +47,7 @@ EVENT_INSERT_BATCH_BYTES = 4 * 1024 * 1024
 
 
 def main_conversation_filter(model: type[ConversationV3] = ConversationV3):
-    """Exclude conversations registered to a native subagent.
+    """Exclude independent plugin agents and native subagents.
 
     Args:
         model: Conversation table or its alias in the outer query.
@@ -52,7 +55,7 @@ def main_conversation_filter(model: type[ConversationV3] = ConversationV3):
     Returns:
         A correlated SQL predicate for main conversation queries.
     """
-    return ~(
+    return col(model.plugin_id).is_(None) & ~(
         select(1)
         .where(
             Preference.scope == "subagent_session",
@@ -108,8 +111,9 @@ class ConversationEventRepository:
     async def create(
         self,
         *,
-        umo: str,
-        platform_id: str,
+        umo: str | None = None,
+        platform_id: str | None = None,
+        plugin_id: str | None = None,
         content: list[dict] | None = None,
         title: str | None = None,
         persona_id: str | None = None,
@@ -121,8 +125,9 @@ class ConversationEventRepository:
         """Create a conversation with an independent optional context snapshot.
 
         Args:
-            umo: Owner session identity.
-            platform_id: Platform instance.
+            umo: Owner session identity for a chat.
+            platform_id: Platform instance for a chat.
+            plugin_id: Host-resolved owner of an independent plugin Agent.
             content: Optional initial legacy messages.
             title: Optional title.
             persona_id: Optional persona.
@@ -133,7 +138,20 @@ class ConversationEventRepository:
 
         Returns:
             The new metadata with its generated ID.
+
+        Raises:
+            ValueError: Missing or conflicting ownership, or an inaccessible fork.
         """
+        if plugin_id is None:
+            if umo is None or platform_id is None:
+                raise ValueError("A chat requires a UMO and platform")
+        elif (
+            not plugin_id
+            or umo is not None
+            or platform_id is not None
+            or source_event_id
+        ):
+            raise ValueError("A plugin Agent cannot inherit a chat origin or history")
         inherited = None
         if source_event_id:
             source = (
@@ -167,6 +185,7 @@ class ConversationEventRepository:
             conversation_id=cid or str(uuid.uuid4()),
             umo=umo,
             platform_id=platform_id,
+            plugin_id=plugin_id,
             title=title,
             persona_id=persona_id,
             created_at=created_at or datetime.now(UTC),
@@ -176,12 +195,16 @@ class ConversationEventRepository:
         await self._session.flush()
         if conv.id is None:
             raise RuntimeError("Missing conversation ID after flush")
-        payload = {
-            "umo": umo,
-            "platform_id": platform_id,
-            "title": title,
-            "persona_id": persona_id,
-        }
+        payload = (
+            {"plugin_id": plugin_id}
+            if plugin_id is not None
+            else {
+                "umo": umo,
+                "platform_id": platform_id,
+                "title": title,
+                "persona_id": persona_id,
+            }
+        )
         if source_event_id:
             payload["forked_from_event_id"] = source_event_id
         self._session.add(
@@ -202,13 +225,19 @@ class ConversationEventRepository:
                 payload={
                     "reason": "snapshot" if inherited is not None else "migration",
                     "origin": "user" if inherited is not None else "system",
-                    "messages": inherited.entries
-                    if inherited is not None
-                    else [
-                        {"id": new_event_id(), "message": m}
-                        for m in deepcopy(content or [])
-                    ],
-                    **({"source_event_id": source_event_id} if source_event_id else {}),
+                    **(
+                        {
+                            **inherited.branch_payload(),
+                            "source_event_id": source_event_id,
+                        }
+                        if inherited is not None
+                        else {
+                            "messages": [
+                                {"id": new_event_id(), "message": m}
+                                for m in deepcopy(content or [])
+                            ]
+                        }
+                    ),
                 },
             )
             self._session.add(baseline)
@@ -239,7 +268,12 @@ class ConversationEventRepository:
         """
         conv = ConversationV3(**conv.model_dump())
         if revision is not None and (
-            leaf is None or (leaf is NOT_GIVEN and revision.leaf_event_id is None)
+            leaf is None
+            or (
+                leaf is NOT_GIVEN
+                and revision.leaf_event_id is None
+                and revision.head_seq <= 1
+            )
         ):
             return ConversationSnapshot(
                 conv, ConversationRevision(revision.head_seq, None)
@@ -295,12 +329,15 @@ class ConversationEventRepository:
         snapshot = ConversationSnapshot(
             conv, ConversationRevision(position.head_seq, position.event_id)
         )
-        if position.event_id is None and (leaf is NOT_GIVEN or leaf is None):
+        if leaf is None:
             return snapshot
-        if position.conversation_ref != conv.id or position.type not in CONTEXT_TYPES:
+        if position.event_id is None and leaf is NOT_GIVEN:
+            if position.head_seq <= 1:
+                return snapshot
+        elif position.conversation_ref != conv.id or position.type not in CONTEXT_TYPES:
             raise ValueError("Missing or inaccessible context leaf")
         target, baseline = position, position[-1]
-        snapshot.context_seq = target.seq
+        snapshot.context_seq = target.seq or 0
         baseline_seq = 0
         if baseline is not None:
             if baseline.payload is None:
@@ -308,20 +345,47 @@ class ConversationEventRepository:
             if baseline.version != 1:
                 raise ValueError("Unsupported context event version")
             snapshot.entries = persistent_entries(baseline.payload["messages"])
+            if "prompt_sections" in baseline.payload:
+                snapshot.prompt = snapshot.prompt.apply(
+                    "system_prompt.snapshot",
+                    {"sections": baseline.payload["prompt_sections"]},
+                )
             baseline_seq = baseline.seq
             snapshot.replay_count = 1
+        # Prompt events follow input admission, before the model replies. An
+        # explicit fork stops at the requested leaf, never at the current head.
+        through = position.head_seq if leaf is NOT_GIVEN else target.seq
+        latest_prompt = (
+            select(func.max(ConversationEvent.seq))
+            .where(
+                ConversationEvent.conversation_ref == conv.id,
+                ConversationEvent.type == "system_prompt.snapshot",
+                ConversationEvent.seq <= through,
+            )
+            .correlate(None)
+            .scalar_subquery()
+        )
         query = (
             select(ConversationEvent)
             .where(
                 ConversationEvent.conversation_ref == conv.id,
                 ConversationEvent.seq > baseline_seq,
-                ConversationEvent.seq <= target.seq,
-                col(ConversationEvent.type).in_(CONTEXT_TYPES),
+                ConversationEvent.seq <= through,
+                (col(ConversationEvent.type) == "message.appended")
+                | (
+                    col(ConversationEvent.type).in_(PROMPT_TYPES)
+                    & (ConversationEvent.seq >= func.coalesce(latest_prompt, 0))
+                ),
             )
             .order_by(col(ConversationEvent.seq))
         )
         stream = await self._session.stream_scalars(query)
         async for event in stream:
+            if event.type in PROMPT_TYPES:
+                if event.version != 1 or event.payload is None:
+                    raise ValueError("Invalid system prompt event")
+                snapshot.prompt = snapshot.prompt.apply(event.type, event.payload)
+                continue
             if (
                 event.type != "message.appended"
                 or event.version != 1
@@ -357,6 +421,7 @@ class ConversationEventRepository:
                 )
                 .where(
                     ConversationV3.conversation_id == cid,
+                    col(ConversationV3.plugin_id).is_(None),
                     ConversationEvent.type == "turn.started",
                     col(ConversationEvent.event_id).in_(turn_ids[start : start + 400]),
                 )
@@ -382,11 +447,7 @@ class ConversationEventRepository:
             event_id: "available" if event_id is None else "missing"
             for event_id in event_ids
         }
-        conv = (
-            await self._session.execute(
-                select(ConversationV3).where(col(ConversationV3.conversation_id) == cid)
-            )
-        ).scalar_one_or_none()
+        conv = await self.get_metadata(cid)
         if conv is None:
             return dict.fromkeys(event_ids, "missing")
         ids = list({value for value in event_ids if value is not None})
@@ -459,18 +520,27 @@ class ConversationEventRepository:
         """
         return await self.project(conversation, leaf)
 
-    async def get_metadata(self, cid: str) -> ConversationV3 | None:
+    async def get_metadata(
+        self, cid: str, *, main_only: bool = False, plugin_id: str | None = None
+    ) -> ConversationV3 | None:
         """Read identity and ownership without loading message bodies.
 
         Args:
             cid: Public conversation identity.
+            main_only: Exclude private worker conversations even before startup
+                has restored the in-memory delegation registry.
+            plugin_id: Required owner for plugin history. Omit for chat history.
 
         Returns:
-            Detached metadata, or None when the conversation is absent.
+            Detached metadata, or None when the conversation is absent or excluded.
         """
-        return await self._session.scalar(
-            select(ConversationV3).where(col(ConversationV3.conversation_id) == cid)
+        query = select(ConversationV3).where(
+            ConversationV3.conversation_id == cid,
+            col(ConversationV3.plugin_id) == plugin_id,
         )
+        if main_only:
+            query = query.where(main_conversation_filter())
+        return await self._session.scalar(query)
 
     async def read_for_execution(
         self, cid: str
@@ -509,7 +579,10 @@ class ConversationEventRepository:
                         ).scalar_subquery(),
                         0,
                     ),
-                ).where(col(ConversationV3.conversation_id) == cid)
+                ).where(
+                    col(ConversationV3.conversation_id) == cid,
+                    col(ConversationV3.plugin_id).is_(None),
+                )
             )
         ).one_or_none()
         if loaded is None:
@@ -533,13 +606,14 @@ class ConversationEventRepository:
         return record, snapshot
 
     async def read(
-        self, cid: str, *, include_history: bool = True
+        self, cid: str, *, include_history: bool = True, plugin_id: str | None = None
     ) -> ConversationSnapshot | None:
         """Read a conversation and its derived revision from one database view.
 
         Args:
             cid: Public conversation identity.
             include_history: Whether to load message bodies.
+            plugin_id: Required owner for plugin history. Omit for chat history.
 
         Returns:
             Detached metadata and revision, with context when requested, or None.
@@ -547,7 +621,8 @@ class ConversationEventRepository:
         row = (
             await self._session.execute(
                 select(ConversationV3, *conversation_revision_columns()).where(
-                    ConversationV3.conversation_id == cid
+                    ConversationV3.conversation_id == cid,
+                    col(ConversationV3.plugin_id) == plugin_id,
                 )
             )
         ).one_or_none()
@@ -584,6 +659,9 @@ class ConversationEventRepository:
 
         Returns:
             Legacy-compatible fields and their observed revisions.
+
+        Raises:
+            ValueError: A plugin conversation cannot be projected as a chat.
         """
         if not conversations:
             return []
@@ -622,26 +700,30 @@ class ConversationEventRepository:
             owner: (usage, ConversationRevision(head, leaf))
             for owner, usage, head, leaf in usage_rows
         }
-        return [
-            ConversationRead(
-                inner_conversation_id=conv.id,
-                conversation_id=conv.conversation_id,
-                platform_id=conv.platform_id,
-                user_id=conv.umo,
-                title=conv.title,
-                persona_id=conv.persona_id,
-                created_at=conv.created_at,
-                updated_at=conv.updated_at,
-                token_usage=usage_by_id[conv.id][0],
-                revision=usage_by_id[conv.id][1],
-                content=(
-                    await self.project(conv, revision=usage_by_id[conv.id][1])
-                ).messages
-                if include_history
-                else None,
+        results = []
+        for conv in conversations:
+            if conv.platform_id is None or conv.umo is None:
+                raise ValueError("A plugin conversation has no chat origin")
+            results.append(
+                ConversationRead(
+                    inner_conversation_id=conv.id,
+                    conversation_id=conv.conversation_id,
+                    platform_id=conv.platform_id,
+                    user_id=conv.umo,
+                    title=conv.title,
+                    persona_id=conv.persona_id,
+                    created_at=conv.created_at,
+                    updated_at=conv.updated_at,
+                    token_usage=usage_by_id[conv.id][0],
+                    revision=usage_by_id[conv.id][1],
+                    content=(
+                        await self.project(conv, revision=usage_by_id[conv.id][1])
+                    ).messages
+                    if include_history
+                    else None,
+                )
             )
-            for conv in conversations
-        ]
+        return results
 
     async def _validate_turn_finish(
         self,
@@ -753,9 +835,11 @@ class ConversationEventRepository:
         cid: str,
         batch: EventBatch,
         *,
+        plugin_id: str | None = None,
         expected_head: int | NotGiven = NOT_GIVEN,
         expected_leaf: str | None | NotGiven = NOT_GIVEN,
         history: list[dict] | None = None,
+        system_sections: tuple[PromptSection, ...] | None = None,
         reason: str = "legacy_replace",
         origin: str = "unknown",
         link_display: bool = True,
@@ -765,9 +849,11 @@ class ConversationEventRepository:
         Args:
             cid: Public conversation identity.
             batch: JSON-normalized events and their serialized sizes.
+            plugin_id: Required owner for plugin history. Omit for chat history.
             expected_head: Optional optimistic concurrency revision.
             expected_leaf: Optional expected linear context position.
             history: Optional complete legacy working history to reconcile.
+            system_sections: Named instructions committed with a complete history.
             reason: Reason for a non-append history change.
             origin: Host-attributed source of a legacy context replacement.
             link_display: Maintain display links in the transaction. Hosts without
@@ -836,6 +922,8 @@ class ConversationEventRepository:
                 )
                 existing_by_id = {event.event_id: event for event in stored_events}
 
+        if conv.plugin_id != plugin_id:
+            raise ValueError("Conversation not found")
         if conv.id is None:
             raise RuntimeError("Persisted conversation has no ID")
         existing = batch.match_existing(conv.id, existing_by_id)
@@ -882,6 +970,18 @@ class ConversationEventRepository:
             _, history_drafts = reconcile_history(
                 snapshot.entries, history, reason=reason, origin=origin
             )
+            if system_sections is not None:
+                # A delegated turn commits once. Snapshot its instructions after
+                # any rebase, which supersedes the previous prompt.
+                prompt = snapshot.prompt
+                if history_drafts and history_drafts[0]["type"] == "context.rebased":
+                    drafts.append(EventDraft.from_mapping(history_drafts.pop(0)))
+                    prompt = PromptHistory()
+                if change := prompt.change(system_sections, offset=0):
+                    kind, payload = change
+                    drafts.append(
+                        EventDraft.from_mapping({"type": kind, "payload": payload})
+                    )
             drafts.extend(EventDraft.from_mapping(draft) for draft in history_drafts)
         committed = []
         # Validate against earlier batch events without flushing each row.
@@ -947,6 +1047,7 @@ class ConversationEventRepository:
         self,
         cid: str,
         *,
+        plugin_id: str | None = None,
         after_seq: int = 0,
         before_seq: int | None = None,
         event_type: str | None = None,
@@ -958,6 +1059,7 @@ class ConversationEventRepository:
 
         Args:
             cid: Public conversation identity.
+            plugin_id: Required owner for plugin history. Omit for chat history.
             after_seq: Exclusive lower cursor.
             before_seq: Optional exclusive upper cursor.
             event_type: Optional exact event type.
@@ -970,6 +1072,52 @@ class ConversationEventRepository:
         """
         if not 1 <= limit <= 1000 or max_bytes <= 0:
             raise ValueError("Invalid event page budget")
+        result, size = [], 0
+        rows = self.iter_events(
+            cid,
+            plugin_id=plugin_id,
+            after_seq=after_seq,
+            before_seq=before_seq,
+            event_type=event_type,
+            descending=descending,
+            limit=limit,
+        )
+        async with aclosing(rows):
+            async for event in rows:
+                weight = len(json.dumps(event.payload, ensure_ascii=False).encode())
+                if result and size + weight > max_bytes:
+                    break
+                result.append(ConversationEvent(**deepcopy(event.model_dump())))
+                size += weight
+        return result
+
+    async def iter_events(
+        self,
+        cid: str,
+        *,
+        plugin_id: str | None = None,
+        main_umo: str | None = None,
+        after_seq: int = 0,
+        before_seq: int | None = None,
+        event_type: str | None = None,
+        descending: bool = False,
+        limit: int | None = None,
+    ) -> AsyncGenerator[ConversationEvent, None]:
+        """Stream an indexed range so callers can count only visible events.
+
+        Args:
+            cid: Public conversation ID.
+            plugin_id: Owner of an independent plugin agent, if applicable.
+            main_umo: Restrict the read to this session's main conversations.
+            after_seq: Exclusive lower bound.
+            before_seq: Exclusive upper bound.
+            event_type: Exact stored event type, or all types.
+            descending: Read backwards from the upper bound.
+            limit: Optional maximum number of raw rows.
+
+        Yields:
+            Raw rows for internal use. Close the iterator on early exit.
+        """
         query = (
             select(ConversationEvent)
             .join(
@@ -978,9 +1126,14 @@ class ConversationEventRepository:
             )
             .where(
                 ConversationV3.conversation_id == cid,
+                col(ConversationV3.plugin_id) == plugin_id,
                 ConversationEvent.seq > after_seq,
             )
         )
+        if main_umo is not None:
+            query = query.where(
+                ConversationV3.umo == main_umo, main_conversation_filter()
+            )
         if before_seq is not None:
             query = query.where(ConversationEvent.seq < before_seq)
         if event_type is not None:
@@ -990,20 +1143,14 @@ class ConversationEventRepository:
             if descending
             else col(ConversationEvent.seq).asc()
         ).limit(limit)
-        result, size = [], 0
         stream = await self._session.stream_scalars(
             query.execution_options(yield_per=1)
         )
         try:
             async for event in stream:
-                weight = len(json.dumps(event.payload, ensure_ascii=False).encode())
-                if result and size + weight > max_bytes:
-                    break
-                result.append(ConversationEvent(**deepcopy(event.model_dump())))
-                size += weight
+                yield event
         finally:
             await stream.close()
-        return result
 
     async def read_request_context(self, cid: str, request_id: str) -> dict | None:
         """Restore the provider-facing context captured for a request attempt.
@@ -1029,6 +1176,7 @@ class ConversationEventRepository:
                 )
                 .where(
                     ConversationV3.conversation_id == cid,
+                    col(ConversationV3.plugin_id).is_(None),
                     ConversationEvent.event_id == request_id,
                     ConversationEvent.type == "request.started",
                 )
@@ -1080,7 +1228,8 @@ class ConversationEventRepository:
         conv, head_seq, leaf_event_id = (
             await self._session.execute(
                 select(ConversationV3, *conversation_revision_columns()).where(
-                    ConversationV3.conversation_id == cid
+                    ConversationV3.conversation_id == cid,
+                    col(ConversationV3.plugin_id).is_(None),
                 )
             )
         ).one()
@@ -1106,7 +1255,7 @@ class ConversationEventRepository:
                     "reason": "snapshot",
                     "origin": "user",
                     "source_event_id": source,
-                    "messages": saved.entries,
+                    **saved.branch_payload(),
                 },
             )
             self._session.add(baseline)
@@ -1143,7 +1292,8 @@ class ConversationEventRepository:
         conv, head_seq, leaf_event_id = (
             await self._session.execute(
                 select(ConversationV3, *conversation_revision_columns()).where(
-                    ConversationV3.conversation_id == cid
+                    ConversationV3.conversation_id == cid,
+                    col(ConversationV3.plugin_id).is_(None),
                 )
             )
         ).one()
@@ -1198,7 +1348,7 @@ class ConversationEventRepository:
                     "reason": "snapshot",
                     "origin": "user",
                     "source_event_id": source_id,
-                    "messages": saved.entries,
+                    **saved.branch_payload(),
                 },
             )
             self._session.add(baseline)
@@ -1240,6 +1390,8 @@ class ConversationEventRepository:
         Returns:
             Whether at least one matching row remains.
         """
+        if umo is None:
+            raise ValueError("A UMO is required")
         query = select(ConversationV3.id).where(ConversationV3.umo == umo).limit(1)
         if cid is not None:
             query = query.where(col(ConversationV3.conversation_id) == cid)
@@ -1257,7 +1409,9 @@ class ConversationEventRepository:
         """
         if cid is None and umo is None:
             raise ValueError("A conversation ID or owner is required")
-        criteria = []
+        criteria: list[SQLColumnExpression[bool]] = [
+            col(ConversationV3.plugin_id).is_(None)
+        ]
         if cid is not None:
             criteria.append(col(ConversationV3.conversation_id) == cid)
         if umo is not None:

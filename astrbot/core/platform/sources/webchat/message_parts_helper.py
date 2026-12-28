@@ -30,6 +30,8 @@ from astrbot.core.platform.button_interaction import (
     decode_button_callback_async,
     encode_button_callback_async,
 )
+from astrbot.core.star.runtime.in_process import local_views_root
+from astrbot.core.star.star import PluginRuntimeKind
 from astrbot.core.utils.datetime_utils import generate_timestamp_id
 from astrbot.core.utils.media_utils import MediaResolver
 
@@ -70,19 +72,26 @@ def resolve_view(
         target: Dashboard host to validate, or None for interactive messages.
 
     Returns:
-        The plugin, its declaration, and the resolved HTML path.
+        The plugin, its declaration, and the resolved HTML path for local views.
+        Runner-hosted views have no local HTML path.
 
     Raises:
         ViewError: If the view or its HTML entry is unavailable.
     """
     plugin, spec = resolve_view_spec(module, name, version, target=target)
+    if plugin.runtime_kind is PluginRuntimeKind.SDK:
+        return plugin, spec, None
     if plugin.module is None or not plugin.module.__file__:
         raise ViewError("VIEW_UNAVAILABLE", "The view's module is unavailable.")
-    root = Path(plugin.module.__file__).resolve().parent
-    entry = (root / spec.entry).resolve()
-    if spec.target == "plugin_page" and not entry.is_file():
-        entry = (root / "pages" / spec.name / "index.html").resolve()
-    if not entry.is_relative_to(root) or not entry.is_file():
+    try:
+        root = local_views_root(Path(plugin.module.__file__).resolve().parent)
+        page = root / spec.name
+        entry = (page / "index.html").resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ViewError(
+            "VIEW_UNAVAILABLE", "The view or its version is unavailable."
+        ) from exc
+    if not entry.is_relative_to(page) or not entry.is_file():
         raise ViewError("VIEW_UNAVAILABLE", "The view or its version is unavailable.")
     return plugin, spec, entry
 

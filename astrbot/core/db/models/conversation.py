@@ -80,12 +80,18 @@ class ConversationV3(TableNameMixin, TimestampMixin, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     conversation_id: str = Field(default_factory=lambda: str(uuid.uuid4()), unique=True)
-    platform_id: str
-    umo: str = Field(index=True)
+    platform_id: str | None = None
+    umo: str | None = Field(default=None, index=True)
+    plugin_id: str | None = None
     title: str | None = None
     persona_id: str | None = None
 
     __table_args__ = (
+        CheckConstraint(
+            "(plugin_id IS NULL AND umo IS NOT NULL AND platform_id IS NOT NULL)"
+            " OR (plugin_id IS NOT NULL AND plugin_id <> '' AND umo IS NULL AND platform_id IS NULL)",
+            name="ck_conversation_owner",
+        ),
         Index("ix_conversations_v3_created_id", "created_at", "id"),
         Index(
             "ix_conversations_v3_platform_created_id", "platform_id", "created_at", "id"

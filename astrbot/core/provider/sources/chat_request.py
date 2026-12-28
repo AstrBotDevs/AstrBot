@@ -8,6 +8,7 @@ from contextlib import (
     aclosing,
     asynccontextmanager,
 )
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from inspect import isawaitable
@@ -24,6 +25,19 @@ from .request_retry import retry_provider_request_context
 
 if TYPE_CHECKING:
     from astrbot.core.provider.provider import Provider
+
+
+@dataclass(frozen=True, slots=True)
+class ChatOrigin:
+    """Attribution for a model call without access to the originating event."""
+
+    umo: str
+    conversation_id: str
+
+
+current_chat_origin: ContextVar[ChatOrigin | None] = ContextVar(
+    "current_chat_origin", default=None
+)
 
 
 @dataclass
@@ -67,10 +81,15 @@ async def chat_request[T](
         The SDK response and its record for the adapter to fill from usage metadata.
     """
     event = current_message_event.get()
-    umo = getattr(event, "unified_msg_origin", None)
-    conversation_id = conversation_id or getattr(
-        getattr(event, "agent_session", None), "session_id", None
-    )
+    origin = current_chat_origin.get()
+    if event is None and origin is not None:
+        umo = origin.umo
+        conversation_id = conversation_id or origin.conversation_id
+    else:
+        umo = getattr(event, "unified_msg_origin", None)
+        conversation_id = conversation_id or getattr(
+            getattr(event, "agent_session", None), "session_id", None
+        )
     provider_id = provider.provider_config.get("id") or "default"
     plugin_id = current_plugin_id.get()
     if max_attempts is None:

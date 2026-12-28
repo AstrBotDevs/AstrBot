@@ -5,8 +5,13 @@ import json
 from collections import Counter, defaultdict, deque
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
+from astrbot.core.agent.prompt_history import (
+    PROMPT_TYPES,
+    PromptHistory,
+    decode_sections,
+)
 from astrbot.core.db.models import (
     ConversationEvent,
     ConversationRevision,
@@ -15,12 +20,16 @@ from astrbot.core.db.models import (
 from astrbot.core.utils.event_id import new_event_id
 
 CONTEXT_TYPES = {"message.appended", "context.rebased"}
-EVENT_TYPES = CONTEXT_TYPES | {
-    "conversation.created",
-    "conversation.updated",
-    "turn.started",
-    "turn.finished",
-}
+EVENT_TYPES = (
+    CONTEXT_TYPES
+    | PROMPT_TYPES
+    | {
+        "conversation.created",
+        "conversation.updated",
+        "turn.started",
+        "turn.finished",
+    }
+)
 REBASE_REASONS = {"compaction", "reset", "legacy_replace", "migration", "snapshot"}
 
 
@@ -32,7 +41,7 @@ class ConversationConflictError(RuntimeError):
     """The conversation changed after a caller read its revision."""
 
 
-def same_conversation_owner(source: str, target: str) -> bool:
+def same_conversation_owner(source: str | None, target: str | None) -> bool:
     """Check session ownership for cross-conversation ancestry.
 
     Args:
@@ -42,6 +51,8 @@ def same_conversation_owner(source: str, target: str) -> bool:
     Returns:
         Whether the UMOs match or identify WebChat sessions of the same creator.
     """
+    if source is None or target is None:
+        return False
     if source == target:
         return True
     left, right = source.split(":", 2), target.split(":", 2)
@@ -253,6 +264,18 @@ class ConversationSnapshot:
     entries: list[dict] = field(default_factory=list)
     replay_count: int = 0
     context_seq: int = 0
+    prompt: PromptHistory = field(default_factory=PromptHistory, repr=False)
+
+    def branch_payload(self) -> dict:
+        """Copy a historical branch without carrying references to its former parent.
+
+        Returns:
+            Independent messages and any named instructions at the selected leaf.
+        """
+        payload = {"messages": self.entries}
+        if self.prompt.sections:
+            payload["prompt_sections"] = [asdict(s) for s in self.prompt.sections]
+        return payload
 
     @property
     def messages(self) -> list[dict]:
@@ -333,7 +356,15 @@ class EventDraft:
             raise ValueError(
                 "Use a complete rebase to continue from historical context"
             )
-        if kind == "message.appended":
+        if kind in PROMPT_TYPES:
+            sections = decode_sections(payload)
+            if kind == "system_prompt.updated":
+                offset = payload.get("offset")
+                if not sections or type(offset) is not int or offset <= 0:
+                    raise ValueError(
+                        "A prompt update requires an input boundary and sections"
+                    )
+        elif kind == "message.appended":
             self._validate_message(payload)
         elif kind == "context.rebased":
             self._validate_rebase(payload)
@@ -381,6 +412,8 @@ class EventDraft:
 
     @staticmethod
     def _validate_rebase(payload: dict) -> None:
+        if "prompt_sections" in payload:
+            raise ValueError("Only a branch snapshot can inherit system instructions")
         if payload.get("origin", "unknown") not in {
             "user",
             "plugin",

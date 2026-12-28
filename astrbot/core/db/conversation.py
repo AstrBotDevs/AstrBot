@@ -1,11 +1,13 @@
 """Standalone conversation operations for writers, migrations and plugins."""
 
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
 from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from astrbot.core.agent.prompt import PromptSection
 from astrbot.core.db.conversation_context import (
     CONTEXT_TYPES,
     EVENT_TYPES,
@@ -70,8 +72,9 @@ class ConversationStore:
     async def create(
         self,
         *,
-        umo: str,
-        platform_id: str,
+        umo: str | None = None,
+        platform_id: str | None = None,
+        plugin_id: str | None = None,
         content: list[dict] | None = None,
         title: str | None = None,
         persona_id: str | None = None,
@@ -85,6 +88,7 @@ class ConversationStore:
             return await uow.conversation_events.create(
                 umo=umo,
                 platform_id=platform_id,
+                plugin_id=plugin_id,
                 content=content,
                 title=title,
                 persona_id=persona_id,
@@ -123,10 +127,24 @@ class ConversationStore:
         async with self.db.read(consistent_read=True) as uow:
             return await uow.conversation_events.restore_context(conversation, leaf)
 
-    async def get_metadata(self, cid: str) -> ConversationV3 | None:
-        """Read identity and ownership without loading message bodies."""
+    async def get_metadata(
+        self, cid: str, *, main_only: bool = False, plugin_id: str | None = None
+    ) -> ConversationV3 | None:
+        """Read identity and ownership without loading message bodies.
+
+        Args:
+            cid: Public conversation identity.
+            main_only: Exclude private worker conversations even before startup
+                has restored the in-memory delegation registry.
+            plugin_id: Required owner for plugin history. Omit for chat history.
+
+        Returns:
+            Detached metadata, or None when the conversation is absent or excluded.
+        """
         async with self.db.read() as uow:
-            return await uow.conversation_events.get_metadata(cid)
+            return await uow.conversation_events.get_metadata(
+                cid, main_only=main_only, plugin_id=plugin_id
+            )
 
     async def read_for_execution(
         self, cid: str
@@ -136,12 +154,12 @@ class ConversationStore:
             return await uow.conversation_events.read_for_execution(cid)
 
     async def read(
-        self, cid: str, *, include_history: bool = True
+        self, cid: str, *, include_history: bool = True, plugin_id: str | None = None
     ) -> ConversationSnapshot | None:
         """Read a conversation and its derived revision from one database view."""
         async with self.db.read(consistent_read=True) as uow:
             return await uow.conversation_events.read(
-                cid, include_history=include_history
+                cid, include_history=include_history, plugin_id=plugin_id
             )
 
     async def read_result(
@@ -168,9 +186,11 @@ class ConversationStore:
         cid: str,
         drafts: list[dict],
         *,
+        plugin_id: str | None = None,
         expected_head: int | NotGiven = NOT_GIVEN,
         expected_leaf: str | None | NotGiven = NOT_GIVEN,
         history: list[dict] | None = None,
+        system_sections: tuple[PromptSection, ...] | None = None,
         reason: str = "legacy_replace",
         origin: str = "unknown",
         link_display: bool = True,
@@ -181,9 +201,11 @@ class ConversationStore:
             return await uow.conversation_events.append(
                 cid,
                 batch,
+                plugin_id=plugin_id,
                 expected_head=expected_head,
                 expected_leaf=expected_leaf,
                 history=history,
+                system_sections=system_sections,
                 reason=reason,
                 origin=origin,
                 link_display=link_display,
@@ -193,6 +215,7 @@ class ConversationStore:
         self,
         cid: str,
         *,
+        plugin_id: str | None = None,
         after_seq: int = 0,
         before_seq: int | None = None,
         event_type: str | None = None,
@@ -204,6 +227,7 @@ class ConversationStore:
         async with self.db.read() as uow:
             return await uow.conversation_events.events(
                 cid,
+                plugin_id=plugin_id,
                 after_seq=after_seq,
                 before_seq=before_seq,
                 event_type=event_type,
@@ -211,6 +235,48 @@ class ConversationStore:
                 max_bytes=max_bytes,
                 descending=descending,
             )
+
+    async def iter_events(
+        self,
+        cid: str,
+        *,
+        plugin_id: str | None = None,
+        main_umo: str | None = None,
+        after_seq: int = 0,
+        before_seq: int | None = None,
+        event_type: str | None = None,
+        descending: bool = False,
+        limit: int | None = None,
+    ) -> AsyncGenerator[ConversationEvent, None]:
+        """Stream an indexed range so callers can count only visible events.
+
+        Args:
+            cid: Public conversation ID.
+            plugin_id: Owner of an independent plugin agent, if applicable.
+            main_umo: Restrict the read to this session's main conversations.
+            after_seq: Exclusive lower bound.
+            before_seq: Exclusive upper bound.
+            event_type: Exact stored event type, or all types.
+            descending: Read backwards from the upper bound.
+            limit: Optional maximum number of raw rows.
+
+        Yields:
+            Raw rows for internal use. Close the iterator on early exit.
+        """
+        async with self.db.read() as uow:
+            rows = uow.conversation_events.iter_events(
+                cid,
+                plugin_id=plugin_id,
+                main_umo=main_umo,
+                after_seq=after_seq,
+                before_seq=before_seq,
+                event_type=event_type,
+                descending=descending,
+                limit=limit,
+            )
+            async with aclosing(rows):
+                async for event in rows:
+                    yield event
 
     async def read_request_context(self, cid: str, request_id: str) -> dict | None:
         """Restore the provider-facing context captured for a request attempt."""
