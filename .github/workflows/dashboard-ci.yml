@@ -94,10 +94,11 @@ jobs:
         working-directory: dashboard
         run: pnpm run i18n:check
 
-      - name: Install and Build
+      - name: Install, Test and Build
         working-directory: dashboard
         run: |
           pnpm install --frozen-lockfile
+          pnpm test
           pnpm run build
 
       - name: Inject Commit SHA

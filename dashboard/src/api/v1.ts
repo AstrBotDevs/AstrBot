@@ -61,7 +61,7 @@ import {
   type UpdateAccountRequest,
   type UpdateRequest,
 } from './generated/openapi-v1';
-import { apiV1Client, fetchWithAuth, httpClient } from './http';
+import { fetchWithAuth, httpClient } from './http';
 
 openApiV1Client.setConfig({
   axios: httpClient,
@@ -339,15 +339,6 @@ function providerTypeToCapabilities(providerType: string): ProviderCapability[] 
     .map((item) => item.trim())
     .filter(Boolean)
     .map((item) => PROVIDER_TYPE_TO_CAPABILITY[item] || (item as ProviderCapability));
-}
-
-function pluginExtensionPath(pluginPath: string): string {
-  return pluginPath
-    .replace(/^\/+/, '')
-    .split('/')
-    .filter(Boolean)
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
 }
 
 export const configProfileApi = {
@@ -1460,46 +1451,6 @@ export const pluginApi = {
   },
 };
 
-export const pluginExtensionApi = {
-  get<T = any>(pluginPath: string, config?: AxiosRequestConfig) {
-    return apiV1Client.get<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      config,
-    );
-  },
-  post<T = any>(
-    pluginPath: string,
-    data?: unknown,
-    config?: AxiosRequestConfig,
-  ) {
-    return apiV1Client.post<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      data,
-      config,
-    );
-  },
-  put<T = any>(pluginPath: string, data?: unknown, config?: AxiosRequestConfig) {
-    return apiV1Client.put<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      data,
-      config,
-    );
-  },
-  patch<T = any>(pluginPath: string, data?: unknown, config?: AxiosRequestConfig) {
-    return apiV1Client.patch<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      data,
-      config,
-    );
-  },
-  delete<T = any>(pluginPath: string, config?: AxiosRequestConfig) {
-    return apiV1Client.delete<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      config,
-    );
-  },
-};
-
 export const knowledgeApi = {
   list(params?: { page?: number; page_size?: number; refresh_stats?: boolean }) {
     return typed<any>(openApiV1.listKnowledgeBases({ query: params }));
@@ -1551,9 +1502,14 @@ export const knowledgeApi = {
       }),
     );
   },
+  tasks(kbId: string) {
+    return typed<any>(
+      openApiV1.listKnowledgeTasks({ path: { kb_id: kbId }, timeout: 15000 }),
+    );
+  },
   task(taskId: string) {
     return typed<any>(
-      openApiV1.getKnowledgeTask({ path: { task_id: taskId } }),
+      openApiV1.getKnowledgeTask({ path: { task_id: taskId }, timeout: 15000 }),
     );
   },
   document(kbId: string, documentId: string) {

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
+import astrbot.core.provider.sources.request_retry as request_retry
 from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.core.provider.decision import DecisionService
 from astrbot.core.provider.entities import (
@@ -655,7 +656,10 @@ async def test_does_not_retry_by_default_and_test_never_retries():
 
 
 @pytest.mark.asyncio
-async def test_retries_retryable_errors_then_succeeds():
+async def test_retries_retryable_errors_then_succeeds(monkeypatch):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+
     attempts = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -902,12 +906,11 @@ async def test_provider_manager_loads_and_selects_openai_decision(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_provider_manager_create_update_reload_and_connection_test(monkeypatch):
+async def test_provider_manager_create_update_reload_and_connection_test():
     class SavedConfig(dict):
         save_config = MagicMock()
 
     saved = SavedConfig(provider=[], provider_sources=[], provider_settings={})
-    monkeypatch.setattr("astrbot.core.provider.manager.astrbot_config", saved)
     manager = _manager()
     manager.acm.default_conf = saved
     template = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"][
@@ -928,6 +931,7 @@ async def test_provider_manager_create_update_reload_and_connection_test(monkeyp
         assert created.client.is_closed
         assert reloaded is not created
         assert reloaded.model == "gpt-6-luna-next"
+        assert manager.providers_config == saved["provider"]
         assert reloaded.total_timeout == 3
         assert reloaded.client.headers["Authorization"] == "Bearer sk-b"
         assert manager.curr_decision_provider_inst is reloaded
@@ -1035,7 +1039,12 @@ async def test_invalid_response_does_not_expose_content(body, caplog):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["status", "network", "timeout", "json"])
-async def test_failure_logs_omit_urls_and_exception_content(failure, caplog):
+async def test_failure_logs_omit_urls_and_exception_content(
+    failure, caplog, monkeypatch
+):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+
     caplog.set_level(logging.WARNING, logger="astrbot")
     secret = "sensitive-credential"
 

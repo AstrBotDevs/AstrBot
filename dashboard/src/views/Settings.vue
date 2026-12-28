@@ -1759,8 +1759,20 @@ onUnmounted(() => {
     }
 
     .settings-nav__item {
+        /* Let the chips wrap by their content width instead of one full-width row each. */
+        flex: 0 0 auto;
+        width: auto;
+        white-space: nowrap;
         border: 1px solid var(--settings-border);
         background: rgb(var(--v-theme-surface));
+    }
+
+    .settings-nav__item--divider {
+        margin-top: 0;
+    }
+
+    .settings-nav__item--divider::after {
+        display: none;
     }
 
     .settings-item,

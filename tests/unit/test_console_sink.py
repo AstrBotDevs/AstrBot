@@ -423,12 +423,22 @@ def test_blocked_console_preserves_file_and_dashboard_logs(tmp_path):
         import asyncio
         import io
         import json
+        import logging
         import sys
         import threading
         import time
         from pathlib import Path
-        from astrbot.core.log import LogBroker, LogManager, _loguru
+
+        root = logging.getLogger()
+        original = (root.level, root.handlers.copy())
+        from astrbot.core import logger as log
+        from astrbot.core.log import LogManager, _loguru
         from astrbot.core.utils.console_sink import BoundedConsoleSink
+
+        plugin_log = LogManager.get_plugin_logger("console-regression")
+        assert log is logging.getLogger("astrbot")
+        assert (root.level, root.handlers) == original
+        assert LogManager.get_console_status() is None
 
         entered = threading.Event()
         release = threading.Event()
@@ -439,22 +449,15 @@ def test_blocked_console_preserves_file_and_dashboard_logs(tmp_path):
                 return super().write(text)
 
         async def main():
-            _loguru.remove()
-            LogManager._console_output.close()
-            LogManager._configured = False
-            LogManager._console_sink_id = None
             stream = BlockedStream()
             LogManager._console_output = BoundedConsoleSink(stream, capacity=2)
-            log = LogManager.GetLogger('console-regression')
-            broker = LogBroker()
-            LogManager.set_queue_handler(log, broker)
             config = {'log_level': 'INFO', 'log_file': {'enable': True, 'path': sys.argv[1]}}
-            LogManager.configure_logger(log, config)
+            broker = LogManager.initialize(config)
             failsafe = threading.Timer(3, release.set)
             failsafe.daemon = True
             failsafe.start()
             try:
-                log.info('initial record')
+                plugin_log.info('initial record')
                 assert await asyncio.to_thread(entered.wait, 1)
                 started = time.monotonic()
                 LogManager.configure_logger(log, config)

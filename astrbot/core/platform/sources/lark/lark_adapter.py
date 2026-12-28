@@ -30,16 +30,17 @@ from astrbot.api.platform import (
     Platform,
     PlatformMetadata,
 )
-from astrbot.core import sp
 from astrbot.core.platform.astr_message_event import MessageSesion
 from astrbot.core.platform.button_interaction import decode_button_callback_async
+from astrbot.core.storage import sp
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.media_utils import MediaResolver
+from astrbot.core.utils.session_lock import SessionLockManager
 from astrbot.core.utils.webhook_utils import log_webhook_info
 
 from ...register import register_platform_adapter
 from .bot_info import request_lark_bot_info
-from .lark_event import LarkMessageEvent, LarkSendLocks
+from .lark_event import LarkMessageEvent
 from .lark_group_info import get_lark_group
 from .server import LarkWebhookServer
 
@@ -262,6 +263,9 @@ class LarkPlatformAdapter(Platform):
                     open_id = str(mention_id)
 
             mention_name = str(getattr(mention, "name", "") or "")
+            if key == "@_all":
+                at_map[key] = Comp.AtAll()
+                continue
             at_map[key] = Comp.At(qq=open_id, name=mention_name)
 
         return at_map
@@ -278,7 +282,7 @@ class LarkPlatformAdapter(Platform):
 
         if message_type == "text":
             message_str_raw = str(content.get("text", ""))
-            at_pattern = r"(@_user_\d+)"
+            at_pattern = r"(@_user_\d+|@_all(?![A-Za-z0-9_]))"
             parts = re.split(at_pattern, message_str_raw)
             for part in parts:
                 segment = part.strip()
@@ -286,6 +290,8 @@ class LarkPlatformAdapter(Platform):
                     continue
                 if segment in at_map:
                     components.append(at_map[segment])
+                elif segment == "@_all":
+                    components.append(Comp.AtAll())
                 else:
                     components.append(Comp.Plain(segment))
             return components
@@ -307,6 +313,8 @@ class LarkPlatformAdapter(Platform):
                     user_key = str(comp.get("user_id", ""))
                     if user_key in at_map:
                         components.append(at_map[user_key])
+                    elif user_key in ("@_all", "all"):
+                        components.append(Comp.AtAll())
                 elif tag == "text":
                     text = str(comp.get("text", ""))
                     if text:
@@ -557,8 +565,8 @@ class LarkPlatformAdapter(Platform):
         return False
 
     @cached_property
-    def _send_locks(self) -> LarkSendLocks:
-        return LarkSendLocks()
+    def _send_locks(self) -> SessionLockManager:
+        return SessionLockManager()
 
     async def send_by_session(
         self,
@@ -573,7 +581,7 @@ class LarkPlatformAdapter(Platform):
         else:
             id_type = "open_id"
 
-        async with self._send_locks.for_destination(id_type, receive_id):
+        async with self._send_locks.acquire_lock(f"{id_type}:{receive_id}"):
             fallback_chat_id = None
             if id_type == "open_id":
                 try:
@@ -643,6 +651,9 @@ class LarkPlatformAdapter(Platform):
 
         if message.mentions:
             for m in message.mentions:
+                if m.key == "@_all":
+                    at_list[m.key] = Comp.AtAll()
+                    continue
                 if m.id is None:
                     continue
                 # 飞书 open_id 可能是 None，这里做个防护
@@ -934,7 +945,9 @@ class LarkPlatformAdapter(Platform):
 
             webhook_uuid = self.config.get("webhook_uuid")
             if webhook_uuid:
-                log_webhook_info(f"{self.meta().id}(飞书 Webhook)", webhook_uuid)
+                log_webhook_info(
+                    f"{self.meta().id}(飞书 Webhook)", webhook_uuid, self.webhook_config
+                )
             else:
                 logger.warning("[Lark] Webhook 模式已启用，但未配置 webhook_uuid")
         else:
