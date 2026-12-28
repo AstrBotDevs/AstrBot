@@ -17,6 +17,7 @@ from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.conversation_mgr import ConversationManager
 from astrbot.core.db import BaseDatabase
+from astrbot.core.i18n import get_config_locale
 from astrbot.core.knowledge_base.kb_mgr import KnowledgeBaseManager
 from astrbot.core.llm_error_messages import LLM_ERROR_MESSAGES
 from astrbot.core.message.message_event_result import MessageChain
@@ -47,10 +48,14 @@ from astrbot.core.star.filter.platform_adapter_type import (
     PlatformAdapterType,
 )
 from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
+from astrbot.core.utils.media_utils import model_image_max_size
+from astrbot.core.utils.plugin_kv_store import PluginStorage
+from astrbot.core.utils.plugin_scope import current_plugin_id
 
 from ..exceptions import ProviderNotFoundError
 from .filter.command import CommandFilter
 from .filter.regex import RegexFilter
+from .plugin_service import PluginServiceRegistry
 from .star import StarMetadata, star_map, star_registry
 from .star_handler import EventType, StarHandlerMetadata, star_handlers_registry
 
@@ -168,8 +173,10 @@ class Context:
         """模型提供商管理器"""
         self.platform_manager = platform_manager
         """平台适配器管理器"""
-        self.conversation_manager = conversation_manager
-        """会话管理器"""
+        self.conversations = conversation_manager
+        """Conversation operations available to plugins."""
+        self.conversation_manager = self.conversations
+        """Compatibility alias for plugins using the previous entry point."""
         self.message_history_manager = message_history_manager
         """平台消息历史管理器"""
         self.persona_manager = persona_manager
@@ -180,12 +187,26 @@ class Context:
         """知识库管理器"""
         self.cron_manager = cron_manager
         """Cron job manager, initialized by core lifecycle."""
+        self.service = PluginServiceRegistry()
+        """Cross-plugin services registered for this AstrBot instance."""
         self.decision = DecisionService(provider_manager)
         """Decision service backed by the configured decision provider."""
         self.agent = AgentService(
             self, agent_runtimes if agent_runtimes is not None else {}
         )
         """Programmatic agent integration; closed by the core lifecycle."""
+
+    @property
+    def storage(self) -> PluginStorage:
+        """Get persistent key-value storage for the current plugin.
+
+        Returns:
+            A handle that stays bound to the plugin that acquired it.
+
+        Raises:
+            RuntimeError: Accessed outside a plugin scope.
+        """
+        return PluginStorage(current_plugin_id.get())
 
     async def llm_generate(
         self,
@@ -283,11 +304,6 @@ class Context:
             AstrAgentContext,
         )
         from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
-        from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
-            LOCAL_NETWORK_POLICY_NOTICE,
-            get_local_permission_policy,
-            is_local_runtime,
-        )
 
         prov = await self.provider_manager.get_provider_by_id(chat_provider_id)
         if not prov or not isinstance(prov, Provider):
@@ -329,25 +345,6 @@ class Context:
             or run_context.context.event is not event
         ):
             raise ValueError("run_context must belong to this Context and event")
-        if (
-            tools
-            and any(
-                (tool := tools.get_tool(name)) is not None and tool.active
-                for name in (
-                    "astrbot_execute_shell",
-                    "astrbot_shell_session",
-                    "astrbot_execute_python",
-                )
-            )
-            and is_local_runtime(run_context)
-        ):
-            local_policy = get_local_permission_policy(run_context)
-            if (
-                local_policy.allow_execution
-                and not local_policy.allow_network
-                and LOCAL_NETWORK_POLICY_NOTICE not in request.system_prompt
-            ):
-                request.system_prompt += f"\n{LOCAL_NETWORK_POLICY_NOTICE}\n"
         agent_runner = ToolLoopAgentRunner()
         tool_executor = FunctionToolExecutor()
 
@@ -358,6 +355,12 @@ class Context:
             for k, v in kwargs.items()
             if k not in ["stream", "agent_hooks", "agent_context", "run_context"]
         }
+        if "tool_image_max_size" not in other_kwargs:
+            agent = run_context.context
+            profile = agent.context.get_config(umo=agent.event.unified_msg_origin)
+            other_kwargs["tool_image_max_size"] = model_image_max_size(
+                profile.get("provider_settings") or {}
+            )
         if request.func_tool and request.func_tool.get_tool("astrbot_file_read_tool"):
             other_kwargs.setdefault(
                 "tool_result_overflow_dir", get_astrbot_system_tmp_path()
@@ -408,6 +411,24 @@ class Context:
     def get_all_stars(self) -> list[StarMetadata]:
         """获取当前载入的所有插件 Metadata 的列表"""
         return star_registry
+
+    async def reload_star(self, star_name: str) -> tuple[bool, str | None]:
+        """Load or reload a star by its metadata name.
+
+        Args:
+            star_name: Exact name from the star's metadata. On first load, the
+                star's directory under data/plugins must have the same name.
+
+        Returns:
+            Whether the star loaded successfully and an error message on failure.
+
+        .. versionadded:: 4.30.4
+        """
+        if not isinstance(star_name, str) or not star_name.strip():
+            return False, "A star name is required."
+        if self._star_manager is None:
+            return False, "Plugin manager is unavailable."
+        return await self._star_manager.reload(star_name, load_if_missing=True)
 
     def get_llm_tool_manager(self) -> FunctionToolManager:
         """获取 LLM Tool Manager，其用于管理注册的所有的 Function-calling tools"""
@@ -514,6 +535,10 @@ class Context:
     def get_all_embedding_providers(self) -> list[EmbeddingProvider]:
         """获取所有用于 Embedding 任务的 Provider。"""
         return self.provider_manager.embedding_provider_insts
+
+    def get_all_rerank_providers(self) -> list[RerankProvider]:
+        """Return all configured rerank providers."""
+        return self.provider_manager.rerank_provider_insts
 
     @deprecated(reason="Use get_using_provider_async() instead.")
     def get_using_provider(self, umo: str | None = None) -> Provider | None:
@@ -661,21 +686,39 @@ class Context:
         return prov
 
     def get_config(self, umo: str | None = None) -> AstrBotConfig:
-        """获取 AstrBot 的配置。
+        """Read the default profile or a session's effective configuration.
 
         Args:
-            umo: unified_message_origin 值，用于获取特定会话的配置。
+            umo: Unified message origin of the session to resolve.
 
         Returns:
-            AstrBot 配置对象。
+            The shared default profile when umo is omitted. For the active
+            message's UMO, returns its pipeline configuration snapshot; other
+            sessions resolve their current profiles and overrides normally.
 
-        Note:
-            如果不提供 umo 参数，将返回默认配置。
         """
         if not umo:
             # 使用默认配置
             return self._config
         return self.astrbot_config_mgr.get_conf(umo)
+
+    async def get_locale(self, umo: str | None = None) -> str:
+        """Resolve the bot reply language for a session.
+
+        Args:
+            umo: Unified message origin. Omit to use the active message's
+                session, or the default profile if there is no active message.
+
+        Returns:
+            ``zh-CN`` or ``en-US`` from the effective configuration, falling
+            back to ``zh-CN`` when missing or unsupported. This is independent
+            of the WebUI display language.
+        """
+        if umo is None:
+            event = current_message_event.get()
+            if event is not None and event._execution_active:
+                umo = event.unified_msg_origin
+        return get_config_locale(self.get_config(umo=umo))
 
     async def send_message(
         self,

@@ -66,6 +66,10 @@ async def test_foreign_runner_exchanges_structured_input_without_native_loop(
         {"type": "file", "path": "report.pdf"}
     ]
     assert isinstance(env.memory.inputs[1].content[0], FileInput)
+    assert all(
+        "caller" not in call.kwargs["options"]
+        for call in env.memory.open_session.await_args_list
+    )
     listing = json.loads(await ListAgentsTool().call(env.wrapper))["agents"]
     assert listing[0]["agent_id"] == agent_id
     assert listing[0]["conversation_id"] == agent.conversation_id
@@ -155,7 +159,7 @@ async def test_group_members_share_agents_but_keep_each_inputs_caller(environmen
                 plugin_tools=env.root.plugin_tools,
                 plugin_skills=env.root.plugin_skills,
                 agent_session=env.root.agent_session,
-                _runtime=env.native,
+                _subagents=env.service,
             )
         )
         await subagent.begin_main_agent(
@@ -174,17 +178,16 @@ async def test_group_members_share_agents_but_keep_each_inputs_caller(environmen
     env.memory.release.set()
     await asyncio.wait_for(env.service._workers[agent["agent_id"]], 2)
     assert [
-        (input.event.get_sender_id(), input.permissions.role)
-        for input in env.memory.inputs
+        (input.sender_id, input.permissions.role) for input in env.memory.inputs
     ] == [
         ("alice", AgentRole.ADMIN),
         ("bob", AgentRole.MEMBER),
         ("carol", AgentRole.ADMIN),
     ]
     assert all(
-        input.plugin_tools.names() == ["plugin_tool"] for input in env.memory.inputs
+        input.tools.names() == ["plugin_tool"] for input in env.memory.inputs
     )
-    assert all(input.plugin_skills == [] for input in env.memory.inputs)
+    assert all(input.skills == [] for input in env.memory.inputs)
     assert (await env.service.result(wrappers[0].context, agent["agent_id"]))[
         "result"
     ] == "carol"
@@ -277,6 +280,8 @@ async def test_runner_cannot_reuse_an_existing_agents_conversation(environment):
     agent = await env.service.spawn(
         env.root, [{"type": "plain", "text": "First"}], runtime="memory"
     )
+    await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    other = await env.memory.open_session()
     env.memory.open_session = AsyncMock(
         return_value=env.memory.handles[agent["conversation_id"]]
     )
@@ -286,6 +291,16 @@ async def test_runner_cannot_reuse_an_existing_agents_conversation(environment):
         )
     assert len(env.store.agents) == 1
 
+    env.memory.open_session.return_value = other
+    await env.service.send(
+        env.root, agent["agent_id"], [{"type": "plain", "text": "Private follow-up"}]
+    )
+    result = await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    assert result["agents"][0]["state"] == "failed"
+    assert "different session" in result["agents"][0]["error"]
+    assert not other.closed
+    assert not await other.history()
+
 
 @pytest.mark.asyncio
 async def test_shutdown_during_session_creation_never_starts_work(environment):
@@ -294,10 +309,10 @@ async def test_shutdown_during_session_creation_never_starts_work(environment):
 
     original_open = env.memory.open_session
 
-    async def create(umo, **kwargs):
+    async def create(**kwargs):
         started.set()
         await release.wait()
-        return await original_open(umo, **kwargs)
+        return await original_open(**kwargs)
 
     env.memory.open_session = create
     opening = asyncio.create_task(
@@ -313,3 +328,52 @@ async def test_shutdown_during_session_creation_never_starts_work(environment):
     assert not env.store.agents
     assert not env.service._workers
     assert all(handle._closed for handle in env.memory.handles.values())
+
+
+@pytest.mark.asyncio
+async def test_memory_session_keeps_follow_up_after_cancellation(
+    environment,
+):
+    """A headless runtime can queue, cancel, and replay turns without chat delivery."""
+    from astrbot.core.agent.runtime import AgentInput, AgentSessionRef, TurnStatus
+    from astrbot.core.agent_service import AgentService
+
+    memory = environment.memory
+    service = AgentService(context=None, runtimes={"memory": memory})
+    memory.release = asyncio.Event()
+    try:
+        session = await service.open_session(runtime="memory")
+        first = await session.run_turn(
+            AgentInput(
+                permissions=AgentPermissions(), content=[PlainInput(text="First")]
+            )
+        )
+        await asyncio.wait_for(memory.started.get(), 1)
+        next_input = AgentInput(
+            permissions=AgentPermissions(), content=[PlainInput(text="Second")]
+        )
+        assert first.steer(next_input) is None
+        second = await first.follow_up(next_input)
+        await first.cancel()
+        assert (await first.result()).status == TurnStatus.CANCELLED
+        memory.release.set()
+        result = await asyncio.wait_for(second.result(), 1)
+        assert result.text == "Second"
+
+        events = [event async for event in second.events()]
+        assert [event.type for event in events] == ["turn.started", "turn.finished"]
+        assert events[-1].session == AgentSessionRef("memory", session.id)
+        assert events[-1].payload.result == result
+        assert [event async for event in second.events()] == events
+
+        await session.close()
+        reopened = await memory.open_session(session_id=session.id)
+        assert [item["content"] for item in await reopened.history()] == [
+            "First",
+            "Second",
+        ]
+        with pytest.raises(ValueError, match="Unknown memory session"):
+            await memory.open_session(session_id="missing")
+    finally:
+        await service.close()
+        await memory.close()

@@ -1,19 +1,28 @@
 import abc
 import datetime
+import threading
 import typing as T
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import cached_property
 
 from deprecated import deprecated
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
+from astrbot.core.db.chat_usage_writer import ChatUsageWriter
 from astrbot.core.db.po import (
     ApiKey,
     Attachment,
     ChatUIProject,
     CommandConfig,
     CommandConflict,
-    ConversationV2,
+    ConversationRead,
     CronJob,
     Persona,
     PersonaFolder,
@@ -38,6 +47,23 @@ class BaseDatabase(abc.ABC):
     DATABASE_URL = ""
 
     def __init__(self) -> None:
+        from astrbot.core.db.conversation import ConversationStore
+
+        self._engine: AsyncEngine | None = None
+        self._engine_lock = threading.Lock()
+        self.conversation_store = ConversationStore(self)
+        self.chat_usage_writer = ChatUsageWriter(self)
+
+    @property
+    def engine(self) -> AsyncEngine:
+        """Create one engine on first use, after the host selects its data root."""
+        if self._engine is None:
+            with self._engine_lock:
+                if self._engine is None:
+                    self._engine = self._create_engine()
+        return self._engine
+
+    def _create_engine(self) -> AsyncEngine:
         # SQLite only supports a single writer at a time.  Without a busy
         # timeout the driver raises "database is locked" instantly when a
         # second write is attempted.  Setting timeout=30 tells SQLite to
@@ -45,13 +71,17 @@ class BaseDatabase(abc.ABC):
         # write bursts from concurrent agent/metrics/session operations.
         is_sqlite = "sqlite" in self.DATABASE_URL
         connect_args = {"timeout": 30} if is_sqlite else {}
-        self.engine = create_async_engine(
+        return create_async_engine(
             self.DATABASE_URL,
             echo=False,
             future=True,
             connect_args=connect_args,
         )
-        self.AsyncSessionLocal = async_sessionmaker(
+
+    @cached_property
+    def AsyncSessionLocal(self) -> async_sessionmaker[AsyncSession]:
+        """Bind the session factory to the same engine as schema initialization."""
+        return async_sessionmaker(
             self.engine,
             class_=AsyncSession,
             expire_on_commit=False,
@@ -61,12 +91,34 @@ class BaseDatabase(abc.ABC):
         """初始化数据库连接"""
 
     @asynccontextmanager
-    async def get_db(self) -> T.AsyncGenerator[AsyncSession, None]:
-        """Get a database session."""
+    async def get_db(
+        self, *, consistent_read: bool = False
+    ) -> T.AsyncGenerator[AsyncSession, None]:
+        """Get a session, optionally preserving a multi-query read view.
+
+        Args:
+            consistent_read: Keep metadata, baseline and events in one database
+                snapshot while concurrent writers may reclaim old payloads.
+
+        Yields:
+            A session whose uncommitted transaction is rolled back on exit.
+        """
         if not self.inited:
             await self.initialize()
             self.inited = True
         async with self.AsyncSessionLocal() as session:
+            if consistent_read:
+                await session.execute(text("BEGIN"))
+            yield session
+
+    @asynccontextmanager
+    async def write_transaction(self) -> T.AsyncGenerator[AsyncSession, None]:
+        """Open a transaction for database mutations.
+
+        Yields:
+            A native session committed on successful exit and rolled back on failure.
+        """
+        async with self.get_db() as session, session.begin():
             yield session
 
     @deprecated(version="4.0.0", reason="Use get_platform_stats instead")
@@ -110,6 +162,10 @@ class BaseDatabase(abc.ABC):
         """Get platform statistics within the specified offset in seconds and group by platform_id."""
         ...
 
+    @deprecated(
+        version="4.30.0",
+        reason="Managed Chat Providers record request usage automatically.",
+    )
     @abc.abstractmethod
     async def insert_provider_stat(
         self,
@@ -122,7 +178,7 @@ class BaseDatabase(abc.ABC):
         stats: dict | None = None,
         agent_type: str = "internal",
     ) -> ProviderStat:
-        """Insert a per-response provider stat record."""
+        """Insert a legacy provider statistic for an Agent turn."""
         ...
 
     @abc.abstractmethod
@@ -130,7 +186,7 @@ class BaseDatabase(abc.ABC):
         self,
         user_id: str | None = None,
         platform_id: str | None = None,
-    ) -> list[ConversationV2]:
+    ) -> list[ConversationRead]:
         """Get all conversations for a specific user and platform_id(optional).
 
         content is not included in the result.
@@ -138,7 +194,7 @@ class BaseDatabase(abc.ABC):
         ...
 
     @abc.abstractmethod
-    async def get_conversation_by_id(self, cid: str) -> ConversationV2:
+    async def get_conversation_by_id(self, cid: str) -> ConversationRead | None:
         """Get a specific conversation by its ID."""
         ...
 
@@ -147,7 +203,7 @@ class BaseDatabase(abc.ABC):
         self,
         page: int = 1,
         page_size: int = 20,
-    ) -> list[ConversationV2]:
+    ) -> list[ConversationRead]:
         """Get all conversations with pagination."""
         ...
 
@@ -160,7 +216,7 @@ class BaseDatabase(abc.ABC):
         search_query: str = "",
         include_history: bool = True,
         **kwargs,
-    ) -> tuple[list[ConversationV2], int]:
+    ) -> tuple[list[ConversationRead], int]:
         """Filter conversations by platform IDs and search text.
 
         Args:
@@ -193,7 +249,7 @@ class BaseDatabase(abc.ABC):
         cid: str | None = None,
         created_at: datetime.datetime | None = None,
         updated_at: datetime.datetime | None = None,
-    ) -> ConversationV2:
+    ) -> ConversationRead:
         """Create a new conversation."""
         ...
 
@@ -227,7 +283,7 @@ class BaseDatabase(abc.ABC):
         content: dict,
         sender_id: str | None = None,
         sender_name: str | None = None,
-        llm_checkpoint_id: str | None = None,
+        turn_id: str | None = None,
         max_messages: int | None = None,
     ) -> PlatformMessageHistory:
         """Insert a new platform message history record."""
@@ -238,7 +294,7 @@ class BaseDatabase(abc.ABC):
         self,
         message_id: int,
         content: dict | None = None,
-        llm_checkpoint_id: str | None = None,
+        turn_id: str | None = None,
     ) -> None:
         """Update a platform message history record."""
         ...
@@ -300,7 +356,7 @@ class BaseDatabase(abc.ABC):
         creator: str,
         parent_session_id: str,
         parent_message_id: int,
-        base_checkpoint_id: str,
+        base_event_id: str,
         selected_text: str,
     ) -> WebChatThread:
         """Create a WebChat side thread."""
@@ -447,8 +503,8 @@ class BaseDatabase(abc.ABC):
         persona_id: str,
         system_prompt: str,
         begin_dialogs: list[str] | None = None,
-        tools: list[str] | None = None,
-        skills: list[str] | None = None,
+        tools: list[str | dict] | None = None,
+        skills: list[str | dict] | None = None,
         custom_error_message: str | None = None,
         folder_id: str | None = None,
         sort_order: int = 0,
@@ -483,8 +539,8 @@ class BaseDatabase(abc.ABC):
         persona_id: str,
         system_prompt: str | None = None,
         begin_dialogs: list[str] | None = None,
-        tools: list[str] | None | object = NOT_GIVEN,
-        skills: list[str] | None | object = NOT_GIVEN,
+        tools: list[str | dict] | None | object = NOT_GIVEN,
+        skills: list[str | dict] | None | object = NOT_GIVEN,
         custom_error_message: str | None | object = NOT_GIVEN,
     ) -> Persona | None:
         """Update a persona record.
@@ -731,6 +787,8 @@ class BaseDatabase(abc.ABC):
         job_type: str,
         cron_expression: str | None,
         *,
+        interval_seconds: int | None = None,
+        interval_anchor_at: datetime.datetime | None = None,
         timezone: str | None = None,
         payload: dict | None = None,
         description: str | None = None,
@@ -750,6 +808,8 @@ class BaseDatabase(abc.ABC):
         *,
         name: str | None = None,
         cron_expression: str | None = None,
+        interval_seconds: int | None = None,
+        interval_anchor_at: datetime.datetime | None = None,
         timezone: str | None = None,
         payload: dict | None = None,
         description: str | None = None,

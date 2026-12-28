@@ -1,14 +1,12 @@
 """Exercise the real preprocess/process/build/reset sequence with generated images."""
 
-from astrbot.core.agent.events import TextDelta, ExecutionMetrics
-from astrbot.core.agent.output import PlainOutput
-
 import asyncio
 import base64
 import copy
 import inspect
 import os
 import random
+import wave
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,12 +19,14 @@ from astrbot.core.agent.message import (
     ImageURLPart,
     Message,
     TextPart,
-    bind_checkpoint_messages,
-    dump_messages_with_checkpoints,
+    dump_messages,
+    load_messages,
 )
-from astrbot.core.agent.tool import FunctionTool, ToolSet
-from astrbot.core.astr_agent_runtime import main_agent as main
+from astrbot.core.agent.output import PlainOutput
+from astrbot.core.agent.tool import FunctionTool
+from astrbot.core.agent_service import AgentService
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
+from astrbot.core.astr_agent_runtime import main_agent as main
 from astrbot.core.astr_agent_runtime import session as native_session
 from astrbot.core.astr_agent_runtime.main_agent import builder as builder_build
 from astrbot.core.astr_agent_runtime.main_agent import (
@@ -34,16 +34,19 @@ from astrbot.core.astr_agent_runtime.main_agent import (
 )
 from astrbot.core.astr_agent_runtime.main_agent import providers as providers_build
 from astrbot.core.astr_agent_runtime.main_agent import request as request_build
+from astrbot.core.astr_agent_runtime.main_agent import settlement
+from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.astr_agent_runtime.tools.subagent import SUBAGENT_TOOL_NAMES
 from astrbot.core.config.default import DEFAULT_CONFIG
-from astrbot.core.message.components import Image, Plain, Reply
+from astrbot.core.message.components import Image, Plain, Record, Reply
+from astrbot.core.message.mention_render import follow_up_text
 from astrbot.core.pipeline import context_utils
 from astrbot.core.pipeline.preprocess_stage import stage as preprocess
 from astrbot.core.pipeline.process_stage.method.agent_sub_stages import (
     internal,
 )
 from astrbot.core.pipeline.process_stage.stage import ProcessStage
-from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.astr_message_event import AstrMessageEvent, event_context
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
@@ -98,6 +101,59 @@ def source_image(tmp_path, fmt="GIF"):
     return path
 
 
+@pytest.mark.asyncio
+async def test_event_media_shares_concurrent_readers_and_cleans_only_its_files(
+    tmp_path, monkeypatch
+):
+    # Non-canonical temp roots must match the paths consumers adopt.
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.setattr(media, "get_astrbot_temp_path", lambda: str(work / ".." / "work"))
+    original = work / "original.png"
+    PILImage.new("RGB", (2, 2)).save(original)
+    url = "https://example.org/photo.png"
+    attempts = 0
+    started = asyncio.Event()
+
+    async def fetch(_, target):
+        nonlocal attempts
+        attempts += 1
+        Path(target).write_bytes(original.read_bytes())
+        if attempts == 1:
+            started.set()
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(media, "download_file", fetch)
+    remote = Image.fromURL(url)
+    local = Image.fromFileSystem(original)
+    event = make_event([remote, local])
+    with event_context(event):
+        event._media.register(url)
+        event._media.register(local.file)
+        assert attempts == 0
+        pending = asyncio.create_task(remote.convert_to_file_path())
+        await asyncio.wait_for(started.wait(), 2)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        assert list(work.iterdir()) == [original]
+
+        paths = await asyncio.gather(
+            *(Image.fromURL(url).convert_to_file_path() for _ in range(8))
+        )
+        assert len(set(paths)) == 1 and attempts == 2
+        path = Path(paths[0])
+        assert await remote.convert_to_base64() == await local.convert_to_base64()
+        assert path.is_file() and path != original
+        assert event._temporary_local_files == [str(path)]
+    assert list(work.iterdir()) == [original]
+    other = make_event([remote])
+    with event_context(other):
+        other._media.register(url)
+        assert await remote.convert_to_file_path() != str(path)
+        assert attempts == 3
+
+
 @pytest.fixture
 def harness(tmp_path, monkeypatch):
     work = tmp_path / "work"
@@ -116,17 +172,15 @@ def harness(tmp_path, monkeypatch):
     context.conversation_manager = MagicMock()
     context.get_config.return_value = config
     context.persona_manager.resolve_selected_persona = AsyncMock(
-        return_value=(None, None, None, False)
+        return_value=(None, None, False)
     )
     context.persona_manager.personas_v3 = []
-    context.get_llm_tool_manager.return_value.get_builtin_tool.side_effect = (
-        lambda cls, **kwargs: cls(**kwargs)
-    )
     conversation = SimpleNamespace(
         cid="conv",
         user_id="test:FriendMessage:images",
         persona_id=None,
         history="[]",
+        content=[],
         token_usage=None,
     )
     context.conversation_manager.get_curr_conversation_id = AsyncMock(
@@ -138,6 +192,34 @@ def harness(tmp_path, monkeypatch):
 
     context.conversation_manager.get_conversation = AsyncMock(
         side_effect=get_conversation, return_value=conversation
+    )
+    context.conversation_manager.db.get_conversation_by_id = AsyncMock(
+        side_effect=lambda cid: SimpleNamespace(
+            **{
+                **vars(conversation),
+                "cid": cid,
+                "conversation_id": cid,
+                "user_id": cid.removeprefix("conv:")
+                if cid.startswith("conv:")
+                else conversation.user_id,
+            }
+        )
+    )
+
+    async def read_metadata(cid, *, main_only=False):
+        record = await context.conversation_manager.db.get_conversation_by_id(cid)
+        record.umo = record.user_id
+        return record
+
+    async def read_execution(cid):
+        return await read_metadata(cid), None
+
+    context.conversation_manager.db.conversation_store = SimpleNamespace(
+        get_metadata=AsyncMock(side_effect=read_metadata),
+        read_for_execution=AsyncMock(side_effect=read_execution),
+    )
+    context.conversation_manager.to_legacy_conversation.side_effect = lambda record: (
+        record
     )
     context.conversation_manager.update_conversation = AsyncMock()
     provider = MagicMock(spec=Provider)
@@ -158,18 +240,22 @@ def harness(tmp_path, monkeypatch):
     provider.text_chat_stream = stream
     context.get_using_provider_async = AsyncMock(return_value=provider)
     context.get_provider_by_id.return_value = provider
-    runtime = AstrAgentRuntime(
-        context, agent_configs=MagicMock(), subagents=MagicMock()
-    )
+    subagents = MagicMock(spec=SubAgentService)
+    subagents.store = MagicMock()
+    subagents.store.find_native_conversation.return_value = None
+    runtime = AstrAgentRuntime(context)
+    runtimes = {"astrbot": runtime}
+    context.agent = AgentService(context, runtimes)
+    context.agent.subagents = subagents
     ctx = SimpleNamespace(
         astrbot_config=config,
         plugin_manager=SimpleNamespace(context=context),
-        agent_runtimes={"astrbot": runtime},
+        agent_runtimes=runtimes,
     )
     captured = []
     hooks = []
 
-    async def hook(event, kind, *args):
+    async def hook(event, kind, *args, context_observer=None):
         hooks.append(kind)
         return False
 
@@ -178,25 +264,17 @@ def harness(tmp_path, monkeypatch):
     monkeypatch.setattr(
         internal, "try_capture_follow_up", lambda event, runtime=None: None
     )
-    monkeypatch.setattr(native_session, "record_agent_stats", AsyncMock())
-    monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
+    monkeypatch.setattr(settlement.Metric, "upload", AsyncMock())
     monkeypatch.setattr(
         knowledge_base_build, "retrieve_knowledge_base", AsyncMock(return_value=None)
     )
-    from astrbot.core.pipeline.process_stage.method.agent_request import (
-        SessionServiceManager,
-    )
-
-    monkeypatch.setattr(
-        SessionServiceManager,
-        "should_process_llm_request",
-        AsyncMock(return_value=True),
-    )
-
     from astrbot.core.agent.runtime import TurnResult
 
     async def run(runner, turn, max_steps):
         captured.append(runner)
+        # This harness bypasses step() to inspect prepared input before execution.
+        runner._message_parts = []
+        runner._message_indices = {}
         async for response in runner._iter_llm_responses_with_fallback():
             runner.final_llm_resp = response
         return TurnResult(
@@ -408,10 +486,8 @@ async def test_persistent_animation_guidance_survives_history_reload(harness, tm
 
     message = Message.model_validate(await req.assemble_context())
     sent = Provider._ensure_message_to_dicts(harness.provider, [message])
-    saved = dump_messages_with_checkpoints([message])
-    replayed = Provider._ensure_message_to_dicts(
-        harness.provider, bind_checkpoint_messages(saved)
-    )
+    saved = dump_messages([message])
+    replayed = Provider._ensure_message_to_dicts(harness.provider, load_messages(saved))
 
     assert any(
         "Images labeled as animation montages" in part.get("text", "")
@@ -454,6 +530,10 @@ async def test_profile_reload_and_concurrent_requests(harness, tmp_path):
     results = {
         runner.req.session_id.split(":")[-1]: runner.req for runner in harness.captured
     }
+    assert {
+        runner.req.session_id.split(":")[-1]: runner.tool_image_max_size
+        for runner in harness.captured
+    } == {"first": 90, "small": 30, "other": 60}
     with PILImage.open(results["small"].image_urls[0]) as image:
         assert max(image.size) == 30
     with PILImage.open(results["other"].image_urls[0]) as image:
@@ -474,7 +554,7 @@ async def test_subagent_config_does_not_remove_main_tools(harness):
     ]
     tool_mgr = harness.context.get_llm_tool_manager.return_value
     tool_mgr.func_list = tools
-    tool_mgr.get_full_tool_set.side_effect = lambda: ToolSet(tools.copy())
+    tool_mgr.get_registered_tools.side_effect = lambda: tools.copy()
     harness.context.persona_manager.get_persona_v3_by_id.return_value = None
     harness.config["provider_settings"]["proactive_capability"]["add_cron_tools"] = (
         False
@@ -532,7 +612,7 @@ async def test_subagents_use_session_profile_without_global_override(
     ]
     tool_mgr = harness.context.get_llm_tool_manager.return_value
     tool_mgr.func_list = tools
-    tool_mgr.get_full_tool_set.side_effect = lambda: ToolSet(tools.copy())
+    tool_mgr.get_registered_tools.side_effect = lambda: tools.copy()
     harness.context.persona_manager.get_persona_v3_by_id.return_value = None
     harness.config["provider_settings"]["proactive_capability"]["add_cron_tools"] = (
         False
@@ -620,7 +700,7 @@ async def test_plugin_request_extra_metadata_hook_and_history(
     monkeypatch.setattr(image_input, "prepare_model_image", convert)
     seen = []
 
-    async def hook(event, kind, *args):
+    async def hook(event, kind, *args, context_observer=None):
         seen.append(kind)
         if kind == EventType.OnLLMRequestEvent:
             req = args[0]
@@ -646,7 +726,7 @@ async def test_plugin_request_extra_metadata_hook_and_history(
     assert detail["image_url"]["url"] == str(source)
     assert req.extra_user_content_parts[2]["image_url"]["detail"] == "high"
     assert req.extra_user_content_parts[2]["_no_save"]
-    saved = dump_messages_with_checkpoints(harness.captured[0].run_context.messages)
+    saved = dump_messages(harness.captured[0].run_context.messages)
     old_user = next(message for message in saved if message["role"] == "user")
     assert (
         old_user["content"][0]["image_url"]["url"]
@@ -720,7 +800,7 @@ async def test_provider_and_history_keep_bounded_previews_and_original_paths(
             event.set_extra("provider_request", original_request)
         else:
 
-            async def hook(event, kind, *args):
+            async def hook(event, kind, *args, context_observer=None):
                 if kind == EventType.OnLLMRequestEvent:
                     request = args[0]
                     request.image_urls = original_request.image_urls
@@ -932,7 +1012,7 @@ async def test_oversized_images_explain_omission_and_keep_original_path(
         )
     else:
 
-        async def hook(event, kind, *args):
+        async def hook(event, kind, *args, context_observer=None):
             if kind == EventType.OnLLMRequestEvent:
                 args[0].image_urls.extend(refs)
             return False
@@ -1071,12 +1151,12 @@ def test_image_preparation_stays_outside_agent_runner_and_providers():
     paths += list((root / "agent").rglob("*.py")) + list(
         (root / "provider").rglob("*.py")
     )
+    tool_image_runner = root / "agent" / "runners" / "tool_loop_agent_runner.py"
     for path in paths:
         source = path.read_text(encoding="utf-8")
-        assert (
-            "prepare_model_image" not in source
-            and "resolve_image_ref_to_images" not in source
-        )
+        if path != tool_image_runner:
+            assert "prepare_model_image" not in source
+        assert "resolve_image_ref_to_images" not in source
         assert "image_settings" not in source
     from astrbot.core.astr_agent_runtime.tools.computer_tools.cua import (
         CuaMouseClickTool,
@@ -1265,6 +1345,30 @@ async def test_core_prefix_processing_preserves_attachments_and_source(
 
 
 @pytest.mark.asyncio
+async def test_quoted_voice_transcription_stays_in_the_reply(harness, tmp_path):
+    audio_path = tmp_path / "quoted.wav"
+    with wave.open(str(audio_path), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        wav.writeframes(b"\x00\x00" * 160)
+    harness.config["provider_stt_settings"]["enable"] = True
+    harness.context.get_using_stt_provider_async = AsyncMock(
+        return_value=SimpleNamespace(get_text=AsyncMock(return_value="Tomorrow at ten."))
+    )
+    reply = Reply(id="quoted", sender_nickname="Alice", chain=[Record(file=str(audio_path))])
+    event = make_event([reply, Plain("Can you explain?")], text="Can you explain?")
+
+    await process_event(harness, event, preprocess_first=True)
+
+    quoted = "<Quoted Message>\n(Alice): Tomorrow at ten.\n</Quoted Message>"
+    assert reply.chain == [Plain("Tomorrow at ten.")]
+    assert event.message_str == event.message_obj.message_str == "Can you explain?"
+    request = harness.captured[0].req
+    assert request.prompt == "Can you explain?"
+    assert [part.text for part in request.extra_user_content_parts].count(quoted) == 1
+    assert follow_up_text(event) == (f"Can you explain?\n\n{quoted}", None)
+
+
+@pytest.mark.asyncio
 async def test_plugin_and_hook_image_list_normalization(harness, tmp_path, monkeypatch):
     source = source_image(tmp_path)
     event = make_event()
@@ -1273,7 +1377,7 @@ async def test_plugin_and_hook_image_list_normalization(harness, tmp_path, monke
     )
     event.set_extra("provider_request", original)
 
-    async def hook(event, kind, *args):
+    async def hook(event, kind, *args, context_observer=None):
         if kind == EventType.OnLLMRequestEvent and event.session_id == "images":
             args[0].image_urls.extend([None, "  ", "  " + str(source) + "  "])
         return False
@@ -1322,7 +1426,7 @@ async def test_attachment_sources_survive_event_cleanup(
     async def download(url, target):
         Path(target).write_bytes(original)
 
-    async def hook(event, kind, *args):
+    async def hook(event, kind, *args, context_observer=None):
         if kind == EventType.OnWaitingLLMRequestEvent:
             event.message_obj.message.append(attachment)
         return False
@@ -1375,7 +1479,7 @@ async def test_stage_failure_preserves_sources_and_cleans_working_files(
     await preprocess_stage.initialize(harness.ctx)
     await preprocess_stage.process(event)
 
-    async def hook(event, kind, *args):
+    async def hook(event, kind, *args, context_observer=None):
         if kind == EventType.OnLLMRequestEvent:
             raise failure("request interrupted")
         return False
@@ -1513,7 +1617,7 @@ async def test_final_image_labels_follow_mixed_visuals_after_hook(
     convert = AsyncMock(wraps=image_input.prepare_model_image)
     monkeypatch.setattr(image_input, "prepare_model_image", convert)
 
-    async def hook(event, kind, *args):
+    async def hook(event, kind, *args, context_observer=None):
         if kind == EventType.OnLLMRequestEvent:
             req = args[0]
             if rewrite_text_parts:
@@ -1607,7 +1711,7 @@ async def test_captioned_quote_has_status_without_visual_index(
     event = make_event([Reply(id="quoted", chain=[Image(file=str(source))])])
     inserted = source_image(tmp_path, "JPEG")
 
-    async def hook(event, kind, *args):
+    async def hook(event, kind, *args, context_observer=None):
         if kind == EventType.OnLLMRequestEvent and add_uncaptioned_image:
             args[0].image_urls.append(str(inserted))
         return False
@@ -1656,7 +1760,7 @@ async def test_temporary_skipped_image_does_not_persist_its_path(harness, tmp_pa
     )
     context = await req.assemble_context()
     assert any(str(source) in part.get("text", "") for part in context["content"])
-    saved = dump_messages_with_checkpoints([Message.model_validate(context)])
+    saved = dump_messages([Message.model_validate(context)])
     assert saved[0]["content"] == [{"type": "text", "text": "describe"}]
 
 
@@ -1710,7 +1814,7 @@ async def test_hook_only_new_refs_receive_full_image_policy(
     convert = AsyncMock(wraps=image_input.prepare_model_image)
     monkeypatch.setattr(image_input, "prepare_model_image", convert)
 
-    async def hook(event, kind, *args):
+    async def hook(event, kind, *args, context_observer=None):
         if kind == EventType.OnLLMRequestEvent:
             req = args[0]
             assert convert.await_count == 1
@@ -1847,7 +1951,7 @@ async def test_only_actually_captioned_images_receive_caption_status(
         ),
     )
 
-    async def hook(event, kind, *args):
+    async def hook(event, kind, *args, context_observer=None):
         if kind == EventType.OnLLMRequestEvent and drop_extra_in_hook:
             req = args[0]
             req.extra_user_content_parts = [

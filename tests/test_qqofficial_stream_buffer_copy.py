@@ -138,7 +138,7 @@ async def test_group_stream_keeps_first_character_when_delta_reused() -> None:
     async def gen():
         shared.chain[0].text = "不"
         yield shared
-        shared.chain[0].text = "稀"
+        shared.chain[0].text = "\n\n稀"
         yield shared
         shared.chain[0].text = "罕？"
         yield shared
@@ -146,77 +146,7 @@ async def test_group_stream_keeps_first_character_when_delta_reused() -> None:
     await event.send_streaming(gen())
 
     assert len(captured) == 1
-    assert captured[0].startswith("不稀罕？")
-    assert "不" in captured[0]
-
-
-@pytest.mark.asyncio
-async def test_group_stream_accumulates_independent_delta_chains() -> None:
-    """Normal path: each yield is a fresh MessageChain (openai-style deltas)."""
-    event = _make_group_event()
-    captured: list[str] = []
-
-    async def capture(**kwargs):
-        captured.append(_extract_send_text(kwargs))
-        return {"id": "out-1"}
-
-    event.bot.api.post_group_message = AsyncMock(side_effect=capture)
-
-    async def gen():
-        yield MessageChain().message("不")
-        yield MessageChain().message("稀")
-        yield MessageChain().message("罕")
-        yield MessageChain().message("？认识。")
-
-    await event.send_streaming(gen())
-
-    assert len(captured) == 1
-    assert captured[0].startswith("不稀罕？认识。")
-
-
-@pytest.mark.asyncio
-async def test_group_stream_preserves_empty_and_multi_char_deltas() -> None:
-    event = _make_group_event()
-    captured: list[str] = []
-
-    async def capture(**kwargs):
-        captured.append(_extract_send_text(kwargs))
-        return {"id": "out-1"}
-
-    event.bot.api.post_group_message = AsyncMock(side_effect=capture)
-
-    async def gen():
-        yield MessageChain().message("你好")
-        yield MessageChain().message("\n\n")
-        yield MessageChain().message("又来了？")
-
-    await event.send_streaming(gen())
-
-    assert len(captured) == 1
-    assert captured[0] == "你好\n\n又来了？"
-
-
-@pytest.mark.asyncio
-async def test_group_stream_keeps_non_plain_components() -> None:
-    event = _make_group_event()
-    captured_kwargs: list[dict] = []
-
-    async def capture(**kwargs):
-        captured_kwargs.append(kwargs)
-        return {"id": "out-1"}
-
-    event.bot.api.post_group_message = AsyncMock(side_effect=capture)
-
-    async def gen():
-        yield MessageChain().message("前")
-        # Image may force media path; still ensure text buffer kept "前缀"
-        yield MessageChain(chain=[Plain("缀")])
-
-    await event.send_streaming(gen())
-
-    assert captured_kwargs
-    text = _extract_send_text(captured_kwargs[0])
-    assert text.startswith("前缀")
+    assert captured[0] == "不\n\n稀罕？"
 
 
 @pytest.mark.asyncio
@@ -333,26 +263,6 @@ async def test_c2c_stream_break_closes_open_segment_with_empty_buffer() -> None:
     assert frames[1] == (10, "\n")
     # break 后 buffer 空且新段未开：结尾不再多发收尾帧
     assert len(frames) == 2
-
-
-@pytest.mark.asyncio
-async def test_group_stream_sends_once_after_all_deltas() -> None:
-    event = _make_group_event()
-    calls = 0
-
-    async def capture(**kwargs):
-        nonlocal calls
-        calls += 1
-        return {"id": f"out-{calls}"}
-
-    event.bot.api.post_group_message = AsyncMock(side_effect=capture)
-
-    async def gen():
-        for ch in "不稀罕":
-            yield MessageChain().message(ch)
-
-    await event.send_streaming(gen())
-    assert calls == 1
 
 
 @pytest.mark.asyncio

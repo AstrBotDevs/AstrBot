@@ -9,10 +9,10 @@ import aiohttp
 from pydantic import Field
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
-from astrbot.core import logger, sp
+from astrbot.core import logger
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-from astrbot.core.astr_agent_runtime.tools.registry import builtin_tool
+from astrbot.core.storage import sp
 
 WEB_SEARCH_TOOL_NAMES = [
     "web_search_baidu",
@@ -34,46 +34,6 @@ WEB_SEARCH_TOOL_NAMES = [
     "deepseek_fetch_web_page",
     "web_search_yuanbao",
 ]
-_TAVILY_WEB_SEARCH_TOOL_CONFIG = {
-    "provider_settings.web_search": True,
-    "provider_settings.websearch_provider": "tavily",
-}
-_BOCHA_WEB_SEARCH_TOOL_CONFIG = {
-    "provider_settings.web_search": True,
-    "provider_settings.websearch_provider": "bocha",
-}
-_BRAVE_WEB_SEARCH_TOOL_CONFIG = {
-    "provider_settings.web_search": True,
-    "provider_settings.websearch_provider": "brave",
-}
-_FIRECRAWL_WEB_SEARCH_TOOL_CONFIG = {
-    "provider_settings.web_search": True,
-    "provider_settings.websearch_provider": "firecrawl",
-}
-_BAIDU_WEB_SEARCH_TOOL_CONFIG = {
-    "provider_settings.web_search": True,
-    "provider_settings.websearch_provider": "baidu_ai_search",
-}
-_EXA_WEB_SEARCH_TOOL_CONFIG = {
-    "provider_settings.web_search": True,
-    "provider_settings.websearch_provider": "exa",
-}
-_ANYSEARCH_WEB_SEARCH_TOOL_CONFIG = {
-    "provider_settings.web_search": True,
-    "provider_settings.websearch_provider": "anysearch",
-}
-_DEEPSEEK_WEB_SEARCH_TOOL_CONFIG = {
-    "provider_settings.web_search": True,
-    "provider_settings.websearch_provider": "deepseek",
-}
-_YUANBAO_WEB_SEARCH_TOOL_CONFIG = {
-    "provider_settings.web_search": True,
-    "provider_settings.websearch_provider": "yuanbao",
-}
-_SERPAPI_WEB_SEARCH_TOOL_CONFIG = {
-    "provider_settings.web_search": True,
-    "provider_settings.websearch_provider": "serpapi",
-}
 
 
 @std_dataclass
@@ -435,7 +395,6 @@ async def _yuanbao_search(
     raise RuntimeError("Yuanbao web search failed with all configured keys.")
 
 
-@builtin_tool(config=_YUANBAO_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class YuanbaoWebSearchTool(FunctionTool[AstrAgentContext]):
     name: str = "web_search_yuanbao"
@@ -668,7 +627,7 @@ async def _serpapi_request(
                     if response.status in {401, 403, 429}:
                         continue
                     raise last_error
-        except (aiohttp.ClientError, asyncio.TimeoutError):
+        except (TimeoutError, aiohttp.ClientError):
             # Transport errors can include the request URL with its API key.
             raise RuntimeError("SerpApi search request failed or timed out.") from None
 
@@ -707,7 +666,6 @@ async def _serpapi_search(
     ]
 
 
-@builtin_tool(config=_SERPAPI_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class SerpApiWebSearchTool(FunctionTool[AstrAgentContext]):
     name: str = "web_search_serpapi"
@@ -771,7 +729,6 @@ class SerpApiWebSearchTool(FunctionTool[AstrAgentContext]):
         return _search_result_payload(results[:max_results])
 
 
-@builtin_tool(config=_SERPAPI_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class SerpApiNewsSearchTool(FunctionTool[AstrAgentContext]):
     name: str = "news_search_serpapi"
@@ -873,7 +830,6 @@ class SerpApiNewsSearchTool(FunctionTool[AstrAgentContext]):
         return json.dumps({"results": results}, ensure_ascii=False)
 
 
-@builtin_tool(config=_SERPAPI_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class SerpApiImageSearchTool(FunctionTool[AstrAgentContext]):
     name: str = "image_search_serpapi"
@@ -966,7 +922,6 @@ class SerpApiImageSearchTool(FunctionTool[AstrAgentContext]):
         return json.dumps({"results": results}, ensure_ascii=False)
 
 
-@builtin_tool(config=_SERPAPI_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class SerpApiFinanceSearchTool(FunctionTool[AstrAgentContext]):
     name: str = "finance_search_serpapi"
@@ -1058,7 +1013,6 @@ class SerpApiFinanceSearchTool(FunctionTool[AstrAgentContext]):
         return json.dumps(result, ensure_ascii=False)
 
 
-@builtin_tool(config=_SERPAPI_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class SerpApiScholarSearchTool(FunctionTool[AstrAgentContext]):
     name: str = "scholar_search_serpapi"
@@ -1326,7 +1280,6 @@ async def _baidu_search(
             ]
 
 
-@builtin_tool(config=_TAVILY_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class TavilyWebSearchTool(FunctionTool[AstrAgentContext]):
     name: str = "web_search_tavily"
@@ -1413,7 +1366,6 @@ class TavilyWebSearchTool(FunctionTool[AstrAgentContext]):
         return _search_result_payload(results)
 
 
-@builtin_tool(config=_TAVILY_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class TavilyExtractWebPageTool(FunctionTool[AstrAgentContext]):
     name: str = "tavily_extract_web_page"
@@ -1460,7 +1412,6 @@ class TavilyExtractWebPageTool(FunctionTool[AstrAgentContext]):
         return ret or "Error: Tavily web searcher does not return any results."
 
 
-@builtin_tool(config=_BOCHA_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class BochaWebSearchTool(FunctionTool[AstrAgentContext]):
     name: str = "web_search_bocha"
@@ -1524,7 +1475,6 @@ class BochaWebSearchTool(FunctionTool[AstrAgentContext]):
         return _search_result_payload(results)
 
 
-@builtin_tool(config=_BRAVE_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class BraveWebSearchTool(FunctionTool[AstrAgentContext]):
     name: str = "web_search_brave"
@@ -1582,7 +1532,6 @@ class BraveWebSearchTool(FunctionTool[AstrAgentContext]):
         return _search_result_payload(results)
 
 
-@builtin_tool(config=_FIRECRAWL_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class FirecrawlWebSearchTool(FunctionTool[AstrAgentContext]):
     name: str = "web_search_firecrawl"
@@ -1636,7 +1585,6 @@ class FirecrawlWebSearchTool(FunctionTool[AstrAgentContext]):
         return _search_result_payload(results)
 
 
-@builtin_tool(config=_FIRECRAWL_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class FirecrawlExtractWebPageTool(FunctionTool[AstrAgentContext]):
     name: str = "firecrawl_extract_web_page"
@@ -1700,7 +1648,6 @@ class FirecrawlExtractWebPageTool(FunctionTool[AstrAgentContext]):
         return ret or "Error: Firecrawl web scraper does not return any results."
 
 
-@builtin_tool(config=_BAIDU_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class BaiduWebSearchTool(FunctionTool[AstrAgentContext]):
     name: str = "web_search_baidu"
@@ -1877,7 +1824,6 @@ async def _exa_get_contents(
     raise Exception("Exa get contents failed with all configured keys.")
 
 
-@builtin_tool(config=_EXA_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class ExaWebSearchTool(FunctionTool[AstrAgentContext]):
     """Web search tool powered by the Exa Search API."""
@@ -1982,7 +1928,6 @@ class ExaWebSearchTool(FunctionTool[AstrAgentContext]):
         return _search_result_payload(results)
 
 
-@builtin_tool(config=_EXA_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class ExaGetContentsTool(FunctionTool[AstrAgentContext]):
     """Extract full page content from URLs using the Exa Contents API."""
@@ -2128,7 +2073,6 @@ async def _anysearch_search(
     raise Exception("AnySearch web search failed with all configured keys.")
 
 
-@builtin_tool(config=_ANYSEARCH_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class AnySearchWebSearchTool(FunctionTool[AstrAgentContext]):
     """Web search tool powered by the AnySearch API."""
@@ -2228,7 +2172,6 @@ class AnySearchWebSearchTool(FunctionTool[AstrAgentContext]):
         return _search_result_payload(results)
 
 
-@builtin_tool(config=_DEEPSEEK_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class DeepSeekWebSearchTool(FunctionTool[AstrAgentContext]):
     name: str = "web_search_deepseek"
@@ -2369,7 +2312,6 @@ class DeepSeekWebSearchTool(FunctionTool[AstrAgentContext]):
         return _search_result_payload(results)
 
 
-@builtin_tool(config=_DEEPSEEK_WEB_SEARCH_TOOL_CONFIG)
 @pydantic_dataclass
 class DeepSeekFetchWebPageTool(FunctionTool[AstrAgentContext]):
     name: str = "deepseek_fetch_web_page"

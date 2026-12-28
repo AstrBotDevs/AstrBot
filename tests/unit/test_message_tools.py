@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from astrbot.core.agent_chat import ActiveChat
 from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
 from astrbot.core.message.message_event_result import MessageEventResult
 from astrbot.core.pipeline.respond.stage import RespondStage
@@ -41,6 +42,8 @@ def _make_context(
     return SimpleNamespace(
         context=SimpleNamespace(
             event=event,
+            send_to_user=True,
+            _output_chat=None,
             context=SimpleNamespace(
                 get_config=lambda umo: cfg,
                 send_message=AsyncMock(),
@@ -142,14 +145,27 @@ async def test_send_message_with_partial_session_id_fallback():
 
 
 @pytest.mark.asyncio
-async def test_send_message_defaults_to_current_session():
+@pytest.mark.parametrize("send_to_user", [False, True])
+async def test_send_message_defaults_to_current_session(send_to_user):
     """LLM does not pass session — uses current_session directly."""
     tool = SendMessageToUserTool()
     ctx = _make_context(current_session="feishu:GroupMessage:oc_xxx")
+    # A mutable context cannot override the host delivery policy.
+    ctx.context.send_to_user = True
+    output = SimpleNamespace(done=False, emit=MagicMock())
+    ctx.context._output_chat = ActiveChat(output, ctx.context.event, send_to_user)
     result = await tool.call(
         ctx,
         messages=[{"type": "plain", "text": "hello"}],
     )
+    output = output.emit.call_args.args[0]
+    assert output.target_umo == "feishu:GroupMessage:oc_xxx"
+    assert output.content[0].text == "hello"
+    if not send_to_user:
+        assert "It has not been sent" in result
+        ctx.context.context.send_message.assert_not_awaited()
+        assert ctx.context.event._has_send_oper is False
+        return
     assert "Message sent to session" in result
     call_args = ctx.context.context.send_message.call_args
     target_session = call_args[0][0]
@@ -383,16 +399,41 @@ async def test_member_with_host_scope_can_send_local_absolute_file(tmp_path):
     }
     tool = SendMessageToUserTool()
     ctx = _make_context(role="member", local_permissions=permissions)
-    file_path = tmp_path / "result.txt"
+    file_path = tmp_path / "report.html"
     file_path.write_text("result", encoding="utf-8")
 
     result = await tool.call(
         ctx,
-        messages=[{"type": "file", "path": str(file_path)}],
+        messages=[
+            {"type": "file", "path": str(file_path), "text": "Open in a browser."}
+        ],
     )
 
     assert "Message sent to session" in result
-    ctx.context.context.send_message.assert_called_once()
+    caption, sent_file = ctx.context.context.send_message.await_args.args[1].chain
+    assert caption.text == "Open in a browser."
+    assert (await sent_file.to_dict())["data"]["name"] == file_path.name
+
+
+@pytest.mark.asyncio
+async def test_send_file_url_with_separate_caption():
+    ctx = _make_context()
+    url = "https://example.com/files/test%20report.html?download=1#preview"
+
+    await SendMessageToUserTool().call(
+        ctx,
+        messages=[
+            {"type": "plain", "text": "Open in a browser."},
+            {"type": "file", "url": url},
+        ],
+    )
+
+    caption, sent_file = ctx.context.context.send_message.await_args.args[1].chain
+    assert caption.text == "Open in a browser."
+    assert (await sent_file.to_dict())["data"] == {
+        "file": url,
+        "name": "test report.html",
+    }
 
 
 @pytest.mark.asyncio
@@ -595,3 +636,51 @@ async def test_send_message_local_runtime_skips_sandbox_file_probe(
 
     with pytest.raises(FileNotFoundError):
         await tool._resolve_path_from_sandbox(ctx, "host-only.txt")
+
+
+@pytest.mark.asyncio
+async def test_member_cannot_send_to_other_session_when_sandbox_admin_off():
+    tool = SendMessageToUserTool()
+    ctx = _make_context(role="member", require_admin=False)
+    msg = [{"type": "plain", "text": "hello"}]
+    result = await tool.call(ctx, messages=msg, session="feishu:GroupMessage:oc_other")
+    assert result.startswith("error: Permission denied.")
+    ctx.context.context.send_message.assert_not_awaited()
+    assert "Message sent" in await tool.call(ctx, messages=msg, session="oc_xxx")
+
+
+@pytest.mark.asyncio
+async def test_send_message_file_url_requires_http_url():
+    tool = SendMessageToUserTool()
+    ctx = _make_context(role="member", runtime="none")
+
+    for invalid_url in (
+        "data/cmd_config.json",
+        "file:///etc/passwd",
+        "http:///etc/passwd",
+        "https:\n//example.com/a.pdf",
+        "http://bad host/a.pdf",
+        "https://example.com:abc/a.pdf",
+        "https://[::1]:65536/a.pdf",
+    ):
+        result = await tool.call(ctx, messages=[{"type": "file", "url": invalid_url}])
+        assert "not a valid url" in result
+    ctx.context.context.send_message.assert_not_awaited()
+
+    for raw_url, expected_url, expected_name in (
+        (
+            "HTTPS://example.com/files/report%201.pdf",
+            "https://example.com/files/report%201.pdf",
+            "report 1.pdf",
+        ),
+        (
+            "https://[2001:db8::1]:8443/dir%5Cdoc.txt",
+            "https://[2001:db8::1]:8443/dir%5Cdoc.txt",
+            "doc.txt",
+        ),
+    ):
+        ok = await tool.call(ctx, messages=[{"type": "file", "url": raw_url}])
+        assert "Message sent to session" in ok
+        sent_file = ctx.context.context.send_message.await_args.args[1].chain[0]
+        assert sent_file.url == expected_url
+        assert sent_file.name == expected_name

@@ -3,13 +3,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from astrbot.core.agent.message import dump_messages
 from astrbot.core.astr_agent_runtime.main_agent import persona as persona_build
 from astrbot.core.skills.skill_manager import SkillInfo
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("persona_id", [None, "default", "missing"])
-async def test_persona_resolution_occurs_in_native_runtime(environment, persona_id):
+async def test_child_persona_is_resolved_before_the_first_turn(environment, persona_id):
     env = environment
     dialogs = [{"role": "assistant", "content": "Opening"}]
     persona = {
@@ -29,31 +30,36 @@ async def test_persona_resolution_occurs_in_native_runtime(environment, persona_
     env.context.get_config = lambda **kwargs: profile
     selected = await env.save_agent("planner", persona_id=persona_id)
     if persona_id == "missing":
+        before = set(env.native._sessions)
         with pytest.raises(ValueError, match="persona"):
-            await env.native.spawn_agent(
+            await env.service.spawn_configured(
                 env.root,
                 [{"type": "plain", "text": "Task"}],
                 config_id=selected.config_id,
             )
+        assert set(env.native._sessions) == before
         return
-    agent = await env.native.spawn_agent(
+    agent = await env.service.spawn_configured(
         env.root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
     )
     await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
-    data = (
-        await env.db.get_preference(
-            "subagent_native", "conversation", agent["conversation_id"]
-        )
-    ).value
-    assert data["instructions"] == (
+    session = await env.native.open_session(
+        session_id=agent["conversation_id"],
+        options={"profile": "subagent"},
+    )
+    assert session.conversation.instructions == (
         "Persona instructions" if persona_id == "default" else "Parent instructions"
     )
-    assert data["tools"] == (None if persona_id == "default" else ["tool_a"])
-    assert data["initial_dialogs"] == (dialogs if persona_id == "default" else [])
+    assert session.conversation.tools == (
+        None if persona_id == "default" else ["tool_a"]
+    )
+    assert dump_messages(session.conversation.initial_dialogs) == (
+        dialogs if persona_id == "default" else []
+    )
 
 
 @pytest.mark.asyncio
-async def test_expert_changes_do_not_reconfigure_open_conversations(environment):
+async def test_expert_changes_take_effect_when_the_conversation_reopens(environment):
     env = environment
     persona = {"prompt": "Original instructions", "tools": []}
     env.context.persona_manager.get_persona_v3_by_id.side_effect = lambda _: deepcopy(
@@ -62,7 +68,7 @@ async def test_expert_changes_do_not_reconfigure_open_conversations(environment)
     selected = await env.save_agent(
         "researcher", persona_id="researcher", provider_id="alternate"
     )
-    agent = await env.native.spawn_agent(
+    agent = await env.service.spawn_configured(
         env.root, [{"type": "plain", "text": "Initial"}], config_id=selected.config_id
     )
     await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
@@ -82,6 +88,21 @@ async def test_expert_changes_do_not_reconfigure_open_conversations(environment)
     assert "Updated instructions" not in str(
         env.provider.text_chat.call_args.kwargs["contexts"]
     )
+    session = await env.native.open_session(
+        session_id=agent["conversation_id"],
+        options={"profile": "subagent"},
+    )
+    await session.close()
+    await env.service.send(
+        env.root, agent["agent_id"], [{"type": "plain", "text": "After reopening"}]
+    )
+    result = await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    assert result["agents"][0]["state"] == "completed"
+    assert env.context.provider_manager.get_provider_by_id.call_args.args == ("model",)
+    contexts = str(env.provider.text_chat.call_args.kwargs["contexts"])
+    assert "Updated instructions" in contexts
+    assert "Initial" in contexts
+    assert "Continue" in contexts
 
 
 @pytest.mark.asyncio
@@ -97,17 +118,13 @@ async def test_temporary_persona_dialogue_is_used_once_but_not_saved_as_history(
         ],
     }
     selected = await env.save_agent("expert", persona_id="default")
-    agent = await env.native.spawn_agent(
+    agent = await env.service.spawn_configured(
         env.root, [{"type": "plain", "text": "Initial"}], config_id=selected.config_id
     )
     await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
     assert "Temporary setup" in str(env.provider.text_chat.call_args.kwargs["contexts"])
-    row = (
-        await env.db.get_preference(
-            "subagent_native", "conversation", agent["conversation_id"]
-        )
-    ).value
-    assert "Temporary setup" not in str(row["messages"])
+    snapshot = await env.db.conversation_store.read(agent["conversation_id"])
+    assert "Temporary setup" not in str(snapshot.messages)
     await env.service.send(
         env.root, agent["agent_id"], [{"type": "plain", "text": "Continue"}]
     )
@@ -164,7 +181,7 @@ async def test_native_skills_combine_runtime_and_authorized_plugin_selection(
         "skills": selection,
     }
     selected = await env.save_agent("expert", persona_id="default")
-    agent = await env.native.spawn_agent(
+    agent = await env.service.spawn_configured(
         env.root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
     )
     await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")

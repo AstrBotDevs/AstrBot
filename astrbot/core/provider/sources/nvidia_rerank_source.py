@@ -80,7 +80,7 @@ class NvidiaRerankProvider(RerankProvider):
         """解析响应数据"""
         results = response_data.get("rankings", [])
         if not results:
-            logger.warning(f"[NVIDIA Rerank] Empty response: {response_data}")
+            logger.warning("[NVIDIA Rerank] No rankings returned")
             return []
 
         rerank_results = []
@@ -93,7 +93,7 @@ class NvidiaRerankProvider(RerankProvider):
                 )
             except Exception as e:
                 logger.warning(
-                    f"[NVIDIA Rerank] Result parsing error: {e}, Data={item}"
+                    f"[NVIDIA Rerank] Failed to parse result {idx}: {type(e).__name__}"
                 )
 
         rerank_results.sort(key=lambda x: x.relevance_score, reverse=True)
@@ -139,22 +139,16 @@ class NvidiaRerankProvider(RerankProvider):
 
                     except Exception:
                         error_detail = await response.text()
-                        response_data = {"message": error_detail}
-
-                    logger.error(f"[NVIDIA Rerank] API Error Response: {response_data}")
                     raise Exception(f"HTTP {response.status} - {error_detail}")
 
                 response_data = await response.json()
-                logger.debug(f"[NVIDIA Rerank] API Response: {response_data}")
                 results = self._parse_results(response_data, top_n)
                 self._log_usage(response_data)
                 return results
 
         except aiohttp.ClientError as e:
-            logger.error(f"[NVIDIA Rerank] Network error: {e}")
             raise Exception(f"Network error: {e}") from e
         except Exception as e:
-            logger.error(f"[NVIDIA Rerank] Error: {e}")
             raise Exception(f"Rerank error: {e}") from e
 
     async def terminate(self) -> None:

@@ -45,6 +45,11 @@
             :search-keyword="searchKeyword"
             inline
           />
+          <div v-if="config_data.disabled_plugins?.length" class="mt-8">
+            <h3 class="text-subtitle-1 mb-2">{{ tm('overrides.fields.disabledPlugins') }}</h3>
+            <p class="text-body-2 text-medium-emphasis mb-4">{{ tm('overrides.disabledPluginsHint') }}</p>
+            <PluginSetSelector v-model="config_data.disabled_plugins" selection-only />
+          </div>
         </section>
 
         <section
@@ -82,7 +87,9 @@
         </a>
         {{ tm('help.helpMiddle') }}
         <a
-          href="https://qm.qq.com/cgi-bin/qm/qr?k=EYGsuUTfe00_iOu9JTXS7_TEpMkXOvwv&jump_from=webapi&authKey=uUEMKCROfsseS+8IzqPjzV3y1tzy4AkykwTib2jNkOFdzezF9s9XknqnIaf3CDft"
+          :href="locale.startsWith('zh-')
+            ? 'https://docs.astrbot.app/community.html'
+            : 'https://docs.astrbot.app/en/community.html'"
           target="_blank"
           rel="noopener noreferrer"
         >
@@ -97,7 +104,7 @@
 import AiConfigPanel from '@/components/config/AiConfigPanel.vue';
 import AstrBotConfigV4 from '@/components/shared/AstrBotConfigV4.vue';
 import PluginSetSelector from '@/components/shared/PluginSetSelector.vue';
-import { useModuleI18n } from '@/i18n/composables';
+import { useI18n, useModuleI18n } from '@/i18n/composables';
 
 const SECTION_ORDER = ['ai_group', 'platform_group', 'access_group', 'plugin_group', 'ext_group'];
 const SECTION_ICONS = {
@@ -136,6 +143,7 @@ export default {
     }
   },
   setup() {
+    const { locale } = useI18n();
     const { tm: tmConfig } = useModuleI18n('features/config');
     const { tm: tmMetadata } = useModuleI18n('features/config-metadata');
     const { tm: sharedTm } = useModuleI18n('core/shared');
@@ -148,7 +156,7 @@ export default {
       return tmConfig(key);
     };
 
-    return { tm, sharedTm };
+    return { locale, tm, sharedTm };
   },
   data() {
     return {
@@ -255,7 +263,7 @@ export default {
   min-height: 34px;
   padding: 6px 9px 6px 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-control);
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.64);
   cursor: pointer;
@@ -275,17 +283,6 @@ export default {
   background: rgba(var(--v-theme-on-surface), 0.07);
   color: rgb(var(--v-theme-on-surface));
   font-weight: 760;
-}
-
-.config-workspace__nav-item--active::before {
-  position: absolute;
-  top: 8px;
-  bottom: 8px;
-  left: 0;
-  width: 2px;
-  border-radius: 999px;
-  background: rgba(var(--v-theme-on-surface), 0.52);
-  content: '';
 }
 
 .config-workspace__main {
@@ -329,7 +326,7 @@ export default {
   margin-bottom: 28px !important;
   overflow: hidden !important;
   border: 1px solid var(--config-border) !important;
-  border-radius: 10px !important;
+  border-radius: var(--astrbot-radius-card) !important;
   background: rgb(var(--v-theme-surface)) !important;
   box-shadow: none !important;
 }

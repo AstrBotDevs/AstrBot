@@ -2,6 +2,10 @@
   "page": {
     "title": "設定"
   },
+  "chatNavigation": {
+    "title": "サイドバーに Chat を表示",
+    "subtitle": "上部の Chat 切り替えをサイドバーの「システム」の上に移動します。クリックするとチャット一覧に切り替わります。このブラウザーにのみ保存されます。"
+  },
   "sections": {
     "general": {
       "title": "一般"
@@ -43,24 +47,22 @@
     "restartRequired": "システム設定を保存しました。一部の設定は AstrBot の再起動後に反映されます。",
     "groups": {
       "runtime": {
-        "title": "基本動作",
-        "subtitle": "タイムゾーンと外部から到達可能なコールバック URL。"
+        "title": "基本動作"
       },
       "network": {
-        "title": "プロキシと依存パッケージの取得元",
-        "subtitle": "実行時プロキシ、Python 依存パッケージのインストール設定、PyPI ミラー。"
+        "title": "プロキシと依存パッケージの取得元"
       },
       "webuiSecurity": {
-        "title": "WebUI セキュリティ",
-        "subtitle": "HTTPS、信頼済みプロキシヘッダー、ログイン回数制限、TOTP。"
+        "title": "WebUI セキュリティ"
       },
       "logs": {
-        "title": "ログ",
-        "subtitle": "コンソールログ、ファイルログ、Trace ファイルログ。"
+        "title": "ログ"
       },
       "tempStorage": {
-        "title": "キャッシュ",
-        "subtitle": "一時ディレクトリを自動消去するしきい値。"
+        "title": "キャッシュ"
+      },
+      "usageData": {
+        "title": "ユーザーエクスペリエンス改善プログラム"
       }
     },
     "timePreview": {
@@ -126,6 +128,11 @@
   },
   "system": {
     "title": "システム",
+    "onboarding": {
+      "title": "初回セットアップ",
+      "subtitle": "既存の設定を保持したまま、モデルの再設定、ChatUI のテスト、メッセージプラットフォームの設定を行います。",
+      "button": "セットアップを再開"
+    },
     "restart": {
       "title": "再起動",
       "subtitle": "AstrBot を再起動",
