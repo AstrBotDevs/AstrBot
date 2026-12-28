@@ -3,6 +3,7 @@ import sqlite3
 import pytest
 
 from astrbot.core.db.vec_db.faiss_impl.document_storage import DocumentStorage
+from astrbot.core.knowledge_base.retrieval.tokenizer import tokenize_text
 
 
 @pytest.mark.asyncio
@@ -99,5 +100,43 @@ async def test_document_storage_fts_recovers_from_legacy_non_fts_table(tmp_path)
 
     assert results is not None
     assert [result["doc_id"] for result in results] == ["legacy-fix"]
+
+    await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_document_storage_fts_rebuilds_index_of_split_words(tmp_path):
+    db_path = tmp_path / "doc.db"
+    # "Hoàn tiền" with separate accents, as in text copied from a PDF or macOS.
+    texts = {"cat": "Кот спит", "current": "Ток", "refund": "Hoa\u0300n tie\u0302\u0300n"}
+    storage = DocumentStorage(str(db_path))
+    await storage.initialize()
+    await storage.insert_documents_batch(
+        doc_ids=list(texts),
+        texts=list(texts.values()),
+        metadatas=[{"chunk_index": index} for index in range(len(texts))],
+    )
+    await storage.close()
+
+    # The index as it was written when such words were stored letter by letter.
+    conn = sqlite3.connect(db_path)
+    conn.execute("DROP TABLE documents_fts")
+    conn.execute(
+        "CREATE VIRTUAL TABLE documents_fts"
+        " USING fts5(search_text, content='', tokenize='unicode61')"
+    )
+    conn.executemany(
+        "INSERT INTO documents_fts(rowid, search_text) VALUES (?, ?)",
+        [(index, " ".join(text)) for index, text in enumerate(texts.values(), 1)],
+    )
+    conn.commit()
+    conn.close()
+
+    storage = DocumentStorage(str(db_path))
+    await storage.initialize()
+    for query, expected in (("кот", ["cat"]), ("tiền", ["refund"])):
+        results = await storage.search_sparse(tokenize_text(query, set()), limit=10)
+        assert results is not None
+        assert [result["doc_id"] for result in results] == expected
 
     await storage.close()

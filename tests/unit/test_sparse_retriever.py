@@ -125,6 +125,8 @@ async def test_sparse_retriever_falls_back_to_bm25_when_fts5_is_unavailable():
         ("e", "É", ["hit"]),
         ("kiwi", "apple", []),
         ("か", "が", []),
+        ("кот", "Ток", []),
+        ("кот", "Кот спит", ["hit"]),
     ],
 )
 async def test_bm25_fallback_requires_a_token_match_even_when_idf_is_zero(

@@ -17,6 +17,9 @@ from astrbot.core.knowledge_base.retrieval.tokenizer import (
 )
 
 FTS_TABLE_NAME = "documents_fts"
+# An index with another column name is recreated and filled again from the documents.
+# Rename the column when `tokenize_text` changes: old rows hold the old tokens.
+FTS_COLUMN_NAME = "search_words"
 FTS_REBUILD_BATCH_SIZE = 1000
 
 
@@ -146,7 +149,7 @@ class DocumentStorage:
                     f"""
                     {create_clause} {FTS_TABLE_NAME}
                     USING fts5(
-                        search_text,
+                        {FTS_COLUMN_NAME},
                         content='',
                         contentless_delete=1,
                         tokenize='unicode61'
@@ -160,7 +163,7 @@ class DocumentStorage:
                     f"""
                     {create_clause} {FTS_TABLE_NAME}
                     USING fts5(
-                        search_text,
+                        {FTS_COLUMN_NAME},
                         content='',
                         tokenize='unicode61'
                     )
@@ -191,7 +194,7 @@ class DocumentStorage:
             text(f"PRAGMA table_info({FTS_TABLE_NAME})"),
         )
         columns = {row[1] for row in pragma_result.fetchall()}
-        if "search_text" not in columns:
+        if FTS_COLUMN_NAME not in columns:
             return False, False
 
         normalized_sql_no_whitespace = "".join(normalized_sql.split())
@@ -594,7 +597,7 @@ class DocumentStorage:
         await session.execute(
             text(
                 f"""
-                INSERT INTO {FTS_TABLE_NAME}(rowid, search_text)
+                INSERT INTO {FTS_TABLE_NAME}(rowid, {FTS_COLUMN_NAME})
                 VALUES (:rowid, :search_text)
                 """,
             ),
@@ -624,7 +627,7 @@ class DocumentStorage:
         await session.execute(
             text(
                 f"""
-                INSERT INTO {FTS_TABLE_NAME}(rowid, search_text)
+                INSERT INTO {FTS_TABLE_NAME}(rowid, {FTS_COLUMN_NAME})
                 VALUES (:rowid, :search_text)
                 """,
             ),
@@ -654,7 +657,7 @@ class DocumentStorage:
         await session.execute(
             text(
                 f"""
-                INSERT INTO {FTS_TABLE_NAME}({FTS_TABLE_NAME}, rowid, search_text)
+                INSERT INTO {FTS_TABLE_NAME}({FTS_TABLE_NAME}, rowid, {FTS_COLUMN_NAME})
                 VALUES ('delete', :rowid, :search_text)
                 """,
             ),
@@ -698,7 +701,7 @@ class DocumentStorage:
         await session.execute(
             text(
                 f"""
-                INSERT INTO {FTS_TABLE_NAME}({FTS_TABLE_NAME}, rowid, search_text)
+                INSERT INTO {FTS_TABLE_NAME}({FTS_TABLE_NAME}, rowid, {FTS_COLUMN_NAME})
                 VALUES ('delete', :rowid, :search_text)
                 """,
             ),
