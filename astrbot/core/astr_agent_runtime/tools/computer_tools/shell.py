@@ -127,7 +127,9 @@ class ExecuteShellTool(FunctionTool):
 
             env = dict(env or {})
             if local_runtime:
-                if not isinstance(sb.shell, LocalShellComponent):
+                if local_policy is None or not isinstance(
+                    sb.shell, LocalShellComponent
+                ):
                     return (
                         "Error executing command: local shell component is unavailable."
                     )
@@ -156,6 +158,8 @@ class ExecuteShellTool(FunctionTool):
                     creator_id=creator_id,
                     creator_is_admin=creator_is_admin,
                     sandboxed=sandboxed,
+                    command_mode=local_policy.shell_command_mode,
+                    commands=local_policy.shell_commands,
                     permission_check=lambda: (
                         is_local_runtime(context)
                         and get_local_permission_policy(context) == local_policy
@@ -168,12 +172,8 @@ class ExecuteShellTool(FunctionTool):
                             ).get("admins_id", [])
                         )
                     ),
-                    allow_network=(
-                        local_policy.allow_network if local_policy else True
-                    ),
-                    filesystem_scope=(
-                        local_policy.filesystem_scope if local_policy else "host"
-                    ),
+                    allow_network=local_policy.allow_network,
+                    filesystem_scope=local_policy.filesystem_scope,
                     cwd=cwd,
                     env=env,
                     timeout=min(timeout or 300, 300) if sandboxed else timeout,

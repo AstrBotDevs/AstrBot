@@ -168,7 +168,6 @@ async def test_active_reply_reuses_current_umo_conversation():
     )
     event.request_llm.assert_called_once_with(
         prompt="hello",
-        session_id="session-1",
         image_urls=[],
         conversation=conv,
     )

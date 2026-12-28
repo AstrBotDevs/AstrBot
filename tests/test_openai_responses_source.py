@@ -1,13 +1,25 @@
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
+from openai import BadRequestError
 from openai.types.responses import Response
 
 from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.core.provider.sources.openai_responses_source import (
     ProviderOpenAIResponses,
 )
+from astrbot.core.storage import db_helper
+
+
+@pytest.fixture(autouse=True)
+def chat_attempts(monkeypatch):
+    """Capture attempt records without starting background SQLite writes."""
+    attempts = []
+    monkeypatch.setattr(db_helper.chat_usage_writer, "enqueue", attempts.append)
+    return attempts
 
 
 def _make_provider(overrides: dict | None = None) -> ProviderOpenAIResponses:
@@ -215,6 +227,7 @@ async def test_query_flattens_tools_and_enforces_stateless_body(monkeypatch):
         {
             "custom_extra_body": {
                 "reasoning_effort": "low",
+                "prompt_cache_key": "configured",
                 "previous_response_id": "resp_previous",
                 "conversation": "conv_1",
                 "store": True,
@@ -281,7 +294,11 @@ async def test_query_flattens_tools_and_enforces_stateless_body(monkeypatch):
             },
         }
     ]
-    assert captured["extra_body"] == {"reasoning": {"effort": "low"}}
+    assert "prompt_cache_key" not in captured
+    assert captured["extra_body"] == {
+        "reasoning": {"effort": "low"},
+        "prompt_cache_key": "configured",
+    }
     assert result.role == "tool"
     assert result.tools_call_name == ["weather"]
     assert result.tools_call_args == [{"city": "SZ"}]
@@ -331,10 +348,8 @@ async def test_parse_response_extracts_text_reasoning_usage_and_replay_state():
     ]
 
 
-@pytest.mark.asyncio
-async def test_query_stream_yields_semantic_deltas_and_final_response(monkeypatch):
-    provider = _make_provider()
-    final_response = _make_response(
+def _text_response(text: str) -> Response:
+    return _make_response(
         [
             {
                 "type": "message",
@@ -342,11 +357,118 @@ async def test_query_stream_yields_semantic_deltas_and_final_response(monkeypatc
                 "status": "completed",
                 "role": "assistant",
                 "content": [
-                    {"type": "output_text", "text": "hello", "annotations": []},
+                    {"type": "output_text", "text": text, "annotations": []},
                 ],
             }
         ]
     )
+
+
+@pytest.mark.asyncio
+async def test_stateless_responses_cache_routing(monkeypatch):
+    from astrbot.core.platform.astr_message_event import current_message_event
+
+    provider = _make_provider()
+    sent = []
+
+    async def fake_create(**kwargs):
+        sent.append(kwargs | kwargs["extra_body"])
+        return _text_response("ok")
+
+    monkeypatch.setattr(provider.client.responses, "create", fake_create)
+
+    async def route(conv, text):
+        payload = {"model": "gpt-test", "input": text, "instructions": "same prefix"}
+        await provider._query(payload, None, conversation_id=conv)
+        assert "prompt_cache_key" not in payload
+        return sent[-1]["prompt_cache_key"]
+
+    first = await route(" first ", "a")
+    assert sent[-1]["extra_headers"]["x-astrbot-conversation-id"] == "first"
+    assert first and first != "first"
+    assert first == await route("first", "b")
+    assert first != await route("second", "a")
+    prefix = await route(None, "a")
+    assert prefix and prefix == await route(None, "b")
+
+    token = current_message_event.set(
+        SimpleNamespace(agent_session=SimpleNamespace(session_id="event-session"))
+    )
+    try:
+        session = await route("   ", "x")
+        assert session and session != first
+        assert session == await route("event-session", "y")
+    finally:
+        current_message_event.reset(token)
+
+    provider.provider_config["custom_extra_body"] = {"prompt_cache_key": "configured"}
+    await provider.text_chat(prompt="hi", prompt_cache_key="caller-key")
+    assert sent[-1]["prompt_cache_key"] == "caller-key"
+    await provider.text_chat(prompt="hi", prompt_cache_key=None)
+    assert "prompt_cache_key" not in sent[-1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("azure_headers", [None, {}, {"api-key": "configured"}])
+async def test_generated_cache_key_fallback_and_retries(
+    monkeypatch, azure_headers, chat_attempts
+):
+    config = {"key": ["key-1", "key-2"]}
+    if azure_headers is not None:
+        config.update(api_version="2025-04-01-preview", custom_headers=azure_headers)
+    provider = _make_provider(config)
+    calls = []
+    detail = {"type": "extra_forbidden", "loc": ["body", "prompt_cache_key"]}
+    replies = [
+        (422, {"detail": [detail]}),
+        (503, {}),
+        (429, {}),
+        (200, _text_response("ok").model_dump()),
+    ]
+
+    async def send(request, **kwargs):
+        status, body = replies[len(calls)]
+        calls.append(request)
+        provider.client.api_key = "concurrent-other-key"
+        return httpx.Response(status, json=body, request=request)
+
+    monkeypatch.setattr(provider.client._client, "send", send)
+    monkeypatch.setattr("random.choice", lambda seq: seq[0])
+    monkeypatch.setattr("asyncio.sleep", AsyncMock())
+    result = await provider.text_chat(
+        prompt="hi", conversation_id="conv-1", request_max_retries=2
+    )
+    assert result.completion_text == "ok"
+    assert [a.status for a in chat_attempts] == ["error", "error", "error", "completed"]
+    assert json.loads(calls[0].content)["prompt_cache_key"]
+    assert all("prompt_cache_key" not in json.loads(r.content) for r in calls[1:])
+    for request, key in zip(calls, ["key-1", "key-1", "key-1", "key-2"], strict=True):
+        assert request.headers["Authorization"] == f"Bearer {key}"
+        if azure_headers is not None:
+            assert request.headers["api-key"] == azure_headers.get("api-key", key)
+
+
+@pytest.mark.asyncio
+async def test_unrelated_400_does_not_retry_echoed_cache_key(monkeypatch):
+    provider = _make_provider()
+    calls = []
+
+    async def send(request, **kwargs):
+        calls.append(request)
+        message = f"Unknown parameter: foo. Request: {request.content.decode()}"
+        return httpx.Response(400, text=message, request=request)
+
+    monkeypatch.setattr(provider.client._client, "send", send)
+    with pytest.raises(BadRequestError, match="Unknown parameter: foo"):
+        await provider._query({"model": "gpt-test", "input": "hi"}, tools=None)
+    assert len(calls) == 1
+    assert "prompt_cache_key" in json.loads(calls[0].content)
+
+
+@pytest.mark.asyncio
+async def test_query_stream_yields_semantic_deltas_and_final_response(monkeypatch):
+    provider = _make_provider()
+    final_response = _text_response("hello")
     captured: dict = {}
 
     async def fake_stream():
@@ -358,8 +480,11 @@ async def test_query_stream_yields_semantic_deltas_and_final_response(monkeypatc
         yield SimpleNamespace(type="response.output_text.delta", delta="hello")
         yield SimpleNamespace(type="response.completed", response=final_response)
 
+    stream_keys = []
+
     async def fake_create(**kwargs):
         captured.update(kwargs)
+        stream_keys.append((kwargs | kwargs["extra_body"])["prompt_cache_key"])
         return fake_stream()
 
     monkeypatch.setattr(provider.client.responses, "create", fake_create)
@@ -369,9 +494,17 @@ async def test_query_stream_yields_semantic_deltas_and_final_response(monkeypatc
         async for result in provider._query_stream(
             {"model": "gpt-test", "input": "hi", "store": False},
             tools=None,
+            conversation_id="stable-stream-session",
         )
     ]
+    async for _ in provider._query_stream(
+        {"model": "gpt-test", "input": "changed"},
+        tools=None,
+        conversation_id="stable-stream-session",
+    ):
+        pass
 
+    assert stream_keys[0] and stream_keys[0] == stream_keys[1]
     assert captured["stream"] is True
     assert captured["store"] is False
     assert len(results) == 3
@@ -518,9 +651,23 @@ async def test_responses_skips_untagged_cross_origin_non_reasoning_and_retry(
     ]
     assert reasoning_ids == ["rs_ok"]
     assert all(item.get("id") != "rs_legacy" for item in response_input)
-    assert all(item.get("role") != "assistant" or item.get("content") == "done" for item in response_input)
+    assert all(
+        item.get("role") != "assistant" or item.get("content") == "done"
+        for item in response_input
+    )
 
-    async def fake_super_handle(self, error, payloads, context_query, func_tool, chosen_key, available_api_keys, retry_cnt, max_retries, image_fallback_used=False):
+    async def fake_super_handle(
+        self,
+        error,
+        payloads,
+        context_query,
+        func_tool,
+        chosen_key,
+        available_api_keys,
+        retry_cnt,
+        max_retries,
+        image_fallback_used=False,
+    ):
         return (
             True,
             chosen_key,
