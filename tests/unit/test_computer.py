@@ -514,6 +514,18 @@ class TestSecurityRestrictions:
             "kill -s KILL 1",
             "kill -s SIGKILL 1",
             "kill -KILL 1",
+            # "-sig..." and "-sIG..." are signal spellings, not -s values.
+            "kill -sigkill 1",
+            "/usr/bin/kill -sigkill 1",
+            "command kill -sigkill 1",
+            "busybox kill -sigkill 1",
+            "kill -sIgKILL 1",
+            "kill -sIGKILL 1",
+            "kill -sigKILL 1",
+            "kill -a -sigkill 1",
+            "kill -q 5 -sigkill 1",
+            "kill --timeout 1000 -sigkill 1",
+            "kill -sigkill -1",
         ]
         for cmd in blocked:
             assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
@@ -561,6 +573,11 @@ class TestSecurityRestrictions:
             "pkill -CLD rm",
             "pkill -IOT rm",
             "pkill -RTMAX rm",
+            # kill signal spellings that are not the KILL signal.
+            "kill -s TERM 1",
+            "kill -l 9",
+            "kill -sIGTERM 1",
+            "kill -sigterm 1",
         ]
         for cmd in allowed:
             assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"

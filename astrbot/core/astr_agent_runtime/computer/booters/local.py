@@ -554,6 +554,14 @@ def _kill_signal(flags: list[str]) -> list[str]:
                         position += 1
                     continue
                 break
+            # util-linux kill matches "-s" exactly, so "-sigKILL" and
+            # "-sIGKILL" are signal spellings (the "sig" prefix is matched
+            # case-insensitively), not the -s option with a value.
+            if cluster.casefold().startswith("sig") and _SIGNAL_NAME.match(cluster):
+                signals.append(cluster)
+                main_signal_seen = True
+                position += 1
+                continue
             if cluster[0] in {"s", "n"}:
                 value = cluster[1:]
                 if value:
