@@ -70,7 +70,7 @@ sys.stdout.write("".join(results))
 
 
 # Separators that end one shell command and start the next.
-_SHELL_SEPARATORS = re.compile(r"&&|\|\||[;&|\n\r]")
+_SHELL_SEPARATORS = re.compile(r"&&|\|\||[;&|\n\r()]")
 
 # Programs that run their payload, or wrap another program, so the command to
 # inspect is not simply the first token.
@@ -967,9 +967,19 @@ def _is_safe_argv(
         value_flags = _WRAPPER_VALUE_FLAGS | _WRAPPER_VALUE_FLAGS_BY_NAME.get(
             wrapper, set()
         )
+        long_value_options = {
+            flag[2:]: True for flag in value_flags if flag.startswith("--")
+        }
         while index < len(argv) and argv[index].startswith("-"):
             flag = argv[index]
             index += 1
+            if flag.startswith("--"):
+                # GNU wrappers accept any unambiguous long-option prefix.
+                name, equals, _ = flag.partition("=")
+                resolved = _resolve_long_option(name[2:].casefold(), long_value_options)
+                if resolved is not None and not equals:
+                    index += 1
+                continue
             if flag in value_flags:
                 index += 1
         if wrapper == "timeout" and index < len(argv):
@@ -1051,19 +1061,28 @@ def _is_safe_argv(
             return False
 
     if " kill -9 " in patterns and name in {"kill", "pkill"}:
-        for position, flag in enumerate(flags):
-            if not flag.startswith("-"):
-                continue
+        signal = ""
+        position = 0
+        while position < len(flags):
+            flag = flags[position]
+            if flag == "--":
+                # Everything after "--" is an operand, not a signal.
+                break
             if flag in {"-s", "--signal"}:
                 signal = flags[position + 1] if position + 1 < len(flags) else ""
-            elif flag.startswith("-s") and len(flag) > 2:
-                signal = flag[2:]
-            elif flag.startswith("--signal="):
+                break
+            if flag.startswith("--signal="):
                 signal = flag.split("=", 1)[1]
-            else:
+                break
+            if flag.startswith("-s") and len(flag) > 2:
+                signal = flag[2:]
+                break
+            if flag.startswith("-") and not flag.startswith("--"):
+                # The first option token is the signal; later tokens are PIDs.
                 signal = flag.lstrip("-")
-            if signal.casefold() in {"9", "kill", "sigkill"}:
-                return False
+            break
+        if signal.casefold() in {"9", "kill", "sigkill"}:
+            return False
 
     if (
         " dd if=" in patterns

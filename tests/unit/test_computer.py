@@ -413,6 +413,32 @@ class TestSecurityRestrictions:
             "coproc ( rm -rf / )",
             "( rm -rf / )",
             "f() { rm -rf /; }",
+            # Parentheses without spaces must not hide the command.
+            "(rm -rf /)",
+            "(rm -rf / )",
+            "true && (rm -rf /)",
+            "echo hi; (rm -rf /)",
+            "sh -c '(rm -rf /)'",
+            "eval '(rm -rf /)'",
+            "env -S '(rm -rf /)'",
+            "coproc (rm -rf /)",
+            "coproc foo (rm -rf /)",
+            # Function definitions with or without spaces still run their body.
+            "f(){ rm -rf /; }",
+            "f(){ rm -rf /; }; f",
+            "foo () { rm -rf /; }",
+            "f () { rm -rf /; }",
+            "function f(){ rm -rf /; }",
+            "function f () { rm -rf /; }",
+            # GNU long option prefixes for wrapper value options.
+            "xargs --max-c 500 rm -rf /",
+            "xargs --max-a 1 rm -rf /",
+            "timeout --signa KILL 5 rm -rf /",
+            "timeout --kill-a 1 5 rm -rf /",
+            "time --out x rm -rf /",
+            "time --forma x rm -rf /",
+            "ionice --classd 3 rm -rf /",
+            "ionice --pi 123 rm -rf /",
             # Abbreviated long options and signal names.
             "rm --r -f /",
             "kill -s KILL 1",
@@ -431,7 +457,13 @@ class TestSecurityRestrictions:
             "exec -a foo echo hi",
             "( echo hi )",
             "f() { echo hi; }",
+            "f(){ echo hi; }",
+            "function f { echo hi; }",
             "kill -15 1",
+            # "--" and operands are not signals.
+            "kill -- -9",
+            "kill -15 -9",
+            "kill -s TERM -- -9",
         ]
         for cmd in allowed:
             assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
@@ -457,6 +489,8 @@ class TestSecurityRestrictions:
             # ionice options taking a value.
             ("ionice -c 3 curl x", ("curl",)),
             ("exec -a foo curl x", ("curl",)),
+            ("(curl x)", ("curl",)),
+            ("(rm -rf /)", ("rm -rf",)),
         ]
         for cmd, commands in blocked:
             assert _is_safe_command(cmd, "blocklist", commands) is False, (
