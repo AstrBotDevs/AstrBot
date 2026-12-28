@@ -165,6 +165,23 @@ _WRAPPER_VALUE_FLAGS = {
     "--signal",
     "-u",
     "--unset",
+    # xargs, timeout, time, exec and stdbuf options that take a value.
+    "-I",
+    "-L",
+    "-P",
+    "-d",
+    "-E",
+    "-a",
+    "-k",
+    "--kill-after",
+    "--max-args",
+    "--max-lines",
+    "--max-procs",
+    "--delimiter",
+    "--eof",
+    "--arg-file",
+    "-f",
+    "--format",
 }
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # Programs that are destructive whatever arguments they receive.
@@ -177,6 +194,7 @@ _SHELL_KEYWORDS = {
     "{",
     "}",
     "case",
+    "coproc",
     "do",
     "done",
     "elif",
@@ -236,7 +254,7 @@ def _skip_options(
     value_short: str,
     optional_short: str,
     long_options: dict[str, bool],
-) -> int | None:
+) -> tuple[int, bool] | None:
     """Skip the options of a wrapper program.
 
     Args:
@@ -248,22 +266,26 @@ def _skip_options(
         long_options: Long options mapped to whether they take a value.
 
     Returns:
-        The index of the first non-option token, or None when an option is
-        unknown, ambiguous or missing its value.
+        The index of the first non-option token and whether a shell mode option
+        was seen, or None when an option is unknown, ambiguous or missing its
+        value.
     """
+    shell_mode = False
     while index < len(argv):
         token = argv[index]
         if token == "--":
-            return index + 1
+            return index + 1, shell_mode
         if not token.startswith("-") or token == "-":
-            return index
+            return index, shell_mode
         index += 1
         if token.startswith("--"):
             name, equals, _ = token.partition("=")
             resolved = _resolve_long_option(name[2:], long_options)
             if resolved is None:
                 return None
-            _, takes_value = resolved
+            option, takes_value = resolved
+            if option in {"login", "shell"}:
+                shell_mode = True
             if takes_value and not equals:
                 if index >= len(argv):
                     return None
@@ -275,6 +297,8 @@ def _skip_options(
             rest = cluster[1:]
             if option not in short_options:
                 return None
+            if option in {"i", "s"}:
+                shell_mode = True
             if option in value_short:
                 if not rest:
                     if index >= len(argv):
@@ -282,9 +306,11 @@ def _skip_options(
                     index += 1
                 break
             if option in optional_short:
+                if not rest and index < len(argv) and not argv[index].startswith("-"):
+                    index += 1
                 break
             cluster = rest
-    return index
+    return index, shell_mode
 
 
 def _blocked_patterns(commands: tuple[str, ...]) -> tuple[str, ...]:
@@ -425,10 +451,20 @@ def _tokenize_env_split_string(payload: str) -> list[str] | None:
         if char == "#" and sep:
             break
         if char == "\\":
-            if sq and (index + 1 >= length or payload[index + 1] not in {"\\", "'"}):
-                append("\\")
-                index += 1
-                continue
+            if sq:
+                if index + 1 >= length:
+                    append("\\")
+                    index += 1
+                    continue
+                following = payload[index + 1]
+                if following == "_":
+                    sep = True
+                    index += 2
+                    continue
+                if following not in {"\\", "'"}:
+                    append("\\")
+                    index += 1
+                    continue
             index += 1
             if index >= length:
                 return None
@@ -704,37 +740,49 @@ def _is_safe_argv(
             argv = env_command
             index = 0
             continue
-        if wrapper == "sudo":
-            next_index = _skip_options(
-                argv,
-                index + 1,
-                _SUDO_SHORT_OPTIONS,
-                _SUDO_VALUE_OPTIONS,
-                _SUDO_OPTIONAL_VALUE_OPTIONS,
-                _SUDO_LONG_OPTIONS,
-            )
-            if next_index is None:
+        if wrapper in {"sudo", "doas"}:
+            if wrapper == "sudo":
+                parsed = _skip_options(
+                    argv,
+                    index + 1,
+                    _SUDO_SHORT_OPTIONS,
+                    _SUDO_VALUE_OPTIONS,
+                    _SUDO_OPTIONAL_VALUE_OPTIONS,
+                    _SUDO_LONG_OPTIONS,
+                )
+            else:
+                parsed = _skip_options(
+                    argv,
+                    index + 1,
+                    _DOAS_SHORT_OPTIONS,
+                    _DOAS_VALUE_OPTIONS,
+                    _DOAS_OPTIONAL_VALUE_OPTIONS,
+                    _DOAS_LONG_OPTIONS,
+                )
+            if parsed is None:
                 return False
-            index = next_index
-            continue
-        if wrapper == "doas":
-            next_index = _skip_options(
-                argv,
-                index + 1,
-                _DOAS_SHORT_OPTIONS,
-                _DOAS_VALUE_OPTIONS,
-                _DOAS_OPTIONAL_VALUE_OPTIONS,
-                _DOAS_LONG_OPTIONS,
-            )
-            if next_index is None:
-                return False
+            next_index, shell_mode = parsed
+            if shell_mode:
+                # sudo -s/-i and doas -s run the remaining arguments as a shell
+                # command line, so inspect them like one.
+                payload = " ".join(argv[next_index:])
+                if not payload or not _is_safe_command(payload, "blocklist", commands):
+                    return False
+                return True
             index = next_index
             continue
         index += 1
         while index < len(argv) and argv[index].startswith("-"):
             flag = argv[index]
             index += 1
-            if flag in _WRAPPER_VALUE_FLAGS:
+            if (
+                flag in _WRAPPER_VALUE_FLAGS
+                or (wrapper == "time" and flag in {"-o", "--output"})
+                or (
+                    wrapper == "stdbuf"
+                    and flag in {"-i", "-o", "-e", "--input", "--output", "--error"}
+                )
+            ):
                 index += 1
         if wrapper == "timeout" and index < len(argv):
             index += 1
@@ -747,6 +795,23 @@ def _is_safe_argv(
 
     name = _basename(argv[index])
     flags = argv[index + 1 :]
+
+    if name == "eval":
+        # eval joins its arguments and runs the result as a shell command line.
+        return _is_safe_command(" ".join(flags), "blocklist", commands)
+
+    if name == "find":
+        for position, flag in enumerate(flags):
+            if flag not in {"-exec", "-execdir", "-ok", "-okdir"}:
+                continue
+            # The command after -exec runs until a ';' or '+' terminator.
+            sub_argv: list[str] = []
+            for token in flags[position + 1 :]:
+                if token in {";", "+"}:
+                    break
+                sub_argv.append(token)
+            if not sub_argv or not _is_safe_argv(sub_argv, commands):
+                return False
 
     if name in _UNSAFE_PROGRAMS:
         # Match the program against the default entry that names it, so a

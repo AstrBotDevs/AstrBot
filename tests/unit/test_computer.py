@@ -338,6 +338,8 @@ class TestSecurityRestrictions:
             "env --ch /tmp 'rm' -rf /",
             # GNU env -S backslash escapes split arguments.
             "env -S 'rm\\_-rf\\_/'",
+            # A single-quoted payload still treats \_ as an argument separator.
+            "env -S \"'rm\\_-rf\\_/'\"",
         ]
         for cmd in blocked:
             assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
@@ -353,12 +355,56 @@ class TestSecurityRestrictions:
         for cmd in allowed:
             assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
 
+    def test_is_safe_command_checks_eval_and_find_exec(self):
+        """Test commands that run a payload are inspected, not matched as text."""
+        blocked = [
+            "eval rm -rf /",
+            "eval 'rm -rf /'",
+            "coproc rm -rf /",
+            "find . -exec rm -rf {} +",
+            "find . -exec 'rm' '-rf' / +",
+        ]
+        for cmd in blocked:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+        allowed = [
+            "eval echo hi",
+            "find . -name '*.py'",
+            "find . -exec echo {} +",
+        ]
+        for cmd in allowed:
+            assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
+
+    def test_is_safe_command_skips_wrapper_option_values(self):
+        """Test options taking a value do not hide the wrapped command."""
+        blocked = [
+            "xargs -I {} 'rm' -rf {}",
+            "xargs -I {} '/bin/rm' '-rf' '/'",
+            "timeout -k 1 5 'rm' -rf /",
+            "timeout -k 1 5 '/bin/rm' '-rf' '/'",
+        ]
+        for cmd in blocked:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+        allowed = [
+            "xargs -I {} echo {}",
+            "timeout -k 1 5 echo hi",
+        ]
+        for cmd in allowed:
+            assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
+
     def test_is_safe_command_custom_entries_after_wrappers(self):
         """Test custom entries match the command a wrapper would run."""
         blocked = [
             ("sudo 'curl' x", ("curl",)),
             ("sudo -u root 'curl' x", ("curl",)),
             ("doas 'curl' x", ("curl",)),
+            # sudo -s/-i/--shell run the remaining arguments as a shell line.
+            ("sudo -s 'curl x'", ("curl",)),
+            ("sudo -i 'rm -rf /'", ("rm -rf",)),
+            ("sudo -u root -s 'curl x'", ("curl",)),
+            ("sudo --shell 'curl x'", ("curl",)),
+            # -h consumes a host argument before the command.
+            ("sudo -h host 'curl' x", ("curl",)),
+            ("sudo -h host 'rm' -rf /", ("rm -rf",)),
         ]
         for cmd, commands in blocked:
             assert _is_safe_command(cmd, "blocklist", commands) is False, (
