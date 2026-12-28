@@ -462,21 +462,24 @@ async def test_openai_payload_keeps_reasoning_content_in_assistant_history():
         await provider.terminate()
 
 
+ABSENT = object()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("overrides", "expected"),
     [
         # Unknown model or alias: a turn without reasoning gets no field.
-        ({}, [None, "why", None]),
-        ({"reasoning_history": "auto"}, [None, "why", None]),
-        ({"reasoning_history": "required"}, ["", "why", ""]),
-        ({"reasoning_history": "strip"}, [None, None, None]),
+        ({}, [ABSENT, "why", ABSENT, None]),
+        ({"reasoning_history": "auto"}, [ABSENT, "why", ABSENT, None]),
+        ({"reasoning_history": "required"}, ["", "why", "", ""]),
+        ({"reasoning_history": "strip"}, [ABSENT, ABSENT, ABSENT, ABSENT]),
         # The built-in rules still apply, and an explicit setting wins over them.
-        ({"model": "deepseek-v4-pro"}, ["", "why", ""]),
-        ({"model": "mimo-v2.5"}, ["", "why", ""]),
+        ({"model": "deepseek-v4-pro"}, ["", "why", "", ""]),
+        ({"model": "mimo-v2.5"}, ["", "why", "", ""]),
         (
             {"model": "deepseek-v4-pro", "reasoning_history": "strip"},
-            [None, None, None],
+            [ABSENT, ABSENT, ABSENT, ABSENT],
         ),
     ],
 )
@@ -529,6 +532,9 @@ async def test_reasoning_history_controls_replayed_fallback_turns(overrides, exp
             ],
         },
         {"role": "tool", "tool_call_id": "call_1", "content": "result"},
+        {"role": "user", "content": "again"},
+        # Some stored histories keep a null field from an earlier provider.
+        {"role": "assistant", "content": "null turn", "reasoning_content": None},
     ]
     original_contexts = copy.deepcopy(contexts)
     provider = _make_provider({"model": "relay-alias", **overrides})
@@ -541,7 +547,7 @@ async def test_reasoning_history_controls_replayed_fallback_turns(overrides, exp
         await provider.terminate()
 
     history = [m for m in captured[0]["messages"] if m["role"] == "assistant"]
-    assert [m.get("reasoning_content") for m in history] == expected
+    assert [m.get("reasoning_content", ABSENT) for m in history] == expected
     assert "reasoning_history" not in captured[0]
     assert contexts == original_contexts
 

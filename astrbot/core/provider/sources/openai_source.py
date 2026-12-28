@@ -1569,10 +1569,10 @@ class ProviderOpenAIOfficial(Provider):
             if message.get("role") == "assistant":
                 if strip_reasoning:
                     message.pop("reasoning_content", None)
-                elif require_reasoning:
+                elif require_reasoning and message.get("reasoning_content") is None:
                     # Models in thinking mode return 400 when the field is missing
-                    # from assistant history, even if there is no reasoning to send.
-                    message.setdefault("reasoning_content", "")
+                    # or null in assistant history, even if there is no reasoning.
+                    message["reasoning_content"] = ""
 
             # Gemini 的 function_response 要求 google.protobuf.Struct（即 JSON 对象），
             # 纯文本会触发 400 Invalid argument，需要包一层 JSON。

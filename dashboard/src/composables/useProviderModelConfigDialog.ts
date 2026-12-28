@@ -120,6 +120,11 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
       }
     }
 
+    // Other adapters ignore the setting, so do not offer it there.
+    if (!REASONING_HISTORY_ADAPTERS.has(adapterType)) {
+      hiddenKeys.push('reasoning_history')
+    }
+
     for (const key of hiddenKeys) {
       if (schema.provider.items[key]) {
         schema.provider.items[key].invisible = true
