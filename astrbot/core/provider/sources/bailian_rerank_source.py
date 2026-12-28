@@ -170,7 +170,7 @@ class BailianRerankProvider(RerankProvider):
             results = data.get("output", {}).get("results", [])
 
         if not results:
-            logger.warning(f"百炼 Rerank 返回空结果: {data}")
+            logger.warning("Bailian rerank returned no results")
             return []
 
         # 转换为RerankResult对象，使用.get()避免KeyError
@@ -189,7 +189,9 @@ class BailianRerankProvider(RerankProvider):
                 )
                 rerank_results.append(rerank_result)
             except Exception as e:
-                logger.warning(f"解析结果 {idx} 时出错: {e}, result={result}")
+                logger.warning(
+                    f"Bailian failed to parse result {idx}: {type(e).__name__}"
+                )
                 continue
 
         return rerank_results
@@ -244,10 +246,6 @@ class BailianRerankProvider(RerankProvider):
             # 构建请求载荷，如果top_n为None则返回所有重排序结果
             payload = self._build_payload(query, documents, top_n)
 
-            logger.debug(
-                f"百炼 Rerank 请求: query='{query[:50]}...', 文档数量={len(documents)}"
-            )
-
             # 发送请求
             async with self.client.post(self.base_url, json=payload) as response:
                 response.raise_for_status()
@@ -262,15 +260,11 @@ class BailianRerankProvider(RerankProvider):
                 return results
 
         except aiohttp.ClientError as e:
-            error_msg = f"网络请求失败: {e}"
-            logger.error(f"百炼 Rerank 网络请求失败: {e}")
-            raise BailianNetworkError(error_msg) from e
+            raise BailianNetworkError(f"网络请求失败: {e}") from e
         except BailianRerankError:
             raise
         except Exception as e:
-            error_msg = f"重排序失败: {e}"
-            logger.error(f"百炼 Rerank 处理失败: {e}")
-            raise BailianRerankError(error_msg) from e
+            raise BailianRerankError(f"重排序失败: {e}") from e
 
     async def terminate(self) -> None:
         """关闭HTTP客户端会话."""
@@ -279,6 +273,8 @@ class BailianRerankProvider(RerankProvider):
             try:
                 await self.client.close()
             except Exception as e:
-                logger.error(f"关闭 百炼 Rerank 客户端时出错: {e}")
+                logger.error(
+                    f"Failed to close Bailian rerank client: {type(e).__name__}"
+                )
             finally:
                 self.client = None

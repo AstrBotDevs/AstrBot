@@ -2,26 +2,20 @@ import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from astrbot import logger
-from astrbot.core.agent.runners.base import AgentState
-from astrbot.core.agent.tool import ToolSet
-from astrbot.core.config.agent_runner import resolve_context_compression_config
-from astrbot.core.cron.events import CronMessageEvent
 from astrbot.core.db import BaseDatabase
 from astrbot.core.db.po import CronJob
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.message_type import MessageType
-from astrbot.core.provider.entites import ProviderRequest
-from astrbot.core.utils.config_number import coerce_int_config
-from astrbot.core.utils.history_saver import persist_agent_history
 
 if TYPE_CHECKING:
     from astrbot.core.star.context import Context
@@ -29,6 +23,25 @@ if TYPE_CHECKING:
 
 _CRONTAB_WEEKDAY_NAMES = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
 _CRONTAB_WEEKDAY_PATTERN = re.compile(r"^(?:(\*)|(\d+)(?:-(\d+))?)(?:/(\d+))?$")
+
+
+PROACTIVE_AGENT_CRON_WOKE_USER_PROMPT = (
+    "<system_reminder>\n"
+    "# CRON JOB CONTEXT\n"
+    "The following object describes the scheduled task that triggered you:\n"
+    "{cron_job}\n\n"
+    "You are now responding to a scheduled task. "
+    "Do not greet the user or ask questions unless strictly necessary. "
+    "Use the existing conversation and available tools to complete the task. "
+    "If contacting the user, explain why and refer to the task naturally. "
+    "Proceed according to your system instructions. "
+    "Output using same language as previous conversation. "
+    "You can use `send_message_to_user` to send images, files, and other generated artifacts. "
+    "Only messages sent through `send_message_to_user` are delivered to the user. "
+    "Use it for all user-facing messages, including any necessary summary. "
+    'When finished, respond only with "Task complete".'
+    "\n</system_reminder>"
+)
 
 
 def _normalize_crontab_day_of_week(day_of_week: str) -> str:
@@ -108,6 +121,11 @@ class CronJobManager:
         self._started = False
         # The scheduler may start early via _schedule_job; track DB sync separately.
         self._db_synced = False
+        self._running_tasks: dict[str, set[asyncio.Task]] = {}
+        # Ref-counted deletion markers. A run must not register after deletion
+        # has started, and nested/concurrent deletes must not clear the marker
+        # before the last deletion finishes.
+        self._deleting_jobs: dict[str, int] = {}
 
     async def start(self, ctx: "Context") -> None:
         self.ctx: Context = ctx  # star context
@@ -184,10 +202,25 @@ class CronJobManager:
         persistent: bool = True,
         run_once: bool = False,
         run_at: datetime | None = None,
+        interval_seconds: int | None = None,
     ) -> CronJob:
         # If run_once with run_at, store run_at in payload for later reference.
         if run_once and run_at:
             payload = {**payload, "run_at": run_at.isoformat()}
+        interval_anchor_at = None
+        if interval_seconds is not None:
+            interval_anchor_at = datetime.now(UTC)
+            self._build_trigger(
+                CronJob(
+                    name=name,
+                    job_type="active_agent",
+                    cron_expression=cron_expression,
+                    run_once=run_once,
+                    payload=payload,
+                    interval_seconds=interval_seconds,
+                    interval_anchor_at=interval_anchor_at,
+                )
+            )
         job = await self.db.create_cron_job(
             name=name,
             job_type="active_agent",
@@ -198,32 +231,120 @@ class CronJobManager:
             enabled=enabled,
             persistent=persistent,
             run_once=run_once,
+            interval_seconds=interval_seconds,
+            interval_anchor_at=interval_anchor_at,
         )
         if enabled:
             self._schedule_job(job)
         return job
 
-    async def update_job(self, job_id: str, **kwargs) -> CronJob | None:
-        current_job = await self.db.get_cron_job(job_id)
-        if not current_job:
-            return None
-        candidate = current_job.model_copy(update=kwargs)
-        if candidate.enabled:
-            # Invalid edits must not overwrite the durable job or remove its
-            # working schedule. Disabled legacy jobs can still be corrected.
-            self._build_trigger(candidate)
-        job = await self.db.update_cron_job(job_id, **kwargs)
-        if not job:
-            return None
-        self._remove_scheduled(job_id)
-        if job.enabled:
-            self._schedule_job(job)
-        return job
+    async def update_job(
+        self, job_id: str, *, payload_patch: dict | None = None, **kwargs
+    ) -> CronJob | None:
+        """Apply a partial edit to the latest job and its live schedule together.
+
+        Args:
+            job_id: Job to edit.
+            payload_patch: Individual payload fields to merge. A null session
+                or run_at clears that field.
+            **kwargs: Explicit job fields, including any schedule changes.
+
+        Returns:
+            The updated job, or None if it no longer exists.
+
+        Raises:
+            CronJobSchedulingError: If the resulting schedule is invalid.
+        """
+        async with self._lock:
+            current_job = await self.db.get_cron_job(job_id)
+            if not current_job:
+                return None
+
+            patch = dict(payload_patch or {})
+            interval = kwargs.get("interval_seconds", current_job.interval_seconds)
+            schedule_changed = "run_at" in patch or not {
+                "run_once",
+                "cron_expression",
+                "interval_seconds",
+            }.isdisjoint(kwargs)
+            reschedule = schedule_changed or not {
+                "payload",
+                "enabled",
+                "timezone",
+            }.isdisjoint(kwargs)
+
+            # Clear the other mode's fields only on a schedule edit. An
+            # interval must be explicitly cleared before switching modes.
+            if (
+                schedule_changed
+                and current_job.job_type == "active_agent"
+                and interval is None
+            ):
+                if kwargs.get("run_once", current_job.run_once):
+                    kwargs["cron_expression"] = None
+                elif current_job.run_once or "run_at" in patch:
+                    patch["run_at"] = None
+
+            if patch:
+                payload = dict(kwargs.get("payload", current_job.payload) or {})
+                for key, value in patch.items():
+                    if key in ("session", "run_at") and value is None:
+                        payload.pop(key, None)
+                    else:
+                        payload[key] = value
+                kwargs["payload"] = payload
+            if not kwargs:
+                return current_job
+
+            if interval != current_job.interval_seconds:
+                kwargs["interval_anchor_at"] = (
+                    datetime.now(UTC) if interval is not None else None
+                )
+            candidate = current_job.model_copy(update=kwargs)
+            if (
+                candidate.enabled
+                or candidate.interval_seconds is not None
+                or schedule_changed
+            ):
+                # Validate before touching the durable job or its working schedule.
+                self._build_trigger(candidate)
+            job = await self.db.update_cron_job(job_id, **kwargs)
+            if not job:
+                return None
+            if reschedule:
+                self._remove_scheduled(job_id)
+                if job.enabled:
+                    self._schedule_job(job)
+            return job
 
     async def delete_job(self, job_id: str) -> None:
-        self._remove_scheduled(job_id)
-        self._basic_handlers.pop(job_id, None)
-        await self.db.delete_cron_job(job_id)
+        """Remove a schedule and drain its active runs before deleting its row.
+
+        Runs that have already started are cancelled and drained. Runs that
+        start after deletion begins return without executing.
+
+        Args:
+            job_id: Job to delete, including any currently executing run.
+        """
+        self._deleting_jobs[job_id] = self._deleting_jobs.get(job_id, 0) + 1
+        try:
+            self._remove_scheduled(job_id)
+            self._basic_handlers.pop(job_id, None)
+            tasks = [
+                task
+                for task in self._running_tasks.get(job_id, set())
+                if task is not asyncio.current_task() and not task.done()
+            ]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await self.db.delete_cron_job(job_id)
+        finally:
+            remaining = self._deleting_jobs.get(job_id, 0) - 1
+            if remaining > 0:
+                self._deleting_jobs[job_id] = remaining
+            else:
+                self._deleting_jobs.pop(job_id, None)
 
     async def list_jobs(self, job_type: str | None = None) -> list[CronJob]:
         return await self.db.list_cron_jobs(job_type)
@@ -232,7 +353,9 @@ class CronJobManager:
         if self.scheduler.get_job(job_id):
             self.scheduler.remove_job(job_id)
 
-    def _build_trigger(self, job: CronJob) -> CronTrigger | DateTrigger:
+    def _build_trigger(
+        self, job: CronJob
+    ) -> CronTrigger | DateTrigger | IntervalTrigger:
         """Validate a job's timing without modifying stored or scheduled jobs.
 
         Args:
@@ -255,7 +378,33 @@ class CronJobManager:
                         job.timezone,
                         job.job_id,
                     )
-            if job.run_once:
+            if job.interval_seconds is not None:
+                seconds = job.interval_seconds
+                if (
+                    type(seconds) is not int
+                    or not 60 <= seconds <= 2_147_483_647
+                    or seconds % 60
+                ):
+                    raise ValueError(
+                        "interval_seconds must be an integer multiple of 60 "
+                        "between 60 and 2147483647"
+                    )
+                if job.run_once or job.cron_expression or job.payload.get("run_at"):
+                    raise ValueError("interval cannot be combined with cron or run_at")
+                anchor = job.interval_anchor_at
+                if anchor is None:
+                    raise ValueError("interval job missing interval_anchor_at")
+                # SQLite returns naive UTC timestamps. Keep elapsed durations
+                # independent of the display timezone and daylight saving time.
+                if anchor.tzinfo is None:
+                    anchor = anchor.replace(tzinfo=UTC)
+                anchor = anchor.astimezone(UTC)
+                trigger = IntervalTrigger(
+                    seconds=seconds,
+                    start_date=anchor + timedelta(seconds=seconds),
+                    timezone=UTC,
+                )
+            elif job.run_once:
                 run_at_str = None
                 if isinstance(job.payload, dict):
                     run_at_str = job.payload.get("run_at")
@@ -314,7 +463,7 @@ class CronJobManager:
         aps_job = self.scheduler.get_job(job_id)
         if not aps_job or aps_job.next_run_time is None:
             return None
-        return aps_job.next_run_time.astimezone(timezone.utc)
+        return aps_job.next_run_time.astimezone(UTC)
 
     def get_next_run_time(self, job_id: str) -> datetime | None:
         """Read the live next-run time straight from the scheduler.
@@ -344,38 +493,64 @@ class CronJobManager:
         ignore_enabled: bool = False,
         delete_run_once: bool = True,
     ) -> None:
-        job = await self.db.get_cron_job(job_id)
-        if not job or (not job.enabled and not ignore_enabled):
+        task = asyncio.current_task()
+        if task is None or job_id in self._deleting_jobs:
             return
-        start_time = datetime.now(timezone.utc)
-        await self.db.update_cron_job(
-            job_id, status="running", last_run_at=start_time, last_error=None
-        )
-        status = "completed"
-        last_error = None
+        # Register before the first await so delete_job always snapshots a run
+        # that has passed the deletion-marker check.
+        self._running_tasks.setdefault(job_id, set()).add(task)
         try:
-            if job.job_type == "basic":
-                await self._run_basic_job(job)
-            elif job.job_type == "active_agent":
-                await self._run_active_agent_job(job, start_time=start_time)
-            else:
-                raise ValueError(f"Unknown cron job type: {job.job_type}")
-        except Exception as e:  # noqa: BLE001
-            status = "failed"
-            last_error = str(e)
-            logger.error(f"Cron job {job_id} failed: {e!s}", exc_info=True)
-        finally:
-            next_run = self._get_next_run_time(job_id)
+            job = await self.db.get_cron_job(job_id)
+            if not job or (not job.enabled and not ignore_enabled):
+                return
+            start_time = datetime.now(UTC)
             await self.db.update_cron_job(
-                job_id,
-                status=status,
-                last_run_at=start_time,
-                last_error=last_error,
-                next_run_time=next_run,
+                job_id, status="running", last_run_at=start_time, last_error=None
             )
-            if job.run_once and delete_run_once:
-                # one-shot: remove after execution regardless of success
-                await self.delete_job(job_id)
+            status = "completed"
+            last_error = None
+            try:
+                if job.job_type == "basic":
+                    await self._run_basic_job(job)
+                elif job.job_type == "active_agent":
+                    await self._run_active_agent_job(job, start_time=start_time)
+                    status = "dispatched"
+                else:
+                    raise ValueError(f"Unknown cron job type: {job.job_type}")
+            except asyncio.CancelledError:
+                status = "cancelled"
+                raise
+            except Exception as e:  # noqa: BLE001
+                status = "failed"
+                last_error = str(e)
+                logger.error(f"Cron job {job_id} failed: {e!s}", exc_info=True)
+            finally:
+                next_run = self._get_next_run_time(job_id)
+                await self.db.update_cron_job(
+                    job_id,
+                    status=status,
+                    last_run_at=start_time,
+                    last_error=last_error,
+                    next_run_time=next_run,
+                )
+                if job.run_once and delete_run_once and status != "cancelled":
+                    # Only auto-delete if the job was not converted to another
+                    # schedule while this run was in flight.
+                    async with self._lock:
+                        latest = await self.db.get_cron_job(job_id)
+                        if (
+                            latest
+                            and latest.run_once
+                            and (latest.payload or {}).get("run_at")
+                            == (job.payload or {}).get("run_at")
+                        ):
+                            await self.delete_job(job_id)
+        finally:
+            running = self._running_tasks.get(job_id)
+            if running is not None:
+                running.discard(task)
+                if not running:
+                    del self._running_tasks[job_id]
 
     async def _run_basic_job(self, job: CronJob) -> None:
         handler = self._basic_handlers.get(job.job_id)
@@ -388,8 +563,8 @@ class CronJobManager:
 
     async def _run_active_agent_job(self, job: CronJob, start_time: datetime) -> None:
         payload = job.payload or {}
-        delivery_session_str = str(payload.get("session") or "").strip()
-        session_str = delivery_session_str or str(
+        delivery_umo = str(payload.get("session") or "").strip()
+        umo = delivery_umo or str(
             MessageSession(
                 platform_name="cron",
                 message_type=MessageType.OTHER_MESSAGE,
@@ -410,169 +585,36 @@ class CronJobManager:
                 "run_at": (
                     job.payload.get("run_at") if isinstance(job.payload, dict) else None
                 ),
-                "session": delivery_session_str,
+                "session": delivery_umo,
             },
             "cron_payload": payload,
         }
 
-        await self._woke_main_agent(
-            message=note,
-            session_str=session_str,
-            extras=extras,
-            delivery_session_str=delivery_session_str,
-        )
+        from astrbot.core.agent_wakeup import wake_main_agent
 
-    async def _woke_main_agent(
-        self,
-        *,
-        message: str,
-        session_str: str,
-        extras: dict,
-        delivery_session_str: str = "",
-    ) -> None:
-        """Woke the main agent to handle the cron job message."""
-        from astrbot.core.astr_main_agent import (
-            MainAgentBuildConfig,
-            _get_session_conv,
-            build_main_agent,
-        )
-        from astrbot.core.astr_main_agent_resources import (
-            PROACTIVE_AGENT_CRON_WOKE_SYSTEM_PROMPT,
-        )
-        from astrbot.core.tools.message_tools import SendMessageToUserTool
-
-        try:
-            session = (
-                session_str
-                if isinstance(session_str, MessageSession)
-                else MessageSession.from_str(session_str)
-            )
-        except Exception as e:  # noqa: BLE001
-            logger.error(f"Invalid session for cron job: {e}")
-            return
-
-        cron_event = CronMessageEvent(
-            context=self.ctx,
-            session=session,
-            message=message,
-            extras=extras or {},
-            message_type=session.message_type,
-        )
-
-        # judge user's role
-        umo = cron_event.unified_msg_origin
         cfg = self.ctx.get_config(umo=umo)
-        enabled_plugins_name = cfg.get("plugin_set", ["*"])
-        cron_event.plugins_name = (
-            None if enabled_plugins_name == ["*"] else enabled_plugins_name
+        role = (
+            "admin"
+            if (
+                payload.get("allow_admin_role") is not False
+                and (
+                    payload.get("origin", "tool") == "api"
+                    or payload.get("sender_id") in (cfg.get("admins_id") or [])
+                )
+            )
+            else "member"
         )
-        cron_payload = extras.get("cron_payload", {}) if extras else {}
-        sender_id = cron_payload.get("sender_id")
-        admin_ids = cfg.get("admins_id", [])
-        if admin_ids:
-            cron_event.role = "admin" if sender_id in admin_ids else "member"
-        if cron_payload.get("origin", "tool") == "api":
-            cron_event.role = "admin"
-
-        provider_settings = cfg.get("provider_settings", {}) or {}
-        persona_config = (
-            cfg.get("agent_runner", {}).get("config", {}).get("persona", {})
-        )
-        tool_call_timeout = (
-            cfg.get("agent_runner", {})
-            .get("config", {})
-            .get("misc", {})
-            .get("tool_call_timeout", 120)
-        )
-        agent_max_step = coerce_int_config(
-            cfg.get("agent_runner", {})
-            .get("config", {})
-            .get("misc", {})
-            .get("max_steps", 128),
-            default=128,
-            min_value=1,
-            field_name="agent_runner.config.misc.max_steps",
-        )
-        config = MainAgentBuildConfig(
-            tool_call_timeout=tool_call_timeout,
-            fallback_provider_ids=cfg.get("agent_runner", {})
-            .get("config", {})
-            .get("model", {})
-            .get("fallback_provider_ids", []),
-            **resolve_context_compression_config(
-                cfg.get("agent_runner", {}).get("config", {}).get("compression", {})
+        await wake_main_agent(
+            self.ctx,
+            umo=umo,
+            source="cron",
+            source_id=job.job_id,
+            user_prompt=PROACTIVE_AGENT_CRON_WOKE_USER_PROMPT.format(
+                cron_job=json.dumps(extras["cron_job"], ensure_ascii=False)
             ),
-            llm_safety_mode=persona_config.get("safety_mode", True),
-            safety_mode_strategy=persona_config.get(
-                "safety_mode_strategy", "system_prompt"
-            ),
-            streaming_response=False,
-            computer_use_runtime=provider_settings.get("computer_use_runtime", "none"),
-            sandbox_cfg=provider_settings.get("sandbox", {}),
-            provider_settings=provider_settings,
+            role=role,
+            targetless=not delivery_umo,
         )
-        req = ProviderRequest()
-        conv = await _get_session_conv(event=cron_event, plugin_context=self.ctx)
-        req.conversation = conv
-        req.contexts = json.loads(conv.history)
-        cron_job_str = json.dumps(extras.get("cron_job", {}), ensure_ascii=False)
-        req.system_prompt += PROACTIVE_AGENT_CRON_WOKE_SYSTEM_PROMPT.format(
-            cron_job=cron_job_str
-        )
-        req.prompt = (
-            "You are now responding to a scheduled task. "
-            "Proceed according to your system instructions. "
-            "Output using same language as previous conversation. "
-            "After completing your task, summarize and output your actions and results."
-        )
-        if delivery_session_str:
-            if not req.func_tool:
-                req.func_tool = ToolSet()
-            req.func_tool.add_tool(
-                self.ctx.get_llm_tool_manager().get_builtin_tool(SendMessageToUserTool)
-            )
-
-        result = await build_main_agent(
-            event=cron_event, plugin_context=self.ctx, config=config, req=req
-        )
-        if not result:
-            raise RuntimeError("Failed to build main agent for cron job.")
-
-        runner = result.agent_runner
-        async for _ in runner.step_until_done(agent_max_step):
-            # agent will send message to user via using tools
-            pass
-        llm_resp = runner.get_final_llm_resp()
-        if runner.state == AgentState.ERROR:
-            # The run failed (e.g. malformed function call at max steps) but
-            # no exception escapes the runner; without this the job was
-            # recorded as completed with last_error=NULL and the user saw
-            # only intermediate messages (#9980).
-            detail = (
-                f": {llm_resp.completion_text}"
-                if llm_resp and llm_resp.completion_text
-                else ""
-            )
-            raise RuntimeError(f"Cron agent run ended in ERROR state{detail}")
-        cron_meta = extras.get("cron_job", {}) if extras else {}
-        summary_note = (
-            f"[CronJob] {cron_meta.get('name') or cron_meta.get('id', 'unknown')}: {cron_meta.get('description', '')} "
-            f" triggered at {cron_meta.get('run_started_at', 'unknown time')}, "
-        )
-        if llm_resp and llm_resp.role == "assistant":
-            summary_note += (
-                f"I finished this job, here is the result: {llm_resp.completion_text}"
-            )
-
-        await persist_agent_history(
-            self.ctx.conversation_manager,
-            event=cron_event,
-            req=req,
-            summary_note=summary_note,
-        )
-        if not llm_resp:
-            logger.warning("Cron job agent got no response")
-            return
 
 
 __all__ = ["CronJobManager"]

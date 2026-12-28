@@ -3,7 +3,6 @@
 """
 
 import base64
-import hashlib
 import json
 from typing import Any
 
@@ -246,41 +245,6 @@ class WecomAIBotStreamMessageBuilder:
         return json.dumps(plain, ensure_ascii=False)
 
     @staticmethod
-    def make_image_stream(
-        stream_id: str,
-        image_data: bytes,
-        finish: bool = False,
-    ) -> str:
-        """构建图片流消息
-
-        Args:
-            stream_id: 流 ID
-            image_data: 图片二进制数据
-            finish: 是否结束
-
-        Returns:
-            JSON 格式的流消息字符串
-
-        """
-        image_md5 = hashlib.md5(image_data).hexdigest()
-        image_base64 = base64.b64encode(image_data).decode("utf-8")
-
-        plain = {
-            "msgtype": WecomAIBotConstants.MSG_TYPE_STREAM,
-            "stream": {
-                "id": stream_id,
-                "finish": finish,
-                "msg_item": [
-                    {
-                        "msgtype": WecomAIBotConstants.MSG_TYPE_IMAGE,
-                        "image": {"base64": image_base64, "md5": image_md5},
-                    },
-                ],
-            },
-        }
-        return json.dumps(plain, ensure_ascii=False)
-
-    @staticmethod
     def make_mixed_stream(
         stream_id: str,
         content: str,
@@ -306,6 +270,40 @@ class WecomAIBotStreamMessageBuilder:
         if content:
             plain["stream"]["content"] = content
         return json.dumps(plain, ensure_ascii=False)
+
+    @staticmethod
+    def make_stream_with_template_card(
+        stream_id: str,
+        content: str,
+        msg_items: list,
+        template_card: dict[str, Any],
+        finish: bool = False,
+    ) -> str:
+        """Build a stream response containing one template card.
+
+        Args:
+            stream_id: Stream identifier returned by AstrBot.
+            content: Accumulated Markdown content.
+            msg_items: Optional image message items.
+            template_card: WeCom template-card payload.
+            finish: Whether this is the final stream response.
+
+        Returns:
+            JSON-encoded stream-with-card response.
+        """
+        stream: dict[str, Any] = {"id": stream_id, "finish": finish}
+        if content:
+            stream["content"] = content
+        if msg_items:
+            stream["msg_item"] = msg_items
+        return json.dumps(
+            {
+                "msgtype": "stream_with_template_card",
+                "stream": stream,
+                "template_card": template_card,
+            },
+            ensure_ascii=False,
+        )
 
     @staticmethod
     def make_text(content: str) -> str:
@@ -357,29 +355,6 @@ class WecomAIBotMessageParser:
             return data.get("image", {}).get("url")
         except (KeyError, TypeError):
             logger.warning("图片消息解析失败")
-            return None
-
-    @staticmethod
-    def parse_stream_message(data: dict[str, Any]) -> dict[str, Any] | None:
-        """解析流消息
-
-        Args:
-            data: 消息数据
-
-        Returns:
-            流消息数据，解析失败返回 None
-
-        """
-        try:
-            stream_data = data.get("stream", {})
-            return {
-                "id": stream_data.get("id"),
-                "finish": stream_data.get("finish"),
-                "content": stream_data.get("content"),
-                "msg_item": stream_data.get("msg_item", []),
-            }
-        except (KeyError, TypeError):
-            logger.warning("流消息解析失败")
             return None
 
     @staticmethod

@@ -28,7 +28,7 @@ class AstrBotMessage:
 
     type: MessageType  # 消息类型
     self_id: str  # 机器人的识别id
-    session_id: str  # 会话id。取决于 unique_session 的设置。
+    session_id: str  # 会话id。此处保存平台适配器给出的原始值；开启隔离对话后，事件对象的 session_id 会被改写。
     message_id: str  # 消息id
     group_id: str = ""  # 群组id，如果为私聊，则为空
     sender: MessageMember  # 发送者
@@ -41,6 +41,11 @@ class AstrBotMessage:
 ```
 
 其中，`raw_message` 是消息平台适配器的**原始消息对象**。
+
+> [!WARNING]
+> 当用户开启**隔离对话**（`platform_settings.unique_session`，即 WebUI「平台与消息」中的开关）时，群消息的 `session_id` 会被改写为平台相关的复合 ID，`unified_msg_origin` 也随之变化。以 QQ（`aiocqhttp`）为例，`default:GroupMessage:987654321` 会变成 `default:GroupMessage:123456789_987654321`（`发送者ID_群ID`）。各平台的格式并不统一，例如飞书（`lark`）使用 `发送者ID%群ID`。
+> 如果插件需要以群为单位存储或查询数据，请使用 `event.get_group_id()` 获取原始群号，而不要直接使用 `session_id` 或解析 `unified_msg_origin`，否则同一会话在隔离对话开启前后的标识会不一致，导致查询不到数据。
+> 改写只发生在已注册隔离 ID 构造器的平台上，其余平台（如 Telegram、Discord）的 `session_id` 保持不变。各平台的构造结果并不统一：QQ、Slack、Matrix 为 `发送者ID_群ID`，飞书（`lark`）为 `发送者ID%群ID`，Misskey 为 `会话ID_发送者ID`，而**钉钉（`dingtalk`）只返回 `发送者ID`、不含群号**。请不要假定所有平台的 `session_id` 都包含群号。
 
 ### 消息链
 
@@ -312,7 +317,9 @@ async def my_custom_hook_1(
 > 对于每轮都会变化、内容量中小的提示词，优先通过 `req.extra_user_content_parts` 追加。它会作为额外的用户消息内容块放在本轮用户输入之后，更适合承载"当前时间""角色好感度""本轮相关记忆片段"等动态上下文：
 >
 > ```python
-> from astrbot.core.agent.message import TextPart
+> # AstrBot v4.30.0 之前的导入方式：
+> # from astrbot.core.agent.message import TextPart
+> from astrbot.api.agents import TextPart
 >
 > @filter.on_llm_request()
 > async def add_dynamic_prompt(self, event: AstrMessageEvent, req: ProviderRequest):
@@ -367,8 +374,10 @@ async def on_llm_resp(
 
 ```python
 from astrbot.api.event import filter, AstrMessageEvent
-from astrbot.core.agent.run_context import ContextWrapper
-from astrbot.core.astr_agent_context import AstrAgentContext
+# AstrBot v4.30.0 之前的导入方式：
+# from astrbot.core.agent.run_context import ContextWrapper
+# from astrbot.core.astr_agent_context import AstrAgentContext
+from astrbot.api.agents import AstrAgentContext, ContextWrapper
 
 
 @filter.on_agent_begin()
@@ -390,7 +399,9 @@ async def on_agent_begin(
 
 ```python
 from astrbot.api.event import filter, AstrMessageEvent
-from astrbot.core.agent.tool import FunctionTool
+# AstrBot v4.30.0 之前的导入方式：
+# from astrbot.core.agent.tool import FunctionTool
+from astrbot.api import FunctionTool
 
 
 @filter.on_using_llm_tool()
@@ -417,7 +428,9 @@ async def on_using_llm_tool(
 from mcp.types import CallToolResult
 
 from astrbot.api.event import filter, AstrMessageEvent
-from astrbot.core.agent.tool import FunctionTool
+# AstrBot v4.30.0 之前的导入方式：
+# from astrbot.core.agent.tool import FunctionTool
+from astrbot.api import FunctionTool
 
 
 @filter.on_llm_tool_respond()
@@ -435,15 +448,17 @@ async def on_llm_tool_respond(
 
 #### Agent 运行完成时
 
-> 适用于 AstrBot 版本 > v4.23.1
+内置 runner 在执行退出时调用一次 `on_agent_done`，包括错误、取消和步数耗尽。通过 `run_context.run_end_reason`（`completed`、`error`、`cancelled` 或 `max_steps`）和 `run_context.run_error` 读取结果。该 hook 不代表历史已保存。
 
-在 Agent 运行完成后，会触发 `on_agent_done` 钩子。这个钩子会在 `on_llm_response` 之后触发。本质上和 `on_llm_response` 一样。
+`resp` 可能为 `None` 或中断提示。需要在发送前修改模型回复，请使用 `on_llm_response`。
 
 ```python
 from astrbot.api.event import filter, AstrMessageEvent
 from astrbot.api.provider import LLMResponse
-from astrbot.core.agent.run_context import ContextWrapper
-from astrbot.core.astr_agent_context import AstrAgentContext
+# AstrBot v4.30.0 之前的导入方式：
+# from astrbot.core.agent.run_context import ContextWrapper
+# from astrbot.core.astr_agent_context import AstrAgentContext
+from astrbot.api.agents import AstrAgentContext, ContextWrapper
 
 
 @filter.on_agent_done()
@@ -451,12 +466,14 @@ async def on_agent_done(
     self,
     event: AstrMessageEvent,
     run_context: ContextWrapper[AstrAgentContext],
-    resp: LLMResponse,
+    resp: LLMResponse | None,
 ):
-    print(resp)
+    print(run_context.run_end_reason, run_context.run_error)
+    if resp is not None:
+        print(resp.completion_text)
 ```
 
-> 这里不能使用 yield 来发送消息。如需发送，请直接使用 `event.send()` 方法。
+> 此处发送消息请使用 `event.send()`，不支持 `yield`。停止事件不会跳过后续清理处理函数。
 
 #### 发送消息前
 
