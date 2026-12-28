@@ -31,11 +31,31 @@ def _extract_job_sender(job: Any) -> str | None:
 
 
 def _job_belongs_to_current_sender(
-    job: Any, current_umo: str, current_sender_id: str
+    job: Any,
+    current_umo: str,
+    current_sender_id: str,
+    *,
+    allow_targetless: bool = False,
 ) -> bool:
-    return (
-        _extract_job_session(job) == current_umo
-        and _extract_job_sender(job) == current_sender_id
+    """Check whether the current sender owns a job in this conversation scope.
+
+    Args:
+        job: Stored cron job whose payload carries ownership fields.
+        current_umo: Unified message origin of the calling event.
+        current_sender_id: Sender ID of the calling event.
+        allow_targetless: Match empty-session jobs created by or running as the
+            current targetless cron task.
+
+    Returns:
+        Whether the job is owned by the current sender in this scope.
+    """
+    session = _extract_job_session(job)
+    job_id = getattr(job, "job_id", None)
+    sender_matches = _extract_job_sender(job) == current_sender_id or (
+        allow_targetless and bool(job_id) and str(job_id) == current_sender_id
+    )
+    return sender_matches and (
+        session == current_umo or (allow_targetless and session == "")
     )
 
 
@@ -195,6 +215,7 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
         event = context.context.event
         current_umo = event.unified_msg_origin
         current_sender_id = str(event.get_sender_id())
+        is_targetless = getattr(event, "targetless", False) is True
         if action in ("edit", "delete"):
             job_id = kwargs.get("job_id")
             if not job_id:
@@ -210,7 +231,10 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                 return f"error: cron job {job_id} not found."
             same_session = _extract_job_session(job) == current_umo
             can_manage = _job_belongs_to_current_sender(
-                job, current_umo, current_sender_id
+                job,
+                current_umo,
+                current_sender_id,
+                allow_targetless=is_targetless,
             ) or (
                 same_session
                 and event.get_message_type() == MessageType.GROUP_MESSAGE
@@ -292,7 +316,12 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
             jobs = [
                 job
                 for job in all_jobs
-                if _job_belongs_to_current_sender(job, current_umo, current_sender_id)
+                if _job_belongs_to_current_sender(
+                    job,
+                    current_umo,
+                    current_sender_id,
+                    allow_targetless=is_targetless,
+                )
                 or (is_group and _extract_job_session(job) == current_umo)
             ]
             # Private chats retain sender isolation. Explain hidden tasks so
@@ -303,7 +332,10 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                     if _extract_job_session(job) != current_umo:
                         continue
                     if _job_belongs_to_current_sender(
-                        job, current_umo, current_sender_id
+                        job,
+                        current_umo,
+                        current_sender_id,
+                        allow_targetless=is_targetless,
                     ):
                         continue
                     hidden_note = (
