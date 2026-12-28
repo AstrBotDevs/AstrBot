@@ -1,5 +1,17 @@
 <template>
-  <div class="d-flex align-center justify-space-between ga-2">
+  <v-btn
+    v-if="buttonOnly"
+    size="small"
+    color="primary"
+    variant="tonal"
+    class="px-2"
+    :disabled="disabled"
+    :aria-label="dialogTitle"
+    @click="openDialog"
+  >
+    {{ buttonText || t('core.common.list.modifyButton') }}
+  </v-btn>
+  <div v-else class="d-flex align-center justify-space-between ga-2">
     <div v-if="isSingleItemMode" class="flex-grow-1 d-flex align-center ga-2">
       <v-text-field
         v-model="singleItemValue"
@@ -39,6 +51,9 @@
       <v-card-title class="text-h3 pa-4 pb-0 pl-6">
         {{ dialogTitle || t('core.common.list.editTitle') }}
       </v-card-title>
+      <v-card-text v-if="dialogHint" class="pt-2 pb-0 text-medium-emphasis">
+        {{ dialogHint }}
+      </v-card-text>
       
       <!-- Add new item section - moved to top -->
       <v-card-text class="pa-4 pb-2">
@@ -189,6 +204,9 @@ import { useI18n } from '@/i18n/composables'
 const { t } = useI18n()
 
 const props = defineProps({
+  buttonOnly: Boolean,
+  disabled: Boolean,
+  dialogHint: String,
   modelValue: {
     type: Array,
     default: () => []

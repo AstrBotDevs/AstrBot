@@ -850,7 +850,10 @@ class ProviderGoogleGenAI(Provider):
             # leak the model's internal reasoning into the user-facing message,
             # which also causes duplicate/triple replies on some platforms.
             if part.text and not part.thought:
-                chain.append(Comp.Plain(part.text))
+                if chain and isinstance(chain[-1], Comp.Plain):
+                    chain[-1].text += part.text
+                else:
+                    chain.append(Comp.Plain(part.text))
 
             if (
                 part.function_call
@@ -1150,7 +1153,10 @@ class ProviderGoogleGenAI(Provider):
                     if accumulated_text or accumulated_reasoning:
                         parts = list(llm_response.result_chain.chain or [])
                         if accumulated_text:
-                            parts.insert(0, Comp.Plain(accumulated_text))
+                            if parts and isinstance(parts[0], Comp.Plain):
+                                parts[0] = Comp.Plain(accumulated_text + parts[0].text)
+                            else:
+                                parts.insert(0, Comp.Plain(accumulated_text))
                             llm_response.result_chain = MessageChain(chain=parts)
                         if accumulated_reasoning:
                             # _process_content_parts already stored the reasoning

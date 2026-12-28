@@ -299,6 +299,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         conversation_event_sink: Callable[[AgentResponse], Awaitable[bool]]
         | None = None,
         fallback_context_limits: dict[str, int] | None = None,
+        *,
+        tool_image_max_size: int | None = None,
         **kwargs: T.Any,
     ) -> None:
         self._events = AgentEventStream[RunnerEventPayload | AgentResponse]()
@@ -315,6 +317,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self.custom_compressor = custom_compressor
         self.request_max_retries = request_max_retries
         self.tool_result_overflow_dir = tool_result_overflow_dir
+        self.tool_image_max_size = tool_image_max_size
         self.read_tool = read_tool
         self._tool_result_token_counter = EstimateTokenCounter()
         self.request_context_manager_config = ContextConfig(
@@ -1978,19 +1981,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             prepare_model_image,
         )
 
-        agent_ctx = getattr(self.run_context, "context", None)
-        get_config = getattr(getattr(agent_ctx, "context", None), "get_config", None)
-        umo = getattr(getattr(agent_ctx, "event", None), "unified_msg_origin", None)
-        cfg = get_config(umo=umo) if callable(get_config) else None
-        opts = (
-            (cfg.get("provider_settings") or {}).get("image_compress_options")
-            if isinstance(cfg, dict)
-            else None
-        )
-        max_size = normalize_model_image_max_size(
-            opts.get("max_size") if isinstance(opts, dict) else None
-        )
-
+        max_size = normalize_model_image_max_size(self.tool_image_max_size)
         output_dir = Path(get_astrbot_temp_path())
         image_parts = []
         batch_bytes = 0

@@ -668,19 +668,24 @@ class ConversationStore:
         async with self.db.get_db(consistent_read=True) as session:
             return await self.project(session, conversation, leaf)
 
-    async def get_metadata(self, cid: str) -> ConversationV3 | None:
+    async def get_metadata(
+        self, cid: str, *, main_only: bool = False
+    ) -> ConversationV3 | None:
         """Read identity and ownership without loading message bodies.
 
         Args:
             cid: Public conversation identity.
+            main_only: Exclude private worker conversations even before startup
+                has restored the in-memory delegation registry.
 
         Returns:
-            Detached metadata, or None when the conversation is absent.
+            Detached metadata, or None when the conversation is absent or excluded.
         """
+        query = select(ConversationV3).where(ConversationV3.conversation_id == cid)
+        if main_only:
+            query = query.where(main_conversation_filter())
         async with self.db.get_db() as session:
-            return await session.scalar(
-                select(ConversationV3).where(ConversationV3.conversation_id == cid)
-            )
+            return await session.scalar(query)
 
     async def read_for_execution(
         self, cid: str

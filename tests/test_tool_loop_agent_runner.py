@@ -3993,7 +3993,7 @@ async def test_permission_guarded_tool_args_filtered_by_wrapped_handler(
 
 @pytest.mark.asyncio
 async def test_append_tool_result_images_bounds_size_and_keeps_original(
-    runner, mock_provider, tmp_path, monkeypatch
+    runner, mock_provider, mock_tool_executor, mock_hooks, tmp_path, monkeypatch
 ):
     from base64 import b64decode, b64encode
     from io import BytesIO
@@ -4007,16 +4007,13 @@ async def test_append_tool_result_images_bounds_size_and_keeps_original(
     Image.new("RGB", (2000, 400), "red").save(buf, format="PNG")
     big = tool_image_cache.save_image(b64encode(buf.getvalue()).decode(), "c1", "t", 0)
     bad = tool_image_cache.save_image(b64encode(b"bad").decode(), "c2", "t", 1)
-    runner.provider = mock_provider
-    runner.run_context = ContextWrapper(
-        context=SimpleNamespace(
-            context=SimpleNamespace(
-                get_config=lambda umo=None: {
-                    "provider_settings": {"image_compress_options": {"max_size": 128}}
-                }
-            ),
-            event=SimpleNamespace(unified_msg_origin="umo"),
-        )
+    await runner.reset(
+        provider=mock_provider,
+        request=ProviderRequest(prompt="hi"),
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        tool_image_max_size=128,
     )
     parts = []
     await runner.append_tool_result_images([big, bad], content=parts)
