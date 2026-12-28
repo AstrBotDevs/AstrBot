@@ -334,60 +334,135 @@ def _basename(token: str) -> str:
     return name[:-4] if name.endswith(".exe") else name
 
 
-# kill and pkill options, mapped to whether they take a value. Long options
-# accept any unambiguous prefix through _resolve_long_option.
+# kill options from util-linux misc-utils/kill.c, mapped to whether they take
+# a value. Long options accept any unambiguous prefix through
+# _resolve_long_option.
 _KILL_LONG_OPTIONS = {
+    "all": False,
     "help": False,
     "list": False,
+    "pid": False,
+    "queue": True,
+    "require-handler": False,
+    "show-process-state": True,
     "signal": True,
     "table": False,
+    "timeout": True,
     "verbose": False,
     "version": False,
 }
+# pkill options from procps-ng src/pgrep.c, mapped to whether they take a value.
 _PKILL_LONG_OPTIONS = {
     "cgroup": True,
     "count": False,
+    "delimiter": True,
     "echo": False,
+    "env": True,
+    "euid": True,
     "exact": False,
     "full": False,
     "group": True,
     "help": False,
+    "ignore-ancestors": False,
     "ignore-case": False,
+    "inverse": False,
+    "lightweight": False,
     "list": False,
+    "list-full": False,
     "list-name": False,
+    "logpidfile": False,
+    "mrelease": False,
     "newest": False,
     "ns": True,
     "nslist": True,
     "oldest": False,
+    "older": True,
     "parent": True,
+    "pgroup": True,
+    "pid": True,
     "pidfile": True,
+    "quiet": False,
+    "queue": True,
+    "require-handler": False,
     "reverse": False,
+    "runstates": True,
     "session": True,
+    "shell-quote": False,
     "signal": True,
     "terminal": True,
-    "user": True,
+    "uid": True,
     "verbose": False,
     "version": False,
 }
-# pkill short options that take a value; '-n' is --newest and '-s' is --session.
-_PKILL_SHORT_VALUE_OPTIONS = "FGPUgtu"
+# Single-dash long-option prefixes accepted as pkill's --signal spelling.
+_PKILL_SIGNAL_LONG_PREFIXES = frozenset({"sig", "sign", "signa", "signal"})
+# Signal names accepted by util-linux kill and procps pkill, including the
+# historical aliases and the RTMIN/RTMAX real-time forms.
+_SIGNAL_NAMES = (
+    "abrt",
+    "alrm",
+    "bus",
+    "chld",
+    "cld",
+    "cont",
+    "emt",
+    "exit",
+    "fpe",
+    "hup",
+    "ill",
+    "info",
+    "int",
+    "io",
+    "iot",
+    "kill",
+    "lost",
+    "null",
+    "pipe",
+    "poll",
+    "prof",
+    "pwr",
+    "quit",
+    "segv",
+    "stkflt",
+    "stop",
+    "sys",
+    "term",
+    "trap",
+    "tstp",
+    "ttin",
+    "ttou",
+    "unused",
+    "urg",
+    "usr1",
+    "usr2",
+    "vtalrm",
+    "winch",
+    "xcpu",
+    "xfsz",
+)
 _SIGNAL_NAME = re.compile(
-    r"^(?:[0-9]+|sig[a-z]+|hup|int|quit|ill|trap|abrt|bus|fpe|kill|usr1|segv|"
-    r"usr2|pipe|alrm|term|stkflt|chld|cont|stop|tstp|ttin|ttou|urg|xfsz|"
-    r"vtalrm|prof|winch|io|pwr|sys)$",
+    r"^(?:\+?[0-9]+|(?:sig)?(?:"
+    + "|".join(_SIGNAL_NAMES)
+    + r")|(?:sig)?rtmin(?:\+[0-9]+)?|(?:sig)?rtmax(?:-[0-9]+)?)$",
     re.IGNORECASE,
 )
 
 
-def _kill_signal(flags: list[str]) -> str:
-    """Return the signal operand of a kill command.
+def _kill_signal(flags: list[str]) -> list[str]:
+    """Collect the signal operands of a kill command.
+
+    Unknown options do not stop the scan, so a signal hidden behind an
+    unrecognised flag is still inspected. kill only sends the first signal it
+    parses, and a later dash token is a process group rather than a signal.
 
     Args:
         flags: Arguments after the kill program name.
 
     Returns:
-        The signal spelling, or an empty string when none is given.
+        The signal spellings found, including a --timeout follow-up signal.
     """
+    signals: list[str] = []
+    main_signal_seen = False
     position = 0
     while position < len(flags):
         flag = flags[position]
@@ -395,74 +470,210 @@ def _kill_signal(flags: list[str]) -> str:
             break
         if flag.startswith("--"):
             name, equals, value = flag.partition("=")
-            resolved = _resolve_long_option(name[2:].casefold(), _KILL_LONG_OPTIONS)
+            option_text = name[2:].casefold()
+            resolved = _resolve_long_option(option_text, _KILL_LONG_OPTIONS)
             if resolved is None:
-                break
+                matches = [
+                    option
+                    for option in _KILL_LONG_OPTIONS
+                    if option.startswith(option_text)
+                ]
+                if "signal" in matches:
+                    if equals:
+                        signals.append(value)
+                        position += 1
+                    elif position + 1 < len(flags):
+                        signals.append(flags[position + 1])
+                        position += 2
+                    else:
+                        position += 1
+                    main_signal_seen = True
+                    continue
+                position += 1
+                continue
             option, takes_value = resolved
+            if option in {
+                "help",
+                "version",
+                "list",
+                "table",
+                "pid",
+                "show-process-state",
+            }:
+                break
             if option == "signal":
                 if equals:
-                    return value
-                return flags[position + 1] if position + 1 < len(flags) else ""
+                    signals.append(value)
+                    position += 1
+                elif position + 1 < len(flags):
+                    signals.append(flags[position + 1])
+                    position += 2
+                else:
+                    position += 1
+                main_signal_seen = True
+                continue
+            if option == "timeout":
+                if equals:
+                    position += 1
+                else:
+                    position += 2 if position + 1 < len(flags) else 1
+                if position < len(flags):
+                    follow = flags[position]
+                    if not follow.startswith("-") and _SIGNAL_NAME.match(follow):
+                        signals.append(follow)
+                        position += 1
+                continue
             if takes_value and not equals:
-                position += 1
+                if position + 1 < len(flags):
+                    position += 1
             position += 1
             continue
         if flag.startswith("-") and len(flag) > 1:
             cluster = flag[1:]
+            if main_signal_seen:
+                if cluster in {"a", "r"}:
+                    position += 1
+                    continue
+                if cluster[0] == "q":
+                    if len(cluster) > 1:
+                        position += 1
+                    elif position + 1 < len(flags):
+                        position += 2
+                    else:
+                        position += 1
+                    continue
+                if cluster[0] in {"s", "n"}:
+                    value = cluster[1:]
+                    if value:
+                        signals.append(value)
+                        position += 1
+                    elif position + 1 < len(flags):
+                        signals.append(flags[position + 1])
+                        position += 2
+                    else:
+                        position += 1
+                    continue
+                break
             if cluster[0] in {"s", "n"}:
+                value = cluster[1:]
+                if value:
+                    signals.append(value)
+                    position += 1
+                elif position + 1 < len(flags):
+                    signals.append(flags[position + 1])
+                    position += 2
+                else:
+                    position += 1
+                main_signal_seen = True
+                continue
+            if cluster[0] == "q":
                 if len(cluster) > 1:
-                    return cluster[1:]
-                return flags[position + 1] if position + 1 < len(flags) else ""
-            return cluster
+                    position += 1
+                elif position + 1 < len(flags):
+                    position += 2
+                else:
+                    position += 1
+                continue
+            if cluster in {"a", "r"}:
+                position += 1
+                continue
+            if cluster in {"l", "L", "p", "v", "V", "h"} or cluster.startswith(
+                ("l=", "d=")
+            ):
+                break
+            if cluster[0] == "d":
+                break
+            if _SIGNAL_NAME.match(cluster):
+                signals.append(cluster)
+                main_signal_seen = True
+                position += 1
+                continue
+            position += 1
+            continue
         break
-    return ""
+    return signals
 
 
-def _pkill_signal(flags: list[str]) -> str:
-    """Return the signal operand of a pkill command.
+def _pkill_signal(flags: list[str]) -> list[str]:
+    """Collect the signal operands of a pkill command.
 
-    Unlike kill, pkill's '-n' is --newest and '-s' is --session, so only a
-    numeric or named signal token, or --signal, selects the signal.
+    Unlike kill, pkill's '-n' is --newest and '-s' is --session. procps
+    scans every argument for a leading-dash signal before getopt runs, so
+    the scan sees every token, including tokens after an unrecognised option
+    or after '--', without consuming the following token.
 
     Args:
         flags: Arguments after the pkill program name.
 
     Returns:
-        The signal spelling, or an empty string when none is given.
+        The signal spellings found.
     """
+    signals: list[str] = []
     position = 0
     while position < len(flags):
         flag = flags[position]
         if flag == "--":
-            break
+            position += 1
+            continue
         if flag.startswith("--"):
             name, equals, value = flag.partition("=")
-            resolved = _resolve_long_option(name[2:].casefold(), _PKILL_LONG_OPTIONS)
+            option_text = name[2:].casefold()
+            resolved = _resolve_long_option(option_text, _PKILL_LONG_OPTIONS)
             if resolved is None:
-                break
-            option, takes_value = resolved
+                matches = [
+                    option
+                    for option in _PKILL_LONG_OPTIONS
+                    if option.startswith(option_text)
+                ]
+                if "signal" in matches:
+                    if equals:
+                        signals.append(value)
+                        position += 1
+                    elif position + 1 < len(flags):
+                        signals.append(flags[position + 1])
+                        position += 2
+                    else:
+                        position += 1
+                    continue
+                position += 1
+                continue
+            option, _takes_value = resolved
             if option == "signal":
                 if equals:
-                    return value
-                return flags[position + 1] if position + 1 < len(flags) else ""
-            if takes_value and not equals:
-                position += 1
+                    signals.append(value)
+                    position += 1
+                elif position + 1 < len(flags):
+                    signals.append(flags[position + 1])
+                    position += 2
+                else:
+                    position += 1
+                continue
             position += 1
             continue
         if flag.startswith("-") and len(flag) > 1:
             cluster = flag[1:]
-            if _SIGNAL_NAME.match(cluster):
-                return cluster
-            for char_position, option in enumerate(cluster):
-                if option not in _PKILL_SHORT_VALUE_OPTIONS:
-                    continue
-                if char_position == len(cluster) - 1:
+            lowered = cluster.casefold()
+            name_part, equals, value = lowered.partition("=")
+            if equals and name_part in _PKILL_SIGNAL_LONG_PREFIXES:
+                signals.append(value)
+                position += 1
+                continue
+            if lowered in _PKILL_SIGNAL_LONG_PREFIXES:
+                if position + 1 < len(flags):
+                    signals.append(flags[position + 1])
+                    position += 2
+                else:
                     position += 1
-                break
+                continue
+            if _SIGNAL_NAME.match(cluster):
+                signals.append(cluster)
+            # procps scans every argument for a leading dash signal before
+            # getopt runs, so option values are scanned too.
             position += 1
             continue
-        break
-    return ""
+        position += 1
+        continue
+    return signals
 
 
 def _normalize_signal(signal: str) -> str:
@@ -475,7 +686,7 @@ def _normalize_signal(signal: str) -> str:
         The case-folded name, or the decimal number without leading zeros.
     """
     text = signal.strip()
-    if text.startswith("+"):
+    if text.startswith(("+", "-")):
         text = text[1:]
     if text.isdigit():
         return str(int(text))
@@ -1270,8 +1481,10 @@ def _is_safe_argv(
             return False
 
     if " kill -9 " in patterns and name in {"kill", "pkill"}:
-        signal = _kill_signal(flags) if name == "kill" else _pkill_signal(flags)
-        if _normalize_signal(signal) in {"9", "kill", "sigkill"}:
+        signals = _kill_signal(flags) if name == "kill" else _pkill_signal(flags)
+        if any(
+            _normalize_signal(signal) in {"9", "kill", "sigkill"} for signal in signals
+        ):
             return False
 
     if (
