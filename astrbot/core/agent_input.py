@@ -193,6 +193,7 @@ def matches_provider_wake_prefix(
         isinstance(event, AgentWakeupEvent)
         or not provider_wake_prefix
         or event.get_platform_name() == "webchat"
+        or bool(event.get_extra("_allow_follow_up_without_wake_prefix"))
         or message_str.startswith(provider_wake_prefix)
     )
 

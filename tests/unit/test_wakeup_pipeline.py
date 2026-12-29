@@ -1,6 +1,7 @@
 """Wakeup regressions using the real bus, pipeline, request collector, and runner."""
 
 import asyncio
+import base64
 import copy
 import json
 from types import SimpleNamespace
@@ -32,6 +33,7 @@ from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.event_bus import EventBus
 from astrbot.core.log import _log_context
+from astrbot.core.message.components import Image, Plain, Reply
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.pipeline.context import PipelineContext
 from astrbot.core.pipeline.process_stage.method.agent_sub_stages import internal
@@ -44,7 +46,7 @@ from astrbot.core.platform.astr_message_event import (
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
-from astrbot.core.provider.entities import LLMResponse
+from astrbot.core.provider.entities import LLMResponse, ProviderRequest
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils import trace as trace_module
@@ -878,3 +880,154 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
         event.type == "message.appended" and event.payload["message"]["role"] == "user"
         for event in events
     ) == 1
+
+
+def _write_test_png(tmp_path):
+    img_path = tmp_path / "sample.png"
+    img_path.write_bytes(
+        base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+        )
+    )
+    return img_path
+
+
+@pytest.mark.asyncio
+async def test_image_follow_up_queues_with_attachment_and_preserves_order(
+    runtime, monkeypatch, tmp_path
+):
+    """Image follow-ups bypass wake prefix/steering and keep later text behind them."""
+    original = native_builder.build_main_agent
+
+    async def build(**kwargs):
+        result = await original(**kwargs)
+        result.provider.provider_config["modalities"] = ["text", "image"]
+        return result
+
+    monkeypatch.setattr(native_builder, "build_main_agent", build)
+    img_path = _write_test_png(tmp_path)
+    runtime.gate.clear()
+    meta = PlatformMetadata(id="target", name="aiocqhttp", description="Target")
+
+    def make_event(text, components=None):
+        msg = AstrBotMessage()
+        msg.type = MessageType.FRIEND_MESSAGE
+        msg.self_id = "bot"
+        msg.sender = MessageMember(user_id="alice")
+        msg.message = components if components is not None else []
+        return AstrMessageEvent(text, msg, meta, "user")
+
+    await runtime.context.get_event_queue().put(make_event("/llm First input"))
+    await asyncio.wait_for(runtime.started.wait(), 1)
+
+    await runtime.context.get_event_queue().put(
+        make_event("", [Image(file=str(img_path))])
+    )
+    for _ in range(100):
+        chat = await runtime.context.agent.find_active_chat(
+            runtime.events[-1], "astrbot"
+        )
+        if chat is not None and chat.turn.session.pending_turn_count == 1:
+            break
+        await asyncio.sleep(0)
+    await runtime.context.get_event_queue().put(make_event("Follow-up text"))
+    for _ in range(100):
+        chat = await runtime.context.agent.find_active_chat(
+            runtime.events[-1], "astrbot"
+        )
+        if chat is not None and chat.turn.session.pending_turn_count == 2:
+            break
+        await asyncio.sleep(0)
+    assert not runtime.cleaned.is_set()
+
+    runtime.gate.set()
+    await asyncio.wait_for(runtime.drain(), 2)
+    assert len(runtime.requests) == 3
+    image_turn = runtime.requests[1][-1]["content"]
+    assert any(part.get("type") == "image_url" for part in image_turn)
+    text_turn = runtime.requests[2][-1]["content"]
+    assert text_turn == [{"type": "text", "text": "Follow-up text"}]
+
+
+@pytest.mark.asyncio
+async def test_quoted_and_provider_request_images_preserve_attachments_and_limit_queue(
+    runtime, monkeypatch, tmp_path
+):
+    """Quoted Reply images and provider_request.image_urls queue under steer limit."""
+    original = native_builder.build_main_agent
+
+    async def build(**kwargs):
+        result = await original(**kwargs)
+        result.provider.provider_config["modalities"] = ["text", "image"]
+        return result
+
+    monkeypatch.setattr(native_builder, "build_main_agent", build)
+    monkeypatch.setattr(internal, "_MAX_PENDING_QUEUE_TURNS", 1)
+    img_path = _write_test_png(tmp_path)
+    runtime.gate.clear()
+    meta = PlatformMetadata(id="target", name="aiocqhttp", description="Target")
+
+    def make_event(text, components=None):
+        msg = AstrBotMessage()
+        msg.type = MessageType.FRIEND_MESSAGE
+        msg.self_id = "bot"
+        msg.sender = MessageMember(user_id="alice")
+        msg.message = components if components is not None else []
+        return AstrMessageEvent(text, msg, meta, "user")
+
+    await runtime.context.get_event_queue().put(make_event("/llm First input"))
+    await asyncio.wait_for(runtime.started.wait(), 1)
+
+    quoted = make_event(
+        "Check this",
+        [Reply(id="1", chain=[Image(file=str(img_path))]), Plain("Check this")],
+    )
+    await runtime.context.get_event_queue().put(quoted)
+    for _ in range(100):
+        chat = await runtime.context.agent.find_active_chat(
+            runtime.events[-1], "astrbot"
+        )
+        if chat is not None and chat.turn.session.pending_turn_count == 1:
+            break
+        await asyncio.sleep(0)
+
+    overflow = make_event("", [Image(file=str(img_path))])
+    overflow_done = asyncio.Event()
+    overflow.stop_typing = AsyncMock(side_effect=overflow_done.set)
+    await runtime.context.get_event_queue().put(overflow)
+    await asyncio.wait_for(overflow_done.wait(), 1)
+    chat = await runtime.context.agent.find_active_chat(runtime.events[-1], "astrbot")
+    assert chat is not None and chat.turn.session.pending_turn_count == 1
+
+    runtime.gate.set()
+    await asyncio.wait_for(runtime.drain(), 2)
+    assert len(runtime.requests) == 2
+    assert any(
+        part.get("type") == "image_url" for part in runtime.requests[1][-1]["content"]
+    )
+
+    runtime.gate.clear()
+    runtime.started.clear()
+    runtime.cleaned.clear()
+    await runtime.context.get_event_queue().put(make_event("/llm Second input"))
+    await asyncio.wait_for(runtime.started.wait(), 1)
+    req_event = make_event("From request")
+    req_event.set_extra(
+        "provider_request",
+        ProviderRequest(prompt="From request", image_urls=[str(img_path)]),
+    )
+    await runtime.context.get_event_queue().put(req_event)
+    for _ in range(100):
+        chat = await runtime.context.agent.find_active_chat(
+            runtime.events[-1], "astrbot"
+        )
+        if chat is not None and chat.turn.session.pending_turn_count == 1:
+            break
+        await asyncio.sleep(0)
+    assert not runtime.cleaned.is_set()
+    runtime.gate.set()
+    await asyncio.wait_for(runtime.drain(), 2)
+    assert len(runtime.requests) == 4
+    assert any(
+        part.get("type") == "image_url" for part in runtime.requests[3][-1]["content"]
+    )
