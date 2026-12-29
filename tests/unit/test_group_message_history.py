@@ -301,5 +301,10 @@ async def test_get_group_message_history_marks_duplicate_names_in_csv(tmp_path):
             "Soulter [A73109CD]",
             "Soulter [FC321B8F#2]",
         ]
+        for sender in (senders[2]["sender"], "FC321B8F#2"):
+            selected, _ = _parse_history_csv(
+                await GetGroupMessageHistoryTool().call(context, sender=sender)
+            )
+            assert selected == [senders[2]]
     finally:
         await db.engine.dispose()

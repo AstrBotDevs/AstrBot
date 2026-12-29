@@ -411,7 +411,7 @@ class GetGroupMessageHistoryTool(FunctionTool[AstrAgentContext]):
                 },
                 "sender": {
                     "type": "string",
-                    "description": "Optional case-insensitive sender ID or name filter.",
+                    "description": "Optional case-insensitive sender ID, name, or displayed sender label.",
                 },
             },
         }
@@ -504,10 +504,16 @@ class GetGroupMessageHistoryTool(FunctionTool[AstrAgentContext]):
 
             sender_id = str(record.sender_id or "")
             sender_name = str(record.sender_name or "")
+            display_name = sender_name or sender_id or "unknown"
+            label = sender_labels.get((sender_name.casefold(), sender_id))
+            if label:
+                display_name = f"{display_name} [{label}]"
             if (
                 sender
                 and sender not in sender_id.casefold()
                 and sender not in sender_name.casefold()
+                and sender != display_name.casefold()
+                and (label is None or sender != label.casefold())
             ):
                 continue
 
@@ -549,10 +555,6 @@ class GetGroupMessageHistoryTool(FunctionTool[AstrAgentContext]):
             text_value = " ".join(part for part in text_parts if part).strip()
             if keyword and keyword not in text_value.casefold():
                 continue
-
-            display_name = sender_name or sender_id or "unknown"
-            if label := sender_labels.get((sender_name.casefold(), sender_id)):
-                display_name = f"{display_name} [{label}]"
 
             matched.append(
                 {
