@@ -17,13 +17,13 @@ from mcp.types import (
 )
 from opentelemetry.trace import format_trace_id, get_current_span
 
-from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import AgentSessionRef
 from astrbot.core.agent.tool_image_cache import tool_image_cache
 from astrbot.core.agent_service import AgentService
 from astrbot.core.agent_wakeup import wake_main_agent
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
+from astrbot.core.astr_agent_runtime.hooks import ChatCallbacks
 from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildResult, settlement
 from astrbot.core.astr_agent_runtime.main_agent import builder as native_builder
 from astrbot.core.astr_agent_runtime.main_agent.request import prepare_request
@@ -62,6 +62,7 @@ def isolate_star_handlers():
     try:
         yield
     finally:
+        star_handlers_registry.clear()
         for handler in handlers:
             star_handlers_registry.append(handler)
 
@@ -190,7 +191,7 @@ async def runtime(monkeypatch):
         assert prepared is not None
         control.events.append(event)
 
-        class Hooks(BaseAgentRunHooks):
+        class Hooks(ChatCallbacks):
             async def on_llm_response(self, run_context, llm_response):
                 if control.deliver:
                     await event.send(MessageChain().message("Explicit delivery"))
@@ -201,7 +202,7 @@ async def runtime(monkeypatch):
             request=prepared.request,
             run_context=ContextWrapper(context=None),
             tool_executor=MagicMock(),
-            agent_hooks=Hooks(),
+            agent_hooks=Hooks(SimpleNamespace(context=plugin_context, event=event)),
             streaming=config.streaming_response,
         )
         return MainAgentBuildResult(runner, prepared.request, provider)
@@ -663,6 +664,44 @@ async def test_targeted_wakeup_queues_on_its_parent_after_conversation_switch(ru
         runtime.context.conversation_manager.get_curr_conversation_id.return_value
         == "other"
     )
+
+
+@pytest.mark.asyncio
+async def test_model_chunk_hook_observes_live_deltas_only(runtime, monkeypatch):
+    """Observe a streamed reply without replaying the final or a later non-streamed reply."""
+    from functools import partial
+
+    from astrbot.api.event import filter as event_filter
+    from astrbot.api.provider import LLMChunk
+    from astrbot.core.star.star import StarMetadata, star_map
+
+    seen = []
+
+    class Observer:
+        @event_filter.on_llm_chunk()
+        async def observe(self, event, chunk: LLMChunk):
+            seen.append(chunk)
+
+    handler = next(iter(star_handlers_registry))
+    handler.handler = partial(handler.handler, Observer())
+    monkeypatch.setitem(star_map, __name__, StarMetadata(name="observer"))
+    for streaming in (True, False):
+        message = AstrBotMessage()
+        message.type = MessageType.FRIEND_MESSAGE
+        message.self_id = "bot"
+        message.sender = MessageMember(user_id="alice")
+        message.message = []
+        event = AstrMessageEvent(
+            "/llm Continue",
+            message,
+            runtime.context.get_platform_inst("target").meta(),
+            "user",
+        )
+        event.set_extra("enable_streaming", streaming)
+        await runtime.context.get_event_queue().put(event)
+        await asyncio.wait_for(runtime.drain(), 2)
+        assert seen == [LLMChunk("Reply "), LLMChunk("1")]
+    assert "Reply 2" in runtime.conversation.history
 
 
 @pytest.mark.asyncio

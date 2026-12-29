@@ -4,6 +4,7 @@ from typing import Generic
 
 import mcp
 
+from astrbot.core.agent.events import RuntimeEventPayload
 from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest
 
@@ -25,6 +26,13 @@ class BaseAgentRunHooks(Generic[TContext]):
             True if execution should skip this request.
         """
         return False
+
+    async def on_stream_event(self, payload: RuntimeEventPayload) -> None:
+        """Observe one live event in the native model stream.
+
+        Args:
+            payload: Model or tool event before publication to turn readers.
+        """
 
     async def on_llm_response(
         self,

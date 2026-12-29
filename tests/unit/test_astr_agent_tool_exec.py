@@ -10,7 +10,12 @@ from astrbot.core.agent.agent import Agent
 from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
-from astrbot.core.agent.runtime import AgentPermissions, AgentRole
+from astrbot.core.agent.runtime import (
+    AgentPermissions,
+    AgentRole,
+    Principal,
+    PrincipalType,
+)
 from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
 from astrbot.core.astr_agent_runtime.tools.computer_tools.shell import ShellSessionTool
@@ -59,7 +64,9 @@ def _build_run_context(message_components: list[object] | None = None):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["tool", "handoff"])
-@pytest.mark.parametrize("authorization", ["restricted_key", "runtime_member", "admin"])
+@pytest.mark.parametrize(
+    "authorization", ["restricted_key", "runtime_member", "plugin", "admin"]
+)
 async def test_background_wakeup_preserves_effective_permissions(
     monkeypatch, kind, authorization
 ):
@@ -78,6 +85,10 @@ async def test_background_wakeup_preserves_effective_permissions(
         event.set_extra("_api_key_allow_admin_role", False)
     elif authorization == "runtime_member":
         context.permissions = AgentPermissions()
+    elif authorization == "plugin":
+        context.permissions = AgentPermissions(
+            principal=Principal(PrincipalType.PLUGIN, "test/weather")
+        )
     queue = asyncio.Queue()
     context.context = SimpleNamespace(
         get_platform_inst=lambda _: SimpleNamespace(
@@ -120,6 +131,8 @@ async def test_background_wakeup_preserves_effective_permissions(
     wakeup = await asyncio.wait_for(queue.get(), timeout=1)
     expected = AgentRole.ADMIN if authorization == "admin" else AgentRole.MEMBER
     assert AgentPermissions.from_event(wakeup).role == expected
+    if authorization == "plugin":
+        assert wakeup.agent_principal == Principal(PrincipalType.PLUGIN, "test/weather")
     assert wakeup.get_sender_id() == "alice"
     assert wakeup.get_sender_name() == "Alice"
     assert wakeup.get_group_id() == "group-id"
@@ -141,7 +154,7 @@ async def test_legacy_agent_registration_executes_nested_tool(monkeypatch):
     from astrbot.core.astr_agent_runtime import tool_executor as executor
     from astrbot.core.star.register import register_agent
     from astrbot.core.star.register import star_handler as registration
-    from astrbot.core.star.star_manager import PluginManager
+    from astrbot.core.star.runtime.base import iter_concrete_llm_tools
 
     assert agent is register_agent
     manager = FunctionToolManager()
@@ -164,7 +177,7 @@ async def test_legacy_agent_registration_executes_nested_tool(monkeypatch):
 
     handoff = manager.get_func("transfer_to_legacy_expert")
     assert isinstance(handoff, HandoffTool)
-    nested_tools = list(PluginManager._iter_concrete_llm_tools(handoff))
+    nested_tools = list(iter_concrete_llm_tools(handoff))
     assert [tool.name for tool in nested_tools] == ["legacy_lookup"]
     assert manager.get_func("legacy_lookup") is None
 

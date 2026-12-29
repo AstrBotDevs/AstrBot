@@ -133,10 +133,12 @@ async def test_sigterm_during_initialize_disposes_db(monkeypatch):
         await asyncio.Event().wait()
 
     lifecycle.initialize.side_effect = initialize
+    lifecycle.plugin_manager.cancel_pending_starts = AsyncMock()
     start_task = asyncio.create_task(start())
     await asyncio.wait_for(initializing.wait(), 1)
     os.kill(os.getpid(), signal.SIGTERM)
     await asyncio.wait_for(start_task, 1)
 
     lifecycle.stop.assert_not_called()
+    lifecycle.plugin_manager.cancel_pending_starts.assert_awaited_once()
     db.engine.dispose.assert_awaited_once()
