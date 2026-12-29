@@ -52,11 +52,12 @@ from astrbot.core.provider.provider import Provider
 from astrbot.core.utils.async_generator import iterate_in_task
 from astrbot.core.utils.event_id import new_event_id
 
-from ..context.compressor import ContextCompressor
+from ..context.compressor import COMPRESSION_NOTICE_DELAY, ContextCompressor
 from ..context.config import ContextConfig
 from ..context.manager import ContextManager
 from ..context.token_counter import EstimateTokenCounter, TokenCounter
 from ..events import (
+    ContextCompacting,
     JsonObject,
     MessageCompleted,
     ReasoningDelta,
@@ -549,12 +550,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         awaitable: T.Awaitable[AwaitableResultT],
         *,
         interrupt_for_steering: bool = False,
+        progress: tuple[float, RunnerEventPayload] | None = None,
     ) -> AwaitableResultT | None:
         """Await work until completion, stop, or an allowed steer.
 
         Args:
             awaitable: Operation to execute.
             interrupt_for_steering: Allow pending input to preempt model generation.
+            progress: Optional delay in seconds and event for a slow operation.
 
         Returns:
             The operation result, or None when user cancellation wins the race.
@@ -570,10 +573,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         if interrupt_for_steering:
             waiters.add(asyncio.create_task(self._steering_signal.wait()))
         try:
-            await asyncio.wait(
-                {operation_task, *waiters},
+            tasks = {operation_task, *waiters}
+            done, _ = await asyncio.wait(
+                tasks,
+                timeout=progress[0] if progress else None,
                 return_when=asyncio.FIRST_COMPLETED,
             )
+            if not done and progress:
+                await self._events.emit(progress[1])
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             if not self._is_stop_requested() and not (
                 interrupt_for_steering and self._steering_signal.is_set()
             ):
@@ -1443,7 +1451,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             self.request_context_manager.process(
                 self.run_context.messages,
                 trusted_token_usage=token_usage,
-            )
+            ),
+            progress=(COMPRESSION_NOTICE_DELAY, ContextCompacting()),
         )
         if processed_messages is None:
             await self._finalize_aborted_step()

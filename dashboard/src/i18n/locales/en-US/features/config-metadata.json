@@ -468,6 +468,12 @@
     "truncate_and_compress": {
       "hint": "[Context Management](https://docs.astrbot.app/en/use/context-compress.html)",
       "description": "Context Management Strategy",
+      "provider_settings": {
+        "show_compression_status": {
+          "description": "Show context compression status",
+          "hint": "Notify the chat once per turn when compression takes longer than 2 seconds."
+        }
+      },
       "agent": { "config": { "compression": {
         "instruction": {
           "description": "Context Compression Instruction",

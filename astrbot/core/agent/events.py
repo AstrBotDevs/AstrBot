@@ -157,6 +157,12 @@ class OutputReady(OutputValue):
     content: tuple[OutputComponent, ...]
 
 
+class ContextCompacting(OutputValue):
+    """A context summary is still pending after the progress delay."""
+
+    type: Literal["context.compacting"] = "context.compacting"
+
+
 class RequestStarted(OutputValue):
     """One provider method invocation, not a hidden HTTP attempt."""
 
@@ -241,6 +247,7 @@ RunnerEventPayload: TypeAlias = Annotated[
     TextDelta
     | ReasoningDelta
     | MessageCompleted
+    | ContextCompacting
     | RequestStarted
     | RequestFinished
     | ToolStarted
@@ -257,6 +264,7 @@ RuntimeEventPayload: TypeAlias = Annotated[
     | ReasoningDelta
     | MessageCompleted
     | OutputReady
+    | ContextCompacting
     | RequestStarted
     | RequestFinished
     | ToolStarted

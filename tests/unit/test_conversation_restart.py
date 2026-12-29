@@ -7,10 +7,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import pytest_asyncio
 
 from astrbot.builtin_stars.astrbot.group_chat_context import GroupChatContext
 from astrbot.builtin_stars.astrbot.main import Main as CorePlugin
 from astrbot.builtin_stars.builtin_commands.commands import conversation as commands
+from astrbot.builtin_stars.builtin_commands.commands.context import ContextCommands
 from astrbot.builtin_stars.builtin_commands.main import Main
 from astrbot.core import conversation_mgr
 from astrbot.core.config.astrbot_config import AstrBotConfig
@@ -26,6 +28,8 @@ from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
+from astrbot.core.provider.entities import LLMResponse
+from astrbot.core.provider.provider import Provider
 from astrbot.core.star import base as star_base
 from astrbot.core.star import star_handler
 from astrbot.core.star.filter.permission import (
@@ -82,6 +86,7 @@ def restart(monkeypatch):
     context.conversation_manager = manager
     plugin = Main.__new__(Main)
     plugin.conversation_c = commands.ConversationCommands(context)
+    plugin.context_c = ContextCommands(context)
     event = MagicMock()
     event.unified_msg_origin = "qq:GroupMessage:member_group"
     event.get_group_id.return_value = "group"
@@ -202,7 +207,9 @@ async def test_restart_permissions_follow_pipeline_isolation(
                 )
             )
             stage.ctx.plugin_manager = SimpleNamespace(
-                context=SimpleNamespace(get_config=lambda stage=stage, **_: stage.ctx.astrbot_config)
+                context=SimpleNamespace(
+                    get_config=lambda stage=stage, **_: stage.ctx.astrbot_config
+                )
             )
             stage._umo_auto_name_recorder = MagicMock()
             profiles[profile] = stage
@@ -346,6 +353,79 @@ async def test_external_runner_restart(restart, monkeypatch, entry, runner):
     assert restart.extras["_clean_group_context_session"] is True
 
 
+@pytest_asyncio.fixture
+async def compact_chat(restart, temp_db):
+    await temp_db.initialize()
+    umo = restart.event.unified_msg_origin
+    chat = await temp_db.create_conversation(
+        umo,
+        "qq",
+        content=[
+            {"role": "user", "content": "Old task " * 200},
+            {"role": "assistant", "content": "Done"},
+            {"role": "user", "content": "New task"},
+            {"role": "assistant", "content": "Recent answer"},
+        ],
+    )
+    manager = conversation_mgr.ConversationManager(temp_db)
+    manager.session_conversations[umo] = chat.conversation_id
+    restart.context.conversation_manager = manager
+    provider = MagicMock(spec=Provider)
+    provider.get_model.return_value = "test-chat"
+    provider.provider_config = {"max_context_tokens": 150000}
+    restart.context.get_using_provider_async = AsyncMock(return_value=provider)
+    return chat.conversation_id, provider
+
+
+@pytest.mark.asyncio
+async def test_manual_compaction_replaces_only_older_history(
+    restart, compact_chat, temp_db
+):
+    cid, provider = compact_chat
+    await temp_db.update_conversation(cid, token_usage=2000)
+    await restart.plugin.context_usage(restart.event)
+    status = restart.event.set_result.call_args.args[0]
+    assert "2,000 / 150,000" in status and "121,000" in status
+    provider.text_chat.assert_not_awaited()
+
+    provider.text_chat.return_value = LLMResponse(
+        role="assistant", completion_text="Earlier work"
+    )
+    await restart.plugin.compact(restart.event, "Keep decisions")
+    assert (
+        "Keep decisions"
+        in provider.text_chat.call_args.kwargs["contexts"][-1]["content"]
+    )
+    saved = await temp_db.get_conversation_by_id(cid)
+    assert "Earlier work" in saved.content[0]["content"]
+    assert [m["content"] for m in saved.content[2:]] == ["New task", "Recent answer"]
+    assert saved.token_usage == 0
+
+
+@pytest.mark.asyncio
+async def test_stop_cancels_manual_compaction_without_replacing_history(
+    restart, compact_chat, temp_db
+):
+    cid, provider = compact_chat
+    started = asyncio.Event()
+
+    async def summarize(**kwargs):
+        started.set()
+        await asyncio.Future()
+
+    provider.text_chat.side_effect = summarize
+    before = await temp_db.get_conversation_by_id(cid)
+    async with asyncio.timeout(3):
+        task = asyncio.create_task(restart.plugin.compact(restart.event, ""))
+        await started.wait()
+        await restart.plugin.stop(
+            MagicMock(unified_msg_origin=restart.event.unified_msg_origin)
+        )
+        await task
+    assert (await temp_db.get_conversation_by_id(cid)).content == before.content
+    restart.event.set_result.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_new_preserves_history_and_late_writes(restart, temp_db, monkeypatch):
     await temp_db.initialize()
@@ -443,7 +523,9 @@ async def test_reset_clears_history_but_preserves_conversation_metadata(
 @pytest.mark.asyncio
 async def test_update_conversation_clear_survives_concurrent_event(temp_db):
     await temp_db.initialize()
-    conv = await temp_db.create_conversation("umo", "qq", content=[{"role": "user", "content": "hi"}])
+    conv = await temp_db.create_conversation(
+        "umo", "qq", content=[{"role": "user", "content": "hi"}]
+    )
     orig_append = temp_db.conversation_store.append
 
     async def interleave(cid, drafts, **kwargs):

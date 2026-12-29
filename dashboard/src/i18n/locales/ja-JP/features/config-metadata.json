@@ -560,6 +560,12 @@
     "truncate_and_compress": {
       "hint": "AstrBot が作業メモリを管理する方法を設定します。詳細：[コンテキスト管理方式](https://docs.astrbot.app/en/use/context-compress.html)。",
       "description": "コンテキスト管理方式",
+      "provider_settings": {
+        "show_compression_status": {
+          "description": "コンテキスト圧縮の進捗を表示",
+          "hint": "圧縮に2秒以上かかる場合、ターンごとに1回だけ通知します。"
+        }
+      },
       "agent": {
         "config": {
           "compression": {

@@ -20,7 +20,9 @@ The following commands are shipped with AstrBot and loaded by default:
 - `/reset`: Clear the context of the current conversation.
 - `/stop`: Stop Agent tasks currently running in the current session.
 - `/new`: Create and switch to a new conversation.
-- `/stats`: View token usage statistics for the current conversation.
+- `/context` shows estimated context usage and the automatic compression threshold.
+- `/compact` summarizes earlier messages on demand.
+- `/stats` shows cumulative token usage for the current conversation.
 - `/provider`: View or switch LLM Provider. This command requires admin permission.
 - `/dashboard_update`: Update AstrBot WebUI. This command requires admin permission.
 - `/set`: Set a session variable, commonly used for Agent Runner input variables such as Dify, Coze, or DashScope.
@@ -112,6 +114,18 @@ For the built-in Agent Runner, `/stop` asks the Agent Runner to stop the current
 For third-party Agent Runners such as `dify`, `coze`, `dashscope`, and `deerflow`, `/stop` directly stops registered running tasks in the current session.
 
 If there are no running tasks in the current session, AstrBot will report that no task is running.
+
+### `/context` and `/compact`
+
+Both commands require AstrBot Built-in AI.
+
+`/context` shows the chat model, context window, estimated occupancy and tokens remaining until automatic compression. It uses the last saved model count when available and otherwise estimates from saved messages. The next request can include new messages, system instructions and tool definitions that change the count. Checking usage makes no model call.
+
+`/compact` runs [context compression](./context-compress.md) before the threshold is reached. It uses the profile's compression model, instructions and recent history ratio. The summary request may incur a charge. Both counts in the result are estimates of saved history. If the summary would not shorten the history, AstrBot keeps the original.
+
+Add a focus such as `/compact Keep decisions and open tasks` to supplement the configured instructions for this summary only.
+
+By default, users can compact their own private or isolated conversations. Shared groups require an AstrBot administrator. You can adjust this permission separately in command management. If the conversation is busy, wait for the reply to finish and try again. Use `/stop` to cancel a pending summary.
 
 ### `/stats`
 

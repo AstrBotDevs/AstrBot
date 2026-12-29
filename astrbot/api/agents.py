@@ -2,6 +2,7 @@
 
 from astrbot.core.agent.config import AgentConfig, StoredAgentConfig
 from astrbot.core.agent.events import (
+    ContextCompacting,
     ContextUsage,
     ExecutionMetrics,
     MessageCompleted,
@@ -81,6 +82,7 @@ from astrbot.core.db.po import Conversation
 __all__ = [
     "RuntimeErrorInfo",
     "RuntimeTokenUsage",
+    "ContextCompacting",
     "ContextUsage",
     "TurnUsage",
     "ExecutionMetrics",

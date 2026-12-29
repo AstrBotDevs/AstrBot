@@ -13,9 +13,12 @@ When the context window is nearly full, AstrBot asks a model to summarize older 
 2. Go to **AI → Advanced → Context Management Strategy**. If this section is missing, confirm that you are using AstrBot Built-in AI and that **Enable AI** is on. See [Agent Execution Mode](./agent-runner.md) for switching modes.
 3. Choose a **Compression Model** or leave it empty to use the current chat model.
 4. Expand **More Settings** to adjust **Context Compression Instruction**, **Recent Context Token Ratio to Keep**, or **Fallback context window size**.
-5. Click **Save Configuration** at the bottom right.
+5. Optionally enable **Show context compression status**. This is off by default. When automatic or manual compression takes longer than two seconds, AstrBot sends one notice per turn at most. Scheduled and background tasks stay silent.
+6. Click **Save Configuration** at the bottom right.
 
 These settings belong to the selected profile. Check each profile separately if your bots use different ones.
+
+Use `/context` to check estimated usage or `/compact` to summarize earlier messages on demand. See [Built-in Commands](./command.md) for permissions and how tokens are counted.
 
 ## Compression Settings
 

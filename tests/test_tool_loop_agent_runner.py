@@ -569,6 +569,39 @@ async def test_compression_counts_only_messages_after_reported_usage(
 
 
 @pytest.mark.asyncio
+async def test_slow_compression_reports_progress_and_remains_stoppable(
+    runner, mock_provider, mock_tool_executor, mock_hooks, monkeypatch
+):
+    monkeypatch.setattr(
+        "astrbot.core.agent.runners.tool_loop_agent_runner.COMPRESSION_NOTICE_DELAY",
+        0.01,
+    )
+    summary = MockBlockingProvider()
+    await runner.reset(
+        provider=mock_provider,
+        request=ProviderRequest(
+            prompt="Continue",
+            contexts=[
+                {"role": "user", "content": "Old task" * 100},
+                {"role": "assistant", "content": "Done"},
+            ],
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        max_context_tokens=100,
+        llm_compress_provider=summary,
+    )
+    async with asyncio.timeout(2):
+        events = runner.step()
+        await next_event(events, "context.compacting")
+        runner.request_stop()
+        await collect_events(events)
+    assert summary.cancelled.is_set()
+    assert runner.was_aborted() and not mock_provider.call_count
+
+
+@pytest.mark.asyncio
 async def test_summary_error_stops_before_chat_and_preserves_context(
     runner, mock_provider, mock_tool_executor, mock_hooks
 ):

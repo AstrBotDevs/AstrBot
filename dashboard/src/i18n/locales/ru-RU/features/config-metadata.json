@@ -560,6 +560,12 @@
         "truncate_and_compress": {
             "hint": "[Управление контекстом](https://docs.astrbot.app/en/use/context-compress.html)",
             "description": "Стратегия управления контекстом",
+            "provider_settings": {
+                "show_compression_status": {
+                    "description": "Показывать статус сжатия контекста",
+                    "hint": "Отправлять одно уведомление за ход, если сжатие занимает более 2 секунд."
+                }
+            },
             "agent": {
                 "config": {
                     "compression": {

@@ -484,6 +484,12 @@
     "truncate_and_compress": {
       "hint": "AstrBot 如何管理工作记忆。详见: [上下文管理策略](https://docs.astrbot.app/use/context-compress.html)。",
       "description": "上下文管理策略",
+      "provider_settings": {
+        "show_compression_status": {
+          "description": "显示上下文压缩提示",
+          "hint": "聊天时压缩超过 2 秒才发送提示，每次对话请求最多提示一次。"
+        }
+      },
       "agent": {
         "config": {
           "compression": {

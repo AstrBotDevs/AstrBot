@@ -16,6 +16,8 @@ from .token_counter import EstimateTokenCounter, TokenCounter
 if TYPE_CHECKING:
     from astrbot.core.provider.provider import Provider
 
+COMPRESSION_NOTICE_DELAY = 2.0
+
 
 @runtime_checkable
 class ContextCompressor(Protocol):
@@ -68,6 +70,7 @@ class LLMSummaryCompressor:
     budget as exact context.
     """
 
+    DEFAULT_THRESHOLD_PERCENT = 82
     TASK_CONTINUATION_INSTRUCTION = (
         "If a task appears to be in progress, end the summary with the latest "
         "known result and the concrete next step to continue the task."
@@ -78,7 +81,7 @@ class LLMSummaryCompressor:
         provider: "Provider",
         keep_recent_ratio: float = 0.15,
         instruction_text: str | None = None,
-        compression_threshold: float = 0.82,
+        compression_threshold: float = DEFAULT_THRESHOLD_PERCENT / 100,
         token_counter: TokenCounter | None = None,
         request_event_emitter: Callable[[AgentResponse], Awaitable[None]] | None = None,
     ) -> None:
