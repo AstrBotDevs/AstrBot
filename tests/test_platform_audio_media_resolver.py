@@ -164,3 +164,26 @@ async def test_misskey_audio_file_component_uses_media_resolver(monkeypatch):
             {"target_format": "wav"},
         )
     ]
+
+
+@pytest.mark.asyncio
+async def test_qqofficial_voice_attachment_without_generic_url(monkeypatch):
+    from qqbot import parse_event
+
+    _patch_resolver(monkeypatch, qqofficial_platform_adapter)
+    message = parse_event({
+        "op": 0,
+        "t": "C2C_MESSAGE_CREATE",
+        "d": {
+            "id": "incoming",
+            "author": {"user_openid": "friend"},
+            "attachments": [{"content_type": "voice", "voice_wav_url": "example.test/voice"}],
+        },
+    })
+    components = []
+    await QQOfficialPlatformAdapter._append_attachments(components, message.attachments)
+    assert len(components) == 1 and isinstance(components[0], Record)
+    assert components[0].file == WAV_PATH
+    assert FakeMediaResolver.calls == [
+        ("https://example.test/voice", {"media_type": "audio", "default_suffix": ".wav"}, {"target_format": "wav"})
+    ]
