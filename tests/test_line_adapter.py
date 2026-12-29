@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -338,3 +339,22 @@ async def test_line_member_id_api_returns_none_when_restricted():
     result = await client.get_chat_member_ids("room", "R-room")
 
     assert result is None
+
+
+def test_line_temp_files_with_dotted_names_do_not_overwrite(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "astrbot.core.platform.sources.line.line_adapter.get_astrbot_temp_path",
+        lambda: str(tmp_path),
+    )
+
+    first = LinePlatformAdapter._store_temp_content(
+        "file", "m1", b"first", ".pdf", original_name="2024.01.report.pdf"
+    )
+    second = LinePlatformAdapter._store_temp_content(
+        "file", "m2", b"second", ".pdf", original_name="2024.01.report.pdf"
+    )
+
+    assert first != second
+    assert first.endswith(".pdf") and "m1" in first
+    assert Path(first).read_bytes() == b"first"
+    assert Path(second).read_bytes() == b"second"
