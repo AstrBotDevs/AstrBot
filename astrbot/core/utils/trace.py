@@ -197,6 +197,7 @@ class TraceSpan:
                             "astrbot.handler_category",
                             "astrbot.handler_type",
                             "astrbot.runner_type",
+                            "astrbot.tool_call_count",
                         }
                     }
                 )
@@ -266,6 +267,16 @@ class TraceSpan:
             "agent_tool_call": "agent_tool_result",
         }
         if action in starts:
+            # Count on the nearest Agent before applying the detail budget.
+            if action == "agent_tool_call":
+                ancestor = parent
+                while ancestor in self._pending:
+                    owner, _, end_action = self._pending[ancestor]
+                    if end_action == "agent_end":
+                        count = owner.attributes.get("astrbot.tool_call_count", 0)
+                        owner.set_attribute("astrbot.tool_call_count", count + 1)
+                        break
+                    ancestor = format_span_id(owner.parent.span_id)
             if (
                 not enabled
                 or self._span_count >= MAX_SPANS

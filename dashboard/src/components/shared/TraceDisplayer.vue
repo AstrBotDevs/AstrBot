@@ -260,14 +260,15 @@ const timelineRows = computed(() => {
   const agentErrors = new Map();
   const agentMetadata = new Map();
   for (const group of timelineGroups.value) {
+    if (group.agentId) {
+      agentMetadata.set(group.agentId, { models: [], personas: [], recordedToolCalls: 0 });
+    }
     for (const id of group.ancestors) {
       agentErrors.set(id, (agentErrors.get(id) || 0) + group.records.filter((record) => record.fields.status === "error").length);
     }
     // Attribute metadata to the nearest Agent, including through plugin/tool spans.
-    const owner = group.ancestors.at(-1);
-    if (!owner) continue;
-    if (!agentMetadata.has(owner)) agentMetadata.set(owner, { models: [], personas: [], toolCalls: 0 });
-    const metadata = agentMetadata.get(owner);
+    const metadata = agentMetadata.get(group.ancestors.at(-1));
+    if (!metadata) continue;
     for (const record of group.records) {
       if (record.action === "astr_agent_prepare") {
         const provider = record.fields.chat_provider;
@@ -277,7 +278,7 @@ const timelineRows = computed(() => {
         const persona = record.fields.persona_id;
         if (persona && !metadata.personas.includes(persona)) metadata.personas.push(persona);
       }
-      if (record.action === "agent_tool_call") metadata.toolCalls += 1;
+      if (record.action === "agent_tool_call") metadata.recordedToolCalls += 1;
     }
   }
   for (const group of timelineGroups.value) {
@@ -286,8 +287,19 @@ const timelineRows = computed(() => {
     const detailsExpanded = expandedDetails.has(group.key);
     if (group.records.length === 1) {
       const agentId = group.agentId;
+      const agentInfo = agentMetadata.get(agentId);
+      if (agentInfo) {
+        const recorded = agentInfo.recordedToolCalls;
+        const total = group.records[0].fields.tool_call_count;
+        if (Number.isSafeInteger(total) && total > recorded) {
+          agentInfo.toolCallLabel = tm("chips.toolCallsWithDetails", { count: total, recorded });
+        } else if (recorded) {
+          const partial = selectedEvent.value.truncated && total !== recorded;
+          agentInfo.toolCallLabel = tm(partial ? "chips.recordedToolCalls" : "chips.toolCalls", { count: recorded });
+        }
+      }
       rows.push({ key: group.key, record: group.records[0], category: group.category, depth,
-        agentId, agentInfo: agentId ? agentMetadata.get(agentId) : null,
+        agentId, agentInfo,
         expanded: agentId ? expandedAgents.has(agentId) : detailsExpanded,
         detailsExpanded, errors: agentId ? (agentErrors.get(agentId) || 0) + Number(group.records[0].fields.status === "error") : 0 });
       continue;
@@ -1190,7 +1202,10 @@ onBeforeUnmount(() => {
                         <div v-if="model.provider">{{ tm("chips.provider", { id: model.provider }) }}</div>
                       </v-tooltip>
                       <v-chip v-for="persona in row.agentInfo.personas" :key="persona" class="timeline-metadata-chip" size="x-small" variant="tonal" :title="tm('chips.persona', { id: persona })"><template #prepend><Heart :size="12" aria-hidden="true" /></template>{{ persona }}</v-chip>
-                      <v-chip v-if="row.agentInfo.toolCalls" class="timeline-metadata-chip" size="x-small" variant="tonal"><template #prepend><Wrench :size="12" aria-hidden="true" /></template>{{ tm("chips.toolCalls", { count: row.agentInfo.toolCalls }) }}</v-chip>
+                      <v-chip v-if="row.agentInfo.toolCallLabel" class="timeline-metadata-chip timeline-tool-count" size="x-small" variant="tonal">
+                        <template #prepend><Wrench :size="12" aria-hidden="true" /></template>
+                        {{ row.agentInfo.toolCallLabel }}
+                      </v-chip>
                     </template>
                     <v-chip v-if="row.category" size="x-small" variant="tonal">{{ tm(`handlerCategories.${row.category}`) }}</v-chip>
                     <span v-if="row.group" class="timeline-group-count">{{ tm("groups.count", { count: row.group.records.length }) }}</span>
@@ -1281,6 +1296,8 @@ onBeforeUnmount(() => {
 .timeline-metadata-chip :deep(.v-chip__prepend) { margin-inline-end: 5px; }
 .timeline-title .timeline-metadata-chip { max-width: 200px; }
 .timeline-metadata-chip :deep(.v-chip__content) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline-title .timeline-tool-count { max-width: 100%; height: auto; min-height: 20px; }
+.timeline-tool-count :deep(.v-chip__content) { white-space: normal; }
 .timeline-expansion-icon { color: var(--trace-muted); transition: transform 0.15s ease; }
 .timeline-expansion-icon.is-collapsed { transform: rotate(-90deg); }
 .trace-explorer { --trace-border: rgba(var(--v-theme-on-surface), 0.1); --trace-muted: rgba(var(--v-theme-on-surface), 0.58); --trace-control-background: rgba(var(--v-theme-on-surface), 0.06); font-family: system-ui, sans-serif; background: transparent; border: 0; border-radius: 0; display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
