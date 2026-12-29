@@ -20,17 +20,18 @@ from opentelemetry.trace import format_trace_id, get_current_span
 from astrbot.builtin_stars.builtin_commands.commands.conversation import (
     ConversationCommands,
 )
-from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import AgentSessionRef
 from astrbot.core.agent.tool_image_cache import tool_image_cache
+from astrbot.core.agent_service import AgentService
 from astrbot.core.agent_wakeup import wake_main_agent
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
-from astrbot.core.astr_agent_runtime import session as native_session
-from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildResult
+from astrbot.core.astr_agent_runtime.hooks import ChatCallbacks
+from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildResult, settlement
 from astrbot.core.astr_agent_runtime.main_agent import builder as native_builder
 from astrbot.core.astr_agent_runtime.main_agent.request import prepare_request
 from astrbot.core.astr_agent_runtime.runner import AgentRunner
+from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.event_bus import EventBus
 from astrbot.core.log import _log_context
@@ -64,6 +65,7 @@ def isolate_star_handlers():
     try:
         yield
     finally:
+        star_handlers_registry.clear()
         for handler in handlers:
             star_handlers_registry.append(handler)
 
@@ -102,6 +104,7 @@ async def runtime(monkeypatch):
         conversation.history = json.dumps(kwargs["history"])
 
     async def get_conversation(umo, cid):
+        conversation.cid = cid
         conversation.user_id = umo
         return conversation
 
@@ -123,7 +126,7 @@ async def runtime(monkeypatch):
         send_message=AsyncMock(return_value=True),
     )
 
-    async def read_history(cid):
+    async def read_history(cid, *, main_only=False):
         event = current_message_event.get()
         umo = event.unified_msg_origin if event else conversation.user_id
         record = await context.conversation_manager.get_conversation(umo, cid)
@@ -150,7 +153,8 @@ async def runtime(monkeypatch):
     context.conversation_manager.to_legacy_conversation = lambda record: record
 
     async def respond(**kwargs):
-        event = current_message_event.get()
+        assert current_message_event.get() is None
+        event = control.events[-1]
         assert _log_context.get().platform_id == event.get_platform_id()
         assert (
             format_trace_id(get_current_span().get_span_context().trace_id)
@@ -160,8 +164,6 @@ async def runtime(monkeypatch):
         control.started.set()
         try:
             await control.gate.wait()
-            if control.deliver:
-                await event.send(MessageChain().message("Explicit delivery"))
             return LLMResponse(
                 role="err" if control.fail else "assistant",
                 completion_text=f"Reply {len(control.requests)}",
@@ -192,21 +194,25 @@ async def runtime(monkeypatch):
         )
         assert prepared is not None
         control.events.append(event)
+
+        class Hooks(ChatCallbacks):
+            async def on_llm_response(self, run_context, llm_response):
+                if control.deliver:
+                    await event.send(MessageChain().message("Explicit delivery"))
+
         runner = AgentRunner()
         await runner.reset(
             provider=provider,
             request=prepared.request,
-            run_context=ContextWrapper(
-                context=SimpleNamespace(event=event, send_to_user=True, _output_turn=None)
-            ),
+            run_context=ContextWrapper(context=None),
             tool_executor=MagicMock(),
-            agent_hooks=BaseAgentRunHooks(),
+            agent_hooks=Hooks(SimpleNamespace(context=plugin_context, event=event)),
             streaming=config.streaming_response,
         )
         return MainAgentBuildResult(runner, prepared.request, provider)
 
     monkeypatch.setattr(native_builder, "build_main_agent", build)
-    monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
+    monkeypatch.setattr(settlement.Metric, "upload", AsyncMock())
     monkeypatch.setattr(trace_module, "is_trace_enabled", lambda: True)
     monkeypatch.setattr(
         trace_module,
@@ -214,10 +220,13 @@ async def runtime(monkeypatch):
         lambda *_: SimpleNamespace(append=lambda *args, **kwargs: True),
     )
     monkeypatch.setattr(trace_module, "_get_log_broker", lambda: None)
-    subagents = MagicMock()
+    subagents = MagicMock(spec=SubAgentService)
+    subagents.store = MagicMock()
     subagents.store.find_native_conversation.return_value = None
-    native = AstrAgentRuntime(context, agent_configs=MagicMock(), subagents=subagents)
+    native = AstrAgentRuntime(context)
     runtimes = {"astrbot": native}
+    context.agent = AgentService(context, runtimes)
+    context.agent.subagents = subagents
     scheduler = PipelineScheduler(
         PipelineContext(
             config, SimpleNamespace(context=context), "profile", agent_runtimes=runtimes
@@ -499,8 +508,9 @@ async def test_follow_up_mode_queue_does_not_steer_the_active_turn(runtime, monk
     )
     await runtime.context.get_event_queue().put(first)
     await asyncio.wait_for(runtime.started.wait(), 1)
-    active = runtime.native.active_turn(umo)
-    assert active is not None
+    chat = await runtime.context.agent.find_active_chat(runtime.events[-1], "astrbot")
+    assert chat is not None
+    active = chat.turn
     steer = MagicMock(wraps=active.steer)
     active.steer = steer
     queued = AstrMessageEvent(
@@ -569,7 +579,9 @@ async def test_switching_conversations_does_not_steer_the_previous_active_turn(r
     runtime.gate.clear()
     await wake_main_agent(runtime.context, umo=umo, user_prompt="First", source="cron")
     await asyncio.wait_for(runtime.started.wait(), 1)
-    active = runtime.native.active_turn(umo)
+    chat = await runtime.context.agent.find_active_chat(runtime.events[-1], "astrbot")
+    assert chat is not None
+    active = chat.turn
     active.steer = MagicMock(side_effect=AssertionError("Wrong conversation"))
     second = SimpleNamespace(
         cid="second",
@@ -623,7 +635,9 @@ async def test_targeted_wakeup_queues_on_its_parent_after_conversation_switch(ru
     runtime.gate.clear()
     await wake_main_agent(runtime.context, umo=umo, user_prompt="First", source="cron")
     await asyncio.wait_for(runtime.started.wait(), 1)
-    parent = runtime.native.active_turn(umo)
+    chat = await runtime.context.agent.find_active_chat(runtime.events[-1], "astrbot")
+    assert chat is not None
+    parent = chat.turn
     parent.steer = MagicMock(
         side_effect=AssertionError("Fallback must queue a new turn")
     )
@@ -654,6 +668,44 @@ async def test_targeted_wakeup_queues_on_its_parent_after_conversation_switch(ru
         runtime.context.conversation_manager.get_curr_conversation_id.return_value
         == "other"
     )
+
+
+@pytest.mark.asyncio
+async def test_model_chunk_hook_observes_live_deltas_only(runtime, monkeypatch):
+    """Observe a streamed reply without replaying the final or a later non-streamed reply."""
+    from functools import partial
+
+    from astrbot.api.event import filter as event_filter
+    from astrbot.api.provider import LLMChunk
+    from astrbot.core.star.star import StarMetadata, star_map
+
+    seen = []
+
+    class Observer:
+        @event_filter.on_llm_chunk()
+        async def observe(self, event, chunk: LLMChunk):
+            seen.append(chunk)
+
+    handler = next(iter(star_handlers_registry))
+    handler.handler = partial(handler.handler, Observer())
+    monkeypatch.setitem(star_map, __name__, StarMetadata(name="observer"))
+    for streaming in (True, False):
+        message = AstrBotMessage()
+        message.type = MessageType.FRIEND_MESSAGE
+        message.self_id = "bot"
+        message.sender = MessageMember(user_id="alice")
+        message.message = []
+        event = AstrMessageEvent(
+            "/llm Continue",
+            message,
+            runtime.context.get_platform_inst("target").meta(),
+            "user",
+        )
+        event.set_extra("enable_streaming", streaming)
+        await runtime.context.get_event_queue().put(event)
+        await asyncio.wait_for(runtime.drain(), 2)
+        assert seen == [LLMChunk("Reply "), LLMChunk("1")]
+    assert "Reply 2" in runtime.conversation.history
 
 
 @pytest.mark.asyncio
@@ -697,7 +749,6 @@ async def test_waiting_hook_streaming_override_is_resolved_after_admission(
 async def test_sdk_handle_keeps_permissions_and_follow_up_under_core_admission(runtime):
     """Expose session status without exposing raw input submission."""
     from astrbot.api.agents import PlainInput
-    from astrbot.core.agent_service import AgentService
     from astrbot.core.platform.message_session import MessageSession
 
     umo = "target:FriendMessage:user"
@@ -868,10 +919,10 @@ async def _submit_reply(runtime, name, deliver, session_id="user"):
     runtime.gate.clear()
     await runtime.context.get_event_queue().put(event)
     await runtime.started.wait()
-    turn = runtime.native.active_turn(event.unified_msg_origin)
-    assert turn is not None
+    chat = await runtime.context.agent.find_active_chat(event, "astrbot")
+    assert chat is not None
     runtime.gate.set()
-    await turn.result()
+    await chat.turn.result()
     return event
 
 
@@ -1010,10 +1061,10 @@ async def test_stop_during_reply_preparation_skips_delivery(runtime, live):
         await runtime.context.get_event_queue().put(event)
         await preparing.wait()
         await runtime.started.wait()
-        turn = runtime.native.active_turn(event.unified_msg_origin)
-        assert turn is not None
+        chat = await runtime.context.agent.find_active_chat(event, "astrbot")
+        assert chat is not None
         runtime.gate.set()
-        await turn.result()
+        await chat.turn.result()
         lookup.side_effect = None
         await ConversationCommands(runtime.context).stop(_message_event("stop"))
         release.set()

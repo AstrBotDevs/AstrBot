@@ -27,8 +27,10 @@ class Main(Star):
 | `await storage.has(key)` | 判断键是否存在。已存入 `None` 的键仍返回 `True`。 |
 | `await storage.clear()` | 清空当前插件的全部 KV 数据，涵盖所有会话。 |
 | `await storage.keys()` | 返回按键名升序排列的字符串列表。 |
-| `await storage.items()` | 返回按键名升序排列的 `(key, value)` 元组列表。 |
+| `async for key, value in storage.iter_items()` | 按键名升序遍历键值对，按需读取下一页。 |
 | `await storage.count()` | 返回键值对总数。 |
+
+需要完整列表时，可将 `await storage.items()` 改为 `[item async for item in storage.iter_items()]`。
 
 多个插件共享 `Context`。请在插件作用域内获取 `self.context.storage`，例如在 `initialize()` 或消息处理器中。需要在其他回调中访问时，可以在 `initialize()` 中保存 `self.storage = self.context.storage`，回调中直接使用这个已绑定到当前插件的对象。
 
