@@ -3,6 +3,7 @@ import pytest
 from astrbot.core.agent.runners.deerflow.deerflow_api_client import (
     DeerFlowAPIClient,
     DeerFlowAPIError,
+    _stream_sse,
 )
 
 
@@ -48,3 +49,19 @@ async def test_delete_thread_raises_api_error_with_thread_context():
     assert exc_info.value.thread_id == "thread-123"
     assert "/api/threads/thread-123" in str(exc_info.value)
     assert "thread cleanup failed" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_sse_keeps_event_name_when_crlf_spans_chunks():
+    class Content:
+        async def iter_chunked(self, size):
+            yield b"event: updates\r"
+            yield b'\ndata: {"step":\r'
+            yield b"\ndata: 42}\r\n\r\n"
+
+    class Response:
+        content = Content()
+
+    assert [item async for item in _stream_sse(Response())] == [
+        {"event": "updates", "data": {"step": 42}}
+    ]

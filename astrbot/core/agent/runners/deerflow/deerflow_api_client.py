@@ -87,8 +87,15 @@ async def _stream_sse(resp: ClientResponse) -> AsyncGenerator[dict[str, Any], No
     # Use a forgiving decoder at network boundaries so malformed bytes do not abort stream parsing.
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     buffer = ""
+    ended_with_cr = False
 
     async for chunk in resp.content.iter_chunked(8192):
+        if not chunk:
+            continue
+        # The preceding CR already emitted a newline, even across chunks.
+        if ended_with_cr:
+            chunk = chunk.removeprefix(b"\n")
+        ended_with_cr = chunk.endswith(b"\r")
         buffer += _normalize_sse_newlines(decoder.decode(chunk))
 
         while "\n\n" in buffer:
