@@ -73,7 +73,7 @@ def _parse_scalar(value: str) -> str | int | float | bool | date | datetime | No
             pass
     if "T" in stripped:
         try:
-            parsed = datetime.fromisoformat(stripped.replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(stripped)
             # Excel cannot store time zones. Keep the original offset in text.
             return parsed if parsed.tzinfo is None else value
         except ValueError:
