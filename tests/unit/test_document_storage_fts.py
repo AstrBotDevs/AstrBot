@@ -148,6 +148,29 @@ async def test_document_storage_fts_rebuilds_index_of_split_words(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "other_word"),
+    [
+        ("दान", "दिन"),  # Differ in a vowel sign only.
+        ("می\u200cرود", "رود"),  # A zero width non-joiner inside the word.
+    ],
+)
+async def test_document_storage_fts_keeps_marks_and_joiners_in_words(
+    tmp_path, text, other_word
+):
+    storage = DocumentStorage(str(tmp_path / "doc.db"))
+    await storage.initialize()
+    await storage.insert_document(doc_id="chunk", text=text, metadata={})
+
+    for query, expected in ((text, ["chunk"]), (other_word, [])):
+        results = await storage.search_sparse(tokenize_text(query, set()), limit=10)
+        assert results is not None
+        assert [result["doc_id"] for result in results] == expected
+
+    await storage.close()
+
+
+@pytest.mark.asyncio
 async def test_document_storage_fts_rebuilds_once_for_simultaneous_searches(
     tmp_path, monkeypatch
 ):

@@ -19,8 +19,13 @@ from astrbot.core.knowledge_base.retrieval.tokenizer import (
 
 FTS_TABLE_NAME = "documents_fts"
 # An index with another column name is recreated and filled again from the documents.
-# Rename the column when `tokenize_text` changes: old rows hold the old tokens.
-FTS_COLUMN_NAME = "search_words"
+# Rename the column when `tokenize_text` or `FTS_TOKENIZER` changes: old rows hold the
+# old tokens.
+FTS_COLUMN_NAME = "search_tokens"
+# unicode61 alone splits words at vowel signs and other marks (M*) and at zero width
+# joiners (Cf), which `tokenize_text` keeps. SQLite before 3.25 has no `categories`
+# and gets the BM25 fallback.
+FTS_TOKENIZER = "unicode61 categories 'L* M* N* Cf Co'"
 FTS_REBUILD_BATCH_SIZE = 1000
 
 
@@ -155,7 +160,7 @@ class DocumentStorage:
                         {FTS_COLUMN_NAME},
                         content='',
                         contentless_delete=1,
-                        tokenize='unicode61'
+                        tokenize="{FTS_TOKENIZER}"
                     )
                     """,
                 ),
@@ -168,7 +173,7 @@ class DocumentStorage:
                     USING fts5(
                         {FTS_COLUMN_NAME},
                         content='',
-                        tokenize='unicode61'
+                        tokenize="{FTS_TOKENIZER}"
                     )
                     """,
                 ),
