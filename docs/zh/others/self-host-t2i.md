@@ -14,12 +14,37 @@ https://t2i.rcfortress.site/text2img
 
 您可以选择自行部署文转图服务，以提升响应速度。
 
-```bash
-docker run -itd -p 8999:8999 soulter/astrbot-t2i-service:latest
+## AstrBot 使用 Docker Compose 部署
+
+在用于部署 AstrBot 的 `compose.yml` 中，将 `t2i` 添加到现有的 `services` 下，与 `astrbot` 服务并列。
+
+```yaml
+services:
+  # 保留现有的 astrbot 服务
+  t2i:
+    image: soulter/astrbot-t2i-service:latest
 ```
 
-部署完成后，前往 AstrBot 仪表盘 -> 配置文件 -> 扩展功能。在“文本转图像”中，将 `文本转图像策略` 设为 `remote`；随后会显示 `文本转图像服务 API 地址`，将其修改为你部署好的 URL。
+在 `compose.yml` 所在目录执行以下命令。
 
-> 如果你是使用本文档的 Docker 教程部署的 AstrBot，URL 应为 `http://文转图服务容器名:8999`。
+```bash
+docker compose up -d t2i
+```
 
-> 如果部署在与 AstrBot 相同的机器上，URL 应为 `http://localhost:8999`。
+这两个服务默认会加入同一 Compose 网络。AstrBot 可以通过服务名 `t2i` 访问文转图服务，无需向宿主机发布 `8999` 端口。如果 `astrbot` 使用了自定义网络，请将 `t2i` 加入同一网络。
+
+将 AstrBot 中的文转图服务地址设为 `http://t2i:8999/text2img`。AstrBot 容器内的 `localhost` 指向该容器自身。
+
+## AstrBot 直接运行在宿主机上
+
+在同一台机器上启动文转图容器，并将端口绑定到宿主机的回环地址。
+
+```bash
+docker run -d -p 127.0.0.1:8999:8999 soulter/astrbot-t2i-service:latest
+```
+
+将 AstrBot 中的文转图服务地址设为 `http://127.0.0.1:8999/text2img`。
+
+## 在 AstrBot 中配置服务地址
+
+在 AstrBot 仪表盘中前往 **配置文件 → 扩展功能 → 文本转图像**。开启 **文本转图像输出**，将 **文本转图像策略** 设为 `remote`，然后在 **文本转图像服务 API 地址** 字段中填入对应的地址并保存。
