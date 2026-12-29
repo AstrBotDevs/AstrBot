@@ -296,6 +296,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         conversation_writer: "ConversationEventWriter | None" = None,
         *,
         tool_image_max_size: int | None = None,
+        llm_compress_model: str | None = None,
         **kwargs: T.Any,
     ) -> None:
         self._events = AgentEventStream[RunnerEventPayload | AgentResponse]()
@@ -328,6 +329,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             llm_compress_instruction=self.llm_compress_instruction,
             llm_compress_keep_recent_ratio=self.llm_compress_keep_recent_ratio,
             llm_compress_provider=self.llm_compress_provider,
+            llm_compress_model=llm_compress_model,
             custom_token_counter=self.custom_token_counter,
             custom_compressor=self.custom_compressor,
             request_event_emitter=conversation_event_sink,

@@ -88,6 +88,8 @@ class LLMSummaryCompressor:
         compression_threshold: float = DEFAULT_THRESHOLD_PERCENT / 100,
         token_counter: TokenCounter | None = None,
         request_event_emitter: Callable[[AgentResponse], Awaitable[None]] | None = None,
+        *,
+        model: str | None = None,
     ) -> None:
         """Initialize the LLM summary compressor.
 
@@ -99,8 +101,10 @@ class LLMSummaryCompressor:
             compression_threshold: The compression trigger threshold (default: 0.82).
             token_counter: Optional context token estimator.
             request_event_emitter: Optional acknowledged runner event sink.
+            model: Optional request override without changing the shared provider.
         """
         self.provider = provider
+        self.model = model
         self.request_event_emitter = request_event_emitter
         self.keep_recent_ratio = min(max(float(keep_recent_ratio), 0.0), 0.3)
         self.compression_threshold = compression_threshold
@@ -309,6 +313,7 @@ class LLMSummaryCompressor:
         try:
             response = await self.provider.text_chat(
                 contexts=sanitized_summary_contexts,
+                model=self.model,
                 request_max_retries=1,
             )
             summary_content = (response.completion_text or "").strip()
@@ -343,7 +348,7 @@ class LLMSummaryCompressor:
                     "purpose": "compaction",
                     "status": status,
                     "provider_id": self.provider.provider_config.get("id", ""),
-                    "model": self.provider.get_model(),
+                    "model": self.model or self.provider.get_model(),
                 }
                 if response is not None and response.usage is not None:
                     payload["usage"] = {

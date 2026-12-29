@@ -399,6 +399,7 @@ async def test_manual_compaction_replaces_only_older_history(
         role="assistant", completion_text="Earlier work"
     )
     await restart.plugin.compact(restart.event, "Keep decisions")
+    assert provider.text_chat.call_args.kwargs["model"] == "selected-chat"
     assert (
         "Keep decisions"
         in provider.text_chat.call_args.kwargs["contexts"][-1]["content"]
@@ -407,6 +408,75 @@ async def test_manual_compaction_replaces_only_older_history(
     assert "Earlier work" in saved.content[0]["content"]
     assert [m["content"] for m in saved.content[2:]] == ["New task", "Recent answer"]
     assert saved.token_usage == 0
+
+
+@pytest.mark.asyncio
+async def test_compact_preserves_configured_summary_model(restart, compact_chat):
+    _, provider = compact_chat
+    restart.event.set_extra("selected_model", "selected-chat")
+    restart.config["agent"]["config"] = {
+        "compression": {"provider_id": "summary", "keep_recent_ratio": None}
+    }
+    # Even the same provider can have a different default model.
+    restart.context.get_provider_by_id.return_value = provider
+    provider.text_chat.return_value = LLMResponse(
+        role="assistant", completion_text="Earlier work"
+    )
+    await restart.plugin.compact(restart.event, "")
+    assert provider.text_chat.await_args.kwargs.get("model") is None
+    assert "Context compacted" in restart.event.set_result.call_args.args[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("during", ["summary", "commit"])
+async def test_compact_serializes_selection_only_at_commit(
+    restart, compact_chat, temp_db, monkeypatch, during
+):
+    cid, provider = compact_chat
+    manager = restart.context.conversation_manager
+    umo = restart.event.unified_msg_origin
+    before = await temp_db.get_conversation_by_id(cid)
+    other = await temp_db.create_conversation(umo, "qq")
+    monkeypatch.setattr(conversation_mgr.sp, "session_put", AsyncMock())
+    ready, resume = asyncio.Event(), asyncio.Event()
+
+    async def summarize(**kwargs):
+        if during == "summary":
+            ready.set()
+            await resume.wait()
+        return LLMResponse(role="assistant", completion_text="Earlier work")
+
+    provider.text_chat.side_effect = summarize
+    store = temp_db.conversation_store
+    append = store.append
+
+    async def pause_commit(cid, drafts, **kwargs):
+        if any(d["type"] == "context.rebased" for d in drafts):
+            ready.set()
+            await resume.wait()
+        return await append(cid, drafts, **kwargs)
+
+    monkeypatch.setattr(store, "append", pause_commit)
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        tasks.create_task(restart.plugin.compact(restart.event, ""))
+        await ready.wait()
+        switch = tasks.create_task(
+            manager.switch_conversation(umo, other.conversation_id)
+        )
+        if during == "summary":
+            await switch
+        else:
+            await asyncio.wait({switch}, timeout=0.1)
+            assert not switch.done()
+        resume.set()
+
+    assert await manager.get_curr_conversation_id(umo) == other.conversation_id
+    saved = await temp_db.get_conversation_by_id(cid)
+    if during == "summary":
+        assert saved.content == before.content
+        assert "conversation changed" in restart.event.set_result.call_args.args[0]
+    else:
+        assert "Earlier work" in saved.content[0]["content"]
 
 
 @pytest.mark.asyncio
@@ -456,10 +526,12 @@ async def test_stop_cancels_manual_compaction_without_replacing_history(
     async with asyncio.timeout(3):
         task = asyncio.create_task(restart.plugin.compact(restart.event, ""))
         await started.wait()
-        await restart.plugin.stop(
-            MagicMock(unified_msg_origin=restart.event.unified_msg_origin)
-        )
-        await task
+        # A single stop must release the chat even when SQLite has another writer.
+        async with temp_db.write_transaction():
+            await restart.plugin.stop(
+                MagicMock(unified_msg_origin=restart.event.unified_msg_origin)
+            )
+            await task
     assert (await temp_db.get_conversation_by_id(cid)).content == before.content
     restart.event.set_result.assert_not_called()
 

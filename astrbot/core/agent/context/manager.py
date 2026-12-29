@@ -15,6 +15,7 @@ class ContextManager:
         if self.compressor is None and config.llm_compress_provider is not None:
             self.compressor = LLMSummaryCompressor(
                 provider=config.llm_compress_provider,
+                model=config.llm_compress_model,
                 keep_recent_ratio=config.llm_compress_keep_recent_ratio,
                 instruction_text=config.llm_compress_instruction,
                 token_counter=self.token_counter,

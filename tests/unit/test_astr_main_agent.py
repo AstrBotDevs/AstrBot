@@ -1932,6 +1932,7 @@ class TestBuildMainAgent:
     async def test_build_main_agent_defaults_to_chat_model_for_compression(
         self, mock_event, mock_context, mock_provider
     ):
+        mock_event.get_extra.side_effect = {"selected_model": "selected-chat"}.get
         mock_context.get_provider_by_id.return_value = None
         mock_context.get_using_provider.return_value = mock_provider
         mock_context.get_config.return_value = {}
@@ -1961,6 +1962,7 @@ class TestBuildMainAgent:
         mock_runner.reset.assert_awaited_once()
         kwargs = mock_runner.reset.await_args.kwargs
         assert kwargs["llm_compress_provider"] is mock_provider
+        assert kwargs["llm_compress_model"] == "selected-chat"
 
     @pytest.mark.asyncio
     async def test_missing_compression_provider_does_not_use_chat_model(
@@ -1984,6 +1986,7 @@ class TestBuildMainAgent:
         self, mock_event, mock_context, mock_provider
     ):
         """Pass the summary provider and token budget to the runner."""
+        mock_event.get_extra.side_effect = {"selected_model": "selected-chat"}.get
         compressor = MagicMock(spec=Provider)
         fb_meta = MagicMock(spec=Provider)
         fb_meta.provider_config = {"id": "fb-meta", "max_context_tokens": 0}
@@ -2032,6 +2035,7 @@ class TestBuildMainAgent:
         runner.reset.assert_awaited_once()
         kwargs = runner.reset.await_args.kwargs
         assert kwargs["llm_compress_provider"] is compressor
+        assert kwargs["llm_compress_model"] is None
         assert kwargs["llm_compress_instruction"] == "Keep unfinished tasks."
         assert kwargs["llm_compress_keep_recent_ratio"] == 0.3
         assert kwargs["max_context_tokens"] == 16384

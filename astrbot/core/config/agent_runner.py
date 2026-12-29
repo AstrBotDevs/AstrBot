@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import math
 from typing import Any
 
 AGENT_RUNNER_TYPES = ("local", "dify", "coze", "dashscope", "deerflow")
@@ -110,15 +111,16 @@ def resolve_context_compression_config(
         Build arguments shared by chat, Cron and background-result wakeups.
         The input mapping is not modified.
     """
+    defaults = AGENT_RUNNER_CONFIG_DEFAULTS["local"]["compression"]
+    settings = _normalize_value(compression_config, defaults)
+    ratio = settings["keep_recent_ratio"]
     return {
-        "llm_compress_instruction": compression_config.get("instruction", ""),
-        "llm_compress_keep_recent_ratio": compression_config.get(
-            "keep_recent_ratio", 0.15
+        "llm_compress_instruction": settings["instruction"],
+        "llm_compress_keep_recent_ratio": (
+            ratio if math.isfinite(ratio) else defaults["keep_recent_ratio"]
         ),
-        "llm_compress_provider_id": compression_config.get("provider_id", ""),
-        "fallback_max_context_tokens": compression_config.get(
-            "fallback_max_tokens", 128000
-        ),
+        "llm_compress_provider_id": settings["provider_id"],
+        "fallback_max_context_tokens": settings["fallback_max_tokens"],
     }
 
 
@@ -143,14 +145,14 @@ def _normalize_value(value: Any, default: Any) -> Any:
             return default
         try:
             return int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return default
     if isinstance(default, float):
         if isinstance(value, bool):
             return default
         try:
             return float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return default
     if isinstance(default, str):
         return value if isinstance(value, str) else default

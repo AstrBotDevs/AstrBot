@@ -9,7 +9,11 @@ from google.genai.client import AsyncClient
 import astrbot.core.message.components as Comp
 import astrbot.core.provider.sources.gemini_source as gemini_source
 import astrbot.core.provider.sources.request_retry as request_retry
+from astrbot.core.agent.context.compressor import SummaryTruncatedError
+from astrbot.core.agent.context.config import ContextConfig
+from astrbot.core.agent.context.manager import ContextManager
 from astrbot.core.agent.hooks import BaseAgentRunHooks
+from astrbot.core.agent.message import Message
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.astr_agent_runtime.history import save_agent_history
@@ -352,6 +356,65 @@ async def _drain_gemini_stream(
             tools=None,
         )
     ]
+
+
+@pytest.mark.asyncio
+async def test_gemini_compaction_rejects_partial_summary_and_allows_retry(
+    streaming_provider,
+):
+    streaming_provider.api_keys = ["unused"]
+    candidate = types.Candidate(
+        content=types.ModelContent(parts=[types.Part(text="The deadline is")]),
+        finish_reason=types.FinishReason.MAX_TOKENS,
+    )
+    streaming_provider.client.models.generate_content = AsyncMock(
+        return_value=types.GenerateContentResponse(candidates=[candidate])
+    )
+    manager = ContextManager(
+        ContextConfig(
+            max_context_tokens=100,
+            llm_compress_provider=streaming_provider,
+            llm_compress_model="selected-chat",
+        )
+    )
+    history = [
+        Message(role="user", content="Remember the deadline. " * 100),
+        Message(role="assistant", content="May 12."),
+        Message(role="user", content="When is it?"),
+    ]
+    with pytest.raises(SummaryTruncatedError):
+        await manager.process(history)
+    request = streaming_provider.client.models.generate_content.await_args
+    assert request.kwargs["model"] == "selected-chat"
+    assert manager.revision == 0
+    assert history[1].content == "May 12."
+
+    candidate.finish_reason = types.FinishReason.STOP
+    candidate.content = types.ModelContent(parts=[types.Part(text="Deadline: May 12.")])
+    result = await manager.process(history)
+    assert manager.revision == 1
+    assert "Deadline: May 12." in result[0].content
+    assert result[-1] == history[-1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_call", [False, True])
+async def test_gemini_stream_keeps_token_limit_from_terminal_frame(
+    streaming_provider, monkeypatch, tool_call
+):
+    part = (
+        types.Part(function_call=types.FunctionCall(name="search", args={}))
+        if tool_call
+        else types.Part(text="Partial")
+    )
+    terminal = types.GenerateContentResponse(
+        candidates=[types.Candidate(finish_reason=types.FinishReason.MAX_TOKENS)]
+    )
+    responses = await _drain_gemini_stream(
+        streaming_provider, monkeypatch, [_gemini_stream_chunk(part), terminal]
+    )
+    assert responses[-1].finish_reason == "max_tokens"
+    assert responses[-1].is_truncated
 
 
 @pytest.mark.asyncio

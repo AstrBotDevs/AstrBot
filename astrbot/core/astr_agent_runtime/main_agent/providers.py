@@ -47,27 +47,28 @@ def resolve_context_limit(
 
 
 def resolve_compression_provider(
-    context: Context, provider: Provider, provider_id: str
-) -> Provider:
+    context: Context, provider: Provider, provider_id: str, model: str | None
+) -> tuple[Provider, str | None]:
     """Select the summary model for automatic and manual compaction.
 
     Args:
         context: Host provider registry.
         provider: Current chat model.
         provider_id: Optional override in the session profile.
+        model: Per-request model selected for the chat provider.
 
     Returns:
-        The configured summary model or the chat model.
+        The summary provider and its per-request model override, if any.
 
     Raises:
         ValueError: The explicitly configured model is unavailable.
     """
     if not provider_id:
-        return provider
+        return provider, model or None
     selected = context.get_provider_by_id(provider_id)
     if not isinstance(selected, Provider):
         raise ValueError(f"Context compression model '{provider_id}' is unavailable.")
-    return selected
+    return selected, None
 
 
 async def select_chat_provider(

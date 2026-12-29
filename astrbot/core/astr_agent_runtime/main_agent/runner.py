@@ -78,8 +78,8 @@ async def create_native_runner(
         if request.func_tool
         else None
     )
-    compression_provider = providers.resolve_compression_provider(
-        context, provider, config.llm_compress_provider_id
+    compression_provider, compression_model = providers.resolve_compression_provider(
+        context, provider, config.llm_compress_provider_id, request.model
     )
     context_observer = ConversationHistoryObserver(writer, request) if writer else None
     callbacks = ChatCallbacks(agent_context, request, context_observer)
@@ -98,6 +98,7 @@ async def create_native_runner(
         llm_compress_instruction=config.llm_compress_instruction,
         llm_compress_keep_recent_ratio=config.llm_compress_keep_recent_ratio,
         llm_compress_provider=compression_provider,
+        llm_compress_model=compression_model,
         tool_schema_mode=config.tool_schema_mode,
         fallback_providers=resolved_fallbacks,
         fallback_context_limits=fallback_context_limits,

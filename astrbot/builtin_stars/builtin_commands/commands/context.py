@@ -16,6 +16,7 @@ from astrbot.core.agent.context.compressor import (
 )
 from astrbot.core.agent.context.token_counter import EstimateTokenCounter
 from astrbot.core.agent.message import dump_messages, load_messages
+from astrbot.core.agent.response import AgentResponse
 from astrbot.core.agent_chat import chat_execution_context
 from astrbot.core.agent_output import send_compression_status
 from astrbot.core.astr_agent_runtime.main_agent import providers
@@ -139,18 +140,29 @@ class ContextCommands:
         before = counter.count_tokens(messages)
         if not before:
             return translate("compact_empty", locale)
-        summary_provider = providers.resolve_compression_provider(
-            self.context, provider, compression["llm_compress_provider_id"]
+        summary_provider, summary_model = providers.resolve_compression_provider(
+            self.context,
+            provider,
+            compression["llm_compress_provider_id"],
+            event.get_extra("selected_model"),
         )
         providers.validate_request_provider(summary_provider, ProviderRequest())
         writer = await manager.create_event_writer(
             cid, unified_msg_origin=umo, snapshot=snapshot
         )
+
+        async def record_summary(response: AgentResponse) -> None:
+            # A cancelled manual request has no summary to persist. Its provider
+            # already queues usage independently, even while SQLite is busy.
+            if response.data.get("status") != "cancelled":
+                await writer.consume(response)
+
         compressor = LLMSummaryCompressor(
             summary_provider,
+            model=summary_model,
             keep_recent_ratio=compression["llm_compress_keep_recent_ratio"],
             instruction_text=compression["llm_compress_instruction"],
-            request_event_emitter=writer.consume,
+            request_event_emitter=record_summary,
         )
         if focus := focus.strip():
             compressor.instruction_text += (
@@ -166,18 +178,19 @@ class ContextCommands:
             after = counter.count_tokens(result)
             if after >= before:
                 return translate("compact_unchanged", locale)
-            if await manager.get_curr_conversation_id(umo) != cid:
-                return translate("context_changed", locale)
-            if event.get_extra("agent_stop_requested"):
-                return None
-            # Invalidate the previous provider count in the same transaction.
-            await writer.save_history(
-                dump_messages(result),
-                token_usage=0,
-                reason="compaction",
-                origin="user",
-                on_write_start=end_cancellation,
-            )
+            async with manager.lock_current_conversation(umo) as selected:
+                if selected != cid:
+                    return translate("context_changed", locale)
+                if event.get_extra("agent_stop_requested"):
+                    return None
+                # Invalidate the previous provider count in the same transaction.
+                await writer.save_history(
+                    dump_messages(result),
+                    token_usage=0,
+                    reason="compaction",
+                    origin="user",
+                    on_write_start=end_cancellation,
+                )
             return translate(
                 "compact_done",
                 locale,
