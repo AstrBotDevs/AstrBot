@@ -85,7 +85,8 @@ class SparseRetriever:
         fts_results = []
         fallback_kb_ids = []
         query_tokens = tokenize_text(query, self.hit_stopwords)
-        for kb_id in kb_ids:
+        # Repeated bases would duplicate chunks and consume their own result slots.
+        for kb_id in dict.fromkeys(kb_ids):
             vec_db: FaissVecDB | None = kb_options.get(kb_id, {}).get("vec_db")
             if not vec_db:
                 continue
