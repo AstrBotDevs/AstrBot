@@ -5,6 +5,7 @@ import logging
 import os
 import random
 import time
+from collections import OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -47,7 +48,7 @@ from astrbot.core.platform.button_interaction import decode_button_callback
 from astrbot.core.utils.media_utils import MediaResolver
 
 from ...register import register_platform_adapter
-from .qqofficial_group_info import get_qq_group
+from .qqofficial_group_info import GROUP_INFO_CACHE_MAX_SIZE, get_qq_group
 from .qqofficial_message_event import QQOfficialMessageEvent
 
 LOGIN_RETRY_DELAY = 5
@@ -1022,6 +1023,30 @@ class QQOfficialPlatformAdapter(Platform):
         abm.timestamp = int(time.time())
         abm.raw_message = message
         abm.message_id = message.id
+        # Resolve identity before the first await. Attachment and group lookups
+        # can finish out of order, even for messages from the same group.
+        if isinstance(message, botpy.message.GroupMessage):
+            mentions = getattr(message, "mentions", None) or []
+            bot_mention_ids = [
+                str(mention.id)
+                for mention in mentions
+                if getattr(mention, "is_you", False) is True
+                and getattr(mention, "id", None)
+            ]
+            abm.self_id = bot_mention_ids[0] if bot_mention_ids else "qq_official"
+            if bot is not None and message.group_openid:
+                self_ids = getattr(bot, "_astrbot_group_self_ids", None)
+                if self_ids is None:
+                    self_ids = OrderedDict()
+                    bot._astrbot_group_self_ids = self_ids
+                if bot_mention_ids:
+                    self_ids[message.group_openid] = abm.self_id
+                    if len(self_ids) > GROUP_INFO_CACHE_MAX_SIZE:
+                        self_ids.popitem(last=False)
+                if message.group_openid in self_ids:
+                    self_ids.move_to_end(message.group_openid)
+                    abm.self_id = self_ids[message.group_openid]
+
         # abm.tag = "qq_official"
         msg: list[BaseMessageComponent] = []
         message_reference = getattr(message, "message_reference", None)
@@ -1093,14 +1118,6 @@ class QQOfficialPlatformAdapter(Platform):
                 )
                 if bot is not None:
                     await get_qq_group(bot, abm.group)
-                mentions = getattr(message, "mentions", None) or []
-                bot_mentions = [
-                    mention
-                    for mention in mentions
-                    if getattr(mention, "is_you", False) is True
-                    and getattr(mention, "id", None) is not None
-                ]
-                bot_mention_ids = [str(mention.id) for mention in bot_mentions]
                 plain_content_raw = message.content or ""
                 for mention_id in bot_mention_ids:
                     plain_content_raw = (
@@ -1112,7 +1129,6 @@ class QQOfficialPlatformAdapter(Platform):
                 abm.message_str = QQOfficialPlatformAdapter._parse_face_message(
                     plain_content_raw.strip()
                 )
-                abm.self_id = bot_mention_ids[0] if bot_mention_ids else "qq_official"
                 mention_names = {
                     str(mention.id): str(getattr(mention, "username", "") or "")
                     for mention in mentions
@@ -1122,7 +1138,7 @@ class QQOfficialPlatformAdapter(Platform):
                     message.content, mention_names
                 )
                 # QQ may signal a bot mention without including an inline tag.
-                if (force_group_mention or bot_mentions) and not any(
+                if (force_group_mention or bot_mention_ids) and not any(
                     isinstance(component, At) and component.qq == abm.self_id
                     for component in components
                 ):
