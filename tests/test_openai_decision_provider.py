@@ -318,11 +318,13 @@ async def test_rejects_state_the_api_cannot_express(state):
     handler = MagicMock(side_effect=AssertionError("no request expected"))
     provider = _provider(handler)
     try:
-        with pytest.raises(ValueError, match="state"):
+        with pytest.raises(ValueError, match="state") as exc_info:
             await provider.ask({"a": DecisionBooleanQuestion("Is it ok?")}, state)
     finally:
         await provider.terminate()
 
+    assert str(exc_info.value) == "OpenAI decision state is not JSON serializable"
+    assert exc_info.value.__cause__ is None
     handler.assert_not_called()
 
 

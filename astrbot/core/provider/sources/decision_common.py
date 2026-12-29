@@ -56,7 +56,7 @@ def _parse_positive_number(
         raise ValueError(f"{field_name} must be {kind}")
     try:
         parsed: int | float = int(value) if integer else float(value)
-    except ValueError:
+    except (ValueError, OverflowError):
         raise ValueError(f"{field_name} must be {kind}") from None
     if (isinstance(parsed, float) and not math.isfinite(parsed)) or parsed <= 0:
         raise ValueError(f"{field_name} must be {kind}")
@@ -246,6 +246,12 @@ class HttpDecisionProvider(DecisionProvider):
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         super().__init__(provider_config, provider_settings)
+        try:
+            httpx.URL(endpoint)
+        except httpx.InvalidURL:
+            raise ValueError(
+                f"{vendor_name} decision api_base URL is invalid"
+            ) from None
         self.endpoint = endpoint
         raw_model = provider_config.get("model")
         self.model = (

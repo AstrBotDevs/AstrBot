@@ -244,10 +244,10 @@ class OpenAIDecisionProvider(HttpDecisionProvider):
                     request_input = json.dumps(
                         state, ensure_ascii=False, allow_nan=False
                     )
-                except (TypeError, ValueError) as exc:
+                except (TypeError, ValueError):
                     raise ValueError(
-                        f"OpenAI decision state is not JSON serializable: {exc}"
-                    ) from exc
+                        "OpenAI decision state is not JSON serializable"
+                    ) from None
         else:
             raise ValueError(
                 "OpenAI decision state must be a string, a dict, a list, "

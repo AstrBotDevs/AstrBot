@@ -97,14 +97,25 @@ def test_normalize_decision_endpoint(api_base: str, expected: str) -> None:
 
 
 def test_invalid_api_base_url_raises_sanitized_value_error() -> None:
-    with pytest.raises(ValueError, match="api_base URL is invalid") as exc_info:
-        normalize_decision_endpoint(
-            "http://user:secret@[::1",
+    for call in (
+        lambda: normalize_decision_endpoint(
+            "http://user:secret",
             default_base="https://api.example.test/v1",
-        )
-    message = str(exc_info.value)
-    assert "user" not in message
-    assert "secret" not in message
+        ),
+        lambda: SystemOneDecisionProvider(
+            {
+                "id": "s1",
+                "type": "system_one_decision",
+                "api_base": "http://user:secret",
+            },
+            {},
+        ),
+    ):
+        with pytest.raises(ValueError, match="api_base URL is invalid") as exc_info:
+            call()
+        message = str(exc_info.value)
+        assert "user" not in message
+        assert "secret" not in message
 
 
 @pytest.mark.parametrize(
