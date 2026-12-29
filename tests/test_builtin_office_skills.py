@@ -92,6 +92,28 @@ def test_spreadsheet_skill_keeps_every_digit_of_long_ids(tmp_path: Path) -> None
     workbook.close()
 
 
+def test_spreadsheet_skill_preserves_timestamp_offsets(tmp_path: Path) -> None:
+    source = tmp_path / "source.csv"
+    output = tmp_path / "output.xlsx"
+    source.write_text(
+        "Timestamp\n"
+        "2026-08-01T00:15:00Z\n"
+        "2026-08-01T08:15:00+08:00\n"
+        "2026-08-01T08:15:00\n",
+        encoding="utf-8",
+    )
+
+    converted = _run_script(SPREADSHEET_SCRIPTS / "csv_to_xlsx.py", source, output)
+
+    assert converted.returncode == 0, converted.stderr
+    workbook = load_workbook(output)
+    sheet = workbook["Data"]
+    assert sheet["A2"].value == "2026-08-01T00:15:00Z"
+    assert sheet["A3"].value == "2026-08-01T08:15:00+08:00"
+    assert sheet["A4"].value.isoformat() == "2026-08-01T08:15:00"
+    workbook.close()
+
+
 def test_spreadsheet_skill_rejects_broken_formula_reference(tmp_path: Path) -> None:
     path = tmp_path / "broken.xlsx"
     workbook = Workbook()
