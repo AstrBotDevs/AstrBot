@@ -1804,10 +1804,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         Returns:
             Inline text with overflow references, and images cached for model review.
         """
-        if not result.content and result.structuredContent is None:
-            return "The tool returned no content.", []
         cached_images = []
-        inline_result = ""
         result_parts: list[str] = []
         for index, content_item in enumerate(result.content):
             if isinstance(content_item, TextContent):
@@ -1856,17 +1853,19 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     result_parts.append(
                         "The tool has returned a data type that is not supported."
                     )
-        # Empty text blocks can accompany a structured result.
-        if not result.content or (result_parts and not any(result_parts)):
-            if result.structuredContent is None:
-                return "", cached_images
-            result_parts = [json.dumps(result.structuredContent, ensure_ascii=False)]
-        if result_parts:
-            inline_result = "\n\n".join(result_parts)
-            inline_result = await self._materialize_large_tool_result(
-                tool_call_id=tool_call_id,
-                content=inline_result,
-            )
+        # Only the caller knows whether another result chunk can still arrive.
+        structured_only = not any(result_parts)
+        if structured_only and result.structuredContent is None:
+            return "", cached_images
+        inline_result = await self._materialize_large_tool_result(
+            tool_call_id=tool_call_id,
+            content=json.dumps(result.structuredContent, ensure_ascii=False)
+            if structured_only
+            else "\n\n".join(result_parts),
+        )
+        if structured_only and result.isError:
+            # Keep the failure visible even when the JSON is stored in a file.
+            inline_result = f"error: The tool failed.\n{inline_result}"
         return inline_result, cached_images
 
     async def append_tool_result_images(
@@ -2207,7 +2206,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     func_tool, str(func_tool_id), valid_params
                 )
 
-                empty_text_error: bool | None = None
+                empty_result_error: bool | None = None
                 _final_resp: CallToolResult | None = None
                 async for resp in executor:
                     if isinstance(resp, CallToolResult):
@@ -2218,10 +2217,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             tool_call_id=func_tool_id,
                             tool_name=func_tool_name,
                         )
-                        if not inline_result and all(
-                            isinstance(part, TextContent) for part in res.content
-                        ):
-                            empty_text_error = empty_text_error or res.isError
+                        if not inline_result:
+                            empty_result_error = empty_result_error or res.isError
                         if cached_images:
                             image_parts: list[ContentPart] = []
                             remaining_image_bytes -= (
@@ -2286,12 +2283,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 # Empty chunks can precede real output. Use the status captured
                 # before the hook and add a notice only if this call has no reply.
                 if (
-                    empty_text_error is not None
+                    empty_result_error is not None
                     and len(tool_call_result_blocks) == tool_result_blocks_start
                 ):
                     message = (
                         "error: The tool failed without returning any content."
-                        if empty_text_error
+                        if empty_result_error
                         else "The tool returned no content."
                     )
                     _append_tool_call_result(
