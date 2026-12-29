@@ -396,13 +396,22 @@ class ToolSet:
 
             # Pydantic emits const for a single Literal. Use the same Gemini
             # representation as an equivalent one-value enum.
-            if "const" in schema and origin_type in (
+            if "const" in schema and target_type in (
                 "string",
                 "integer",
                 "number",
                 "boolean",
             ):
-                result["enum"] = [schema["const"]]
+                # Narrow only when the constant fits the converted type and
+                # any existing enum. A non-null constant also excludes null.
+                constraints = {"type": target_type}
+                if "enum" in result:
+                    constraints["enum"] = result["enum"]
+                if jsonschema.Draft202012Validator(constraints).is_valid(
+                    schema["const"]
+                ):
+                    result["enum"] = [schema["const"]]
+                    result.pop("nullable", None)
 
             # Gemini only accepts string enums ("enum: only allowed for STRING
             # type"). Other fields keep their type, so the model still sends
