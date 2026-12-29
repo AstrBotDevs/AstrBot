@@ -83,6 +83,7 @@ _PROVIDER_MODULES = {
     "tei_rerank": "sources.tei_rerank_source",
     "system_one_decision": "sources.system_one_decision_source",
     "openai_decision": "sources.openai_decision_source",
+    "gemini_decision": "sources.gemini_decision_source",
 }
 
 # Keep the public instance lists and legacy current-provider fields in sync.

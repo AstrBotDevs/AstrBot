@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from typing import Any, TypeVar
 
 from pydantic import JsonValue, TypeAdapter
@@ -95,10 +96,34 @@ class PluginStorage:
         """Return this plugin's keys in ascending order."""
         return await sp.keys_async("plugin", self._plugin_id)
 
-    async def items(self) -> list[tuple[str, JsonValue]]:
-        """Return a snapshot of this plugin's key-value pairs ordered by key."""
-        rows = await sp.range_get_async("plugin", self._plugin_id)
-        return sorted((row.key, row.value["val"]) for row in rows)
+    async def _items_page(
+        self, after: str | None
+    ) -> tuple[list[tuple[str, JsonValue]], bool]:
+        """Read a page for the bound plugin, shared by both runtimes.
+
+        Args:
+            after: Last key returned, or None for the first page.
+
+        Returns:
+            Ordered entries and whether more entries remain.
+        """
+        return await sp.items_page_async("plugin", self._plugin_id, after)
+
+    async def iter_items(self) -> AsyncIterator[tuple[str, JsonValue]]:
+        """Fetch this plugin's entries in ascending key order, one page at a time.
+
+        Yields:
+            A key and its stored JSON value.
+        """
+        after = None
+        while True:
+            page, has_more = await self._items_page(after)
+            for item in page:
+                yield item
+            if not has_more:
+                return
+            after = page[-1][0]
+            del page, item
 
     async def count(self) -> int:
         """Return the number of keys belonging to this plugin."""

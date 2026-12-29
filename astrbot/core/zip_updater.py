@@ -15,6 +15,7 @@ from astrbot.core import logger
 from astrbot.core.repository import GitHubRepository
 from astrbot.core.utils.archive import (
     DEFAULT_MAX_ENTRIES,
+    is_macos_metadata,
     normalize_zip_entry,
     path_lock,
     replace_dir_with_rollback,
@@ -263,57 +264,63 @@ class _RepoZipUpdater:
 
         await self._download_file(release_url, target_path + ".zip")
 
-    def _extract_archive(self, zip_path: str, target_dir: str) -> None:
+    def _extract_archive(
+        self,
+        zip_path: str,
+        target_dir: str,
+        *,
+        require_core_layout: bool = False,
+    ) -> None:
         """Extract an archive into staging and transactionally replace top-level items."""
         ensure_dir(target_dir)
         target_root = Path(target_dir).resolve()
         data_root = Path(get_astrbot_data_path()).resolve()
-        with path_lock(target_root):
-            with zipfile.ZipFile(zip_path, "r") as z:
-                entries = z.namelist()
-                update_dir = self._resolve_archive_root_dir(entries)
-                with staging_dir(
-                    target_root, ".astrbot-extract-", backup_name="backups"
-                ) as (staging_root, backups_dir):
-                    payload_dir = staging_root / "payload"
-                    safe_extract_zip(z, payload_dir)
-                    logger.debug(f"Finished extracting archive: {zip_path}")
-                    source_root = (
-                        payload_dir / update_dir if update_dir else payload_dir
+        with path_lock(target_root), zipfile.ZipFile(zip_path, "r") as z:
+            update_dir = self._resolve_archive_root_dir(z.namelist())
+            with staging_dir(target_root, ".ab-", backup_name="b") as (
+                staging_root,
+                backups_dir,
+            ):
+                payload_dir = staging_root / "p"
+                safe_extract_zip(
+                    z, payload_dir, entry_filter=lambda n: not is_macos_metadata(n)
+                )
+                logger.debug(f"Finished extracting archive: {zip_path}")
+                source_root = payload_dir / update_dir if update_dir else payload_dir
+                items = sorted(source_root.iterdir()) if source_root.is_dir() else []
+                if not items:
+                    raise ValueError("Update archive contains no files.")
+                if (
+                    require_core_layout
+                    and not (source_root / "astrbot" / "__init__.py").is_file()
+                ):
+                    raise ValueError(
+                        "Incomplete AstrBot core archive: missing astrbot/__init__.py."
                     )
-                    items = sorted(source_root.iterdir(), key=lambda p: p.name)
+                for item in items:
+                    dst = target_root / item.name
+                    if (
+                        item.name.casefold() in {"data", ".git"}
+                        or dst == data_root
+                        or data_root.is_relative_to(dst)
+                    ):
+                        raise ValueError(
+                            f"Refusing to overwrite protected path: {item.name}"
+                        )
+                    if dst.is_symlink() or dst.is_junction() or dst.is_mount():
+                        raise ValueError(f"Refusing to overwrite special path: {dst}")
+                    if dst.exists() and dst.is_dir() != item.is_dir():
+                        raise ValueError(f"Archive entry type conflict: {item.name}")
+                with ExitStack() as stack:
                     for item in items:
-                        target_item = target_root / item.name
-                        if (
-                            item.name.casefold() in {"data", ".git"}
-                            or target_item == data_root
-                            or data_root.is_relative_to(target_item)
-                        ):
-                            raise ValueError(
-                                f"Refusing to overwrite protected path: {item.name}"
+                        stack.enter_context(
+                            replace_dir_with_rollback(
+                                item,
+                                target_root / item.name,
+                                backup_dir=backups_dir / item.name,
+                                label=f"Core entry '{item.name}'",
                             )
-                        if target_item.is_symlink() or target_item.is_junction():
-                            raise ValueError(
-                                f"Refusing to overwrite symlink/junction: {target_item}"
-                            )
-                        if (
-                            target_item.exists()
-                            and target_item.is_dir() != item.is_dir()
-                        ):
-                            raise ValueError(
-                                "Archive entry type conflicts with existing path: "
-                                f"{item.name}"
-                            )
-                    with ExitStack() as stack:
-                        for item in items:
-                            stack.enter_context(
-                                replace_dir_with_rollback(
-                                    item,
-                                    target_root / item.name,
-                                    backup_dir=backups_dir / item.name,
-                                    label=f"Core entry '{item.name}'",
-                                )
-                            )
+                        )
 
         try:
             os.remove(zip_path)
@@ -327,7 +334,9 @@ class _RepoZipUpdater:
         if len(entries) > DEFAULT_MAX_ENTRIES:
             raise ValueError(f"Archive contains too many entries ({len(entries)}).")
         portable = [
-            (raw, norm) for raw in entries if (norm := normalize_zip_entry(raw))
+            (raw, norm)
+            for raw in entries
+            if (norm := normalize_zip_entry(raw)) and not is_macos_metadata(norm)
         ]
         parent_dirs: set[str] = set()
         for _, norm in portable:

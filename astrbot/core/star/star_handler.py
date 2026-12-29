@@ -2,12 +2,20 @@ from __future__ import annotations
 
 import bisect
 import enum
+import re
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Generic, Literal, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, overload
 
 from .filter import HandlerFilter
+from .filter.event_message_type import EventMessageType, EventMessageTypeFilter
+from .filter.permission import PermissionType, PermissionTypeFilter, SenderRoleFilter
+from .filter.platform_adapter_type import PlatformAdapterType, PlatformAdapterTypeFilter
+from .filter.regex import RegexFilter
 from .star import star_map
+
+if TYPE_CHECKING:
+    from .filter.command import CommandFilter
 
 T = TypeVar("T", bound="StarHandlerMetadata")
 
@@ -77,7 +85,7 @@ class StarHandlerRegistry(Generic[T]):
     @overload
     def get_handlers_by_event_type(
         self,
-        event_type: Literal[EventType.OnLLMResponseEvent],
+        event_type: Literal[EventType.OnLLMChunkEvent, EventType.OnLLMResponseEvent],
         only_activated=True,
         plugins_name: list[str] | None = None,
     ) -> list[StarHandlerMetadata[Callable[..., Awaitable[Any]]]]: ...
@@ -179,7 +187,7 @@ class StarHandlerRegistry(Generic[T]):
             # 过滤启用状态
             if only_activated:
                 plugin = star_map.get(handler.handler_module_path)
-                if not (plugin and plugin.activated):
+                if not (plugin and plugin.activated) or plugin.startup_state:
                     continue
             # 过滤插件白名单
             if allowed is not None:
@@ -219,8 +227,14 @@ class StarHandlerRegistry(Generic[T]):
         self._handlers.clear()
 
     def remove(self, handler: StarHandlerMetadata) -> None:
-        self.star_handlers_map.pop(handler.handler_full_name, None)
-        self._handlers = [h for h in self._handlers if h != handler]
+        """Remove a specific registration without evicting a later replacement.
+
+        Args:
+            handler: The exact instance previously appended by this owner.
+        """
+        if self.star_handlers_map.get(handler.handler_full_name) is handler:
+            del self.star_handlers_map[handler.handler_full_name]
+        self._handlers = [h for h in self._handlers if h is not handler]
 
     def __iter__(self):
         return iter(self._handlers)
@@ -255,6 +269,7 @@ class EventType(enum.Enum):
     OnPluginErrorEvent = enum.auto()  # 插件处理消息异常时
     OnPluginLoadedEvent = enum.auto()  # 插件加载完成
     OnPluginUnloadedEvent = enum.auto()  # 插件卸载完成
+    OnLLMChunkEvent = enum.auto()
 
 
 H = TypeVar("H", bound=Callable[..., Any])
@@ -289,6 +304,101 @@ class StarHandlerMetadata(Generic[H]):
     """插件注册的一些其他的信息, 如 priority 等"""
 
     enabled: bool = True
+
+    @classmethod
+    def create(
+        cls,
+        event_type: EventType,
+        handler: H,
+        *,
+        module_path: str | None = None,
+        handler_id: str | None = None,
+        name: str | None = None,
+        desc: str = "",
+        extras: dict[str, Any] | None = None,
+    ) -> StarHandlerMetadata[H]:
+        """Build metadata without publishing it to the registry.
+
+        Args:
+            event_type: Core event handled by the callable.
+            handler: Native callable or runtime proxy.
+            module_path: Owning plugin module, defaulting to the callable's module.
+            handler_id: Stable registration ID, defaulting to the callable's name.
+            name: Public name when it differs from the ID, e.g. a tool name.
+            desc: Description exposed to plugin management.
+            extras: Registration options such as priority.
+
+        Returns:
+            Unpublished metadata with an independent filter list.
+        """
+        if module_path is None:
+            module_path = handler.__module__
+        if handler_id is None:
+            handler_id = handler.__name__
+        return cls(
+            event_type=event_type,
+            handler_full_name=f"{module_path}_{handler_id}",
+            handler_name=name if name is not None else handler_id,
+            handler_module_path=module_path,
+            handler=handler,
+            event_filters=[],
+            desc=desc,
+            extras_configs=extras if extras is not None else {},
+        )
+
+    def add_message_filters(
+        self,
+        *,
+        message_types: EventMessageType | None = None,
+        platforms: PlatformAdapterType | str | frozenset[str] | None = None,
+        roles: frozenset[str] = frozenset(),
+        regex: str | re.Pattern | None = None,
+        command: CommandFilter | None = None,
+    ) -> None:
+        """Apply message scope before parsing command arguments.
+
+        Args:
+            message_types: Accepted message type flags.
+            platforms: Platform flags, one adapter or a set of accepted names.
+            roles: Exact sender roles. An empty set accepts all senders.
+            regex: Optional pattern to search for in the incoming text.
+            command: Bound command to match after checking the message scope.
+
+        Raises:
+            ValueError: A sender role is unknown.
+        """
+        if roles - {"admin", "member"}:
+            raise ValueError(f"Invalid sender roles: {sorted(roles)}")
+        scope: list[HandlerFilter] = []
+        if message_types is not None:
+            scope.append(EventMessageTypeFilter(message_types))
+        if platforms is not None:
+            scope.append(PlatformAdapterTypeFilter(platforms))
+        if roles == {"admin"} and command is not None:
+            self.set_command_permission(PermissionType.ADMIN)
+        elif len(roles) == 1:
+            # An unmatched listener must not stop delivery to other plugins.
+            scope.append(SenderRoleFilter(next(iter(roles))))
+        self.event_filters[:0] = scope
+        if regex is not None:
+            self.event_filters.append(RegexFilter(regex))
+        if command is not None:
+            self.event_filters.append(command)
+
+    def set_command_permission(self, permission: PermissionType) -> None:
+        """Apply a command permission during registration, reload or a live edit.
+
+        Args:
+            permission: New permission replacing any previous sender restriction.
+        """
+        for index, item in enumerate(self.event_filters):
+            if isinstance(item, PermissionTypeFilter):
+                item.permission_type = permission
+                return
+            if isinstance(item, SenderRoleFilter):
+                self.event_filters[index] = PermissionTypeFilter(permission)
+                return
+        self.event_filters.insert(0, PermissionTypeFilter(permission))
 
     def __lt__(self, other: StarHandlerMetadata):
         """定义小于运算符以支持优先队列"""
