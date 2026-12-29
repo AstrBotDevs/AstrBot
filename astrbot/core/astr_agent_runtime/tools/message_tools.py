@@ -479,11 +479,20 @@ class GetGroupMessageHistoryTool(FunctionTool[AstrAgentContext]):
                 sender_ids_by_name.setdefault(sender_name.casefold(), set()).add(
                     sender_id
                 )
-        duplicate_names = {
-            name
-            for name, sender_ids in sender_ids_by_name.items()
-            if len(sender_ids) > 1
-        }
+        # Disambiguate before filtering so a sender keeps the same label across
+        # pages. Never expose more of the ID just because two prefixes match.
+        sender_labels: dict[tuple[str, str], str] = {}
+        for name, sender_ids in sender_ids_by_name.items():
+            if len(sender_ids) < 2:
+                continue
+            by_prefix: dict[str, list[str]] = {}
+            for sender_id in sorted(sender_ids):
+                by_prefix.setdefault(sender_id[:8], []).append(sender_id)
+            for prefix, ids in by_prefix.items():
+                for index, sender_id in enumerate(ids, start=1):
+                    sender_labels[name, sender_id] = (
+                        prefix if len(ids) == 1 else f"{prefix}#{index}"
+                    )
 
         keyword = str(kwargs.get("keyword", "") or "").casefold()
         sender = str(kwargs.get("sender", "") or "").casefold()
@@ -542,8 +551,8 @@ class GetGroupMessageHistoryTool(FunctionTool[AstrAgentContext]):
                 continue
 
             display_name = sender_name or sender_id or "unknown"
-            if sender_name.casefold() in duplicate_names:
-                display_name = f"{display_name} [{sender_id[:8]}]"
+            if label := sender_labels.get((sender_name.casefold(), sender_id)):
+                display_name = f"{display_name} [{label}]"
 
             matched.append(
                 {

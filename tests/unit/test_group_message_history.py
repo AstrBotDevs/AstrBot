@@ -282,5 +282,24 @@ async def test_get_group_message_history_marks_duplicate_names_in_csv(tmp_path):
             bot_metadata["role_notice"]
             == "BOT messages are your own previous messages."
         )
+
+        # Two different senders can also share the short ID shown in the CSV.
+        await manager.insert_message_chain(
+            platform_id="test",
+            user_id=umo,
+            message_chain=MessageChain([Plain("third")]),
+            role="user",
+            sender_id="FC321B8F99A1D032",
+            sender_name="Soulter",
+            max_messages=20,
+        )
+        senders, _ = _parse_history_csv(
+            await GetGroupMessageHistoryTool().call(context, sender="Soulter")
+        )
+        assert [row["sender"] for row in senders] == [
+            "Soulter [FC321B8F#1]",
+            "Soulter [A73109CD]",
+            "Soulter [FC321B8F#2]",
+        ]
     finally:
         await db.engine.dispose()
