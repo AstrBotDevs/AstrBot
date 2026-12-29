@@ -4867,6 +4867,49 @@ async def test_bad_tool_image_keeps_valid_siblings(
     assert len(list(tmp_path.iterdir())) == 1
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fmt", ["ICO", "PPM"])
+async def test_tool_preview_keeps_decodable_original(
+    runner, mock_provider, mock_hooks, tmp_path, monkeypatch, fmt
+):
+    """Tools can return originals that require conversion before model review."""
+    from io import BytesIO
+
+    from mcp.types import CallToolResult, ImageContent
+    from PIL import Image
+
+    from astrbot.core.agent.tool_image_cache import tool_image_cache
+
+    monkeypatch.setattr(tool_image_cache, "_cache_dir", str(tmp_path))
+    buf = BytesIO()
+    Image.new("RGB", (32, 32), "red").save(buf, format=fmt)
+    raw = buf.getvalue()
+    block = ImageContent(
+        type="image", data=base64.b64encode(raw).decode(), mimeType="image/png"
+    )
+    await runner.reset(
+        provider=mock_provider,
+        request=ProviderRequest(prompt="hi"),
+        run_context=ContextWrapper(context=None),
+        tool_executor=MockToolExecutor,
+        agent_hooks=mock_hooks,
+    )
+    _, cached = await runner.prepare_tool_result(
+        result=CallToolResult(content=[block]), tool_call_id="c1", tool_name="t"
+    )
+    (original,) = cached
+    parts = []
+    await runner.append_tool_result_images(cached, content=parts)
+    (preview,) = [p.image_url for p in parts if isinstance(p, ImageURLPart)]
+    assert preview.id == original.file_path
+    assert preview.url.startswith(("data:image/jpeg;base64,", "data:image/png;base64,"))
+    with Image.open(BytesIO(base64.b64decode(preview.url.split(",", 1)[1]))) as image:
+        image.load()
+        assert image.size == (32, 32)
+    assert Path(original.file_path).suffix == "." + fmt.lower()
+    assert Path(original.file_path).read_bytes() == raw
+
+
 @pytest.mark.parametrize("fmt", ["PNG", "JPEG", "WEBP", "GIF"])
 def test_inline_image_validation_uses_real_bytes(fmt):
     import base64

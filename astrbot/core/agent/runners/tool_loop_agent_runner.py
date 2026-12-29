@@ -1815,7 +1815,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 payload = block.resource.blob
             else:
                 continue
-            image = await self._await_or_stop(validate_inline_image_async(payload))
+            image = await self._await_or_stop(
+                validate_inline_image_async(payload, for_tool_preview=True)
+            )
             # A completed validation can also return None for an invalid image.
             if self._is_stop_requested():
                 raise _ToolExecutionInterrupted

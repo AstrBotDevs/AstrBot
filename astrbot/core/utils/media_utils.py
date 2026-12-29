@@ -531,11 +531,44 @@ def _heif_mime_type(raw: bytes) -> str | None:
     return mime if has_meta and has_data else None
 
 
-def validate_inline_image(payload: str) -> ResolvedMediaData | None:
+def _tool_preview_mime_type(raw: bytes) -> str | None:
+    """Check raster originals that require conversion before model review."""
+    if raw.startswith(b"\x00\x00\x01\x00"):
+        # Pillow decodes ICO during open(). Check the embedded PNG or DIB
+        # dimensions first, since the directory's sizes can be misleading.
+        (count,) = struct.unpack_from("<H", raw, 4)
+        for index in range(count):
+            size, start = struct.unpack_from("<II", raw, 14 + 16 * index)
+            if start + size > len(raw):
+                return None
+            if raw.startswith(b"\x89PNG\r\n\x1a\n", start):
+                width, height = struct.unpack_from(">II", raw, start + 16)
+            else:
+                # DIB height includes both the image and its transparency mask.
+                (header,) = struct.unpack_from("<I", raw, start)
+                width, height = struct.unpack_from(
+                    "<HH" if header == 12 else "<Ii", raw, start + 4
+                )
+                height = abs(height) // 2
+            if width * height > INLINE_IMAGE_MAX_PIXELS:
+                return None
+
+    # Do not try arbitrary Pillow plugins, such as EPS invoking Ghostscript.
+    with PILImage.open(io.BytesIO(raw), formats=("ICO", "PPM")) as image:
+        if image.width * image.height > INLINE_IMAGE_MAX_PIXELS:
+            return None
+        image.load()
+        return image.get_format_mimetype()
+
+
+def validate_inline_image(
+    payload: str, for_tool_preview: bool = False
+) -> ResolvedMediaData | None:
     """Check image data without trusting the supplied MIME label.
 
     Args:
         payload: Base64 data or a complete base64 data URI.
+        for_tool_preview: Accept additional originals converted by prepare_model_image.
 
     Returns:
         Normalized image data, or None for invalid or oversized inputs.
@@ -564,6 +597,8 @@ def validate_inline_image(payload: str) -> ResolvedMediaData | None:
         mime = canonical_mime or detect_image_mime_type(raw, default_mime_type=None)
         if mime is None:
             mime = _heif_mime_type(raw)
+            if mime is None and for_tool_preview:
+                mime = _tool_preview_mime_type(raw)
             if mime is None:
                 return None
         else:
@@ -586,17 +621,20 @@ def validate_inline_image(payload: str) -> ResolvedMediaData | None:
         raise
 
 
-async def validate_inline_image_async(payload: str) -> ResolvedMediaData | None:
+async def validate_inline_image_async(
+    payload: str, *, for_tool_preview: bool = False
+) -> ResolvedMediaData | None:
     """Validate one image off the event loop with bounded decoder concurrency.
 
     Args:
         payload: Base64 image data or a complete base64 data URI.
+        for_tool_preview: Allow originals that the tool preview pipeline converts.
 
     Returns:
         The validated image, or None if validation failed.
     """
     return await asyncio.get_running_loop().run_in_executor(
-        _IMAGE_VALIDATOR, validate_inline_image, payload
+        _IMAGE_VALIDATOR, validate_inline_image, payload, for_tool_preview
     )
 
 

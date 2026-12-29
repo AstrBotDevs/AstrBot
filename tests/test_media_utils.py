@@ -1356,6 +1356,29 @@ def test_inline_image_limits_precede_pixel_decoding(monkeypatch):
     assert media_utils.validate_inline_image(encoded) is None
 
 
+@pytest.mark.parametrize("bitmap_format", ["png", "bmp"])
+def test_tool_icon_limit_applies_before_open(monkeypatch, bitmap_format):
+    """ICO decodes eagerly and the directory may understate the frame size."""
+    buf = BytesIO()
+    media_utils.PILImage.new("RGBA", (32, 32)).save(
+        buf, "ICO", sizes=[(32, 32)], bitmap_format=bitmap_format
+    )
+    raw = bytearray(buf.getvalue())
+    raw[6:8] = bytes([1, 1])
+    monkeypatch.setattr(media_utils, "INLINE_IMAGE_MAX_PIXELS", 256)
+    monkeypatch.setattr(
+        media_utils.PILImage,
+        "open",
+        lambda *a, **kw: pytest.fail("opened oversized icon"),
+    )
+    assert (
+        media_utils.validate_inline_image(
+            base64.b64encode(raw).decode(), for_tool_preview=True
+        )
+        is None
+    )
+
+
 def test_inline_image_handles_decoder_eof(monkeypatch):
     encoded = base64.b64encode(_inline_png()).decode()
 
