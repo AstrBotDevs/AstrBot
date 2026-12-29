@@ -1288,6 +1288,7 @@ class ProviderOpenAIOfficial(Provider):
                 f"OpenAI completion has no choices. response_id={completion.id}"
             )
         choice = completion.choices[0]
+        refusal = getattr(choice.message, "refusal", None)
 
         # parse the text completion
         if choice.message.content is not None:
@@ -1306,7 +1307,7 @@ class ProviderOpenAIOfficial(Provider):
                 r"</(?:think|thinking)>\s*$", "", completion_text
             ).strip()
             llm_response.result_chain = MessageChain().message(completion_text)
-        elif refusal := getattr(choice.message, "refusal", None):
+        elif refusal:
             refusal_text = self._normalize_content(refusal)
             if refusal_text:
                 llm_response.result_chain = MessageChain().message(refusal_text)
@@ -1318,6 +1319,11 @@ class ProviderOpenAIOfficial(Provider):
             llm_response.reasoning_content = reasoning_content
 
         llm_response.finish_reason = choice.finish_reason
+        if not llm_response.is_truncated:
+            if refusal:
+                llm_response.finish_reason = "refusal"
+            elif choice.message.tool_calls and tools is None:
+                llm_response.finish_reason = "tool_calls"
 
         # Content filter takes precedence over tool-call argument validation.
         if choice.finish_reason == "content_filter":

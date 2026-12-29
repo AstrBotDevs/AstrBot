@@ -4215,6 +4215,7 @@ def _make_demo_tools(executed: list[str]) -> ToolSet:
     ("finish_reason", "errors", "expected_code", "expected_fragment"),
     [
         ("length", {}, "tool_call_truncated", "max_tokens"),
+        ("model_context_window_exceeded", {}, "tool_call_truncated", "context window"),
         (
             "tool_calls",
             {"c1": "Invalid JSON arguments (Unterminated string)"},

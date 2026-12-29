@@ -10,6 +10,7 @@ import pytest
 # Add parent directory to path to avoid circular import issues
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
+from astrbot.core.agent.context.compressor import SummaryIncompleteError
 from astrbot.core.agent.context.config import ContextConfig
 from astrbot.core.agent.context.manager import ContextManager
 from astrbot.core.agent.message import (
@@ -154,6 +155,47 @@ class TestContextManager:
         assert recorded.data["status"] == "failed"
         assert recorded.data["message"]["_no_save"] is True
         assert recorded.data["usage"]["output_tokens"] == 3
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "reason",
+        [
+            "model_context_window_exceeded",
+            "pause_turn",
+            "refusal",
+            "incomplete",
+            "other",
+        ],
+    )
+    async def test_interrupted_summary_keeps_revision_and_reports_usage(self, reason):
+        provider = MockProvider()
+        response = LLMResponse(
+            role="assistant",
+            completion_text="The remaining tasks are",
+            finish_reason=reason,
+            usage=TokenUsage(output=3),
+        )
+        provider.text_chat = AsyncMock(return_value=response)
+        sink = AsyncMock()
+        manager = ContextManager(
+            ContextConfig(
+                max_context_tokens=1,
+                llm_compress_provider=provider,
+                request_event_emitter=sink,
+            )
+        )
+        messages = self.create_messages(6)
+        with pytest.raises(SummaryIncompleteError):
+            await manager.process(messages)
+        assert manager.revision == 0
+        assert sink.await_args.args[0].data["status"] == "failed"
+        assert sink.await_args.args[0].data["usage"]["output_tokens"] == 3
+
+        response.finish_reason = "end_turn"
+        response.completion_text = "Two tasks remain."
+        result = await manager.process(messages)
+        assert manager.revision == 1
+        assert "Two tasks remain." in result[0].content
 
     @pytest.mark.asyncio
     async def test_llm_compressor_handles_textpart_content(self):

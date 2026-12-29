@@ -610,7 +610,7 @@ class LLMResponse:
     tools_call_errors: dict[str, str] = field(default_factory=dict)
     """Tool call argument errors. tool_call_id -> error description."""
     finish_reason: str | None = None
-    """Provider finish/stop reason; token-limit reasons normalized to 'length'."""
+    """Provider finish or stop reason, including normalized limits and refusals."""
     reasoning_content: str | None = None
     """The reasoning content extracted from the LLM, if any."""
     reasoning_signature: str | None = None
@@ -703,8 +703,13 @@ class LLMResponse:
 
     @property
     def is_truncated(self) -> bool:
-        """Whether the response stopped due to an output token limit."""
-        return self.finish_reason in {"length", "max_tokens"}
+        """Whether generation ran out of output tokens or context space."""
+        return (self.finish_reason or "").lower() in {
+            "length",
+            "max_tokens",
+            "max_output_tokens",
+            "model_context_window_exceeded",
+        }
 
     @property
     def completion_text(self):

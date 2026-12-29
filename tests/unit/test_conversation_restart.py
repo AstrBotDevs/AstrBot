@@ -499,17 +499,28 @@ async def test_compact_serializes_selection_only_at_commit(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reason", "focus"),
+    [
+        ("length", ""),
+        ("max_output_tokens", ""),
+        ("model_context_window_exceeded", "--all"),
+    ],
+)
 async def test_truncated_summary_cannot_replace_longer_history(
-    restart, compact_chat, temp_db
+    restart, compact_chat, temp_db, reason, focus
 ):
     cid, provider = compact_chat
+    await temp_db.update_conversation(cid, token_usage=2345)
     before = await temp_db.get_conversation_by_id(cid)
     provider.text_chat.return_value = LLMResponse(
-        role="assistant", completion_text="The user asked for", finish_reason="length"
+        role="assistant", completion_text="The user asked for", finish_reason=reason
     )
-    await restart.plugin.compact(restart.event, "")
+    await restart.plugin.compact(restart.event, focus)
     assert "output limit" in restart.event.set_result.call_args.args[0]
-    assert (await temp_db.get_conversation_by_id(cid)).content == before.content
+    saved = await temp_db.get_conversation_by_id(cid)
+    assert saved.content == before.content
+    assert saved.token_usage == 2345
 
 
 @pytest.mark.asyncio

@@ -40,7 +40,7 @@ When using Gemini's reported usage to decide whether to compress, AstrBot exclud
 
 If you remove or disable the configured model, select another one or clear **Compression Model**. Otherwise, AstrBot reports the unavailable model when preparing a chat request.
 
-If the compression model fails, returns an empty summary, or reports that it reached its output limit, AstrBot stops the request and keeps the original context. For a truncated summary, request a shorter one or increase the compression model's output limit before retrying.
+AstrBot keeps the original context if the compression model fails, returns an empty summary, explicitly refuses or reports an unfinished response. If the model hits its output limit, request a shorter summary or raise the limit. If it runs out of context space during generation, choose a compression model with a larger window. These checks apply to automatic compression, `/compact` and `/compact --all`.
 
 If the summary and recent messages are still too long, AstrBot keeps them together. The chat model may still report a context limit error. Reduce the size of the input or tool output, or choose a model with a larger context window.
 

@@ -910,7 +910,18 @@ class ProviderAnthropic(Provider):
                 elif event.type == "message_stop":
                     saw_message_stop = True
 
-        if stop_reason == "max_tokens" and tool_use_buffer:
+        final_response = LLMResponse(
+            role="assistant",
+            completion_text=final_text,
+            is_chunk=False,
+            usage=usage,
+            id=id,
+            reasoning_content=reasoning_content,
+            reasoning_signature=reasoning_signature or None,
+            replay_origin=replay_origin if reasoning_signature else None,
+            finish_reason="length" if stop_reason == "max_tokens" else stop_reason,
+        )
+        if final_response.is_truncated and tool_use_buffer:
             for idx in sorted(tool_use_buffer):
                 completed_tool_blocks.append(tool_use_buffer[idx])
             tool_use_buffer.clear()
@@ -925,7 +936,7 @@ class ProviderAnthropic(Provider):
                 "execution was skipped."
             )
 
-        tool_call_errors: dict[str, str] = {}
+        tool_call_errors = final_response.tools_call_errors
         seen_call_ids: set[str] = set()
         has_ambiguous_ids = False
         for tool_info in completed_tool_blocks:
@@ -952,13 +963,13 @@ class ProviderAnthropic(Provider):
                 }
             )
 
-        if (tool_call_errors or stop_reason == "max_tokens") and has_ambiguous_ids:
+        if (tool_call_errors or final_response.is_truncated) and has_ambiguous_ids:
             raise ToolCallArgumentError(
                 "Anthropic stream returned truncated or invalid tool calls with "
                 "empty or duplicate tool call IDs; tool execution was skipped."
             )
 
-        if stop_reason != "max_tokens":
+        if not final_response.is_truncated:
             for tool_info in final_tool_calls:
                 if tool_info["id"] in tool_call_errors:
                     continue
@@ -972,20 +983,6 @@ class ProviderAnthropic(Provider):
                     usage=usage,
                     id=id,
                 )
-
-        # 返回最终的完整结果
-        final_response = LLMResponse(
-            role="assistant",
-            completion_text=final_text,
-            is_chunk=False,
-            usage=usage,
-            id=id,
-            reasoning_content=reasoning_content,
-            reasoning_signature=reasoning_signature or None,
-            replay_origin=replay_origin if reasoning_signature else None,
-            tools_call_errors=tool_call_errors,
-            finish_reason="length" if stop_reason == "max_tokens" else stop_reason,
-        )
 
         if final_tool_calls:
             final_response.tools_call_args = [

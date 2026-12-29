@@ -12,6 +12,7 @@ from astrbot.core import logger
 from astrbot.core.agent.context.compressor import (
     COMPRESSION_NOTICE_DELAY,
     LLMSummaryCompressor,
+    SummaryIncompleteError,
     SummaryTruncatedError,
 )
 from astrbot.core.agent.context.token_counter import EstimateTokenCounter
@@ -85,6 +86,8 @@ class ContextCommands:
                 text = await self._execute(event, locale, config, compact, focus)
             except SummaryTruncatedError:
                 text = translate("compact_truncated", locale)
+            except SummaryIncompleteError:
+                text = translate("compact_incomplete", locale)
             except (ValueError, RuntimeError, SQLAlchemyError) as exc:
                 # The summary request can also encounter a conflict while recording usage.
                 if isinstance(exc, ConversationConflictError) or isinstance(

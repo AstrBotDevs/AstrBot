@@ -19,8 +19,12 @@ if TYPE_CHECKING:
 COMPRESSION_NOTICE_DELAY = 2.0
 
 
-class SummaryTruncatedError(RuntimeError):
-    """The summary reached the model's output limit before completion."""
+class SummaryIncompleteError(RuntimeError):
+    """The provider returned text without completing a summary."""
+
+
+class SummaryTruncatedError(SummaryIncompleteError):
+    """The summary reached the model's output or context limit."""
 
 
 @runtime_checkable
@@ -181,7 +185,8 @@ class LLMSummaryCompressor:
 
         Raises:
             RuntimeError: If the model fails or returns no summary.
-            SummaryTruncatedError: If the summary reaches the model's output limit.
+            SummaryIncompleteError: If the provider did not complete the summary.
+            SummaryTruncatedError: If generation reached an output or context limit.
         """
         from .round_utils import split_into_rounds
 
@@ -321,7 +326,20 @@ class LLMSummaryCompressor:
                 raise RuntimeError(summary_content or "Summary model returned an error")
             if response.is_truncated:
                 raise SummaryTruncatedError(
-                    "The summary reached the model's output limit. "
+                    "The summary reached the model's output limit or context window. "
+                    "The original context was retained."
+                )
+            # Some providers omit the finish reason. When one is supplied, only
+            # a normal text completion may replace the conversation history.
+            reason = (response.finish_reason or "").lower()
+            if (
+                response.role != "assistant"
+                or response.is_chunk
+                or response.tools_call_name
+                or reason not in {"", "stop", "end_turn", "stop_sequence", "completed"}
+            ):
+                raise SummaryIncompleteError(
+                    f"Summary generation did not complete (finish_reason={reason!r}). "
                     "The original context was retained."
                 )
             if not summary_content:
@@ -332,7 +350,7 @@ class LLMSummaryCompressor:
             raise
         except Exception as exc:
             error_code = type(exc).__name__
-            if isinstance(exc, SummaryTruncatedError):
+            if isinstance(exc, SummaryIncompleteError):
                 raise
             raise RuntimeError(
                 f"Context compression failed: {str(exc) or error_code}"

@@ -1646,10 +1646,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 ):
                     if llm_resp.is_truncated:
                         error_text = (
-                            "Tool call failed repeatedly: model output reached the "
-                            "output token limit (max_tokens) and truncated tool "
-                            "arguments. Please shorten the request or increase "
-                            "max_tokens."
+                            "Tool call failed repeatedly: the model hit the output "
+                            "limit (max_tokens) or filled the context window. "
+                            "Please shorten the request or use a model with "
+                            "higher limits."
                         )
                     else:
                         first_error = next(iter(llm_resp.tools_call_errors.values()))
@@ -2063,10 +2063,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     if llm_response.is_truncated:
                         tool_err_msg = (
                             f"error: Tool '{func_tool_name}' was not executed because "
-                            "the response reached the output token limit (max_tokens) "
-                            "and its arguments may be truncated. Re-issue the tool "
-                            "call with shorter, complete arguments, or split the work "
-                            "into smaller tool calls."
+                            "the model hit the output limit (max_tokens) or filled "
+                            "the context window. Arguments may be truncated. "
+                            "Re-issue the tool call with shorter, complete arguments, "
+                            "or split the work into smaller tool calls."
                         )
                     else:
                         tool_err_msg = (
