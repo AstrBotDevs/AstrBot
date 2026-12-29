@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from contextvars import Context
+from contextvars import Context, copy_context
 from dataclasses import dataclass, field
 
 from astrbot.core.agent.events import OutputReady, TurnStatus
@@ -15,6 +15,7 @@ from astrbot.core.platform.astr_message_event import (
     current_message_event,
     streaming_response_event,
 )
+from astrbot.core.provider.sources.chat_request import ChatOrigin, current_chat_origin
 
 
 @contextmanager
@@ -38,6 +39,22 @@ def bind_chat_event(event: AstrMessageEvent | None) -> Iterator[None]:
         if stream_token is not None:
             streaming_response_event.reset(stream_token)
         current_message_event.reset(token)
+
+
+def chat_execution_context(umo: str, conversation_id: str) -> Context:
+    """Keep tracing and usage attribution without inheriting a live chat event.
+
+    Args:
+        umo: Origin of the chat request.
+        conversation_id: Conversation that owns the model usage.
+
+    Returns:
+        A detached task context for native chat or on-demand compression.
+    """
+    with bind_chat_event(None):
+        scope = copy_context()
+    scope.run(current_chat_origin.set, ChatOrigin(umo, conversation_id))
+    return scope
 
 
 @dataclass(frozen=True, slots=True)

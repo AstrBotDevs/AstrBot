@@ -481,7 +481,7 @@
         },
         "keep_recent_ratio": {
           "description": "Recent Context Token Ratio to Keep",
-          "hint": "Keep recent exact context by current context token ratio, from 0-0.3. 0.15 means keeping 15%; values above 0 keep at least the latest round."
+          "hint": "Keep whole turns using a fraction of the current token count (0–0.3, default 15%). A positive value keeps at least the latest turn in a multi-turn chat. A single completed turn may be summarized in full."
         },
         "provider_id": {
           "description": "Compression Model",

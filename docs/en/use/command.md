@@ -119,13 +119,13 @@ If there are no running tasks in the current session, AstrBot will report that n
 
 Both commands require AstrBot Built-in AI.
 
-`/context` shows the chat model, context window, estimated occupancy and tokens remaining until automatic compression. It uses the last saved model count when available and otherwise estimates from saved messages. The next request can include new messages, system instructions and tool definitions that change the count. Checking usage makes no model call.
+`/context` shows the chat model, context window, estimated occupancy and tokens remaining until automatic compression. In WebChat, the window reflects the selected model and provider settings. The estimate uses the last saved model count when available and otherwise uses saved messages. Switching models or adding new messages, system instructions and tool definitions can change the actual count. Checking usage makes no model call.
 
-`/compact` runs [context compression](./context-compress.md) before the threshold is reached. It uses the profile's compression model, instructions and recent history ratio. The summary request may incur a charge. Both counts in the result are estimates of saved history. If the summary would not shorten the history, AstrBot keeps the original.
+`/compact` runs [context compression](./context-compress.md) before the threshold is reached. It uses the profile's compression model, instructions and recent history ratio. The summary request may incur a charge. Usage reported by the provider counts toward this conversation's `/stats`. Both counts in the result are estimates of saved history. AstrBot keeps the original if the summary was truncated or would not shorten the history.
 
 Add a focus such as `/compact Keep decisions and open tasks` to supplement the configured instructions for this summary only.
 
-By default, users can compact their own private or isolated conversations. Shared groups require an AstrBot administrator. You can adjust this permission separately in command management. If the conversation is busy, wait for the reply to finish and try again. Use `/stop` to cancel a pending summary.
+By default, users can compact their own private or isolated conversations. Shared groups require an AstrBot administrator. You can adjust this permission separately in command management. If the conversation is busy, wait for the reply to finish and try again. Use `/stop` while AstrBot generates a summary or waits to write it. Once the history write starts, AstrBot finishes it and reports the outcome.
 
 ### `/stats`
 

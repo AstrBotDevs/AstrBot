@@ -27,7 +27,7 @@ After an upgrade, AstrBot ignores previous turn limits and truncation settings. 
 | Setting | Meaning and recommendation |
 | --- | --- |
 | Compression Model | Leave empty to use the current session's chat model, or choose a configured chat model. Its context window must be large enough for the material being summarized. |
-| Recent Context Token Ratio to Keep | Defaults to `0.15`: a budget of 15% of the current context's tokens is used to retain recent content unchanged. The range is `0–0.3`. AstrBot keeps whole turns rather than cutting at an exact token boundary; a positive ratio keeps at least the latest turn. |
+| Recent Context Token Ratio to Keep | Set a fraction from `0` to `0.3`. The default of `0.15` reserves 15% of the current token count for recent messages. AstrBot keeps whole turns. A positive ratio preserves at least the latest turn in a multi-turn chat. If the chat contains just one completed turn, `/compact` may replace it with a summary. |
 | Context Compression Instruction | Leave empty for the default prompt. A custom prompt can ask the summary to preserve the task goal, completed steps, key conclusions, file paths, and next actions. |
 
 The default summary focuses on the user's goal, task progress, conclusions, useful tool results, and materials already read so work can continue.
@@ -40,7 +40,7 @@ When using Gemini's reported usage to decide whether to compress, AstrBot exclud
 
 If you remove or disable the configured model, select another one or clear **Compression Model**. Otherwise, AstrBot reports the unavailable model when preparing a chat request.
 
-If the compression model fails or returns an empty summary, AstrBot stops the request, reports the error, and keeps the original conversation history. Check that the **Compression Model** is configured and available before retrying.
+If the compression model fails, returns an empty summary, or reports that it reached its output limit, AstrBot stops the request and keeps the original context. For a truncated summary, request a shorter one or increase the compression model's output limit before retrying.
 
 If the summary and recent messages are still too long, AstrBot keeps them together. The chat model may still report a context limit error. Reduce the size of the input or tool output, or choose a model with a larger context window.
 

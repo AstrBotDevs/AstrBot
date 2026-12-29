@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from contextvars import copy_context
 from typing import TYPE_CHECKING
 
 from astrbot.core import logger
@@ -15,10 +14,9 @@ from astrbot.core.agent.events import (
     TurnStatus,
 )
 from astrbot.core.agent.prompt import render_sections
-from astrbot.core.agent_chat import bind_chat_event
+from astrbot.core.agent_chat import chat_execution_context
 from astrbot.core.astr_agent_runtime.history import save_agent_history
 from astrbot.core.astr_agent_runtime.runner import _watch_agent_stop_signal
-from astrbot.core.provider.sources.chat_request import ChatOrigin, current_chat_origin
 from astrbot.core.utils.metrics import Metric
 
 if TYPE_CHECKING:
@@ -90,13 +88,7 @@ async def run_prepared_turn(
             await writer.start_turn(trigger, event_id=event_id)
         watcher = asyncio.create_task(_watch_agent_stop_signal(runner, event))
         try:
-            # Preserve tracing and provider attribution without inheriting the event.
-            with bind_chat_event(None):
-                scope = copy_context()
-            scope.run(
-                current_chat_origin.set,
-                ChatOrigin(event.unified_msg_origin, session.id),
-            )
+            scope = chat_execution_context(event.unified_msg_origin, session.id)
             session.prepare(runner, max_steps)
             with turn.hooks._bind(runner.agent_hooks, runner.run_context):
                 outcome = await chat.execute(context=scope)

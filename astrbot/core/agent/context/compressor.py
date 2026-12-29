@@ -19,6 +19,10 @@ if TYPE_CHECKING:
 COMPRESSION_NOTICE_DELAY = 2.0
 
 
+class SummaryTruncatedError(RuntimeError):
+    """The summary reached the model's output limit before completion."""
+
+
 @runtime_checkable
 class ContextCompressor(Protocol):
     """
@@ -139,8 +143,8 @@ class LLMSummaryCompressor:
 
         The token budget is computed from the current context token count and
         `keep_recent_ratio`, then floored by `int(...)`. Mapping that budget to
-        rounds is round-granular: a positive ratio always preserves the latest
-        whole round, even if that round itself exceeds the budget. Earlier
+        rounds initially reserves the latest whole round for a positive ratio.
+        A lone completed round can still be summarized by __call__. Earlier
         rounds are added only while the accumulated recent rounds stay within
         the budget. No round is split.
         """
@@ -173,6 +177,7 @@ class LLMSummaryCompressor:
 
         Raises:
             RuntimeError: If the model fails or returns no summary.
+            SummaryTruncatedError: If the summary reaches the model's output limit.
         """
         from .round_utils import split_into_rounds
 
@@ -309,6 +314,11 @@ class LLMSummaryCompressor:
             summary_content = (response.completion_text or "").strip()
             if response.role == "err":
                 raise RuntimeError(summary_content or "Summary model returned an error")
+            if response.is_truncated:
+                raise SummaryTruncatedError(
+                    "The summary reached the model's output limit. "
+                    "The original context was retained."
+                )
             if not summary_content:
                 raise RuntimeError("Summary model returned an empty summary")
             status = "completed"
@@ -317,6 +327,8 @@ class LLMSummaryCompressor:
             raise
         except Exception as exc:
             error_code = type(exc).__name__
+            if isinstance(exc, SummaryTruncatedError):
+                raise
             raise RuntimeError(
                 f"Context compression failed: {str(exc) or error_code}"
             ) from exc

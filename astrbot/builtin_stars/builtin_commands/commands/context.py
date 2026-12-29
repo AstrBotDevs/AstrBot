@@ -12,9 +12,11 @@ from astrbot.core import logger
 from astrbot.core.agent.context.compressor import (
     COMPRESSION_NOTICE_DELAY,
     LLMSummaryCompressor,
+    SummaryTruncatedError,
 )
 from astrbot.core.agent.context.token_counter import EstimateTokenCounter
 from astrbot.core.agent.message import dump_messages, load_messages
+from astrbot.core.agent_chat import chat_execution_context
 from astrbot.core.agent_output import send_compression_status
 from astrbot.core.astr_agent_runtime.main_agent import providers
 from astrbot.core.config.agent_runner import resolve_context_compression_config
@@ -24,6 +26,24 @@ from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.session_lock import session_lock_manager
 
 from ..i18n import translate
+
+
+def _format_usage(locale: str, model: str, used: int, limit: int) -> str:
+    if not limit:
+        return translate("context_unlimited", locale, model=model, used=used)
+    threshold = limit * LLMSummaryCompressor.DEFAULT_THRESHOLD_PERCENT // 100
+    filled = min(16, round(16 * used / limit))
+    return translate(
+        "context_usage",
+        locale,
+        model=model,
+        used=used,
+        limit=limit,
+        percent=used / limit,
+        bar="█" * filled + "░" * (16 - filled),
+        threshold=threshold,
+        remaining=max(0, threshold - used),
+    )
 
 
 class ContextCommands:
@@ -62,6 +82,8 @@ class ContextCommands:
                     return
             try:
                 text = await self._execute(event, locale, config, compact, focus)
+            except SummaryTruncatedError:
+                text = translate("compact_truncated", locale)
             except (ValueError, RuntimeError, SQLAlchemyError) as exc:
                 # The summary request can also encounter a conflict while recording usage.
                 if isinstance(exc, ConversationConflictError) or isinstance(
@@ -71,7 +93,7 @@ class ContextCommands:
                 else:
                     logger.exception("Failed to process conversation context")
                     text = translate("context_failed", locale)
-        if event.get_extra("agent_stop_requested"):
+        if text is None:
             event.stop_event()
         else:
             event.set_result(text)
@@ -83,7 +105,7 @@ class ContextCommands:
         config: dict,
         compact: bool,
         focus: str,
-    ) -> str:
+    ) -> str | None:
         umo = event.unified_msg_origin
         manager = self.context.conversation_manager
         cid = await manager.get_curr_conversation_id(umo)
@@ -107,25 +129,11 @@ class ContextCommands:
                 used = conversation.token_usage or counter.count_tokens(
                     load_messages(conversation.content)
                 )
+            model = event.get_extra("selected_model") or provider.get_model()
             limit = providers.resolve_context_limit(
-                provider, compression["fallback_max_context_tokens"]
+                provider, compression["fallback_max_context_tokens"], model
             )
-            model = provider.get_model()
-            if not limit:
-                return translate("context_unlimited", locale, model=model, used=used)
-            threshold = limit * LLMSummaryCompressor.DEFAULT_THRESHOLD_PERCENT // 100
-            filled = min(16, round(16 * used / limit))
-            return translate(
-                "context_usage",
-                locale,
-                model=model,
-                used=used,
-                limit=limit,
-                percent=used / limit,
-                bar="█" * filled + "░" * (16 - filled),
-                threshold=threshold,
-                remaining=max(0, threshold - used),
-            )
+            return _format_usage(locale, model, used, limit)
 
         messages = load_messages(conversation.content or [])
         before = counter.count_tokens(messages)
@@ -148,41 +156,57 @@ class ContextCommands:
             compressor.instruction_text += (
                 f"\nAdditional focus for this summary: {focus}"
             )
+
+        def end_cancellation() -> None:
+            # Once the write transaction starts, report its actual outcome.
+            active_event_registry.unregister_agent_stop_callback(event, task.cancel)
+
+        async def compact_history() -> str | None:
+            result = await compressor(messages)
+            after = counter.count_tokens(result)
+            if after >= before:
+                return translate("compact_unchanged", locale)
+            if await manager.get_curr_conversation_id(umo) != cid:
+                return translate("context_changed", locale)
+            if event.get_extra("agent_stop_requested"):
+                return None
+            # Invalidate the previous provider count in the same transaction.
+            await writer.save_history(
+                dump_messages(result),
+                token_usage=0,
+                reason="compaction",
+                origin="user",
+                on_write_start=end_cancellation,
+            )
+            return translate(
+                "compact_done",
+                locale,
+                before=before,
+                after=after,
+                saved=1 - after / before,
+                elapsed=monotonic() - started,
+            )
+
         started = monotonic()
-        task = asyncio.create_task(compressor(messages))
+        task = asyncio.create_task(
+            compact_history(), context=chat_execution_context(umo, cid)
+        )
         active_event_registry.register_agent_stop_callback(event, task.cancel)
         try:
             if config.get("provider_settings", {}).get("show_compression_status"):
                 await asyncio.wait({task}, timeout=COMPRESSION_NOTICE_DELAY)
                 if not task.done() and not event.get_extra("agent_stop_requested"):
                     await send_compression_status(event, locale)
-            result = await task
+            return await task
         except asyncio.CancelledError:
-            if not event.get_extra("agent_stop_requested"):
+            parent = asyncio.current_task()
+            if not event.get_extra("agent_stop_requested") or (
+                parent and parent.cancelling()
+            ):
                 raise
-            return ""
+            return None
         finally:
-            active_event_registry.unregister_agent_stop_callback(event, task.cancel)
+            end_cancellation()
             if not task.done():
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-
-        after = counter.count_tokens(result)
-        if after >= before:
-            return translate("compact_unchanged", locale)
-        if await manager.get_curr_conversation_id(umo) != cid or event.get_extra(
-            "agent_stop_requested"
-        ):
-            return translate("context_changed", locale)
-        # Invalidate the previous provider count together with the history change.
-        await writer.save_history(
-            dump_messages(result), token_usage=0, reason="compaction", origin="user"
-        )
-        return translate(
-            "compact_done",
-            locale,
-            before=before,
-            after=after,
-            saved=1 - after / before,
-            elapsed=monotonic() - started,
-        )

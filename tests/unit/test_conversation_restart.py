@@ -39,6 +39,7 @@ from astrbot.core.star.filter.permission import (
 from astrbot.core.star.register import star_handler as handler_registration
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import StarHandlerRegistry
+from astrbot.core.utils.llm_metadata import LLM_METADATAS
 
 
 @pytest.fixture
@@ -379,13 +380,19 @@ async def compact_chat(restart, temp_db):
 
 @pytest.mark.asyncio
 async def test_manual_compaction_replaces_only_older_history(
-    restart, compact_chat, temp_db
+    restart, compact_chat, temp_db, monkeypatch
 ):
     cid, provider = compact_chat
     await temp_db.update_conversation(cid, token_usage=2000)
     await restart.plugin.context_usage(restart.event)
     status = restart.event.set_result.call_args.args[0]
     assert "2,000 / 150,000" in status and "121,000" in status
+    provider.provider_config["max_context_tokens"] = 0
+    monkeypatch.setitem(LLM_METADATAS, "selected-chat", {"limit": {"context": 400000}})
+    restart.event.set_extra("selected_model", "selected-chat")
+    await restart.plugin.context_usage(restart.event)
+    status = restart.event.set_result.call_args.args[0]
+    assert "selected-chat" in status and "400,000" in status and "328,000" in status
     provider.text_chat.assert_not_awaited()
 
     provider.text_chat.return_value = LLMResponse(
@@ -403,8 +410,23 @@ async def test_manual_compaction_replaces_only_older_history(
 
 
 @pytest.mark.asyncio
-async def test_stop_cancels_manual_compaction_without_replacing_history(
+async def test_truncated_summary_cannot_replace_longer_history(
     restart, compact_chat, temp_db
+):
+    cid, provider = compact_chat
+    before = await temp_db.get_conversation_by_id(cid)
+    provider.text_chat.return_value = LLMResponse(
+        role="assistant", completion_text="The user asked for", finish_reason="length"
+    )
+    await restart.plugin.compact(restart.event, "")
+    assert "output limit" in restart.event.set_result.call_args.args[0]
+    assert (await temp_db.get_conversation_by_id(cid)).content == before.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("during", ["summary", "waiting_for_write"])
+async def test_stop_cancels_manual_compaction_without_replacing_history(
+    restart, compact_chat, temp_db, during, monkeypatch
 ):
     cid, provider = compact_chat
     started = asyncio.Event()
@@ -413,7 +435,23 @@ async def test_stop_cancels_manual_compaction_without_replacing_history(
         started.set()
         await asyncio.Future()
 
-    provider.text_chat.side_effect = summarize
+    if during == "summary":
+        provider.text_chat.side_effect = summarize
+    else:
+        provider.text_chat.return_value = LLMResponse(
+            role="assistant", completion_text="Earlier work"
+        )
+        store = temp_db.conversation_store
+        append = store.append
+
+        async def wait_for_write(cid, drafts, **kwargs):
+            if any(d["type"] == "context.rebased" for d in drafts):
+                started.set()
+                await asyncio.Future()
+            return await append(cid, drafts, **kwargs)
+
+        monkeypatch.setattr(store, "append", wait_for_write)
+
     before = await temp_db.get_conversation_by_id(cid)
     async with asyncio.timeout(3):
         task = asyncio.create_task(restart.plugin.compact(restart.event, ""))

@@ -4379,7 +4379,7 @@ CONFIG_METADATA_3 = {
                         "type": "float",
                         "collapsed": True,
                         "slider": {"min": 0, "max": 0.3, "step": 0.01},
-                        "hint": "按当前上下文 token 数保留最近内容，范围 0-0.3。0.15 表示保留 15%；比例大于 0 时至少保留最后一轮。",
+                        "hint": "按完整轮次保留近期原文，范围 0–0.3，默认按 15% 的 Token 预算保留。比例大于 0 时，多轮对话至少保留最近一轮。只有一轮已完成的对话时，仍可能整轮生成摘要。",
                         "condition": {
                             "agent.runtime": "astrbot",
                         },
