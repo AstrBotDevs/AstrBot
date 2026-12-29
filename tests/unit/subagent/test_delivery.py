@@ -141,6 +141,7 @@ async def test_pending_follow_up_does_not_replay_a_committed_wakeup(environment)
     )
     follow_up = await asyncio.wait_for(queue.get(), 5)
     assert result["receipt"] not in follow_up.message_str
+    assert result["result"] not in follow_up.message_str
     assert "Follow-up result" in follow_up.message_str
     assert await subagent.apply_subagents(
         req, env.context, follow_up, service=env.service
