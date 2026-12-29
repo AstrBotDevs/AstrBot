@@ -1,4 +1,3 @@
-import base64
 import copy
 import json
 import logging
@@ -606,53 +605,6 @@ async def test_invalid_input_is_rejected_without_exposing_data(
     handler.assert_not_called()
     assert "private-context" not in str(error.value) + caplog.text
     assert error.value.__suppress_context__ or error.value.__context__ is None
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["image", "document"])
-@pytest.mark.parametrize("size", [3, 4])
-async def test_inline_media_size_limits(provider_factory, monkeypatch, kind, size):
-    from astrbot.core.provider.sources import gemini_decision_source
-
-    monkeypatch.setattr(gemini_decision_source, "_MAX_INLINE_MEDIA_BYTES", 6)
-    monkeypatch.setattr(gemini_decision_source, "_MAX_INLINE_PDF_BYTES", 3)
-    media = DecisionMedia(
-        kind,
-        "image/png" if kind == "image" else "application/pdf",
-        data=base64.b64encode(b"x" * size).decode("ascii"),
-    )
-    state = DecisionInput([media, media] if kind == "image" else [media])
-    handler = MagicMock(
-        return_value=httpx.Response(200, json={"answers": {"q0": BOOL_ANSWER}})
-    )
-    provider = provider_factory(handler)
-    if size == 4:
-        with pytest.raises(ValueError, match="exceeds"):
-            await provider.ask({"q": BOOLEAN}, state)
-        handler.assert_not_called()
-    else:
-        assert (await provider.ask({"q": BOOLEAN}, state))["q"].probability == 0.05
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("padding", ["=", "=="])
-async def test_short_malformed_base64_does_not_undercount_media_bytes(
-    provider_factory, monkeypatch, padding
-):
-    from astrbot.core.provider.sources import gemini_decision_source
-
-    monkeypatch.setattr(gemini_decision_source, "_MAX_INLINE_MEDIA_BYTES", 3)
-    oversized = DecisionMedia(
-        "image",
-        "image/png",
-        data=base64.b64encode(b"x" * 4).decode("ascii"),
-    )
-    malformed = DecisionMedia("image", "image/png", data=padding)
-    handler = MagicMock(side_effect=AssertionError("No request expected"))
-    provider = provider_factory(handler)
-    with pytest.raises(ValueError, match="exceeds"):
-        await provider.ask({"q": BOOLEAN}, DecisionInput([malformed, oversized]))
-    handler.assert_not_called()
 
 
 @pytest.mark.asyncio

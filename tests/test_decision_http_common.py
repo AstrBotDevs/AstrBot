@@ -24,6 +24,7 @@ from astrbot.core.provider.sources.decision_common import (
     build_choice_answer,
     build_score_answer,
     normalize_decision_endpoint,
+    validate_choice_criteria,
     validate_probability_map,
 )
 from astrbot.core.provider.sources.gemini_decision_source import GeminiDecisionProvider
@@ -426,6 +427,30 @@ def test_validate_probability_map_keys_and_bounds(
     expected = {"0", "1", "2", "3"} if "3" in raw_probabilities else {"0", "1"}
     result = validate_probability_map(raw_probabilities, expected)
     assert (result is not None) is accepted
+
+
+@pytest.mark.parametrize(
+    "criteria",
+    [
+        None,
+        ["a", "b"],
+        {"only": "A"},
+        {1: "a", 2: "b"},
+        {" ": "a", "b": "b"},
+        {"a": None, "b": "b"},
+    ],
+)
+def test_validate_choice_criteria_rejects_invalid_mappings(criteria: object) -> None:
+    with pytest.raises(ValueError):
+        validate_choice_criteria("choice", criteria)
+
+
+def test_validate_choice_criteria_returns_copied_string_mapping() -> None:
+    raw = {"a": "A", "b": ""}
+    validated = validate_choice_criteria("choice", raw)
+    assert validated == {"a": "A", "b": ""}
+    raw["a"] = "mutated"
+    assert validated["a"] == "A"
 
 
 def test_answer_builders_enforce_boolean_and_choice_contracts() -> None:

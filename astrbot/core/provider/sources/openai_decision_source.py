@@ -25,6 +25,7 @@ from .decision_common import (
     HttpDecisionProvider,
     encode_json_body,
     normalize_decision_endpoint,
+    validate_choice_criteria,
     validate_probability_map,
     validate_question_type,
     validate_score_criteria,
@@ -180,15 +181,10 @@ class OpenAIDecisionProvider(HttpDecisionProvider):
                 )
 
             if isinstance(question, DecisionChoiceQuestion):
-                if not isinstance(question.criteria, Mapping):
-                    raise ValueError(f"question {head} criteria must be a mapping")
-                if len(question.criteria) < 2:
-                    raise ValueError(
-                        f"question {head} requires at least two criteria entries"
-                    )
+                criteria = validate_choice_criteria(head, question.criteria)
                 choices = [
-                    {"value": str(option_id), "description": str(description)}
-                    for option_id, description in question.criteria.items()
+                    {"value": option_id, "description": description}
+                    for option_id, description in criteria.items()
                 ]
                 payload_questions.append(
                     {
@@ -201,7 +197,7 @@ class OpenAIDecisionProvider(HttpDecisionProvider):
                 specs[name] = DecisionQuestionSpec(
                     head=head,
                     kind="choice",
-                    expected_keys=frozenset(item["value"] for item in choices),
+                    expected_keys=frozenset(criteria),
                 )
             elif isinstance(question, DecisionScoreQuestion):
                 levels, legend = validate_score_criteria(head, question.criteria)

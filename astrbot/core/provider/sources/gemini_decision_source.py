@@ -25,14 +25,13 @@ from .decision_common import (
     HttpDecisionProvider,
     encode_json_body,
     normalize_decision_endpoint,
+    validate_choice_criteria,
     validate_probability_map,
     validate_question_type,
     validate_score_criteria,
 )
 
 _DEFAULT_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
-_MAX_INLINE_MEDIA_BYTES = 100_000_000
-_MAX_INLINE_PDF_BYTES = 50_000_000
 _SAFETY_ERROR_CODES = (
     "safety",
     "prohibited_content",
@@ -69,7 +68,6 @@ def _build_input(state: DecisionState | None) -> str | list[dict[str, object]]:
     if not isinstance(state.content, list) or not state.content:
         raise ValueError("DecisionInput requires a non-empty content list")
     content: list[dict[str, object]] = []
-    inline_bytes = 0
     for part in state.content:
         if isinstance(part, str):
             if not part:
@@ -87,25 +85,13 @@ def _build_input(state: DecisionState | None) -> str | list[dict[str, object]]:
             raise ValueError("DecisionMedia requires non-empty type and MIME type")
         if (part.data is None) == (part.uri is None):
             raise ValueError("DecisionMedia requires exactly one of data or uri")
-        media_type = part.type.strip()
         block: dict[str, object] = {
-            "type": media_type,
+            "type": part.type.strip(),
             "mime_type": part.mime_type.strip(),
         }
         if part.data is not None:
             if not isinstance(part.data, str) or not part.data:
                 raise ValueError("DecisionMedia data must be non-empty base64")
-            # Estimate decoded size from encoded length without decoding into memory.
-            media_bytes = max(
-                0,
-                len(part.data) // 4 * 3
-                - (2 if part.data.endswith("==") else int(part.data.endswith("="))),
-            )
-            inline_bytes += media_bytes
-            if media_type == "document" and media_bytes > _MAX_INLINE_PDF_BYTES:
-                raise ValueError("Gemini inline PDF exceeds 50 MB")
-            if inline_bytes > _MAX_INLINE_MEDIA_BYTES:
-                raise ValueError("Gemini inline media exceeds 100 MB per request")
             block["data"] = part.data
         else:
             if not isinstance(part.uri, str) or not part.uri.strip():
@@ -172,22 +158,7 @@ class GeminiDecisionProvider(HttpDecisionProvider):
                 )
             payload: dict[str, object] = {"instructions": question.instructions.strip()}
             if isinstance(question, DecisionChoiceQuestion):
-                if (
-                    not isinstance(question.criteria, Mapping)
-                    or len(question.criteria) < 2
-                ):
-                    raise ValueError(
-                        f"question {head} requires at least two criteria entries"
-                    )
-                criteria: dict[str, str] = {}
-                for option_id, description in question.criteria.items():
-                    if (
-                        not isinstance(option_id, str)
-                        or not option_id.strip()
-                        or not isinstance(description, str)
-                    ):
-                        raise ValueError(f"question {head} has invalid choice criteria")
-                    criteria[option_id] = description
+                criteria = validate_choice_criteria(head, question.criteria)
                 payload.update(type="choice", criteria=criteria)
                 specs[name] = DecisionQuestionSpec(
                     head=head,

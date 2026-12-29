@@ -20,6 +20,7 @@ from .decision_common import (
     DecisionQuestionSpec,
     HttpDecisionProvider,
     encode_json_body,
+    validate_choice_criteria,
     validate_probability_map,
     validate_question_type,
     validate_score_criteria,
@@ -90,14 +91,7 @@ class SystemOneDecisionProvider(HttpDecisionProvider):
                 raise ValueError(f"question {head} must not be empty")
 
             if isinstance(question, DecisionChoiceQuestion):
-                if (
-                    not isinstance(question.criteria, Mapping)
-                    or len(question.criteria) < 2
-                ):
-                    raise ValueError(
-                        f"question {head} requires at least two criteria entries"
-                    )
-                criteria = dict(question.criteria)
+                criteria = validate_choice_criteria(head, question.criteria)
                 payload_questions[head] = {
                     "type": "choice",
                     "instructions": instructions,

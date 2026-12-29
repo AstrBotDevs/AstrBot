@@ -108,6 +108,25 @@ def validate_question_type(head: str, question: object) -> DecisionQuestion:
     raise ValueError(f"question {head} has unsupported type {type(question).__name__}")
 
 
+def validate_choice_criteria(
+    head: str,
+    criteria: object,
+) -> dict[str, str]:
+    """Validate choice option IDs and descriptions and return a copied mapping."""
+    if not isinstance(criteria, Mapping) or len(criteria) < 2:
+        raise ValueError(f"question {head} requires at least two criteria entries")
+    validated: dict[str, str] = {}
+    for option_id, description in criteria.items():
+        if (
+            not isinstance(option_id, str)
+            or not option_id.strip()
+            or not isinstance(description, str)
+        ):
+            raise ValueError(f"question {head} has invalid choice criteria")
+        validated[option_id] = description
+    return validated
+
+
 def validate_score_criteria(
     head: str,
     criteria: object,
