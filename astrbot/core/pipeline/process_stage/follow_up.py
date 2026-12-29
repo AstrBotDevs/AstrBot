@@ -10,6 +10,7 @@ from astrbot.core.agent.runtime import (
     InputReceipt,
 )
 from astrbot.core.agent_chat import ActiveChat
+from astrbot.core.message.components import Image
 from astrbot.core.message.mention_render import follow_up_text
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.message_type import MessageType
@@ -165,6 +166,8 @@ def try_capture_follow_up(
         A capture to await, or None when this input must open a separate turn.
     """
     if chat is None or event.get_extra("agent_stop_requested"):
+        return None
+    if any(isinstance(part, Image) for part in event.message_obj.message):
         return None
     sender_id = event.get_sender_id()
     if event.get_message_type() == MessageType.GROUP_MESSAGE and (

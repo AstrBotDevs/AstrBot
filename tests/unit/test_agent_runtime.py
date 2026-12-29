@@ -23,6 +23,7 @@ from astrbot.core.agent.runtime import (
 )
 from astrbot.core.agent_chat import bind_chat_event
 from astrbot.core.agent_service import AgentService
+from astrbot.core.message.components import Image
 from astrbot.core.pipeline.process_stage.follow_up import try_capture_follow_up
 from astrbot.core.platform.astr_message_event import (
     current_message_event,
@@ -310,6 +311,26 @@ def test_group_follow_up_skips_different_or_missing_sender():
     try_capture_follow_up(make_event("alice"), chat)
     try_capture_follow_up(make_event("bob", MessageType.FRIEND_MESSAGE), chat)
     assert chat.steer.call_count == 2
+
+
+def test_image_follow_up_skips_steering_to_preserve_attachment():
+    chat = SimpleNamespace(
+        turn=SimpleNamespace(id="t1", input=make_input(sender="alice")),
+        steer=MagicMock(return_value=None),
+    )
+    event = SimpleNamespace(
+        get_extra=lambda *_: None,
+        get_sender_id=lambda: "alice",
+        get_self_id=lambda: "bot",
+        get_message_type=lambda: MessageType.FRIEND_MESSAGE,
+        get_message_str=lambda: "",
+        get_message_outline=lambda: "[图片]",
+        message_obj=SimpleNamespace(message=[Image(file="photo.png")]),
+        role="member",
+    )
+
+    assert try_capture_follow_up(event, chat) is None
+    chat.steer.assert_not_called()
 
 
 def test_permissions_respect_api_key_administrator_ceiling():
