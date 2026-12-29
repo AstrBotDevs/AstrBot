@@ -57,6 +57,31 @@ def test_builtin_pdf_skill_converts_limited_markdown(tmp_path: Path) -> None:
     assert "/OpenAction" not in reader.trailer["/Root"]
 
 
+def test_builtin_pdf_skill_keeps_underscores_inside_words(tmp_path: Path) -> None:
+    source = tmp_path / "identifiers.md"
+    output = tmp_path / "identifiers.pdf"
+    source.write_text(
+        "# MAX_RETRY_COUNT guide\n\n"
+        "Edit my_config_file.yaml, _then_ __restart__ user__login__service.\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [sys.executable, str(CONVERTER), str(source), str(output)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    reader = PdfReader(output)
+    assert reader.metadata is not None
+    assert reader.metadata.title == "MAX_RETRY_COUNT guide"
+    extracted = reader.pages[0].extract_text()
+    assert "MAX_RETRY_COUNT guide" in extracted
+    assert "Edit my_config_file.yaml, then restart user__login__service." in extracted
+
+
 def test_builtin_pdf_skill_rejects_unsupported_default_font_character(
     tmp_path: Path,
 ) -> None:
