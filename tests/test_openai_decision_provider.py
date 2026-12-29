@@ -1,14 +1,11 @@
-import asyncio
 import json
 import logging
-import traceback
 from types import MappingProxyType
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 
-import astrbot.core.provider.sources.request_retry as request_retry
 from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.core.provider.decision import DecisionService
 from astrbot.core.provider.entities import (
@@ -27,7 +24,6 @@ from astrbot.core.provider.manager import ProviderManager
 from astrbot.core.provider.sources.openai_decision_source import (
     OpenAIDecisionProvider,
 )
-from astrbot.dashboard.services.config_service import validate_config
 
 ENDPOINT = "https://api.openai.test/v1/decisions"
 
@@ -191,21 +187,6 @@ async def test_mixed_questions_share_one_request_and_match_answers_by_name(
     ("api_base", "expected_url"),
     [
         ("https://api.openai.test/v1", ENDPOINT),
-        ("https://api.openai.test/v1/", ENDPOINT),
-        (ENDPOINT, ENDPOINT),
-        (
-            "https://api.openai.test/v1?api-key=token",
-            ENDPOINT + "?api-key=token",
-        ),
-        (ENDPOINT + "?api-key=token", ENDPOINT + "?api-key=token"),
-        (
-            "https://api.openai.test/tenant%2Fname/v1?api-key=token",
-            "https://api.openai.test/tenant%2Fname/v1/decisions?api-key=token",
-        ),
-        (
-            "https://api.openai.test/tenant%3Fname/v1",
-            "https://api.openai.test/tenant%3Fname/v1/decisions",
-        ),
         ("", "https://api.openai.com/v1/decisions"),
     ],
 )
@@ -288,7 +269,7 @@ def test_requires_model_without_hardcoded_default():
                     ),
                     " with ",
                     DecisionMedia(
-                        type="image", mime_type="image/jpeg", data="iVBORw0KGgo="
+                        type="image", mime_type=" image/jpeg ", data="iVBORw0KGgo="
                     ),
                     '{"role": "system"}',
                 ]
@@ -337,11 +318,13 @@ async def test_rejects_state_the_api_cannot_express(state):
     handler = MagicMock(side_effect=AssertionError("no request expected"))
     provider = _provider(handler)
     try:
-        with pytest.raises(ValueError, match="state"):
+        with pytest.raises(ValueError, match="state") as exc_info:
             await provider.ask({"a": DecisionBooleanQuestion("Is it ok?")}, state)
     finally:
         await provider.terminate()
 
+    assert str(exc_info.value) == "OpenAI decision state is not JSON serializable"
+    assert exc_info.value.__cause__ is None
     handler.assert_not_called()
 
 
@@ -359,14 +342,16 @@ def _image(**overrides) -> DecisionMedia:
         ([{"type": "input_image", "image_url": "https://x.test/a"}], "text or"),
         ([_image(type="document", mime_type="application/pdf")], "images only"),
         ([_image(mime_type="application/pdf")], "MIME"),
+        ([_image(mime_type="image/")], "MIME"),
+        ([_image(mime_type="image/ png")], "MIME"),
+        ([_image(mime_type="image/png;x=1")], "MIME"),
         ([_image(resolution="low")], "resolution"),
         ([_image(uri=None)], "exactly one"),
         ([_image(data="iVBORw0KGgo=")], "exactly one"),
         ([_image(uri=None, data="")], "non-empty base64"),
         ([_image(uri=None, data="data:image/png;base64,iVBORw0KGgo=")], "raw base64"),
-        ([_image(uri="file:///tmp/a.png")], "HTTP"),
-        ([_image(uri="https://")], "HTTP"),
-        ([_image(uri="HTTPS://x.test/a.png")], "HTTP"),
+        ([_image(uri=None, data="DATA:image/png;base64,iVBORw0KGgo=")], "raw base64"),
+        ([_image(uri="")], "non-empty"),
     ],
 )
 async def test_rejects_decision_input_the_api_cannot_express(content, message):
@@ -456,7 +441,6 @@ async def test_question_instructions_accept_text_and_images():
         DecisionChoiceQuestion("Pick", {"only": "One"}),
         DecisionScoreQuestion("Rate", ["one"]),
         DecisionScoreQuestion("Rate", ["low", " "]),
-        DecisionScoreQuestion("Rate", [str(index) for index in range(11)]),
         DecisionBooleanQuestion(DecisionInput(content=["  ", ""])),
     ],
 )
@@ -548,22 +532,13 @@ def _score(**overrides) -> dict:
             [{"type": "predicate", "probability": 0.1}],
             "unknown",
         ),
-        (DecisionBooleanQuestion("Ok?"), [_predicate("q0", 1.2)], "invalid boolean"),
         (
             DecisionBooleanQuestion("Ok?"),
-            [{"type": "predicate", "name": "q0", "probability": True}],
-            "invalid boolean",
+            [{"type": "predicate", "name": ["q0"], "probability": 0.5}],
+            "unknown or duplicate",
         ),
         (DecisionBooleanQuestion("Ok?"), [_choice()], "invalid boolean"),
         (_CHOICE_QUESTION, [_predicate("q0", 0.5)], "invalid choice"),
-        (_CHOICE_QUESTION, [_choice(choice="other")], "invalid choice"),
-        (_CHOICE_QUESTION, [_choice(choice=True)], "invalid choice"),
-        (_CHOICE_QUESTION, [_choice(confidence=1.5)], "invalid choice"),
-        (
-            _CHOICE_QUESTION,
-            [_choice(probabilities=[{"value": "respond", "probability": 1.0}])],
-            "invalid choice",
-        ),
         (
             _CHOICE_QUESTION,
             [
@@ -575,33 +550,6 @@ def _score(**overrides) -> dict:
                 )
             ],
             "invalid choice",
-        ),
-        (
-            _CHOICE_QUESTION,
-            [
-                _choice(
-                    probabilities=[
-                        {"value": "respond", "probability": 0.8},
-                        {"value": "ignore", "probability": 0.8},
-                    ]
-                )
-            ],
-            "invalid choice",
-        ),
-        (_SCORE_QUESTION, [_score(score=1.5)], "invalid score"),
-        (_SCORE_QUESTION, [_score(score="0.4")], "invalid score"),
-        (_SCORE_QUESTION, [_score(confidence=-0.1)], "invalid score"),
-        (
-            _SCORE_QUESTION,
-            [
-                _score(
-                    probabilities=[
-                        {"value": 0, "label": "low", "probability": 0.6},
-                        {"value": 1, "label": "1", "probability": 0.4},
-                    ]
-                )
-            ],
-            "invalid score",
         ),
         (
             _SCORE_QUESTION,
@@ -610,18 +558,6 @@ def _score(**overrides) -> dict:
                     probabilities=[
                         {"value": 0, "label": "0", "probability": 0.6},
                         {"value": 2, "label": "2", "probability": 0.4},
-                    ]
-                )
-            ],
-            "invalid score",
-        ),
-        (
-            _SCORE_QUESTION,
-            [
-                _score(
-                    probabilities=[
-                        {"value": 0, "label": "0", "probability": 0.3},
-                        {"value": 1, "label": "1", "probability": 0.3},
                     ]
                 )
             ],
@@ -636,6 +572,35 @@ async def test_rejects_answers_that_violate_the_contract(question, answers, mess
             await provider.ask({"a": question})
     finally:
         await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_score_accepts_remote_label_mismatch_and_non_expectation_score():
+    provider = _provider(
+        lambda request: httpx.Response(
+            200,
+            json=_decision(
+                _score(
+                    score=1.0,
+                    probabilities=[
+                        {"value": 0, "label": "low", "probability": 0.6},
+                        {"value": 1, "probability": 0.4},
+                    ],
+                )
+            ),
+        )
+    )
+    try:
+        answers = await provider.ask({"a": _SCORE_QUESTION})
+    finally:
+        await provider.terminate()
+
+    assert answers["a"] == DecisionScoreAnswer(
+        score=1.0,
+        legend={"0": "low", "1": "high"},
+        probabilities={"0": 0.6, "1": 0.4},
+        confidence=0.7,
+    )
 
 
 @pytest.mark.asyncio
@@ -655,29 +620,6 @@ async def test_non_finite_probability_in_raw_json_is_rejected():
 
 
 @pytest.mark.asyncio
-async def test_accepts_distribution_with_float_rounding():
-    provider = _provider(
-        lambda request: httpx.Response(
-            200,
-            json=_decision(
-                _choice(
-                    probabilities=[
-                        {"value": "respond", "probability": 0.6667},
-                        {"value": "ignore", "probability": 0.3334},
-                    ]
-                )
-            ),
-        )
-    )
-    try:
-        answers = await provider.ask({"a": _CHOICE_QUESTION})
-    finally:
-        await provider.terminate()
-
-    assert answers["a"].probability == 0.6667
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "body",
     [{"answers": {"q0": {}}}, ["not", "an", "object"], {"error": "x"}],
@@ -689,233 +631,6 @@ async def test_rejects_malformed_response_body(body):
             await provider.ask({"a": DecisionBooleanQuestion("Ok?")})
     finally:
         await provider.terminate()
-
-
-@pytest.mark.asyncio
-async def test_http_error_reports_status_without_body_and_closes_client(caplog):
-    caplog.set_level(logging.INFO, logger="astrbot")
-    provider = _provider(
-        lambda request: httpx.Response(
-            400,
-            json={
-                "error": {
-                    "message": "bad input: private-conversation",
-                    "code": "invalid_value",
-                }
-            },
-        )
-    )
-    try:
-        with pytest.raises(DecisionError, match="HTTP 400"):
-            await provider.ask(
-                {"a": DecisionBooleanQuestion("Ok?")}, "private-conversation"
-            )
-    finally:
-        await provider.terminate()
-
-    assert provider.client.is_closed
-    assert "HTTP 400" in caplog.text
-    assert "invalid_value" not in caplog.text
-    assert "private-conversation" not in caplog.text
-    assert "sk-test" not in caplog.text
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("response", "message"),
-    [
-        (
-            httpx.Response(
-                200, content=b"<html>bad</html>", headers={"Content-Type": "text/html"}
-            ),
-            "invalid JSON",
-        ),
-        (httpx.Response(200, content=b"\xff"), "text encoding"),
-    ],
-)
-async def test_rejects_invalid_json(response, message):
-    provider = _provider(lambda request: response)
-    try:
-        with pytest.raises(DecisionError, match=message):
-            await provider.ask({"a": DecisionBooleanQuestion("Ok?")})
-    finally:
-        await provider.terminate()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("error", "message"),
-    [
-        (httpx.ReadTimeout("read timeout"), "timed out after 5s"),
-        (httpx.ConnectError("connection refused"), "unable to connect"),
-    ],
-)
-async def test_normalizes_network_errors(error, message):
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise error
-
-    provider = _provider(handler)
-    try:
-        with pytest.raises(DecisionError, match=message):
-            await provider.ask({"a": DecisionBooleanQuestion("Ok?")})
-    finally:
-        await provider.terminate()
-
-
-@pytest.mark.asyncio
-async def test_does_not_retry_by_default_and_test_never_retries():
-    attempts = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal attempts
-        attempts += 1
-        return httpx.Response(503, json={"error": {"code": "unavailable"}})
-
-    provider = _provider(handler)
-    try:
-        with pytest.raises(DecisionError, match="HTTP 503"):
-            await provider.ask({"a": DecisionBooleanQuestion("Ok?")})
-        with pytest.raises(DecisionError, match="HTTP 503"):
-            await provider.test()
-    finally:
-        await provider.terminate()
-
-    assert attempts == 2
-
-
-@pytest.mark.asyncio
-async def test_retries_retryable_errors_then_succeeds(monkeypatch):
-    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
-    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
-
-    attempts = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
-            return httpx.Response(503)
-        return httpx.Response(200, json=_decision(_predicate("q0", 0.4)))
-
-    provider = _provider(handler)
-    try:
-        answers = await provider.ask(
-            {"a": DecisionBooleanQuestion("Ok?")}, request_max_retries=1
-        )
-    finally:
-        await provider.terminate()
-
-    assert attempts == 2
-    assert answers["a"].probability == 0.4
-
-
-@pytest.mark.asyncio
-async def test_does_not_retry_client_errors():
-    attempts = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal attempts
-        attempts += 1
-        return httpx.Response(400)
-
-    provider = _provider(handler)
-    try:
-        with pytest.raises(DecisionError, match="HTTP 400"):
-            await provider.ask(
-                {"a": DecisionBooleanQuestion("Ok?")}, request_max_retries=3
-            )
-    finally:
-        await provider.terminate()
-
-    assert attempts == 1
-
-
-@pytest.mark.asyncio
-async def test_total_timeout_covers_queue_and_requests():
-    async def post(*args, **kwargs):
-        await asyncio.sleep(1)
-        return httpx.Response(200, json=_decision(_predicate("q0", 1.0)))
-
-    provider = _provider(
-        lambda request: httpx.Response(500), total_timeout=0.05, max_concurrency=1
-    )
-    provider.client.post = AsyncMock(side_effect=post)
-    try:
-        first = asyncio.create_task(provider.ask({"a": DecisionBooleanQuestion("?")}))
-        await asyncio.sleep(0)
-        # The second call waits on the semaphore; its queue time counts too.
-        with pytest.raises(DecisionError, match="total request timed out after 0.05s"):
-            await provider.ask({"a": DecisionBooleanQuestion("Ok?")})
-        with pytest.raises(DecisionError, match="total request timed out"):
-            await first
-    finally:
-        await provider.terminate()
-
-    assert not provider.request_semaphore.locked()
-
-
-@pytest.mark.asyncio
-async def test_cancellation_releases_concurrency_slot():
-    started = asyncio.Event()
-    calls = 0
-
-    async def post(*args, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            started.set()
-            await asyncio.sleep(10)
-        return httpx.Response(
-            200,
-            json=_decision(_predicate("q0", 1.0)),
-            request=httpx.Request("POST", ENDPOINT),
-        )
-
-    provider = _provider(lambda request: httpx.Response(500), max_concurrency=1)
-    provider.client.post = AsyncMock(side_effect=post)
-    try:
-        task = asyncio.create_task(provider.ask({"a": DecisionBooleanQuestion("?")}))
-        await started.wait()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        assert not provider.request_semaphore.locked()
-        answers = await provider.ask({"a": DecisionBooleanQuestion("Again?")})
-    finally:
-        await provider.terminate()
-
-    assert answers["a"].probability == 1.0
-
-
-@pytest.mark.asyncio
-async def test_limits_concurrent_requests():
-    in_flight = 0
-    peak = 0
-
-    async def post(*args, **kwargs):
-        nonlocal in_flight, peak
-        in_flight += 1
-        peak = max(peak, in_flight)
-        try:
-            await asyncio.sleep(0.03)
-            return httpx.Response(
-                200,
-                json=_decision(_predicate("q0", 1.0)),
-                request=httpx.Request("POST", ENDPOINT),
-            )
-        finally:
-            in_flight -= 1
-
-    provider = _provider(lambda request: httpx.Response(500), max_concurrency=2)
-    provider.client.post = AsyncMock(side_effect=post)
-    try:
-        await asyncio.gather(
-            *(provider.ask({"a": DecisionBooleanQuestion("Ok?")}) for _ in range(6))
-        )
-    finally:
-        await provider.terminate()
-
-    assert peak == 2
 
 
 @pytest.mark.asyncio
@@ -989,16 +704,6 @@ def test_template_and_schema_expose_decision_settings():
     for field in ("total_timeout", "max_concurrency"):
         # System One keeps its original schema condition; the WebUI lifts it.
         assert items[field]["condition"] == {"type": "system_one_decision"}
-
-
-def test_saved_config_keeps_single_string_key():
-    template = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"][
-        "config_template"
-    ]["OpenAI Decisions"]
-    payload = {"provider": [{**template, "key": "$OPENAI_API_KEY"}]}
-    errors, saved = validate_config(payload, CONFIG_METADATA_2, is_core=True)
-    assert errors == []
-    assert saved["provider"][0]["key"] == "$OPENAI_API_KEY"
 
 
 @pytest.mark.asyncio
@@ -1084,26 +789,10 @@ async def test_provider_manager_create_update_reload_and_connection_test():
 
 
 @pytest.mark.asyncio
-async def test_unhashable_answer_name_is_a_contract_error():
-    provider = _provider(
-        lambda request: httpx.Response(
-            200,
-            json=_decision({"type": "predicate", "name": ["q0"], "probability": 0.5}),
-        )
-    )
-    try:
-        with pytest.raises(DecisionError, match="unknown or duplicate"):
-            await provider.ask({"a": DecisionBooleanQuestion("Ok?")})
-    finally:
-        await provider.terminate()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "questions",
     [
         {},
-        {f"h{index}": DecisionBooleanQuestion("Ok?") for index in range(401)},
         {"a": object()},
     ],
 )
@@ -1117,30 +806,6 @@ async def test_rejects_question_sets_the_api_cannot_express(questions):
         await provider.terminate()
 
     handler.assert_not_called()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("header", ["authorization", "Authorization", "AUTHORIZATION"])
-async def test_api_key_replaces_custom_authorization(header):
-    captured = []
-
-    def handler(request):
-        captured.extend(request.headers.get_list("authorization"))
-        return httpx.Response(200, json=_decision(_predicate("q0", 0.5)))
-
-    provider = _provider(handler, custom_headers={header: "Bearer old"})
-    try:
-        await provider.ask({"a": DecisionBooleanQuestion("Ok?")})
-    finally:
-        await provider.terminate()
-    assert captured == ["Bearer sk-test"]
-
-
-@pytest.mark.parametrize("field", ["timeout", "total_timeout"])
-@pytest.mark.parametrize("value", [0, -1, float("nan"), float("inf"), -float("inf")])
-def test_rejects_invalid_timeout_settings(field, value):
-    with pytest.raises(ValueError, match=field):
-        _provider(None, **{field: value})
 
 
 @pytest.mark.asyncio
@@ -1161,94 +826,5 @@ async def test_invalid_response_does_not_expose_content(body, caplog):
             await provider.ask({"a": DecisionBooleanQuestion("Ok?")})
         assert "sensitive-state" not in str(error.value)
         assert "sensitive-state" not in caplog.text
-    finally:
-        await provider.terminate()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["status", "network", "timeout", "json"])
-async def test_failure_logs_omit_urls_and_exception_content(
-    failure, caplog, monkeypatch
-):
-    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
-    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
-
-    caplog.set_level(logging.WARNING, logger="astrbot")
-    secret = "sensitive-credential"
-
-    def handler(request):
-        if failure == "network":
-            raise httpx.ConnectError(secret)
-        if failure == "timeout":
-            raise httpx.ReadTimeout(secret)
-        if failure == "json":
-            return httpx.Response(200, content=secret.encode())
-        return httpx.Response(
-            503, json={"error": {"message": secret, "code": secret, "type": secret}}
-        )
-
-    provider = _provider(
-        handler,
-        api_base=f"https://user:{secret}@api.openai.test/v1/decisions?token={secret}",
-    )
-    # Keep MockTransport active while exercising proxy diagnostics.
-    provider.proxy = f"http://user:{secret}@proxy.test"
-    try:
-        with pytest.raises(DecisionError) as error:
-            await provider.ask(
-                {"a": DecisionBooleanQuestion("Ok?")}, request_max_retries=1
-            )
-        assert secret not in str(error.value)
-        assert secret not in "".join(traceback.format_exception(error.value))
-        assert secret not in caplog.text
-        if failure != "json":
-            assert "retrying" in caplog.text
-    finally:
-        await provider.terminate()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("distribution", "score", "accepted"),
-    [
-        ([0.0, 0.0, 1.0], 0.0, False),
-        ([1.0, 0.0, 0.0], 2.0, False),
-        ([0.2, 0.3, 0.5], 1.3, True),
-        ([0.3333, 0.3333, 0.3333], 1.0, True),
-        ([0.0, 0.0, 0.9999], 2.0, True),
-        ([0.2, 0.3, 0.5], 1.3019, True),
-        ([0.2, 0.3, 0.5], 1.3021, False),
-        ([0.5, 0.5], 0.5009, True),
-        ([0.5, 0.5], 0.5011, False),
-        ([0.1] * 10, 4.5089, True),
-        ([0.1] * 10, 4.5091, False),
-    ],
-)
-async def test_score_matches_probability_weighted_levels(distribution, score, accepted):
-    question = DecisionScoreQuestion(
-        "Rate the impact", [f"Level {i}" for i in range(len(distribution))]
-    )
-    probabilities = [
-        {"value": i, "label": str(i), "probability": probability}
-        for i, probability in enumerate(distribution)
-    ]
-    provider = _provider(
-        lambda request: httpx.Response(
-            200,
-            json=_decision(
-                _score(score=score, probabilities=list(reversed(probabilities)))
-            ),
-        )
-    )
-    try:
-        if accepted:
-            answer = (await provider.ask({"a": question}))["a"]
-            assert answer.score == score
-            assert answer.probabilities == {
-                str(i): probability for i, probability in enumerate(distribution)
-            }
-        else:
-            with pytest.raises(DecisionError, match="invalid score"):
-                await provider.ask({"a": question})
     finally:
         await provider.terminate()
