@@ -125,6 +125,8 @@ Both commands require AstrBot Built-in AI.
 
 Add a focus such as `/compact Keep decisions and open tasks` to supplement the configured instructions for this summary only.
 
+Use `/compact --all` to summarize all completed turns, including the latest reply. You can add a focus after the flag, for example `/compact --all Keep decisions and open tasks`. This sets the recent history ratio to zero for one request. Your profile and automatic compression settings stay unchanged.
+
 By default, users can compact their own private or isolated conversations. Shared groups require an AstrBot administrator. You can adjust this permission separately in command management. If the conversation is busy, wait for the reply to finish and try again. Use `/stop` while AstrBot generates a summary or waits to write it. Once the history write starts, AstrBot finishes it and reports the outcome.
 
 ### `/stats`

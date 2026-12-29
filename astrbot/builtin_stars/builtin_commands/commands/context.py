@@ -157,14 +157,21 @@ class ContextCommands:
             if response.data.get("status") != "cancelled":
                 await writer.consume(response)
 
+        keep_recent_ratio = compression["llm_compress_keep_recent_ratio"]
+        focus = focus.strip()
+        option, _, rest = focus.partition(" ")
+        if option == "--all":
+            keep_recent_ratio = 0.0
+            focus = rest.lstrip()
+
         compressor = LLMSummaryCompressor(
             summary_provider,
             model=summary_model,
-            keep_recent_ratio=compression["llm_compress_keep_recent_ratio"],
+            keep_recent_ratio=keep_recent_ratio,
             instruction_text=compression["llm_compress_instruction"],
             request_event_emitter=record_summary,
         )
-        if focus := focus.strip():
+        if focus:
             compressor.instruction_text += (
                 f"\nAdditional focus for this summary: {focus}"
             )

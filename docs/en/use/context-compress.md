@@ -18,7 +18,7 @@ When the context window is nearly full, AstrBot asks a model to summarize older 
 
 These settings belong to the selected profile. Check each profile separately if your bots use different ones.
 
-Use `/context` to check estimated usage or `/compact` to summarize earlier messages on demand. See [Built-in Commands](./command.md) for permissions and how tokens are counted.
+Use `/context` to check estimated usage or `/compact` to summarize earlier messages on demand. Use `/compact --all` to include all completed turns in the summary, even those normally kept verbatim. See [Built-in Commands](./command.md) for permissions and how tokens are counted.
 
 ## Compression Settings
 

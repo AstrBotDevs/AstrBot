@@ -411,6 +411,25 @@ async def test_manual_compaction_replaces_only_older_history(
 
 
 @pytest.mark.asyncio
+async def test_compact_all_summarizes_even_the_latest_completed_turn(
+    restart, compact_chat, temp_db
+):
+    cid, provider = compact_chat
+    provider.text_chat.return_value = LLMResponse(
+        role="assistant", completion_text="All work"
+    )
+    await restart.plugin.compact(restart.event, "--all Keep decisions")
+    sent = provider.text_chat.await_args.kwargs["contexts"]
+    assert any(m["content"] == "Recent answer" for m in sent)
+    assert (
+        "Keep decisions" in sent[-1]["content"] and "--all" not in sent[-1]["content"]
+    )
+    saved = await temp_db.get_conversation_by_id(cid)
+    assert "All work" in saved.content[0]["content"]
+    assert all(m["content"] != "Recent answer" for m in saved.content)
+
+
+@pytest.mark.asyncio
 async def test_compact_preserves_configured_summary_model(restart, compact_chat):
     _, provider = compact_chat
     restart.event.set_extra("selected_model", "selected-chat")
